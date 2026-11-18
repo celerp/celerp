@@ -2381,8 +2381,8 @@
   "documents.add_new_shipping_address": "+ เพิ่มที่อยู่จัดส่งใหม่",
   "documents.add_to_selected": "เพิ่มลงใน {target} ที่เลือก",
   "documents.adjust_stock": "ปรับปรุงสต็อก",
-  "documents.ai_dropzone_text": "วางไฟล์ PDF หรือรูปใบเสร็จที่นี่เพื่อกรอกข้อมูลบิลนี้อัตโนมัติ",
-  "documents.ai_dropzone_tip": "กรอกรายการสินค้าอัตโนมัติจากใบเสร็จหรือใบแจ้งหนี้",
+  "documents.ai_dropzone_text": "วางใบเสร็จหรือใบแจ้งหนี้ที่นี่เพื่อแนบไฟล์",
+  "documents.ai_dropzone_tip": "แนบใบเสร็จหรือใบแจ้งหนี้",
   "documents.all_audits": "การตรวจนับสต็อกทั้งหมด",
   "documents.allow_split_warn": "สินค้านี้ขายแยกบางส่วนไม่ได้ ต้องขายเต็มจำนวน ({qty}) หากต้องการขายบางส่วน ให้เปิดสินค้าแล้วตั้ง อนุญาตให้แยกได้ เป็น ใช่",
   "documents.another_document": "เอกสารอื่น",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "ไม่มีชื่อให้แสดง",
   "error.fix_ask_roles": "บทบาทของคุณไม่สามารถทำขั้นตอนนี้ในหน้า {place} ได้ โปรดขอให้ผู้ที่มีบทบาทใดบทบาทหนึ่งต่อไปนี้ดำเนินการ: {roles}",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

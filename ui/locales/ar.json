@@ -2381,8 +2381,8 @@
   "documents.add_new_shipping_address": "+ إضافة عنوان شحن جديد",
   "documents.add_to_selected": "إضافة إلى {target} المحدد",
   "documents.adjust_stock": "تعديل المخزون",
-  "documents.ai_dropzone_text": "اسقط ملف PDF أو صورة الإيصال هنا لملء هذه الفاتورة تلقائيًا",
-  "documents.ai_dropzone_tip": "ملء البنود تلقائيًا من الإيصالات أو الفواتير",
+  "documents.ai_dropzone_text": "أفلت إيصالًا أو فاتورة هنا لإرفاقها",
+  "documents.ai_dropzone_tip": "إرفاق إيصال أو فاتورة",
   "documents.all_audits": "جميع عمليات جرد المخزون",
   "documents.allow_split_warn": "لا يمكن بيع هذا الصنف جزئيًا، لذا يجب بيع الكمية كاملة ({qty}). للسماح بالبيع الجزئي، افتح الصنف واضبط السماح بالتقسيم على نعم.",
   "documents.another_document": "مستند آخر",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

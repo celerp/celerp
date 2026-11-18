@@ -2609,8 +2609,8 @@
   "documents.add_new_shipping_address": "+ አዲስ መላኪያ አድራሻ ያክሉ",
   "documents.add_to_selected": "ወደ ተመረጠው {target} ያክሉ",
   "documents.adjust_stock": "አስተካክል ክምችት",
-  "documents.ai_dropzone_text": "ይህን ሂሳብ በራስ-ሰር ለመሙላት ፒዲኤፍ ወይም ደረሰኝ ምስል እዚህ ጣል ያድርጉ",
-  "documents.ai_dropzone_tip": "የመስመር ዕቃዎችን ከደረሰኞች ወይም ከሽያጭ ደረሰኞች በራስ-ሰር ሙላ",
+  "documents.ai_dropzone_text": "ደረሰኝ ወይም የክፍያ መጠየቂያ ለማያያዝ እዚህ ይጣሉት",
+  "documents.ai_dropzone_tip": "ደረሰኝ ወይም የክፍያ መጠየቂያ ያያይዙ",
   "documents.all_audits": "ሁሉም የክምችት ቆጠራዎች",
   "documents.allow_split_warn": "ይህ ዕቃ በከፊል ሊሸጥ አይችልም፣ ስለዚህ ሙሉውን ብዛት ({qty}) መሸጥ አለብዎት። ከፊል ሽያጭ ለመፍቀድ ዕቃውን ይክፈቱና መከፋፈልን ፍቀድ ን ወደ አዎ ያድርጉ።",
   "documents.another_document": "ሌላ ሰነድ",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

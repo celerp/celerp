@@ -2381,8 +2381,8 @@
   "documents.add_new_shipping_address": "+ Tambahkan alamat pengiriman baru",
   "documents.add_to_selected": "Tambahkan ke {target} yang dipilih",
   "documents.adjust_stock": "Sesuaikan stok",
-  "documents.ai_dropzone_text": "Seret file PDF atau gambar struk ke sini untuk mengisi tagihan ini secara otomatis",
-  "documents.ai_dropzone_tip": "Isi item baris secara otomatis dari struk atau faktur",
+  "documents.ai_dropzone_text": "Jatuhkan struk atau faktur di sini untuk melampirkannya",
+  "documents.ai_dropzone_tip": "Lampirkan struk atau faktur",
   "documents.all_audits": "Semua penghitungan stok",
   "documents.allow_split_warn": "Barang ini tidak bisa dijual sebagian, jadi Anda harus menjual jumlah penuh ({qty}). Untuk mengizinkan penjualan sebagian, buka barangnya dan setel Izinkan Pemisahan ke Ya.",
   "documents.another_document": "dokumen lain",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "Nama tidak tersedia",
   "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

@@ -2382,8 +2382,8 @@
   "documents.add_new_shipping_address": "+ Aggiungi nuovo indirizzo di spedizione",
   "documents.add_to_selected": "Aggiungi a {target} selezionato",
   "documents.adjust_stock": "Modifica le scorte",
-  "documents.ai_dropzone_text": "Trascina qui un PDF o l’immagine della ricevuta per compilare automaticamente questa fattura",
-  "documents.ai_dropzone_tip": "Compila automaticamente le righe da ricevute o fatture",
+  "documents.ai_dropzone_text": "Trascina qui una ricevuta o una fattura per allegarla",
+  "documents.ai_dropzone_tip": "Allega una ricevuta o una fattura",
   "documents.all_audits": "Tutti gli inventari fisici",
   "documents.allow_split_warn": "Questo articolo non si può vendere in parte, quindi devi vendere l'intera quantità ({qty}). Per consentire vendite parziali, apri l'articolo e imposta Consenti suddivisione su Sì.",
   "documents.another_document": "un altro documento",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "Nome non disponibile",
   "error.fix_ask_roles": "Il tuo ruolo non può eseguire questo passaggio nella pagina {place}. Chiedi a qualcuno con uno di questi ruoli: {roles}.",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

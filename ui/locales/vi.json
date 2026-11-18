@@ -2381,8 +2381,8 @@
   "documents.add_new_shipping_address": "+ Thêm địa chỉ giao hàng mới",
   "documents.add_to_selected": "Thêm vào {target} đã chọn",
   "documents.adjust_stock": "Điều chỉnh tồn kho",
-  "documents.ai_dropzone_text": "Kéo thả tệp PDF hoặc hình ảnh hóa đơn vào đây để tự động điền vào hóa đơn này",
-  "documents.ai_dropzone_tip": "Tự động điền các mục hàng từ hóa đơn hoặc biên lai",
+  "documents.ai_dropzone_text": "Thả biên lai hoặc hóa đơn vào đây để đính kèm",
+  "documents.ai_dropzone_tip": "Đính kèm biên lai hoặc hóa đơn",
   "documents.all_audits": "Tất cả đợt kiểm kê kho",
   "documents.allow_split_warn": "Mặt hàng này không thể bán từng phần nên bạn phải bán đủ số lượng ({qty}). Để cho phép bán từng phần, hãy mở mặt hàng và đặt Cho phép chia nhỏ thành Đúng.",
   "documents.another_document": "tài liệu khác",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

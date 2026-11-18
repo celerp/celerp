@@ -2382,8 +2382,8 @@
   "documents.add_new_shipping_address": "+ Ajouter une nouvelle adresse de livraison",
   "documents.add_to_selected": "Ajouter au {target} sélectionné",
   "documents.adjust_stock": "Ajuster le stock",
-  "documents.ai_dropzone_text": "Glisser-déposer un PDF ou une image de reçu ici pour remplir automatiquement cette facture",
-  "documents.ai_dropzone_tip": "Remplir automatiquement les lignes à partir de reçus ou de factures",
+  "documents.ai_dropzone_text": "Déposez un reçu ou une facture ici pour joindre le fichier",
+  "documents.ai_dropzone_tip": "Joindre un reçu ou une facture",
   "documents.all_audits": "Tous les inventaires physiques",
   "documents.allow_split_warn": "Cet article ne peut pas être vendu en partie, vous devez donc vendre la quantité totale ({qty}). Pour autoriser la vente partielle, ouvrez l'article et réglez Autoriser le fractionnement sur Oui.",
   "documents.another_document": "un autre document",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "Nom non disponible",
   "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }

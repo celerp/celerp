@@ -2381,8 +2381,8 @@
   "documents.add_new_shipping_address": "+ 新しい配送先住所を追加",
   "documents.add_to_selected": "選択した {target} に追加",
   "documents.adjust_stock": "在庫を調整",
-  "documents.ai_dropzone_text": "この請求書を自動入力するには、ここにPDFまたは領収書の画像をドラッグ＆ドロップしてください",
-  "documents.ai_dropzone_tip": "領収書または請求書から明細を自動入力",
+  "documents.ai_dropzone_text": "領収書または請求書をここにドロップして添付",
+  "documents.ai_dropzone_tip": "領収書または請求書を添付",
   "documents.all_audits": "すべての在庫実地棚卸",
   "documents.allow_split_warn": "この品目は一部だけ販売できないため、全数量 ({qty}) を販売する必要があります。一部販売を許可するには、品目を開いて「分割を許可」を「はい」にしてください。",
   "documents.another_document": "別の書類",
@@ -9327,6 +9327,5 @@
   "ai.card_name_unavailable": "名前を表示できません",
   "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
   "doc.ordered": "Ordered",
-  "doc.remaining": "Remaining",
   "documents.converted_from": "Converted from {ref}"
 }
