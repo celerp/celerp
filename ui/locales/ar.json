@@ -9325,5 +9325,8 @@
   "enum.scopes.journals": "قيود اليومية",
   "enum.scopes.products": "المنتجات",
   "ai.card_name_unavailable": "الاسم غير متاح",
-  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}."
+  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
+  "doc.ordered": "Ordered",
+  "doc.remaining": "Remaining",
+  "documents.converted_from": "Converted from {ref}"
 }
