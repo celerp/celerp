@@ -9327,5 +9327,6 @@
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
   "doc.ordered": "Ordered",
-  "documents.converted_from": "Converted from {ref}"
+  "documents.converted_from": "Converted from {ref}",
+  "documents.unnumbered": "Chưa đánh số"
 }

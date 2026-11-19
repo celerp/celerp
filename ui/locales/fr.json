@@ -9327,5 +9327,6 @@
   "ai.card_name_unavailable": "Nom non disponible",
   "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
   "doc.ordered": "Ordered",
-  "documents.converted_from": "Converted from {ref}"
+  "documents.converted_from": "Converted from {ref}",
+  "documents.unnumbered": "Sans numéro"
 }
