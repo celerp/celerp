@@ -44,12 +44,12 @@ def _pitch() -> FT:
     """Pre-connect sales page: one message, one action. The deposit selector and
     other admin controls stay out of sight until there is something to admin."""
     return Div(
-        H3(t("pay.pitch_head"), style="margin-bottom:12px;"),
+        H3(t("pay.pitch_head"), cls="settings-section-copy"),
         Ul(
             Li(t("pay.pitch_li1")),
             Li(t("pay.pitch_li2")),
             Li(t("pay.pitch_li3")),
-            style="margin:0 0 20px;line-height:1.9;",
+            cls="settings-payments-benefits",
         ),
         Form(Button(t("pay.connect_with_stripe"), type="submit", cls="btn btn--primary"),
              method="post", action="/settings/payments/connect"),
@@ -57,11 +57,11 @@ def _pitch() -> FT:
         # reads as part of the button's promise. The fine print is capped at
         # 400px so its lines stay readable; the Stripe line sits apart, one
         # step smaller and lighter, as a trust footer rather than more copy.
-        P(t("pay.pitch_free"), cls="form-hint", style="margin-top:8px;"),
-        P(t("pay.pitch_fineprint"), cls="form-hint",
-          style="margin-top:14px;max-width:400px;line-height:1.6;"),
+        P(t("pay.pitch_free"), cls="form-hint mt-sm"),
+        P(t("pay.pitch_fineprint"), cls="form-hint settings-payments-footnote",
+),
         P(t("pay.pitch_stripe_cred"),
-          style="margin-top:12px;max-width:400px;font-size:0.7rem;color:#9aa0b5;"),
+          cls="settings-payments-fine-print"),
         cls="settings-card",
     )
 
@@ -92,7 +92,7 @@ def _connected_panel(deposit_account: str, bank_accounts: list[dict], saved: boo
              method="post", action="/settings/payments/disconnect",
              data_confirm=t("pay.disconnect_confirm"),
              onsubmit="event.preventDefault();var form=this;celerpConfirm(form.dataset.confirm).then(function(yes){if(yes)form.submit();})",
-             style="margin-top:24px;"),
+             cls="mt-lg"),
     )
 
 
@@ -163,7 +163,7 @@ def _unmatched_payments(payments: list[dict]) -> FT | str:
                     for p in payments]),
             cls="data-table",
         ), cls="table-scroll-wrap"),
-        cls="settings-card", style="margin-top:24px;",
+        cls="settings-card mt-lg",
     )
 
 
@@ -183,7 +183,7 @@ def _unmatched_refunds(refunds: list[dict]) -> FT | str:
                     for r in refunds]),
             cls="data-table",
         ), cls="table-scroll-wrap"),
-        cls="settings-card", style="margin-top:24px;",
+        cls="settings-card mt-lg",
     )
 
 

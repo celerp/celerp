@@ -1801,6 +1801,14 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .settings-small-text { font-size: 12px; }
 .settings-cloud-address { max-width: 360px; }
 .settings-value-line { margin: 4px 0; }
+.settings-connector-credentials { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.settings-connector-key { flex: 1; min-width: 220px; }
+.settings-connector-address { flex: 1; min-width: 200px; }
+.settings-connector-input { width: 200px; }
+.settings-connector-secret { width: 160px; }
+.settings-payments-benefits { margin: 0 0 20px; line-height: 1.9; }
+.settings-payments-footnote { margin-top: 14px; max-width: 400px; line-height: 1.6; }
+.settings-payments-fine-print { margin-top: 12px; max-width: 400px; font-size: 0.7rem; color: #9aa0b5; }
 .mt-xs { margin-top: var(--spacing-xs); }
 .mt-sm { margin-top: var(--spacing-sm); }
 .mt-md { margin-top: var(--spacing-md); }
@@ -3295,7 +3303,7 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 }
 .connector-meta-label { font-weight: 500; }
 
-.connector-action-area { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.connector-action-area { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-sm); }
 
 /* --- Form hints --- */
 .form-hint { font-size: 11px; color: var(--c-text2); margin: 2px 0 0; }

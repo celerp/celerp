@@ -782,7 +782,7 @@ def _connector_detail_body(
     )
     disconnect_btn = Button(
         t("connectors.disconnect", lang),
-        cls="btn btn--sm btn--outline btn--danger", style="margin-left:8px;",
+        cls="btn btn--sm btn--outline btn--danger",
         hx_delete=f"/settings/connectors/{cid}/disconnect?redirect=1",
         hx_confirm=_disconnect_confirm(cid, lang, kept=_links_holding_store_values(config)),
         hx_target=f"#connector-disconnect-result-{cid}",
@@ -966,7 +966,6 @@ def _connector_card(
             Button(
                 t("connectors.disconnect", lang),
                 cls="btn btn--sm btn--outline btn--danger",
-                style="margin-left:8px;",
                 hx_delete=f"/settings/connectors/{cid}/disconnect",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
@@ -1012,19 +1011,17 @@ def _connector_card(
                 Input(
                     name="shop",
                     placeholder=t("connectors.shop_url_placeholder", lang),
-                    cls="input input--sm",
-                    style="flex:1;min-width:220px;",
+                    cls="input input--sm settings-connector-key",
                 ),
                 Button(
                     connect_label,
                     type="submit",
                     cls="btn btn--sm btn--primary",
-                    style="margin-left:8px;white-space:nowrap;",
                 ),
                 hx_post=f"/settings/connectors/{cid}/oauth-redirect",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
-                style="display:flex;align-items:center;gap:4px;",
+                cls="settings-action-group",
             )
         else:
             connect = Button(
@@ -1041,7 +1038,6 @@ def _connector_card(
                 Button(
                     t("btn.cancel", lang),
                     cls="btn btn--sm btn--outline",
-                    style="margin-left:8px;",
                     hx_delete=f"/settings/connectors/{cid}/disconnect",
                     hx_target=f"#connector-card-{cid}",
                     hx_swap="outerHTML",
@@ -1074,11 +1070,11 @@ def _connector_card(
         else:
             fields = [
                 Input(name="store_url", placeholder="https://mystore.com",
-                      cls="input input--sm", style="flex:1;min-width:200px;"),
+                      cls="input input--sm settings-connector-address"),
                 Input(name="consumer_key", placeholder=t("connectors.consumer_key_placeholder", lang),
-                      cls="input input--sm", style="width:200px;"),
+                      cls="input input--sm settings-connector-input"),
                 Input(name="consumer_secret", placeholder=t("connectors.consumer_secret_placeholder", lang),
-                      type="password", cls="input input--sm", style="width:160px;"),
+                      type="password", cls="input input--sm settings-connector-secret"),
             ]
         action_area = Div(
             *([P(t("accountant_access.connector_source_help", lang), cls="settings-hint")]
@@ -1090,7 +1086,7 @@ def _connector_card(
                 hx_post=f"/settings/connectors/{cid}/connect-apikey",
                 hx_target=f"#connector-card-{cid}",
                 hx_swap="outerHTML",
-                style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;",
+                cls="settings-connector-credentials",
             ),
             Div(id=f"connector-connect-result-{cid}"),
             *([disconnect] if disconnect is not None else []),
@@ -1919,7 +1915,7 @@ def setup_routes(app):
         if (err := _validate_platform(platform)):
             return err
 
-    
+
         from ui.api_client import APIError
 
         company_id = _request_company_id(request)
