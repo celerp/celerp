@@ -1868,7 +1868,6 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .bulk-context, .bulk-context * { min-width: 0; max-width: 100%; }
 #bulk-action-result { margin-top: 6px; }
 .bulk-count { font-size: 14px; font-weight: 600; color: var(--c-accent); min-width: 72px; }
-.form-input--sm { padding: 4px 8px; font-size: 14px; height: 30px; }
 
 /* ── Upgrade / cloud-gate banner ─────────────────────────────────────── */
 .upgrade-banner {
@@ -2514,6 +2513,11 @@ th.cell--right { text-align: right !important; }
 .action-card-row .form-input--sm.split-qty-main { flex: 0 0 108px; width: 108px; font-size: 11px; }
 .action-card-row .form-input--sm.split-complement { flex: 0 0 116px; width: 116px; font-size: 11px; }
 .action-card-row .form-input--sm.batch-split-count { flex: 0 0 66px; width: 66px; font-size: 11px; }
+/* Compact input widths for numeric and explanatory fields. */
+.form-input--width-xs { width: 80px; }
+.form-input--width-sm { width: 90px; }
+.form-input--width-md { width: 160px; }
+.form-input--width-lg { width: 200px; }
 .form-input--sm { padding: 4px 8px; font-size: 12px; height: 28px; }
 .btn--xs { padding: 3px 10px; font-size: 11px; height: 28px; }
 @media (max-width: 640px) { .action-cards-grid { grid-template-columns: 1fr; } }

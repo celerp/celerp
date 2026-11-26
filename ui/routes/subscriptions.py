@@ -35,6 +35,7 @@ from ui.components.activity import change_text, format_timestamp, register_field
 from ui.components.icons import import_icon
 from ui.components.operation_key import FIELD, operation_key_vals, operation_key_input, required_operation_key, submitted_operation_key
 from ui.api_client import APIError, error_message
+from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, module_active, page_header, toast_header
 from ui.components.table import (EMPTY, breadcrumbs, display_enum, select_all_th, empty_state_cta, fmt_money, pagination, per_page_value,
                                  search_bar, searchable_select, status_cards)
@@ -435,7 +436,7 @@ def _schedule_section(entity_id: str, sub: dict) -> FT:
                          **{**attrs, "hx_trigger": "change[this.value!=='custom' || this.dataset.days]"})),
             Label(_label("custom_interval_days"),
                   Input(type="number", name="value", value=interval, min="1", hx_patch=f"{base}/custom_interval_days",
-                        style="width:80px", **attrs),
+                        **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"}),
                   id="sub-custom-days", style="" if freq == "custom" else "display:none"),
             _date("anchor_date"),
             _date("trial_end"),
@@ -472,7 +473,7 @@ def _kind_row(base: str, sub: dict, attrs: dict) -> FT:
                                 hx_patch=f"{base}/beneficiary_contact_id", **_SCHEDULE_CONTROL)),
         Label(_label("grace_days"),
               Input(type="number", name="value", value=str(shown("grace_days", sub.get("grace_days"))), min="0",
-                    hx_patch=f"{base}/grace_days", style="width:80px", **attrs)),
+                    hx_patch=f"{base}/grace_days", **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"})),
         style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center", cls="mt-sm",
     )
 
@@ -652,8 +653,8 @@ def _period_actions(entity_id: str, row: dict) -> FT:
     if state == "unresolved":
         return A(t("subscriptions.review_open"), href=f"/subscriptions/{entity_id}#history-review")
     return Form(
-        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm",
-              style="width:160px", required=True),
+        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm form-input--width-md",
+              required=True),
         Button(t("btn.skip"), type="submit", cls="btn btn--secondary btn--sm"),
         hx_post=f"{base}/skip", hx_swap="none", style="display:flex;gap:.25rem",
     )
@@ -886,8 +887,7 @@ def _catch_up_card(items: list[dict], subs: dict[str, dict], results: list[dict]
                   Tbody(*rows)),
             Div(Button(t("subscriptions.catchup_bill"), type="submit", cls="btn btn--primary btn--sm",
                        hx_post="/subscriptions/catch-up/run"),
-                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm",
-                      style="width:200px"),
+                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm form-input--width-lg"),
                 Button(t("subscriptions.catchup_skip"), type="submit", cls="btn btn--secondary btn--sm",
                        hx_post="/subscriptions/catch-up/skip"),
                 cls="form-actions"),
@@ -971,7 +971,7 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
             _yes_no_control(base, "auto_send", bool(sub.get("auto_send")), attrs),
             Label(_label("catchup_periods"),
                   Input(type="number", name="value", min="0", max="12", value=str(shown("catchup_periods", sub.get("catchup_periods"))),
-                        hx_patch=f"{base}/catchup_periods", style="width:80px", **attrs),
+                        hx_patch=f"{base}/catchup_periods", **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"}),
                   title=t("subscriptions.catchup_window_title")),
             _yes_no_control(base, RECOGNIZE_FIELD, bool(sub.get(RECOGNIZE_FIELD)), attrs) if defers else "",
             style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center",
@@ -1054,7 +1054,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
         qty = _quantity_text(li.get("quantity"))
         return Tr(Td(li.get("description") or EMPTY), Td(qty, cls="cell--number"),
                   Td(Input(type="number", value=qty, min="0", step="any", data_line=li["line_id"],
-                           cls="form-input form-input--sm amend-qty", style="width:90px"), cls="cell--number"))
+                           cls="form-input form-input--sm form-input--width-sm amend-qty"), cls="cell--number"))
 
     def _change_row(a: dict) -> FT:
         shown_lines = ", ".join(f"{by_id.get(li.get('line_id'), li.get('description') or EMPTY)}: "
@@ -1249,7 +1249,7 @@ def _subscriber_form(plans: list[dict], state: dict) -> FT:
                 "plan_id", [(p.get("id") or p.get("entity_id", ""), p.get("name") or p.get("sku") or "") for p in plans],
                 aria_label=t("subscriptions.plan"))),
             label("subscriptions.seats", Input(type="number", name="seats", value="1", min="1", step="1",
-                                               cls="form-input", style="width:80px")),
+                                               cls="form-input form-input--width-xs")),
             label("subscriptions.trial_end", Input(type="date", name="trial_end", cls="form-input")),
             Button(t("page.new_subscriber"), type="submit", cls="btn btn--primary"),
             style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end",
@@ -1645,11 +1645,11 @@ def setup_routes(app) -> None:
         search_url = "/subscriptions/search?" + urlencode({k: v for k, v in {
             "direction": direction, "status": status, "review": "1" if review else "", "kind": kind}.items() if v})
 
+        search = search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
+                            url=search_url)
         content = Div(
-            page_header(
+            list_page_header(
                 title,
-                search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
-                           url=search_url, label=t(f"subscriptions.search_{side}")),
                 _new_button(state, "btn btn--primary"),
                 Button(t("btn.generate_all_due"), hx_get=f"/subscriptions/due?direction={direction}",
                        hx_target="#sub-due-panel", hx_swap="innerHTML", cls="btn btn--secondary"),
@@ -1658,6 +1658,10 @@ def setup_routes(app) -> None:
                 (A(t("settings_sales.tab_numbering"), href=safe_url(f"{path}?tab=numbering&direction={side}"),
                    cls="btn btn--secondary") if can_number else ""),
             ),
+            filter_panel(path, filter_field(t(f"subscriptions.search_{side}"), search,
+                                            field_id="search-input", wide=True),
+                         reset_href=f"{path}?{urlencode({'direction': direction})}",
+                         panel_id="subscription-filters"),
             *_list_banners(catch_up, summary),
             *[Div(error, cls="flash flash--warning") for error in banner_errors],
             _review_banner(all_items, state),
@@ -1667,7 +1671,7 @@ def setup_routes(app) -> None:
             cards,
             table,
             pagination(page, total, per_page, path, extra),
-            cls="page-content",
+            cls="page-content list-page",
         )
         return await base_shell(content, title=title, request=request, nav_active=nav_key)
 

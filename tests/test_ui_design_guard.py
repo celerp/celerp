@@ -41,7 +41,6 @@ INLINE_PX_BASELINE = {
     "ui/routes/settings_payments.py": 10,
     "ui/routes/settings_inventory.py": 8,
     "ui/routes/account.py": 7,
-    "ui/routes/subscriptions.py": 7,
     "ui/routes/csv_import.py": 6,
     "ui/routes/docs_import.py": 4,
     "ui/routes/auth.py": 3,
