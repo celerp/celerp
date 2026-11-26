@@ -1803,8 +1803,10 @@ def setup_routes(app):
                 data_status=status or "unknown",
             )
 
-        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False) -> FT:
+        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False, *, matched: bool = False) -> FT:
             return Button(
+                icon("check") if matched else "",
+                " " if matched else "",
                 label,
                 type="button",
                 cls=f"flash {flash_cls} bulk-filter-btn{' is-active' if active else ''}",
@@ -1815,7 +1817,7 @@ def setup_routes(app):
         return Div(
             Div(
                 _filter_btn(f"All {len(report)}", "all", "flash--muted", active=True),
-                _filter_btn(f"✓ {n_matched} matched", "ok", "flash--success"),
+                _filter_btn(f"{n_matched} matched", "ok", "flash--success", matched=True),
                 _filter_btn(f"{n_unmatched} unmatched", "unmatched", "flash--warning") if n_unmatched else "",
                 _filter_btn(f"{n_errors} errors", "error", "flash--error") if n_errors else "",
                 cls="bulk-result-summary",
@@ -2979,12 +2981,15 @@ def _cat_schema_display_cell(category: str, idx: int, field: str, f: dict) -> FT
     from urllib.parse import quote
     enc = quote(category, safe="")
 
-    # Boolean fields: ✓ / – icons
     if field in _BOOL_FIELDS:
         checked = bool(f.get(field))
-        icon = Span("✓", cls="cell-bool-check") if checked else Span("–", cls="cell-bool-dash")
+        indicator = Span(
+            icon("check" if checked else "x"),
+            cls="cell-bool-check" if checked else "cell-bool-dash",
+            role="img", aria_label=t("settings.yes" if checked else "settings.no"),
+        )
         return Td(
-            icon,
+            indicator,
             title=t("settings.click_to_edit"),
             hx_get=f"/settings/cat-schema/{enc}/{idx}/{field}/edit",
             hx_target="this", hx_swap="outerHTML", hx_trigger="click",

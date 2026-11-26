@@ -1206,7 +1206,7 @@ def setup_routes(app):
         except Exception as exc:
             # _try_s3_connect already maps every outcome to a safe translated
             # RuntimeError message; str(exc) here is never a raw driver error.
-            return Span(f"✗ {exc}", cls="infra-test-result--err")
+            return Span(icon("x"), " ", str(exc), cls="infra-test-result--err")
 
     @app.post("/settings/cloud/save-infra")
     async def cloud_save_infra(request: Request):

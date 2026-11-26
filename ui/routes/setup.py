@@ -473,6 +473,9 @@ def _activating_form(lang: str = "en") -> FT:
               id="activating-failed", cls="auth-alt-action", hidden=True),
             cls="activating-body",
         ),
+        Template(icon("check"), id="setup-module-done"),
+        Template(icon("x"), id="setup-module-error"),
+        Template(icon("hourglass"), id="setup-module-pending"),
         Script("""
 (function() {
   var CFG = JSON.parse(document.currentScript.dataset.cfg);
@@ -518,7 +521,12 @@ def _activating_form(lang: str = "en") -> FT:
       var li = document.createElement('li');
       var state = m.running ? 'done' : (failed ? 'error' : 'pending');
       li.className = 'activating-module activating-module--' + state;
-      li.textContent = (m.running ? '✓' : (failed ? '✗' : '◌')) + ' ' + (m.label || m.name);
+      var indicator = document.createElement('span');
+      indicator.setAttribute('role', 'img');
+      indicator.setAttribute('aria-label', CFG.moduleStatus[state]);
+      indicator.appendChild(document.getElementById('setup-module-' + state).content.cloneNode(true));
+      li.textContent = ' ' + (m.label || m.name);
+      li.prepend(indicator);
       list.appendChild(li);
     }
     modulesEl.appendChild(list);
@@ -586,7 +594,10 @@ def _activating_form(lang: str = "en") -> FT:
   // Give the /system/restart background task ~600ms to fire before first poll
   setTimeout(poll, 600);
 })();
-""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang)})),
+""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
+                    'moduleStatus': {'done': t('settings.running', lang),
+                                     'error': t('settings.failed', lang),
+                                     'pending': t('settings.pending', lang)}})),
         cls="auth-card",
     )
 

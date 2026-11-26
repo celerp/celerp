@@ -20,6 +20,7 @@ from ui.components.attrs import hx_vals
 from ui.components.shell import secret_input
 from ui.components.activity import relative_time
 from ui.components.table import doc_href
+from ui.components.icons import icon as status_icon
 from ui.i18n import get_lang, refusal_text, t
 from ui.routes.settings import _check_permission, _token, authorize_in_process
 from ui.security import is_safe_authorize_url
@@ -915,7 +916,8 @@ def _connector_card(
     elif coming_soon:
         status_badge = Span(t("connectors.coming_soon", lang), cls="connector-badge connector-badge--soon")
     else:
-        status_badge = Span("○ " + t("connectors.not_connected", lang), cls="connector-badge connector-badge--idle")
+        status_badge = Span(status_icon("hourglass"), " ", t("connectors.not_connected", lang),
+                            cls="connector-badge connector-badge--idle")
 
     # ── Synced entities pills ─────────────────────────────────────────────────
     entity_pills = Div(
@@ -1925,9 +1927,10 @@ def setup_routes(app):
             await _kickoff_connector_sync(company_id, platform, token)
         except APIError as exc:
             return (_connect_required(platform, exc, lang)
-                    or Span(f"✗ {refusal_text(exc.detail) or exc.detail}", cls="flash flash--warning"))
+                    or Span(status_icon("x"), " ", refusal_text(exc.detail) or str(exc.detail),
+                            cls="flash flash--warning"))
         except Exception as exc:
-            return Span(f"✗ {exc}", cls="flash flash--warning")
+            return Span(status_icon("x"), " ", str(exc), cls="flash flash--warning")
 
         # Force the first poll so the view picks up the in-progress rows the background
         # task is writing.
@@ -2258,7 +2261,7 @@ def setup_routes(app):
             result = await store_connector_credentials(
                 token, platform, consumer_key, consumer_secret, store_url)
         except Exception as exc:
-            return _connect_refused(platform, _connect_required(platform, exc, lang) or f"✗ {exc}")
+            return _connect_refused(platform, _connect_required(platform, exc, lang) or Span(status_icon("x"), " ", str(exc), cls="flash flash--warning"))
 
         if not result.get("ok"):
             # Surface a failed store rather than silently rendering "connected".
