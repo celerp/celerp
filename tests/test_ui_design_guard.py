@@ -23,7 +23,6 @@ UNDEFINED_ALLOWED = {"filter-reset"}
 
 # Inline style px values per file after batch 09. Lower a number when a file drops some; never raise it.
 INLINE_PX_BASELINE = {
-    "ui/routes/settings.py": 46,
     "ui/routes/settings_cloud.py": 21,
     "ui/routes/documents.py": 11,
     "ui/components/shell.py": 17,

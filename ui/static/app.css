@@ -1769,6 +1769,31 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 
 /* ─── Utility classes ─────────────────────────────────────────────────── */
 /* Spacing: margin */
+.settings-section-offset { margin-top: 12px; }
+.settings-section-copy { margin-bottom: 12px; }
+.settings-edit-wide { max-width: 400px; }
+.settings-cloud-activate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin-top: 12px; }
+.settings-inline-summary { display: flex; align-items: center; margin-bottom: 16px; }
+.settings-inline-status { display: flex; align-items: center; margin-top: 12px; }
+.settings-relay-intro { margin: 0 0 12px; }
+.settings-relay-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.settings-relay-choice-row { display: flex; gap: 8px; align-items: center; }
+.settings-relay-heading { margin: 0 0 16px; }
+.settings-action-group { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; }
+.settings-edit-narrow { max-width: 320px; }
+.settings-form-notice { margin: 8px 0; }
+.settings-inline-indicator { margin-left: 12px; display: none; }
+.settings-relay-choice { margin-right: 10px; flex-shrink: 0; }
+.settings-relay-option-copy { display: flex; flex-direction: column; gap: 2px; }
+.settings-message-end { margin: 0 0 10px; }
+.settings-email-input { width: 260px; }
+.settings-free-tier-list { margin: 6px 0 0; padding-left: 20px; }
+.settings-backup-option { display: flex; align-items: center; gap: 6px; font-weight: normal; }
+.settings-relay-option-title { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+.settings-verification-code { width: 120px; letter-spacing: 4px; font-size: 1.1em; }
+.settings-free-tier-badge { margin-right: 6px; }
+.settings-relay-tier { margin-left: 10px; font-size: 0.85em; }
+.settings-free-tier-copy { margin: 4px 0 0; }
 .mt-xs { margin-top: var(--spacing-xs); }
 .mt-sm { margin-top: var(--spacing-sm); }
 .mt-md { margin-top: var(--spacing-md); }
