@@ -1809,6 +1809,11 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .settings-payments-benefits { margin: 0 0 20px; line-height: 1.9; }
 .settings-payments-footnote { margin-top: 14px; max-width: 400px; line-height: 1.6; }
 .settings-payments-fine-print { margin-top: 12px; max-width: 400px; font-size: 0.7rem; color: #9aa0b5; }
+.settings-unit-notice { display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin-bottom: 8px; }
+.settings-auto-unit { color: var(--c-text2); font-size: 12px; }
+.settings-unit-prompt { font-size: 13px; }
+.settings-inventory-hint { max-width: 280px; margin-bottom: 12px; }
+.settings-link-row { display: flex; gap: 8px; }
 .mt-xs { margin-top: var(--spacing-xs); }
 .mt-sm { margin-top: var(--spacing-sm); }
 .mt-md { margin-top: var(--spacing-md); }

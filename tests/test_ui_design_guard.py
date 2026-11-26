@@ -27,8 +27,6 @@ INLINE_PX_BASELINE = {
     "ui/components/shell.py": 17,
     "ui/components/files.py": 15,
     "ui/routes/modules_page.py": 11,
-    "ui/routes/settings_inventory.py": 8,
-    "ui/routes/account.py": 7,
     "ui/routes/csv_import.py": 6,
     "ui/routes/docs_import.py": 4,
     "ui/routes/auth.py": 3,
