@@ -68,6 +68,12 @@
   --spacing-md: 16px;
   --spacing-lg: 24px;
   --spacing-xl: 32px;
+  /* UI kit sizes: filter panels, status cards and document card tables (list_page.py, cards.py) */
+  --control-h: 35px;        /* inputs, selects and buttons in a filter panel */
+  --filter-gap: 12px 16px;  /* between filters: row, then column */
+  --panel-pad: 12px 14px;   /* filter panel */
+  --card-pad: 10px 14px;    /* status card */
+  --cell-pad: 6px 14px;     /* table cells inside a document card */
   /* Semantic aliases */
   --color-primary: var(--c-accent);
   --color-success: var(--c-green);
@@ -1560,10 +1566,10 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .cell-input--xxs { max-width: 60px; font-size: 12px; }
 
 /* ─── Status cards ────────────────────────────────────────────────────── */
-.status-cards { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.status-cards { display: flex; gap: var(--spacing-sm); margin-bottom: var(--spacing-md); flex-wrap: wrap; }
 .status-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
-  padding: 10px 14px; text-decoration: none; color: var(--c-text); cursor: pointer;
+  padding: var(--card-pad); text-decoration: none; color: var(--c-text); cursor: pointer;
   transition: border-color 0.15s, background 0.15s; display: flex; flex-direction: column; gap: 2px;
   min-width: 100px;
 }
@@ -1603,17 +1609,17 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-page .status-card--blue .status-card-label::before { background: var(--c-accent); }
 .list-page .status-card-count { font-size: 22px; }
 .list-page .list-filters {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin-bottom: 16px;
-  padding: 12px 14px; background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--filter-gap); margin-bottom: var(--spacing-md);
+  padding: var(--panel-pad); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
 }
-.list-page .filter-field { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
+.list-page .filter-field { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 140px; }
 .list-page .filter-field--wide { flex: 1 1 240px; }
 .list-page .filter-field[hidden] { display: none; }
 .list-page .filter-field-label { font-size: 11px; color: var(--c-text2); font-weight: 500; }
 .list-page .list-filters .form-input,
-.list-page .list-filters .search-input { height: 35px; }
-.list-page .filter-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.list-page .filter-actions .btn { height: 35px; }
+.list-page .list-filters .search-input { height: var(--control-h); }
+.list-page .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
+.list-page .filter-actions .btn { height: var(--control-h); }
 .list-page .filter-actions [hidden] { display: none; }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
@@ -3786,8 +3792,8 @@ svg[aria-hidden="true"] { vertical-align: -0.125em; flex-shrink: 0; }
 /* Document cards with a table (GL Impact, Related records, History): one header, the table
    flush with the card, cells padded like the card's own rows. */
 .doc-section .doc-card-table, .doc-section .history-table { width: 100%; border: 0; border-radius: 0; }
-.doc-section .doc-card-table td, .doc-section .history-table td { padding: 6px 14px; font-size: 12px; }
-.doc-section .doc-card-table th, .doc-section .history-table th { padding: 6px 14px; text-align: center; }
+.doc-section .doc-card-table td, .doc-section .history-table td { padding: var(--cell-pad); font-size: 12px; }
+.doc-section .doc-card-table th, .doc-section .history-table th { padding: var(--cell-pad); text-align: center; }
 .doc-section .doc-card-table th.cell--number { text-align: right; }
 .doc-section .doc-card-subtitle { font-size: 12px; font-weight: 600; color: var(--c-text2); margin: 0; padding: 8px 14px 4px; }
 .doc-section .doc-card-group + .doc-card-group { border-top: 1px solid var(--c-border); }
