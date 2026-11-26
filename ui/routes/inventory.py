@@ -31,6 +31,7 @@ from ui.components.item_fields import LEGACY_CORE_KEYS, core_field_key, item_det
 from ui.components.files import files_error, files_section as _shared_files_section, files_session_expired
 from ui.components.operation_key import kept_operation_key, operation_key_vals, required_operation_key
 from ui.components.shell import base_shell, minimal_shell, module_active, page_header, search_help, toast_header, page_title
+from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.encode import (
     as_js,
     call,
@@ -1473,23 +1474,27 @@ def setup_routes(app):
         ) if v}
         _search_url = "/inventory/content" + (f"?{urlencode(_search_filters)}" if _search_filters else "")
 
+        search = search_bar(
+            placeholder=t("msg.search_inventory_placeholder", lang),
+            target="#inventory-content",
+            url=_search_url,
+            help=search_help(lang, panel_id="page-search-help-panel"),
+            value=p.get("q", ""),
+        )
+        search_label = t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang)
+        # A menu entry fixes the status view (Sold, Archived...), so Reset keeps it and clears the rest.
+        reset_href = "/inventory" + (f"?{urlencode({'status': p['status']})}" if p.get("status") else "")
         return await base_shell(
-            page_header(
-                t("page.inventory", lang),
-                search_bar(
-                    placeholder=t("msg.search_inventory_placeholder", lang),
-                    target="#inventory-content",
-                    url=_search_url,
-                    help=search_help(lang, panel_id="page-search-help-panel"),
-                    label=t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang),
-                    value=p.get("q", ""),
-                ),
-                _inventory_toolbar(p, _settings, _role, lang),
+            Div(
+                list_page_header(t("page.inventory", lang), _inventory_toolbar(p, _settings, _role, lang)),
+                filter_panel("/inventory", filter_field(search_label, search, field_id="search-input", wide=True),
+                             reset_href=reset_href, lang=lang, panel_id="inventory-filters"),
+                content,
+                Script(_SPLIT_DELTA_JS),
+                Script(_BULK_SPLIT_JS),
+                Script(_BULK_TRANSFORM_JS),
+                cls="list-page",
             ),
-            content,
-            Script(_SPLIT_DELTA_JS),
-            Script(_BULK_SPLIT_JS),
-            Script(_BULK_TRANSFORM_JS),
             title=page_title("nav.inventory"),
             nav_active="inventory",
             lang=lang,
@@ -3904,8 +3909,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             *[Option(category_label(c, category_names.get(c)), value=c, selected=(c == parent_category))
               for c in categories],
             name="child_category",
-            cls="form-input form-input--sm",
-            style="min-width:160px",
+            cls="form-input form-input--sm split-child-category",
         )
 
         # Weight and pieces columns always shown (may be empty if item has no value)
@@ -8275,7 +8279,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Div(
             # Batch Split submits via JS; onsubmit guard blocks accidental Enter submission.
             Form(
-                Strong(t("inv.batch_split"), cls="action-card-title", style="margin-bottom:4px"),
+                Strong(t("inv.batch_split"), cls="action-card-title batch-split-title"),
                 Div(
                     Input(type="number", name="batch_qty",
                           placeholder=t("inventory.ph_per_child", unit=sell_by_label),

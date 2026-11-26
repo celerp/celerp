@@ -87,15 +87,15 @@ def test_the_stock_merge_journey_fits_a_phone_screen(page, ui_server, fresh_comp
     page.wait_for_selector(".topbar select.company-switcher-select", state="attached",
                            timeout=8000)
     _fits(page, "inventory list")
+    label_selector = '.list-filters label[for="search-input"]'
     for selector in ("select.company-switcher-select", ".sidebar-toggle", ".global-search-input",
-                     "#search-input", ".search-scope-label"):
+                     "#search-input", label_selector):
         _on_screen(page, selector, "inventory list")
-    label, box = (page.locator(s).first.bounding_box() for s in (".search-scope-label", "#search-input"))
-    assert abs((label["x"] + label["width"] / 2) - (box["x"] + box["width"] / 2)) <= 2, (
-        "the search label is not centred over its box")
-
-    # The search box fills its row on a phone.
-    assert page.locator("#search-input").bounding_box()["width"] >= 0.75 * width
+    label = page.locator(label_selector).bounding_box()
+    search = page.locator("#search-input").bounding_box()
+    assert 0 <= search["y"] - (label["y"] + label["height"]) <= 6
+    assert abs(label["x"] - search["x"]) <= 2
+    assert search["width"] >= 200
 
     # A tab strip wider than the screen is a strip the user swipes, and every tab in it,
     # the current one included, can be brought into view.

@@ -1,11 +1,6 @@
 # Copyright (c) 2026 Noah Severs. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""The inventory, documents and lists page headers read cleanly on a phone and a desktop window, in English
-and German (900 is a window narrow enough to wrap the header beside the sidebar):
-no control overlaps another, the search caption (in the header on inventory, in the filters panel
-on the list page kit's documents and lists) sits directly above its
-box, the box keeps room to type (and on a phone shows its placeholder whole), and every type tab
-can be brought fully into view."""
+"""List kit headers, search fields and inventory tabs fit on phone and desktop in English and German."""
 from __future__ import annotations
 
 import pytest
@@ -25,77 +20,20 @@ _PLACEHOLDER_FIT_JS = """(el) => {
 }"""
 
 
-# Every header box, read together once fonts have loaded and the layout has had two
-# frames to settle, so no box is measured against a different layout than another.
-_HEADER_BOXES_JS = """async (header) => {
-  await document.fonts.ready;
-  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const box = el => { const r = el.getBoundingClientRect();
-    return {x: r.x, y: r.y, width: r.width, height: r.height}; };
-  const boxes = {title: box(header.querySelector('.page-title')),
-                 caption: box(header.querySelector('.search-scope-label')),
-                 search: box(header.querySelector('#search-input'))};
-  // The inventory toolbar groups its buttons in a wrapper the status view swaps; count the shown ones.
-  for (const b of header.querySelectorAll('.page-actions .btn')) if (b.getClientRects().length) boxes['button ' + b.innerText] = box(b);
-  return boxes;
-}"""
-
-
 def _overlap(a: dict, b: dict) -> bool:
     return (a["x"] < b["x"] + b["width"] - 0.5 and b["x"] < a["x"] + a["width"] - 0.5
             and a["y"] < b["y"] + b["height"] - 0.5 and b["y"] < a["y"] + a["height"] - 0.5)
 
 
-def _open(page: Page, ui_server: str, lang: str, width: int, path: str = "/inventory",
-          search: str = ".page-header #search-input") -> None:
+def _open(page: Page, ui_server: str, lang: str, width: int, path: str = "/inventory") -> None:
     page.context.add_cookies([{"name": "celerp_lang", "value": lang, "url": ui_server}])
     page.set_viewport_size({"width": width, "height": 800})
     page.goto(path)
-    page.wait_for_selector(search, state="visible")
+    page.wait_for_selector(".list-filters #search-input", state="visible")
     page.wait_for_load_state("load")
     wait_for_topbar(page)
 
 
-@pytest.mark.parametrize("path", ["/inventory"])
-@pytest.mark.parametrize("lang", ["en", "de"])
-@pytest.mark.parametrize("width", [390, 900, 1280])
-def test_list_page_header_stacks_without_overlap(page: Page, fresh_company, ui_server, lang, width, path):
-    _open(page, ui_server, lang, width, path)
-    header = page.locator(".page-header")
-    boxes = header.evaluate(_HEADER_BOXES_JS)
-    assert len(boxes) >= 6, boxes.keys()
-
-    for name, b in boxes.items():
-        assert b["x"] >= 0 and b["x"] + b["width"] <= width + 0.5, f"{name} off screen: {b}"
-    names = sorted(boxes)
-    for i, a in enumerate(names):
-        for other in names[i + 1:]:
-            assert not _overlap(boxes[a], boxes[other]), f"{a} overlaps {other}: {boxes[a]} {boxes[other]}"
-
-    cap, search, title = boxes["caption"], boxes["search"], boxes["title"]
-    assert search["width"] >= 200, f"search box too narrow to type in: {search}"
-    assert 0 <= search["y"] - (cap["y"] + cap["height"]) <= 6, f"caption not directly above the box: {cap} {search}"
-    assert cap["x"] < search["x"] + search["width"] and search["x"] < cap["x"] + cap["width"]
-    fit = header.locator("#search-input").evaluate(_PLACEHOLDER_FIT_JS)
-    if width == 390:
-        assert fit["need"] <= fit["have"] + 1, f"placeholder '{fit['text']}' is cut: {fit}"
-    else:
-        # The desktop box keeps its width; a longer placeholder ends in a visible ellipsis.
-        assert fit["need"] <= fit["have"] + 1 or fit["overflow"] == "ellipsis", fit
-    if width == 390:
-        # Phone: title, then caption over a full-width search, then the buttons.
-        assert cap["y"] >= title["y"] + title["height"], f"caption crowds the title: {title} {cap}"
-        content = page.locator(".main-content").evaluate(
-            "el => { const cs = getComputedStyle(el); return el.clientWidth"
-            " - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); }")
-        assert search["width"] >= content - 1, f"search not full width: {search['width']} of {content}"
-        for name, b in boxes.items():
-            if name.startswith("button"):
-                assert b["y"] >= search["y"] + search["height"], f"{name} not below the search: {b}"
-
-
-# The documents and lists pages are on the list page kit: the header holds the title, its summary
-# and the buttons, and the search is the first field of the filters panel under it.
 _KIT_BOXES_JS = """async (main) => {
   await document.fonts.ready;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -109,15 +47,16 @@ _KIT_BOXES_JS = """async (main) => {
   for (const b of header.querySelectorAll('.page-actions .btn')) if (b.getClientRects().length) boxes['button ' + b.innerText] = box(b);
   return {header: boxes, whole: box(header), filters: box(main.querySelector('.list-filters')),
           caption: box(main.querySelector('label[for="search-input"]')),
+          help: main.querySelector('.list-filters .global-search-help')?.getBoundingClientRect().toJSON(),
           search: box(main.querySelector('.list-filters #search-input'))};
 }"""
 
 
-@pytest.mark.parametrize("path", ["/docs", "/lists"])
+@pytest.mark.parametrize("path", ["/inventory", "/docs", "/lists"])
 @pytest.mark.parametrize("lang", ["en", "de"])
 @pytest.mark.parametrize("width", [390, 900, 1280])
 def test_list_page_kit_header_and_search_without_overlap(page: Page, fresh_company, ui_server, lang, width, path):
-    _open(page, ui_server, lang, width, path, search=".list-filters #search-input")
+    _open(page, ui_server, lang, width, path)
     got = page.locator(".main-content").evaluate(_KIT_BOXES_JS)
     boxes = got["header"]
     assert any(name.startswith("button") for name in boxes), boxes.keys()
@@ -135,6 +74,11 @@ def test_list_page_kit_header_and_search_without_overlap(page: Page, fresh_compa
     assert search["width"] >= 200, f"search box too narrow to type in: {search}"
     assert 0 <= search["y"] - (cap["y"] + cap["height"]) <= 6, f"caption not directly above the box: {cap} {search}"
     assert cap["x"] < search["x"] + search["width"] and search["x"] < cap["x"] + cap["width"]
+    if path == "/inventory":
+        help_button = got["help"]
+        assert search["x"] <= help_button["x"]
+        assert help_button["x"] + help_button["width"] <= search["x"] + search["width"]
+
     # The panel's field is narrower than the header's full-width phone box, so a long placeholder
     # (German on a phone) ends in a visible ellipsis rather than being cut.
     fit = page.locator(".list-filters #search-input").evaluate(_PLACEHOLDER_FIT_JS)

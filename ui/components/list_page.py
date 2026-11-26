@@ -43,9 +43,16 @@ def list_page_header(title: str, *actions, summary="") -> object:
     return page_header(title, *actions, summary=summary)
 
 
+def _holds_id(ft, element_id: str) -> bool:
+    if getattr(ft, "attrs", {}).get("id") == element_id:
+        return True
+    return any(_holds_id(child, element_id) for child in getattr(ft, "children", ()) if hasattr(child, "attrs"))
+
+
 def filter_field(label: str, control, *, field_id: str, wide: bool = False) -> object:
-    """One filter: its label above its control, the label tied to the control by id."""
-    if not control.attrs.get("id"):
+    """One filter: its label above its control, the label tied to the control by id. A control
+    wrapped with extras (a search box with its help button) keeps its own id on the input."""
+    if not control.attrs.get("id") and not _holds_id(control, field_id):
         control.attrs["id"] = field_id
     return Div(
         Label(label, fr=field_id, cls="filter-field-label"),

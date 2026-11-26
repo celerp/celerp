@@ -1615,6 +1615,10 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .filter-field-label { font-size: 11px; color: var(--c-text2); font-weight: 500; }
 .list-filters .form-input,
 .list-filters .search-input { height: var(--control-h); }
+.list-filters .page-search-wrap { width: fit-content; max-width: 100%; }
+@media (max-width: 768px) {
+  .list-filters .page-search-wrap { width: 100%; }
+}
 .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
@@ -2500,6 +2504,8 @@ th.cell--right { text-align: right !important; }
 .action-card { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 10px 12px; background: var(--c-bg2); }
 .action-card--disabled { opacity: 0.55; cursor: not-allowed; }
 .action-card-title { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.action-card-title.batch-split-title { margin-bottom: var(--spacing-xs); }
+.form-input.split-child-category { min-width: 160px; }
 .action-card-hint { font-size: 11px; color: var(--c-muted, #888); margin: 0; }
 .action-card-row { display: flex; gap: 6px; align-items: center; }
 .action-card-row .form-input--sm { flex: 1; min-width: 0; }
