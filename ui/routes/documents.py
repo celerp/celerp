@@ -9086,6 +9086,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             # tax as a whole, celerpAddLine gives the line the other lines' taxes instead
             # (_celerpApplyDefaultTaxes), which a removal on the page can change live.
             Template(_li_empty_row(None), id="line-row-tpl"),
+            Template(icon("check"), id="doc-status-check"),
+            Template(icon("x"), id="doc-status-x"),
             Div(
                 Span(icon("camera"), cls="scan-bar-icon"),
                 Input(type="text", id="scan-bar-input", placeholder=_scan_placeholder,
@@ -9093,7 +9095,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # Scans accumulate as a comma list (Enter appends a comma, never a request) and the
                 # whole run submits with this one button, on lists and documents alike.
                 Button(_scan_btn, type="button", id="scan-bar-add", cls="btn btn--primary btn--sm"),
-                Span("", id="scan-bar-status", cls="scan-bar-status"),
+                Span("", id="scan-bar-status", cls="scan-bar-status", role="status"),
                 cls="scan-bar",
             ),
             Div(
@@ -9142,7 +9144,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # other building list, so it keeps the "Add item" affordance alongside scan-to-add.
                 Button(t("btn._add_item"), type="button", cls="btn btn--secondary",
                        onclick="celerpAddLine()") if not pol["counting"] else None,
-                Span("", id="save-status", cls="save-status"),
+                Span("", id="save-status", cls="save-status", role="status"),
                 cls="line-actions gap-sm",
             ),
             Script("""
@@ -9269,12 +9271,29 @@ async function _celerpPickerError(resp) {
     try { const body = await resp.json(); if (body && body.error) return body.error; } catch (e) {}
     return _L.lookup_error;
 }
+/* Clone only the server-rendered SVG. A scan result is always plain text. */
+function _celerpShowStatus(target, name, text, label) {
+    const template = document.getElementById('doc-status-' + name);
+    const svg = template.content.firstElementChild.cloneNode(true);
+    svg.setAttribute('data-status-icon', name);
+    if (label) {
+        svg.removeAttribute('aria-hidden');
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', label);
+    }
+    target.replaceChildren(svg);
+    if (text) {
+        const message = document.createElement('span');
+        message.textContent = text;
+        target.append(' ', message);
+    }
+}
 /* The one way the page shows that a save or lookup stored nothing (stale, failed, refused, lines
    unsaved): on its save status and in a toast, so it reaches the user wherever it started, a dialog
    over the page included. */
 function _celerpSaveRefused(text) {
     const statusEl = document.getElementById('save-status');
-    if (statusEl) { statusEl.textContent = '\u2717 ' + text; statusEl.style.color = 'red'; celerpTryAgain(statusEl); }
+    if (statusEl) { _celerpShowStatus(statusEl, 'x', text); statusEl.style.color = 'red'; celerpTryAgain(statusEl); }
     if (window.celerpToast) celerpToast(text, 'error');
 }
 /* ── Barcode scan bar ── */
@@ -9356,21 +9375,21 @@ function _celerpSaveRefused(text) {
                         if (refreshed) {
                             // Rows are current again and Add re-enables in finally: the operator can
                             // carry on, so let the notice clear on its own.
-                            scanStatus.textContent = '✗ ' + _L.scan_run_committed;
+                            _celerpShowStatus(scanStatus, 'x', _L.scan_run_committed);
                             _clearStatusSoon();
                         } else {
                             // Refresh failed: Add stays locked (keepAddLocked) so no submission runs
                             // against stale rows. Leave the reload instruction on screen - clearing it
                             // would hide the only guidance while the field is unusable.
                             keepAddLocked = true;
-                            scanStatus.textContent = '✗ ' + _L.scan_reload_needed;
+                            _celerpShowStatus(scanStatus, 'x', _L.scan_reload_needed);
                             celerpTryAgain(scanStatus);
                         }
                         return;
                     }
                     // Any other rejection (a closed, void, or locked record) committed nothing, so keep the field AND the
                     // key for a plain retry.
-                    scanStatus.textContent = '✗ ' + (typeof detail === 'string' ? detail : _L.scan_error);
+                    _celerpShowStatus(scanStatus, 'x', (typeof detail === 'string' ? detail : _L.scan_error));
                     celerpTryAgain(scanStatus);
                     scanStatus.className = 'scan-bar-status scan-bar-status--err';
                     _clearStatusSoon();
@@ -9380,7 +9399,7 @@ function _celerpSaveRefused(text) {
             } catch (err) {
                 // The request never completed: the run may or may not have committed. Keep the field and
                 // the run_key so a retry reuses it and the backend refuses to add the same lines twice.
-                scanStatus.textContent = '✗ ' + _L.scan_error;
+                _celerpShowStatus(scanStatus, 'x', _L.scan_error);
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
                 _clearStatusSoon();
                 return;
@@ -9392,11 +9411,11 @@ function _celerpSaveRefused(text) {
             const failed = data.failed || [];
             if (failed.length) {
                 scanInput.value = failed.map(f => f.code).join(', ');
-                scanStatus.textContent = '✗ ' + failed.map(f => f.label).join('; ');
+                _celerpShowStatus(scanStatus, 'x', failed.map(f => f.label).join('; '));
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
             } else {
                 scanInput.value = '';
-                scanStatus.textContent = '✓ ' + ((data.added || []).join('; ') || _L.scan_added);
+                _celerpShowStatus(scanStatus, 'check', ((data.added || []).join('; ') || _L.scan_added));
                 scanStatus.className = 'scan-bar-status scan-bar-status--ok';
             }
             // Best-effort: refresh the visible lines. A failure here never resurrects the pruned codes -
@@ -9424,7 +9443,7 @@ function _celerpSaveRefused(text) {
                     }
                     return await performScan();
                 }).catch(() => {
-                    scanStatus.textContent = '✗ ' + _L.save_failed;
+                    _celerpShowStatus(scanStatus, 'x', _L.save_failed);
                     celerpTryAgain(scanStatus);
                     scanStatus.className = 'scan-bar-status scan-bar-status--err';
                     return false;
@@ -10574,7 +10593,7 @@ async function _celerpRefreshHeldBadges() {
             statusEl.style.color = 'var(--c-amber-dark)';
             return true;
         }
-        statusEl.textContent = '✓';
+        _celerpShowStatus(statusEl, 'check', '', _L.saved);
         statusEl.style.color = '';
         setTimeout(() => { statusEl.textContent = ''; }, 1500);
         return true;
@@ -11154,7 +11173,7 @@ async function celerpCsvImport(input, entityId) {
                 "docId": entity_id or '',
                 "isDraft": str('true' if is_draft else 'false'),
                 "canEditLines": bool(can_edit_lines),
-                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
+                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'saved': t('msg.saved'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
                 "statusBadge": {k: {'label': t(v[0]), 'cls': v[1]} for k, v in _STATUS_BADGE.items()},
             })),
             cls="lines-section",

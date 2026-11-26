@@ -254,7 +254,7 @@ def test_blank_list_quantity_aborts_save(page, ui_server, api):
 
     # A translated error shows on the save-status element (no success tick).
     status = page.locator("#save-status").text_content() or ""
-    assert status.strip() and "✓" not in status, \
+    assert status.strip() and not page.locator('#save-status svg[data-status-icon="check"]').count(), \
         f"expected a visible abort error on save-status, got {status!r}"
 
 
@@ -280,7 +280,7 @@ def test_list_quantity_zero_not_coerced_to_one(page, ui_server, api):
     # The save request fires and is rejected by the backend; no success tick.
     page.wait_for_timeout(2000)
     status = page.locator("#save-status").text_content() or ""
-    assert "✓" not in status, \
+    assert not page.locator('#save-status svg[data-status-icon="check"]').count(), \
         f"stocked zero must not save successfully; save-status was {status!r}"
 
     # Stored state is untouched: still the seeded value, never coerced to one.

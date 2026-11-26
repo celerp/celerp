@@ -80,7 +80,7 @@ def test_scan_run_conflict_refreshes_list_without_auto_resubmit(page, ui_server,
     # run key is retained for the replay. The committed row is genuinely absent from the stale DOM
     # and the tracked version has not moved - the state the conflict refresh must actually repair.
     page.wait_for_function(
-        "() => (document.getElementById('scan-bar-status').textContent || '').startsWith('✗')",
+        "() => document.querySelector('#scan-bar-status svg[data-status-icon=\"x\"]') !== null",
         timeout=8000,
     )
     assert page.locator(f'#line-body [data-name="sku"][value="{sku_a}"]').count() == 0
