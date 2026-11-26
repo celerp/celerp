@@ -2426,7 +2426,7 @@ function sendToTypeChanged(docType, docLabel){
   updateBulkToolbar();
 })();
 """
-    # Phantom top-scrollbar: a zero-height scrollable div that mirrors .table-scroll-wrap.
+    # The top scrollbar mirrors .table-scroll-wrap. A 1px shim provides its scrollable width.
     # Only injected when the table has more than 10 rows, otherwise not needed.
     _top_scroll_js = Script("""
 (function(){
@@ -2455,7 +2455,7 @@ function sendToTypeChanged(docType, docLabel){
   new MutationObserver(syncWidth).observe(wrap, {childList: true, subtree: true, attributes: true});
 })();
 """)
-    top_scroll = Div(Div(style="height:1px"), cls="table-top-scroll") if len(rows) > 10 else None
+    top_scroll = Div(Div(cls="table-scroll-shim"), cls="table-top-scroll") if len(rows) > 10 else None
     scripts = [Script(_js, data_cfg=js_value({
         "pageKey": str(page_key), "entityType": entity_type, "schemaDefaults": _schema_defaults,
         "virtualFollowers": _virtual_followers, "autoHide": bool(auto_hide_empty)}))]

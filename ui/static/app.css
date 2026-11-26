@@ -399,6 +399,7 @@ a:hover { text-decoration: underline; }
 /* Phantom top scrollbar: mirrors .table-scroll-wrap, sits directly above the table body.
    overflow-x:auto on a zero-height div shows only the scrollbar track. */
 .table-top-scroll { overflow-x: auto; overflow-y: hidden; width: 100%; height: var(--top-scroll-h); }
+.table-scroll-shim { height: 1px; }
 /* Catalog autocomplete dropdowns must escape table overflow */
 .data-table {
   width: max-content;
