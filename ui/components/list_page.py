@@ -94,17 +94,22 @@ def period_fields(date_from: str, date_to: str, preset: str, *, lang: str | None
 
 
 def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, reset_href: str,
-                 show_apply: bool = False, lang: str | None = None, panel_id: str | None = None) -> object:
+                 show_apply: bool = False, lang: str | None = None, panel_id: str | None = None,
+                 submit_label: str | None = None) -> object:
     """The page's one filters form. hidden carries the state no field shows (sort, per page, a
     type fixed by the menu); empty values are dropped. Apply submits typed dates, so it shows
-    with the custom range (show_apply, then toggled by the Period select)."""
+    with the custom range (show_apply, then toggled by the Period select). A panel whose fields
+    do not submit on their own (typed text and dates only) passes submit_label for an
+    always-visible primary submit in Apply's place."""
     hidden_inputs = [Input(type="hidden", name=k, value=v) for k, v in (hidden or {}).items() if v]
+    submit = (Button(submit_label, type="submit", cls="btn btn--primary btn--sm") if submit_label else
+              Button(t("btn.apply", lang), type="submit", cls="btn btn--secondary btn--sm period-custom",
+                     hidden=not show_apply))
     return Form(
         *hidden_inputs,
         *fields,
         Div(
-            Button(t("btn.apply", lang), type="submit", cls="btn btn--secondary btn--sm period-custom",
-                   hidden=not show_apply),
+            submit,
             A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset"),
             cls="filter-actions",
         ),

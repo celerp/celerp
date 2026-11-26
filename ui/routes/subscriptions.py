@@ -412,7 +412,7 @@ def _schedule_section(entity_id: str, sub: dict) -> FT:
     which refuses one that would move a period already billed or skipped; the answer draws
     every element showing the schedule again (_schedule_views)."""
     base = f"/subscriptions/{entity_id}/schedule"
-    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--inline"}
+    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--sm"}
     freq = shown("frequency", sub.get("frequency"))
     interval = str(sub.get("custom_interval_days") or "")
     timing = shown("billing_timing", sub.get("billing_timing"))
@@ -652,7 +652,7 @@ def _period_actions(entity_id: str, row: dict) -> FT:
     if state == "unresolved":
         return A(t("subscriptions.review_open"), href=f"/subscriptions/{entity_id}#history-review")
     return Form(
-        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--inline",
+        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm",
               style="width:160px", required=True),
         Button(t("btn.skip"), type="submit", cls="btn btn--secondary btn--sm"),
         hx_post=f"{base}/skip", hx_swap="none", style="display:flex;gap:.25rem",
@@ -886,7 +886,7 @@ def _catch_up_card(items: list[dict], subs: dict[str, dict], results: list[dict]
                   Tbody(*rows)),
             Div(Button(t("subscriptions.catchup_bill"), type="submit", cls="btn btn--primary btn--sm",
                        hx_post="/subscriptions/catch-up/run"),
-                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--inline",
+                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm",
                       style="width:200px"),
                 Button(t("subscriptions.catchup_skip"), type="submit", cls="btn btn--secondary btn--sm",
                        hx_post="/subscriptions/catch-up/skip"),
@@ -955,7 +955,7 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
     automatic mode names when it was authorized, or in its place that it does not run because
     the authorization lapsed and how to authorize it again; setting it back to manual undoes it."""
     base = f"/subscriptions/{entity_id}/schedule"
-    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--inline"}
+    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--sm"}
     mode = shown("generation_mode", sub.get("generation_mode"))
     consents = sub.get("consents") or {}
     automation = sub["automation"]
@@ -1054,7 +1054,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
         qty = _quantity_text(li.get("quantity"))
         return Tr(Td(li.get("description") or EMPTY), Td(qty, cls="cell--number"),
                   Td(Input(type="number", value=qty, min="0", step="any", data_line=li["line_id"],
-                           cls="form-input form-input--inline amend-qty", style="width:90px"), cls="cell--number"))
+                           cls="form-input form-input--sm amend-qty", style="width:90px"), cls="cell--number"))
 
     def _change_row(a: dict) -> FT:
         shown_lines = ", ".join(f"{by_id.get(li.get('line_id'), li.get('description') or EMPTY)}: "
@@ -1074,7 +1074,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
                         Tbody(*[_line_row(li) for li in lines])),
             Div(Label(t("subscriptions.amend_effective"),
                       Input(type="date", name="effective", value=today.isoformat(), required=True,
-                            cls="form-input form-input--inline")),
+                            cls="form-input form-input--sm")),
                 Button(t("btn.change_quantities"), type="submit", cls="btn btn--primary btn--sm"),
                 cls="form-actions"),
             Script(_QUANTITIES_JS),
