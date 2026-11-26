@@ -2572,7 +2572,6 @@ th.cell--right { text-align: right !important; }
 .alloc-amount { font-weight: 500; }
 
 /* ── Filter bar ───────────────────────────────────────────────────────────── */
-.filter-bar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
 
 /* ─── Action cards grid (item detail) ─────────────────────────────── */
 .action-cards-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }

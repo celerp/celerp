@@ -100,7 +100,7 @@ def period_fields(date_from: str, date_to: str, preset: str, *, lang: str | None
     return period, date_from_field, date_to_field
 
 
-def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, reset_href: str,
+def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, reset_href: str | None,
                  show_apply: bool = False, lang: str | None = None, panel_id: str | None = None,
                  submit_label: str | None = None) -> object:
     """The page's one filters form. hidden carries the state no field shows (sort, per page, a
@@ -117,7 +117,8 @@ def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, res
         *fields,
         Div(
             submit,
-            A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset"),
+            A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset")
+            if reset_href is not None else None,
             cls="filter-actions",
         ),
         action=safe_url(action), method="get", cls="list-filters", **({"id": panel_id} if panel_id else {}),

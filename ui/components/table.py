@@ -771,6 +771,7 @@ def searchable_select(
     aria_label: str = "",
     autofocus: bool = False,
     record_type: str = "",
+    *, input_id: str | None = None,
     **htmx_attrs,
 ) -> FT:
     """
@@ -869,7 +870,7 @@ def searchable_select(
         wrap_attrs["hx_swap"] = "innerHTML"
         wrap_attrs["hx_include"] = "find .combobox-input"
 
-    text_input_extra: dict = {}
+    text_input_extra: dict = {"id": input_id} if input_id else {}
     if search_url:
         text_input_extra["name"] = "q"
     # The visible input is the control a screen reader lands on, so the accessible

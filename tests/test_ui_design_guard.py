@@ -33,7 +33,6 @@ INLINE_PX_BASELINE = {
     "ui/routes/auth.py": 3,
     "ui/routes/settings_sales.py": 3,
     "ui/routes/stars.py": 2,
-    "ui/routes/reports.py": 1,
 }
 
 _STYLE = re.compile(r"""\bstyle\s*=\s*f?("|')(.*?)(?<!\\)\1""")

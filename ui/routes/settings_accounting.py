@@ -41,6 +41,7 @@ _ACCOUNT_CODE_MAX = 32
 from ui.routes.settings import _token, _check_permission, _get_role
 from ui.routes.settings_general import _section_breadcrumb
 from ui.i18n import refusal_text, role_label, t
+from ui.components.list_page import filter_field, filter_panel
 from ui.components.encode import as_js, call, EVENT, safe_url, THIS
 
 
@@ -443,17 +444,22 @@ def _older_stock_filters(filters: dict, accounts: list[str]) -> FT:
     """The account and SKU/name filters, passed in the URL (GDR 2m)."""
     options = [("", t("older_stock.all_accounts"))] + [(a, a) for a in accounts]
     account = filters.get("account", "")
-    picker = (searchable_select("account", options, value=account, aria_label=t("older_stock.col_account"))
+    picker = (searchable_select("account", options, value=account, input_id="older-stock-account",
+                                 cls_extra="form-input", aria_label=t("older_stock.col_account"))
               if len(options) > _SEARCHABLE_AFTER else
               Select(*[Option(label, value=v, selected=v == account) for v, label in options],
                      name="account", cls="form-input", aria_label=t("older_stock.col_account")))
-    return Form(
-        Input(type="hidden", name="tab", value="older-stock"),
-        picker,
-        Input(type="search", name="q", value=filters.get("q", ""), placeholder=t("older_stock.search"),
-              cls="form-input", onkeydown="if(event.key==='Escape'){this.value='';this.blur();}"),
-        Button(t("btn.apply"), type="submit", cls="btn btn--secondary btn--sm"),
-        method="get", action="/settings/accounting", cls="filter-bar",
+    return filter_panel(
+        "/settings/accounting",
+        filter_field(t("older_stock.col_account"), picker, field_id="older-stock-account"),
+        filter_field(
+            t("older_stock.search"),
+            Input(type="search", name="q", value=filters.get("q", ""), placeholder=t("older_stock.search"),
+                  cls="form-input", onkeydown="if(event.key==='Escape'){this.value='';this.blur();}"),
+            field_id="older-stock-search", wide=True,
+        ),
+        hidden={"tab": "older-stock"}, reset_href="/settings/accounting?tab=older-stock",
+        submit_label=t("btn.apply"), panel_id="older-stock-filters",
     )
 
 
@@ -483,15 +489,23 @@ def _move_all_form(view: dict, filters: dict) -> FT | None:
     if not n:
         return None
     value = fmt_money(matching.get("value") or 0, view.get("currency"))
-    return Form(
-        _move_target(view),
+    target_id = "older-stock-move-target"
+    panel = filter_panel(
+        "/settings/accounting",
+        filter_field(t("older_stock.move_to"),
+                     _move_target(view, input_id=target_id, cls_extra="form-input"), field_id=target_id),
         Input(type="hidden", name="selection", value=matching.get("selection") or ""),
         operation_key_input(),
-        Button(t("older_stock.move_all", n=n, value=value), type="submit", cls="btn btn--sm btn--secondary"),
-        id="older-stock-move-all", cls="filter-bar",
-        hx_confirm=t("older_stock.move_all_confirm", n=n, value=value),
-        hx_post=_older_stock_url(filters, "/move-all"), hx_target="#older-stock-card", hx_swap="outerHTML",
+        reset_href=None, submit_label=t("older_stock.move_all", n=n, value=value),
+        panel_id="older-stock-move-all",
     )
+    panel.attrs.update({
+        "hx-confirm": t("older_stock.move_all_confirm", n=n, value=value),
+        "hx-post": _older_stock_url(filters, "/move-all"),
+        "hx-target": "#older-stock-card",
+        "hx-swap": "outerHTML",
+    })
+    return panel
 
 
 def _older_stock_url(filters: dict, path: str = "", **changes) -> str:

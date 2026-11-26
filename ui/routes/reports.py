@@ -22,6 +22,7 @@ from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
 from ui.components.encode import safe_url
+from ui.components.list_page import filter_field, filter_panel
 
 
 def _show_margin(request, settings: dict | None) -> bool:
@@ -697,12 +698,17 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
         hx_target="#main-content",
         hx_swap="outerHTML",
         hx_include="this",
-        cls="filter-select",
+        cls="form-input form-input--sm filter-select",
+    )
+    filters = filter_panel(
+        "/reports/expiring",
+        filter_field(t("filter.period"), days_select, field_id="expiring-days"),
+        reset_href="/reports/expiring", panel_id="expiring-filters",
     )
 
     if not items:
         return Div(
-            Div(days_select, cls="filter-bar"),
+            filters,
             empty_state_cta(t("reports.no_expiring")),
         )
 
@@ -728,10 +734,9 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
     return Div(
         Div(
             Span(t("reports.expiring_summary", count=count, days=threshold), cls="val-chip val-chip--alert"),
-            days_select,
             cls="valuation-bar",
-            style="gap:12px",
         ),
+        filters,
         Table(
             Thead(Tr(Th(t("th.sku")), Th(t("th.name")), Th(t("th.category")), Th(t("th.expiry")), Th(t("th.days_left")), Th(t("th.status")))),
             Tbody(*[_row(i) for i in items]),
