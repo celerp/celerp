@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -35,9 +36,6 @@ INLINE_PX_BASELINE = {
     "ui/routes/reports.py": 1,
 }
 
-# cls="..." and {"cls": "..."}; an f-string's {...} parts are cut out, and a class written
-# around one (status-card--{color}) is not checked.
-_CLS = re.compile(r"""(?:\bcls\s*=\s*|["']cls["']\s*:\s*)(f?)("|')(.*?)(?<!\\)\2""")
 _STYLE = re.compile(r"""\bstyle\s*=\s*f?("|')(.*?)(?<!\\)\1""")
 _PX = re.compile(r"\d*\.?\d+px\b")
 
@@ -51,16 +49,43 @@ def _defined_classes() -> set[str]:
     return set(re.findall(r"\.(-?[A-Za-z_][\w-]*)", re.sub(r"/\*.*?\*/", "", css, flags=re.S)))
 
 
+def _class_values(expr: ast.expr) -> tuple[str, ...]:
+    """Static alternatives, with a sentinel for interpolated parts of a class."""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return (expr.value,)
+    if isinstance(expr, ast.JoinedStr):
+        return ("".join(part.value if isinstance(part, ast.Constant) else "\0" for part in expr.values),)
+    if isinstance(expr, ast.IfExp):
+        return (*_class_values(expr.body), *_class_values(expr.orelse))
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return tuple(left + right for left in _class_values(expr.left) for right in _class_values(expr.right))
+    if isinstance(expr, ast.BoolOp):
+        return tuple(value for part in expr.values for value in _class_values(part))
+    return ("\0",)
+
+
+def _class_expressions(tree: ast.AST):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "cls":
+            yield node.value
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "cls" for target in node.targets
+        ):
+            yield node.value
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "cls":
+                    yield value
+
+
 def _used_classes() -> dict[str, list[str]]:
     used: dict[str, list[str]] = {}
     for path in _sources():
-        for n, line in enumerate(path.read_text().splitlines(), 1):
-            for is_f, _, value in _CLS.findall(line):
-                if is_f:
-                    value = re.sub(r"\{[^{}]*\}", "\0", value)
+        for expr in _class_expressions(ast.parse(path.read_text(), filename=str(path))):
+            for value in _class_values(expr):
                 for token in value.split():
-                    if token.startswith(PREFIXES) and "\0" not in token and re.fullmatch(r"[\w-]+", token):
-                        used.setdefault(token, []).append(f"{path.relative_to(ROOT)}:{n}")
+                    if token.startswith(PREFIXES) and re.fullmatch(r"[\w-]+", token):
+                        used.setdefault(token, []).append(f"{path.relative_to(ROOT)}:{expr.lineno}")
     return used
 
 
@@ -110,3 +135,18 @@ def test_app_css_custom_properties_are_defined():
     used = set(re.findall(r"var\(\s*(--[\w-]+)", css))
     defined = set(re.findall(r"(--[\w-]+)\s*:", css))
     assert used <= defined, sorted(used - defined)
+
+
+def test_the_class_scan_reads_all_conditional_branches(tmp_path, monkeypatch):
+    source = tmp_path / "example.py"
+    source.write_text(
+        'Div(cls="btn btn--primary" if ready else "btn btn--secondary")\n'
+        'Div(**{"cls": "form-input " + ("form-input--xs" if compact else "form-input--sm")})\n'
+        'Div(cls=f"filter-field filter-field--{size}")\n'
+    )
+    monkeypatch.setattr("test_ui_design_guard.ROOT", tmp_path)
+    monkeypatch.setattr("test_ui_design_guard._sources", lambda: [source])
+    assert set(_used_classes()) == {
+        "btn", "btn--primary", "btn--secondary", "form-input", "form-input--xs",
+        "form-input--sm", "filter-field",
+    }
