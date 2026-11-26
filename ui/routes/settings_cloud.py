@@ -189,7 +189,7 @@ def _value_prop_page(iid: str, lang: str = "en",
             P(t("cloud.hero_desc1", lang)),
             P(
                 t("cloud.hero_desc2", lang),
-                style="font-weight:600;margin-top:8px;",
+                cls="settings-cloud-ready",
             ),
             cls="cloud-hero",
         ),
@@ -449,12 +449,11 @@ def _infra_db_section(packaged=_UNSET) -> FT:
     return Div(
         H3(t("page.database")),
         P(t("settings.current"),
-            Code(masked_url, style="font-size:12px;"),
+            Code(masked_url, cls="settings-small-text"),
             cls="settings-hint",
         ),
         P(t("settings._changing_the_database_requires_a_restart_and_data"),
-            cls="flash flash--warning",
-            style="margin-bottom:12px;",
+            cls="flash flash--warning settings-section-copy",
         ),
         Form(
             Div(
@@ -507,9 +506,9 @@ def _infra_db_section(packaged=_UNSET) -> FT:
                     hx_swap="innerHTML",
                     **{"hx-disabled-elt": "this"},
                 ),
-                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm", style="margin-left:8px;",
+                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm",
                        hx_confirm=t("settings_cloud.restart_server_confirm")),
-                style="display:flex;align-items:center;margin-top:4px;",
+                cls="settings-action-group mt-xs",
             ),
             Div(id="db-test-result", cls="infra-test-result"),
             hx_post="/settings/cloud/save-infra",
@@ -531,7 +530,7 @@ def _infra_db_section(packaged=_UNSET) -> FT:
                 **{"hx-disabled-elt": "this"},
             ),
             Div(id="restore-db-result", cls="infra-test-result"),
-            style="margin-top:8px;",
+            cls="mt-sm",
         ) if prev_url else "",
         cls="infra-section",
     )
@@ -611,9 +610,9 @@ def _infra_storage_section(packaged=_UNSET) -> FT:
                     hx_swap="innerHTML",
                     **{"hx-disabled-elt": "this"},
                 ),
-                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm", style="margin-left:8px;",
+                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm",
                        hx_confirm=t("settings_cloud.restart_server_confirm")),
-                style="display:flex;align-items:center;margin-top:4px;",
+                cls="settings-action-group mt-xs",
             ),
             Div(id="storage-test-result", cls="infra-test-result"),
             hx_post="/settings/cloud/save-infra",
@@ -693,7 +692,7 @@ def _grace_notice(state: dict, lang: str = "en") -> FT | None:
             P(t(key("external_owned", "owned"), lang), cls="settings-hint"),
         ]
         _append_renewal(children, lang)
-        return Div(*children, cls="flash flash--warning", style="margin-bottom:12px;")
+        return Div(*children, cls="flash flash--warning settings-section-copy")
 
     children = [
         P(t(key("local_now", "local_now"), lang)),
@@ -701,7 +700,7 @@ def _grace_notice(state: dict, lang: str = "en") -> FT | None:
         P(t(key("divergence_warning", "divergence_warning"), lang), cls="settings-hint"),
     ]
     _append_renewal(children, lang)
-    return Div(*children, cls="flash flash--warning", style="margin-bottom:12px;")
+    return Div(*children, cls="flash flash--warning settings-section-copy")
 
 
 def _infrastructure_tab(grace_notice: FT | None = None, owner: bool = False) -> FT:
@@ -760,7 +759,7 @@ def _backup_summary_card(gw_ok: bool = False, backup_data: dict | None = None) -
             H4(t("page.cloud_backups"), style="margin:0;"),
             A(t("system_recovery.title"), href="/settings/system-recovery",
               cls="settings-hint", style="font-size:0.82rem;"),
-            style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",
+            cls="settings-infra-heading",
         ),
         Table(
             Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(_last_run(backup_data["db"]))),
@@ -820,13 +819,13 @@ def _partner_claim_card(lang: str = "en", error: str | None = None) -> FT:
         # role="alert" announces the failed lookup to assistive tech, matching
         # the app's established error/flash semantics rather than a
         # visual-only paragraph.
-        children.append(P(error, cls="text-error", role="alert", style="margin:8px 0;"))
+        children.append(P(error, cls="text-error settings-form-notice", role="alert"))
     children.append(
         Form(
             Label(t("settings_cloud.partner_claim_label", lang), For="claim_token"),
             Input(name="claim_token", id="claim_token", type="text", autocomplete="off",
                   placeholder=t("settings_cloud.partner_claim_token_placeholder", lang),
-                  cls="input", style="max-width:360px;", onkeydown=_ESC_BLUR),
+                  cls="input settings-cloud-address", onkeydown=_ESC_BLUR),
             Button(t("settings_cloud.partner_claim_review", lang),
                    type="submit", cls="btn btn--primary"),
             Span(cls="spinner htmx-indicator", id="partner-claim-spinner"),
@@ -834,7 +833,7 @@ def _partner_claim_card(lang: str = "en", error: str | None = None) -> FT:
             hx_target="#partner-claim-card",
             hx_swap="outerHTML",
             hx_indicator="#partner-claim-spinner",
-            style="display:flex;align-items:center;gap:8px;margin-top:8px;",
+            cls="settings-cloud-domain-form",
             # Disable the Review submit button (not the <form>) for the request,
             # single-flighting a rapid second claim lookup.
             **{"hx-disabled-elt": "find button[type='submit']"},
@@ -871,18 +870,17 @@ def _partner_claim_preview(identity: dict, claim_token: str, lang: str = "en") -
     support_children: list = []
     if support_email:
         support_children.append(A(support_email, href=safe_url(f"mailto:{support_email}"),
-                                   cls="settings-value", style="margin:4px 0;"))
+                                   cls="settings-value settings-value-line"))
     if support_url:
         support_children.append(A(
             t("cloud.partner_support", lang),
             href=safe_url(support_url), target="_blank", rel="noopener noreferrer",
-            cls="btn btn--outline btn--sm", style="margin-top:4px;"))
+            cls="btn btn--outline btn--sm mt-xs"))
     return Div(
         H3(t("settings_cloud.partner_claim_title", lang), cls="settings-section-title"),
         P(t("settings_cloud.partner_claim_managed_by", lang), cls="settings-hint"),
-        Div(identity.get("display_name") or "--", cls="settings-value",
-            style="font-weight:600;margin:6px 0;"),
-        *([Div(*support_children, style="margin:8px 0;")] if support_children else []),
+        Div(identity.get("display_name") or "--", cls="settings-value settings-managed-name"),
+        *([Div(*support_children, cls="settings-form-notice")] if support_children else []),
         Div(
             Button(t("btn.accept", lang),
                    cls="btn btn--primary",
@@ -893,12 +891,12 @@ def _partner_claim_preview(identity: dict, claim_token: str, lang: str = "en") -
                    hx_indicator="#partner-claim-spinner",
                    **{"hx-disabled-elt": "this"}),
             Button(t("btn.decline", lang),
-                   cls="btn btn--outline", style="margin-left:8px;",
+                   cls="btn btn--outline",
                    hx_post="/settings/partner-claim/decline",
                    hx_target="#partner-claim-card",
                    hx_swap="outerHTML"),
             Span(cls="spinner htmx-indicator", id="partner-claim-spinner"),
-            style="margin-top:12px;",
+            cls="settings-action-group settings-section-offset",
         ),
         id="partner-claim-card", cls="settings-card",
     )

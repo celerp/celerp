@@ -110,7 +110,7 @@ def test_text_error_style_defined():
         )
 
     html = to_xml(_partner_claim_card(lang="en", error="Invalid claim code"))
-    assert 'class="text-error"' in html
+    assert re.search(r'<p[^>]*class="[^"]*\btext-error\b[^"]*"', html)
     assert "Invalid claim code" in html
 
 
@@ -223,7 +223,7 @@ def test_claim_error_region_is_a_live_region():
     matching the app's established error/flash semantics rather than a silent
     visual-only .text-error paragraph."""
     html = to_xml(_partner_claim_card(lang="en", error="Invalid claim code"))
-    m = re.search(r'<p[^>]*class="text-error"[^>]*>', html)
+    m = re.search(r'<p[^>]*class="[^"]*\btext-error\b[^"]*"[^>]*>', html)
     assert m, "claim error paragraph not found"
     assert 'role="alert"' in m.group(0)
 
