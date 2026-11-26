@@ -1566,12 +1566,16 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .cell-input--xxs { max-width: 60px; font-size: 12px; }
 
 /* ─── Status cards ────────────────────────────────────────────────────── */
-.status-cards { display: flex; gap: var(--spacing-sm); margin-bottom: var(--spacing-md); flex-wrap: wrap; }
+/* Drawn by ui.components.table.status_cards on every page: the cards share the full width. */
+.status-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
+}
 .status-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: var(--card-pad); text-decoration: none; color: var(--c-text); cursor: pointer;
   transition: border-color 0.15s, background 0.15s; display: flex; flex-direction: column; gap: 2px;
-  min-width: 100px;
+  min-width: 0;
 }
 .status-card:hover { border-color: var(--c-accent); background: var(--c-bg3); text-decoration: none; }
 .status-card--active { border-color: var(--c-accent); background: rgba(14,165,122,0.08); }
@@ -1585,42 +1589,43 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--blue.status-card--active { border-color: var(--c-accent); background: rgba(14,165,122,0.08); }
 .status-card--gray { border-left: 3px solid var(--c-text2); }
 .status-card--gray.status-card--active { border-color: var(--c-text2); background: rgba(139,148,172,0.08); }
-.status-card-label { font-size: 11px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em; }
-.status-card-count { font-size: 18px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; }
+.status-card-label {
+  font-size: 10px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em;
+  display: flex; align-items: center; gap: 6px;
+}
+.status-card-label::before {
+  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text2);
+}
+.status-card--green .status-card-label::before { background: var(--c-green); }
+.status-card--yellow .status-card-label::before { background: var(--c-yellow); }
+.status-card--red .status-card-label::before { background: var(--c-red); }
+.status-card--blue .status-card-label::before { background: var(--c-accent); }
+.status-card-count { font-size: 22px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; }
 .status-card-total { font-size: 11px; font-family: var(--font-mono); color: var(--c-text2); }
 
+/* ─── Filter panel (ui.components.list_page.filter_panel) ─────────────────
+   One GET form with a label above every filter; it looks the same on any page. */
+.list-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--filter-gap); margin-bottom: var(--spacing-md);
+  padding: var(--panel-pad); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
+}
+.filter-field { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 140px; }
+.filter-field--wide { flex: 1 1 240px; }
+.filter-field[hidden] { display: none; }
+.filter-field-label { font-size: 11px; color: var(--c-text2); font-weight: 500; }
+.list-filters .form-input,
+.list-filters .search-input { height: var(--control-h); }
+.filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
+.filter-actions .btn { height: var(--control-h); }
+.filter-actions [hidden] { display: none; }
+
 /* ─── List page layout (GEN-012) ──────────────────────────────────────────
-   Header with a summary line, status widgets across the full width, one filters panel with a
-   label above every filter, then the table. Scoped to .list-page so no other page changes. */
+   Header with a summary line, then the status cards, the filter panel and the table. */
 .list-page .page-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list-page .page-title { font-size: 22px; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
 .list-page .doc-summary-alert { color: var(--c-red); }
-.list-page .status-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
-.list-page .status-card { min-width: 0; }
-.list-page .status-card-label { font-size: 10px; display: flex; align-items: center; gap: 6px; }
-.list-page .status-card-label::before {
-  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text2);
-}
-.list-page .status-card--green .status-card-label::before { background: var(--c-green); }
-.list-page .status-card--yellow .status-card-label::before { background: var(--c-yellow); }
-.list-page .status-card--red .status-card-label::before { background: var(--c-red); }
-.list-page .status-card--blue .status-card-label::before { background: var(--c-accent); }
-.list-page .status-card-count { font-size: 22px; }
-.list-page .list-filters {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--filter-gap); margin-bottom: var(--spacing-md);
-  padding: var(--panel-pad); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
-}
-.list-page .filter-field { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 140px; }
-.list-page .filter-field--wide { flex: 1 1 240px; }
-.list-page .filter-field[hidden] { display: none; }
-.list-page .filter-field-label { font-size: 11px; color: var(--c-text2); font-weight: 500; }
-.list-page .list-filters .form-input,
-.list-page .list-filters .search-input { height: var(--control-h); }
-.list-page .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
-.list-page .filter-actions .btn { height: var(--control-h); }
-.list-page .filter-actions [hidden] { display: none; }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {

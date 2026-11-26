@@ -6,8 +6,9 @@ filters panel with a label above every filter, then the table and pager. The pan
 GET form, so every filter lives in the URL (GDR 2m): selects submit on change, the search stays
 live, and Apply shows only while a custom date range is being typed. Reset is a link to the page.
 
-Every rule these parts need sits under ``.list-page`` in app.css, so a page takes the layout
-only when it wraps itself in ``Div(..., cls="list-page")``."""
+The filter panel and its fields are styled by their own classes in app.css, so they look the
+same on any page. Only the header's summary line and title size need the page to wrap itself in
+``Div(..., cls="list-page")``."""
 
 from __future__ import annotations
 

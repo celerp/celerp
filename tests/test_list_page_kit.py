@@ -163,13 +163,16 @@ def test_date_range_select_carries_extra_params_but_not_dates():
 
 # ── CSS and locales ──────────────────────────────────────────────────────────
 
-def test_new_css_is_scoped_to_the_list_page():
+def test_list_page_css_holds_only_page_layout_and_the_cards_fill_the_width():
+    # The header layout stays under .list-page; the status cards and the filter panel are styled
+    # by their own classes (tests/test_ui_kit_scope.py), so they look the same on any page.
     css = (ROOT / "ui" / "static" / "app.css").read_text()
     block = css[css.index("List page layout (GEN-012)"):]
     block = block[block.index("*/") + 2:block.index("/* ───", block.index("*/"))]
     selectors = [s.strip() for rule in re.findall(r"([^{}]+)\{", block) for s in rule.split(",")]
     assert selectors and all(s.startswith(".list-page ") for s in selectors), selectors
-    assert "repeat(auto-fit, minmax(120px, 1fr))" in block
+    cards = re.search(r"^\.status-cards\s*\{([^}]*)\}", css, re.M).group(1)
+    assert "repeat(auto-fit, minmax(120px, 1fr))" in cards
 
 
 def test_new_keys_follow_date_range_in_every_locale():
