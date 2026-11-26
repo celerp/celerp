@@ -62,6 +62,27 @@
   /* The printed reports repeat this stack in report_kit.PRINT_CSS: change both together. */
   --font-mono: "SF Mono", "Fira Code", "Cascadia Code", monospace;
   --radius: 6px;
+  /* Default offsets for the scroll cue, import arrow and telephone input. */
+  --scroll-x: 0px;
+  --arrow-x: 50%;
+  --iti-flag-width: 20px;
+  /* Optional theme hooks keep their existing per-rule fallbacks until set. */
+  --border: initial;
+  --c-accent-light: initial;
+  --c-bg-alt: initial;
+  --c-bg-hover: initial;
+  --c-border-light: initial;
+  --c-danger: initial;
+  --c-hover: initial;
+  --c-muted: initial;
+  --c-primary: initial;
+  --c-success: initial;
+  --c-text-muted: initial;
+  --color-border: initial;
+  --muted: initial;
+  --surface: initial;
+  --surface-alt: initial;
+  --text-secondary: initial;
   /* Spacing scale */
   --spacing-xs: 4px;
   --spacing-sm: 8px;
@@ -2366,9 +2387,9 @@ th.cell--right { text-align: right !important; }
 @media (max-width: 900px) { .recon-panels { grid-template-columns: 1fr; } }
 
 /* Column mapping: horizontal spreadsheet-style layout */
-.mapping-scroll-wrapper { overflow-x: auto; margin-bottom: var(--sp-sm); border: 1px solid var(--c-border); border-radius: var(--radius); }
+.mapping-scroll-wrapper { overflow-x: auto; margin-bottom: var(--spacing-sm); border: 1px solid var(--c-border); border-radius: var(--radius); }
 .column-mapping-table { border-collapse: collapse; width: 100%; }
-.column-mapping-table .mapping-th { vertical-align: top; min-width: 160px; padding: var(--sp-sm); border-bottom: 2px solid var(--c-border); background: var(--c-bg-alt, #f8f9fa); }
+.column-mapping-table .mapping-th { vertical-align: top; min-width: 160px; padding: var(--spacing-sm); border-bottom: 2px solid var(--c-border); background: var(--c-bg-alt, #f8f9fa); }
 .mapping-col-header { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
 .mapping-col-header .mapping-select { width: 100%; font-size: 0.82rem; }
 .mapping-attr-input { width: 100%; font-size: 0.82rem; }
@@ -2377,7 +2398,7 @@ th.cell--right { text-align: right !important; }
 .mapping-badge--attr { background: #fef9c3; color: #854d0e; }
 .mapping-badge--skip { background: #f3f4f6; color: #6b7280; }
 .mapping-original-header td { font-weight: 600; color: var(--c-text2); font-size: 0.82rem; background: var(--c-bg-alt, #f8f9fa); border-bottom: 1px solid var(--c-border); }
-.column-mapping-table .data-row td { font-size: 0.85rem; padding: 4px var(--sp-sm); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.column-mapping-table .data-row td { font-size: 0.85rem; padding: 4px var(--spacing-sm); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .mapping-col--skipped { opacity: 0.35; }
 .mapping-select--duplicate { outline: 2px solid var(--c-red); background: rgba(239,68,68,0.08); }
 .import-panel { max-width: 100%; }
@@ -2402,7 +2423,7 @@ th.cell--right { text-align: right !important; }
 .error-list li { margin-bottom: 0.25em; }
 
 /* Modal panel for merge/split previews */
-.modal-panel { background: var(--c-bg); border: 1px solid var(--c-border); border-radius: var(--radius); padding: var(--sp-lg); margin-top: var(--sp-md); box-shadow: 0 4px 16px rgba(0,0,0,0.12); }
+.modal-panel { background: var(--c-bg); border: 1px solid var(--c-border); border-radius: var(--radius); padding: var(--spacing-lg); margin-top: var(--spacing-md); box-shadow: 0 4px 16px rgba(0,0,0,0.12); }
 .modal-panel h3 { margin-top: 0; }
 
 /* ── Bulk split inline preview ─────────────────────────────────────────── */

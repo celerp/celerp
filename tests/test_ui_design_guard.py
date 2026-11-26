@@ -102,3 +102,11 @@ def test_inline_style_pixels_never_go_up():
 def test_the_inline_px_scan_counts_what_it_should():
     assert _PX.findall("width:160px;margin:0 8px 1.5px") == ["160px", "8px", "1.5px"]
     assert _STYLE.findall('Input(style="width:160px", x=1)') == [('"', "width:160px")]
+
+
+def test_app_css_custom_properties_are_defined():
+    css = (ROOT / "ui/static/app.css").read_text()
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    used = set(re.findall(r"var\(\s*(--[\w-]+)", css))
+    defined = set(re.findall(r"(--[\w-]+)\s*:", css))
+    assert used <= defined, sorted(used - defined)
