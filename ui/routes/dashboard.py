@@ -913,7 +913,7 @@ def setup_routes(app):
         pager = pagination(page, total, per_page, "/history", extra) if pages > 1 else ""
 
         return await base_shell(
-            page_header(t("dashboard.activity_history"), actions=[A(t("dashboard.back_dashboard"), href="/dashboard", cls="btn btn-secondary")]),
+            page_header(t("dashboard.activity_history"), actions=[A(t("dashboard.back_dashboard"), href="/dashboard", cls="btn btn--secondary")]),
             Div(
                 filters,
                 P(t("dashboard.events_found", n=f"{total:,}"), cls="result-count") if q or date_from or date_to else "",

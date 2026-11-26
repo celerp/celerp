@@ -8202,7 +8202,7 @@ function batchSplitSubmit(form) {
   if (!Number.isFinite(count) || !Number.isInteger(count) || count < 2) { countEl.setCustomValidity(form.dataset.alertCount); countEl.focus(); countEl.reportValidity(); return; }
   var complementEl = form.querySelector('[name=batch_complement]');
   if (complementEl && (complementEl.validity.badInput || (complementEl.value && (!Number.isFinite(Number(complementEl.value)) || Number(complementEl.value) <= 0)))) { complementEl.setCustomValidity(form.dataset.alertQty); complementEl.focus(); complementEl.reportValidity(); return; }
-  var btn = form.querySelector('.btn--batch-submit');
+  var btn = form.querySelector('[data-batch-submit]');
   if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
   var compEl = form.querySelector('[name=batch_complement]');
   var vals = { batch_qty: qty, batch_count: count };
@@ -8304,7 +8304,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                           oninput="batchSplitPreview(this.form)"),
                     Button(t("btn.confirm"), type="button",
                            title=t("inv.tooltip.batch_submit"),
-                           cls="btn btn--primary btn--xs btn--batch-submit",
+                           cls="btn btn--primary btn--xs", data_batch_submit=True,
                            onclick="batchSplitSubmit(this.closest('form'))"),
                     cls="action-card-row",
                 ),

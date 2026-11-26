@@ -18,16 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCANNED = ("ui/routes", "ui/components")
 PREFIXES = ("btn", "filter", "form-input", "status-card", "list-page")
 
-# Used today and styled nowhere. Each one renders unstyled; remove an entry when its class is
-# defined or its use replaced. TODO(batch 10-13): move these onto defined classes.
-UNDEFINED_ALLOWED = {
-    "btn--batch-submit",    # TODO ui/routes/inventory.py batch split submit
-    "btn--success",         # TODO ui/routes/subscriptions.py
-    "btn--warning",         # TODO ui/routes/documents.py, ui/routes/subscriptions.py
-    "btn-secondary",        # TODO ui/routes/dashboard.py Activity History "Dashboard" link (btn--secondary)
-    "form-input--inline",   # TODO ui/routes/documents.py void / revert reason inputs on the document page
-    "filter-reset",         # a hook the tests select the panel's Reset link by; it needs no style
-}
+# Test hook with no separate styling.
+UNDEFINED_ALLOWED = {"filter-reset"}
 
 # Inline style px values per file after batch 09. Lower a number when a file drops some; never raise it.
 INLINE_PX_BASELINE = {

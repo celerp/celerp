@@ -7996,7 +7996,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("btn.close_memo"), cls="btn btn--secondary",
                         title=t("documents.tip_close_memo")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input(),
                     Button(t("btn.confirm_close_memo"), type="submit", cls="btn btn--secondary", style="margin-top:0.5rem;"),
@@ -8149,7 +8149,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("btn.void"), cls="btn btn--danger",
                         title=t("documents.tip_void")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.void_reason_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.void_reason_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input() if not is_list else "",
                     Button(t("btn.confirm_void"), type="submit", cls="btn btn--danger", style="margin-top:0.5rem;"),
@@ -8172,7 +8172,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Summary(t("doc.revert_to_draft"), cls="btn btn--secondary",
                         title=t("documents.tip_revert")),
                 Form(
-                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--inline",
+                    Input(type="text", name="reason", placeholder=t("documents.reason_optional_placeholder"), cls="form-input form-input--sm",
                           onkeydown="if(event.key==='Escape'){this.closest('details').removeAttribute('open');event.preventDefault();}"),
                     operation_key_input() if not is_list else "",
                     Button(t("btn.confirm_revert"), type="submit", cls="btn btn--secondary", style="margin-top:0.5rem;"),
