@@ -21,6 +21,7 @@ from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
+from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
@@ -756,19 +757,22 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
         "deletedTpl": t("contacts.deleted_count"),
         "deleteFailed": t("contacts.delete_failed"),
     }
+    search = search_bar(placeholder=t(f"contacts.search_{nav_key}_placeholder"), target="#contacts-content",
+                        url=search_url, value=q)
     return await base_shell(
-        page_header(
-            label,
-            search_bar(placeholder=t(f"contacts.search_{nav_key}_placeholder"), target="#contacts-content", url=search_url, value=q,
-                       label=t(f"contacts.search_{nav_key}")),
-            Button(t(f"contacts.new_{contact_type}"), hx_post=create_url, hx_swap="none", cls="btn btn--primary") if _can_edit else "",
-            A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
-            A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
-        ),
-        Div(column_manager(schema, et), cls="column-manager-row"),
-        _contacts_bulk_toolbar(),
-        _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency),
-        Script("""
+        Div(
+            list_page_header(
+                label,
+                Button(t(f"contacts.new_{contact_type}"), hx_post=create_url, hx_swap="none", cls="btn btn--primary") if _can_edit else "",
+                A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
+                A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
+            ),
+            filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
+                         reset_href=base_url, panel_id="contact-filters"),
+            Div(column_manager(schema, et), cls="column-manager-row"),
+            _contacts_bulk_toolbar(),
+            _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency),
+            Script("""
 (function(){
   var PAGE = JSON.parse(document.currentScript.dataset.cfg);
   var CFG = PAGE.bulk;
@@ -837,6 +841,8 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
   updateContactBulkToolbar();
 })();
 """, data_cfg=js_value({'bulk': _bulk_cfg, 'contactType': contact_type})),
+            cls="list-page",
+        ),
         title=page_title(f"nav.{nav_key}"),
         nav_active=nav_key,
         request=request,
