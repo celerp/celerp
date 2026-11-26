@@ -14,13 +14,14 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from ui.api_client import APIError, error_message
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from ui.components.operation_key import (
     kept_operation_key, operation_key_attrs, operation_key_vals, required_operation_key,
 )
 from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.posting_accounts import account_picker, distinct_name
+from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
@@ -512,14 +513,19 @@ def setup_routes(app):
             Div(_demand_table(lines), cls="table-scroll-wrap"),
             Script(COLUMN_FILTER_JS),
         )
+        path = "/manufacturing"
+        search = search_bar(placeholder=t("manufacturing.search_demand_placeholder"), target="#mfg-table",
+                            url=f"{path}/to-make-search?type={dtype}")
         return await base_shell(
-            page_header(
-                t("manufacturing.demand_planning"),
-                search_bar(placeholder=t("manufacturing.search_demand_placeholder"), target="#mfg-table",
-                           url=f"/manufacturing/to-make-search?type={dtype}",
-                           label=t("manufacturing.search_demand_label")),
+            Div(
+                list_page_header(t("manufacturing.demand_planning")),
+                filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
+                                                field_id="search-input", wide=True),
+                             reset_href=f"{path}?type={quote(dtype)}" if dtype != "all" else path,
+                             panel_id="manufacturing-filters"),
+                *body,
+                cls="list-page",
             ),
-            *body,
             title=page_title("manufacturing.demand_planning"),
             nav_active="manufacturing",
             request=request,
@@ -577,14 +583,19 @@ def setup_routes(app):
             Div(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)), cls="table-scroll-wrap"),
             Script(COLUMN_FILTER_JS),
         )
+        path = "/manufacturing/production"
+        search = search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
+                            url="/manufacturing/search")
         return await base_shell(
-            page_header(
-                t("manufacturing.work_in_progress"),
-                search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
-                           url="/manufacturing/search",
-                           label=t("manufacturing.search_wip_label")),
+            Div(
+                list_page_header(t("manufacturing.work_in_progress")),
+                filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
+                                                field_id="search-input", wide=True),
+                             reset_href=f"{path}?status={quote(active)}" if active != "active" else path,
+                             panel_id="production-filters"),
+                *body,
+                cls="list-page",
             ),
-            *body,
             title=page_title("manufacturing.work_in_progress"),
             nav_active="manufacturing",
             request=request,
