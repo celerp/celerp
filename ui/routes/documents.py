@@ -5191,7 +5191,7 @@ def setup_routes(app):
         )
         return await base_shell(
             page_header(t("documents.new_audit_title"),
-                        A(t("documents.all_audits"), href="/lists?type=audit", cls="btn btn--sm btn--secondary")),
+                        actions=[A(t("documents.all_audits"), href="/lists?type=audit", cls="btn btn--sm btn--secondary")]),
             P(t("documents.audit_pick_location_hint"), cls="hint"),
             form,
             title=page_title("documents.new_audit_title"), nav_active="lists", request=request,

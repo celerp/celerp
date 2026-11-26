@@ -94,7 +94,7 @@ def setup_routes(app):
         date_from, date_to, preset = _parse_dates(request, company)
         sort = request.query_params.get("sort", "outstanding")
         sort_dir = request.query_params.get("dir", "desc")
-        header = page_header(t(title_key), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+        header = page_header(t(title_key), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")])
         try:
             data = await fetch(token, params={"date_from": date_from, "date_to": date_to} if date_from else None)
         except APIError as e:
@@ -136,8 +136,10 @@ def setup_routes(app):
             params["date_to"] = date_to
         header = page_header(
             t("page.sales_report"),
-            _group_by_filter(group_by, "/reports/sales"),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            actions=[
+                _group_by_filter(group_by, "/reports/sales"),
+                A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            ],
         )
         try:
             data = await api.get_sales_report(token, params)
@@ -176,8 +178,10 @@ def setup_routes(app):
             params["date_to"] = date_to
         header = page_header(
             t("page.purchases_report"),
-            _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            actions=[
+                _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
+                A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            ],
         )
         try:
             data = await api.get_purchases_report(token, params)
@@ -210,7 +214,7 @@ def setup_routes(app):
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                header = page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+                header = page_header(t("page.expiring_items"), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")])
                 return await _page_or_fragment(request, header, Div(t("perm.page_no_access"), cls="error-banner"),
                                                title=page_title("page.expiring_items"), nav_active="reports")
             data = {"count": 0, "days_threshold": days, "lines": []}
@@ -220,7 +224,7 @@ def setup_routes(app):
             category_names = {}
 
         content = [
-            page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary")),
+            page_header(t("page.expiring_items"), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")]),
             _expiring_view(data, days=days, category_names=category_names),
         ]
         return await _page_or_fragment(request, *content, title=page_title("page.expiring_items"), nav_active="reports")

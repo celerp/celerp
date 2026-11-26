@@ -29,7 +29,7 @@ from ui.components.table import fmt_money
 from ui.config import get_role, get_token as _token
 from ui.i18n import get_lang, t
 from ui.routes.financial_reports import (
-    REPORTS, _bars, _drill_ledger_href, _error_content, _page, _report_path, report_nav,
+    REPORTS, _report_actions, _drill_ledger_href, _error_content, _page, _report_path, report_nav,
 )
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates
 from ui.routes.settings_funds import movement_title
@@ -275,17 +275,19 @@ def setup_routes(app):
             company = await _get_company(token)
             settings = company.get("settings") or {}
             bar, params, view, d_from, d_to = await build(request, token, company)
+            actions = _report_actions(key, params)
             content = Div(
                 await fund_waiting_banner(token, settings, get_role(request)),
                 report_nav(key, d_from, d_to, company), bar,
-                Div(_bars(key, params), cls="flex-row mt-md mb-md"), view,
+                view,
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
         title = REPORTS[key][3]
-        return await _page(request, page_header(t(title, get_lang(request))), content, title=page_title(title))
+        return await _page(request, page_header(t(title, get_lang(request)), actions=actions), content, title=page_title(title))
 
     async def _balance_sheet(request, token, company):
         as_of = _as_of(request, company)

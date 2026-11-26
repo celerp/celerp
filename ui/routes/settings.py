@@ -1270,7 +1270,7 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         lang = get_lang(request)
         return await base_shell(
-            page_header(t("btn.create_user", lang), A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")),
+            page_header(t("btn.create_user", lang), actions=[A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")]),
             Div(
                 H3(t("settings.new_user", lang), cls="settings-section-title"),
                 Form(

@@ -543,8 +543,10 @@ def setup_routes(app):
         """The upload page's header, the same before and after a failed upload."""
         return page_header(
             t("docs_import.import_documents"),
-            import_back_link("/docs"),
-            A(t("btn.download_template"), href="/docs/import/template", cls="btn btn--secondary"),
+            actions=[
+                import_back_link("/docs"),
+                A(t("btn.download_template"), href="/docs/import/template", cls="btn btn--secondary"),
+            ],
         )
 
     async def _import_page(request: Request, *, shared_error: str | None = None, link: str = ""):
@@ -588,7 +590,7 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("received.title"),
-                A(t("received.import_shared"), href="/docs/import#shared-import", cls="btn btn--primary"),
+                actions=[A(t("received.import_shared"), href="/docs/import#shared-import", cls="btn btn--primary")],
             ),
             P(t("received.hint"), cls="text-muted"),
             received_table(items),

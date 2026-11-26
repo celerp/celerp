@@ -60,17 +60,9 @@ def href(path: str, params) -> str:
     return f"{path}?{qs}" if qs else path
 
 
-def action_bar(print_path: str, csv_path: str, params) -> FT:
-    """CSV + print icon buttons shown in the top-right corner of a report.
-
-    Export before print, matching the document-list action order (creative,
-    destructive, import/export, print).
-
-    Takes both paths rather than deriving them from a shared key: the pages no
-    longer share a URL stem, so a key would have to be translated back into a
-    path here and the caller already knows it.
-    """
-    return Div(
+def report_action_buttons(print_path: str, csv_path: str, params) -> tuple[FT, FT]:
+    """CSV and print actions, ordered as in the document list."""
+    return (
         A(
             raw_html(ICON_CSV_EXPORT),
             href=safe_url(href(csv_path, params)),
@@ -84,8 +76,12 @@ def action_bar(print_path: str, csv_path: str, params) -> FT:
             cls="btn btn--ghost btn--icon",
             title=t("btn.print"),
         ),
-        cls="page-actions flex-row gap-sm ml-auto",
     )
+
+
+def action_bar(print_path: str, csv_path: str, params) -> FT:
+    """CSV and print actions for a report section with no page header."""
+    return Div(*report_action_buttons(print_path, csv_path, params), cls="page-actions flex-row gap-sm ml-auto")
 
 
 def csv_amount(value, currency: str | None):

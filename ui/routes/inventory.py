@@ -2115,7 +2115,7 @@ def setup_routes(app):
                          (name, f"/inventory/{entity_id}"), (t("inventory.breadcrumb_history"), None)]),
             page_header(
                 t("inventory.history_of", name=name),
-                A(t("inventory.back_to_item"), href=f"/inventory/{entity_id}", cls="btn btn--secondary"),
+                actions=[A(t("inventory.back_to_item"), href=f"/inventory/{entity_id}", cls="btn btn--secondary")],
             ),
             Div(table, pager, cls="page-body"),
             title=page_title("inventory.page_item_history"),
@@ -8067,8 +8067,10 @@ def _import_page_header() -> FT:
     """The upload page's header, the same before and after a failed upload."""
     return page_header(
         t("page.import_inventory"),
-        import_back_link("/inventory"),
-        A(t("btn.download_template"), href="/inventory/import/template", cls="btn btn--secondary"),
+        actions=[
+            import_back_link("/inventory"),
+            A(t("btn.download_template"), href="/inventory/import/template", cls="btn btn--secondary"),
+        ],
     )
 
 

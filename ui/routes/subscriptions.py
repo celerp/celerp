@@ -1574,10 +1574,12 @@ def setup_routes(app) -> None:
                   else A(t("subscriptions.summary_all"), href="/subscriptions/summary?all=1", cls="btn btn--secondary"))
         content = Div(
             page_header(title,
-                        Button(t("subscriptions.summary_ack"), hx_post="/subscriptions/summary/ack", hx_swap="none",
-                               hx_vals={"keys": json.dumps([r["key"] for r in rows if r.get("key")])},
-                               cls="btn btn--primary") if rows and not all else "",
-                        toggle),
+                        actions=[
+                            Button(t("subscriptions.summary_ack"), hx_post="/subscriptions/summary/ack", hx_swap="none",
+                                   hx_vals={"keys": json.dumps([r["key"] for r in rows if r.get("key")])},
+                                   cls="btn btn--primary") if rows and not all else "",
+                            toggle,
+                        ]),
             P(t("subscriptions.summary_counts", generated=counts.get("generated", 0), sent=counts.get("sent", 0),
                 failed=_to_check(counts)), " ", t("subscriptions.summary_window", days=SUMMARY_WINDOW.days),
               cls="text-muted"),
@@ -1716,7 +1718,7 @@ def setup_routes(app) -> None:
                                     "/inventory/create-blank?type=plan", hx_post=True))
         new_plan = Button(t("page.new_plan"), hx_post="/inventory/create-blank?type=plan", hx_swap="none",
                           cls="btn btn--primary")
-        content = Div(page_header(title, new_plan), P(t("subscriptions.plans_hint"), cls="text-muted"), body,
+        content = Div(page_header(title, actions=[new_plan]), P(t("subscriptions.plans_hint"), cls="text-muted"), body,
                       cls="page-content")
         return await base_shell(content, title=title, request=request, nav_active="plans")
 
@@ -1750,9 +1752,11 @@ def setup_routes(app) -> None:
         rows = (await api.subscriptions_members(token)).get("items") or []
         title = t("nav.members")
         content = Div(
-            page_header(title, Button(t("page.new_membership"),
-                                      hx_post="/subscriptions/new?direction=sales&kind=membership",
-                                      hx_swap="none", cls="btn btn--primary")),
+            page_header(title, actions=[
+                                   Button(t("page.new_membership"),
+                                          hx_post="/subscriptions/new?direction=sales&kind=membership",
+                                          hx_swap="none", cls="btn btn--primary"),
+                               ]),
             P(t("subscriptions.members_intro"), cls="text-muted"),
             _members_table(rows),
             cls="page-content",

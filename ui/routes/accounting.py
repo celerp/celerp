@@ -29,7 +29,7 @@ from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD, key_reused
 from ui.components.shell import base_shell, no_access_banner, no_access_text, page_header, page_title, toast_header
 from celerp.services.currencies import CURRENCY_CODES
 from ui.components.report_kit import (
-    action_bar, csv_response as _csv_response, date_params as _date_params,
+    report_action_buttons, csv_response as _csv_response, date_params as _date_params,
     href as _href, journal_totals as _journal_totals,
     plain_error_response as _plain_error_response, print_shell as _print_shell,
 )
@@ -115,6 +115,7 @@ def setup_routes(app):
                        if k != "tab"]
             return RedirectResponse(
                 _href(REPORTS[MOVED_TABS[tab]][0], carried), status_code=302)
+        actions = ()
         try:
             company = await api.get_company(token)
             currency = company.get("currency")
@@ -126,6 +127,13 @@ def setup_routes(app):
             # preset through a filter change, so the button they picked stays lit.
             carried = ({"preset": preset} if preset and preset != "custom"
                        else {"from": d_from, "to": d_to})
+            actions = (
+                A(t("btn.new_entry"),
+                  href=safe_url(_href("/accounting/journal/new", _date_params(d_from or "", d_to or ""))),
+                  cls="btn btn--primary"),
+                A(t("page.revenue_recognition"), href=safe_url(RECOGNITION_PAGE), cls="btn btn--secondary"),
+                *report_action_buttons("/accounting/print/journal", "/accounting/export/journal/csv", params),
+            )
             content = Div(
                 report_nav("journal", d_from or "", d_to or "", company),
                 _date_filter_bar("/accounting", d_from, d_to, preset,
@@ -136,21 +144,6 @@ def setup_routes(app):
                 _journal_totals(data, currency,
                                 filter_words=journal_filter_words(filters, get_lang(request)),
                                 clear_href=_href("/accounting", carried)),
-                # Toolbar over the table, following the document-list pattern:
-                # creative actions left, export/print right.
-                Div(
-                    Div(
-                        A(t("btn.new_entry"),
-                          href=safe_url(_href("/accounting/journal/new",
-                                     _date_params(d_from or "", d_to or ""))),
-                          cls="btn btn--primary"),
-                        A(t("page.revenue_recognition"), href=safe_url(RECOGNITION_PAGE), cls="btn btn--secondary"),
-                        cls="flex-row gap-sm",
-                    ),
-                    action_bar("/accounting/print/journal", "/accounting/export/journal/csv",
-                               params),
-                    cls="flex-row flex-between mt-md mb-md",
-                ),
                 journal_bulk_toolbar(params, carried),
                 journal_table(journal_rows(data, items=False), items=False, currency=currency,
                               params=params, select=True,
@@ -159,6 +152,7 @@ def setup_routes(app):
                               change_fund=await _changes_fund(request, token, company, data)),
             )
         except APIError as e:
+            actions = ()
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
@@ -170,7 +164,7 @@ def setup_routes(app):
         # report page, so a caller can swap it into #main-content.
         return await _page_or_fragment(
             request,
-            page_header(t("page.accounting", get_lang(request))),
+            page_header(t("page.accounting", get_lang(request)), actions=actions),
             content,
             title=page_title("page.accounting"),
             nav_active="accounting",

@@ -236,7 +236,7 @@ def setup_routes(app) -> None:
         return await base_shell(
             breadcrumbs([(t("nav.inventory", lang), "/inventory"), (name, item_href), (service, None)]),
             page_header(t("inventory.channel_page_title", lang, name=name, service=service),
-                        A(t("inventory.back_to_item", lang), href=item_href, cls="btn btn--secondary btn--sm")),
+                        actions=[A(t("inventory.back_to_item", lang), href=item_href, cls="btn btn--secondary btn--sm")]),
             P(t("inventory.channel_page_hint", lang, service=service), cls="settings-hint"),
             Div(block, cls="settings-card"),
             title=f"{name} - {service}",

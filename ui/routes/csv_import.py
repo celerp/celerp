@@ -247,7 +247,7 @@ def serve_import_template(app, area: str, home: str) -> None:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             return await base_shell(
-                page_header(t("btn.download_template"), import_back_link(home)),
+                page_header(t("btn.download_template"), actions=[import_back_link(home)]),
                 flash(refusal_text(e.detail)),
                 title=page_title("btn.download_template"), request=request,
             )

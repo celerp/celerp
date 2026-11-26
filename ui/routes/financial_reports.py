@@ -30,7 +30,7 @@ from ui.components.journal import (
     journal_rows, journal_table,
 )
 from ui.components.report_kit import (
-    action_bar, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
+    report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
     period_subtitle, plain_error_response, print_shell, report_header, totals_chips,
 )
 from ui.config import get_token as _token
@@ -141,9 +141,9 @@ def _report_path(key: str) -> str:
     return REPORTS[key][0]
 
 
-def _bars(key: str, params) -> FT:
+def _report_actions(key: str, params) -> tuple[FT, FT]:
     _page, print_path, csv_path, _title = REPORTS[key]
-    return action_bar(print_path, csv_path, params)
+    return report_action_buttons(print_path, csv_path, params)
 
 
 def page_params(key: str, d_from: str, d_to: str) -> list[tuple[str, str]]:
@@ -979,19 +979,20 @@ def setup_routes(app):
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
             data = await api.get_pnl(token, params)
+            actions = _report_actions("pnl", params)
             content = Div(
                 report_nav("pnl", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("pnl"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                Div(_bars("pnl", params), cls="flex-row mt-md mb-md"),
                 _pnl_view(data, currency, date_from=d_from or "", date_to=d_to or "",
                           period=(d_from, d_to, f"{_report_path('pnl')}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_pnl", get_lang(request))), content,
+        return await _page(request, page_header(t("acct.tab_pnl", get_lang(request)), actions=actions), content,
                            title=page_title("page.profit_loss"))
 
     @app.get("/reports/balance-sheet")
@@ -1010,17 +1011,18 @@ def setup_routes(app):
                 Button(t("btn.apply"), type="submit", cls="btn btn--secondary btn--sm"),
                 action=safe_url(_report_path("balance-sheet")), method="get", cls="date-custom-form",
             )
+            actions = _report_actions("balance-sheet", {"as_of": as_of})
             content = Div(
                 report_nav("balance-sheet", "", as_of, company),
                 Div(as_of_form, cls="date-filter-bar"),
-                Div(_bars("balance-sheet", {"as_of": as_of}), cls="flex-row mt-md mb-md"),
                 _balance_sheet_view(data, currency, as_of=as_of),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), actions=actions),
                            content, title=page_title("acct.tab_balance_sheet"))
 
     @app.get("/reports/trial-balance")
@@ -1034,20 +1036,21 @@ def setup_routes(app):
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
             data = await api.get_trial_balance(token, params)
+            actions = _report_actions("trial-balance", params)
             content = Div(
                 report_nav("trial-balance", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("trial-balance"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
                 _trial_balance_summary(data, currency),
-                Div(_bars("trial-balance", params), cls="flex-row mt-md mb-md"),
                 _trial_balance_table(data, currency, date_from=d_from or "", date_to=d_to or "",
                                      period=(d_from, d_to, f"{_report_path('trial-balance')}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_trial_balance", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_trial_balance", get_lang(request)), actions=actions),
                            content, title=page_title("acct.tab_trial_balance"))
 
     @app.get("/reports/opening-tie-out")
@@ -1059,16 +1062,17 @@ def setup_routes(app):
             company = await _get_company(token)
             data = await api.get_opening_tie_out(token)
             as_of = data.get("as_of") or ""
+            actions = _report_actions("opening-tie-out", {}) if as_of else ()
             content = Div(
                 report_nav("opening-tie-out", "", as_of, company),
-                Div(_bars("opening-tie-out", {}), cls="flex-row mt-md mb-md") if as_of else "",
                 _tie_out_view(data, company.get("currency")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request))),
+        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), actions=actions),
                            content, title=page_title("rpt.opening_tie_out"))
 
     @app.get("/reports/general-ledger")
@@ -1083,6 +1087,7 @@ def setup_routes(app):
             params = date_params(d_from, d_to)
             data = await api.get_general_ledger(token, params)
             totals = data.get("totals") or {}
+            actions = _report_actions("general-ledger", params)
             content = Div(
                 report_nav("general-ledger", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("general-ledger"), d_from, d_to, preset,
@@ -1094,15 +1099,15 @@ def setup_routes(app):
                                       href=safe_url(href(_report_path("trial-balance"),
                                                          page_params("trial-balance", d_from or "", d_to or ""))),
                                       cls="btn btn--ghost btn--sm")]),
-                Div(_bars("general-ledger", params), cls="flex-row mt-md mb-md"),
                 _general_ledger_view(data, currency, date_from=d_from or "", date_to=d_to or "",
                                      period=(d_from, d_to, f"{_report_path('general-ledger')}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), actions=actions),
                            content, title=page_title("acct.tab_general_ledger"))
 
     @app.get("/reports/cash-flow")
@@ -1116,18 +1121,19 @@ def setup_routes(app):
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
             data = await api.get_cash_flow(token, params)
+            actions = _report_actions("cash-flow", params)
             content = Div(
                 report_nav("cash-flow", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("cash-flow"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                Div(_bars("cash-flow", params), cls="flex-row mt-md mb-md"),
                 _cash_flow_view(data, currency),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), actions=actions),
                            content, title=page_title("acct.tab_cash_flow"))
 
     @app.get("/reports/extended-journal")
@@ -1147,6 +1153,7 @@ def setup_routes(app):
             # their preset into a fixed range that no longer moves with the year.
             carried = ({"preset": preset} if preset and preset != "custom"
                        else {"from": d_from, "to": d_to})
+            actions = _report_actions("extended-journal", params)
             content = Div(
                 report_nav("extended-journal", d_from or "", d_to or "", company),
                 _date_filter_bar(path, d_from, d_to, preset,
@@ -1156,7 +1163,6 @@ def setup_routes(app):
                 journal_totals(data, currency,
                                filter_words=journal_filter_words(filters, get_lang(request)),
                                clear_href=href(path, carried)),
-                Div(_bars("extended-journal", params), cls="flex-row mt-md mb-md"),
                 journal_bulk_toolbar(params, carried, items=True),
                 journal_table(journal_rows(data, items=True), items=True, currency=currency,
                               select=True, filtered=bool(data.get("filtered")),
@@ -1165,8 +1171,9 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), actions=actions),
                            content, title=page_title("acct.tab_extended_journal"))
 
     @app.get("/reports/ledger/{account_code}")
@@ -1373,6 +1380,9 @@ def setup_routes(app):
                 *[_soa_section(s["kind"], s["data"], currency, d_from or "", d_to or "",
                                merged=s["merged"]) for s in sections],
             )
+        # Keep one account parameter per selected subject in the export links.
+        actions = (_report_actions("statement", list(params.items()) + _subject_params(subjects))
+                   if sections else ())
         content = Div(
             report_nav("statement", d_from or "", d_to or "", company),
             _date_filter_bar(_report_path("statement"), d_from, d_to, preset,
@@ -1380,14 +1390,9 @@ def setup_routes(app):
                              extra_params="".join(f"&account={subject_token(k, i)}"
                                                   for k, i in subjects)),
             selector,
-            # Pairs, not a mapping: one key per subject is what a statement over
-            # several subjects sends, and a mapping keeps only the last of them.
-            (Div(_bars("statement", list(date_params(d_from, d_to).items())
-                       + _subject_params(subjects)),
-                 cls="flex-row mt-md mb-md") if sections else None),
             body,
         )
-        return await _page(request, page_header(t("acct.soa_title", get_lang(request))),
+        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), actions=actions),
                            content, title=page_title("acct.soa_title"))
 
     # ── Print ──────────────────────────────────────────────────────────────

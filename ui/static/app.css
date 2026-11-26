@@ -307,7 +307,8 @@ a:hover { text-decoration: underline; }
 /* ─── Page header ─────────────────────────────────────────────────────── */
 .page-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .page-title { font-size: 18px; font-weight: 600; flex: 1; }
-.page-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.page-actions { display: flex; gap: var(--spacing-sm); align-items: center; flex-wrap: wrap; }
+.page-header > .page-actions > .btn { min-height: 29px; }
 /* The search caption floats above its box; when the header wraps, the row gap leaves
    it room so it never sits on the title. */
 .page-header:has(.search-scope) { row-gap: 20px; }

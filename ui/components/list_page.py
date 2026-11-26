@@ -40,7 +40,7 @@ def _presets(lang: str | None) -> list[tuple[str, str]]:
 
 def list_page_header(title: str, *actions, summary="") -> object:
     """The page title, its actions, and a muted summary line under the title (str or FT)."""
-    return page_header(title, *actions, summary=summary)
+    return page_header(title, actions=actions, summary=summary)
 
 
 def _holds_id(ft, element_id: str) -> bool:

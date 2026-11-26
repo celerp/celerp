@@ -1586,7 +1586,7 @@ def setup_routes(app):
         if get_role(request) != "owner":
             owner = await company_owner(token, lang)
             page = await base_shell(
-                page_header(t("accountant_access.title", lang), back),
+                page_header(t("accountant_access.title", lang), actions=[back]),
                 P(t("accountant_access.owner_only", lang, owner=owner), cls="flash flash--warning"),
                 title=t("accountant_access.title", lang), nav_active="settings", request=request)
             return html_response(page, status_code=403)
@@ -1608,7 +1608,7 @@ def setup_routes(app):
         except APIError:
             firm = ""
         return await base_shell(
-            page_header(t("accountant_access.title", lang), back),
+            page_header(t("accountant_access.title", lang), actions=[back]),
             P(t("accountant_access.description", lang)),
             P(t("accountant_access.direction_warning", lang), cls="settings-hint"),
             P(t("accountant_access.source_help", lang)),
@@ -2148,8 +2148,10 @@ def setup_routes(app):
             breadcrumbs([(t("settings_cloud.web_access", lang), f"/settings/cloud?tab={c.get('category', 'website')}"), (name, None)]),
             page_header(
                 _connector_title(platform, name),
-                A(t("connectors.back_to_connectors", lang), href=f"/settings/cloud?tab={c.get('category', 'website')}",
-                  cls="btn btn--secondary btn--sm"),
+                actions=[
+                    A(t("connectors.back_to_connectors", lang), href=f"/settings/cloud?tab={c.get('category', 'website')}",
+                      cls="btn btn--secondary btn--sm"),
+                ],
             ),
             _pairing_card(company_id, str(getattr(request.state, "auth_company", {}).get("name") or ""), lang)
             if platform == "celerp" else "",
