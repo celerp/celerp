@@ -890,6 +890,10 @@ input[type="number"] { text-align: right; }
 .data-table.doc-lines { table-layout: fixed; width: 100%; min-width: 920px; }
 .doc-lines th, .doc-lines td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-lines th { white-space: normal; text-overflow: clip; vertical-align: bottom; }
+.price-list-bar {
+  display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end;
+  max-width: 250px; margin-left: auto; margin-bottom: 0.5rem; padding-right: var(--spacing-sm);
+}
 .doc-lines tbody tr.doc-line--reprice-warning { outline: 2px solid var(--c-amber); outline-offset: -2px; }
 /* Tight cell padding so the full-width inputs nearly fill each cell (dense, spreadsheet-like)
    rather than sitting inside the base table's 10px gutters. Per-column overrides still apply. */

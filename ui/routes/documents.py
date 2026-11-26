@@ -4360,7 +4360,7 @@ def setup_routes(app):
                     "date": p.get("payment_date") or (p.get("recorded_at") or "")[:10],
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
-                    "reference": p.get("reference", ""),
+                    "reference": p.get("reference") or "",
                     "amount": float(p.get("amount", 0)),
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
@@ -4417,32 +4417,46 @@ def setup_routes(app):
         )
 
         # Filters
-        _methods_opts = [Option(t("doc.all_methods"), value=""), Option(t("doc.cash"), value="cash"),
-                         Option(t("btn.transfer"), value="transfer"), Option(t("doc.card"), value="card"),
-                         Option(t("doc.check"), value="check"), Option(t("doc.credit_note"), value="credit_note"),
-                         Option(t("doc.other"), value="other")]
+        methods = [("", t("doc.all_methods")), ("cash", t("doc.cash")),
+                   ("transfer", t("btn.transfer")), ("card", t("doc.card")),
+                   ("check", t("doc.check")), ("credit_note", t("doc.credit_note")),
+                   ("other", t("doc.other"))]
+        lang = get_lang(request)
         _tab_enc, _q_enc = quote_plus(tab), quote_plus(q)
         _method_enc, _contact_enc = quote_plus(method_filter), quote_plus(contact_filter)
-        # The search, contact and method boxes navigate by URL; the chosen dates travel with them.
+        # Keep the chosen date arguments when a text or method filter changes.
         _dates_qs = urlencode({k: v for k in _DATE_KEYS if (v := request.query_params.get(k, ""))})
         _dates_enc = f"&{_dates_qs}" if _dates_qs else ""
-        filter_bar = Div(
-            Input(type="search", name="q", value=q, placeholder=t("documents.search_doc_ref"),
-                  cls="form-input form-input--sm", style="max-width:200px;",
-                  onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q=",
-                                f"&method={_method_enc}&contact={_contact_enc}{_dates_enc}")),
-            Input(type="text", name="contact", value=contact_filter, placeholder=t("documents.contact_placeholder"),
-                  cls="form-input form-input--sm", style="max-width:200px;",
-                  onchange=call("celerpGoWith", THIS,
-                                f"/payments?tab={_tab_enc}&q={_q_enc}&method={_method_enc}{_dates_enc}&contact=")),
-            Select(*_methods_opts, name="method",
-                   cls="form-input form-input--sm", style="max-width:150px;",
-                   onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q={_q_enc}&method=",
-                                 f"&contact={_contact_enc}{_dates_enc}")),
-            _date_range_select("/payments", date_from, date_to, preset,
-                               extra_params=f"&tab={_tab_enc}{extra_params}", lang=get_lang(request)),
-            cls="filter-bar",
-            style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;",
+        filters = filter_panel(
+            "/payments",
+            filter_field(
+                t("documents.search_doc_ref"),
+                Input(type="search", name="q", value=q, placeholder=t("documents.search_doc_ref"),
+                      cls="form-input",
+                      onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q=",
+                                    f"&method={_method_enc}&contact={_contact_enc}{_dates_enc}")),
+                field_id="payments-search", wide=True,
+            ),
+            filter_field(
+                t("page.contact_detail"),
+                Input(type="text", name="contact", value=contact_filter,
+                      placeholder=t("documents.contact_placeholder"), cls="form-input",
+                      onchange=call("celerpGoWith", THIS,
+                                    f"/payments?tab={_tab_enc}&q={_q_enc}&method={_method_enc}{_dates_enc}&contact=")),
+                field_id="payments-contact",
+            ),
+            select_field(
+                "method", t("label.method"), methods, method_filter,
+                on_change=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q={_q_enc}&method=",
+                               f"&contact={_contact_enc}{_dates_enc}"),
+            ),
+            *period_fields(date_from, date_to, preset, lang=lang),
+            hidden={"tab": tab}, reset_href=f"/payments?tab={_tab_enc}",
+            show_apply=preset == "custom", lang=lang, panel_id="payments-filters",
+        )
+        # An implicit Enter submission must skip the hidden custom dates.
+        filters.attrs["onsubmit"] = (
+            "this.querySelectorAll('.period-custom[hidden] input').forEach(e=>e.disabled=true)"
         )
 
         # Table
@@ -4469,14 +4483,16 @@ def setup_routes(app):
             cls="data-table sticky-head", id="payments-table",
         ), cls="table-scroll-wrap")
 
-        lang = get_lang(request)
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("documents.payments"), None)]),
-            page_header(t("documents.payments")),
-            tabs,
-            summary_bar,
-            filter_bar,
-            payment_table,
+            Div(
+                list_page_header(t("documents.payments")),
+                tabs,
+                summary_bar,
+                filters,
+                payment_table,
+                cls="list-page",
+            ),
             title=page_title("documents.payments"),
             nav_active="payments",
             lang=lang,
@@ -8487,14 +8503,12 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             Span(t("doc.price_list"), cls="meta-label"),
             _pl_select,
             cls="price-list-bar",
-            style="display:flex;align-items:center;gap:0.5rem;justify-content:flex-end;max-width:250px;margin-left:auto;margin-bottom:0.5rem;padding-right:8px;",
         )
     else:
         _pl_bar = Div(
             Span(t("doc.price_list"), cls="meta-label"),
             Span(_current_pl or EMPTY, cls="meta-value"),
             cls="price-list-bar",
-            style="display:flex;align-items:center;gap:0.5rem;justify-content:flex-end;max-width:250px;margin-left:auto;margin-bottom:0.5rem;padding-right:8px;",
         ) if _current_pl else ""
 
     # --- Line items section ---

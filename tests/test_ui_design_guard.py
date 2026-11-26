@@ -33,7 +33,7 @@ UNDEFINED_ALLOWED = {
 INLINE_PX_BASELINE = {
     "ui/routes/settings.py": 46,
     "ui/routes/settings_cloud.py": 21,
-    "ui/routes/documents.py": 18,
+    "ui/routes/documents.py": 11,
     "ui/components/shell.py": 17,
     "ui/components/files.py": 15,
     "ui/routes/modules_page.py": 11,
