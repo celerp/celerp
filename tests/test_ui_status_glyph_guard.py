@@ -60,8 +60,6 @@ def _locale_glyph_keys(path):
 # TODO GEN-054: migrate the remaining localized statuses together with their renderers.
 LEGACY_GLYPH_KEYS = {
     'acct.balance_checks_out',
-    'acct.balanced',
-    'inventory.saved_check',
     'manufacturing.wc_is_default',
     'pay.settings_connected',
     'settings._applied',

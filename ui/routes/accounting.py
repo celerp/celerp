@@ -746,7 +746,8 @@ function celerpJeTotals() {
     // books hold. The server applies the same rule to the same numbers.
     var chip = document.getElementById('je-balance-chip');
     var balanced = totalDebit === totalCredit && totalDebit > 0;
-    chip.textContent = balanced ? _celerpJeCfg.balanced : _celerpJeCfg.outOfBalance;
+    chip.querySelector("span").textContent = balanced ? _celerpJeCfg.balanced : _celerpJeCfg.outOfBalance;
+    chip.querySelector("[data-balance-check]").hidden = !balanced;
     chip.className = balanced ? 'val-chip' : 'val-chip val-chip--alert';
 
     // Name the gap while it can still be fixed, so a rate that does not convert
@@ -838,7 +839,7 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
                 Div(
                     Span("", id="je-total-debit", cls="val-chip"),
                     Span("", id="je-total-credit", cls="val-chip"),
-                    Span("", id="je-balance-chip", cls="val-chip"),
+                    Span(Span(), Span(" ", icon("check"), data_balance_check=True, hidden=True), id="je-balance-chip", cls="val-chip"),
                     cls="valuation-bar",
                 ),
                 cls="flex-row flex-between mt-md",

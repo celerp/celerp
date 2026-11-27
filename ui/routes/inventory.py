@@ -2177,7 +2177,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                                show_all=show_all, flash_msg=flash_msg, flash_kind=flash_kind, hidden=hidden)
 
     def _recipe_saved_status(msg: str | None = None, kind: str = "saved"):
-        return Div(msg if msg is not None else t("inventory.saved_check"), id="recipe-save-status", cls=f"recipe-save-status hint {kind}", hx_swap_oob="true")
+        return Div(msg if msg is not None else Span(t("inventory.saved_check"), " ", icon("check")), id="recipe-save-status", cls=f"recipe-save-status hint {kind}", hx_swap_oob="true")
 
     @app.get("/api/items/{entity_id}/recipe-section")
     async def recipe_section(request: Request, entity_id: str):
@@ -4467,7 +4467,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             except APIError:
                 pass  # refresh is cosmetic; the save itself already succeeded
         # Autosave: a transient saved indicator, no page reload (consistent with the rest of the UI).
-        return (Div(t("inventory.saved_check"), id="pricing-save-status", cls="recipe-save-status hint saved", hx_swap_oob="true"),
+        return (Div(t("inventory.saved_check"), " ", icon("check"), id="pricing-save-status", cls="recipe-save-status hint saved", hx_swap_oob="true"),
                 *oob_cells, *(HttpHeader(k, v) for k, v in (await _cost_correction_toast(token, corrections)).items()))
 
     @app.post("/api/items/{entity_id}/status")

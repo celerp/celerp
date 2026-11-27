@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from ui.components.icons import icon
 from ui.api_client import APIError
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
@@ -896,7 +897,7 @@ def _cash_flow_view(data: dict, currency: str | None = None) -> FT:
             Span(f"{t('acct.cf_opening_cash')}: {fmt_money(data.get('opening_cash', 0), currency)}", cls="val-chip"),
             Span(f"{t('acct.cf_net_change')}: {fmt_money(data.get('net_change', 0), currency)}", cls="val-chip"),
             Span(f"{t('acct.cf_closing_cash')}: {fmt_money(data.get('closing_cash', 0), currency)}", cls="val-chip"),
-            Span(t("acct.balanced") if balanced else t("acct.cf_methods_disagree"),
+            Span(t("acct.balanced") if balanced else t("acct.cf_methods_disagree"), " " if balanced else "", icon("check") if balanced else None,
                  cls="val-chip" if balanced else "val-chip val-chip--alert"),
             cls="valuation-bar",
         ),
