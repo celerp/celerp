@@ -16,7 +16,7 @@ from test_helpers import make_test_token
 @pytest.mark.parametrize(("path", "params", "endpoint", "reset"), [
     ("/manufacturing", {"type": "invoice"}, "/manufacturing/to-make-search?type=invoice",
      "/manufacturing?type=invoice"),
-    ("/manufacturing/production", {"status": "completed"}, "/manufacturing/search",
+    ("/manufacturing/production", {"status": "completed"}, "/manufacturing/search?status=completed",
      "/manufacturing/production?status=completed"),
 ])
 async def test_manufacturing_list_uses_shared_filters(path, params, endpoint, reset):
@@ -31,6 +31,8 @@ async def test_manufacturing_list_uses_shared_filters(path, params, endpoint, re
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://ui") as client:
             client.cookies.set("celerp_token", make_test_token(role="owner"))
             response = await client.get(path, params=params)
+            fragment = await client.get(endpoint + "&q=Sample")
+            assert fragment.headers.get("HX-Push-Url") == reset + "&q=Sample"
     assert response.status_code == 200, response.text[:300]
     _, page, panel = list_kit(response.text)
     assert panel["action"] == path

@@ -38,7 +38,7 @@ from ui.api_client import APIError, error_message
 from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, module_active, page_header, toast_header
 from ui.components.table import (EMPTY, breadcrumbs, display_enum, select_all_th, empty_state_cta, fmt_money, pagination, per_page_value,
-                                 search_bar, searchable_select, status_cards)
+                                 search_bar, searchable_select, search_results, status_cards)
 from ui.config import get_token as _token, get_role as _get_role
 from ui.routes.action_answers import _done, _redrawn, _refused, _refused_redrawn
 from ui.routes.documents import _action_error, persist_then_post
@@ -1645,7 +1645,7 @@ def setup_routes(app) -> None:
         can_import = await _check_permission(request, "import_export_data") is None
         catch_up, summary, banner_errors = await _held_and_unread(token)
         search_url = "/subscriptions/search?" + urlencode({k: v for k, v in {
-            "direction": direction, "status": status, "review": "1" if review else "", "kind": kind}.items() if v})
+            "direction": direction, "status": status, "review": "1" if review else "", "kind": kind, "per_page": request.query_params.get("per_page")}.items() if v})
 
         reset_params = {"direction": direction}
         if status:
@@ -1653,7 +1653,7 @@ def setup_routes(app) -> None:
         if review:
             reset_params["review"] = "1"
         search = search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
-                            url=search_url)
+                            url=search_url, value=q)
         content = Div(
             list_page_header(
                 title,
@@ -1781,7 +1781,9 @@ def setup_routes(app) -> None:
         except APIError as exc:
             api.raise_if_signed_out(exc)
             return Div(error_message(exc), id="sub-table", cls="flash flash--warning")
-        return _sub_table(_listed(items, state), state, bool(items))
+        _, table, _ = _list_views(items, state)
+        params = {k: v for k, v in request.query_params.items() if k != "kind"}
+        return search_results(table, _LIST_PATHS[state["kind"]] + "?" + urlencode(params))
 
     # --- Create blank draft → redirect to detail ---
 

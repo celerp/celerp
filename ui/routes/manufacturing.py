@@ -23,7 +23,7 @@ from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.posting_accounts import account_picker, distinct_name
 from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, page_header, page_title, toast_header
-from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar,
+from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
 from ui.config import get_token as _token
 from ui.i18n import reconcile_reason, refusal_text, t
@@ -515,7 +515,7 @@ def setup_routes(app):
         )
         path = "/manufacturing"
         search = search_bar(placeholder=t("manufacturing.search_demand_placeholder"), target="#mfg-table",
-                            url=f"{path}/to-make-search?type={dtype}")
+                            url=f"{path}/to-make-search?{urlencode({'type': dtype})}", value=request.query_params.get("q", ""))
         return await base_shell(
             Div(
                 list_page_header(t("manufacturing.demand_planning")),
@@ -538,25 +538,19 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        q = (request.query_params.get("q") or "").strip().lower()
+        company = await _get_company(token)
+        date_params, *_ = _order_params(request, company)
+        q = date_params.pop("q", "")
         try:
-            orders_all = (await api.list_mfg_orders(token, {})).get("items", [])
+            orders_all = (await api.list_mfg_orders(token, date_params)).get("items", [])
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             orders_all = []
         active = (request.query_params.get("status") or "active").lower()
-        # "all" is no longer a view (completed/cancelled and active runs are never shown together);
-        # legacy ?status=all links fall back to the default Active queue.
-        if active in ("active", "incomplete", "all"):
+        if active in ("incomplete", "all"):
             active = "active"
-            shown = [o for o in orders_all if str(o.get("status") or "").lower() in INCOMPLETE_RUN_STATUSES]
-        else:
-            shown = [o for o in orders_all if str(o.get("status") or "").lower() == active]
-        if q:
-            shown = [o for o in shown
-                     if q in " ".join(str(x.get("sku", "")) for x in o.get("expected_outputs", [])).lower()
-                     or q in str(o.get("description", "")).lower()]
+        shown = _searched_runs(orders_all, active, q)
         body = (
             _intro("factory", t("manufacturing.wip_intro")),
             _mfg_status_cards(orders_all, active, "/manufacturing/production"),
@@ -584,8 +578,10 @@ def setup_routes(app):
             Script(COLUMN_FILTER_JS),
         )
         path = "/manufacturing/production"
+        search_params = {k: v for k, v in request.query_params.items() if k in ("preset", "from", "to")}
+        search_params["status"] = active
         search = search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
-                            url="/manufacturing/search")
+                            url="/manufacturing/search?" + urlencode(search_params), value=q)
         return await base_shell(
             Div(
                 list_page_header(t("manufacturing.work_in_progress")),
@@ -729,7 +725,7 @@ def setup_routes(app):
         except APIError:
             rows = []
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
-        return _demand_table(lines)
+        return search_results(_demand_table(lines), "/manufacturing?" + urlencode(request.query_params))
 
     @app.get("/manufacturing/search")
     async def manufacturing_search(request: Request):
@@ -739,12 +735,22 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         company = await _get_company(token)
         params, _f, _t, _p = _order_params(request, company)
+        q = params.pop("q", "")
         try:
             orders = (await api.list_mfg_orders(token, params)).get("items", [])
         except APIError:
             orders = []
         today = business_today(company.get("timezone")).isoformat()
-        return _order_table(orders, await _deleted_outputs(token, orders), today=today)
+        shown = _searched_runs(orders, request.query_params.get("status", "active").lower(), q)
+        table = _order_table(shown, await _deleted_outputs(token, shown), today=today)
+        return search_results(table, "/manufacturing/production?" + urlencode(request.query_params))
+
+    def _searched_runs(orders, status, query):
+        shown = _runs_for_status(orders, status)
+        q = query.strip().lower()
+        return [o for o in shown if not q or q in str(o.get("description", "")).lower()
+                or any(q in str(x.get("sku", "")).lower() for x in o.get("expected_outputs", []))]
+
 
     def _runs_for_status(orders: list[dict], status: str) -> list[dict]:
         if status in ("active", "incomplete", "all"):
