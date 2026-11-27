@@ -378,7 +378,13 @@ def date_range_filter(table_id: str, col: int, label: str) -> FT:
 # there while it is open (followAnchor in the shell's client bundle).
 _FILTER_POP_JS = """
   function placeFilterPop(pop,btn){var br=btn.getBoundingClientRect();
-    pop.style.top=(br.bottom+2)+'px';pop.style.left=Math.max(8,Math.min(br.left,window.innerWidth-8-pop.offsetWidth))+'px';}
+    var below=Math.max(0,window.innerHeight-br.bottom-10),above=Math.max(0,br.top-10);
+    pop.style.maxHeight='';
+    var flip=pop.offsetHeight>below && above>below;
+    pop.style.maxHeight=(flip?above:below)+'px';
+    pop.style.overflowY='auto';
+    pop.style.top=Math.max(8,flip?br.top-2-pop.offsetHeight:br.bottom+2)+'px';
+    pop.style.left=Math.max(8,Math.min(br.left,window.innerWidth-8-pop.offsetWidth))+'px';}
   function openFilterPop(pop,btn){pop.style.position='fixed';document.body.appendChild(pop);
     placeFilterPop(pop,btn);followAnchor(pop,btn,function(){placeFilterPop(pop,btn);});}
 """
