@@ -81,6 +81,16 @@ async def test_history_filters_have_no_inline_sizes_or_undefined_classes():
 
 
 @pytest.mark.asyncio
+async def test_history_date_inputs_have_no_cross_field_limits():
+    soup, _ = await _history({"date_from": "2026-10-01", "date_to": "2026-10-31"})
+    date_from = soup.select_one("form.list-filters input[name=date_from]")
+    date_to = soup.select_one("form.list-filters input[name=date_to]")
+    assert date_from is not None and date_to is not None
+    assert not date_from.has_attr("max") and not date_from.has_attr("min")
+    assert not date_to.has_attr("min") and not date_to.has_attr("max")
+
+
+@pytest.mark.asyncio
 async def test_history_date_filter_still_narrows_the_results():
     soup, search = await _history({"date_from": "2026-03-01"})
     assert search.await_args.kwargs["date_from"] == "2026-03-01"
