@@ -583,7 +583,7 @@ def files_section(
 
     # Description column gets extra width via inline style (not in compact/narrow columns).
     desc_th = Th(t("label.file_description") if can_describe else "",
-                 style=None if compact else "min-width:200px;")
+                 cls=None if compact else "files-description-heading")
 
     # Excel-style funnels: filter by Tag and, when present, by what each file is Linked To. Client-side,
     # additive over the server filter bar. (Product images are excluded server-side

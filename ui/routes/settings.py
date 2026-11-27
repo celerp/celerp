@@ -2074,11 +2074,9 @@ def setup_routes(app):
                     Span(secondary, cls="settings-hint", style="font-size:0.82em;"),
                     cls="settings-relay-option-copy",
                 ),
-                style=(
-                    "display:flex;align-items:flex-start;gap:0;padding:10px 12px;"
-                    "border:1px solid var(--c-border);border-radius:6px;cursor:pointer;"
-                    + ("background:var(--c-bg-alt);" if idx == 0 else "")
-                ),
+                cls="settings-relay-match",
+                style="background:var(--c-bg-alt)" if idx == 0 else None,
+
             )
 
         radio_rows = [_match_row(m, i) for i, m in enumerate(matches)]

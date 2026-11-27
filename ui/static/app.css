@@ -3964,3 +3964,8 @@ img.receipt-thumb { height: 48px; width: auto; border-radius: 4px; }
   .bank-row input[type=checkbox], .bank-panel-slot, .bulk-toolbar, .bank-search, .bank-views { display: none !important; }
   .print-only { display: block; }
 }
+
+#star-card-dismiss { position:absolute;top:10px;right:14px;background:none;border:none;font-size:24px;line-height:1;cursor:pointer;color:#999;padding:0 }
+#star-supporter-card { position:relative;margin:16px 0;padding:28px 32px;border:1px solid #d4af37;border-radius:10px;text-align:center }
+.files-description-heading { min-width: 200px; }
+.settings-relay-match { display: flex; align-items: flex-start; gap: 0; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 6px; cursor: pointer; }

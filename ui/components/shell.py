@@ -1984,9 +1984,7 @@ def star_supporter_card() -> FT:
         Div(
             # Dismiss = X in the top-right corner.
             Button("×", id="star-card-dismiss", type="button", title=t("settings.dismiss"),
-                   aria_label=t("settings.dismiss"),
-                   style="position:absolute;top:10px;right:14px;background:none;border:none;"
-                         "font-size:24px;line-height:1;cursor:pointer;color:#999;padding:0"),
+                   aria_label=t("settings.dismiss")),
             # Header IS the link to the repo (gold star + the relay-hydrated ask).
             H3(
                 A(Span("★ ", style=gold), Span("", id="star-card-headline"),
@@ -2013,8 +2011,7 @@ def star_supporter_card() -> FT:
             id="star-supporter-card",
             data_fallback_headline=fallback_headline,
             data_fallback_thanks_headline=fallback_thanks_headline,
-            style="display:none;position:relative;margin:16px 0;padding:28px 32px;"
-                  "border:1px solid #d4af37;border-radius:10px;text-align:center",
+            style="display:none",
         ),
         Script(js),
     )
