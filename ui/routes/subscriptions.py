@@ -1647,6 +1647,11 @@ def setup_routes(app) -> None:
         search_url = "/subscriptions/search?" + urlencode({k: v for k, v in {
             "direction": direction, "status": status, "review": "1" if review else "", "kind": kind}.items() if v})
 
+        reset_params = {"direction": direction}
+        if status:
+            reset_params["status"] = status
+        if review:
+            reset_params["review"] = "1"
         search = search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
                             url=search_url)
         content = Div(
@@ -1662,7 +1667,7 @@ def setup_routes(app) -> None:
             ),
             filter_panel(path, filter_field(t(f"subscriptions.search_{side}"), search,
                                             field_id="search-input", wide=True),
-                         reset_href=f"{path}?{urlencode({'direction': direction})}",
+                         reset_href=f"{path}?{urlencode(reset_params)}",
                          panel_id="subscription-filters"),
             *_list_banners(catch_up, summary),
             *[Div(error, cls="flash flash--warning") for error in banner_errors],
