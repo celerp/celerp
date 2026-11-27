@@ -119,11 +119,16 @@ def test_filter_panel_without_submit_label_keeps_apply_with_the_custom_period():
     assert "btn--secondary" in apply["class"] and "period-custom" in apply["class"] and apply.has_attr("hidden")
 
 
-def test_filter_input_class_is_gone_and_filter_bar_stays_for_its_other_pages():
+@pytest.mark.asyncio
+async def test_filter_input_and_filter_bar_classes_are_gone_and_history_uses_filter_panel():
     css = (ROOT / "ui" / "static" / "app.css").read_text()
     sources = "\n".join(p.read_text(errors="ignore") for p in (ROOT / "ui").rglob("*.py"))
     assert "filter-input" not in sources and ".filter-input" not in css
-    assert 'cls="filter-bar"' in sources and re.search(r"^\.filter-bar\s*\{", css, re.M)
+    assert not re.search(r"""['"\s]filter-bar['"\s]""", sources)
+    assert not re.search(r"(?<![\w-])\.filter-bar(?![\w-])", css)
+    soup, _ = await _history()
+    panel = soup.select_one("form.list-filters")
+    assert panel is not None and panel.select(".filter-field") and panel.select_one(".filter-actions")
 
 
 def test_subscriptions_use_a_defined_input_size():
