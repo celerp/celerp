@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+from bs4 import BeautifulSoup
 
 from fasthtml.common import to_xml
 
@@ -110,8 +111,10 @@ def test_text_error_style_defined():
         )
 
     html = to_xml(_partner_claim_card(lang="en", error="Invalid claim code"))
-    assert re.search(r'<p[^>]*class="[^"]*\btext-error\b[^"]*"', html)
-    assert "Invalid claim code" in html
+    paragraph = BeautifulSoup(html, "html.parser").select_one("p.text-error")
+    assert paragraph is not None
+    assert paragraph.get_text(strip=True) == "Invalid claim code"
+    assert paragraph.get("role") == "alert"
 
 
 # ── U5: no empty backup-summary card ─────────────────────────────────────────
@@ -223,9 +226,10 @@ def test_claim_error_region_is_a_live_region():
     matching the app's established error/flash semantics rather than a silent
     visual-only .text-error paragraph."""
     html = to_xml(_partner_claim_card(lang="en", error="Invalid claim code"))
-    m = re.search(r'<p[^>]*class="[^"]*\btext-error\b[^"]*"[^>]*>', html)
-    assert m, "claim error paragraph not found"
-    assert 'role="alert"' in m.group(0)
+    paragraph = BeautifulSoup(html, "html.parser").select_one("p.text-error")
+    assert paragraph is not None
+    assert paragraph.get_text(strip=True) == "Invalid claim code"
+    assert paragraph.get("role") == "alert"
 
 
 def test_claim_review_button_present_without_error_state_change():
