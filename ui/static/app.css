@@ -2286,6 +2286,12 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .scan-bar-input { flex: 1; padding: 6px 10px; font-size: 14px; border: 1px solid var(--c-border-dashed); border-radius: 4px; background: #fff; }
 .scan-bar-input:focus { outline: none; border-color: var(--c-accent); box-shadow: 0 0 0 2px rgba(14,165,122,0.15); }
 .scan-bar-status { font-size: 12px; white-space: nowrap; min-width: 80px; }
+@media (max-width: 768px) {
+  .scan-bar:has(.scan-bar-status) { flex-wrap: wrap; }
+  .scan-bar .scan-bar-input { min-width: 0; }
+  .scan-bar-status { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .scan-bar-status:empty { display: none; }
+}
 .scan-bar-status--ok { color: var(--c-green-dark); font-weight: 600; }
 .scan-bar-status--err { color: var(--c-red); font-weight: 600; }
 

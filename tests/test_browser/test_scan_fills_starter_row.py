@@ -93,3 +93,14 @@ def test_scan_status_icons_keep_the_response_message(page, ui_server, api):
         status = page.locator(".scan-bar-status")
         assert status.locator(f'svg[data-status-icon="{kind}"]').count() == 1
         assert status.inner_text().strip() == expected
+
+
+def test_long_scan_refusal_fits_phone(page, ui_server, api):
+    page.set_viewport_size({"width": 390, "height": 844})
+    _new_invoice(page, ui_server, api)
+    code = "INDEPENDENT-REVIEW-UNKNOWN"
+    _scan(page, code)
+    status = page.locator(".scan-bar-status")
+    assert code in status.inner_text()
+    assert status.locator('svg[data-status-icon="x"]').is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
