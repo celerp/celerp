@@ -1648,7 +1648,11 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-filters .search-input { height: var(--control-h); }
 .list-filters .page-search-wrap { width: fit-content; max-width: 100%; }
 @media (max-width: 768px) {
+  .list-filters:has(.filter-field--wide) { margin-inline: -15px; }
+  .list-filters .search-input,
   .list-filters .page-search-wrap { width: 100%; }
+  .list-filters .filter-field--wide { flex-basis: 100%; }
+  .list-filters .filter-actions { margin-left: 0; }
 }
 .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
 .filter-actions .btn { height: var(--control-h); }

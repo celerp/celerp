@@ -95,7 +95,8 @@ def test_the_stock_merge_journey_fits_a_phone_screen(page, ui_server, fresh_comp
     search = page.locator("#search-input").bounding_box()
     assert 0 <= search["y"] - (label["y"] + label["height"]) <= 6
     assert abs(label["x"] - search["x"]) <= 2
-    assert search["width"] >= 200
+    # The search box fills its row on a phone.
+    assert search["width"] >= 0.75 * width
 
     # A tab strip wider than the screen is a strip the user swipes, and every tab in it,
     # the current one included, can be brought into view.

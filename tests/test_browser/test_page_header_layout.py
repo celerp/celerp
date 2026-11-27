@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page
 
+from ui.i18n import t
 from .conftest import wait_for_topbar
 
 pytestmark = pytest.mark.browser
@@ -45,7 +46,13 @@ _KIT_BOXES_JS = """async (main) => {
   if (summary && summary.getBoundingClientRect().height) boxes.summary = box(summary);
   // The inventory toolbar groups its buttons in a wrapper the status view swaps; count the shown ones.
   for (const b of header.querySelectorAll('.page-actions .btn')) if (b.getClientRects().length) boxes['button ' + b.innerText] = box(b);
-  return {header: boxes, whole: box(header), filters: box(main.querySelector('.list-filters')),
+  const filtersEl = main.querySelector('.list-filters');
+  const fcs = getComputedStyle(main);
+  const contentWidth = main.clientWidth - parseFloat(fcs.paddingLeft) - parseFloat(fcs.paddingRight);
+  const resetEl = filtersEl.querySelector('.filter-reset');
+  return {header: boxes, whole: box(header), filters: box(filtersEl),
+          content_width: contentWidth,
+          reset: resetEl ? box(resetEl) : null,
           caption: box(main.querySelector('label[for="search-input"]')),
           help: main.querySelector('.list-filters .global-search-help')?.getBoundingClientRect().toJSON(),
           search: box(main.querySelector('.list-filters #search-input'))};
@@ -59,7 +66,17 @@ def test_list_page_kit_header_and_search_without_overlap(page: Page, fresh_compa
     _open(page, ui_server, lang, width, path)
     got = page.locator(".main-content").evaluate(_KIT_BOXES_JS)
     boxes = got["header"]
-    assert any(name.startswith("button") for name in boxes), boxes.keys()
+    if path == "/inventory":
+        expected_buttons = {
+            t("btn.add_item", lang),
+            t("btn.export_csv", lang),
+            t("btn.import", lang),
+            t("inv.customize_fields", lang),
+        }
+        got_buttons = {name.removeprefix("button ").strip() for name in boxes if name.startswith("button ")}
+        assert got_buttons == expected_buttons, f"unexpected inventory header actions: {got_buttons}"
+    else:
+        assert any(name.startswith("button") for name in boxes), boxes.keys()
 
     for name, b in {**boxes, "caption": got["caption"], "search": got["search"]}.items():
         assert b["x"] >= 0 and b["x"] + b["width"] <= width + 0.5, f"{name} off screen: {b}"
@@ -79,10 +96,20 @@ def test_list_page_kit_header_and_search_without_overlap(page: Page, fresh_compa
         assert search["x"] <= help_button["x"]
         assert help_button["x"] + help_button["width"] <= search["x"] + search["width"]
 
-    # The panel's field is narrower than the header's full-width phone box, so a long placeholder
-    # (German on a phone) ends in a visible ellipsis rather than being cut.
     fit = page.locator(".list-filters #search-input").evaluate(_PLACEHOLDER_FIT_JS)
-    assert fit["need"] <= fit["have"] + 1 or fit["overflow"] == "ellipsis", fit
+    if path == "/inventory" and width == 390:
+        assert search["width"] >= got["content_width"] - 1, (
+            f"search not full width: {search['width']} of {got['content_width']}"
+        )
+        if got["reset"]:
+            assert got["reset"]["y"] >= search["y"] + search["height"] - 0.5, (
+                f"reset did not wrap below search: {got['reset']} {search}"
+            )
+        assert fit["need"] <= fit["have"] + 1, f"placeholder '{fit['text']}' is cut: {fit}"
+    else:
+        # The panel's field is narrower than the header's full-width phone box, so a long placeholder
+        # (German on a phone) ends in a visible ellipsis rather than being cut.
+        assert fit["need"] <= fit["have"] + 1 or fit["overflow"] == "ellipsis", fit
 
 
 @pytest.mark.parametrize("lang", ["en", "de"])
