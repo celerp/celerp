@@ -1,0 +1,414 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Sage 50 (Peachtree): the company backup File > Back Up writes, one `.ptb` file, read as the
+company's books. Every expected figure is stated by hand from the synthetic backup the
+fixture builds (tests/fixtures/sage50_ptb/build.py), never taken from the reader's output."""
+
+from __future__ import annotations
+
+import zipfile
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.schema import CIFMode, CoverageClass
+from fixtures.manager_io.support import artifact
+from fixtures.sage50_ptb import build
+from migration_support import (  # noqa: F401 - fixtures
+    migration_env,
+    multipart,
+    real_client,
+    real_engine,
+    scan_upload,
+)
+from test_migration_e2e import _passing, migrate
+from ui.i18n import refusal_text, t
+
+ETB = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings={"currency": "ETB"})
+CUTOVER = MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=date(2025, 1, 11), mappings={"currency": "ETB"})
+BLOCKER = CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER
+JAN, FEB = build.PERIOD_ENDS
+
+# Each account's closing balance, as Sage 50 keeps it per period end (zero balances left out).
+OPENING = {"10200": Decimal("5000.00"), "12000": Decimal("1000.00"), "39005": Decimal("-6000.00")}
+CLOSING = {
+    JAN: {"10200": Decimal("5115.00"), "11000": Decimal("230.00"), "12000": Decimal("1300.00"),
+          "20000": Decimal("-300.00"), "23100": Decimal("-45.00"), "39005": Decimal("-6000.00"),
+          "40000": Decimal("-300.00")},
+    FEB: {"10200": Decimal("4815.00"), "11000": Decimal("287.50"), "12000": Decimal("1050.00"),
+          "23100": Decimal("-52.50"), "39005": Decimal("-6000.00"), "40000": Decimal("-350.00"),
+          "50000": Decimal("250.00")},
+}
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _artifact(tmp_path, data: bytes, name: str = "Books.ptb"):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return artifact(path)
+
+
+def _read(tmp_path, data: bytes):
+    from celerp.importers.adapters.sage50.book import read_ptb
+
+    return read_ptb(_artifact(tmp_path, data), "ETB")
+
+
+def _book(tmp_path, tables=None, **kwargs):
+    return _read(tmp_path, build.ptb(tables, **kwargs))
+
+
+def _adapter():
+    from celerp.importers.adapters.sage50.adapter import Sage50Adapter
+
+    return Sage50Adapter()
+
+
+def _manifest(tmp_path, data: bytes, decisions: MigrationDecisions = ETB):
+    return _adapter().build_manifest([_artifact(tmp_path, data)], decisions)
+
+
+def _coverage(manifest) -> dict:
+    return {r.source_type: r for r in manifest.coverage}
+
+
+def _refusal(tmp_path, data: bytes) -> str:
+    """What reading the backup refuses with: a named refusal, never another error."""
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, data)
+    return str(refused.value)
+
+
+def _nonzero(balances: dict) -> dict:
+    return {k: v for k, v in balances.items() if v}
+
+
+def _moved(book, after: date, upto: date) -> dict:
+    """What the journals post to each account after one day, up to and including another."""
+    out: dict[str, Decimal] = {}
+    for j in book.journals:
+        if after < j.date <= upto:
+            for ln in j.lines:
+                out[ln.account] = out.get(ln.account, Decimal(0)) + ln.amount
+    return _nonzero(out)
+
+
+def _ties(book) -> None:
+    """Every account moves from the opening balance to each period's close by what the journals post."""
+    opening = book.trial_balances[build.OPENED]
+    for end in build.PERIOD_ENDS:
+        closing = book.trial_balances[end]
+        assert _nonzero({a: closing.get(a, 0) - opening.get(a, 0) for a in {*opening, *closing}}) == _moved(
+            book, build.OPENED, end), end
+
+
+def _journal(book, key: str):
+    [found] = [j for j in book.journals if j.key == key]
+    return found
+
+
+def _lines(journal) -> list[tuple[str, Decimal]]:
+    return sorted((ln.account, ln.amount) for ln in journal.lines)
+
+
+def _with_field(raw: bytes, tables, table: str, record: int, field: str):
+    """`tables` with one field of one record (1-based) written as the raw bytes given."""
+    tables[table].records[record - 1][field] = raw
+    return tables
+
+
+# ── Reading the books ─────────────────────────────────────────────────────────
+
+def test_ptb_reads_chart_journals_to_book(tmp_path):
+    book = _book(tmp_path)
+    assert (book.company_name, book.base) == ("Highland Paper Trading", "ETB")
+    accounts = book.accounts
+    assert set(accounts) == {"10200", "11000", "12000", "20000", "23100", "39005", "40000", "50000", "64000"}
+    assert (accounts["10200"].name, accounts["40000"].name) == ("Operating Cash", "Sales")
+    assert [code for code, a in accounts.items() if not a.active] == ["64000"]
+    assert set(book.contacts) == {"Abebe Books", "Bole Cafe", "Paper Supply Ltd"}
+    assert {code: i.price for code, i in book.items.items()} == {"PAPER-A4": Decimal("5"), "PEN-BLUE": Decimal("1.5")}
+
+    assert sorted(j.key for j in book.journals) == [f"J:{n}" for n in range(1, 8)]
+    assert _lines(_journal(book, "J:6")) == [("12000", Decimal("-250.00")), ("50000", Decimal("250.00"))]
+    assert _journal(book, "J:6").date == date(2025, 2, 10)
+    assert set(_journal(book, "J:3").settles) == {"S:1001"}
+    assert set(_journal(book, "J:5").settles) == {"P:B501"}
+
+    docs = book.documents
+    assert {k: (d.doc_type, d.contact, d.total, d.tax_total) for k, d in docs.items()} == {
+        "S:1001": ("invoice", "Abebe Books", Decimal("115.00"), Decimal("15.00")),
+        "S:1002": ("invoice", "Bole Cafe", Decimal("230.00"), Decimal("30.00")),
+        "S:1003": ("invoice", "Abebe Books", Decimal("57.50"), Decimal("7.50")),
+        "P:B501": ("bill", "Paper Supply Ltd", Decimal("300.00"), Decimal("0.00")),
+    }
+    second = docs["S:1002"]
+    assert (second.date, second.due) == (date(2025, 1, 12), date(2025, 2, 11))
+    assert [(ln.item, ln.quantity, ln.net, ln.account) for ln in second.lines] == [
+        ("PAPER-A4", Decimal("30"), Decimal("150.00"), "40000"),
+        ("PEN-BLUE", Decimal("40"), Decimal("50.00"), "40000")]
+
+    assert _nonzero(book.trial_balances[build.OPENED]) == OPENING
+    assert {d: _nonzero(tb) for d, tb in book.trial_balances.items() if d != build.OPENED} == CLOSING
+    _ties(book)
+
+
+def test_ptb_unknown_ddf_type_is_listed_unread_and_the_record_still_read(tmp_path):
+    """A field whose DDF type the reader does not know: listed in the coverage as unread, with
+    its type, and every record that holds it still read."""
+    tables = build.company()
+    tables["Chart"].fields.append(build.Field("Rating", 99, 2))
+    for r in tables["Chart"].records:
+        r["Rating"] = b"\x07\x00"
+    manifest = _manifest(tmp_path, build.ptb(tables))
+    row = _coverage(manifest)["Chart field Rating (type 99)"]
+    assert (row.count, row.coverage_class) == (9, CoverageClass.UNSUPPORTED_NONFINANCIAL)
+    assert len(manifest.bundle.accounts) == 9
+
+
+def test_ptb_bcd_negative_and_decimals(tmp_path):
+    """Both negative sign nibbles (0xD, 0xB) and both positive ones (0xC, 0xF) read; decimals
+    come from the field's Xe$Dec, kept exactly."""
+    tables = build.company()
+    rows = [r for r in tables["JrnlRow"].records if r["PostOrder"] == 6]
+    rows[0]["Amount"] = build.bcd("250.00", 8, 2, sign=0xF)
+    rows[1]["Amount"] = build.bcd("-250.00", 8, 2, sign=0xB)
+    tables["LineItem"].records[1]["SalesPrice"] = build.bcd("1.5", 8, 4)
+    book = _book(tmp_path, tables)
+    assert _lines(_journal(book, "J:6")) == [("12000", Decimal("-250.00")), ("50000", Decimal("250.00"))]
+    assert book.items["PEN-BLUE"].price == Decimal("1.5000")
+
+
+@pytest.mark.parametrize("raw", [
+    b"\x00\x00\x00\x00\x00\x0a\x00\x0c",   # a digit nibble of 0xA
+    build.bcd("1.5", 8, 4, sign=0x3),       # a sign nibble that is no sign
+])
+def test_ptb_bcd_bad_nibble_refused_with_field(tmp_path, raw):
+    tables = _with_field(raw, build.company(), "LineItem", 2, "SalesPrice")
+    assert _refusal(tmp_path, build.ptb(tables)) == t(
+        "migration.err_ptb_bcd", table="LineItem", record=2, field="SalesPrice")
+
+
+def test_ddf_zero_date_empty_and_bad_date_refused(tmp_path):
+    """All zero: no date (the general journal has no due date, periods 3 to 12 are not in use).
+    Any other date that cannot be is refused, naming table, record and field."""
+    book = _book(tmp_path)
+    assert set(book.trial_balances) == {build.OPENED, JAN, FEB}
+    assert "GJ1" not in {d.number for d in book.documents.values()}
+    for raw in (b"\x01\x0d\xe9\x07", b"\x00\x01\xe9\x07", b"\x1e\x02\xe9\x07"):   # month 13, day 0, 30 February
+        tables = _with_field(raw, build.company(), "JrnlHdr", 2, "TransactionDate")
+        assert _refusal(tmp_path, build.ptb(tables)) == t(
+            "migration.err_ptb_date", table="JrnlHdr", record=2, field="TransactionDate"), raw
+
+
+def test_ptb_trial_balance_reconciles(tmp_path):
+    """A transaction whose rows do not balance is refused as damaged, naming it."""
+    tables = build.company()
+    [first] = [r for r in tables["JrnlRow"].records if r["PostOrder"] == 6 and r["RowNumber"] == 1]
+    first["Amount"] = Decimal("251.00")
+    assert _refusal(tmp_path, build.ptb(tables)) == t(
+        "migration.err_ptb_unbalanced", reference="GJ1", date="2025-02-10", difference="1.00")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2025-01-31"}])
+async def test_ptb_migrates_and_ties_to_every_period_close(real_engine, monkeypatch, tmp_path, decisions):
+    """The backup migrates through the real runner with nothing rejected, and the ledger ties
+    out against Sage 50's closing balance of every account at each period end in use."""
+    run, rejected = await migrate(real_engine, build.ptb(), "Books.ptb", {**decisions, "mappings": {"currency": "ETB"}},
+                                  monkeypatch, tmp_path)
+    assert rejected == []
+    _passing(run)
+    keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
+    assert {"10200@2025-02-28", "50000@2025-02-28", "11000@2025-02-28"} <= keys
+
+
+# ── What each special transaction is, from its own fields ────────────────────
+
+@pytest.mark.parametrize("decisions", [ETB, CUTOVER])
+@pytest.mark.parametrize("variant, label, note", [
+    (lambda t: build.voided(t, "1002"), "Voided transaction", "migration.sage50_voided_note"),
+    (lambda t: build.retained(t, "1002"), "Invoice or purchase with retainage", "migration.sage50_retainage_note"),
+])
+def test_ptb_voided_or_retained_invoice_is_the_journal_it_posted_and_stops_a_full_history(
+        tmp_path, variant, label, note, decisions):
+    """Never an active invoice: what it posted is carried, so every account ends at Sage 50's
+    balance, and the coverage keeps a full history import from running."""
+    data = build.ptb(variant(build.company()))
+    book = _read(tmp_path, data)
+    assert sorted(k for k, d in book.documents.items() if d.doc_type == "invoice") == ["S:1001", "S:1003"]
+    _ties(book)
+    row = _coverage(_manifest(tmp_path, data, decisions))[label]
+    assert (row.count, row.coverage_class, row.note) == (1, BLOCKER, t(note))
+
+
+@pytest.mark.parametrize("decisions", [ETB, CUTOVER])
+def test_ptb_prepayment_settles_nothing_and_is_listed(tmp_path, decisions):
+    """R4 is a 150.00 advance marked Prepayment: the journal it posted on the customer, settling
+    nothing, and listed so a full history import does not run."""
+    data = build.ptb(build.prepayment(build.company()))
+    book = _read(tmp_path, data)
+    [advance] = [j for j in book.journals if j.reference == "R4"]
+    assert _lines(advance) == [("10200", Decimal("150.00")), ("11000", Decimal("-150.00"))]
+    assert advance.contact == "Abebe Books" and not advance.settles
+    row = _coverage(_manifest(tmp_path, data, decisions))["Prepayment"]
+    assert (row.count, row.coverage_class, row.note) == (1, BLOCKER, t("migration.sage50_prepayment_note"))
+
+
+def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_customer(tmp_path):
+    """Sage 50 keeps a customer's beginning balance outside the general ledger, whose beginning
+    balances carry it: invoice 1001 posts nothing, and receipt R1 takes 115.00 off the customer."""
+    data = build.ptb(build.beginning(build.company(), "1001"))
+    book = _read(tmp_path, data)
+    assert sorted(k for k, d in book.documents.items() if d.doc_type == "invoice") == ["S:1002", "S:1003"]
+    assert "J:1" not in {j.key for j in book.journals}
+    assert _lines(_journal(book, "J:3")) == [("10200", Decimal("115.00")), ("11000", Decimal("-115.00"))]
+    _ties(book)
+    row = _coverage(_manifest(tmp_path, data))["Customer or vendor beginning balance"]
+    assert (row.count, row.coverage_class, row.note) == (1, BLOCKER, t("migration.sage50_beginning_note"))
+
+
+# ── The Btrieve pages ─────────────────────────────────────────────────────────
+
+def _records(data: bytes, name: str) -> list[bytes]:
+    from celerp.importers.adapters.sage50 import btrieve
+
+    return btrieve.records(data, name)
+
+
+def test_ptb_owner_key_xor_pages(tmp_path):
+    """A table written with an owner key decodes to the same records as without one."""
+    tables = build.company()
+    key = bytes.fromhex("5a13c7e2009f41b8")
+    expected = [build.record(tables["JrnlRow"], r) for r in tables["JrnlRow"].records]
+    plain, keyed = build.dat(tables["JrnlRow"]), build.dat(tables["JrnlRow"], owner_key=key)
+    assert plain != keyed
+    assert _records(plain, "JrnlRow") == _records(keyed, "JrnlRow") == expected
+    assert _book(tmp_path, tables, owner_key=key).trial_balances == _book(tmp_path, build.company()).trial_balances
+
+
+def test_ptb_compressed_records_vrec(tmp_path):
+    """Compressed records whose fragment chains cross V pages decode to their full length."""
+    tables = build.company()
+    chart = tables["Chart"]
+    data = build.dat(chart, compressed=True, frag_split=7)
+    assert build.page_kinds(data).count("V") > 1
+    records = _records(data, "Chart")
+    assert {len(r) for r in records} == {chart.length}
+    assert records == [build.record(chart, r) for r in chart.records]
+    book = _book(tmp_path, tables, compressed=("Chart", "JrnlRow"), frag_split=7)
+    assert {d: _nonzero(tb) for d, tb in book.trial_balances.items() if d != build.OPENED} == CLOSING
+
+
+# ── Refusals ──────────────────────────────────────────────────────────────────
+
+NOT_A_PTB = "This is not a Sage 50 backup (.ptb): it has no FILE.DDF"
+
+
+@pytest.mark.parametrize("data", [
+    build.ptb(omit=("FILE.DDF",)),
+    build.ptb(omit=("FILE.DDF", "FIELD.DDF", "INDEX.DDF")),
+    b"not a zip at all",
+], ids=["no FILE.DDF", "no dictionary", "not a zip"])
+def test_ptb_refuses_missing_ddf(tmp_path, data):
+    with pytest.raises(ScanError) as refused:
+        _adapter().inspect([_artifact(tmp_path, data)])
+    assert NOT_A_PTB in str(refused.value)
+
+
+def _damaged(how):
+    tables = build.company()
+    name, data = build.table_file(tables, "Chart")
+    return build.ptb(tables, members={name: how(data)})
+
+
+@pytest.mark.parametrize("how, page", [
+    (lambda d: build.set_slot_count(d, build.FIRST_DATA, 400), 1),                   # more slots than the page holds
+    (lambda d: build.set_pat(d, 1, physical=900), 1),                                 # a page past the end of the file
+    (lambda d: d[:build.FIRST_DATA * build.PAGE + 100], 1),                           # the file cut inside a page
+    (lambda d: build.set_pat(d, 1, kind=ord("Q")), 1),                                # a page type that is no type
+    (lambda d: build.set_fcr(d, build.FCR_PHYSICAL, "<H", 163), 0),                   # physical != logical + 10
+    (lambda d: build.set_fcr(d, build.FCR_PAGE_SIZE, "<H", 1000), 0),                 # not a Btrieve page size
+    (lambda d: build.set_fcr(d, build.FCR_COUNT, "<I", 10), 0),                       # more records than the pages hold
+], ids=["slot count", "page past end", "cut", "page type", "physical length", "page size", "record count"])
+def test_ptb_refuses_truncated_page(tmp_path, how, page):
+    assert _refusal(tmp_path, _damaged(how)) == t("migration.err_ptb_page", table="Chart", page=page)
+
+
+def test_ptb_refuses_undecodable_text(tmp_path):
+    """0x81 has no Windows-1252 character: refused naming table, record and field."""
+    tables = _with_field(b"Caf\x81".ljust(30, b" "), build.company(), "Chart", 2, "AccountDescription")
+    assert _refusal(tmp_path, build.ptb(tables)) == t(
+        "migration.err_ptb_text", table="Chart", record=2, field="AccountDescription")
+
+
+def test_ptb_zip_bomb_refused(tmp_path, monkeypatch):
+    """A member whose declared size is past the reader's limit is refused by name before a byte
+    of it is inflated."""
+    from celerp.importers.adapters.sage50 import book as ptb_book
+
+    limit = 40_000
+    monkeypatch.setattr(ptb_book, "MAX_MEMBER_BYTES", limit)
+    tables = build.company()
+    name, rows = build.table_file(tables, "JrnlRow")
+    data = build.ptb(tables, members={name: rows + bytes(200_000)})
+    opened: list[str] = []
+    real_open = zipfile.ZipFile.open
+
+    def recording(self, member, *args, **kwargs):
+        opened.append(member if isinstance(member, str) else member.filename)
+        return real_open(self, member, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording)
+    assert _refusal(tmp_path, data) == t("migration.err_ptb_member_too_large", name=name, limit=limit)
+    assert name not in opened
+
+
+# ── Recognition and the scan routes ──────────────────────────────────────────
+
+def test_ptb_detected_as_sage50(tmp_path):
+    from celerp.importers.adapters.registry import detect_adapter
+
+    adapter = detect_adapter([_artifact(tmp_path, build.ptb())])
+    assert adapter is not None and adapter.key == "sage50"
+    tables_only = build.ptb(omit=("FILE.DDF", "FIELD.DDF", "INDEX.DDF"))
+    assert not _adapter().detect([_artifact(tmp_path, tables_only, "Tables.zip")]).matched
+    assert [s.extensions for s in _adapter().artifact_specs] == [(".ptb",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["bootstrap", "start_company"])
+async def test_ptb_scans_through_bootstrap_and_start_company(request, migration_env, monkeypatch, route):
+    """The backup uploaded to the bootstrap scan and to a login with no company left returns a
+    Sage 50 scan with the company's accounts and journals."""
+    from celerp.importers.adapters import registry
+
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
+    if route == "bootstrap":
+        r = await scan_upload(request.getfixturevalue("client"), build.ptb(), name="Books.ptb")
+    else:
+        from test_company_reset_migration import _basic, _companyless
+
+        client, engine = request.getfixturevalue("real_client"), request.getfixturevalue("real_engine")
+        await _companyless(client, engine)
+        r = await client.post("/migrations/start-company/scan", files=multipart(("Books.ptb", build.ptb())),
+                              headers=_basic())
+    assert r.status_code == 200, r.text
+    scan = r.json()["scan"]
+    assert (scan["source_system"], scan["file_name"], scan["company_name"]) == (
+        "sage50", "Books.ptb", "Highland Paper Trading")
+    assert (scan["object_counts"]["Account"], scan["object_counts"]["Journal"]) == (9, 7)
+
+
+@pytest.mark.asyncio
+async def test_ptb_scan_without_dictionary_is_refused_by_name(client, migration_env, monkeypatch):
+    """Chosen as Sage 50, a zip with no FILE.DDF is refused with the reason, not as an unknown source."""
+    from celerp.importers.adapters import registry
+
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
+    r = await scan_upload(client, build.ptb(omit=("FILE.DDF",)), name="Books.ptb", source="sage50")
+    assert r.status_code == 422, r.text
+    assert NOT_A_PTB in refusal_text(r.json()["detail"])
