@@ -191,24 +191,30 @@ async def add_account(session: AsyncSession, company_id, code: str, name: str, a
 _AMOUNT_PREFIXES = ("", "fx_")
 
 
-async def _posted_amounts(session: AsyncSession, company_id, entries: list[dict]) -> dict[str, dict[tuple[str, str], set[Decimal]]]:
-    """The amounts stored on each posted entry of these books that ``entries`` name in
-    ``posted_from``, by entry id, then by (prefix, currency): ``("", "")`` for the books'
-    debits and credits, ``("fx_", <currency>)`` for the foreign ones (none for an id that is
-    no journal entry here)."""
-    from celerp.models.projections import Projection
+def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
+    """What a journal line moves: its currency and rate, then its debit and credit in the books'
+    currency and in its own (``swapped`` reads debit as credit, as a reversal writes it)."""
     from celerp.services.money import to_decimal
 
-    out: dict[str, dict[tuple[str, str], set[Decimal]]] = {}
+    sides = ("credit", "debit") if swapped else ("debit", "credit")
+    rate = line.get("fx_rate")
+    return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
+            *(to_decimal(line.get(prefix + side) or 0) for prefix in _AMOUNT_PREFIXES for side in sides))
+
+
+async def _posted_lines(session: AsyncSession, company_id, entries: list[dict]) -> dict[str, set[tuple]]:
+    """The lines (_line_amounts, as posted and reversed) of each posted or voided entry of these
+    books that ``entries`` name in ``posted_from``, by entry id; an id that is no such entry here
+    is absent, so nothing can be a copy of it."""
+    from celerp.models.projections import Projection
+
+    out: dict[str, set[tuple]] = {}
     for source_id in {line.get("posted_from") for line in entries} - {None}:
         row = await session.get(Projection, (company_id, source_id))
-        lines = (row.state or {}).get("entries") or [] if row is not None and row.entity_type == "journal_entry" else []
-        out[source_id] = found = {}
-        for line in (line for line in lines if isinstance(line, dict)):
-            for prefix in _AMOUNT_PREFIXES:
-                key = (prefix, (line.get("fx_currency") or "").upper() if prefix else "")
-                found.setdefault(key, set()).update(
-                    to_decimal(line[prefix + side]) for side in ("debit", "credit") if line.get(prefix + side))
+        state = (row.state or {}) if row is not None and row.entity_type == "journal_entry" else {}
+        if state.get("status") in ("posted", "void"):
+            out[source_id] = {_line_amounts(line, swapped=swapped) for line in state.get("entries") or []
+                              if isinstance(line, dict) for swapped in (False, True)}
     return out
 
 
@@ -227,12 +233,18 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     from celerp.services.money import line_moves, round_money, to_decimal, to_stored_float
 
     entries = data.get("entries") or []
+    # A line copying a posted entry of these books (``posted_from``) is one when that entry
+    # holds a line moving the same amounts, in the books' currency and its own, either way
+    # round: it keeps them as posted (the entry was kept at the books it was posted on, which
+    # may have had a finer unit), and one that moves nothing is kept as posted. A line that
+    # names an entry it does not copy is judged as any other.
+    posted = await _posted_lines(session, company_id, entries)
+    copies = [_line_amounts(entry) in posted.get(entry.get("posted_from"), ()) for entry in entries]
     # A person's entry (typed, imported, an agent's or a peer's) has two lines at least. Code
     # writes the others: an automatic posting (it names its *books_currency*) may be one line of
     # a foreign amount too small for the books, or none when it records a move at no cost; a
     # restored entry or a copy of posted lines is what was posted.
-    copied = bool(entries) and all(e.get("posted_from") for e in entries)
-    if len(entries) < 2 and not (books_currency or restored or copied):
+    if len(entries) < 2 and not (books_currency or restored or (entries and all(copies))):
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_two_lines"))
     if not entries:
         return
@@ -251,15 +263,11 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     # smallest unit is still a gap, and many of them add up. A judged line that keeps no amount
     # at all is refused, as it would post nothing.
     base = (books_currency or money.books_currency(settings)).upper()
-    # A line copying a posted entry of these books (``posted_from``) keeps every amount that
-    # entry stored, in the books' currency and its own: it was kept at the books it was posted
-    # on, which may have had a finer unit. A copied line that moves nothing is kept as posted.
-    posted = await _posted_amounts(session, company_id, entries)
     given = {"debit": Decimal(0), "credit": Decimal(0)}
     kept = {"debit": Decimal(0), "credit": Decimal(0)}
-    for index, entry in enumerate(entries):
+    for index, (entry, copy) in enumerate(zip(entries, copies)):
         # A restored line or a copy of a posted one is what was posted; a person's line is judged.
-        judged = not (restored or entry.get("posted_from"))
+        judged = not (restored or copy)
         where = catalog_refusal("acct.field_line", n=index + 1)
         if judged:
             _judge_line_rate(entry, base, where)
@@ -272,11 +280,9 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_both_sides"))
         if judged and moving:
             _judge_line_amounts(entry, amounts, moving.pop(), base, where)
-        source = posted.get(entry.get("posted_from"), {})
         for (prefix, side), amount in amounts.items():
             currency = (entry.get("fx_currency") or "").upper() if prefix else ""
-            kept_as_posted = amount in source.get((prefix, currency), ())
-            rounded = amount if kept_as_posted else round_money(amount, currency or base)
+            rounded = amount if copy else round_money(amount, currency or base)
             entry[prefix + side] = to_stored_float(rounded)
             if not prefix:
                 given[side] += amount
@@ -1051,20 +1057,30 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
             *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source) in note_open.items()})]
 
 
+def _fund_parts(amount, weights: list, currency: str) -> list[Decimal]:
+    """``amount`` split over ``weights`` (allocate_pro_rata); one part is the whole amount as it
+    stands, so a line carried by one fund keeps every amount it posted with."""
+    from celerp.services.money import allocate_pro_rata, to_decimal
+
+    return [to_decimal(amount)] if len(weights) == 1 else allocate_pro_rata(amount, weights, currency)
+
+
 def split_lines_by_fund(entries: list[dict], shares: list[tuple[str | None, Decimal]], base: str) -> list[dict]:
     """``entries`` written once per fund, each line carrying that fund's part of its amounts
-    in proportion to ``shares``, so every fund's lines balance as the whole entry did."""
-    from celerp.services.money import allocate_pro_rata, to_decimal, to_stored_float
+    in proportion to ``shares``, so every fund's lines balance as the whole entry did. A line
+    split over several funds holds new amounts, so no part names an entry it copies."""
+    from celerp.services.money import to_decimal, to_stored_float
 
     weights = [share for _, share in shares]
     parts: list[list[dict]] = [[] for _ in shares]
     for line in entries:
-        split = {field: allocate_pro_rata(to_decimal(line[field]), weights, currency)
+        split = {field: _fund_parts(to_decimal(line[field]), weights, currency)
                  for field, currency in (("debit", base), ("credit", base),
                                          ("fx_debit", line.get("fx_currency")), ("fx_credit", line.get("fx_currency")))
                  if line.get(field)}
+        kept = line if len(shares) == 1 else {k: v for k, v in line.items() if k != "posted_from"}
         for i, (fund, _) in enumerate(shares):
-            parts[i].append({**line, **{field: to_stored_float(amounts[i]) for field, amounts in split.items()},
+            parts[i].append({**kept, **{field: to_stored_float(amounts[i]) for field, amounts in split.items()},
                              **({"fund_id": fund} if fund else {})})
     return [line for part in parts for line in part]
 
@@ -1109,7 +1125,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
     it ``header_fund``; ``CONTROL`` writes it once per fund as the figure that balances that
     fund's other legs, with that fund's lines as its source; None leaves it without a fund (a
     stock or cost line). So every fund balances on its own as the whole entry did."""
-    from celerp.services.money import allocate_pro_rata, to_decimal, to_stored_float
+    from celerp.services.money import to_decimal, to_stored_float
 
     legs: list[dict | None] = []
     control: dict | None = None
@@ -1141,10 +1157,11 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
             net[fund] = net.get(fund, Decimal(0)) + to_decimal(leg.get("debit") or 0) - to_decimal(leg.get("credit") or 0)
             sources.setdefault(fund, set()).update(leg.get("source_lines") or [])
     owed = {fund: -amount for fund, amount in net.items() if amount}
-    fx = {field: allocate_pro_rata(to_decimal(control[field]), [abs(a) for a in owed.values()],
-                                   control.get("fx_currency"))
+    fx = {field: _fund_parts(to_decimal(control[field]), [abs(a) for a in owed.values()], control.get("fx_currency"))
           for field in ("fx_debit", "fx_credit") if control.get(field) and owed}
-    split = [{**{k: v for k, v in control.items() if k not in ("fx_debit", "fx_credit", "fund_id")},
+    # Written for several funds, the balancing figure holds new amounts and copies no entry.
+    dropped = ("fx_debit", "fx_credit", "fund_id", *(("posted_from",) if len(owed) > 1 else ()))
+    split = [{**{k: v for k, v in control.items() if k not in dropped},
               "debit": to_stored_float(max(amount, Decimal(0))), "credit": to_stored_float(max(-amount, Decimal(0))),
               **{field: to_stored_float(abs(parts[i])) for field, parts in fx.items()},
               "source_lines": sorted(sources[fund]), **({"fund_id": fund} if fund else {})}

@@ -680,12 +680,13 @@ def mark_journal(data: dict, origin: str) -> None:
 
 # What a posted leg holds besides what it is: its amounts, its fund and what it was built from.
 _LEG_AMOUNTS = ("debit", "credit", "fx_debit", "fx_credit")
-_LEG_FUND = ("fund_id", "fund_choice", "posted_from")
+_LEG_FUND = ("fund_id", "fund_choice")
 
 
 def _merged_legs(legs: list[dict], key) -> list[dict]:
     """``legs`` merged where ``key`` is the same, in first-seen order: debit and credit (and
-    the fx pair) netted, ``source_lines`` joined."""
+    the fx pair) netted, ``source_lines`` joined. A leg merged from several holds new amounts,
+    so it names no entry it copies."""
     from decimal import Decimal
 
     from celerp.services.money import to_decimal, to_stored_float
@@ -695,7 +696,8 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
         groups.setdefault(json.dumps(key(leg), sort_keys=True, default=str), []).append(leg)
     out = []
     for same in groups.values():
-        line = {k: v for k, v in same[0].items() if k not in (*_LEG_AMOUNTS, "source_lines")}
+        line = {k: v for k, v in same[0].items()
+                if k not in (*_LEG_AMOUNTS, "source_lines", *(("posted_from",) if len(same) > 1 else ()))}
         for dr, cr in (("debit", "credit"), ("fx_debit", "fx_credit")):
             if any(dr in leg or cr in leg for leg in same):
                 net = sum((to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same), Decimal(0))
@@ -862,7 +864,7 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
                 session, company_id=company_id, entity_id=record_id, entity_type="journal_entry",
                 event_type="acc.journal_entry.voided", data={**je_void_data(reason, state), "replaced_by": copy_id},
                 actor_id=actor, location_id=None, source="fund_change", idempotency_key=f"{key}:void")
-            lines = [{k: v for k, v in line.items() if k not in (*FUND_KEYS, "posted_from")} | chosen
+            lines = [{k: v for k, v in line.items() if k not in FUND_KEYS} | chosen
                      for line, chosen in zip(copy_posted_lines(record_id, bare, reverse=False), keys)]
             data = {k: state[k] for k in ("memo", "ts", "je_type", "peer_origin", "peer_source", "reverses",
                                           "source", "origin") if state.get(k) is not None}
