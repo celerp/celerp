@@ -17,6 +17,7 @@ voided invoice is one zero row.
 from __future__ import annotations
 
 import io
+import zipfile
 from collections import defaultdict
 from datetime import date
 
@@ -258,3 +259,14 @@ def files(books: Books | None = None) -> dict[str, bytes]:
     for on in TRIAL_BALANCE_DATES:
         out[f"Trial Balance {on.isoformat()}.xlsx"] = trial_balance(books, on)
     return out
+
+
+def export_zip(books: Books | None = None, *, omit: tuple[str, ...] = (), folder: str = COMPANY) -> bytes:
+    """The one zip Settings > Export data downloads: every file above under one folder,
+    less the files named in `omit`."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files(books).items():
+            if name not in omit:
+                z.writestr(f"{folder}/{name}", data)
+    return out.getvalue()
