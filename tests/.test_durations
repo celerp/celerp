@@ -32934,5 +32934,10 @@
     "tests/test_recon_bank_amount_guard.py::test_an_entry_the_rounding_moves_on_a_bank_is_judged_as_it_will_be_stored[EUR-True]": 0.18989461194723845,
     "tests/test_recon_bank_amount_guard.py::test_an_entry_the_rounding_moves_on_a_bank_is_judged_as_it_will_be_stored[USD-True]": 0.19169459282420576,
     "tests/test_recon_bank_amount_guard.py::test_the_bank_guard_is_handed_the_lines_as_they_will_be_stored": 0.12832488806452602,
-    "tests/test_browser/test_first_run.py::test_a_new_test_waits_for_a_restart_still_to_come": 10.191499286796898
+    "tests/test_browser/test_first_run.py::test_a_new_test_waits_for_a_restart_still_to_come": 10.191499286796898,
+    "tests/test_change_fund.py::test_change_fund_copies_an_older_outside_document_leg_exactly": 2.0657281449530274,
+    "tests/test_change_fund.py::test_change_fund_copies_an_older_outside_journal_exactly[a line that moves nothing]": 0.46261961199343204,
+    "tests/test_change_fund.py::test_change_fund_copies_an_older_outside_journal_exactly[finer than a cent]": 0.4617518080631271,
+    "tests/test_copied_lines_precision.py::test_a_line_of_no_amount_naming_an_entry_that_does_not_exist_is_refused": 0.2310453689424321,
+    "tests/test_copied_lines_precision.py::test_a_line_pairing_amounts_of_its_source_that_no_line_held_together_is_judged": 0.27944148203823715
 }
