@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} は、レート {rate} での {amount} {currency}（{converted} {base}）と一致せず、{gap} {base} の差があります。金額を修正するか、レートを空欄にしてください。Celerp が2つの金額から計算します。",
   "acct.err_je_two_lines": "仕訳には少なくとも借方 1 行と貸方 1 行の 2 行が必要です。行を追加して、もう一度計上してください。",
   "acct.err_je_negative": "借方・貸方の金額はマイナスにできません。反対側にプラスの金額で入力してください。",
+  "money.err_amount_unstorable": "金額 {amount} は正確に保存できません。Celerp が保存できるのは小数部を含めて有効数字 {digits} 桁までです。より小さい金額を入力してください。",
   "acct.err_je_bank_currency": "{account}は{currency}建ての銀行口座です。この仕訳行の金額を{currency}で入力し、為替レートを指定してから仕訳を記帳してください。",
   "acct.opening_rate": "{base}への為替レート",
   "acct.opening_rate_hint": "期首残高がある外貨建て口座のみ対象です。口座通貨1単位に相当する{base}での金額を入力してください。",

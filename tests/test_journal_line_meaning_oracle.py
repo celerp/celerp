@@ -10,14 +10,18 @@ each figure. It asserts:
 - the typed door, which works out B itself, stores the line the import stores for the same figures;
 - for each foreign currency, the books total (GL) of its lines and what the bank list reads from
   them (``_bank_amounts`` on a bank kept in that currency: each foreign amount at its stored rate)
-  differ by no more than the lines' bounds.
+  differ by no more than the lines' bounds;
+- an amount from a few units up to 1e100, given to more digits than a stored float keeps, is
+  stored exactly as given or the entry is refused by name: an entry is accepted exactly when each
+  of its amounts, rounded to the books' unit, reads back from its stored float unchanged and below
+  the books' bound, and what is stored balances.
 """
 
 from __future__ import annotations
 
 import random
 import uuid
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 
 import pytest
 
@@ -167,3 +171,65 @@ async def test_a_foreign_line_is_accepted_exactly_when_its_books_amount_is_its_a
             bank += (fx_in - fx_out) * rate
             slack += _bound(fx_in + fx_out, rate, base, currency)
         assert abs(gl - bank) <= slack, (base, currency, gl, bank, slack)
+
+
+def _kept(value: Decimal, base: str) -> bool:
+    """The reference: rounded to the books' unit, *value* is below 10**15 and its stored float reads back as it."""
+    rounded = _q(value, _dp(base))
+    return abs(rounded) < Decimal(10) ** 15 and Decimal(str(float(rounded))) == rounded
+
+
+def _wide_amount(rng: random.Random, base: str) -> Decimal:
+    """An amount of 1 to 100 digits before the point, given to the books' unit and a digit more at times."""
+    whole = rng.choice((rng.randint(1, 13), rng.randint(14, 18), rng.randint(14, 18), rng.randint(19, 100)))
+    places = _dp(base) + rng.choice((0, 0, 1))
+    digits = str(rng.randint(1, 9)) + "".join(rng.choice("0123456789") for _ in range(whole + places - 1))
+    return Decimal(digits).scaleb(-places)
+
+
+@pytest.mark.parametrize("base", ["USD", "JPY", "KWD"])
+async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, auth, base):
+    from celerp.services.company_lock import locked_company
+
+    company_id = uuid.UUID(str(auth["company_id"]))
+    company = await locked_company(session, company_id)
+    company.settings = {**(company.settings or {}), "currency": base}
+    await session.commit()
+
+    rng = random.Random(f"{SEED}:wide:{base}")
+    cases = []
+    with localcontext(Context(prec=150)):  # the reference only; never around a request
+        for _ in range(60):
+            total = _wide_amount(rng, base)
+            # The owner's case among them: a debit and the same split over two credits, one of a single unit.
+            part = total - _unit(base) if rng.random() < 0.5 else _q(total * Decimal(repr(rng.uniform(0.1, 0.9))), _dp(base))
+            amounts = (total, part, total - part)
+            rounded = [_q(a, _dp(base)) for a in amounts]
+            cases.append({"je": f"je:{uuid.uuid4()}", "amounts": amounts, "rounded": rounded,
+                          "expected": all(_kept(a, base) for a in amounts) and rounded[0] == rounded[1] + rounded[2]})
+    r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [{
+        "entity_id": case["je"], "event_type": "acc.journal_entry.created", "source": "csv",
+        "idempotency_key": uuid.uuid4().hex,
+        "data": {"status": "posted", "ts": "2026-03-01", "memo": "oracle", "entries": [
+            {"account": "6100", "debit": str(case["amounts"][0])}, {"account": "4100", "credit": str(case["amounts"][1])},
+            {"account": "4100", "credit": str(case["amounts"][2])}]}} for case in cases]})
+    assert r.status_code == 200, r.text
+    accepted = 0
+    for case in cases:
+        row = await session.get(Projection, (company_id, case["je"]))
+        rounded = case["rounded"]
+        assert (row is not None) == case["expected"], (base, case, row and row.state["entries"])
+        if row is None:
+            continue
+        accepted += 1
+        stored = [Decimal(str(ln.get("debit") or ln.get("credit"))) for ln in row.state["entries"]]
+        assert stored == rounded, (base, case, stored)
+        assert stored[0] == stored[1] + stored[2], (base, case, stored)
+    assert 0 < accepted < len(cases), accepted   # the cases reach both sides of the rule
+
+    # The typed door refuses an amount past the books' bound as invalid input, never a server error.
+    for amount in (1e15, 1e16 + 2, 1e100):
+        typed = await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+            "ts": "2026-03-01", "memo": "oracle", "idempotency_token": uuid.uuid4().hex,
+            "entries": [{"account": "6100", "debit": amount}, {"account": "4100", "credit": amount}]})
+        assert typed.status_code == 422, (amount, typed.text)

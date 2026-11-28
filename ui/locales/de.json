@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} passt nicht zu {amount} {currency} zum Kurs {rate}, das ergibt {converted} {base}, eine Differenz von {gap} {base}. Korrigieren Sie die Beträge oder lassen Sie den Kurs weg, dann ermittelt Celerp ihn aus den beiden Beträgen.",
   "acct.err_je_two_lines": "Eine Buchung braucht mindestens zwei Zeilen: eine Soll- und eine Habenzeile. Fügen Sie eine weitere Zeile hinzu und buchen Sie erneut.",
   "acct.err_je_negative": "Soll- und Habenbeträge dürfen nicht negativ sein. Tragen Sie den Betrag stattdessen positiv auf der anderen Seite ein.",
+  "money.err_amount_unstorable": "Der Betrag {amount} lässt sich nicht exakt speichern: Celerp speichert bis zu {digits} signifikante Stellen, Nachkommastellen eingeschlossen. Geben Sie einen kleineren Betrag ein.",
   "acct.err_je_bank_currency": "Das Konto {account} ist ein Bankkonto, das in {currency} geführt wird. Geben Sie die betreffende Buchungszeile in {currency} mit dem zugehörigen Wechselkurs ein und buchen Sie anschließend den Buchungssatz.",
   "acct.opening_rate": "Wechselkurs zu {base}",
   "acct.opening_rate_hint": "Nur für ein Konto in einer anderen Währung mit Eröffnungssaldo: Gegenwert einer Einheit der Kontowährung in {base}.",

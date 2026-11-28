@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} tidak cocok dengan {amount} {currency} pada kurs {rate}, yaitu {converted} {base}, selisih {gap} {base}. Perbaiki jumlahnya, atau kosongkan kurs dan Celerp akan menghitungnya dari kedua jumlah.",
   "acct.err_je_two_lines": "Jurnal membutuhkan minimal dua baris: satu debit dan satu kredit. Tambahkan baris lagi lalu posting ulang.",
   "acct.err_je_negative": "Jumlah debit dan kredit tidak boleh negatif. Masukkan jumlahnya sebagai angka positif di sisi sebaliknya.",
+  "money.err_amount_unstorable": "Jumlah {amount} tidak dapat disimpan secara tepat: Celerp menyimpan hingga {digits} digit signifikan, termasuk desimal. Masukkan jumlah yang lebih kecil.",
   "acct.err_je_bank_currency": "Akun {account} adalah rekening bank yang dicatat dalam {currency}. Masukkan baris tersebut dalam {currency} beserta kursnya, lalu bukukan jurnalnya.",
   "acct.opening_rate": "Kurs ke {base}",
   "acct.opening_rate_hint": "Hanya untuk rekening dalam mata uang lain yang memiliki saldo awal: nilai satu unit mata uang rekening tersebut dalam {base}.",

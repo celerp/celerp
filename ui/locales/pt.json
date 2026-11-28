@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} não corresponde a {amount} {currency} à taxa {rate}, que dá {converted} {base}, uma diferença de {gap} {base}. Corrija os valores ou deixe a taxa em branco e o Celerp a calcula a partir dos dois valores.",
   "acct.err_je_two_lines": "Um lançamento precisa de pelo menos duas linhas: um débito e um crédito. Adicione outra linha e lance novamente.",
   "acct.err_je_negative": "Valores de débito e crédito não podem ser negativos. Lance o valor positivo do outro lado.",
+  "money.err_amount_unstorable": "O valor {amount} não pode ser guardado com exatidão: o Celerp guarda até {digits} algarismos significativos, incluindo as casas decimais. Introduza um valor menor.",
   "acct.err_je_bank_currency": "A conta {account} é uma conta bancária mantida em {currency}. Introduza essa linha em {currency} com a respetiva taxa de câmbio e, em seguida, contabilize o lançamento.",
   "acct.opening_rate": "Taxa de câmbio para {base}",
   "acct.opening_rate_hint": "Apenas para uma conta noutra moeda com saldo de abertura: o valor de uma unidade da moeda dessa conta em {base}.",

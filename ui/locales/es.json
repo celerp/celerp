@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} no coincide con {amount} {currency} al tipo {rate}, que equivale a {converted} {base}, una diferencia de {gap} {base}. Corrija los importes o deje el tipo en blanco y Celerp lo calculará a partir de los dos importes.",
   "acct.err_je_two_lines": "Un asiento necesita al menos dos líneas: un débito y un crédito. Añada otra línea y registre de nuevo.",
   "acct.err_je_negative": "Los importes de débito y crédito no pueden ser negativos. Escriba el importe en positivo en el otro lado.",
+  "money.err_amount_unstorable": "El importe {amount} no se puede guardar con exactitud: Celerp guarda hasta {digits} cifras significativas, decimales incluidos. Introduzca un importe menor.",
   "acct.err_je_bank_currency": "La cuenta {account} es una cuenta bancaria cuya moneda es {currency}. Introduzca esa línea en {currency} con su tipo de cambio y después contabilice el asiento.",
   "acct.opening_rate": "Tipo de cambio a {base}",
   "acct.opening_rate_hint": "Solo para cuentas en otra moneda con saldo inicial: cuánto vale una unidad de la moneda de la cuenta en {base}.",

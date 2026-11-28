@@ -200,6 +200,7 @@
   "acct.err_fx_books_disagree": "{line} : {books} {base} ne correspond pas à {amount} {currency} au taux {rate}, soit {converted} {base}, un écart de {gap} {base}. Corrigez les montants, ou laissez le taux vide et Celerp le calculera à partir des deux montants.",
   "acct.err_je_two_lines": "Une écriture doit avoir au moins deux lignes : un débit et un crédit. Ajoutez une ligne et passez de nouveau l'écriture.",
   "acct.err_je_negative": "Les montants au débit et au crédit ne peuvent pas être négatifs. Saisissez plutôt le montant en positif de l'autre côté.",
+  "money.err_amount_unstorable": "Le montant {amount} ne peut pas être enregistré exactement : Celerp conserve jusqu'à {digits} chiffres significatifs, décimales comprises. Saisissez un montant plus petit.",
   "acct.err_je_bank_currency": "Le compte {account} est un compte bancaire tenu en {currency}. Saisissez cette ligne en {currency} avec son taux de change, puis comptabilisez l'écriture.",
   "acct.opening_rate": "Taux de change vers {base}",
   "acct.opening_rate_hint": "Uniquement pour un compte dans une autre devise ayant un solde d'ouverture : valeur d'une unité de sa devise en {base}.",

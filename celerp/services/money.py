@@ -42,6 +42,28 @@ def round_basis(v: _MoneyInput) -> float:
     return round(float(v or 0), BASIS_DP)
 
 
+# Every amount is stored as a JSON float, which keeps a decimal of up to MONEY_DIGITS significant
+# digits exactly. An amount is storable when it is a finite number below MAX_AMOUNT and, once
+# rounded to its currency (round_money), the stored float keeps it to its last unit; anything else
+# is refused, never stored short. Request bodies take their bound from here (celerp.schemas.numbers).
+MONEY_DIGITS: int = 15
+MAX_AMOUNT: Decimal = Decimal(10) ** MONEY_DIGITS
+
+
+def _refuse(v: Decimal):
+    from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+
+    raise refused(422, "money.err_amount_unstorable", amount=v, digits=MONEY_DIGITS)
+
+
+def _in_range(v: _MoneyInput) -> Decimal:
+    """``v`` as a Decimal when it is a finite number below MAX_AMOUNT; refused otherwise."""
+    d = to_decimal(v)
+    if not d.is_finite() or abs(d) >= MAX_AMOUNT:
+        _refuse(d)
+    return d
+
+
 def currency_dp(currency: str) -> int:
     """Return ISO 4217 decimal places for a currency code. Unknown codes default to 2."""
     return CURRENCY_DP.get(currency.upper(), DEFAULT_DP) if isinstance(currency, str) else DEFAULT_DP
@@ -69,7 +91,10 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
     """
     dp = currency_dp(currency)
     quant = Decimal(10) ** -dp
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    rounded = _in_range(v).quantize(quant, rounding=ROUND_HALF_UP)
+    if Decimal(repr(float(rounded))) != rounded:
+        _refuse(rounded)
+    return rounded
 
 
 def money_text(v: _MoneyInput, currency: str) -> str:
@@ -83,6 +108,7 @@ def to_stored_float(v: Decimal) -> float:
     Only call this AFTER round_money() - never on raw computed values.
     The explicit wrapper makes every storage boundary searchable in code.
     """
+    _in_range(v)
     return float(v)
 
 
