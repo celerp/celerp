@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -1626,12 +1626,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
     values: dict[str, Decimal] = {}
     for line in components:
         item_id = line.get("item_id")
-        try:
-            value = op.round(to_decimal(line.get("value")))
-        except InvalidOperation:
-            label = await sku(item_id)
-            raise refuse(422, "reconcile_value_too_large", f"The value given for {label} is too large to record.",
-                         item=label) from None
+        value = op.round(to_decimal(line.get("value")))
         if item_id not in needed or item_id in values or value < 0:
             label = await sku(item_id)
             raise refuse(422, "reconcile_values", f"{label} is not a component still in this run, is named "

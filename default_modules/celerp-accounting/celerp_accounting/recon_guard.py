@@ -45,6 +45,7 @@ from celerp.services.company_lock import lock_company
 from celerp.services.journal_accounts import ReconciledHistoryChanged
 from celerp.services.ledger_rows import entry_rows
 from celerp.services.permissions import _authority_for, read_authority, role_has_permission
+from celerp_accounting.ledger_accounts import mixed_currency_refusal
 from celerp_accounting.models import BankAccount, ReconciliationSession, holding_any
 from celerp_accounting.routes import (_bank_amounts, _base_currency, _line_amounts, _moves_on_bank, _opening_je_id,
                                      refuse_mislabelled_bank)
@@ -77,7 +78,7 @@ def _bank_rows(entity_id: str, state: dict, currencies: dict[str, list[str]], ba
         for code, on_bank in on_banks.items():
             read = {id(line): tuple(_bank_amounts(line, currency, base) for currency in currencies[code])
                     for line in on_bank}
-            for line in _moves_on_bank(on_bank, lambda e: None if all(a is None for a in read[id(e)]) else e, base):
+            for line in _moves_on_bank(on_bank, lambda e: None if None in read[id(e)] else e, base):
                 lines.setdefault((row_id, code), (day, []))[1].append(read[id(line)])
     return {key: (day, tuple(sorted(amounts, key=repr))) for key, (day, amounts) in lines.items()}
 
@@ -122,14 +123,17 @@ async def guard_journal_change(
     """Refuse with ``ReconciledHistoryChanged`` a journal event that would change what a
     bank reconciliation counts; return for every other event."""
     company_id = uuid.UUID(str(company_id))
-    # Several bank accounts may share one ledger account: each is judged on its own.
+    # Several bank accounts may share one ledger account, all kept in one currency (the bank
+    # writers refuse a second, ``bank_currency_refusal``): each is judged on its own.
     codes: dict[str, list[uuid.UUID]] = {}
     currencies: dict[str, list[str]] = {}
-    for bank_id, code, currency in (await session.execute(
-        select(BankAccount.id, BankAccount.chart_account_code, BankAccount.currency)
+    named: dict[str, list[tuple[str, str]]] = {}
+    for bank_id, code, currency, name in (await session.execute(
+        select(BankAccount.id, BankAccount.chart_account_code, BankAccount.currency, BankAccount.bank_name)
         .where(BankAccount.company_id == company_id).order_by(BankAccount.currency)
     )).all():
         codes.setdefault(code, []).append(bank_id)
+        named.setdefault(code, []).append((name, currency))
         if currency not in currencies.setdefault(code, []):
             currencies[code].append(currency)
     if not codes:
@@ -172,10 +176,18 @@ async def guard_journal_change(
     for bank in judged:
         if any(key[1] == bank.chart_account_code and key in rows_after for key in changed):
             await refuse_mislabelled_bank(session, company_id, bank)
-    # A new or changed line on a bank carries its amount in a currency the bank is kept in, so the
-    # account's reconciliation can read it. A bank kept in the books' currency reads every line.
+    # A new or changed line on a bank carries its amount in the currency the bank is kept in, so
+    # the account's reconciliation can read it; every bank on the ledger account must read it. A
+    # bank kept in the books' currency reads every line. A ledger account whose banks are kept in
+    # different currencies (set up before the writers refused it) has no balance any one of them
+    # can read, so it takes no new or changed line until they share one.
     for key in changed:
-        if key in rows_after and any(all(a is None for a in amounts) for amounts in rows_after[key][1]):
+        if key not in rows_after:
+            continue
+        mixed = mixed_currency_refusal(key[1], named[key[1]])
+        if mixed:
+            raise HTTPException(status_code=422, detail=mixed)
+        if any(None in amounts for amounts in rows_after[key][1]):
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "acct.err_je_bank_currency", account=key[1], currency=currencies[key[1]][0]))
     cancelled = event_type == "acc.journal_entry.voided" and bool(changed)

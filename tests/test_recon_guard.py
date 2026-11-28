@@ -168,10 +168,10 @@ async def test_transfer_is_guarded_on_both_accounts(client, session):
 # --- Bank accounts sharing one ledger account ------------------------------------------
 
 async def second_bank_on(client, h, b: dict, name="Second Record") -> dict:
-    """Another bank account recorded on ``b``'s ledger account."""
+    """Another bank account recorded on ``b``'s ledger account, kept in its currency."""
     r = await client.post("/accounting/bank-accounts", json={
         "bank_name": name, "account_number": "0002", "bank_type": "checking",
-        "currency": "USD", "opening_balance": 0, "account_code": b["chart_account_code"]}, headers=h)
+        "currency": b["currency"], "opening_balance": 0, "account_code": b["chart_account_code"]}, headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["chart_account_code"] == b["chart_account_code"]
     return r.json()

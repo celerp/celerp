@@ -44,7 +44,7 @@ from celerp_accounting.chart_rules import (
 )
 from celerp_accounting.funds import post_fund_movement
 from celerp_accounting.import_service import AccImportRecord, ImportFundChoices
-from celerp_accounting.ledger_accounts import require_money_account
+from celerp_accounting.ledger_accounts import bank_currency_refusal, require_money_account
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
                                       ReconciliationSession, stored_text)
 from celerp.models.projections import Projection
@@ -2960,11 +2960,12 @@ async def refuse_mislabelled_bank(session: AsyncSession, company_id: uuid.UUID, 
             "acct.err_bank_mislabelled", currency=bank.currency, base=relabel))
 
 
-async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, target: str) -> str | None:
+async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, target: str) -> str | dict | None:
     """Keep *bank* in *target*, or say why it can't be (the refusal, nothing written).
 
     Every writer of an existing account's currency comes here, under the company lock and
-    the account's row lock. Before the account has any history (a posted line or a
+    the account's row lock. No currency goes that another bank account on the same ledger
+    account is not kept in (``bank_currency_refusal``). Before the account has any history (a posted line or a
     reconciliation session) any currency goes. After, the label is what its entries and
     statements are read in, so the only changes are the correction ``_relabel_to`` names
     and its undo (back to the label it corrected, while the entries still carry
@@ -2972,6 +2973,9 @@ async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: 
     account would be read again in another currency."""
     if target == bank.currency:
         return None
+    shared = await bank_currency_refusal(session, company_id, bank.chart_account_code, bank.bank_name, target, bank.id)
+    if shared:
+        return shared
     base = await _base_currency(session, company_id)
     lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base)
     statuses = set((await session.execute(select(ReconciliationSession.status).where(

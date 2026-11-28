@@ -27,7 +27,7 @@ from celerp.services.journal_accounts import require_destinations
 from celerp.services.peer_lines import (
     ImportFundChoices, check_import_fund_choices, chosen_journal_lines, journal_inbound_keys, refuse_inbound,
 )
-from celerp_accounting.ledger_accounts import require_money_account
+from celerp_accounting.ledger_accounts import bank_currency_refusal, require_money_account
 from celerp_accounting.models import Account, BankAccount
 
 from celerp_accounting.chart_rules import (
@@ -284,6 +284,9 @@ async def add_bank_account(
     )).scalar_one_or_none()
     if existing_acc:
         await require_money_account(session, company_id, code)
+        refused = await bank_currency_refusal(session, company_id, code, bank_name, currency)
+        if refused:
+            raise HTTPException(status_code=422, detail=refused)
     else:
         await create_chart_account(
             session, company_id, code=code, name=account_name, account_type="asset", parent_code=parent_code,

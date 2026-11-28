@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.accounting_roles import catalog_refusal
 from celerp.services.company_lock import lock_company
 from celerp_accounting.models import Account, BankAccount
 from ui.i18n import t
@@ -57,3 +58,29 @@ async def check_account_change(
     if banks:
         raise HTTPException(status_code=422, detail=(
             t("acct.err_account_code_belongs_active_bank_account", code=acc.code, banks=', '.join(banks))))
+
+
+def mixed_currency_refusal(code: str, banks: list[tuple[str, str]]) -> dict | None:
+    """The refusal for ledger account *code* when the bank accounts on it, as ``(name,
+    currency)`` pairs, are kept in more than one currency: its balance could then be read in
+    none of them. ``None`` when they share one."""
+    if len({currency for _, currency in banks}) < 2:
+        return None
+    return catalog_refusal("acct.err_bank_code_mixed_currencies", account=code,
+             banks=", ".join(f"{name} ({currency})" for name, currency in sorted(banks)))
+
+
+async def bank_currency_refusal(
+    session: AsyncSession, company_id: uuid.UUID, code: str, name: str, currency: str,
+    bank_id: uuid.UUID | None = None,
+) -> dict | None:
+    """Every writer of a bank account's currency or ledger account asks this first: the
+    refusal when keeping bank *name* (*bank_id*, ``None`` for a new one) on *code* in
+    *currency* would give that ledger account a second bank currency, else ``None``. Banks
+    archived or not all count: their entries stay on the account."""
+    others = (await session.execute(
+        select(BankAccount.bank_name, BankAccount.currency).where(
+            BankAccount.company_id == company_id, BankAccount.chart_account_code == code,
+            *([BankAccount.id != bank_id] if bank_id else []))
+    )).all()
+    return mixed_currency_refusal(code, [(n, c) for n, c in others] + [(name, currency)])

@@ -51,3 +51,31 @@ def test_codes_keep_sorting_in_the_order_added_past_a_thousand_bank_accounts(ste
     assert len(set(codes)) == len(codes)
     assert codes == sorted(codes)
     assert all(c.startswith(stem) and c < below for c in codes)
+
+
+async def test_a_ledger_account_keeps_its_bank_accounts_in_one_currency(client):
+    """A second bank account on a ledger account is kept in the first one's currency: one in
+    another currency is refused, naming the banks, when added or when its currency changes,
+    and nothing is written."""
+    headers = await _owner(client)
+
+    async def add(name: str, currency: str, code: str | None = None):
+        return await client.post("/accounting/bank-accounts", json={
+            "bank_name": name, "account_number": "0001", "bank_type": "checking", "currency": currency,
+            **({"account_code": code} if code else {})}, headers=headers)
+
+    euro = await add("Euro Bank", "EUR")
+    assert euro.status_code == 200, euro.text
+    code = euro.json()["chart_account_code"]
+    pound = await add("Pound Bank", "GBP", code)
+    assert pound.status_code == 422, pound.text
+    detail = pound.json()["detail"]
+    assert detail["message_key"] == "acct.err_bank_code_mixed_currencies"
+    assert "Euro Bank (EUR)" in detail["message"] and "Pound Bank (GBP)" in detail["message"]
+    twin = await add("Euro Twin", "EUR", code)
+    assert twin.status_code == 200, twin.text
+    r = await client.patch(f"/accounting/bank-accounts/{twin.json()['id']}", json={"currency": "GBP"}, headers=headers)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "acct.err_bank_code_mixed_currencies", r.text
+    banks = (await client.get("/accounting/bank-accounts", headers=headers)).json()["items"]
+    assert sorted((b["bank_name"], b["currency"]) for b in banks if b["chart_account_code"] == code) == [
+        ("Euro Bank", "EUR"), ("Euro Twin", "EUR")]
