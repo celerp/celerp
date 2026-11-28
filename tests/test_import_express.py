@@ -1,0 +1,388 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Express (Thailand): the native backup Express writes (one `.5` file) and a zip of the company
+folder, read as the company's books. Every expected figure is stated by hand from the synthetic
+company the fixture builds (tests/fixtures/express/build.py), never taken from the reader's output."""
+
+from __future__ import annotations
+
+import random
+import shutil
+import struct
+import subprocess
+import zipfile
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.schema import CIFMode, CoverageClass
+from fixtures.express import build
+from fixtures.manager_io.support import artifact
+from migration_support import real_engine  # noqa: F401 - fixture
+from test_migration_e2e import _passing, migrate
+from ui.i18n import t
+
+FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
+JAN, FEB = build.PERIOD_ENDS
+BACKUP = "SIAMPAPER.5"
+
+# Each account's balance as GLBAL keeps it (summed over departments and jobs), zero balances left out.
+OPENING = {"1110": Decimal("15000.00"), "1120": Decimal("50000.00"), "1140": Decimal("20000.00"),
+           "3100": Decimal("-85000.00")}
+CLOSING = {
+    JAN: {"1110": Decimal("15000.00"), "1120": Decimal("60700.00"), "1140": Decimal("25000.00"),
+          "1150": Decimal("350.00"), "2110": Decimal("-5350.00"), "2120": Decimal("-700.00"),
+          "3100": Decimal("-85000.00"), "4100": Decimal("-10000.00")},
+    FEB: {"1110": Decimal("15000.00"), "1120": Decimal("60700.00"), "1130": Decimal("2140.00"),
+          "1140": Decimal("22000.00"), "1150": Decimal("350.00"), "2110": Decimal("-5350.00"),
+          "2120": Decimal("-840.00"), "3100": Decimal("-85000.00"), "4100": Decimal("-12000.00"),
+          "5100": Decimal("3000.00")},
+}
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _artifact(tmp_path, data: bytes, name: str = BACKUP):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return artifact(path)
+
+
+def _adapter():
+    from celerp.importers.adapters.express.adapter import ExpressAdapter
+
+    return ExpressAdapter()
+
+
+def _tables(tmp_path, data: bytes, name: str = BACKUP) -> dict:
+    return _adapter().read_tables(_artifact(tmp_path, data, name))
+
+
+def _book(tmp_path, data: bytes | None = None, name: str = BACKUP):
+    from celerp.importers.adapters.express.book import read_express
+
+    return read_express(_tables(tmp_path, build.backup() if data is None else data, name))
+
+
+def _refused(call, *args) -> str:
+    """What a read refuses with: a named refusal, never another error."""
+    with pytest.raises(ScanError) as refused:
+        call(*args)
+    return str(refused.value)
+
+
+def _nonzero(balances: dict) -> dict:
+    return {k: v for k, v in balances.items() if v}
+
+
+def _moved(book, after: date, upto: date) -> dict:
+    out: dict[str, Decimal] = {}
+    for j in book.journals:
+        if after < j.date <= upto:
+            for ln in j.lines:
+                out[ln.account] = out.get(ln.account, Decimal(0)) + ln.amount
+    return _nonzero(out)
+
+
+def _journal(book, key: str):
+    [found] = [j for j in book.journals if j.key == key]
+    return found
+
+
+def _lines(journal) -> list[tuple[str, Decimal]]:
+    return sorted((ln.account, ln.amount) for ln in journal.lines)
+
+
+def _dbf(*specs: str, records: list[dict], deleted: set[int] = frozenset(), name: str = "TEST") -> bytes:
+    return build.dbf(build._t(name, " ".join(specs), records, deleted=set(deleted)))
+
+
+def _read_dbf(data: bytes, table: str = "TEST") -> list[dict]:
+    from celerp.importers.adapters.express import dbf
+
+    return dbf.read(data, table)
+
+
+# ── LZW (Unix compress) ───────────────────────────────────────────────────────
+
+def _sample(n: int = 200_000) -> bytes:
+    """Text runs mixed with noise: long enough to reach 12-bit codes and fill the table."""
+    rng = random.Random(7)
+    words = [b"paper ", b"\xe0\xb8\x81\xe0\xb8\xb2\xe0\xb8\xa3", b"A4-80G ", b"1130", b"\x00\x00\x00"]
+    out = bytearray()
+    while len(out) < n:
+        out += rng.choice(words) if rng.random() < 0.7 else bytes([rng.randrange(256)])
+    return bytes(out[:n])
+
+
+@pytest.mark.skipif(shutil.which("gzip") is None, reason="gzip reads .Z streams")
+def test_lzw_encode_decodes_with_gzip():
+    from celerp.importers.adapters.express import lzw
+
+    data = _sample()
+    stream = lzw.encode(data)
+    assert stream[:3] == b"\x1f\x9d\x8c"
+    assert subprocess.run(["gzip", "-dc"], input=stream, capture_output=True, check=True).stdout == data
+    assert lzw.decode(stream, len(data)) == data
+    # A stream that clears its table part way, as compress does when the ratio falls.
+    assert lzw.decode(build.compress(data, clear_after=900), len(data)) == data
+    assert lzw.decode(lzw.encode(b""), 0) == b""
+
+
+def test_lzw_decode_stops_at_declared_size():
+    from celerp.importers.adapters.express import lzw
+
+    # 65 66 then code 257 ("AB") three times: "ABABABAB", eight bytes.
+    assert lzw.decode(build.pack([65, 66, 257, 257, 257]), 5) == b"ABABA"
+    # Once the declared size is out, nothing after it is read: not even an invalid code.
+    assert lzw.decode(build.pack([65, 66, 257, 500]), 4) == b"ABAB"
+    with pytest.raises(ValueError):
+        lzw.decode(build.pack([65, 66, 257, 500]), 6)
+    with pytest.raises(ValueError):
+        lzw.decode(build.pack([300]), 1)
+    with pytest.raises(ValueError):
+        lzw.decode(b"\x1f\x8b\x08" + build.compress(b"hello")[3:], 5)
+    with pytest.raises(ValueError):
+        lzw.decode(build.compress(b"hello world"), 20)
+
+
+# ── The .5 container ──────────────────────────────────────────────────────────
+
+def test_express_container_walk_synthetic():
+    from celerp.importers.adapters.express import container
+
+    members = build.members()
+    found = container.walk(build.backup())
+    assert list(found) == list(members)
+    assert found == members
+    assert "DB_VER.REF" in build.STORED and found["DB_VER.REF"] == b"1.94"
+
+
+def test_express_container_refuses_truncated_entry():
+    from celerp.importers.adapters.express import container
+
+    data = build.backup()
+    offsets = dict((n, a) for a, n in build.entries(data))
+    last = list(offsets)[-1]
+    assert _refused(container.walk, b"112\0" + data[4:]) == t("migration.err_express_not_backup")
+    # The last entry's payload runs past the end of the file.
+    assert _refused(container.walk, data[:-3]) == t("migration.err_express_entry", name=last)
+    # The last entry's header runs past the end of the file.
+    assert _refused(container.walk, data[:offsets[last] + 100]) == t("migration.err_express_entry", name=last)
+    assert _refused(container.walk, build.set_entry(data, "GLACC.DBF", 0x5A, b"Z")) == t(
+        "migration.err_express_method", name="GLACC.DBF", method="Z")
+    # An entry whose stream decodes short of its declared size.
+    size = len(build.members()["GLACC.DBF"])
+    longer = build.set_entry(data, "GLACC.DBF", 0x46, struct.pack("<I", size + 100))
+    assert _refused(container.walk, longer) == t("migration.err_express_entry", name="GLACC.DBF")
+    # A damaged stream: the first code after the magic is past any the table holds.
+    at = offsets["GLACC.DBF"] + build.ENTRY_HEAD + 3
+    damaged = data[:at] + b"\xff\xff" + data[at + 2:]
+    assert _refused(container.walk, damaged) == t("migration.err_express_entry", name="GLACC.DBF")
+
+
+# ── DBF tables ────────────────────────────────────────────────────────────────
+
+def test_dbf_reads_types_cnd_lb_cp874():
+    data = _dbf("NAME:C20", "QTY:N10.2", "DAY:D8", "OK:L1", "AMT:B8.2", records=[
+        {"NAME": "เงินสด", "QTY": Decimal("12.50"), "DAY": date(2026, 1, 15), "OK": True, "AMT": Decimal("0.1")},
+        {"NAME": "gone", "QTY": Decimal(1), "DAY": None, "OK": False, "AMT": Decimal(1)},
+        {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("-1234.56")},
+    ], deleted={1})
+    assert _read_dbf(data) == [
+        {"NAME": "เงินสด", "QTY": Decimal("12.50"), "DAY": date(2026, 1, 15), "OK": True, "AMT": Decimal("0.1")},
+        {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("-1234.56")},
+    ]
+    # dBASE III tables (no backlink area) read the same way.
+    plain = build.dbf(build._t("PLAIN", "NAME:C10", [{"NAME": "ok"}], version=0x03, codepage=0))
+    assert _read_dbf(plain, "PLAIN") == [{"NAME": "ok"}]
+
+
+def test_dbf_refuses_length_mismatch():
+    good = _dbf("NAME:C10", records=[{"NAME": "a"}, {"NAME": "b"}])
+    assert _refused(_read_dbf, good[:-2] + b"\x1a") == t("migration.err_express_dbf_length", table="TEST")
+    assert _refused(_read_dbf, good + b"\0") == t("migration.err_express_dbf_length", table="TEST")
+    odd = build.dbf(build.Table("TEST", [build.Field("CODE", "Q", 4)], [{"CODE": b"abcd"}]))
+    assert _refused(_read_dbf, odd) == t("migration.err_express_dbf_type", table="TEST", field="CODE", type="Q")
+    # 0xDB has no character in cp874: refused, never read as a replacement character.
+    bad = _dbf("NAME:C10", records=[{"NAME": "a"}, {"NAME": b"ab\xdb"}])
+    assert _refused(_read_dbf, bad) == t("migration.err_express_dbf_text", table="TEST", record=2, field="NAME")
+
+
+def test_dbf_bad_date_refused_with_field():
+    assert _read_dbf(_dbf("DAY:D8", records=[{"DAY": b"00000000"}, {"DAY": b"        "}])) == [
+        {"DAY": None}, {"DAY": None}]
+    for raw in (b"2569AB01", b"25691301", b"25690100", b"25690230"):
+        data = _dbf("CODE:C2", "DAY:D8", records=[{"CODE": "a", "DAY": date(2026, 1, 1)}, {"CODE": "b", "DAY": raw}])
+        assert _refused(_read_dbf, data) == t("migration.err_express_dbf_date", table="TEST", record=2,
+                                              field="DAY"), raw
+
+
+def test_express_buddhist_dates_converted(tmp_path):
+    assert _read_dbf(_dbf("DAY:D8", records=[{"DAY": b"25690115"}, {"DAY": b"20260115"}, {"DAY": None}])) == [
+        {"DAY": date(2026, 1, 15)}, {"DAY": date(2026, 1, 15)}, {"DAY": None}]
+    book = _book(tmp_path)
+    bill = book.documents["P:RR6901"]
+    assert (bill.date, bill.due) == (date(2026, 1, 15), None)
+    assert _journal(book, "J:JV6902").date == date(2026, 2, 5)
+
+
+# ── Reading the books ─────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, tmp_path):
+    """The backup reads into the books stated here; the trial balances are GLBAL's own figures,
+    and the backup migrates through the real runner with every reconciliation check passing."""
+    book = _book(tmp_path)
+    assert (book.source_system, book.company_name, book.base) == ("express", build.COMPANY_THAI, "THB")
+    accounts = book.accounts
+    assert set(accounts) == {"1110", "1120", "1130", "1140", "1150", "2110", "2120", "3100", "4100", "5100", "5200"}
+    assert {c: a.account_type for c, a in accounts.items() if c in ("1110", "2110", "3100", "4100", "5100")} == {
+        "1110": "asset", "2110": "liability", "3100": "equity", "4100": "revenue", "5100": "expense"}
+    assert (accounts["1110"].name, accounts["1120"].control) == ("เงินสด", "bank")
+    assert [c for c, a in accounts.items() if not a.active] == ["5200"]
+
+    contacts = book.contacts
+    assert {n: c.roles for n, c in contacts.items()} == {
+        "บริษัท ก้าวหน้าการพิมพ์": {"customer"}, "Bangkok Office Supply": {"customer"},
+        "Chiang Mai Paper Mill": {"supplier"}}
+    assert (contacts["บริษัท ก้าวหน้าการพิมพ์"].tax_id, contacts["Chiang Mai Paper Mill"].phone) == (
+        "0105560000011", "053-222-333")
+    assert {c: i.price for c, i in book.items.items()} == {"A4-80G": Decimal("80"), "PEN-BL": Decimal("5")}
+    assert book.stock["A4-80G"] == (Decimal("300"), Decimal("15000"))
+    assert book.stock["PEN-BL"] == (Decimal("1400"), Decimal("7000"))
+    assert set(book.locations) == {"MAIN", "WH2"}
+    assert [tc.rate for tc in book.tax_codes.values()] == [Decimal("7")]
+
+    assert sorted(j.key for j in book.journals) == ["J:IV6901", "J:IV6902", "J:JV6902", "J:RE6901", "J:RR6901"]
+    assert _lines(_journal(book, "J:RE6901")) == [("1120", Decimal("10700")), ("1130", Decimal("-10700"))]
+    [cost] = [ln for ln in _journal(book, "J:JV6902").lines if ln.account == "5100"]
+    assert cost.tracking == {"Department": "Wholesale", "Job": "J0001"}
+    assert book.tracking == {"Department", "Job"}
+
+    docs = book.documents
+    assert {k: (d.doc_type, d.contact, d.total, d.tax_total, d.amount_due) for k, d in docs.items()} == {
+        "S:IV6901": ("invoice", "บริษัท ก้าวหน้าการพิมพ์", Decimal("10700"), Decimal("700"), Decimal("0")),
+        "S:IV6902": ("invoice", "Bangkok Office Supply", Decimal("2140"), Decimal("140"), Decimal("2140")),
+        "P:RR6901": ("bill", "Chiang Mai Paper Mill", Decimal("5350"), Decimal("350"), Decimal("5350")),
+    }
+    first = docs["S:IV6901"]
+    assert (first.date, first.due, first.reference) == (date(2026, 1, 10), date(2026, 2, 9), "PO-77")
+    assert [(ln.item, ln.quantity, ln.unit_price, ln.net) for ln in first.lines] == [
+        ("A4-80G", Decimal("100"), Decimal("80"), Decimal("8000")),
+        ("PEN-BL", Decimal("400"), Decimal("5"), Decimal("2000"))]
+    assert [(ln.discount, ln.net) for ln in docs["S:IV6902"].lines] == [(Decimal("500"), Decimal("2000"))]
+
+    assert _nonzero(book.trial_balances[build.OPENED]) == OPENING
+    assert {d: _nonzero(tb) for d, tb in book.trial_balances.items() if d != build.OPENED} == CLOSING
+    for end in build.PERIOD_ENDS:
+        tb = book.trial_balances[end]
+        assert _nonzero({a: tb.get(a, 0) - OPENING.get(a, 0) for a in {*OPENING, *tb}}) == _moved(
+            book, build.OPENED, end), end
+
+    # The trial balances are what GLBAL states, not a sum of the journals: a GLBAL that moves
+    # 100 more in January than the journals shows in the books, for reconciliation to find.
+    tables = build.company()
+    for row in tables["GLBAL"].records:
+        if (row["ACCNUM"], row["DEPCOD"], row["JOBCOD"]) == ("1110", "", ""):
+            row["DEBIT1"] = Decimal(100)
+        if (row["ACCNUM"], row["DEPCOD"], row["JOBCOD"]) == ("3100", "", ""):
+            row["CREDIT1"] = Decimal(100)
+    shifted = _book(tmp_path, build.backup(tables))
+    assert (shifted.trial_balances[JAN]["1110"], shifted.trial_balances[FEB]["3100"]) == (
+        Decimal("15100.00"), Decimal("-85100.00"))
+
+    run, rejected = await migrate(real_engine, build.backup(), BACKUP, {"mode": "full_history"}, monkeypatch, tmp_path)
+    assert rejected == []
+    _passing(run)
+    keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
+    assert {"1120@2026-02-28", "4100@2026-02-28", "5100@2026-02-28"} <= keys
+
+
+def test_express_zip_folder_same_book_as_backup(tmp_path):
+    from celerp.importers.adapters.registry import detect_adapter
+
+    zipped = build.folder_zip()
+    with zipfile.ZipFile(_artifact(tmp_path, zipped, "SIAMPAPER.zip").path) as z:
+        assert build.FOLDER + "glbal.dbf" in z.namelist()
+    assert _book(tmp_path, zipped, "SIAMPAPER.zip") == _book(tmp_path)
+    for data, name in ((build.backup(), BACKUP), (zipped, "SIAMPAPER.zip")):
+        found = detect_adapter([_artifact(tmp_path, data, name)])
+        assert found is not None and found.key == "express", name
+
+
+def test_express_zip_without_glacc_refused(tmp_path):
+    for missing in ("GLACC.DBF", "ISINFO.DBF"):
+        data = build.folder_zip(files={missing: None})
+        assert _refused(_tables, tmp_path, data, "Other.zip") == t("migration.err_express_not_folder"), missing
+        assert not _adapter().detect([_artifact(tmp_path, data, "Other.zip")]).matched
+
+
+def test_express_zip_ratio_bomb_refused(tmp_path, monkeypatch):
+    """A member that inflates past the shared ratio limit is refused by name before it is opened."""
+    from celerp.importers import tabular
+
+    name = build.FOLDER + "STCRD.DBF"
+    data = build.folder_zip(files={"STCRD.DBF": bytes(4_000_000)})
+    with zipfile.ZipFile(_artifact(tmp_path, data, "SIAMPAPER.zip").path) as z:
+        info = z.getinfo(name)
+        assert info.file_size > tabular.MAX_RATIO * info.compress_size
+    opened: list[str] = []
+    real_open = zipfile.ZipFile.open
+
+    def recording(self, member, *args, **kwargs):
+        opened.append(member if isinstance(member, str) else member.filename)
+        return real_open(self, member, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording)
+    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_express_member_too_large",
+                                                                   name=name)
+    assert name not in opened
+
+
+def test_express_unmapped_tables_in_coverage(tmp_path):
+    from celerp.importers.adapters.express import mapping
+
+    tables = build.company()
+    tables["OEXTRA"] = build._t("OEXTRA", "CODE:C4", [{"CODE": "a"}, {"CODE": "b"}])
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup(tables))], FULL)
+    rows = {r.source_type: r for r in manifest.coverage}
+    unmapped = {"FAMAS": 1, "OEXTRA": 2}
+    assert not set(unmapped) & set(mapping.TABLES)
+    for table, count in unmapped.items():
+        row = rows[table]
+        assert (row.count, row.coverage_class) == (count, mapping.COVERAGE.get(table, CoverageClass.UNCLASSIFIED))
+        assert row.coverage_class != CoverageClass.MAPPED
+    assert "GLACC" not in rows and "GLJNLIT" not in rows
+
+
+# ── The one mapping, read both ways ──────────────────────────────────────────
+
+def test_express_mapping_round_trip(tmp_path):
+    from celerp.importers.adapters.express.book import read_express, write_tables
+
+    book = _book(tmp_path)
+    assert read_express(write_tables(book)) == book
+    smaller = build.company()
+    smaller["APMAS"].records = []
+    smaller["APTRN"].records = []
+    smaller["GLACC"].records.append({**smaller["GLACC"].records[0], "ACCNUM": "1160", "ACCNAM": "ลูกหนี้อื่น"})
+    other = _book(tmp_path, build.backup(smaller))
+    assert other != book
+    assert read_express(write_tables(other)) == other
+
+
+def test_module_api_reexports_express_format():
+    from celerp.importers.adapters import express
+    from celerp.importers.adapters.exports import book as book_records
+    from celerp.importers.adapters.express import book as express_book
+    from celerp.modules import api
+
+    for name in ("Book", "Account", "Contact", "Item", "StockHolding", "TaxCode", "DocLine", "Document",
+                 "GLLine", "GLJournal"):
+        assert getattr(api, name) is getattr(book_records, name), name
+    assert api.read_express is express_book.read_express and api.write_tables is express_book.write_tables
+    for module in ("mapping", "dbf", "container", "lzw"):
+        assert getattr(api, module) is getattr(express, module), module
