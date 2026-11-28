@@ -23,7 +23,7 @@ from datetime import date
 
 import openpyxl
 
-from fixtures.xero_export.build import (
+from fixtures.xero_snapshot.build import (
     BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books, Document, simulate,
     to_base,
 )
