@@ -61,8 +61,8 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
     CONTROL, HEADER, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
-    fund_open_shares, funds_enabled, income_account_of, lock_accounts, note_fund_lines, posted_fund_shares,
-    require_income_account,
+    fund_open_shares, funds_enabled, income_account_of, lock_accounts, note_fund_lines, posted_copies,
+    posted_fund_shares, require_income_account,
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
@@ -275,14 +275,17 @@ async def _emit_auto_posted_je(
     once rounded (``line_moves``) is not written, so no producer can post one; a copy of a
     posted line is written as posted, so its line numbers and amounts are its source's."""
     currency = currency or await company_currency(session, company_id)
-    # A copy of a posted line (``posted_from``) is left as posted: the boundary keeps an amount
-    # its source stored and rounds any other (journal_accounts.normalize_journal_entry).
-    def kept(e: dict, side: str) -> float:
-        amount = e.get(side) or 0
-        return to_stored_float(to_decimal(amount) if e.get("posted_from") else round_money(amount, currency))
+    # A copy of a posted line is left as posted, as the boundary keeps it (posted_copies); any
+    # other line is rounded, a line naming an entry it does not copy included.
+    copies = await posted_copies(session, company_id, entries)
 
-    rounded = ({**e, "debit": kept(e, "debit"), "credit": kept(e, "credit")} for e in entries)
-    entries = [e for e in rounded if e.get("posted_from") or line_moves(e)]
+    def kept(e: dict, side: str, copy: bool) -> float:
+        amount = e.get(side) or 0
+        return to_stored_float(to_decimal(amount) if copy else round_money(amount, currency))
+
+    rounded = [({**e, "debit": kept(e, "debit", copy), "credit": kept(e, "credit", copy)}, copy)
+               for e, copy in zip(entries, copies)]
+    entries = [e for e, copy in rounded if copy or line_moves(e)]
     debits = sum((to_decimal(e["debit"]) for e in entries), _Dec(0))
     credits = sum((to_decimal(e["credit"]) for e in entries), _Dec(0))
     if debits != credits:

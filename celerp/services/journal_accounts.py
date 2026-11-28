@@ -202,20 +202,28 @@ def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
             *(to_decimal(line.get(prefix + side) or 0) for prefix in _AMOUNT_PREFIXES for side in sides))
 
 
-async def _posted_lines(session: AsyncSession, company_id, entries: list[dict]) -> dict[str, set[tuple]]:
-    """The lines (_line_amounts, as posted and reversed) of each posted or voided entry of these
-    books that ``entries`` name in ``posted_from``, by entry id; an id that is no such entry here
-    is absent, so nothing can be a copy of it."""
+async def posted_sources(session: AsyncSession, company_id, lines: list[Mapping]) -> dict[str, Mapping]:
+    """The state of each posted or voided journal entry of these books that ``lines`` name in
+    ``posted_from``, by entry id; an id that is no such entry here is absent."""
     from celerp.models.projections import Projection
 
-    out: dict[str, set[tuple]] = {}
-    for source_id in {line.get("posted_from") for line in entries} - {None}:
+    out: dict[str, Mapping] = {}
+    for source_id in {line.get("posted_from") for line in lines} - {None}:
         row = await session.get(Projection, (company_id, source_id))
         state = (row.state or {}) if row is not None and row.entity_type == "journal_entry" else {}
         if state.get("status") in ("posted", "void"):
-            out[source_id] = {_line_amounts(line, swapped=swapped) for line in state.get("entries") or []
-                              if isinstance(line, dict) for swapped in (False, True)}
+            out[source_id] = state
     return out
+
+
+async def posted_copies(session: AsyncSession, company_id, entries: list[dict]) -> list[bool]:
+    """For each line, whether it copies a posted entry of these books: the entry it names in
+    ``posted_from`` holds a line moving the same amounts, in the books' currency and its own,
+    either way round (posted_sources). A line naming an entry it does not copy is no copy."""
+    posted = {source_id: {_line_amounts(line, swapped=swapped) for line in state.get("entries") or []
+                          if isinstance(line, dict) for swapped in (False, True)}
+              for source_id, state in (await posted_sources(session, company_id, entries)).items()}
+    return [_line_amounts(entry) in posted.get(entry.get("posted_from"), ()) for entry in entries]
 
 
 async def normalize_journal_entry(session: AsyncSession, company_id, data: dict, *, restored: bool = False,
@@ -238,8 +246,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     # round: it keeps them as posted (the entry was kept at the books it was posted on, which
     # may have had a finer unit), and one that moves nothing is kept as posted. A line that
     # names an entry it does not copy is judged as any other.
-    posted = await _posted_lines(session, company_id, entries)
-    copies = [_line_amounts(entry) in posted.get(entry.get("posted_from"), ()) for entry in entries]
+    copies = await posted_copies(session, company_id, entries)
     # A person's entry (typed, imported, an agent's or a peer's) has two lines at least. Code
     # writes the others: an automatic posting (it names its *books_currency*) may be one line of
     # a foreign amount too small for the books, or none when it records a move at no cost; a

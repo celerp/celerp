@@ -20,7 +20,9 @@ from sqlalchemy import select
 
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+import bank_statement_helpers as B
 from income_books import _issued_import, _item, _line, _standing
+from test_copied_lines_precision import _stored_before
 from test_fund_movement_posting import _held, _set_role
 from test_fund_movements import _emit, _setup
 from test_outside_lines import _doc
@@ -57,14 +59,16 @@ async def _outside_invoice(client, auth, fund: str, amounts=(40, 60)) -> str:
     return doc
 
 
-async def _outside_journal(client, auth, lines: list[tuple[str, float, float]], fund: str, ts="2026-03-01") -> str:
-    """A posted journal brought in by the journal import, every line on ``fund``."""
+async def _outside_journal(client, auth, lines: list[tuple[str, float, float] | dict], fund: str, ts="2026-03-01") -> str:
+    """A posted journal brought in by the journal import, every line (account, debit, credit,
+    or the line itself) on ``fund``."""
     je = f"je:{uuid.uuid4()}"
     r = await client.post("/accounting/import/batch", headers=auth["headers"], json={
         "records": [{"entity_id": je, "event_type": "acc.journal_entry.created", "source": "csv",
                      "idempotency_key": uuid.uuid4().hex,
                      "data": {"status": "posted", "ts": ts, "memo": "Filed",
-                              "entries": [{"account": a, "debit": d, "credit": c} for a, d, c in lines]}}],
+                              "entries": [ln if isinstance(ln, dict) else dict(zip(("account", "debit", "credit"), ln))
+                                          for ln in lines]}}],
         "fund_choices": {"all": fund}})
     assert r.status_code == 200 and r.json()["created"] == 1, r.text
     return je
@@ -651,3 +655,53 @@ async def test_change_fund_gates_in_check_order(client, session, auth):
     assert r.status_code == 200 and r.json()["created"] == 1, r.text
     r = await _change_journal(client, session, auth, je, all="unrestricted")
     assert r.status_code == 422 and _key(r) == "posting.fund.change_not_posted", r.text
+
+
+def _moved(entries: list[dict]) -> list[tuple]:
+    """What each line moves, both representations."""
+    return sorted((e["account"], e.get("fx_currency") or "", *(float(e.get(k) or 0) for k in ("debit", "credit", "fx_debit", "fx_credit")))
+                  for e in entries)
+
+
+async def _eur_balance(client, auth, code: str) -> float:
+    return next(b for b in (await client.get("/accounting/bank-accounts", headers=auth["headers"])).json()["items"]
+                if b["chart_account_code"] == code)["balance"]
+
+
+@pytest.mark.parametrize("history", ["finer than a cent", "a line that moves nothing"])
+async def test_change_fund_copies_an_older_outside_journal_exactly(client, session, auth, history):
+    """An outside journal an older release stored (euros finer than a cent on a euro bank, or a
+    line of no amount) is posted again by Change fund with every amount it holds, both
+    representations, so the bank's euros do not move."""
+    f = await _setup(client, auth)
+    code = (await B.bank(client, auth["headers"], currency="EUR", name="Euro Bank", rate=1.1))["chart_account_code"]
+    euros = {"fx_currency": "EUR", "fx_rate": 1.1, "fx_debit": 100.0}
+    je = await _outside_journal(client, auth, [{"account": code, "debit": 110, "credit": 0, **euros}, ("4100", 0, 110)],
+                                "unrestricted")
+    fine = history == "finer than a cent"
+    zero = [] if fine else [{"account": code, "debit": 0.0, "credit": 0.0, "origin": "file_import"}]
+    older = await _stored_before(
+        session, {"company_id": str(auth["company_id"])}, je,
+        lambda e: {**e, "fx_debit": 100.004} if fine and e["account"] == code else e,
+        zero)
+    before = await _eur_balance(client, auth, code)
+    r = await _change_journal(client, session, auth, je, all=f["U1"])
+    assert r.status_code == 200, r.text
+    copy = await _state(session, auth, r.json()["copies"][je])
+    assert _moved(copy["entries"]) == _moved(older) and _funds_of(copy["entries"]) == {f["U1"]}
+    assert await _eur_balance(client, auth, code) == before
+
+
+async def test_change_fund_copies_an_older_outside_document_leg_exactly(client, session, auth):
+    """An outside invoice whose receivable leg an older release stored in euros finer than a
+    cent: Change fund to one fund posts that leg again with both its amounts unchanged."""
+    f = await _setup(client, auth)
+    doc = await _outside_invoice(client, auth, f["U1"], amounts=(110,))
+    fin = f"je:auto:{doc}:fin"
+    older = await _stored_before(
+        session, {"company_id": str(auth["company_id"])}, fin,
+        lambda e: {**e, "fx_currency": "EUR", "fx_rate": 1.1, "fx_debit": 100.004, "fx_credit": 0.0} if e.get("debit") else e)
+    r = await _change_doc(client, session, auth, doc, document=f["U2"])
+    assert r.status_code == 200, r.text
+    copy = await _state(session, auth, r.json()["copies"][fin])
+    assert _moved(copy["entries"]) == _moved(older) and _funds_of(copy["entries"]) == {f["U2"]}

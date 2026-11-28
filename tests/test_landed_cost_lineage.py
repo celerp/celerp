@@ -183,8 +183,7 @@ _SPREADERS = {
     (_AJE, "taken"): "payment_return_entries' fund shares of what has been given back so far",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",
     (_JA, "fund_open_shares"): "a settlement over each fund's open part of a document's balance",
-    (_JA, "split_lines_by_fund"): "an entry's line amounts over the funds of its shares",
-    (_JA, "fund_legs"): "a document entry's lines over the funds of the document lines behind them",
+    (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "_pooled_offsets"): "a bank statement line's offset over the funds holding the pooled account it moves, in the bank's currency",
 }
 

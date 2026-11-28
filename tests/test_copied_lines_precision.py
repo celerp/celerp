@@ -254,3 +254,47 @@ async def test_an_automatic_copy_keeps_a_posted_line_that_moves_nothing(client, 
         entries=copy_posted_lines(source, stored, reverse=True), metadata_={})
     await session.commit()
     _undone(stored, (await _state(session, co, je_id))["entries"])
+
+
+async def _claimed(session, co, lines: list[dict]):
+    """``lines`` posted as an entry by code, each naming the entry it says it copies."""
+    from celerp.events.engine import emit_event
+
+    je_id = f"je:{uuid.uuid4()}"
+    await emit_event(session, company_id=uuid.UUID(co["company_id"]), entity_id=je_id, entity_type="journal_entry",
+                     event_type="acc.journal_entry.created",
+                     data={"ts": DAY, "memo": "claims a copy", "status": "posted", "entries": lines},
+                     actor_id=None, location_id=None, source="test", idempotency_key=uuid.uuid4().hex, metadata_={})
+    await session.commit()
+    return je_id
+
+
+async def test_a_line_of_no_amount_naming_an_entry_that_does_not_exist_is_refused(client, session):
+    """Only a copy of a posted line may move nothing; naming a missing entry makes no copy."""
+    from fastapi import HTTPException
+
+    co = await B.company(client)
+    with pytest.raises(HTTPException) as refused:
+        await _claimed(session, co, [{"account": "6200", "debit": 10.55, "credit": 0.0, "posted_from": "je:none"},
+                                     {"account": "4100", "debit": 0.0, "credit": 10.55, "posted_from": "je:none"},
+                                     {"account": "2120", "debit": 0.0, "credit": 0.0, "posted_from": "je:none"}])
+    assert refused.value.status_code == 422 and refused.value.detail["message_key"] == "acct.err_je_no_amount"
+
+
+async def test_a_line_pairing_amounts_of_its_source_that_no_line_held_together_is_judged(client, session):
+    """A copy is a line its source held, every amount together: euros the source held at a
+    rate, claimed again with no rate, are a new line and kept to the cent."""
+    co = await B.company(client)
+    h = co["h"]
+    r = await client.post("/accounting/journal-entries", headers=h, json={
+        "ts": DAY, "memo": "Sale", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": "6200", "debit": 11.0, "credit": 0.0}, {"account": "4100", "debit": 0.0, "credit": 11.0}]})
+    assert r.status_code == 200, r.text
+    source = r.json()["je_id"]
+    await _stored_before(session, co, source, lambda e: {**e, "fx_currency": "EUR", "fx_rate": 1.1, "fx_debit": 10.004}
+                         if e["account"] == "6200" else e)
+    je_id = await _claimed(session, co, [
+        {"account": "6200", "debit": 11.0, "credit": 0.0, "fx_currency": "EUR", "fx_debit": 10.004, "posted_from": source},
+        {"account": "4100", "debit": 0.0, "credit": 11.0, "posted_from": source}])
+    line = next(e for e in (await _state(session, co, je_id))["entries"] if e["account"] == "6200")
+    assert line["fx_debit"] == 10.0, line

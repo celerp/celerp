@@ -340,25 +340,14 @@ async def _copied_legs(session, company_id, data: Mapping, legs: list[dict]) -> 
     ``posted_from`` naming an entry of that record, of a record the entry ``settles`` or the
     entry ``data`` reverses, that posted a line with the same fund (a settlement moves the
     fund's share through a bank or exchange account its source never touched)."""
-    from celerp.models.projections import Projection
+    from celerp.services.journal_accounts import posted_sources
 
-    found: dict[str, Mapping | None] = {}
-    copied = set()
-    for i, line in enumerate(legs):
-        source_id = line.get("posted_from")
-        if not source_id:
-            continue
-        if source_id not in found:
-            row = await session.get(Projection, {"company_id": company_id, "entity_id": source_id})
-            state = (row.state or {}) if row is not None and row.entity_type == "journal_entry" else {}
-            records = {data.get("record_id"), *(data.get("settles") or [])} - {None}
-            same = state.get("record_id") in records or source_id == data.get("reverses")
-            found[source_id] = state if same and state.get("status") in ("posted", "void") else None
-        source = found[source_id]
-        if source is not None and any((e.get("fund_id") or None) == (line.get("fund_id") or None)
-                                      for e in source.get("entries") or []):
-            copied.add(i)
-    return copied
+    records = {data.get("record_id"), *(data.get("settles") or [])} - {None}
+    sources = {source_id: state for source_id, state in (await posted_sources(session, company_id, legs)).items()
+               if state.get("record_id") in records or source_id == data.get("reverses")}
+    return {i for i, line in enumerate(legs)
+            if any((e.get("fund_id") or None) == (line.get("fund_id") or None)
+                   for e in sources.get(line.get("posted_from"), {}).get("entries") or [])}
 
 
 async def check_outside_record(session, company_id, data: Mapping, entries: list[dict], settings: Mapping) -> None:
@@ -678,9 +667,8 @@ def mark_journal(data: dict, origin: str) -> None:
 
 # ── Change fund on a posted outside record ──────────────────────────────────────────────
 
-# What a posted leg holds besides what it is: its amounts, its fund and what it was built from.
+# What a posted leg holds besides what it is: its amounts (its fund: FUND_KEYS).
 _LEG_AMOUNTS = ("debit", "credit", "fx_debit", "fx_credit")
-_LEG_FUND = ("fund_id", "fund_choice")
 
 
 def _merged_legs(legs: list[dict], key) -> list[dict]:
@@ -734,7 +722,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
         return tuple(leg.get("source_lines") or ()) or HEADER
 
     def relabel(lines: list[dict]) -> list[dict]:
-        bare = [{k: v for k, v in line.items() if k not in _LEG_FUND} for line in lines]
+        bare = [{k: v for k, v in line.items() if k not in FUND_KEYS} for line in lines]
         legs = _merged_legs(bare, lambda leg: [kind(leg), {k: v for k, v in leg.items()
                                                             if k not in (*_LEG_AMOUNTS, "source_lines")}])
         bases = [{n: gross.get(n, 0) for n in basis} if isinstance(basis, tuple) else basis
