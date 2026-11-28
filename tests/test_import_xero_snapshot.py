@@ -1,0 +1,648 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Xero is read by one sign-in: the fetch reads every resource through the relay into the
+scan store, writes one xero-snapshot.json and scans it.
+
+The snapshot is the second job of the attachments fetch machine: one fetch row, one loop,
+one relay client. A stand-in relay serves the fictitious company of the snapshot fixture the
+way Xero's API pages it.
+
+End conditions (test choices): a paged list, and the journal list, ends at the first read
+giving fewer than PAGE_SIZE records; the next journal read starts at the highest
+JournalNumber read so far; the trial balance is read once at each financial year end from
+the year of the earliest journal through the last year end before the fetch. Progress is
+saved after each read, so a pause resumes at the first unread page and never reads a stored
+page again."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from company_backup_support import company, owner, token
+from fixtures.manager_io.support import artifact
+from fixtures.xero_snapshot import build
+from migration_support import auth, count, maker, multipart, real_client, real_engine  # noqa: F401
+from test_company_reset_migration import _basic, _companyless
+from ui.i18n import refusal_text, t
+
+pytestmark = pytest.mark.timeout(240)
+
+BASE = "/migrations/xero-snapshot"
+R2 = "/migrations/start-company/xero-snapshot"
+LIVE = ("signing_in", "fetching", "waiting")
+NOT_GRANTED = "Xero access was not granted"
+UPLOADED = "Xero is read by signing in, not from a file"
+
+
+class FakeSnapshotRelay:
+    """The relay's Xero routes with the fixture company behind them: create, status and
+    close of the sign-in, and GET reads of each resource answered by `build.serve`."""
+
+    def __init__(self, books: build.Books) -> None:
+        self.books, self.held = books, build.records(books)
+        self.fetches: dict[str, dict] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.reads: list[tuple[str, dict]] = []
+        self.limit_at: dict[tuple[str, str], httpx.Response] = {}   # (resource, page/offset/date) -> once
+        self.status_for: dict[str, int] = {}
+        self.on_read: dict[tuple[str, str], object] = {}            # (resource, cursor) -> async hook, once
+        self.body_for: dict[str, object] = {}                       # resource -> body rewrite
+        self.no_account = False
+        self.down = False
+        self.close_fails = False
+        self.last: str | None = None
+
+    def connect(self, fetch_id: str | None = None) -> None:
+        self.fetches[fetch_id or self.last].update(status="connected", organisation=build.COMPANY,
+                                                   tenant_id=build.ORGANISATION_ID)
+
+    def decline(self, fetch_id: str | None = None) -> None:
+        self.fetches[fetch_id or self.last].update(status="failed", error="access_denied")
+
+    def expire(self, fetch_id: str | None = None) -> None:
+        self.fetches[fetch_id or self.last].update(status="expired", error="")
+
+    def creates(self) -> int:
+        return sum(1 for c in self.calls if c == ("POST", "/xero-attachments"))
+
+    async def request(self, method, path, *, json=None, params=None, total_s=35, content=None):
+        if self.no_account:
+            return None
+        if self.down:
+            raise httpx.ConnectError("relay unreachable")
+        self.calls.append((method, path))
+        if (method, path) == ("POST", "/xero-attachments"):
+            fetch = {"id": str(uuid.uuid4()), "status": "signing_in", "organisation": "", "tenant_id": None,
+                     "error": ""}
+            self.fetches[fetch["id"]], self.last = fetch, fetch["id"]
+            return httpx.Response(201, json=self._view(fetch))
+        parts = path.strip("/").split("/", 3)
+        fetch = self.fetches.get(parts[1])
+        if fetch is None:
+            return httpx.Response(404, json={"detail": "Xero fetch not found"})
+        if method == "DELETE":
+            if self.close_fails:
+                raise httpx.ConnectError("relay unreachable")
+            fetch["status"] = "closed"
+            return httpx.Response(200, json=self._view(fetch))
+        if len(parts) == 2:
+            return httpx.Response(200, json=self._view(fetch))
+        if fetch["status"] != "connected":
+            return httpx.Response(409, json={"detail": f"Xero access {fetch['status']}"})
+        resource = parts[3]
+        read = {str(k): str(v) for k, v in (params or {}).items()}
+        cursor = next(iter(read.values()), "")
+        if (resource, cursor) in self.limit_at:
+            return self.limit_at.pop((resource, cursor))
+        if resource in self.status_for:
+            return httpx.Response(self.status_for[resource], json={"Title": "Xero said no"})
+        hook = self.on_read.pop((resource, cursor), None)
+        if hook is not None:
+            await hook()
+        self.reads.append((resource, read))
+        body = build.serve(resource, read, self.books, self.held)
+        rewrite = self.body_for.get(resource)
+        return httpx.Response(200, json=rewrite(body) if rewrite else body)
+
+    @staticmethod
+    def _view(fetch: dict) -> dict:
+        out = {k: fetch[k] for k in ("id", "status", "organisation", "tenant_id", "error")}
+        if fetch["status"] == "signing_in":
+            out["authorize_url"] = f"https://login.xero.com/identity/connect/authorize?state={fetch['id']}"
+        return out
+
+
+def _every_read(books: build.Books) -> list[tuple[str, dict]]:
+    return [(resource, page["params"]) for resource, pages in build.pages(books).items() for page in pages]
+
+
+@pytest.fixture
+def books():
+    return build.simulate()
+
+
+@pytest.fixture
+def relay(monkeypatch, books):
+    from celerp.services import cloud_entitlement
+    fake = FakeSnapshotRelay(books)
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", fake.request)
+    return fake
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    from celerp.config import settings
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def scanned(monkeypatch):
+    """Every scan the store makes, by `create_scan` or `scan_reserved`."""
+    from celerp.services import migration_scan_store as store
+    calls: list[str] = []
+    for name in ("create_scan", "scan_reserved"):
+        real = getattr(store, name)
+
+        def spy(*a, _real=real, _name=name, **kw):
+            calls.append(_name)
+            return _real(*a, **kw)
+        monkeypatch.setattr(store, name, spy)
+    return calls
+
+
+async def _company_owner(engine, email: str | None = None):
+    """A user with a company and their token; the installation owner unless `email` is given."""
+    boss = await owner(engine) if email is None else await owner(engine, email, "Other")
+    co = await company(engine, boss, f"Books of {email or 'the owner'}", (email or "owner").split("@")[0])
+    return boss, co, auth(await token(engine, boss, co))
+
+
+async def _advance(fetch_id: str, now: datetime | None = None) -> None:
+    from celerp.services import migration_xero_attachments as fetching
+    await fetching.advance(uuid.UUID(fetch_id), now=now)
+
+
+async def _row(engine, fetch_id: str):
+    from celerp.models.migration import MigrationAttachmentFetch
+    async with maker(engine)() as s:
+        return await s.get(MigrationAttachmentFetch, uuid.UUID(fetch_id))
+
+
+async def _view(client, fetch_id: str, headers: dict, base: str = BASE) -> dict:
+    r = await client.get(f"{base}/{fetch_id}", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _confirmed(client, relay, headers: dict, base: str = BASE) -> str:
+    """Start, sign in at Xero, see the organisation and confirm: the fetch is reading."""
+    started = await client.post(base, headers=headers)
+    assert started.status_code in (200, 201), started.text
+    view = started.json()
+    assert view["status"] == "signing_in" and view["authorize_url"]
+    fetch_id = view["fetch_id"]
+    relay.connect()
+    await _advance(fetch_id)
+    seen = await _view(client, fetch_id, headers, base)
+    assert seen["status"] == "confirming" and seen["organisation"] == build.COMPANY
+    confirmed = await client.post(f"{base}/{fetch_id}/confirm", headers=headers)
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "fetching", confirmed.text
+    return fetch_id
+
+
+async def _run_out(client, fetch_id: str, headers: dict, now: datetime, base: str = BASE) -> dict:
+    for step in range(60):
+        await _advance(fetch_id, now + timedelta(minutes=10 * step))
+        view = await _view(client, fetch_id, headers, base)
+        if view["status"] not in LIVE:
+            return view
+    raise AssertionError(f"the fetch never ended: {view}")
+
+
+def _parts_gone(token: str | None) -> None:
+    from celerp.services import migration_scan_store as store
+    assert token
+    with pytest.raises(store.ScanStoreError):
+        store.scan_owner(token)
+
+
+def _snapshot_files(root) -> list:
+    return [p for p in root.rglob("*") if p.is_file() and b'"InvoiceID"' in p.read_bytes()]
+
+
+# ── Starting a fetch ─────────────────────────────────────────────────────────
+
+
+async def test_xero_fetch_requires_celerp_account(real_engine, real_client, relay, data_dir):
+    _, _, headers = await _company_owner(real_engine)
+    relay.no_account = True
+    refused = await real_client.post(BASE, headers=headers)
+    assert refused.status_code == 428
+    assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
+    await _companyless(real_client, real_engine)
+    refused = await real_client.post(R2, headers=_basic())
+    assert refused.status_code == 428
+    assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
+    assert await count(real_engine, "migration_attachment_fetches") == 0
+
+
+async def test_xero_snapshot_start_refusals(real_engine, real_client, relay, data_dir):
+    _, _, headers = await _company_owner(real_engine)
+    relay.no_account = True
+    refused = await real_client.post(BASE, headers=headers)
+    assert refused.status_code == 428
+    assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
+    relay.no_account, relay.down = False, True
+    refused = await real_client.post(BASE, headers=headers)
+    assert refused.status_code >= 400
+    assert t("migration.xero_att_unconfirmed") in refusal_text(refused.json()["detail"])
+    relay.down = False
+    # Bootstrap and several mode offer no Xero fetch: the wizard states the reason (J4).
+    for path in ("/migrations/bootstrap/xero-snapshot", "/migrations/several/xero-snapshot"):
+        assert (await real_client.post(path)).status_code in (404, 405)
+        assert (await real_client.post(path, headers=headers)).status_code in (404, 405)
+    assert await count(real_engine, "migration_attachment_fetches") == 0
+
+    # Two Starts at once by one user leave one fetch, and both answer with it.
+    first, second = await asyncio.gather(real_client.post(BASE, headers=headers),
+                                         real_client.post(BASE, headers=headers))
+    assert first.status_code in (200, 201) and second.status_code in (200, 201), (first.text, second.text)
+    assert first.json()["fetch_id"] == second.json()["fetch_id"]
+    assert await count(real_engine, "migration_attachment_fetches") == 1
+
+
+async def test_xero_snapshot_reserve_failure_refuses_start(real_engine, real_client, relay, data_dir, monkeypatch):
+    from celerp.services import migration_scan_store as store
+    _, _, headers = await _company_owner(real_engine)
+
+    def unwritable(owner):
+        raise store.ScanStoreError(507, t(store.STORE_FAILED))
+    monkeypatch.setattr(store, "reserve", unwritable)
+    refused = await real_client.post(BASE, headers=headers)
+    assert refused.status_code == 507
+    assert t(store.STORE_FAILED) in refusal_text(refused.json()["detail"])
+    assert await count(real_engine, "migration_attachment_fetches") == 0
+
+
+async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, data_dir):
+    _, _, headers = await _company_owner(real_engine)
+    started = (await real_client.post(BASE, headers=headers)).json()
+    _, _, stranger = await _company_owner(real_engine, "other@example.com")
+    for method, suffix in (("GET", ""), ("POST", "/confirm"), ("POST", "/stop")):
+        r = await real_client.request(method, f"{BASE}/{started['fetch_id']}{suffix}", headers=stranger)
+        assert r.status_code == 404, (suffix, r.text)
+    assert (await real_client.get(f"{BASE}/{uuid.uuid4()}", headers=headers)).status_code == 404
+    assert (await _view(real_client, started["fetch_id"], headers))["status"] == "signing_in"
+
+
+async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_dir):
+    # R1 bootstrap: not offered, no user exists to own the fetch.
+    assert (await real_client.post("/migrations/bootstrap/xero-snapshot")).status_code in (404, 405)
+    # R3 company: needs the signed-in owner.
+    assert (await real_client.post(BASE)).status_code == 401
+    _, _, company_headers = await _company_owner(real_engine, "other@example.com")
+    in_company = (await real_client.post(BASE, headers=company_headers)).json()
+    # R2 start-company: basic credentials of a login with no company.
+    boss = await _companyless(real_client, real_engine)
+    assert (await real_client.post(R2)).status_code == 401
+    assert (await real_client.post(R2, headers=_basic(password="not-the-password"))).status_code == 401
+    started = await real_client.post(R2, headers=_basic())
+    assert started.status_code in (200, 201), started.text
+    fetch_id = started.json()["fetch_id"]
+    assert (await _view(real_client, fetch_id, _basic(), R2))["status"] == "signing_in"
+    row = await _row(real_engine, fetch_id)
+    assert row.started_by_user_id == boss and row.migration_run_id is None and row.job == "snapshot"
+    # Each route reads only the caller's own fetch.
+    assert (await real_client.get(f"{BASE}/{fetch_id}", headers=company_headers)).status_code == 404
+    assert (await real_client.get(f"{R2}/{in_company['fetch_id']}", headers=_basic())).status_code == 404
+    # R4 several: not offered, several mode moves one file per client.
+    assert (await real_client.post("/migrations/several/xero-snapshot", headers=company_headers)).status_code in (
+        404, 405)
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+
+async def test_xero_snapshot_fetch_pages_and_resumes_on_429(real_engine, real_client, relay, data_dir, books):
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.limit_at[("Invoices", "3")] = httpx.Response(429, headers={"retry-after": "120"},
+                                                       json={"Title": "Rate limit exceeded"})
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    assert relay.reads[-1] == ("Invoices", {"page": "2"})
+    assert (await _view(real_client, fetch_id, headers))["status"] == "fetching"
+    # Nothing is asked of Xero again before Retry-After runs out.
+    reads = len(relay.reads)
+    await _advance(fetch_id, now + timedelta(seconds=60))
+    assert len(relay.reads) == reads
+    # A second Start returns the fetch under way; no new sign-in is made.
+    again = (await real_client.post(BASE, headers=headers)).json()
+    assert again["fetch_id"] == fetch_id and again["status"] == "fetching" and relay.creates() == 1
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=121))
+    assert done["status"] == "done", done
+    assert relay.reads == _every_read(books)  # every page once, in order, from page 3 on after the pause
+
+
+async def test_snapshot_journals_offset_paging_ends(real_engine, real_client, relay, data_dir, books):
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    assert (await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc)))["status"] == "done"
+    journals = [p for r, p in relay.reads if r == "Journals"]
+    expected = [page["params"] for page in build.pages(books)["Journals"]]
+    assert journals == expected and journals[0] == {"offset": "0"} and len(journals) == 18
+
+    # A journal count that is a whole number of pages ends at the empty read after it.
+    books.journals = books.journals[:200]
+    relay.held = build.records(books)
+    relay.reads.clear()
+    _, _, other = await _company_owner(real_engine, "other@example.com")
+    second = await _confirmed(real_client, relay, other)
+    assert (await _run_out(real_client, second, other, datetime.now(timezone.utc)))["status"] == "done"
+    assert [p for r, p in relay.reads if r == "Journals"] == [{"offset": "0"}, {"offset": "100"}, {"offset": "200"}]
+
+
+async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, data_dir, books):
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.limit_at[("Reports/TrialBalance", "2024-12-31")] = httpx.Response(429, headers={"retry-after": "30"})
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    assert relay.reads[-1] == ("Reports/TrialBalance", {"date": "2023-12-31"})
+    assert (await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=31)))["status"] == "done"
+    dates = [p for r, p in relay.reads if r == "Reports/TrialBalance"]
+    assert dates == [{"date": on.isoformat()} for on in build.YEAR_ENDS]
+
+
+async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, relay, data_dir, books, scanned):
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.status_for["Payments"] = 500
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "fetching" and not view.get("scan_token")
+    assert scanned == []
+    # Retry continues at the unread page; nothing read is read again.
+    relay.status_for.clear()
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=fetching.RETRY_S + 1))
+    assert done["status"] == "done" and scanned == ["scan_reserved"]
+    assert relay.reads == _every_read(books)
+
+
+async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_client, relay, data_dir):
+    from celerp.models.notification import Notification
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and done["scan_token"], done
+    assert relay.calls[-1][0] == "DELETE"  # Xero access closed once read
+    scan = store.load_scan(done["scan_token"], owner=("user", boss))
+    assert scan.adapter_key == "xero" and scan.scan.source_system == "xero"
+    assert [a.original_name for a in scan.artifacts] == ["xero-snapshot.json"]
+    assert scan.scan.company_name == build.COMPANY and scan.scan.coverage
+    assert len(_snapshot_files(data_dir)) == 1  # the pages went once the file was written
+    async with maker(real_engine)() as s:
+        notices = (await s.scalars(select(Notification).where(Notification.company_id == co))).all()
+    assert [n.i18n["title"] for n in notices] == ["notice.xero_snapshot_fetched.title"]
+
+    # A login with no company gets the same scan on its fetch page, and no notice.
+    boss = await _companyless(real_client, real_engine)
+    second = await _confirmed(real_client, relay, _basic(), R2)
+    done = await _run_out(real_client, second, _basic(), datetime.now(timezone.utc), R2)
+    assert done["status"] == "done"
+    assert store.load_scan(done["scan_token"], owner=("start_company", boss)).adapter_key == "xero"
+    assert await count(real_engine, "notifications") == 0
+
+
+# ── Ending a fetch ───────────────────────────────────────────────────────────
+
+
+async def test_xero_snapshot_stop_deletes_parts(real_engine, real_client, relay, data_dir, scanned):
+    _, _, headers = await _company_owner(real_engine)
+    for close_fails in (False, True):
+        fetch_id = await _confirmed(real_client, relay, headers)
+        relay.limit_at[("Invoices", "3")] = httpx.Response(429, headers={"retry-after": "600"})
+        await _advance(fetch_id, datetime.now(timezone.utc))
+        token = (await _row(real_engine, fetch_id)).scan_token
+        assert _snapshot_files(data_dir), "pages were stored before the pause"
+        relay.close_fails = close_fails
+        stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+        assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
+        assert relay.calls[-1][0] == "DELETE"
+        _parts_gone(token)
+        assert _snapshot_files(data_dir) == []
+        reads = len(relay.reads)
+        await _advance(fetch_id, datetime.now(timezone.utc) + timedelta(hours=1))
+        assert len(relay.reads) == reads
+        relay.close_fails = False
+    assert scanned == []
+
+
+async def test_xero_snapshot_401_asks_sign_in(real_engine, real_client, relay, data_dir, scanned):
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.status_for["Invoices"] = 401
+    await _advance(fetch_id, datetime.now(timezone.utc))
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "failed" and view["error"] == t("migration.xero_att_account_needed")
+    assert view["next_action"] == "sign_in"  # the page shows "Sign in to Celerp"
+    assert scanned == []
+    _parts_gone((await _row(real_engine, fetch_id)).scan_token)
+
+
+async def test_xero_snapshot_consent_declined_or_expired(real_engine, real_client, relay, data_dir, scanned):
+    _, _, headers = await _company_owner(real_engine)
+    started = (await real_client.post(BASE, headers=headers)).json()
+    relay.decline()
+    await _advance(started["fetch_id"])
+    view = await _view(real_client, started["fetch_id"], headers)
+    assert view["status"] == "failed" and NOT_GRANTED in view["error"] and view["next_action"] == "connect"
+
+    # Consent that ran out between the organisation shown and the owner's confirm.
+    fetch_id = (await real_client.post(BASE, headers=headers)).json()["fetch_id"]
+    relay.connect()
+    await _advance(fetch_id)
+    relay.expire()
+    await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers)
+    await _advance(fetch_id, datetime.now(timezone.utc))
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "failed" and NOT_GRANTED in view["error"] and view["next_action"] == "connect"
+    assert scanned == []
+
+
+async def test_xero_snapshot_write_failure_fails_fetch(real_engine, real_client, relay, data_dir, monkeypatch,
+                                                       scanned):
+    from celerp.services import migration_scan_store as store
+    _, _, headers = await _company_owner(real_engine)
+    real_write, cap = store.write_part, store.MAX_AGGREGATE_BYTES
+
+    async def ends_with(reason: str) -> None:
+        fetch_id = await _confirmed(real_client, relay, headers)
+        view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+        assert view["status"] == "failed" and reason in view["error"], view
+        _parts_gone((await _row(real_engine, fetch_id)).scan_token)
+        assert _snapshot_files(data_dir) == []
+
+    def failing(token, name, data, *, owner):
+        raise store.ScanStoreError(507, t(store.STORE_FAILED))
+    monkeypatch.setattr(store, "write_part", failing)
+    await ends_with(t(store.STORE_FAILED))
+
+    monkeypatch.setattr(store, "write_part", real_write)
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", 200_000)
+    await ends_with(t("migration.err_upload_too_large"))
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", cap)
+
+    def snapshot_unwritable(token, name, data, *, owner):
+        if name == "xero-snapshot.json":
+            raise store.ScanStoreError(507, t(store.STORE_FAILED))
+        return real_write(token, name, data, owner=owner)
+    monkeypatch.setattr(store, "write_part", snapshot_unwritable)
+    await ends_with(t(store.STORE_FAILED))
+    monkeypatch.setattr(store, "write_part", real_write)
+
+    # A stored page that cannot be read back when the file is assembled.
+    async def lose_stored_invoices():
+        for path in _snapshot_files(data_dir):
+            path.unlink()
+    relay.on_read[("Reports/TrialBalance", build.YEAR_ENDS[-1].isoformat())] = lose_stored_invoices
+    await ends_with("Invoices")
+    assert scanned == []
+
+
+# ── The snapshot's content ───────────────────────────────────────────────────
+
+
+def _artifacts(tmp_path, payload: dict, name: str = "xero-snapshot.json"):
+    path = tmp_path / name
+    path.write_bytes(json.dumps(payload).encode("utf-8"))
+    return [artifact(path)]
+
+
+def test_xero_snapshot_reads_to_book(tmp_path, books):
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import read_xero
+    held = build.records(books)
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert book.source_system == "xero" and book.company_name == build.COMPANY and book.base == build.BASE
+    assert len(book.accounts) == len(build.CHART)
+    assert len(book.contacts) == len(held["Contacts"]) and len(book.items) == len(build.ITEMS)
+    assert len(book.tax_codes) == len(held["TaxRates"])
+    assert len(book.documents) == len(books.documents)  # voided, deleted and draft ones included
+    assert len(book.journals) == len(books.journals)
+    assert sorted(book.trial_balances) == build.YEAR_ENDS
+    for on in build.YEAR_ENDS:
+        assert {c: v for c, v in book.trial_balances[on].items() if v} == build.trial_balance(books, on)
+    assert XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books))).matched
+    assert not XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books, kind="qbo-export"))).matched
+
+
+def _first_invoice(payload: dict) -> dict:
+    return payload["pages"]["Invoices"][0]["body"]["Invoices"][0]
+
+
+@pytest.mark.parametrize("damage", [
+    lambda p: _first_invoice(p).update(InvoiceID=5),
+    lambda p: _first_invoice(p).pop("InvoiceID"),
+    lambda p: _first_invoice(p).update(Total=["abc"]),
+    lambda p: _first_invoice(p).update(Date="/Date(x)/"),
+    lambda p: _first_invoice(p).update(Status="SHIPPED"),
+    lambda p: p["progress"].update(Invoices=p["progress"]["Invoices"] - 1),
+], ids=["id-not-string", "id-missing", "amount-not-number", "date-unparseable", "status-unlisted",
+        "pages-short"])
+def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    damage(payload)
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    assert "Invoices" in str(refused.value)
+    if "progress" not in str(refused.value).lower():
+        assert "1" in str(refused.value)  # the record's position
+
+
+async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_client, relay, data_dir, scanned):
+    _, _, headers = await _company_owner(real_engine)
+
+    def bad_id(body):
+        body["Invoices"][0]["InvoiceID"] = 5
+        return body
+    relay.body_for["Invoices"] = bad_id
+    fetch_id = await _confirmed(real_client, relay, headers)
+    view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert view["status"] == "failed" and "Invoices" in view["error"] and "1" in view["error"], view
+    _parts_gone((await _row(real_engine, fetch_id)).scan_token)
+    assert scanned == ["scan_reserved"] or scanned == []  # the scan refused, nothing kept
+    assert _snapshot_files(data_dir) == []
+
+
+async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir, books):
+    data = build.snapshot_bytes(books)
+
+    async def refused(path: str, **kw) -> None:
+        r = await real_client.post(path, files=multipart(("xero-snapshot.json", data)), **kw)
+        assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, r.text)
+
+    await refused("/migrations/bootstrap/scan")
+    _, _, headers = await _company_owner(real_engine)
+    await refused("/migrations/scan", headers=headers)
+    await refused("/migrations/several", headers=headers)
+    await _companyless(real_client, real_engine)
+    await refused("/migrations/start-company/scan", headers=_basic())
+    assert _snapshot_files(data_dir) == []
+
+
+# ── One machine ──────────────────────────────────────────────────────────────
+
+
+async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir, monkeypatch, scanned):
+    import pathlib
+    import re
+
+    from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+    from migration_support import staged_run
+
+    root = pathlib.Path(fetching.__file__).resolve().parents[2]
+    sources = [p for d in ("celerp", "ui") for p in (root / d).rglob("*.py")]
+    loops = [p for p in sources if re.search(r"create_task\([^)]*fetch_loop", p.read_text())]
+    assert len(loops) == 1, loops
+    callers = [p.name for p in sources if re.search(r"""["']/xero-attachments""", p.read_text())]
+    assert callers == ["migration_xero_attachments.py"]
+
+    # due_fetches gives the fetch ids of both jobs; ended and paused fetches are not due.
+    run = await staged_run(real_engine)
+    boss, _, headers = await _company_owner(real_engine, "other@example.com")
+    now = datetime.now(timezone.utc)
+    async with maker(real_engine)() as s:
+        attachments = MigrationAttachmentFetch(migration_run_id=run.id, started_by_user_id=run.created_by_user_id,
+                                               operation_id=uuid.uuid4(), status="fetching")
+        snapshot = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
+                                            status="waiting", next_attempt_at=now - timedelta(seconds=1),
+                                            scan_owner=["user", str(boss)], scan_token=store.reserve(("user", boss)))
+        s.add_all([attachments, snapshot])
+        await s.commit()
+        assert set(await fetching.due_fetches(s, now)) == {attachments.id, snapshot.id}
+        snapshot.next_attempt_at = now + timedelta(minutes=5)
+        attachments.status = "stopped"
+        await s.commit()
+        assert await fetching.due_fetches(s, now) == []
+        snapshot_id = snapshot.id
+        await s.delete(snapshot)
+        await s.commit()
+
+    ran: list[uuid.UUID] = []
+    real_run = fetching._Fetch.run
+
+    async def recorded(self):
+        ran.append(self.row_id)
+        return await real_run(self)
+    monkeypatch.setattr(fetching._Fetch, "run", recorded)
+
+    # A Stop written while a round reads a page wins over the round's write of that page.
+    fetch_id = await _confirmed(real_client, relay, headers)
+    token = (await _row(real_engine, fetch_id)).scan_token
+
+    async def stop_now():
+        r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+        assert r.json()["status"] == "stopped"
+    relay.on_read[("Invoices", "2")] = stop_now
+    await _advance(fetch_id, now)
+    assert ran and ran[-1] == uuid.UUID(fetch_id) and snapshot_id not in ran
+    row = await _row(real_engine, fetch_id)
+    assert row.status == "stopped" and row.progress.get("Invoices", 0) <= 1
+    _parts_gone(token)
+    assert _snapshot_files(data_dir) == [] and scanned == []
