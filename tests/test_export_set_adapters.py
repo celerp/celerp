@@ -509,6 +509,74 @@ def test_a_foreign_line_carries_the_amount_the_source_states_in_its_currency_and
         ("404", None, None), ("200", "EUR", Decimal("1.1"))]
 
 
+def _eur_bank_book(stated: bool):
+    """USD books with a EUR bank 090 and a USD bank 091. Before the cutover: journal A states USD 110 /
+    EUR 100 on the EUR bank; journal B USD 220 and journal C (kept in USD) USD 50 on it; a transfer of
+    USD 110 from it to the USD bank. With `stated`, B states EUR 200 and the transfer EUR 100, and C is
+    left out; without, the source states no EUR amount for B, C or the transfer. After the cutover,
+    journal D states USD 11 / EUR 10."""
+    from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+
+    book = Book("xero", base="USD")
+    for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("091", "USD bank", "bank", "bank"),
+              Account("300", "Capital", "equity"), Account("404", "Bank fees", "expense")):
+        book.accounts[a.code] = a
+
+    def journal(n: str, on: date, currency: str, lines: list, kind: str = "manual journal") -> GLJournal:
+        return GLJournal(f"J:{n}", n, on, "Manual Journal", kind, "", n, "", currency,
+                         [GLLine(a, D(base), None if fx is None else D(fx), "") for a, base, fx in lines])
+
+    D = Decimal
+    book.journals = [
+        journal("A", date(2025, 1, 5), "EUR", [("090", "110", "100"), ("300", "-110", "-100")]),
+        journal("B", date(2025, 1, 6), "EUR", [("090", "220", "200" if stated else None),
+                                               ("300", "-220", "-200")]),
+        *([] if stated else [journal("C", date(2025, 1, 7), "USD", [("090", "50", None), ("404", "-50", None)])]),
+        journal("T", date(2025, 1, 8), "EUR", [("090", "-110", "-100" if stated else None), ("091", "110", None)],
+                "bank transfer"),
+        journal("D", date(2025, 2, 1), "EUR", [("090", "11", "10"), ("300", "-11", "-10")]),
+    ]
+    return book
+
+
+@pytest.mark.parametrize("stated", [True, False])
+@pytest.mark.parametrize("mode", [CIFMode.FULL_HISTORY, CIFMode.CUTOVER])
+def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_currency(mode, stated):
+    """Every migrated line on a EUR bank carries the EUR amount the source states for it and no
+    other: never a base amount labelled EUR, never a sum over lines whose EUR is unknown. A cutover
+    opening states the bank's EUR balance only when every line before the cutover states one; else it
+    carries none, and the journal boundary refuses that record by name into the correction report.
+    The books' currency reconciles either way: the opening and the records after it hold what full
+    history holds."""
+    from celerp.importers.adapters.exports.bundle import Source, _journals, _transfers
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    book = _eur_bank_book(stated)
+    decisions = MigrationDecisions(mode=mode, cutover_date=date(2025, 1, 31) if mode == CIFMode.CUTOVER else None)
+    ledger = build_ledger(book, decisions)
+    entries = _journals(ledger, Source("xero"))
+    eur = [(e.source_external_id, ln.debit - ln.credit, ln.fx_currency, (ln.fx_debit or 0) - (ln.fx_credit or 0))
+           for e in entries for ln in e.lines if ln.account_external_id == "090"]
+    transfers = {t.source_external_id: (t.amount, t.to_amount) for t in _transfers(ledger, Source("xero"))}
+    after = ("J:D", Decimal(11), "EUR", Decimal(10))
+    if mode == CIFMode.CUTOVER:
+        opening = ledger.opening_key
+        assert transfers == {}
+        assert eur == [(opening, Decimal(220), "EUR", Decimal(200)) if stated
+                       else (opening, Decimal(270), None, 0), after]
+        full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+        assert {a: v for a, v in ledger.balances(ledger.opening + ledger.imported_postings()).items() if v} == {
+            a: v for a, v in full.balances().items() if v}
+    elif stated:
+        assert transfers == {"J:T": (Decimal(100), Decimal(110))}
+        assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), "EUR", Decimal(200)), after]
+    else:
+        # The transfer states no EUR amount: it is carried as the journal it is, never moved at USD 110 as EUR.
+        assert transfers == {}
+        assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), None, 0),
+                       ("J:C", Decimal(50), None, 0), ("J:T", Decimal(-110), None, 0), after]
+
+
 def test_a_document_number_is_found_only_on_its_own_contacts_document():
     from celerp.importers.adapters.exports.book import Book, Document
     from celerp.importers.adapters.exports.ledger import find_document
