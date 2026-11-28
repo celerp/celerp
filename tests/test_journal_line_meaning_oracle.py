@@ -202,11 +202,15 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         for _ in range(60):
             total = _wide_amount(rng, base)
             # The owner's case among them: a debit and the same split over two credits, one of a single unit.
-            part = total - _unit(base) if rng.random() < 0.5 else _q(total * Decimal(repr(rng.uniform(0.1, 0.9))), _dp(base))
+            # A split one digit finer than the currency balances as given and may not once each line is rounded.
+            pick, share = rng.random(), total * Decimal(repr(rng.uniform(0.1, 0.9)))
+            part = total - _unit(base) if pick < 0.4 else _q(share, _dp(base) + (pick >= 0.7))
             amounts = (total, part, total - part)
             rounded = [_q(a, _dp(base)) for a in amounts]
+            storable = all(_kept(a, base) for a in amounts)
             cases.append({"je": f"je:{uuid.uuid4()}", "amounts": amounts, "rounded": rounded,
-                          "expected": all(_kept(a, base) for a in amounts) and rounded[0] == rounded[1] + rounded[2]})
+                          "expected": storable and rounded[0] == rounded[1] + rounded[2],
+                          "unbalanced_once_rounded": storable and rounded[0] != rounded[1] + rounded[2]})
     r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [{
         "entity_id": case["je"], "event_type": "acc.journal_entry.created", "source": "csv",
         "idempotency_key": uuid.uuid4().hex,
@@ -226,6 +230,7 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         assert stored == rounded, (base, case, stored)
         assert stored[0] == stored[1] + stored[2], (base, case, stored)
     assert 0 < accepted < len(cases), accepted   # the cases reach both sides of the rule
+    assert any(c["unbalanced_once_rounded"] for c in cases), base   # a journal that balances only before rounding
 
     # The typed door refuses an amount past the books' bound as invalid input, never a server error.
     for amount in (1e15, 1e16 + 2, 1e100):
