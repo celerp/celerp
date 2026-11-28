@@ -151,14 +151,15 @@ def _transfers(ledger: Ledger, src: Source) -> list[CIFBankTransfer]:
 
 def _lines(postings: list[Posting], currency=lambda p: None) -> list[CIFJournalLine]:
     """Base currency lines; `currency` names a posting's foreign currency when it was booked
-    in one, so the foreign amount and the rate it implies travel with the line."""
+    in one, so the foreign amount and the rate it implies travel with the line, when the posting
+    states its amount in that currency."""
     out = []
     for p in postings:
         if not p.amount:
             continue
         foreign = currency(p)
         native = {}
-        if foreign and p.native:
+        if foreign and p.currency == foreign and p.native:
             native = {"fx_debit": max(p.native, ZERO) or None, "fx_credit": max(-p.native, ZERO) or None,
                       "fx_currency": foreign, "fx_rate": implied_rate(p.amount, p.native)}
         out.append(CIFJournalLine(account_external_id=p.account, debit=max(p.amount, ZERO),

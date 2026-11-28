@@ -434,23 +434,27 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
 @pytest.mark.parametrize("source", ["quickbooks_online", "xero"])
 def test_a_cutover_opening_carries_each_balance_in_its_own_currency_too(tmp_path, source):
     """The cutover opening plus the records carried after it hold, per account and contact, what
-    full history holds, in the books' currency and in the record's own (a foreign bank's opening
-    is its balance in the bank's currency)."""
+    full history holds in the books' currency; a foreign bank's opening states its balance in the
+    bank's currency."""
     from celerp.importers.adapters.exports.ledger import build_ledger
 
     adapter, files = (_qbo_adapter(), _qbo()) if source == "quickbooks_online" else (_adapter(), _xero())
     cutover = MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER)
     book = adapter._book(_set(tmp_path, files), cutover)
+    held = {code: a.currency for code, a in book.accounts.items() if book.is_foreign(a.currency)}
+    assert held
 
     def position(postings) -> dict:
         out: dict = {}
         for p in postings:
+            assert p.account not in held or p.currency == held[p.account], p
             amount, native = out.get((p.account, p.contact), (Decimal(0), Decimal(0)))
-            out[(p.account, p.contact)] = (amount + p.amount, native + p.native)
+            out[(p.account, p.contact)] = (amount + p.amount, native + p.native if p.account in held else native)
         return {key: sums for key, sums in out.items() if any(sums)}
 
     ledger = build_ledger(book, cutover)
     assert any(p.date > CUTOVER for p in ledger.imported_postings())
+    assert any(p.account in held for p in ledger.opening)
     assert position(ledger.opening + ledger.imported_postings()) == position(
         build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY)).postings)
 
