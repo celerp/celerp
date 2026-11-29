@@ -58,7 +58,7 @@ from celerp.services.lot_origin import (
 from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float
 from celerp.services.item_erasure import erased_from_connector
 from celerp.services.field_schema import AMOUNT_ITEM_KEYS, reject_system_item_fields
-from celerp.services.money import to_stored_float, unit_price_from_total, unstorable_refusal
+from celerp.services.money import money_number, to_stored_float, unit_price_from_total, unstorable_refusal
 from celerp.services.peer_import import SourceRevision
 from celerp.services.line_measures import check_sell_qty_fits_unit, validate_default_sell_qty
 from celerp.services.permissions import role_has_permission
@@ -2927,11 +2927,6 @@ def _to_float(val) -> float | None:
         return None
 
 
-# A money cell once its currency marks are removed: digits with optional comma
-# grouping in threes and a point decimal, optionally negative.
-_MONEY_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
-
-
 def parse_import_money(value, currency: str, *, stated_currency: str | None = None) -> tuple[float | None, str | None]:
     """``(amount, error code)`` for a price cell, read in the company currency.
 
@@ -2953,8 +2948,8 @@ def parse_import_money(value, currency: str, *, stated_currency: str | None = No
         pass
     symbols = [ch for ch in text if unicodedata.category(ch) == "Sc"]
     codes = re.findall(r"[A-Za-z]+", text)
-    number = re.sub(r"\s+", "", re.sub(r"[A-Za-z]+", "", "".join(ch for ch in text if ch not in symbols)))
-    if len(symbols) + len(codes) != 1 or not _MONEY_NUMBER.fullmatch(number):
+    number = money_number(re.sub(r"[A-Za-z]+", "", "".join(ch for ch in text if ch not in symbols)))
+    if len(symbols) + len(codes) != 1 or number is None:
         return None, "invalid_value"
     if codes:
         code = codes[0].upper()
@@ -2966,7 +2961,7 @@ def parse_import_money(value, currency: str, *, stated_currency: str | None = No
             return None, "price_currency_ambiguous"
     if code != currency:
         return None, "price_currency_mismatch"
-    return finite_float(number.replace(",", "")), None
+    return finite_float(str(number)), None
 
 
 def _source_weight(row: dict, unit_canonical: dict[str, str]) -> tuple[float | None, str]:

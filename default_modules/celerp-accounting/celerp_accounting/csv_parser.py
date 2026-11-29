@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from celerp.importers.tabular import read_csv
+from celerp.services.money import money_number
 
 # Known header aliases → canonical field names
 _FIELD_ALIASES: dict[str, str] = {
@@ -61,19 +62,20 @@ def _detect_column_map(headers: list[str]) -> dict[str, str] | None:
 
 
 def _parse_decimal(raw: str) -> Decimal | None:
+    """The figure a statement cell states, or None when it states none (money.money_number):
+    currency symbols, a leading plus and parentheses (a negative) are marks, the rest is read
+    as typed, so a decimal comma is never read as another number."""
     if not raw:
         return None
-    cleaned = raw.replace(",", "").replace(" ", "").strip()
-    # Remove currency symbols
+    cleaned = raw.strip()
     for sym in ("$", "€", "£", "¥", "฿", "₹"):
         cleaned = cleaned.replace(sym, "")
-    # Handle parentheses as negative
+    cleaned = cleaned.strip()
     if cleaned.startswith("(") and cleaned.endswith(")"):
         cleaned = "-" + cleaned[1:-1]
-    try:
-        return Decimal(cleaned)
-    except InvalidOperation:
-        return None
+    elif cleaned.startswith("+"):
+        cleaned = cleaned[1:]
+    return money_number(cleaned)
 
 
 def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict[str, Any]:
@@ -89,11 +91,12 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
     if "amount" in col_map:
         amount = _parse_decimal(get("amount"))
     if amount is None:
-        debit = _parse_decimal(get("debit")) or Decimal("0")
-        credit = _parse_decimal(get("credit")) or Decimal("0")
-        if debit or credit:
+        debit, credit = _parse_decimal(get("debit")), _parse_decimal(get("credit"))
+        # A debit or credit cell that states no figure leaves the row unread, never read as zero.
+        unread = (debit is None and get("debit")) or (credit is None and get("credit"))
+        if not unread and (debit or credit):
             # Debit = outflow (negative), credit = inflow (positive)
-            amount = credit - debit
+            amount = (credit or Decimal("0")) - (debit or Decimal("0"))
 
     raw_balance = _parse_decimal(get("balance")) if "balance" in col_map else None
     reference = get("reference") or None

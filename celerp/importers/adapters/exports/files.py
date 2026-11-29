@@ -25,6 +25,7 @@ from pathlib import Path
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import CONVERSION_ERRORS, ArtifactSet, ScanError
+from celerp.services.money import money_number
 from ui.i18n import t
 
 # A ledger export runs to several hundred thousand rows; the set as a whole is bounded
@@ -432,13 +433,17 @@ def amount(value: str, where: str = "") -> Decimal:
     """A number as the source prints it: thousands separators, a currency sign or code before
     or after it and a negative in brackets are accepted; an empty cell is zero. Anything else,
     or a number of more than MAX_DIGITS digits, is refused by name."""
-    text = value.strip().replace(",", "")
+    text = value.strip()
     if not text:
         return ZERO
     negative = text.startswith("(") and text.endswith(")")
     text = text.strip("()").strip()
     sign = text[0] if text[:1] in "-+" else ""
-    text = sign + _unsigned(text[len(sign):].strip())
+    text = _unsigned(text[len(sign):].strip())
+    # Commas only ever group thousands (money.money_number): "12,50" is no number, never 1250.
+    if "," in text and money_number(text) is None:
+        raise ScanError(t("migration.err_export_number", value=value, where=where))
+    text = sign + text.replace(",", "")
     if not _NUMBER.match(text):
         raise ScanError(t("migration.err_export_number", value=value, where=where))
     try:

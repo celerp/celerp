@@ -13,6 +13,7 @@ Usage pattern:
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Union
 
@@ -119,6 +120,19 @@ def money_text(v: _MoneyInput, currency: str) -> str:
 def _float_keeps(d: Decimal) -> bool:
     """Whether the float of ``d`` reads back (to_decimal) as exactly ``d``."""
     return Decimal(repr(float(d))) == d
+
+
+# A typed money figure once its currency marks are removed: digits with optional comma grouping
+# in threes and a point decimal, optionally negative. A decimal comma ("12,50", "1.234,56") or
+# any other grouping is not this shape, so it is never read as another number.
+MONEY_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+
+
+def money_number(text: str) -> Decimal | None:
+    """The figure a money text states (whitespace and comma grouping dropped), or None when it is
+    not a MONEY_NUMBER: the caller refuses it naming its cell or field."""
+    s = re.sub(r"\s+", "", text)
+    return Decimal(s.replace(",", "")) if MONEY_NUMBER.fullmatch(s) else None
 
 
 def typed_float(text: str) -> float:

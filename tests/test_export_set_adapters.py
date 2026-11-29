@@ -614,7 +614,8 @@ def test_an_amount_is_read_with_its_currency_sign_and_separators(text, expected)
     assert amount(text) == expected
 
 
-@pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "1e999999", "9" * 40, "=1+1", "12..5", "Br", "1 2"])
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "1e999999", "9" * 40, "=1+1", "12..5", "Br", "1 2",
+                                  "12,50", "-12,50", "1.234,56", "Br 12,5", "1,23,456.00"])
 def test_an_amount_that_is_not_a_plain_number_in_range_is_refused_by_name(text):
     from celerp.importers.adapters.exports.files import amount, money
 

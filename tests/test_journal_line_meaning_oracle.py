@@ -333,3 +333,56 @@ async def test_a_typed_amount_sent_as_a_json_number_is_stored_as_typed_or_refuse
             continue
         assert r.status_code == 422, (door, text, r.status_code, r.text)
         assert text in r.text, (door, text, r.text)
+
+
+def _grouped(text: str) -> str:
+    """*text* with its whole digits grouped in threes by commas, as a statement or a file prints it."""
+    whole, _, frac = text.partition(".")
+    return f"{int(whole):,}" + (f".{frac}" if frac else "")
+
+
+def _decimal_comma(text: str) -> str:
+    """*text* as a decimal-comma locale prints it: points group the thousands, a comma marks the decimals."""
+    return _grouped(text).translate(str.maketrans(",.", ".,"))
+
+
+@pytest.mark.parametrize("door", ["bank_csv", "item_price_cell", "ai_receipt"])
+async def test_a_money_text_is_read_as_typed_or_refused_never_as_another_number(door):
+    """Every door that reads money from text reads it one way (money.money_number): comma grouping
+    in threes and a point decimal are the figure as typed; a decimal comma or any other grouping
+    ("12,50", "1.234,56", "12,5") is refused as no number, never read as 1250 or 1.23456. A grouped
+    figure no float keeps is refused naming it where the door keeps a float."""
+    from fastapi import HTTPException
+
+    from celerp_accounting.csv_parser import parse_bank_csv
+    from celerp_ai.routes import _num
+    from celerp_inventory.services import parse_import_money
+
+    rng = random.Random(f"{SEED}:text:{door}")
+    typed = [_typed_amount(rng) for _ in range(6)]
+    readable = ["1,234.56", "-12.50", "12", *(_grouped(t) for t in typed)]
+    unreadable = ["-12,50", "1.234,56", "12,5", "12,50", "1,23,456.00", "1,2345.00",
+                  *(_decimal_comma(t) for t in typed)]
+
+    def read(text):
+        if door == "bank_csv":
+            line = parse_bank_csv(f'Date,Description,Amount\n2026-01-02,X,"{text}"\n'.encode())["lines"][0]
+            return None if "no_amount" in line["flags"] else Decimal(line["amount"])
+        if door == "item_price_cell":
+            amount, code = parse_import_money(f"{text} USD", "USD")
+            assert (amount is None) == (code == "invalid_value"), (text, amount, code)
+            return amount
+        return _num(text)
+
+    for text in readable:
+        figure = Decimal(text.replace(",", ""))
+        kept = Decimal(repr(float(figure))) == figure
+        if door != "bank_csv" and not kept:
+            with pytest.raises(HTTPException) as refused:
+                read(text)
+            assert format(figure, "f") in str(refused.value.detail), (door, text, refused.value.detail)
+            continue
+        got = read(text)
+        assert got is not None and Decimal(repr(got) if isinstance(got, float) else got) == figure, (door, text, got)
+    for text in unreadable:
+        assert read(text) is None, (door, text)

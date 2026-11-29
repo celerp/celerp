@@ -57,7 +57,7 @@ from celerp.routers.auth import limiter as _limiter
 from celerp.services.auth import (
     AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user,
 )
-from celerp.services.money import typed_float
+from celerp.services.money import money_number, typed_float
 from celerp.services.permissions import get_current_company_settings, require_permission
 from ui.i18n import kept, read_kept, refusal_text, t
 from ui.components.encode import inert_media_type
@@ -1500,16 +1500,20 @@ _DOCS_CREATE = "create_doc_docs_post"
 
 
 def _num(value) -> float | None:
-    """A number from an extracted value, or None when it is not numeric. It is read as the
-    model wrote it (money.typed_float): a figure no float keeps exactly is refused naming it."""
+    """A number from an extracted value, or None when it is not numeric. A figure the model wrote
+    as text is read as money text (money.money_number: comma grouping in threes, point decimal),
+    so "12,50" is no number rather than 1250; it is kept as written (money.typed_float): a figure
+    no float keeps exactly is refused naming it."""
     if value is None or isinstance(value, bool):
         return None
-    text = str(value).replace(",", "").strip()
+    if isinstance(value, str):
+        number = money_number(value)
+        return None if number is None else typed_float(str(number))
     try:
-        float(text)
-    except ValueError:
+        float(value)
+    except (TypeError, ValueError):
         return None
-    return typed_float(text)
+    return typed_float(str(value))
 
 
 def _iso_date(value) -> str | None:

@@ -58,6 +58,20 @@ def test_row_without_amount_blocks_import():
     assert any(b["code"] == "no_amount" and b["line"] == 0 for b in out["blocking"])
 
 
+@pytest.mark.parametrize("cells", ['"12,50",', ',"12,50"', '"12,50","5.00"', '"1.234,56",'])
+def test_a_debit_or_credit_that_states_no_figure_leaves_its_row_unread(cells):
+    """A decimal comma in a debit or credit cell is no figure (money.money_number): the row is read
+    as missing and blocks, never as 1250 nor as the other column alone."""
+    parsed = parse_bank_csv(f"Date,Description,Debit,Credit\n2026-01-02,Fee,{cells}\n".encode())
+    assert parsed["lines"][0]["amount"] is None and parsed["lines"][0]["flags"] == ["no_amount"], parsed["lines"]
+
+
+def test_a_statement_amount_is_read_as_typed_with_its_marks():
+    rows = ['"1,234.56"', '"(12.50)"', '"+12.50"', '"$ 1,000"', '"-0.50"']
+    parsed = parse_bank_csv(("Date,Description,Amount\n" + "".join(f"2026-01-02,X,{r}\n" for r in rows)).encode())
+    assert [l["amount"] for l in parsed["lines"]] == ["1234.56", "-12.50", "12.50", "1000", "-0.50"]
+
+
 def test_line_outside_period_blocks_import():
     out = _review({**_HEADER, "closing_balance": "90.00"}, [_line("2026-02-02", "-10.00", "LATE")])
     assert any(b["code"] == "outside_period" and b["line"] == 0 for b in out["blocking"])

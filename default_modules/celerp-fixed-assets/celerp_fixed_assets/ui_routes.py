@@ -63,6 +63,7 @@ from ui.i18n import refusal_text, t
 from ui.routes.csv_import import read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
+from celerp.services.money import money_number
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
 from ui.components.encode import safe_url
@@ -2208,13 +2209,11 @@ def _year_end_books(books: list[dict]) -> FT:
 
 
 def _fair_value(value: str) -> str | None:
-    """A fair value as written in a file, with spaces and thousands commas allowed; None if
-    it is not an amount of zero or more."""
-    try:
-        amount = Decimal("".join(str(value).replace(",", "").split()))
-    except ArithmeticError:
-        return None
-    return str(amount) if amount.is_finite() and amount >= 0 else None
+    """A fair value as written in a file, read as money text (money.money_number: spaces and
+    thousands commas allowed, a decimal comma never read as another number); None if it is not
+    an amount of zero or more."""
+    amount = money_number(str(value))
+    return str(amount) if amount is not None and amount >= 0 else None
 
 
 async def _fair_value_lines(form) -> tuple[list[tuple[str, str, str]], str | None]:
