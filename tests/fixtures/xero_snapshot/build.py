@@ -223,8 +223,10 @@ def month_ends(year: int) -> list[date]:
     return [(date(year, m, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1) for m in range(1, 13)]
 
 
-def simulate() -> Books:
-    """Three years of trading, every day's records in order."""
+def simulate(transfers: bool = True) -> Books:
+    """Three years of trading, every day's records in order. Without `transfers` no money
+    moves between the bank accounts, so every line the books hold comes from a record
+    Xero's API lists."""
     books = Books()
     books.post(date(2023, 1, 2), "Receive Money",
                [Posting("090", Decimal("25000.00"), "Capital"), Posting("970", Decimal("-25000.00"), "Capital")],
@@ -331,6 +333,8 @@ def simulate() -> Books:
     books.post(date(2025, 10, 31), "Manual Journal",
                [Posting("721", Decimal("1500.00"), "Laptop disposed"), Posting("498", Decimal("300.00"), "Laptop disposed"),
                 Posting("720", Decimal("-1800.00"), "Laptop disposed")], reference="Fixed asset disposal")
+    if not transfers:
+        books.journals = [j for j in books.journals if j.source != "Bank Transfer"]
     books.journals.sort(key=lambda j: (j.on, j.number))
     return books
 
@@ -342,12 +346,14 @@ def simulate() -> Books:
 ORGANISATION_ID = "6f1c0d2e-0000-4000-8000-00000000d3e0"
 FETCHED_AT = "2026-01-05T09:00:00+00:00"
 KIND = "xero-snapshot"
-PAGE_SIZE = 100  # Xero's paged lists and the journal list give at most this many records a read
+PAGE_SIZE = 100  # Xero's paged lists give at most this many records a read
 YEAR_ENDS = [date(y, 12, 31) for y in YEARS]
-PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "ManualJournals")
-# The order a fetch reads them in: the trial balance dates come from the journals.
+PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
+         "Prepayments")
+# The order a fetch reads them in.
 RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes", "Payments",
-             "ManualJournals", "Journals", "Reports/TrialBalance")
+             "BankTransactions", "ManualJournals", "Overpayments", "Prepayments", "Reports/TrialBalance")
+BANKS = {code for code, _, kind, _ in CHART if kind == "Bank"}
 ACCOUNT_TYPES = {"Bank": "BANK", "Revenue": "REVENUE", "Direct Costs": "DIRECTCOSTS", "Overhead": "OVERHEADS",
                  "Depreciation": "DEPRECIATN", "Accounts Receivable": "CURRENT", "Current Asset": "CURRENT",
                  "Fixed Asset": "FIXED", "Accounts Payable": "CURRLIAB", "VAT": "CURRLIAB",
@@ -361,11 +367,8 @@ DOC_TYPES = {"Sales invoice": "ACCREC", "Bill": "ACCPAY", "Sales credit note": "
              "Bill credit note": "ACCPAYCREDIT"}
 STATUSES = {"Awaiting Payment": "AUTHORISED", "Paid": "PAID", "Voided": "VOIDED", "Deleted": "DELETED",
             "Draft": "DRAFT"}
-SOURCE_TYPES = {"Receivable Invoice": "ACCREC", "Receivable Credit Note": "ACCRECCREDIT", "Payable Invoice": "ACCPAY",
-                "Payable Credit Note": "ACCPAYCREDIT", "Receivable Payment": "ACCRECPAYMENT",
-                "Payable Payment": "ACCPAYPAYMENT", "Receivable Overpayment": "AROVERPAYMENT",
-                "Payable Overpayment": "APOVERPAYMENT", "Receive Money": "CASHREC", "Spend Money": "CASHPAID",
-                "Bank Transfer": "TRANSFER", "Manual Journal": "MANJOURNAL"}
+
+
 _NAMESPACE = uuid.UUID(ORGANISATION_ID)
 
 
@@ -380,6 +383,10 @@ def xero_date(on: date) -> str:
 
 def _amount(value: Decimal) -> float:
     return float(value)
+
+
+def _rate(currency: str, on: date) -> float:
+    return _amount(RATES[(on.year, on.month)] if currency != BASE else Decimal(1))
 
 
 def _organisation() -> list[dict]:
@@ -426,7 +433,7 @@ def _document(doc: Document) -> dict:
            "Status": STATUSES[doc.status], "Reference": doc.reference,
            "Contact": {"ContactID": xero_id("contact", doc.contact), "Name": doc.contact},
            "Date": xero_date(doc.issued), "DueDate": xero_date(doc.due), "CurrencyCode": doc.currency,
-           "CurrencyRate": _amount(RATES[(doc.issued.year, doc.issued.month)] if doc.currency != BASE else Decimal(1)),
+           "CurrencyRate": _rate(doc.currency, doc.issued),
            "LineAmountTypes": "Exclusive", "SubTotal": _amount(doc.total - doc.tax_total),
            "TotalTax": _amount(doc.tax_total), "Total": _amount(doc.total), "HasAttachments": False,
            "LineItems": [{"ItemCode": ln.item, "Description": ln.description, "Quantity": _amount(ln.quantity),
@@ -451,7 +458,7 @@ def _payments(books: Books) -> list[dict]:
         out.append({"PaymentID": xero_id("payment", j.number), "Date": xero_date(j.on), "Status": "AUTHORISED",
                     "PaymentType": "ACCRECPAYMENT" if doc.sales else "ACCPAYPAYMENT", "Reference": j.reference,
                     "Amount": _amount(abs(bank.foreign if bank.foreign is not None else bank.amount)),
-                    "CurrencyRate": _amount(RATES[(j.on.year, j.on.month)] if doc.currency != BASE else Decimal(1)),
+                    "CurrencyRate": _rate(doc.currency, j.on),
                     "Invoice": {"InvoiceID": xero_id("document", doc.number), "InvoiceNumber": doc.number,
                                 "Type": DOC_TYPES[doc.kind]},
                     "Account": {"AccountID": xero_id("account", bank.account), "Code": bank.account}})
@@ -466,31 +473,64 @@ def _manual_journals(books: Books) -> list[dict]:
             for j in books.journals if j.source == "Manual Journal"]
 
 
-def _source_id(j: Journal) -> str:
-    """The id of the record a journal posts, as Xero states it: the invoice or credit note, the
-    payment, the manual journal; any other source by its own id."""
-    if j.source in ("Receivable Invoice", "Receivable Credit Note", "Payable Invoice", "Payable Credit Note"):
-        return xero_id("document", j.invoice)
-    if j.source.endswith(" Payment"):
-        return xero_id("payment", j.number)
-    if j.source == "Manual Journal":
-        return xero_id("manual", j.number)
-    return xero_id("source", j.number)
+# Bank records by journal source: the type Xero gives the bank transaction.
+BANK_TYPES = {"Receive Money": "RECEIVE", "Spend Money": "SPEND", "Receivable Overpayment": "RECEIVE-OVERPAYMENT",
+              "Payable Overpayment": "SPEND-OVERPAYMENT"}
 
 
-def _journals(books: Books) -> list[dict]:
-    names = {c: (n, ACCOUNT_TYPES[k]) for c, n, k, _ in CHART}
-    return [{"JournalID": xero_id("journal", j.number), "JournalNumber": j.number, "JournalDate": xero_date(j.on),
-             "SourceType": SOURCE_TYPES[j.source], "SourceID": _source_id(j), "Reference": j.reference,
-             "JournalLines": [
-                 {"JournalLineID": xero_id("line", f"{j.number}:{i}"), "AccountID": xero_id("account", p.account),
-                  "AccountCode": p.account, "AccountName": names[p.account][0], "AccountType": names[p.account][1],
-                  "Description": p.description, "NetAmount": _amount(p.amount), "GrossAmount": _amount(p.amount),
-                  "TaxAmount": 0.0,
-                  "TrackingCategories": [{"Name": n, "Option": o} for n, o in (("Region", p.region),
-                                                                                ("Project", p.project)) if o]}
-                 for i, p in enumerate(j.postings)]}
-            for j in sorted(books.journals, key=lambda j: j.number)]
+def _bank_transactions(books: Books) -> list[dict]:
+    """Money in and out, overpayments included, and each half of a transfer between two
+    bank accounts as Xero lists them: a transfer half names only its own bank account."""
+    out = []
+    for j in books.journals:
+        if j.source not in BANK_TYPES and j.source != "Bank Transfer":
+            continue
+        base = {"Contact": {"ContactID": xero_id("contact", j.contact), "Name": j.contact} if j.contact else {},
+                "Date": xero_date(j.on), "Status": "AUTHORISED", "Reference": j.reference,
+                "CurrencyCode": j.currency, "CurrencyRate": _rate(j.currency, j.on), "IsReconciled": True}
+        if j.source == "Bank Transfer":
+            for half, p in (("SPEND-TRANSFER", next(p for p in j.postings if p.amount < 0)),
+                            ("RECEIVE-TRANSFER", next(p for p in j.postings if p.amount > 0))):
+                total = abs(p.foreign if p.foreign is not None else p.amount)
+                out.append({**base, "BankTransactionID": xero_id("bank", f"{j.number}:{half}"), "Type": half,
+                            "CurrencyCode": j.currency if p.foreign is not None else BASE,
+                            "CurrencyRate": _rate(j.currency if p.foreign is not None else BASE, j.on),
+                            "BankAccount": {"AccountID": xero_id("account", p.account), "Code": p.account},
+                            "LineAmountTypes": "NoTax", "LineItems": [], "SubTotal": _amount(total),
+                            "TotalTax": 0.0, "Total": _amount(total)})
+            continue
+        kind = BANK_TYPES[j.source]
+        bank = next(p for p in j.postings if p.account in BANKS)
+        sign = 1 if kind.startswith("RECEIVE") else -1
+        lines = [{"Description": p.description, "Quantity": 1.0,
+                  "UnitAmount": _amount(-sign * (p.foreign if p.foreign is not None else p.amount)),
+                  "LineAmount": _amount(-sign * (p.foreign if p.foreign is not None else p.amount)),
+                  "AccountCode": p.account, "TaxType": "NONE", "TaxAmount": 0.0,
+                  "Tracking": [{"Name": n, "Option": o} for n, o in (("Region", p.region), ("Project", p.project)) if o]}
+                 for p in j.postings if p is not bank]
+        total = abs(bank.foreign if bank.foreign is not None else bank.amount)
+        out.append({**base, "BankTransactionID": xero_id("bank", j.number), "Type": kind,
+                    "BankAccount": {"AccountID": xero_id("account", bank.account), "Code": bank.account},
+                    "LineAmountTypes": "NoTax", "LineItems": lines, "SubTotal": _amount(total), "TotalTax": 0.0,
+                    "Total": _amount(total)})
+    return out
+
+
+def _overpayments(books: Books) -> list[dict]:
+    """Each overpayment as its own record: the credit it leaves the contact, none of it
+    allocated to a later invoice."""
+    out = []
+    for j in books.journals:
+        if not j.source.endswith(" Overpayment"):
+            continue
+        bank = next(p for p in j.postings if p.account in BANKS)
+        total = abs(bank.foreign if bank.foreign is not None else bank.amount)
+        out.append({"OverpaymentID": xero_id("overpayment", j.number), "Type": BANK_TYPES[j.source],
+                    "Contact": {"ContactID": xero_id("contact", j.contact), "Name": j.contact},
+                    "Date": xero_date(j.on), "Status": "AUTHORISED", "LineAmountTypes": "NoTax",
+                    "CurrencyCode": j.currency, "CurrencyRate": _rate(j.currency, j.on), "SubTotal": _amount(total),
+                    "TotalTax": 0.0, "Total": _amount(total), "RemainingCredit": _amount(total), "Allocations": []})
+    return out
 
 
 def trial_balance(books: Books, on: date) -> dict[str, Decimal]:
@@ -531,22 +571,20 @@ def records(books: Books | None = None) -> dict[str, list[dict]]:
     return {"Organisation": _organisation(), "Accounts": _accounts(), "TaxRates": _tax_rates(),
             "Contacts": _contacts(), "Items": _items(),
             "Invoices": [d for d in docs if "InvoiceID" in d], "CreditNotes": [d for d in docs if "CreditNoteID" in d],
-            "Payments": _payments(books), "ManualJournals": _manual_journals(books), "Journals": _journals(books)}
+            "Payments": _payments(books), "BankTransactions": _bank_transactions(books),
+            "ManualJournals": _manual_journals(books), "Overpayments": _overpayments(books), "Prepayments": []}
 
 
 def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None) -> dict:
-    """The body of one read, as Xero gives it: `page` (from 1) on the paged lists, `offset`
-    on Journals (those numbered above it), `date` on the trial balance. `held` is
+    """The body of one read, as Xero gives it: `page` (from 1) on the paged lists, `date`
+    on the trial balance. `held` is
     `records(books)`, passed in to save rebuilding it on every read."""
     books = books or simulate()
     if resource == "Reports/TrialBalance":
         return _report(books, date.fromisoformat(params["date"]))
     held = held or records(books)
     rows = held[resource]
-    if resource == "Journals":
-        offset = int(params.get("offset", 0))
-        rows = [j for j in rows if j["JournalNumber"] > offset][:PAGE_SIZE]
-    elif resource in PAGED:
+    if resource in PAGED:
         page = int(params.get("page", 1))
         rows = rows[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     key = "Organisations" if resource == "Organisation" else resource
@@ -554,26 +592,23 @@ def serve(resource: str, params: dict, books: Books | None = None, held: dict | 
 
 
 def pages(books: Books | None = None) -> dict[str, list[dict]]:
-    """Every read a complete fetch makes and its body. A paged list or the journal list
-    ends at the first read giving fewer than PAGE_SIZE records; the next journal read
-    starts after the highest JournalNumber so far; the trial balance is read at each
-    financial year end the journals reach."""
+    """Every read a complete fetch makes and its body. A paged list ends at the first read
+    giving fewer than PAGE_SIZE records; the trial balance is read at each financial year
+    end the records reach."""
     books = books or simulate()
     held = records(books)
     out: dict[str, list[dict]] = {}
     for resource in RESOURCES:
         if resource == "Reports/TrialBalance":
             reads = [{"date": on.isoformat()} for on in YEAR_ENDS]
-        elif resource in PAGED or resource == "Journals":
-            reads, cursor = [], 0 if resource == "Journals" else 1
+        elif resource in PAGED:
+            reads, page = [], 1
             while True:
-                params = {"offset": str(cursor)} if resource == "Journals" else {"page": str(cursor)}
-                body = serve(resource, params, books, held)
+                params = {"page": str(page)}
                 reads.append(params)
-                got = body[resource]
-                if len(got) < PAGE_SIZE:
+                if len(serve(resource, params, books, held)[resource]) < PAGE_SIZE:
                     break
-                cursor = got[-1]["JournalNumber"] if resource == "Journals" else cursor + 1
+                page += 1
         else:
             reads = [{}]
         out[resource] = [{"params": p, "body": serve(resource, p, books, held)} for p in reads]
