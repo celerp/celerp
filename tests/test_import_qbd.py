@@ -15,6 +15,7 @@ import csv
 import os
 import pathlib
 import re
+import struct
 import types
 from dataclasses import replace
 from datetime import date
@@ -25,7 +26,7 @@ import pytest
 from celerp.importers.adapters.base import MigrationDecisions, ScanError, SourceRevisionError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
-from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
+from fixtures.qbd.support import END, FREE, PAGE, SECTOR, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
 from migration_support import assert_rebuilds_from_ledger, migration_env, real_engine, scan_upload  # noqa: F401 - fixtures
 from test_migration_e2e import _passing, migrate
 from ui.i18n import refusal_text, t
@@ -190,6 +191,7 @@ def test_qbd_detected_by_suffix_and_header(tmp_path):
 # zlib; its stream Compression_Header names the packing.
 
 COMPANY_STREAM = "file_COMPANY_FILE".encode("utf-16-le")
+HEADER_STREAM = "Compression_Header".encode("utf-16-le")
 
 
 def _unpack(tmp_path, data: bytes | None = None) -> bytes:
@@ -246,15 +248,85 @@ def _garbled(data: bytes) -> bytes:
     return data[:at] + bytes(b ^ 0x5A for b in data[at:at + 256]) + data[at + 256:]
 
 
+def _with(data: bytes, at: int, fmt: str, *values) -> bytes:
+    out = bytearray(data)
+    struct.pack_into(fmt, out, at, *values)
+    return bytes(out)
+
+
+def _count(data: bytes) -> int:
+    return len(data) // SECTOR - 1
+
+
+def _table_listed_past_header(data: bytes, last: int | None = None) -> bytes:
+    """The backup with an allocation table too long for the header's 109 listings: free filler
+    sectors take the table to 237 sectors, the header lists the first 109 and two chained DIFAT
+    sectors list the rest. `last` replaces the 237th listing."""
+    nfat, count, per = int.from_bytes(data[0x2C:0x30], "little"), _count(data), SECTOR // 4
+    fillers = 237 - nfat
+    listed = [*range(nfat), *range(count, count + fillers)]
+    difat = count + fillers
+    first = [*listed[109:109 + per - 1], difat + 1]
+    second = [listed[236] if last is None else last, *[FREE] * (per - 2), END]
+    out = data + b"\xff" * (SECTOR * fillers) + struct.pack(f"<{per}I", *first) + struct.pack(f"<{per}I", *second)
+    out = _with(out, 0x2C, "<I", len(listed))
+    out = _with(out, 0x44, "<II", difat, 2)
+    return _with(out, 0x4C, "<109I", *listed[:109])
+
+
+def _difat_longer_than_file(data: bytes) -> bytes:
+    """One DIFAT sector naming itself as the next, and a DIFAT count past the file's sectors."""
+    at = _count(data)
+    loop = struct.pack(f"<{SECTOR // 4}I", *[FREE] * (SECTOR // 4 - 1), at)
+    return _with(data + loop, 0x44, "<II", at, at + 2)
+
+
+def _table_longer_than_listed(data: bytes) -> bytes:
+    """An allocation table of 110 sectors, every header listing used, and no DIFAT for the 110th."""
+    nfat, count = int.from_bytes(data[0x2C:0x30], "little"), _count(data)
+    out = data + b"\xff" * (SECTOR * (109 - nfat))
+    out = _with(out, 0x4C, "<109I", *range(nfat), *range(count, count + 109 - nfat))
+    return _with(out, 0x2C, "<I", 110)
+
+
+def test_qbb_reads_table_listed_past_the_header(tmp_path):
+    """A backup whose allocation table is listed past the header, in a chain of DIFAT sectors,
+    unpacks to the same company file."""
+    assert _unpack(tmp_path, _table_listed_past_header(SYNTHETIC_QBB)) == SYNTHETIC_QBW
+
+
+def test_qbb_ignores_undefined_high_half_of_a_stream_size(tmp_path):
+    """A backup in 512-byte sectors leaves the high half of each stream size undefined; whatever it
+    holds, the company file unpacks whole."""
+    at = SYNTHETIC_QBB.index(COMPANY_STREAM) + 124
+    assert _unpack(tmp_path, _with(SYNTHETIC_QBB, at, "<I", 1)) == SYNTHETIC_QBW
+
+
+def test_qbb_unpacks_in_bounded_pieces(tmp_path, monkeypatch):
+    """The company file inflates in pieces of at most CHUNK bytes and comes out whole."""
+    from celerp.importers.adapters.qbd import qbb
+
+    monkeypatch.setattr(qbb, "CHUNK", 256)
+    assert _unpack(tmp_path) == SYNTHETIC_QBW
+
+
 @pytest.mark.parametrize("damage", [
     pytest.param(lambda d: d[:len(d) // 2], id="cut-short"),
     pytest.param(lambda d: d.replace(COMPANY_STREAM, "file_COMPANY_FILX".encode("utf-16-le"), 1), id="no-company"),
     pytest.param(_looped, id="chain-loops"),
     pytest.param(_garbled, id="bad-zlib"),
+    pytest.param(lambda d: _with(d, 0x20, "<H", 7), id="mini-sector-size"),
+    pytest.param(_difat_longer_than_file, id="difat-longer-than-file"),
+    pytest.param(lambda d: _with(d, 0x44, "<II", _count(d) + 4, 1), id="difat-past-end"),
+    pytest.param(lambda d: _table_listed_past_header(d, last=1 << 20), id="table-listing-past-end"),
+    pytest.param(_table_longer_than_listed, id="table-longer-than-listed"),
+    pytest.param(lambda d: _with(d, 0x40, "<I", 2), id="mini-table-short"),
+    pytest.param(lambda d: _with(d, d.index(HEADER_STREAM) + 116, "<I", 100), id="mini-chain-past-mini-stream"),
 ])
 def test_qbb_damage_refused(tmp_path, damage):
-    """A backup cut short, missing its company file, whose sector chain loops, or whose packed
-    company file does not inflate, is refused as damaged."""
+    """A backup cut short, missing its company file, whose sector chain loops, whose packed company
+    file does not inflate, or whose header, DIFAT, allocation table or mini table names a sector
+    size, count or sector the file does not hold, is refused as damaged."""
     with pytest.raises(ScanError) as refused:
         _unpack(tmp_path, damage(SYNTHETIC_QBB))
     assert str(refused.value) == t("migration.err_qbb_damaged")
