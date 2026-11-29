@@ -8,12 +8,12 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from celerp.importers.adapters.base import (
-    Artifact,
     ArtifactSet,
     ArtifactSpec,
     DetectionResult,
     MigrationDecisions,
     ScanError,
+    single,
     SourceScan,
 )
 from celerp.importers.adapters.manager_io import attachments
@@ -31,6 +31,8 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
+ONE_FILE = "migration.err_one_business_file"
+
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 MAPPED = (CoverageClass.MAPPED, CoverageClass.MAPPED_WITH_LOSS)
 # Records carried only through others: the default location holds all stock, unit costs
@@ -40,11 +42,6 @@ MAPPED = (CoverageClass.MAPPED, CoverageClass.MAPPED_WITH_LOSS)
 NOT_CARRIED = frozenset({"DefaultInventoryLocation", "ExchangeRate", "InventoryUnitCost", "InvestmentMarketPrice",
                          "LockDate", "SubAccount", *STARTING_TYPES, *MERGED_CONTROLS, *PAYSLIP_ITEMS})
 
-
-def _single(artifacts: ArtifactSet) -> Artifact:
-    if len(artifacts) != 1:
-        raise ScanError(t("migration.err_one_business_file"))
-    return artifacts[0]
 
 
 def _representations(book: Book, key: str, postings: list[Posting], moved: dict[str, int]) -> set[str]:
@@ -108,13 +105,13 @@ class ManagerIOAdapter:
 
     def detect(self, artifacts: ArtifactSet) -> DetectionResult:
         try:
-            with ManagerReader(_single(artifacts).path):
+            with ManagerReader(single(artifacts, ONE_FILE).path):
                 return DetectionResult(True)
         except ScanError as exc:
             return DetectionResult(False, str(exc))
 
     def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        with ManagerReader(_single(artifacts).path) as reader:
+        with ManagerReader(single(artifacts, ONE_FILE).path) as reader:
             book = read_book(reader)
             attachments.screen(book, reader)
         # Goods can move after the last invoice or payment; the period runs to the last movement.
@@ -135,7 +132,7 @@ class ManagerIOAdapter:
         )
 
     def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        artifact = _single(artifacts)
+        artifact = single(artifacts, ONE_FILE)
         with ManagerReader(artifact.path) as reader:
             book = read_book(reader)
             screened = attachments.screen(book, reader)
@@ -170,12 +167,12 @@ class ManagerIOAdapter:
         )
 
     def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        with ManagerReader(_single(artifacts).path) as reader:
+        with ManagerReader(single(artifacts, ONE_FILE).path) as reader:
             book = read_book(reader)
         _refuse_blockers(book)
         return expectations_from(book, build_ledger(book, decisions))
 
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
         """The content of one attachment the scan accepts. Raises ScanError for any other key."""
-        with ManagerReader(_single(artifacts).path) as reader:
+        with ManagerReader(single(artifacts, ONE_FILE).path) as reader:
             return attachments.read_attachment(read_book(reader), reader, key)

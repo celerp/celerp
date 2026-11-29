@@ -184,10 +184,9 @@ def test_cutover_before_records_names_the_first_day():
 
 
 def test_one_business_file_at_a_time():
-    from celerp.importers.adapters.base import ScanError
-    from celerp.importers.adapters.manager_io.adapter import _single
+    from celerp.importers.adapters.base import ScanError, single
     with pytest.raises(ScanError) as ei:
-        _single([object(), object()])
+        single([object(), object()], "migration.err_one_business_file")
     assert str(ei.value) == t("migration.err_one_business_file", "en")
 
 

@@ -19,13 +19,13 @@ from pathlib import Path
 
 from celerp.importers.adapters.base import (
     COMPANY_QUESTION,
-    Artifact,
     ArtifactSet,
     ArtifactSpec,
     DetectionResult,
     MappingQuestion,
     MigrationDecisions,
     ScanError,
+    single,
     SourceRevisionError,
     SourceScan,
 )
@@ -49,6 +49,8 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
+NOT_BACKUP = "migration.err_odoo_not_backup"
+
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 SKIPPED = {DRAFT_ENTRY: CoverageClass.IGNORED_NON_BUSINESS, NO_CONTACT: CoverageClass.IGNORED_NON_BUSINESS,
@@ -58,11 +60,6 @@ OPENING = "Opening balances"
 OTHER_COMPANY = "Entry of another company"
 OTHER_COMPANY_NOTE = "migration.odoo_other_company_note"
 
-
-def _single(artifacts: ArtifactSet) -> Artifact:
-    if len(artifacts) != 1:
-        raise ScanError(t("migration.err_odoo_not_backup"))
-    return artifacts[0]
 
 
 _READING = threading.Lock()
@@ -81,7 +78,7 @@ def _opened(artifacts: ArtifactSet, decisions: MigrationDecisions) -> Iterator[t
     """The book of the chosen company and its backup, open, for every step that reads them.
     Running out of memory anywhere while they are used, in the book or in what is built from
     it, refuses the backup as too large, as the reader does, and the refused book is not kept."""
-    artifact = _single(artifacts)
+    artifact = single(artifacts, NOT_BACKUP)
     try:
         with Backup(artifact.path) as backup:
             yield _books(artifact.path, artifact.sha256, decisions.mappings.get(COMPANY_QUESTION)), backup
@@ -167,7 +164,7 @@ class OdooAdapter:
 
     def detect(self, artifacts: ArtifactSet) -> DetectionResult:
         try:
-            with Backup(_single(artifacts).path):
+            with Backup(single(artifacts, NOT_BACKUP).path):
                 return DetectionResult(True)
         except ScanError as exc:
             return DetectionResult(False, str(exc))
@@ -207,7 +204,7 @@ class OdooAdapter:
                               item_image=a.item_image)
                 for a in screened.accepted.values()]
             return CIFImportManifest(
-                source=book.company_name or _single(artifacts).original_name,
+                source=book.company_name or single(artifacts, NOT_BACKUP).original_name,
                 source_system=self.key,
                 source_schema_version=str(odoo.version),
                 adapter_version=self.adapter_version,
