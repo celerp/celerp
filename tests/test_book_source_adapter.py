@@ -48,7 +48,8 @@ def test_book_source_adapter_has_one_artifact_spec():
     from celerp.importers.adapters.exports.adapter import BookSourceAdapter
     from celerp.importers.adapters.registry import list_adapters
 
-    subclasses = _subclasses(BookSourceAdapter)
+    # the sources themselves: a shared base between them (one that asks the currency) names no source
+    subclasses = [c for c in _subclasses(BookSourceAdapter) if "key" in vars(c)]
     assert subclasses, "no source is read through BookSourceAdapter"
     assert {type(a) for a in list_adapters() if isinstance(a, BookSourceAdapter)} <= set(subclasses)
     for cls in subclasses:

@@ -136,12 +136,12 @@ def test_qbd_reads_company_file_to_book(tmp_path, monkeypatch):
         ("J:100", "1001", date(2026, 1, 10), "invoice",
          [("1200", Decimal("500.00"), "", "Harbor Cafe"), ("4000", Decimal("-500.00"), "Consulting", None)]),
         ("J:101", "1001", date(2026, 1, 20), "received_payment",
-         [("Checking", Decimal("500.00"), "", None), ("1200", Decimal("-500.00"), "", None)]),
+         [("Checking", Decimal("500.00"), "", None), ("1200", Decimal("-500.00"), "", "Harbor Cafe")]),
         ("J:102", "B-7", date(2026, 2, 5), "bill",
          [("Utilities:Water", Decimal("120.00"), "Water, January", None),
           ("2000", Decimal("-120.00"), "", "City Water")]),
         ("J:103", "301", date(2026, 2, 15), "bill_check",
-         [("2000", Decimal("120.00"), "", None), ("Checking", Decimal("-120.00"), "", None)]),
+         [("2000", Decimal("120.00"), "", "City Water"), ("Checking", Decimal("-120.00"), "", None)]),
     ]
     balances = {"Checking": Decimal("1380.00"), "3000": Decimal("-1000.00"), "4000": Decimal("-500.00"),
                 "Utilities:Water": Decimal("120.00")}
@@ -306,7 +306,9 @@ def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
 async def test_qbd_openqbw_error_leaves_no_scan(client, migration_env, monkeypatch):
     """The refusal reaches the person scanning, and no scan is kept."""
     from celerp.config import settings
+    from celerp.importers.adapters import registry
 
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
     book = _book_module()
 
     def broken(path, **kw):

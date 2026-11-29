@@ -9,11 +9,12 @@ from celerp.importers.adapters.exports import QuickBooksOnlineAdapter, XeroAdapt
 from celerp.importers.adapters.express.adapter import ExpressAdapter
 from celerp.importers.adapters.manager_io import ManagerIOAdapter
 from celerp.importers.adapters.odoo import OdooAdapter
+from celerp.importers.adapters.qbd.adapter import QbdAdapter
 from celerp.importers.adapters.sage50.adapter import Sage50Adapter
 
 # Single-file sources first: their detection reads one header, an export set's reads every file.
 _ADAPTERS: tuple[SourceAdapter, ...] = (ManagerIOAdapter(), OdooAdapter(), XeroAdapter(), QuickBooksOnlineAdapter(),
-                                        Sage50Adapter(), ExpressAdapter())
+                                        Sage50Adapter(), ExpressAdapter(), QbdAdapter())
 
 
 def list_adapters() -> tuple[SourceAdapter, ...]:

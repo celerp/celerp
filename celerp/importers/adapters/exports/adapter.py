@@ -16,6 +16,7 @@ from typing import TypeVar
 
 from celerp.importers.adapters.base import (
     CONVERSION_ERRORS,
+    Artifact,
     ArtifactSet,
     ArtifactSpec,
     DetectionResult,
@@ -37,10 +38,12 @@ from celerp.importers.schema import (
     CoverageClass,
     ReconciliationExpectations,
 )
+from celerp.services import currencies
 from ui.i18n import t
 
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 DAMAGED = "migration.err_export_damaged"
+CURRENCY_QUESTION = "currency"
 T = TypeVar("T")
 
 
@@ -133,6 +136,36 @@ class BookSourceAdapter:
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
         """A book source file carries no attachments."""
         raise ScanError(t("migration.err_attachment_not_found"))
+
+
+class ChosenCurrencyAdapter(BookSourceAdapter):
+    """A source whose file names no currency Celerp can rely on: the scan asks which currency the
+    books are kept in, nothing is built until it is answered, and every amount is checked against it."""
+    read_in: Callable[[Artifact, str | None], Book]  # the file's books in a currency, "" or None before one is chosen
+
+    def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
+        currency = decisions.mappings.get(CURRENCY_QUESTION)
+        book = self.read_in(artifacts[0], currency)
+        if currency:
+            steps.check_precision(book)
+        return book
+
+    def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
+        return (MappingQuestion(CURRENCY_QUESTION, t("migration.sage50_currency_source"), "",
+                                t("migration.sage50_currency_question"), currencies.CURRENCIES, book.base or None),)
+
+    @staticmethod
+    def _chosen(decisions: MigrationDecisions) -> None:
+        if not decisions.mappings.get(CURRENCY_QUESTION):
+            raise ScanError(t("migration.err_answer_missing", question=t("migration.sage50_currency_question")))
+
+    def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
+        self._chosen(decisions)
+        return super().build_manifest(artifacts, decisions)
+
+    def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
+        self._chosen(decisions)
+        return super().source_expectations(artifacts, decisions)
 
 
 class XeroAdapter(BookSourceAdapter):

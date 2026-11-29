@@ -1,0 +1,233 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""A QuickBooks Desktop company file (.QBW), or a QuickBooks backup of it (.QBB), read through
+openqbw into a Book.
+
+The reader takes the chart, customers, vendors, items and every posting line of every table of
+transaction lines (the audit trail's copies aside), one journal per transaction. The file holds
+the company's whole history, and states each account's balance over all of it: the books are
+read only when every transaction nets to zero and every account's postings come to that
+balance, so a record that was missed or misread is refused by name, never imported silently.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections import defaultdict
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+
+import openqbw
+
+from celerp.importers.adapters.base import Artifact, ScanError
+from celerp.importers.adapters.exports.book import ZERO, Account, Book, Contact, GLJournal, GLLine, Item
+from celerp.importers.adapters.exports.files import money
+from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
+from celerp.importers.adapters.qbd import qbb
+from ui.i18n import t
+
+SOURCE_SYSTEM = "qbd"
+SOURCE_NAME = "QuickBooks Desktop"
+# A company file names itself at its superblock.
+SUPERBLOCK_AT, SUPERBLOCK_MAGIC = 20, (0xDA7ABA5E).to_bytes(4, "little")
+
+# Coverage label of the transactions that post nothing (estimates, purchase and sales orders).
+NON_POSTING = "Non-posting transaction"
+
+ACCOUNTS, BALANCES = "abmc_account_user", "abmc_account_internal"
+CUSTOMERS, VENDORS, ITEMS = "abmc_customer_user", "abmc_vendor_user", "abmc_item_user"
+LINES, AUDIT = "_lineitem", "abmc_audit_lineitem"
+RETAINED_EARNINGS = 8  # abmc_account_internal.special_type
+NOT_POSTING = 15       # abmc_account_user.type of a non-posting account, which the books do not carry
+# abmc_account_user.type -> (account type, control)
+ACCOUNT_TYPES = {
+    0: ("asset", "bank"), 1: ("asset", "receivable"), 2: ("asset", None), 3: ("asset", None), 4: ("asset", None),
+    5: ("liability", "payable"), 6: ("liability", None), 7: ("liability", None), 8: ("liability", None),
+    9: ("equity", None), 10: ("revenue", None), 11: ("cogs", None), 12: ("expense", None), 13: ("revenue", None),
+    14: ("expense", None),
+}
+
+Rows = list[dict]
+
+
+@dataclass
+class QbdBook(Book):
+    # table -> records openqbw could not read from it
+    rejected: dict[str, int] = field(default_factory=dict)
+
+
+def matches(artifact: Artifact) -> bool:
+    """Whether the file is a company file (.qbw named at its superblock) or a backup (.qbb laid
+    out as a compound file)."""
+    name = artifact.original_name.lower()
+    with open(artifact.path, "rb") as file:
+        head = file.read(SUPERBLOCK_AT + len(SUPERBLOCK_MAGIC))
+    if name.endswith(".qbw"):
+        return head[SUPERBLOCK_AT:] == SUPERBLOCK_MAGIC
+    return name.endswith(".qbb") and head.startswith(qbb.SIGNATURE)
+
+
+def read_qbd(artifact: Artifact, currency: str | None) -> QbdBook:
+    """The company's books in `currency` ("" until one is chosen: the file names none Celerp can
+    rely on), named as its file is: QuickBooks names a company file after the company. A backup
+    is unpacked to its company file first."""
+    path = Path(artifact.path)
+    with tempfile.TemporaryDirectory() as scratch:
+        if artifact.original_name.lower().endswith(".qbb"):
+            company = Path(scratch) / "Company.QBW"
+            qbb.unpack(path, company)
+            path = company
+        try:
+            reader = openqbw.open_book(str(path), lenient=True)
+            return _Reader(reader, Path(artifact.original_name).stem, currency or "").read()
+        except openqbw.OpenQBWError as exc:
+            raise ScanError(str(exc)) from exc
+
+
+def _named(rows: Rows, key: str) -> dict[int, str]:
+    """Each row's name under its parents' ("Utilities:Water"), by its id."""
+    by_id = {r[key]: r for r in rows}
+    names: dict[int, str] = {}
+
+    def name(row_id: int, seen: frozenset[int] = frozenset()) -> str:
+        if row_id not in names:
+            row = by_id[row_id]
+            parent = row.get("parent_id")
+            names[row_id] = (f"{name(parent, seen | {row_id})}:{row['name']}"
+                             if parent in by_id and parent not in seen | {row_id} else row["name"])
+        return names[row_id]
+
+    return {row_id: name(row_id) for row_id in by_id}
+
+
+class _Reader:
+    def __init__(self, reader, company: str, currency: str) -> None:
+        self.reader = reader
+        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency)
+        self.codes: dict[int, str] = {}          # account id -> code, for the accounts the books carry
+        self.labels: dict[int, str] = {}         # account id -> how a refusal names it
+        self.listed: dict[int, str] = {}         # account id -> name, for every account the chart lists
+        self.customers: dict[int, str] = {}
+        self.vendors: dict[int, str] = {}
+
+    def rows(self, table: str) -> Rows:
+        report = self.reader.rows(table)
+        if report.rejected:
+            self.book.rejected[table] = len(report.rejected)
+        return list(report.items)
+
+    def read(self) -> QbdBook:
+        book = self.book
+        ending = self.read_chart()
+        self.read_lists()
+        self.read_journals()
+        self.check(ending)
+        if book.journals:
+            book.trial_balances[max(j.date for j in book.journals)] = {
+                code: -ending[account_id] for account_id, code in self.codes.items()}
+        book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts),
+                                   "Item": len(book.items), "Journal": len(book.journals)})
+        return book
+
+    def read_chart(self) -> dict[int, Decimal]:
+        """The chart, and each carried account's balance over all its postings as the file states
+        it (credit positive)."""
+        accounts = self.rows(ACCOUNTS)
+        internal = {r["account_id"]: r for r in self.rows(BALANCES)}
+        self.listed = _named(accounts, "account_id")
+        numbers = defaultdict(int)
+        for r in accounts:
+            if r.get("account_num"):
+                numbers[r["account_num"]] += 1
+        ending: dict[int, Decimal] = {}
+        for r in accounts:
+            account_id, name, num = r["account_id"], self.listed[r["account_id"]], r.get("account_num")
+            label = f"{num} {name}" if num else name
+            if r["type"] == NOT_POSTING:
+                continue
+            if r["type"] not in ACCOUNT_TYPES:
+                raise ScanError(t("migration.err_export_account_type", account=label, type=str(r["type"])))
+            kind, control = ACCOUNT_TYPES[r["type"]]
+            extra = internal.get(account_id, {})
+            if extra.get("special_type") == RETAINED_EARNINGS:
+                control = "retained_earnings"
+            code = num if num and numbers[num] == 1 else name
+            if code in self.book.accounts:
+                code = f"{code} ({account_id})"
+            self.book.accounts[code] = Account(code, name, kind, control,
+                                               active=not r.get("is_hidden_bool") and not r.get("is_deleted_bool"))
+            self.codes[account_id], self.labels[account_id] = code, label
+            balance = extra.get("ending_balance_amt")
+            ending[account_id] = ZERO if balance is None else money(str(balance), label)
+        return ending
+
+    def read_lists(self) -> None:
+        book = self.book
+        for table, key, role, names in ((CUSTOMERS, "customer_id", "customer", self.customers),
+                                        (VENDORS, "vendor_id", "supplier", self.vendors)):
+            names.update(_named(self.rows(table), key))
+            for name in names.values():
+                book.contacts.setdefault(name, Contact(name)).roles.add(role)
+        items = self.rows(ITEMS)
+        for item_id, code in _named(items, "item_id").items():
+            r = next(i for i in items if i["item_id"] == item_id)
+            price = r.get("sales_price_amt")
+            book.items[code] = Item(code, r["name"], r.get("description") or None,
+                                    None if price is None else money(str(price), code),
+                                    active=not r.get("is_deleted_bool"))
+
+    def read_journals(self) -> None:
+        """One journal per transaction, from every table of transaction lines, in date order."""
+        book = self.book
+        receivable, payable = book.controlled("receivable"), book.controlled("payable")
+        journals: dict[int, GLJournal] = {}
+        non_posting: set[int] = set()
+        for table in self.reader.tables:
+            if not table.endswith(LINES) or table == AUDIT:
+                continue
+            source = table.removeprefix("abmc_").removesuffix(LINES)
+            for r in self.rows(table):
+                transaction_id, number = r["transaction_id"], r.get("doc_num") or str(r["transaction_id"])
+                if r.get("is_no_post_bool"):
+                    non_posting.add(transaction_id)
+                    continue
+                if r.get("amount_amt") is None:
+                    continue
+                amount = money(str(r["amount_amt"]), f"{number} ({r['transaction_date']})")
+                if not amount:
+                    continue
+                account_id = r["account_id"]
+                if account_id not in self.codes:
+                    raise ScanError(t("migration.err_qbd_unknown_account",
+                                      transaction=f"{number} ({r['transaction_date']})",
+                                      account=self.listed.get(account_id, str(account_id))))
+                code = self.codes[account_id]
+                j = journals.get(transaction_id)
+                if j is None:
+                    j = journals[transaction_id] = GLJournal(f"J:{transaction_id}", number, r["transaction_date"],
+                                                             source, GENERAL_JOURNAL, "", "", "", book.base, [])
+                contact = (self.customers.get(r.get("customer_id")) if code in receivable
+                           else self.vendors.get(r.get("vendor_id")) if code in payable else None)
+                j.lines.append(GLLine(code, -amount, None, r.get("memo") or "", contact=contact))
+        book.skipped[NON_POSTING] += len(non_posting - journals.keys())
+        if not book.skipped[NON_POSTING]:
+            del book.skipped[NON_POSTING]
+        book.journals = [j for _, j in sorted(journals.items(), key=lambda kv: (kv[1].date, kv[0]))]
+
+    def check(self, ending: dict[int, Decimal]) -> None:
+        """Refuses the books unless every transaction nets to zero and every account's postings
+        come to the balance the file states for it."""
+        unbalanced = [(j, total) for j in self.book.journals if (total := sum(ln.amount for ln in j.lines))]
+        if unbalanced:
+            raise ScanError(t("migration.err_qbd_unbalanced", transactions="; ".join(
+                f"{j.number} ({j.date.isoformat()}, {abs(total):.2f})" for j, total in unbalanced)))
+        posted: dict[str, Decimal] = defaultdict(Decimal)
+        for j in self.book.journals:
+            for ln in j.lines:
+                posted[ln.account] += ln.amount
+        missed = [(self.labels[account_id], posted[code], -balance)
+                  for account_id, code in self.codes.items() if posted[code] != -(balance := ending[account_id])]
+        if missed:
+            raise ScanError(t("migration.err_qbd_balance_mismatch", accounts="; ".join(
+                f"{label} (posted {p + 0:.2f}, QuickBooks {e + 0:.2f})" for label, p, e in missed)))

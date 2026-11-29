@@ -35,12 +35,12 @@ from celerp.importers.adapters.exports.book import (
     StockHolding,
     TaxCode,
 )
+from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.express import mapping
 from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
 BASE = "THB"
-GENERAL = "general journal"
 KINDS = {"invoice": "receivable invoice", "bill": "payable invoice"}
 
 Tables = dict[str, list[dict]]
@@ -136,7 +136,7 @@ class _Reader:
                                               None, r["DESCRP"], tracking))
         out = {}
         for r in self.rows("GLJNL"):
-            j = GLJournal(f"J:{r['VOUCHER']}", r["VOUCHER"], r["VOUDAT"], r["JNLTYP"], GENERAL, r["DESCRP"], "", "",
+            j = GLJournal(f"J:{r['VOUCHER']}", r["VOUCHER"], r["VOUDAT"], r["JNLTYP"], GENERAL_JOURNAL, r["DESCRP"], "", "",
                           BASE, lines.get(r["VOUCHER"], []))
             book.journals.append(j)
             out[r["VOUCHER"]] = j

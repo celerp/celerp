@@ -129,13 +129,13 @@ LINES = {
         _line(100, date(2026, 1, 10), None, None, "1001", "Thank you for your business")],
     "abmc_received_payment_lineitem": [
         _line(101, date(2026, 1, 20), 10, "-500.00", "1001"),
-        _line(101, date(2026, 1, 20), 11, "500.00", "1001")],
+        _line(101, date(2026, 1, 20), 11, "500.00", "1001", customer_id=1)],
     "abmc_bill_lineitem": [
         _line(102, date(2026, 2, 5), 17, "-120.00", "B-7", "Water, January", vendor_id=2),
         _line(102, date(2026, 2, 5), 12, "120.00", "B-7", vendor_id=2),
         _line(102, date(2026, 2, 5), 15, "0.00", "B-7")],
     "abmc_bill_check_lineitem": [
-        _line(103, date(2026, 2, 15), 12, "-120.00", "301"),
+        _line(103, date(2026, 2, 15), 12, "-120.00", "301", vendor_id=2),
         _line(103, date(2026, 2, 15), 10, "120.00", "301")],
     "abmc_estimate_lineitem": [
         _line(105, date(2026, 2, 20), 11, "-300.00", "E-1", no_post=1),

@@ -4,24 +4,19 @@
 
 from __future__ import annotations
 
-from celerp.importers.adapters.base import (
-    ArtifactSet,
-    ArtifactSpec,
-    MappingQuestion,
-    MigrationDecisions,
-)
+from celerp.importers.adapters.base import Artifact, ArtifactSet, ArtifactSpec
 from celerp.importers.adapters.exports import steps
-from celerp.importers.adapters.exports.adapter import BookSourceAdapter
+from celerp.importers.adapters.exports.adapter import ChosenCurrencyAdapter
 from celerp.importers.adapters.exports.book import Book
 from celerp.importers.adapters.exports.ledger import Ledger
 from celerp.importers.adapters.sage50 import book as ptb
-from celerp.importers.schema import CIFCoverageEntry, CIFImportManifest, CoverageClass, ReconciliationExpectations
+from celerp.importers.schema import CIFCoverageEntry, CoverageClass
 from ui.i18n import t
 
 BLOCKER = CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER
 
 
-class Sage50Adapter(BookSourceAdapter):
+class Sage50Adapter(ChosenCurrencyAdapter):
     key = ptb.SOURCE_SYSTEM
     display_name = ptb.SOURCE_NAME
     accepts_key = "migration.sage50_accepts"
@@ -36,19 +31,13 @@ class Sage50Adapter(BookSourceAdapter):
     def matches(artifacts: ArtifactSet) -> bool:
         return len(artifacts) == 1 and ptb.matches(artifacts[0])
 
-    def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
-        """The books in the chosen currency, every amount checked against it, with the beginning
-        balances as the journal that opens them; before a currency is chosen, in none."""
-        currency = decisions.mappings.get(ptb.CURRENCY_QUESTION)
-        book = ptb.read_ptb(artifacts[0], currency)
+    @staticmethod
+    def read_in(artifact: Artifact, currency: str | None) -> Book:
+        """The books, with the beginning balances as the journal that opens them."""
+        book = ptb.read_ptb(artifact, currency)
         if opening := steps.opening_journal(book):
             book.journals.insert(0, opening)
-        if currency:
-            steps.check_precision(book)
         return book
-
-    def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        return (ptb.question(book.base or None),)
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         """The shared coverage, and each field of a type the reader does not know, with the
@@ -57,11 +46,3 @@ class Sage50Adapter(BookSourceAdapter):
                                    note=t("migration.sage50_unread_note"))
                   for label, count in ledger.book.unread.items()]
         return sorted(super()._coverage(ledger) + unread, key=lambda r: r.source_type)
-
-    def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        ptb.chosen_currency(decisions)
-        return super().build_manifest(artifacts, decisions)
-
-    def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        ptb.chosen_currency(decisions)
-        return super().source_expectations(artifacts, decisions)

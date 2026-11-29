@@ -45,6 +45,7 @@ from ui.i18n import t
 DOCUMENT_KINDS = ("receivable invoice", "receivable credit note", "payable invoice", "payable credit note")
 SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment"}
 TRANSFER_KINDS = ("bank transfer",)
+GENERAL_JOURNAL = "general journal"            # posts accounts directly, through no document
 # The document type each kind of note applies to.
 NOTE_TARGETS = {"credit_note": "invoice", "debit_note": "bill"}
 

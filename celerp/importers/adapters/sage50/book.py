@@ -24,8 +24,9 @@ from decimal import Decimal
 from pathlib import PurePosixPath
 
 from celerp.importers import tabular
-from celerp.importers.adapters.base import Artifact, MappingQuestion, MigrationDecisions, ScanError
+from celerp.importers.adapters.base import Artifact, ScanError
 from celerp.importers.adapters.exports import steps
+from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.exports.reconcile import OPEN_SIGN
 from celerp.importers.adapters.exports.book import (
     PARTY_SIGN,
@@ -41,12 +42,10 @@ from celerp.importers.adapters.exports.book import (
     TaxCode,
 )
 from celerp.importers.adapters.sage50 import btrieve, ddf
-from celerp.services import currencies
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
-CURRENCY_QUESTION = "currency"
 # The largest table file read from a backup, checked against its declared size before it is
 # opened and against what it inflates to while it is read.
 MAX_MEMBER_BYTES = 512 * 1024 * 1024
@@ -84,17 +83,6 @@ TABLES = ("Company", "General", "Chart", "Customers", "Vendors", "LineItem", "Jr
 class PtbBook(Book):
     # coverage label -> records holding a field of a type the reader does not know
     unread: dict[str, int] = field(default_factory=dict)
-
-
-def chosen_currency(decisions: MigrationDecisions) -> None:
-    """Refuses until the user has chosen the books' currency: an import is built only in a chosen one."""
-    if not decisions.mappings.get(CURRENCY_QUESTION):
-        raise ScanError(t("migration.err_answer_missing", question=t("migration.sage50_currency_question")))
-
-
-def question(suggested: str | None) -> MappingQuestion:
-    return MappingQuestion(CURRENCY_QUESTION, t("migration.sage50_currency_source"), "",
-                           t("migration.sage50_currency_question"), currencies.CURRENCIES, suggested)
 
 
 # ── The zip ──────────────────────────────────────────────────────────────────
@@ -256,14 +244,14 @@ class _Reader:
                 book.skipped[RETAINAGE] += 1
             if voided or retained:
                 self.carried.add(f"{letter}:{h['Reference']}")
-                self.journal(h, CARRIED.format(VOIDED if voided else RETAINAGE), "general journal", contact, posted)
+                self.journal(h, CARRIED.format(VOIDED if voided else RETAINAGE), GENERAL_JOURNAL, contact, posted)
             else:
                 self.document(h, rows, posted, contact, sales)
         elif ex in (RECEIPTS, PAYMENTS):
             self.cash(h, rows, posted, contact, sales, voided)
         else:
             banks = len(posted) == 2 and all(book.accounts[ln.account].control == "bank" for ln in posted)
-            self.journal(h, "General journal entry", "bank transfer" if banks else "general journal", "", posted)
+            self.journal(h, "General journal entry", "bank transfer" if banks else GENERAL_JOURNAL, "", posted)
 
     def journal(self, h: dict, source: str, kind: str, contact: str, lines: list[GLLine], **extra) -> None:
         number = str(h["PostOrder"])

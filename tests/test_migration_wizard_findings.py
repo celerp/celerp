@@ -52,7 +52,6 @@ from fasthtml.common import to_xml
 from ui.i18n import t
 
 ROOT = Path(__file__).resolve().parents[1]
-QBD = Path(__file__).parent / "fixtures" / "qbd"
 ETB = {"mappings": {"currency": "ETB"}}
 
 
@@ -61,10 +60,9 @@ ETB = {"mappings": {"currency": "ETB"}}
 def _fixture(kind: str) -> tuple[str, bytes]:
     if kind == "sage50":
         return "Books.ptb", ptb_build.ptb()
-    if kind == "qbw":
-        return "Company.QBW", (QBD / "Company.QBW").read_bytes()
-    if kind == "qbb":
-        return "Company.QBB", (QBD / "Company.QBB").read_bytes()
+    if kind in ("qbw", "qbb"):
+        from fixtures.qbd.support import backup, company_file
+        return ("Company.QBW", company_file()) if kind == "qbw" else ("Company.QBB", backup(company_file()))
     if kind == "express_backup":
         from fixtures.express import build
         return "Company.5", build.backup()
