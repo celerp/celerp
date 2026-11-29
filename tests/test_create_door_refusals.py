@@ -228,6 +228,49 @@ async def test_contact_default_credit_limit_is_sent_as_typed_or_refused_naming_i
     assert refused.status_code == 422 and "99999999999999.99" in refused.text
 
 
+_RECIPE_ITEM = {"id": "it:1", "recipe": {"output_qty": 1, "components": [{"item_id": "it:2", "quantity": 1}],
+                                         "labor": [{"operation": "Cut", "kind": "hourly", "hours": 1, "rate": 5}]}}
+
+
+@pytest.mark.parametrize("field,typed,sent,title", [
+    ("recipe__labor__0__rate", "1234567.89", 1234567.89, None),
+    ("recipe__labor__0__rate", "99999999999999.99", "unsent", "99999999999999.99"),
+    ("recipe__components__0__quantity", "0", "unsent", t("inventory.not_saved_quantity_positive")),
+])
+async def test_recipe_cell_is_saved_as_typed_or_refused_naming_it(field, typed, sent, title):
+    """A recipe cell's figure is read as typed: one a stored float keeps is saved exactly, one it
+    would change is refused naming it, and a component of nothing is refused as such."""
+    import copy
+    set_recipe = AsyncMock(return_value={})
+    with patch("ui.api_client.get_item", new=AsyncMock(side_effect=lambda *a: copy.deepcopy(_RECIPE_ITEM))), \
+         patch("ui.api_client.set_item_recipe", new=set_recipe):
+        r = await _ui("patch", f"/api/items/it:1/field/{field}", data={"value": typed})
+    assert r.status_code == 200
+    _, section, idx, fname = field.split("__")
+    assert [c.args[2][section][int(idx)][fname] for c in set_recipe.await_args_list] == ([] if sent == "unsent" else [sent])
+    if title:
+        assert "cell--error" in r.text and title in html.unescape(r.text)
+
+
+@pytest.mark.parametrize("typed,sent", [("40", 40.0), ("99999999999999.99", "refused")])
+async def test_bulk_transform_child_cost_below_freight_is_sent_as_typed_or_refused_naming_it(typed, sent):
+    """A child cost below the parent's freight is the child's goods cost entire, sent as typed;
+    one no stored float keeps is refused naming it and nothing is transformed."""
+    from celerp_inventory.services import CostTotalBelowLanded
+    transform = AsyncMock(return_value={"child_sku": "C-1", "parent_sku": "P-1"})
+    with patch("ui.api_client.get_item", new=AsyncMock(return_value={"id": "it:1"})), \
+         patch("ui.routes.inventory._company_currency", new=AsyncMock(return_value="USD")), \
+         patch("ui.routes.inventory._cost_written_back", side_effect=CostTotalBelowLanded(30.0)), \
+         patch("ui.api_client.transform_item", new=transform):
+        r = await _ui("post", "/api/items/bulk/transform", data={
+            "entity_id": "it:1", "child_sku": "C-1", "child_qty": "1", "child_cost_total": typed})
+    if sent == "refused":
+        assert transform.await_count == 0
+        assert "flash--warning" in r.text and typed in html.unescape(r.text)
+    else:
+        assert [c.args[2]["child_cost_total"] for c in transform.await_args_list] == [sent]
+
+
 # ── Reorder to a purchase order (J7) ───────────────────────────────────────
 
 _UNITS = [{"name": "piece", "decimals": 0}, {"name": "kg", "decimals": 2}, {"name": "bag"}]
