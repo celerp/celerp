@@ -476,6 +476,7 @@ def _damaged(how):
     (lambda d: build.set_fcr(d, build.FCR_PHYSICAL, "<H", 163), 0),                   # physical != logical + 10
     (lambda d: build.set_fcr(d, build.FCR_PAGE_SIZE, "<H", 1000), 0),                 # not a Btrieve page size
     (lambda d: build.set_fcr(d, build.FCR_COUNT, "<I", 10), 0),                       # more records than the pages hold
+    (lambda d: build.set_fcr(d, build.FCR_COUNT, "<I", 1), 1),                        # a page holds more records than the count
     (lambda d: d[:20], 0),                                                            # shorter than a control record
     (lambda d: d[:3 * build.PAGE + 100], 0),                                          # no room for both PAT copies
     (lambda d: _put(d, (1,), build.FCR_PAGE_SIZE, "<H", 2048), 0),                    # copies disagree on page size
@@ -483,7 +484,7 @@ def _damaged(how):
     (lambda d: _put(d, build.PAT_PAGES, 8, "<I", 1), 0),                              # PAT chain into a control page
     (lambda d: _put(d, build.PAT_PAGES, 8, "<I", 900), 0),                            # PAT chain past the end
 ], ids=["slot count", "page past end", "cut", "page type", "physical length", "page size", "record count",
-        "tiny", "no PAT room", "page size copies", "no FCR", "PAT chain back", "PAT chain past end"])
+        "records past the count", "tiny", "no PAT room", "page size copies", "no FCR", "PAT chain back", "PAT chain past end"])
 def test_ptb_refuses_truncated_page(tmp_path, how, page):
     assert _refusal(tmp_path, _damaged(how)) == t("migration.err_ptb_page", table="Chart", page=page)
 

@@ -191,7 +191,7 @@ class _File:
                 else:
                     out.append(slot[PLAIN_SLOT:])
                 if len(out) > self.count:
-                    raise self.fault(0)
+                    raise self.fault(logical)
         if len(out) != self.count:
             raise self.fault(0)
         return out
