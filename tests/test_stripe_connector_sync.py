@@ -156,6 +156,17 @@ async def test_stripe_object_gone_listed_watermark_moves(stripe_company):
 
 # -- First sync of invoices ---------------------------------------------------
 
+async def test_stripe_list_read_page_by_page(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.page_size = 1
+    co.relay.add(invoice("in_1", number="EX-0001", finalized="2026-03-01T10:00:00"),
+                 invoice("in_2", number="EX-0002", finalized="2026-03-02T10:00:00"))
+    first = await sync(co)
+    assert first.ok and first.created == 2
+    assert {(await doc_of(co, i))["ref_id"] for i in ("in_1", "in_2")} == {"EX-0001", "EX-0002"}
+
+
 async def test_stripe_invoice_import_posts_once(stripe_company):
     co = stripe_company
     await turned_on(co)

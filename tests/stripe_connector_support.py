@@ -148,6 +148,7 @@ class StripeRelay:
         self.cancel_answer: httpx.Response | None = None
         self.subscription_period_end: dict[str, int] = {}
         self.company_id: str | None = None
+        self.page_size: int | None = None  # list pages as Stripe does: this many, then has_more
 
     # -- the account's objects ------------------------------------------------
     def add(self, *objs: dict) -> None:
@@ -202,7 +203,11 @@ class StripeRelay:
             prefix = _PREFIX[resource]
             data = [o for o in self.objects.values()
                     if o["id"].startswith(prefix) and o.get("created", 0) >= since]
-        return httpx.Response(200, json={"object": "list", "data": data, "has_more": False})
+        if after := request.url.params.get("starting_after"):
+            data = data[[o["id"] for o in data].index(after) + 1:]
+        more = self.page_size is not None and len(data) > self.page_size
+        return httpx.Response(200, json={"object": "list", "data": data[:self.page_size] if more else data,
+                                         "has_more": more})
 
     def _one(self, request, resource: str, object_id: str):
         self.requests.append(request)
