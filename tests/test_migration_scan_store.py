@@ -350,6 +350,43 @@ async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserv
     assert store.read_parts(token, owner=owner) == {"Invoices.json": b"[]"}
 
 
+async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_purged(migration_env, monkeypatch):
+    """A part that cannot be written, parts that cannot be read back and a part that cannot
+    be moved in to be scanned are each refused as a storage failure, leaving no half-written
+    part; a reservation whose record cannot be read is purged, a sound one kept."""
+    import pathlib
+
+    from celerp.services import migration_scan_store as store
+
+    owner = ("user", uuid.uuid4())
+    token = store.reserve(owner)
+    store.write_part(token, "Invoices.json", b"[]", owner=owner)
+    parts = store._scans_root() / token / "parts"
+
+    def disk_fails(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+    for patched, call in (((store.os, "replace"), lambda: store.write_part(token, "Contacts.json", b"[]", owner=owner)),
+                          ((pathlib.Path, "read_bytes"), lambda: store.read_parts(token, owner=owner))):
+        with monkeypatch.context() as mp:
+            mp.setattr(*patched, disk_fails)
+            with pytest.raises(store.ScanStoreError) as exc:
+                call()
+        assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
+    assert sorted(p.name for p in parts.iterdir()) == ["Invoices.json"]
+    with monkeypatch.context() as mp:
+        mp.setattr(store.os, "replace", disk_fails)
+        with pytest.raises(store.ScanStoreError) as exc:
+            await store.scan_reserved(token, "Invoices.json", owner=owner)
+    assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
+    assert not (store._scans_root() / token).exists()
+
+    damaged, sound = store.reserve(owner), store.reserve(owner)
+    (store._scans_root() / damaged / "reserved.json").write_text("not a reservation")
+    store.purge_expired()
+    assert not (store._scans_root() / damaged).exists()
+    assert store.read_parts(sound, owner=owner) == {}
+
+
 @pytest.mark.asyncio
 async def test_migration_source_retention_and_cleanup(real_engine, migration_env, monkeypatch):
     from celerp.services import migration_scan_store as store
