@@ -156,29 +156,31 @@ async def test_payout_failed_after_post_reverses(stripe_company, accounting_runn
     assert await _balance(co, stripe_bank) == 0
 
 
-async def test_payouts_wait_while_accounting_off(stripe_company, accounting_running, monkeypatch):
+async def _turn_accounting(co, on: bool) -> None:
+    """Turn Accounting on or off for the company."""
     import sqlalchemy as sa
     from celerp.models.company import Company
     from celerp.modules.registry import disable_for_company, enable_for_company
+    async with maker(co.engine)() as s:
+        settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
+        settings = enable_for_company(settings, "celerp-accounting")[0] if on \
+            else disable_for_company(settings, "celerp-accounting")
+        await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid)).values(settings=settings))
+        await s.commit()
+
+
+async def test_payouts_wait_while_accounting_off(stripe_company, accounting_running, monkeypatch):
     co = stripe_company
     _stripe_bank, operating = await _setup(co, monkeypatch)
     co.relay.add(payout("po_1", amount=5000))
 
-    async def turn(on: bool):
-        async with maker(co.engine)() as s:
-            settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
-            settings = enable_for_company(settings, "celerp-accounting")[0] if on \
-                else disable_for_company(settings, "celerp-accounting")
-            await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid)).values(settings=settings))
-            await s.commit()
-
-    await turn(False)
+    await _turn_accounting(co, False)
     first = await sync(co, "journals")
     again = await sync(co, "journals")
     assert ACCOUNTING_OFF in " ".join(reasons(first))
     assert ACCOUNTING_OFF in " ".join(reasons(again))
 
-    await turn(True)
+    await _turn_accounting(co, True)
     assert (await sync(co, "journals")).ok
     assert (await sync(co, "journals")).ok
     assert await _balance(co, operating) == 50.0
@@ -389,6 +391,16 @@ async def test_opening_balance_stripe_down_and_permission(stripe_company, accoun
     card = await _card(co)
     assert "Stripe balance on" in card and UNAVAILABLE in card
     assert SET_OPENING not in card
+    assert await _balance(co, stripe_bank) == 40.0
+
+
+async def test_opening_balance_refused_while_accounting_off(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    await _turn_accounting(co, False)
+    r = await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)
+    assert r.status_code == 403 and "Accounting" in r.json()["detail"]["message"]
+    assert SET_OPENING not in await _card(co)
     assert await _balance(co, stripe_bank) == 40.0
 
 

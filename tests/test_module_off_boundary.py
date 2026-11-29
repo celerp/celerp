@@ -902,7 +902,9 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed",
         "upsert_invoice_from_stripe", "upsert_credit_note_from_stripe", "stripe_invoice_adoption",
         "stripe_payment_books", "update_contact_from_stripe", "place_stripe_invoice",
-        "upsert_agreement_from_stripe")},
+        "upsert_agreement_from_stripe", "record_stripe_payout")},
+    (_UPSERT_PY, "stripe_opening_balance"):
+        "called only from the Stripe opening balance route, which checks Accounting first (require_on)",
     ("celerp/connectors/product_links.py", "detach_product_links"):
         "imports Inventory only while it runs in this process, after "
         "refuse_while_links_cannot_detach has judged the company",

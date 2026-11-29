@@ -684,6 +684,7 @@ async def stripe_opening_balance(
     Stripe cannot say now, and empty with no opening balance date."""
     from celerp.connectors import upsert
 
+    require_on(await company_settings(company_id), "celerp-accounting")
     return await upsert.stripe_opening_balance(company_id)
 
 
