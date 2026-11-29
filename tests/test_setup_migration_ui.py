@@ -155,7 +155,6 @@ class FakeMigrationAPI:
         self.scan_error = False
         self.expired = False
         self.with_questions = True
-        self.draft_view: dict | None = None   # an export set the API keeps as a draft
         self.scan_bodies: list[bytes] = []
         self.export_requests: list[dict] = []  # newest first, as the API lists them
         self.export_sends: list[dict] = []
@@ -184,12 +183,8 @@ class FakeMigrationAPI:
             self.scan_bodies.append(body)
             if self.scan_error:
                 return _json(422, {"detail": "Celerp cannot read this file yet."})
-            if self.expired and _form_field(body, "draft"):
-                return _json(410, {"detail": "This scan has expired. Upload the file again."})
             source = _form_field(body, "source") or "manager_io"
             self._n += 1
-            if self.draft_view is not None and (_form_field(body, "check") or not self.draft_view["complete"]):
-                return _json(200, {"draft_token": f"drafttoken{self._n:04d}secretvalue", "checklist": self.draft_view})
             token = f"scantoken{self._n:04d}secretvalue"
             scan = _scan_view(source, _file_name(body) or "upload")
             if not self.with_questions:
@@ -285,7 +280,9 @@ class FakeMigrationAPI:
             return _json(200, {"status": "revoked"})
         self.export_adds.append((row["id"], data))
         self._n += 1
-        return _json(200, {"draft_token": f"drafttoken{self._n:04d}secretvalue", "checklist": self.draft_view})
+        token = f"scantoken{self._n:04d}secretvalue"
+        self.scans[token] = {"scan": _scan_view(row["source"], row["files"][0]["name"])}
+        return _json(200, {"scan_token": token, "scan": self.scans[token]["scan"]})
 
 
     def _xero_attachments(self, method: str, run_id: str, tail: str) -> httpx.Response:
@@ -733,9 +730,8 @@ async def test_source_selection_offers_source_request_link(ui, router, fake_api,
     from celerp.importers.adapters.registry import list_adapters
     body = r.json()
     assert [s["key"] for s in body] == [a.key for a in list_adapters()]
-    assert all(set(s) == {"key", "display_name", "accepts", "artifacts", "checklist"} for s in body)
-    assert {s["key"]: s["checklist"] is not None for s in body} == {
-        a.key: hasattr(a, "checklist") for a in list_adapters()}
+    assert all(set(s) == {"key", "display_name", "accepts", "artifacts"} for s in body)
+    assert all(len(s["artifacts"]) == 1 for s in body)        # every source reads one file
 
     r = await ui.post("/setup/migrate/scan", files=_UPLOAD,
                       data={"source": "manager_io", "prepared_by": "Example Bookkeeping"})
@@ -775,94 +771,24 @@ async def test_source_selection_offers_source_request_link(ui, router, fake_api,
     assert {host for _, host, _ in router.calls} == {"api"}
 
 
-DRAFT_COOKIE = "celerp_migration_draft"
-
-
-def _export_set_sources(monkeypatch) -> dict:
-    """The fake API offering Xero's export set beside the one-file sources; its blank checklist."""
-    from celerp.importers.adapters.exports import XeroAdapter
-    blank = XeroAdapter().checklist().view()
+def _xero_source(monkeypatch) -> None:
+    """The fake API offering Xero beside the other one-file sources."""
     monkeypatch.setattr(sys.modules[__name__], "_SOURCES", [*_SOURCES, {
         "key": "xero", "display_name": "Xero", "accepts": "",
-        "artifacts": [{"key": "export_set", "label": "Xero export files",
-                       "extensions": [".csv", ".txt", ".xlsx", ".zip"], "max_bytes": 1024 ** 3}],
-        "checklist": blank}])
-    return blank
+        "artifacts": [{"key": "snapshot", "label": "Xero file",
+                       "extensions": [".zip"], "max_bytes": 1024 ** 3}]}])
 
 
-async def test_an_export_set_is_checked_file_by_file_and_kept_as_a_draft(ui, router, fake_api, monkeypatch):
-    blank = _export_set_sources(monkeypatch)
-    r = await ui.get("/setup/migrate?source=xero")
-    page = _page(r)
-    assert "Files to export from Xero" in page and "Xero closes access" in page
-    assert "Accounting > Reports > General Ledger > Export" in page
-    assert _link(page, "/setup/migrate/checklist?source=xero", "Open this list to print")
+async def test_an_upload_takes_one_file_and_the_checklist_routes_are_gone(ui, router, fake_api, monkeypatch):
+    _xero_source(monkeypatch)
+    page = _page(await ui.get("/setup/migrate?source=xero"))
     files = _inputs(page, "files")[0]
-    assert _attr(files, "hx-post") == "/setup/migrate/check" and _attr(files, "hx-include") == "closest form"
-    assert re.search(r"\bmultiple\b", files)       # an export set is many files of one kind
-    radio = next(tag for tag in _inputs(page, "source") if _attr(tag, "value") == "xero")
-    assert _attr(radio, "hx-get") == "/setup/migrate/checklist?source=xero"
-
-    printable = _page(await ui.get("/setup/migrate/checklist?source=xero"))
-    assert "Files to export from Xero" in printable and 'onclick="window.print()"' in printable
-    assert "is missing" not in printable    # a blank list names no problems before the first file
-    one_file = _page(await ui.get("/setup/migrate/checklist?source=manager_io"))
-    assert 'id="export-checklist"' in one_file and "has no list of files to export" in one_file
-
-    # A one-file source is never checked as a set: its chosen file stays in the field.
-    r = await ui.post("/setup/migrate/check", files=_UPLOAD, data={"source": "manager_io"})
-    assert r.status_code == 200 and fake_api.scan_bodies == []
-    assert "X-Export-Draft-Kept" not in r.headers
-
-    fake_api.draft_view = {**blank, "problems": ["General Ledger is missing. Export it from Accounting > "
-                                                 "Reports > General Ledger > Export."],
-                           "uploads": [{"name": "notes.txt", "stored_name": "artifact-1"}]}
-    r = await ui.post("/setup/migrate/check", files={"files": ("notes.txt", b"call the bank", "text/plain")},
-                      data={"source": "xero"})
-    assert r.status_code == 200 and r.headers["X-Export-Draft-Kept"] == "1"
-    assert _form_field(fake_api.scan_bodies[-1], "check") == "1"
-    token = _cookie_value(r, DRAFT_COOKIE)
-    assert "HttpOnly" in _cookie_header(r, DRAFT_COOKIE)
-    panel = _page(r)
-    assert panel.startswith('<div id="export-checklist"') and "General Ledger is missing" in panel
-    assert '"remove": "artifact-1"' in panel and "Remove" in panel
-    assert "Choose it again to put it back" in panel
-
-    ui.cookies.set(DRAFT_COOKIE, token, path="/setup/migrate")
-    r = await ui.post("/setup/migrate/check", data={"source": "xero", "remove": "artifact-1"},
-                      files={"files": ("", b"", "application/octet-stream")})
-    body = fake_api.scan_bodies[-1]
-    assert _form_field(body, "draft") == token and _form_field(body, "remove") == "artifact-1"
-
-    # Analyze with the set still short: the page says so and keeps every received file.
-    r = await ui.post("/setup/migrate/scan", data={"source": "xero"},
-                      files={"files": ("", b"", "application/octet-stream")})
-    assert r.status_code == 200
-    page = _page(r)
-    assert "The set is not ready to analyze yet" in page and "General Ledger is missing" in page
-    # Said inside the list, so the next check that swaps the list in also clears it.
-    assert page.index('id="export-checklist"') < page.index("The set is not ready to analyze yet")
-    assert _form_field(fake_api.scan_bodies[-1], "draft") == token
-    assert _form_field(fake_api.scan_bodies[-1], "check") is None
-    ui.cookies.set(DRAFT_COOKIE, _cookie_value(r, DRAFT_COOKIE), path="/setup/migrate")
-
-    fake_api.draft_view = {**blank, "complete": True, "problems": [], "uploads": []}
-    r = await ui.post("/setup/migrate/scan", data={"source": "xero"},
-                      files={"files": ("", b"", "application/octet-stream")})
-    assert r.status_code == 303 and r.headers["location"] == "/setup/migrate/coverage"
-    assert _cookie_value(r, SCAN_COOKIE) in fake_api.scans and _cleared(r, DRAFT_COOKIE)
-
-
-async def test_an_expired_draft_is_dropped_with_the_reason(ui, router, fake_api, monkeypatch):
-    blank = _export_set_sources(monkeypatch)
-    fake_api.draft_view = {**blank, "uploads": []}
-    fake_api.expired = True
-    ui.cookies.set(DRAFT_COOKIE, "drafttoken0001secretvalue", path="/setup/migrate")
-    r = await ui.post("/setup/migrate/check", data={"source": "xero"},
-                      files={"files": ("Contacts.csv", b"*ContactName\r\n", "text/csv")})
-    assert r.status_code == 200 and "This scan has expired" in _page(r)
-    assert _cleared(r, DRAFT_COOKIE) and "X-Export-Draft-Kept" not in r.headers
-    assert "Files to export from Xero" in _page(r)    # the blank list stays to start again
+    assert not re.search(r"\bmultiple\b", files)          # one company is one file
+    assert "/setup/migrate/check" not in page and "export-checklist" not in page
+    for path in ("/setup/migrate/checklist?source=xero", "/setup/new-company/migrate/checklist?source=xero"):
+        assert (await ui.get(path)).status_code == 404, path
+    assert (await ui.post("/setup/migrate/check", files=_UPLOAD, data={"source": "xero"})).status_code in (404, 405)
+    assert fake_api.scan_bodies == []
 
 
 # ---------------------------------------------------------------------------
@@ -872,8 +798,8 @@ async def test_an_expired_draft_is_dropped_with_the_reason(ui, router, fake_api,
 REQUESTS = "/setup/new-company/migrate/requests"
 
 
-async def test_a_firm_emails_a_client_the_checklist_and_adds_what_arrives(ui, router, fake_api, monkeypatch):
-    blank = _export_set_sources(monkeypatch)
+async def test_a_firm_emails_a_client_for_the_export_file_and_adds_what_arrives(ui, router, fake_api, monkeypatch):
+    _xero_source(monkeypatch)
     router.overrides[("GET", "/company-backups/sender")] = _respond(
         200, {"firm_name": "Example Accounting", "reply_to": "firm@example.com"})
     _owner(ui)
@@ -886,14 +812,14 @@ async def test_a_firm_emails_a_client_the_checklist_and_adds_what_arrives(ui, ro
     r = await ui.get(REQUESTS)
     panel = _page(r)
     assert panel.startswith('<div id="export-requests"')
-    assert "Ask a client for their export files" in panel and "only this installation can read" in panel
+    assert "Ask a client for their export file" in panel and "only this installation can read" in panel
     assert "No export requests yet." in panel
     assert _attr(_inputs(panel, "firm_name")[0], "value") == "Example Accounting"
     assert _attr(_inputs(panel, "reply_to")[0], "value") == "firm@example.com"
     operation = _attr(_inputs(panel, "operation_id")[0], "value")
     assert str(uuid.UUID(operation)) == operation
-    # Only a source with a list of files to export can be asked for.
-    assert re.findall(r'<option value="([^"]*)"', panel) == ["xero"]
+    # Every source reads one file, so a client can be asked for any of them.
+    assert re.findall(r'<option value="([^"]*)"', panel) == [s["key"] for s in _SOURCES]
     form = re.search(r'<form[^>]*id="export-request-form"[^>]*>', panel).group(0)
     assert _attr(form, "hx-post") == REQUESTS and _attr(form, "hx-target") == "#export-requests"
 
@@ -904,14 +830,14 @@ async def test_a_firm_emails_a_client_the_checklist_and_adds_what_arrives(ui, ro
     assert "The email could not be sent" in failed
     assert _attr(_inputs(failed, "operation_id")[0], "value") == operation        # a retry is the same send
     assert _attr(_inputs(failed, "client_name")[0], "value") == "Client Ltd"
-    fake_api.export_refusal = (428, "Sign in to a free Celerp account to email an export checklist.")
+    fake_api.export_refusal = (428, "Sign in to a free Celerp account to email an export request.")
     needed = _page(await ui.post(REQUESTS, data=typed))
     assert 'id="celerp-account-panel"' in needed and "export-send" in needed
     fake_api.export_refusal = None
 
     sent = _page(await ui.post(REQUESTS, data=typed))
     assert fake_api.export_sends == [typed]
-    assert f"Export checklist sent to {typed['recipient']}." in sent
+    assert f"Export request sent to {typed['recipient']}." in sent
     assert _attr(_inputs(sent, "operation_id")[0], "value") != operation          # the next send is new
     assert "Waiting for exports" in sent and "Client Ltd" in sent and "No export requests yet." not in sent
 
@@ -927,19 +853,12 @@ async def test_a_firm_emails_a_client_the_checklist_and_adds_what_arrives(ui, ro
     assert re.search(rf'<form[^>]*action="{re.escape(add)}"', panel)
     assert f'action="{REQUESTS}/{older["id"]}/add"' not in panel                  # nothing arrived to add
 
-    fake_api.draft_view = {**blank, "uploads": [{"name": "Contacts.csv", "stored_name": "artifact-1"}]}
-    ui.cookies.set(DRAFT_COOKIE, "drafttoken0001secretvalue", path="/setup/new-company/migrate")
     r = await ui.post(add)
-    assert r.status_code == 303 and r.headers["location"] == "/setup/new-company/migrate?source=xero&added=1"
-    assert fake_api.export_adds == [(arrived["id"], {"draft_token": "drafttoken0001secretvalue"})]
-    token = _cookie_value(r, DRAFT_COOKIE)
-    ui.cookies.set(DRAFT_COOKIE, token, path="/setup/new-company/migrate")
-    added = await ui.get(r.headers["location"])
-    page = _page(added)
-    assert "Contacts.csv" in page and '"remove": "artifact-1"' in page        # the files are in the upload
-    assert t("migration.export_request_added") in _visible(added)             # and the page says so
-    assert _form_field(fake_api.scan_bodies[-1], "draft") == token
-    assert t("migration.export_request_added") not in _page(await ui.get("/setup/new-company/migrate?source=xero"))
+    assert r.status_code == 303 and r.headers["location"] == "/setup/new-company/migrate/coverage"
+    assert fake_api.export_adds == [(arrived["id"], {})]
+    token = _cookie_value(r, SCAN_COOKIE)
+    assert token in fake_api.scans and "HttpOnly" in _cookie_header(r, SCAN_COOKIE)
+    assert fake_api.scans[token]["scan"]["file_name"] == "Contacts.csv"    # the arrived file is the scan
 
     revoked = _page(await ui.post(f"{REQUESTS}/{older['id']}/revoke"))
     assert revoked.startswith('<div id="export-requests"') and older["status"] == "revoked"
@@ -972,7 +891,7 @@ async def test_the_owner_only_refusal_names_the_owner_and_says_what_to_ask(ui, r
 
 
 async def test_only_the_owner_asks_for_exports_and_failures_are_said(ui, router, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+    _xero_source(monkeypatch)
     for role in ("admin", "viewer"):
         _owner(ui, role)
         router.calls.clear()
@@ -997,8 +916,8 @@ async def test_only_the_owner_asks_for_exports_and_failures_are_said(ui, router,
 MOVES = "/setup/new-company/migrate/move-requests"
 
 
-async def test_a_firm_asks_celerp_to_move_a_client_from_the_open_export_set(ui, router, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+async def test_a_firm_asks_celerp_to_move_a_client_from_the_scanned_file(ui, router, fake_api, monkeypatch):
+    _xero_source(monkeypatch)
     router.overrides[("GET", "/company-backups/sender")] = _respond(
         200, {"firm_name": "Example Accounting", "reply_to": "firm@example.com"})
     _owner(ui)
@@ -1012,7 +931,7 @@ async def test_a_firm_asks_celerp_to_move_a_client_from_the_open_export_set(ui, 
     assert panel.startswith('<div id="move-requests"')
     assert "Ask Celerp to move this client" in panel
     # What happens to the files is said before anything is sent.
-    assert "Celerp's team reads these files" in panel and "30 days" in panel
+    assert "Celerp's team reads this file" in panel and "30 days" in panel
     assert "No move requests yet." in panel
     assert _attr(_inputs(panel, "firm_name")[0], "value") == "Example Accounting"
     assert _attr(_inputs(panel, "reply_to")[0], "value") == "firm@example.com"
@@ -1033,9 +952,9 @@ async def test_a_firm_asks_celerp_to_move_a_client_from_the_open_export_set(ui, 
     assert 'id="celerp-account-panel"' in needed and "move-send" in needed
     fake_api.move_refusal = None
 
-    ui.cookies.set(DRAFT_COOKIE, "drafttoken0001secretvalue", path="/setup/new-company/migrate")
+    ui.cookies.set(SCAN_COOKIE, "scantoken0001secretvalue", path="/setup/new-company/migrate")
     sent = _page(await ui.post(MOVES, data=typed))
-    assert fake_api.move_sends == [{**typed, "draft_token": "drafttoken0001secretvalue"}]
+    assert fake_api.move_sends == [{**typed, "scan_token": "scantoken0001secretvalue"}]
     assert f"Sent to the Celerp team. We will reply to {typed['reply_to']}." in sent
     assert _attr(_inputs(sent, "operation_id")[0], "value") != operation        # the next send is new
 
@@ -1059,7 +978,7 @@ async def test_a_firm_asks_celerp_to_move_a_client_from_the_open_export_set(ui, 
 
 
 async def test_only_the_owner_asks_celerp_to_move_a_client(ui, router, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+    _xero_source(monkeypatch)
     for role in ("admin", "viewer"):
         _owner(ui, role)
         router.calls.clear()
@@ -1728,7 +1647,7 @@ _HTMX = {"HX-Request": "true"}
 
 
 async def test_the_files_attached_in_xero_are_fetched_from_the_check_results_page(ui, router, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+    _xero_source(monkeypatch)
     _owner(ui)
     run_id = fake_api.add_run("ready_to_finalize", source="xero")
     base = f"/migrations/{run_id}/xero-attachments"
@@ -1799,7 +1718,7 @@ async def test_the_files_attached_in_xero_are_fetched_from_the_check_results_pag
 
 
 async def test_the_xero_attachments_address_opened_directly_goes_to_its_run(ui, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+    _xero_source(monkeypatch)
     _owner(ui)
     run_id = fake_api.add_run("ready_to_finalize", source="xero")
     r = await ui.get(f"/migrations/{run_id}/xero-attachments")
@@ -1814,7 +1733,7 @@ async def test_the_finished_page_of_an_unfinished_run_goes_to_the_run(ui, fake_a
 
 
 async def test_a_xero_import_says_attachments_are_fetched_after_it(ui, fake_api, monkeypatch):
-    _export_set_sources(monkeypatch)
+    _xero_source(monkeypatch)
     r = await ui.post("/setup/migrate/scan", files=_UPLOAD, data={"source": "manager_io"})
     token = _cookie_value(r, SCAN_COOKIE)
     ui.cookies.set(SCAN_COOKIE, token)

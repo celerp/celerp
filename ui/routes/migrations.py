@@ -704,11 +704,11 @@ async def _revoke_request(request: Request, mode: WizardMode):
 
 
 # ---------------------------------------------------------------------------
-# Move requests: Celerp's team moves a client from the export set
+# Move requests: Celerp's team moves a client from the scanned file
 # ---------------------------------------------------------------------------
-# The owner sends the export set open on the upload page to Celerp's team, who move the
-# books and email back a company copy. The files are sent readable, so the panel says
-# who reads them and when they are deleted before anything is sent.
+# The owner sends the file scanned on the upload page to Celerp's team, who move the
+# books and email back a company copy. The file is sent readable, so the panel says
+# who reads it and when it is deleted before anything is sent.
 
 MOVE_REQUEST_FIELDS = ("operation_id", "firm_name", "client_name", "reply_to")
 _MOVE_BADGE = {"uploading": "badge--pending", "received": "badge--open", "in_progress": "badge--active",

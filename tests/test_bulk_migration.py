@@ -129,25 +129,25 @@ async def test_bulk_migration_keeps_every_file(real_client, real_engine):
 
 
 async def test_bulk_migration_refuses_what_is_not_one_company(real_client, real_engine):
-    """A file that is one part of an export set is named as such and points to moving
-    that client on its own; an upload with no file, or more files than one upload takes,
+    """A file no source reads on its own is listed as unreadable with the same reason the
+    one-file upload gives; an upload with no file, or more files than one upload takes,
     is refused with the reason and lists nothing."""
     from celerp.services import migration_scan_store as store
-    from fixtures.xero_export import build
 
     headers = await _owner_headers(real_engine)
-    name, data = next((n, d) for n, d in build.files().items() if n.endswith(".csv"))
+    name, data = "notes.csv", b"Date,Memo\r\n2024-01-31,Call the bank\r\n"
     assert (await _upload(real_client, headers, (name, data))).status_code == 201
     [row] = await _rows(real_client, headers)
     assert row["state"] == "unreadable"
-    assert row["error"] == t("migration.several_export_set", source="Xero"), row
+    r = await scan_upload(real_client, data, token=headers["Authorization"].split()[1], name=name)
+    assert r.status_code == 422 and row["error"] == refusal_text(r.json()["detail"]), (row, r.text)
 
     r = await real_client.post(BASE, headers=headers, data={"prepared_by": "x"})
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t("migration.choose_file"), r.text
-    many = [(f"c{i}.manager", _manager("basic")[1]) for i in range(store.MAX_ARTIFACTS + 1)]
+    many = [(f"c{i}.manager", _manager("basic")[1]) for i in range(store.MAX_SEVERAL_FILES + 1)]
     r = await _upload(real_client, headers, *many)
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
-        "migration.several_too_many", count=store.MAX_ARTIFACTS), r.text
+        "migration.several_too_many", count=store.MAX_SEVERAL_FILES), r.text
     assert len(await _rows(real_client, headers)) == 1
 
 
@@ -249,10 +249,9 @@ def page_api(monkeypatch):
 
     async def sources():
         return [{"key": "manager_io", "display_name": "Manager.io", "accepts": "", "artifacts": [
-            {"key": "backup", "label": "Manager backup", "extensions": [".manager"]}], "checklist": None},
+            {"key": "backup", "label": "Manager backup", "extensions": [".manager"]}]},
             {"key": "xero", "display_name": "Xero", "accepts": "", "artifacts": [
-                {"key": "a", "label": "a", "extensions": [".csv"]}, {"key": "b", "label": "b", "extensions": [".xlsx"]}],
-             "checklist": {"source": "Xero"}}]
+                {"key": "snapshot", "label": "Xero file", "extensions": [".zip"]}]}]
 
     monkeypatch.setattr(api, "migration_several", several, raising=False)
     monkeypatch.setattr(api, "migration_several_open", open_, raising=False)
@@ -274,7 +273,7 @@ async def test_bulk_migration_page_lists_each_step(page_api):
     html = r.text
     assert t("migration.several_title") in html and t("migration.several_hint") in html
     assert 'multiple' in html and 'name="files"' in html
-    assert 'value="manager_io"' in html and 'value="xero"' not in html  # export sets move one at a time
+    assert 'value="manager_io"' in html and 'value="xero"' in html  # every source is one file per client
     order = [html.index(row["file_name"]) for row in ROWS]
     assert order == sorted(order)
     assert t("migration.several_state.ready") in html and t("migration.several_state.gone") in html
