@@ -10,6 +10,7 @@ The relay and the Stripe account behind it are stand-ins (stripe_connector_suppo
 everything on the Celerp side runs for real on the database."""
 from __future__ import annotations
 
+import html
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -37,8 +38,26 @@ async def test_stripe_connect_refuses_without_connect(stripe_company, real_engin
         assert r.status_code == status, r.text
         assert r.json()["detail"]
         assert await config_of(co) is None
+        refusal = r.json()["detail"]["message"]
+        r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
+        assert refusal in html.unescape(r.text), r.text
+        assert r.headers.get("HX-Retarget") == "#connector-connect-result-stripe"  # beside the button
+        assert await config_of(co) is None
 
     relay.answer = {}
+    from unittest.mock import patch
+    from test_helpers import invite_user, ui_signed_in
+    from migration_support import maker
+    with patch("ui.routes.settings_connectors._token", return_value=None):  # cookie gone past the auth guard
+        r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
+    from ui.i18n import t
+    assert str(t("error.session_expired")) in html.unescape(r.text)
+    async with maker(co.engine)() as s:
+        viewer_tok = await invite_user(co.api, s, co.headers, f"v-{uuid.uuid4().hex[:6]}@test.test", "viewer")
+    async with ui_signed_in(viewer_tok) as viewer_ui:
+        r = await viewer_ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
+    assert r.headers.get("HX-Redirect") == "/dashboard"  # the dashboard says why
+    assert await config_of(co) is None
     page = await co.ui.get("/settings/connectors/stripe")
     assert "Turn on Stripe sync" in page.text
     r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})

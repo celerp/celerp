@@ -462,10 +462,12 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
     assert edit.status_code == 200 and "search" in edit.text.lower()
     assert operating["chart_account_code"] in edit.text and "4100" not in edit.text
 
-    for key, bank in (("stripe_payout_bank", operating), ("stripe_deposit_account", stripe_bank)):
+    for key, bank, name in (("stripe_payout_bank", operating, "Operating"),
+                            ("stripe_deposit_account", stripe_bank, "Stripe balance")):
         r = await co.ui.patch(f"{base}/{key}", data={"value": bank["chart_account_code"]},
                               headers={"HX-Request": "true"})
         assert r.status_code == 200, r.text
+        assert name in html.unescape(r.text)
         assert "HX-Redirect" not in r.headers and "location" not in r.headers
     books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]
@@ -488,6 +490,29 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
     assert "permission" in html.unescape(r.text)
     books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]
+
+
+async def test_payments_accounts_session_ended_or_api_down(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, TODAY)
+    await _chart(co)
+    operating = await _bank(co, "Operating", "0001")
+    base = "/settings/payments/books/stripe_payout_bank"
+    from unittest.mock import AsyncMock, patch
+    from ui.api_client import APIError
+
+    with patch("ui.routes.settings_payments._token", return_value=None):  # cookie gone past the auth guard
+        for r in (await co.ui.get(f"{base}/edit"), await co.ui.get(f"{base}/display"),
+                  await co.ui.patch(base, data={"value": operating["chart_account_code"]},
+                                    headers={"HX-Request": "true"})):
+            assert _text("error.session_expired") in html.unescape(r.text)
+    books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
+    assert not books.get("stripe_payout_bank")
+
+    with patch("ui.api_client.get_company", new=AsyncMock(side_effect=APIError(503, "Books unavailable"))):
+        for path in ("edit", "display"):
+            r = await co.ui.get(f"{base}/{path}")
+            assert "Books unavailable" in html.unescape(r.text), path
 
 
 def _card_line(card: str, label: str) -> tuple[str, str]:
