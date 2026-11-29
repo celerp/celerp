@@ -13,6 +13,7 @@ balance, so a record that was missed or misread is refused by name, never import
 from __future__ import annotations
 
 import tempfile
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -55,6 +56,8 @@ Rows = list[dict]
 class QbdBook(Book):
     # table -> records openqbw could not read from it
     rejected: dict[str, int] = field(default_factory=dict)
+    # row pages of the file that did not decode: the records they hold, of any table, are not read
+    unread_pages: int = 0
 
 
 def matches(artifact: Artifact) -> bool:
@@ -104,7 +107,8 @@ def _named(rows: Rows, key: str) -> dict[int, str]:
 class _Reader:
     def __init__(self, reader, company: str, currency: str) -> None:
         self.reader = reader
-        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency)
+        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency,
+                            unread_pages=len(reader.unresolved_pages))
         self.codes: dict[int, str] = {}          # account id -> code, for the accounts the books carry
         self.labels: dict[int, str] = {}         # account id -> how a refusal names it
         self.listed: dict[int, str] = {}         # account id -> name, for every account the chart lists
@@ -112,10 +116,15 @@ class _Reader:
         self.vendors: dict[int, str] = {}
 
     def rows(self, table: str) -> Rows:
-        report = self.reader.rows(table)
+        with warnings.catch_warnings():
+            # openqbw also warns of what a lenient read skipped; the report carries the same facts.
+            warnings.simplefilter("ignore", openqbw.OpenQBWWarning)
+            report = self.reader.rows(table)
         if report.rejected:
             self.book.rejected[table] = len(report.rejected)
-        return list(report.items)
+        # QuickBooks deletes only a record nothing posts to, and keeps its row (with no name, and an
+        # account's balance as it was): the books carry no deleted record.
+        return [r for r in report.items if not r.get("is_deleted_bool")]
 
     def read(self) -> QbdBook:
         book = self.book
@@ -156,7 +165,7 @@ class _Reader:
             if code in self.book.accounts:
                 code = f"{code} ({account_id})"
             self.book.accounts[code] = Account(code, name, kind, control,
-                                               active=not r.get("is_hidden_bool") and not r.get("is_deleted_bool"))
+                                               active=not r.get("is_hidden_bool"))
             self.codes[account_id], self.labels[account_id] = code, label
             balance = extra.get("ending_balance_amt")
             ending[account_id] = ZERO if balance is None else money(str(balance), label)
@@ -174,8 +183,7 @@ class _Reader:
             r = next(i for i in items if i["item_id"] == item_id)
             price = r.get("sales_price_amt")
             book.items[code] = Item(code, r["name"], r.get("description") or None,
-                                    None if price is None else money(str(price), code),
-                                    active=not r.get("is_deleted_bool"))
+                                    None if price is None else money(str(price), code))
 
     def read_journals(self) -> None:
         """One journal per transaction, from every table of transaction lines, in date order."""
@@ -210,7 +218,7 @@ class _Reader:
             if account_id not in self.codes:
                 raise ScanError(t("migration.err_qbd_unknown_account",
                                   transaction=f"{number} ({r['transaction_date']})",
-                                  account=self.listed.get(account_id, str(account_id))))
+                                  account=self.listed.get(account_id) or str(account_id)))
             code = self.codes[account_id]
             j = journals.get(transaction_id)
             if j is None:

@@ -28,9 +28,14 @@ class QbdAdapter(ChosenCurrencyAdapter):
         return len(artifacts) == 1 and qbd.matches(artifacts[0])
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
-        """The shared coverage, and each table's records openqbw could not read, as blockers."""
-        rejected = [CIFCoverageEntry(source_type=t("migration.qbd_rejected_label", table=table), count=count,
-                                     coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-                                     note=t("migration.qbd_rejected_note"))
-                    for table, count in ledger.book.rejected.items()]
-        return sorted(super()._coverage(ledger) + rejected, key=lambda r: r.source_type)
+        """The shared coverage, and as blockers each table's records openqbw could not read and the
+        row pages it could not decode (their records may belong to any table)."""
+        unread = [(t("migration.qbd_rejected_label", table=table), count, "migration.qbd_rejected_note")
+                  for table, count in ledger.book.rejected.items()]
+        if ledger.book.unread_pages:
+            unread.append((t("migration.qbd_unread_pages_label"), ledger.book.unread_pages,
+                           "migration.qbd_unread_pages_note"))
+        blockers = [CIFCoverageEntry(source_type=label, count=count, note=t(note),
+                                     coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER)
+                    for label, count, note in unread]
+        return sorted(super()._coverage(ledger) + blockers, key=lambda r: r.source_type)

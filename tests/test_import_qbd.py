@@ -16,6 +16,7 @@ import os
 import pathlib
 import re
 import types
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -63,9 +64,10 @@ def _copy(tmp_path, source: pathlib.Path, data: bytes | None = None, name: str |
     return artifact(path)
 
 
-def _serve(monkeypatch, tables: dict | None = None, rejected: dict | None = None) -> RowsBook:
+def _serve(monkeypatch, tables: dict | None = None, rejected: dict | None = None,
+           unresolved: list[int] | None = None) -> RowsBook:
     """openqbw reads `tables` (by default the invented company's) from any company file."""
-    rows = RowsBook(company_rows() if tables is None else tables, rejected)
+    rows = RowsBook(company_rows() if tables is None else tables, rejected, unresolved)
     monkeypatch.setattr(_book_module().openqbw, "open_book", rows.open_book)
     return rows
 
@@ -331,6 +333,14 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
     assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table=table), 3)]
 
 
+def test_qbd_undecoded_pages_in_coverage(tmp_path, monkeypatch):
+    """Row pages openqbw could not decode may hold records of any table: they are listed as one
+    blocker with the number of pages, and the books still read when every balance ties."""
+    _serve(monkeypatch, unresolved=[7, 9])
+    rows = [r for r in _coverage(tmp_path, QBW, SYNTHETIC_QBW).values() if r.coverage_class == BLOCKER]
+    assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_unread_pages_label"), 2)]
+
+
 def _with_inventory(target_id: int, ending: str) -> dict:
     """The invented company with an inventory asset and cost of goods sold, and the stock an
     invoice line sold (the line `target_id` names) moved between them at 200.00. The invoice's
@@ -409,10 +419,11 @@ def test_qbd_unknown_account_type_refused(tmp_path, monkeypatch):
         "migration.err_export_account_type", account="1000 Checking", type="99")
 
 
-@pytest.mark.parametrize("account_id, named", [(77, "77"), (18, "Estimates")], ids=["not-in-chart", "non-posting"])
+@pytest.mark.parametrize("account_id, named", [(77, "77"), (18, "Estimates"), (20, "20")],
+                         ids=["not-in-chart", "non-posting", "deleted"])
 def test_qbd_line_on_account_not_in_chart_refused(tmp_path, monkeypatch, account_id, named):
-    """A posting line on an account the chart does not carry (one the file does not list, or a
-    non-posting account) is refused naming its transaction and the account."""
+    """A posting line on an account the chart does not carry (one the file does not list, a
+    non-posting account, or a deleted one) is refused naming its transaction and the account."""
     tables = company_rows()
     for row in tables["abmc_received_payment_lineitem"]:
         if row["account_id"] == 10:
@@ -483,4 +494,5 @@ def test_qbd_real_backup_reads_same_book_as_company_file(tmp_path):
     for d in ("w", "b"):
         (tmp_path / d).mkdir()
     assert QBB.read_bytes().count(ZLIB) == 1
-    assert _read(tmp_path / "b", QBB) == _read(tmp_path / "w")
+    # The backup packs the company file anew, so the pages openqbw cannot decode differ.
+    assert replace(_read(tmp_path / "b", QBB), unread_pages=0) == replace(_read(tmp_path / "w"), unread_pages=0)

@@ -18,9 +18,12 @@ import copy
 import hashlib
 import struct
 import types
+import warnings
 import zlib
 from datetime import date
 from decimal import Decimal
+
+import openqbw
 
 PAGE = 4096
 SUPERBLOCK = (20, (0xDA7ABA5E).to_bytes(4, "little"))  # where a company file names itself
@@ -116,9 +119,11 @@ ACCOUNTS = [
     _account(17, "Water", 12, parent=16),
     _account(18, "Estimates", 15),
     _account(19, "Petty Cash", 0, "1000", is_hidden_bool=1),
+    # A deleted account keeps its row, with no name, and the balance it had when it was deleted.
+    _account(20, None, 0, is_deleted_bool=1),
 ]
 ENDING = {10: "-1380.00", 11: "0", 12: "0", 13: "0", 14: "1000.00", 15: "500.00", 16: "0", 17: "-120.00",
-          18: "0", 19: "0"}
+          18: "0", 19: "0", 20: "-250.00"}
 LINES = {
     "abmc_general_journal_lineitem": [
         _line(104, date(2025, 12, 31), 10, "-1000.00", memo="Opening cash"),
@@ -155,8 +160,10 @@ def company_rows() -> dict[str, list[dict]]:
         "abmc_account_user": ACCOUNTS,
         "abmc_account_internal": [{"account_id": a["account_id"], "special_type": 8 if a["account_id"] == 13 else 0,
                                    "ending_balance_amt": Decimal(ENDING[a["account_id"]])} for a in ACCOUNTS],
-        "abmc_customer_user": [{"customer_id": 1, "name": "Harbor Cafe", "parent_id": None, "is_deleted_bool": 0}],
-        "abmc_vendor_user": [{"vendor_id": 2, "name": "City Water", "parent_id": None, "is_deleted_bool": 0}],
+        "abmc_customer_user": [{"customer_id": 1, "name": "Harbor Cafe", "parent_id": None, "is_deleted_bool": 0},
+                               {"customer_id": 4, "name": None, "parent_id": None, "is_deleted_bool": 1}],
+        "abmc_vendor_user": [{"vendor_id": 2, "name": "City Water", "parent_id": None, "is_deleted_bool": 0},
+                             {"vendor_id": 5, "name": None, "parent_id": None, "is_deleted_bool": 1}],
         "abmc_item_user": [{"item_id": 3, "name": "Consulting", "parent_id": None, "is_deleted_bool": 0,
                             "sales_price_amt": Decimal("100.00"), "description": "Hourly consulting"}],
         **LINES,
@@ -167,10 +174,14 @@ def company_rows() -> dict[str, list[dict]]:
 class RowsBook:
     """`openqbw.open_book(path)` over `tables` instead of a company file: `rows(table)` returns the
     table's rows with those listed in `rejected` (table -> skipped records) as the lenient read
-    reports them. `opened` holds every path opened, with whether it was opened leniently."""
+    reports them, and `unresolved` row pages that did not decode; like openqbw, a read that skipped
+    records or met such pages also issues an `OpenQBWWarning`. `opened` holds every path opened,
+    with whether it was opened leniently."""
 
-    def __init__(self, tables: dict[str, list[dict]], rejected: dict[str, list] | None = None):
+    def __init__(self, tables: dict[str, list[dict]], rejected: dict[str, list] | None = None,
+                 unresolved: list[int] | None = None):
         self._tables, self._rejected = tables, rejected or {}
+        self.unresolved_pages = list(unresolved or [])
         self.opened: list[tuple[str, bool]] = []
 
     def open_book(self, path, *, lenient=False):
@@ -182,5 +193,9 @@ class RowsBook:
         return sorted(self._tables)
 
     def rows(self, table: str):
-        return types.SimpleNamespace(items=list(self._tables.get(table, [])),
-                                     rejected=list(self._rejected.get(table, [])), warnings=[])
+        rejected = list(self._rejected.get(table, []))
+        found = [types.SimpleNamespace(kind="undecoded_row_pages", message="row pages did not decode")
+                 ] if self.unresolved_pages else []
+        for message in ["skipped undecodable records"] * bool(rejected) + [w.message for w in found]:
+            warnings.warn(f"openqbw: {message}", openqbw.OpenQBWWarning, stacklevel=2)
+        return types.SimpleNamespace(items=list(self._tables.get(table, [])), rejected=rejected, warnings=found)

@@ -4273,6 +4273,8 @@
   "migration.err_qbd_balance_mismatch": "Some records in this QuickBooks company file could not be read, so these accounts do not come to the balance QuickBooks keeps for them: {accounts}. Nothing was imported. In QuickBooks, choose File > Utilities > Verify Data, fix what it reports, and upload the file again.",
   "migration.qbd_rejected_label": "Unreadable records in {table}",
   "migration.qbd_rejected_note": "Celerp could not read these records from the QuickBooks company file, so they are not imported.",
+  "migration.qbd_unread_pages_label": "Unreadable pages of the company file",
+  "migration.qbd_unread_pages_note": "Celerp could not read these pages of the QuickBooks company file, so any records on them are not imported. Every account's balance was still checked against the balance the file states.",
   "migration.qbd_non_posting_note": "Estimates, purchase orders, sales orders and other transactions that post nothing in QuickBooks are not imported.",
   "migration.err_express_not_backup": "This file is not an Express backup. In Express, use the backup command and upload the .5 file it makes, or upload a zip of the company folder.",
   "migration.err_express_entry": "The file {name} in this Express backup is damaged or cut short. Make a new backup in Express and upload it.",
