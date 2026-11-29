@@ -1,0 +1,477 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: MIT
+"""Stripe subscriptions as agreements. A single-interval Stripe subscription imports as an
+agreement Stripe bills: its invoices are placed on the agreement's periods (anything that does
+not fit one open period waits in history review), Celerp never bills a period Stripe owns, and
+every agreement write that could bill or change it answers err_billed_by_stripe. Bill from
+Celerp instead takes billing over from the period after Stripe's current one: the preview is
+bound with the shared preview_binding digest, Stripe is told to cancel at period end only after
+the mode's checks pass, a write refused after that is undone in Stripe, and hand-back is
+refused once Celerp holds a bill in a period Stripe gave up.
+
+The relay and the Stripe account behind it are stand-ins (stripe_connector_support); the
+agreement, its periods and its bills run for real on the database."""
+from __future__ import annotations
+
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agreement_kit import bill_early, freeze_instant, generate_due, revoke, schedule  # noqa: E402
+
+from migration_support import maker, real_client, real_engine  # noqa: E402,F401
+from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
+    agreement_of, doc_of, epoch, invoice, reasons, stripe_company, stripe_relay, subscription, sync, turned_on,
+)
+
+pytestmark = pytest.mark.asyncio
+
+MARCH = ("2026-03-01T00:00:00", "2026-04-01T00:00:00")
+APRIL = ("2026-04-01T00:00:00", "2026-05-01T00:00:00")
+BILLED_BY_STRIPE = "Stripe bills this agreement. Use Bill from Celerp instead to take billing over."
+MISSING = "Open the preview first, then confirm."
+DIFFERS = ("The agreement or Stripe's billing date changed after the preview. Check the new preview, "
+           "then confirm again.")
+
+
+def _on_day(monkeypatch, day: str) -> None:
+    """The company's business day (UTC+7) is ``day``."""
+    freeze_instant(monkeypatch, datetime.fromisoformat(day).replace(hour=5, tzinfo=timezone.utc))
+
+
+@pytest.fixture
+def subscriptions_running(monkeypatch):
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-subscriptions", "celerp-accounting")
+
+
+async def _imported(co, sub: dict | None = None, *invoices: dict) -> dict:
+    """``sub`` (monthly, March) and its invoices, synced from Stripe: the agreement."""
+    sub = sub or subscription()
+    await turned_on(co)
+    co.relay.add(sub, *(invoices or (invoice("in_mar", subscription=sub["id"], period=MARCH,
+                                             finalized="2026-03-01T01:00:00"),)))
+    result = await sync(co, "subscriptions")
+    assert result.ok, reasons(result)
+    assert (await sync(co, "orders")).ok
+    ag = await agreement_of(co, sub["id"])
+    assert ag is not None
+    return ag
+
+
+async def _owner(co, eid: str, **body):
+    return await co.api.post(f"/subscriptions/{eid}/billing-owner", headers=co.headers,
+                             json={"request_key": str(uuid.uuid4()), **body})
+
+
+async def _preview(co, eid: str, **body) -> dict:
+    r = await _owner(co, eid, dry_run=True, **body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _take_over(co, eid: str, mode: str = "manual_due", key: str | None = None):
+    shown = await _preview(co, eid, owner="celerp", mode=mode)
+    return await _owner(co, eid, owner="celerp", mode=mode, binding=shown["binding"],
+                        request_key=key or str(uuid.uuid4()))
+
+
+async def _hand_back(co, eid: str):
+    shown = await _preview(co, eid, owner="stripe")
+    return await _owner(co, eid, owner="stripe", binding=shown["binding"])
+
+
+def _code(r) -> str:
+    detail = r.json().get("detail")
+    return detail.get("message_key") or detail.get("code") if isinstance(detail, dict) else str(detail)
+
+
+def _text(r) -> str:
+    detail = r.json().get("detail")
+    return detail.get("message") if isinstance(detail, dict) else str(detail)
+
+
+# -- Import and placement ------------------------------------------------------------
+
+async def test_subscription_imports_as_stripe_agreement(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    ag = await _imported(co)
+
+    assert ag["frequency"] == "monthly" and not ag.get("stripe_until")
+    bill = await doc_of(co, "in_mar")
+    assert bill["source_agreement"] == ag["entity_id"]
+    k = str(bill["period_index"])
+    assert ag["periods"][k]["state"] == "billed" and ag["periods"][k]["doc_id"] == bill["entity_id"]
+    assert (bill["service_start"], bill["service_end"]) == ("2026-03-01", "2026-03-31")
+    # The books defer revenue from a bill's lines by their service dates.
+    assert all((li.get("service_start"), li.get("service_end")) == ("2026-03-01", "2026-03-31")
+               for li in bill["line_items"])
+
+    page = await co.ui.get(f"/subscriptions/{ag['entity_id']}")
+    assert "Billed by Stripe" in page.text and "Bill from Celerp instead" in page.text
+
+
+async def test_unplaceable_stripe_invoice_goes_to_review(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-20")
+    sub = subscription()
+    proration = invoice("in_pro", subscription=sub["id"], period=("2026-03-10T00:00:00", "2026-04-01T00:00:00"),
+                        finalized="2026-03-10T01:00:00", number="EX-0002")
+    twice = invoice("in_twice", subscription=sub["id"], period=MARCH, finalized="2026-03-02T01:00:00",
+                    number="EX-0003")
+    ag = await _imported(co, sub, invoice("in_mar", subscription=sub["id"], period=MARCH,
+                                          finalized="2026-03-01T01:00:00"), proration, twice)
+
+    placed = {p["doc_id"] for p in ag["periods"].values() if p.get("state") == "billed"}
+    assert placed == {(await doc_of(co, "in_mar"))["entity_id"]}
+    review = {r["doc_id"] for r in ag.get("history_review") or []}
+    assert review == {(await doc_of(co, "in_pro"))["entity_id"], (await doc_of(co, "in_twice"))["entity_id"]}
+    assert not (await doc_of(co, "in_pro")).get("source_agreement")
+
+
+async def test_subscription_unmappable_interval_listed(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    two = subscription("sub_two")
+    two["items"]["data"].append({**two["items"]["data"][0], "id": "si_two_b",
+                                 "price": {**two["items"]["data"][0]["price"],
+                                           "recurring": {"interval": "year", "interval_count": 1,
+                                                         "usage_type": "licensed"}}})
+    co.relay.add(two, subscription("sub_ok"))
+    result = await sync(co, "subscriptions")
+    assert "Can't import this subscription's billing interval" in reasons(result)
+    assert any("sub_two" in str(a) for a in result.attention)
+    assert await agreement_of(co, "sub_two") is None and await agreement_of(co, "sub_ok") is not None
+
+
+async def test_subscriptions_off_keeps_stripe_links(stripe_company, subscriptions_running, monkeypatch):
+    import sqlalchemy as sa
+    from celerp.models.company import Company
+    from celerp.modules.registry import enable_for_company, disable_for_company
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+
+    async def module(on: bool):
+        async with maker(co.engine)() as s:
+            settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
+            changed = (enable_for_company(settings, "celerp-subscriptions")[0] if on
+                       else disable_for_company(settings, "celerp-subscriptions"))
+            await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid)).values(settings=changed))
+            await s.commit()
+
+    await turned_on(co)
+    await module(False)
+    sub = subscription()
+    co.relay.add(sub, invoice("in_mar", subscription=sub["id"], period=MARCH, finalized="2026-03-01T01:00:00"))
+    result = await sync(co, "subscriptions")
+    assert "Subscriptions is off; turn it on to import subscriptions" in reasons(result)
+    assert (await sync(co, "orders")).ok
+    bill = await doc_of(co, "in_mar")
+    assert bill["stripe_subscription_id"] == sub["id"] and not bill.get("source_agreement")
+
+    await module(True)
+    assert (await sync(co, "subscriptions")).ok
+    ag = await agreement_of(co, sub["id"])
+    assert (await doc_of(co, "in_mar"))["source_agreement"] == ag["entity_id"]
+
+
+# -- Celerp never bills what Stripe bills ----------------------------------------------
+
+async def test_stripe_agreement_never_billed_by_celerp(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+
+    refused = [
+        await bill_early(co.api, co.headers, eid, str(uuid.uuid4())),
+        await generate_due(co.api, co.headers, eid),
+        await co.api.post("/subscriptions/catch-up/run", headers=co.headers,
+                          json={"items": [{"entity_id": eid, "period_index": 1, "request_key": str(uuid.uuid4())}]}),
+        await co.api.post(f"/subscriptions/{eid}/amend", headers=co.headers,
+                          json={"effective": "2026-04-01", "quantities": {}, "request_key": str(uuid.uuid4())}),
+        await co.api.post(f"/subscriptions/{eid}/periods/1/skip", headers=co.headers, json={"reason": "x"}),
+        await co.api.post(f"/subscriptions/{eid}/periods/0/unskip", headers=co.headers),
+        await co.api.post(f"/subscriptions/{eid}/periods/0/reopen", headers=co.headers),
+        await schedule(co.api, co.headers, eid, anchor_date="2026-04-05"),
+        await co.api.post(f"/subscriptions/{eid}/pause", headers=co.headers),
+        await co.api.post(f"/subscriptions/{eid}/resume", headers=co.headers),
+        await co.api.post(f"/subscriptions/{eid}/cancel", headers=co.headers),
+    ]
+    for r in refused:
+        assert r.status_code == 409, (r.request.url, r.text)
+        assert _code(r) == "subscriptions.err_billed_by_stripe", (r.request.url, r.text)
+    assert _text(refused[-1]) == BILLED_BY_STRIPE
+
+    # The unattended pass skips it too.
+    from agreement_kit import tick
+    async with maker(co.engine)() as s:
+        await tick(s, co.cid, "2026-04-02")
+        await s.commit()
+    after = await agreement_of(co, "sub_1")
+    assert after["periods"] == before["periods"] and after["version"] == before["version"]
+
+
+async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription()
+    await _imported(co, sub)
+
+    co.relay.change("customer.subscription.updated", {**sub, "cancel_at_period_end": True}, "2026-03-16T00:00:00")
+    _on_day(monkeypatch, "2026-03-16")
+    assert (await sync(co, "subscriptions")).ok
+    ag = await agreement_of(co, "sub_1")
+    assert ag["cancel_at_period_end"] is not None and ag.get("stripe_until") is None
+
+    # After takeover nothing is mirrored; a Stripe end before stripe_until is only a notice.
+    other = subscription("sub_2")
+    await _imported(co, other, invoice("in_two", subscription="sub_2", period=MARCH, finalized="2026-03-01T01:00:00"))
+    eid = (await agreement_of(co, "sub_2"))["entity_id"]
+    assert (await _take_over(co, eid)).status_code == 200
+    taken = await agreement_of(co, "sub_2")
+    co.relay.change("customer.subscription.deleted", {**other, "status": "canceled"}, "2026-03-20T00:00:00")
+    _on_day(monkeypatch, "2026-03-20")
+    result = await sync(co, "subscriptions")
+    assert result.attention and any(eid in str(a) or taken.get("ref_id", eid) in str(a) for a in result.attention)
+    assert (await agreement_of(co, "sub_2"))["status"] == taken["status"]
+
+
+# -- Taking billing over -------------------------------------------------------------
+
+async def test_takeover_bills_from_next_period(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    r = await _take_over(co, eid)
+    assert r.status_code == 200, r.text
+    ag = await agreement_of(co, "sub_1")
+    assert ag["stripe_until"] == "2026-04-01" and ag["generation_mode"] == "manual_due"
+    assert [c["cancel"] for c in co.relay.writes()] == [True]
+    page = await co.ui.get(f"/subscriptions/{eid}")
+    assert "Billed by Stripe until" in page.text and "then Celerp" in page.text
+
+    assert (await generate_due(co.api, co.headers, eid)).json().get("billed") in (None, [], 0)
+    _on_day(monkeypatch, "2026-04-02")
+    r = await generate_due(co.api, co.headers, eid)
+    assert r.status_code == 200, r.text
+    from agreement_kit import billed_docs
+    async with maker(co.engine)() as s:
+        celerp_bills = [d for d in await billed_docs(s, eid) if not d.get("stripe_invoice_id")]
+    assert celerp_bills and min(d["service_start"] for d in celerp_bills) >= "2026-04-01"
+
+
+async def test_takeover_reverse_before_date(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    assert (await _take_over(co, eid, "auto_invoice")).status_code == 200
+
+    r = await _hand_back(co, eid)
+    assert r.status_code == 200, r.text
+    ag = await agreement_of(co, "sub_1")
+    assert not ag.get("stripe_until") and ag["generation_mode"] == "manual_due"
+    assert [c["cancel"] for c in co.relay.writes()] == [True, False]
+
+
+async def test_takeover_writes_nothing_when_relay_fails(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    for answer in (httpx.Response(502, json={"detail": "Stripe is unavailable"}),
+                   httpx.Response(402, json={"detail": "connect_lapsed"}),
+                   httpx.Response(409, json={"detail": {"code": "subscription_ended"}})):
+        co.relay.cancel_answer = answer
+        r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+        assert r.status_code >= 400 and _text(r), r.text
+        assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
+async def test_takeover_refused_before_stripe_without_mode_permission(stripe_company, subscriptions_running,
+                                                                       monkeypatch):
+    from test_helpers import invite_user
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    async with maker(co.engine)() as s:
+        manager = {"Authorization": "Bearer " + await invite_user(co.api, s, co.headers,
+                                                                  f"m-{uuid.uuid4().hex[:6]}@test.test", "manager")}
+    await revoke(co.api, co.headers, "automate_billing", "manager")
+    asked = len(co.relay.cancels)
+
+    r = await co.api.post(f"/subscriptions/{eid}/billing-owner", headers=manager,
+                          json={"owner": "celerp", "mode": "auto_invoice", "request_key": str(uuid.uuid4()),
+                                "dry_run": True})
+    assert r.status_code == 403, r.text
+    # Card collection needs the payer's consent first.
+    r = await _owner(co, eid, owner="celerp", mode="auto_invoice_collect", dry_run=True)
+    assert r.status_code == 409, r.text
+    assert len(co.relay.cancels) == asked
+
+
+async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscriptions_running, monkeypatch):
+    from celerp_subscriptions import billing
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    async def refused(*a, **k):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="subscriptions.err_ended")
+    monkeypatch.setattr(billing, "write_agreement", refused)
+    key = str(uuid.uuid4())
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 409, r.text
+    writes = co.relay.writes()
+    assert [(w["cancel"], w["request_key"]) for w in writes] == [(True, key), (False, key + ":undo")]
+    monkeypatch.undo()
+    assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
+async def test_takeover_period_end_differs_undone(stripe_company, subscriptions_running, monkeypatch):
+    """BC3: Stripe answering a period end other than the previewed one undoes the write, 409."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription()
+    eid = (await _imported(co, sub))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+    real = co.relay._cancel
+
+    def renewed_between(request, sub_id):
+        body = __import__("json").loads(request.content)
+        if body.get("preview"):
+            co.relay.subscription_period_end.pop("sub_1", None)
+            try:
+                return real(request, sub_id)
+            finally:
+                co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+        return real(request, sub_id)
+    monkeypatch.setattr(co.relay, "_cancel", renewed_between)
+    key = str(uuid.uuid4())
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_preview_differs", r.text
+    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
+async def test_takeover_repeated_request_key_writes_once(stripe_company, subscriptions_running, monkeypatch):
+    """BC3: a repeated request_key answers its first result and writes nothing again."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    key = str(uuid.uuid4())
+    first = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert first.status_code == 200, first.text
+    version = (await agreement_of(co, "sub_1"))["version"]
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert again.status_code == 200 and again.json() == first.json()
+    assert len(co.relay.writes()) == 1 and (await agreement_of(co, "sub_1"))["version"] == version
+
+
+async def test_billing_owner_reverse_refused_after_celerp_bill(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    assert (await _take_over(co, eid)).status_code == 200
+    r = await bill_early(co.api, co.headers, eid, str(uuid.uuid4()))
+    assert r.status_code == 200, r.text
+
+    r = await _hand_back(co, eid)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_celerp_billed_stripe_period", r.text
+    from agreement_kit import billed_docs
+    async with maker(co.engine)() as s:
+        bill = next(d for d in await billed_docs(s, eid) if not d.get("stripe_invoice_id"))
+    assert (await co.api.post(f"/docs/{bill['entity_id']}/void", headers=co.headers,
+                              json={"reason": "taken back"})).status_code == 200
+    k = bill["period_index"]
+    assert (await co.api.post(f"/subscriptions/{eid}/periods/{k}/reopen", headers=co.headers)).status_code == 200
+    r = await _hand_back(co, eid)
+    assert r.status_code == 200, r.text
+
+
+async def test_takeover_preview_binding_refuses_stale(stripe_company, subscriptions_running, monkeypatch):
+    from celerp_docs import routes as docs_routes
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription()
+    eid = (await _imported(co, sub))["entity_id"]
+
+    # BC4: the binding is the shared preview digest, never a hand-built string.
+    digests = []
+    real = docs_routes.preview_binding
+
+    def spy(rows, body):
+        digests.append(real(rows, body))
+        return digests[-1]
+    monkeypatch.setattr(docs_routes, "preview_binding", spy)
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    assert digests and shown["binding"] == digests[-1]
+    assert shown["stop_date"] == "2026-04-01" and shown["lines"]
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due")
+    assert r.status_code == 422 and _code(r) == "subscriptions.err_takeover_preview_missing", r.text
+    assert _text(r) == MISSING
+
+    # Stripe renews between the preview and the confirm.
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_preview_differs", r.text
+    assert _text(r) == DIFFERS
+    assert co.relay.writes() == []
+
+    page = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel")
+    assert page.status_code == 200 and "2026" in page.text and 'name="binding"' in page.text
+
+
+async def test_billing_owner_validates_mode_and_date(stripe_company, subscriptions_running, monkeypatch):
+    from test_helpers import invite_user
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    for body in ({"owner": "celerp", "mode": "whenever"}, {"owner": "someone"}, {"owner": ""}):
+        r = await _owner(co, eid, **body)
+        assert r.status_code == 422, (body, r.text)
+    assert co.relay.cancels == [] and not (await agreement_of(co, "sub_1")).get("stripe_until")
+
+    plain = await co.api.post("/docs", headers=co.headers, json={
+        "doc_type": "subscription_invoice", "contact_id": "contact:test-001", "frequency": "monthly",
+        "start_date": "2026-03-01", "line_items": [{"description": "x", "quantity": 1, "unit_price": 1.0}]})
+    r = await _owner(co, plain.json()["id"], owner="celerp", mode="manual_due")
+    assert r.status_code == 404, r.text
+
+    async with maker(co.engine)() as s:
+        viewer = {"Authorization": "Bearer " + await invite_user(co.api, s, co.headers,
+                                                                 f"v-{uuid.uuid4().hex[:6]}@test.test", "viewer")}
+    r = await co.api.post(f"/subscriptions/{eid}/billing-owner", headers=viewer,
+                          json={"owner": "celerp", "mode": "manual_due", "request_key": str(uuid.uuid4()),
+                                "dry_run": True})
+    assert r.status_code == 403, r.text
+
+    r = await _owner(co, eid, owner="celerp", mode="auto_invoice_collect", dry_run=True)
+    assert r.status_code == 409, r.text
+
+    assert (await _take_over(co, eid)).status_code == 200
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", dry_run=True)
+    assert r.status_code == 409, r.text
+    _on_day(monkeypatch, "2026-04-02")
+    r = await _owner(co, eid, owner="stripe", dry_run=True)
+    assert r.status_code == 409, r.text
+    assert len(co.relay.writes()) == 1

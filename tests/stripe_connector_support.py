@@ -86,6 +86,26 @@ def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = 
     }
 
 
+def subscription(sid: str = "sub_1", *, interval: str = "month", count: int = 1, status: str = "active",
+                 cust: dict | None = None, amount: int = 10000, currency: str = "usd",
+                 period: tuple[str, str] = ("2026-03-01T00:00:00", "2026-04-01T00:00:00"),
+                 cancel_at_period_end: bool = False, cancel_at: str | None = None,
+                 items: list[dict] | None = None, created: str = "2026-01-01T00:00:00") -> dict:
+    """A subscription of one licensed price billed every ``count`` ``interval``; its item
+    carries the current period as Stripe's current API version does."""
+    cust = cust or customer()
+    start, end = period
+    item = {"id": f"si_{sid[4:]}", "object": "subscription_item", "quantity": 1,
+            "current_period_start": epoch(start), "current_period_end": epoch(end),
+            "price": {"id": f"price_{sid[4:]}", "object": "price", "currency": currency, "unit_amount": amount,
+                      "product": {"id": "prod_1", "name": "Consulting"},
+                      "recurring": {"interval": interval, "interval_count": count, "usage_type": "licensed"}}}
+    return {"id": sid, "object": "subscription", "status": status, "currency": currency, "customer": cust,
+            "created": epoch(created), "start_date": epoch(created), "billing_cycle_anchor": epoch(start),
+            "cancel_at_period_end": cancel_at_period_end, "cancel_at": epoch(cancel_at) if cancel_at else None,
+            "items": {"object": "list", "data": items or [item], "has_more": False}}
+
+
 def event(etype: str, obj: dict, at: str) -> dict:
     return {"id": f"evt_{uuid.uuid4().hex[:12]}", "object": "event", "type": etype,
             "created": epoch(at), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}
@@ -322,3 +342,18 @@ async def ledger_count(co, event_type: str, entity_id: str | None = None) -> int
     where = "company_id = :c AND event_type = :e" + (" AND entity_id = :i" if entity_id else "")
     return await count(co.engine, "ledger", where, c=co.cid, e=event_type,
                        **({"i": entity_id} if entity_id else {}))
+
+
+async def agreement_of(co, sub_id: str) -> dict | None:
+    """The agreement imported from a Stripe subscription, or None."""
+    import sqlalchemy as sa
+    from celerp.models.projections import Projection
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(sa.select(Projection).where(
+            Projection.company_id == uuid.UUID(co.cid), Projection.entity_type == "doc"))).scalars().all()
+    found = [dict(r.state, entity_id=r.entity_id, version=r.version) for r in rows
+             if (r.state or {}).get("stripe_subscription_id") == sub_id
+             and str((r.state or {}).get("doc_type", "")).startswith("subscription")]
+    assert len(found) <= 1, found
+    return found[0] if found else None
