@@ -28,6 +28,8 @@ CURRENCY_DP: dict[str, int] = {
     "CLF": 4,
 }
 DEFAULT_DP: int = 2
+# The finest unit any currency keeps: the last unit to_stored_float checks a value to.
+_FINEST_UNIT: Decimal = Decimal(1).scaleb(-max(*CURRENCY_DP.values(), DEFAULT_DP))
 
 _MoneyInput = Union[float, str, int, Decimal, None]
 
@@ -44,7 +46,8 @@ def round_basis(v: _MoneyInput) -> float:
 
 # Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant
 # digits exactly, and some longer ones. to_stored_float is the one storage check: an amount is
-# stored when it is a finite number below MAX_AMOUNT that the float keeps to its last unit;
+# stored when it is a finite number below MAX_AMOUNT that the float keeps to its last unit (never
+# finer than the finest currency's);
 # anything else is refused, never stored short. Rounding (round_money) and reading never refuse:
 # a total or balance of stored amounts is shown whatever its size. Request bodies take their
 # bound from here (celerp.schemas.numbers).
@@ -104,13 +107,17 @@ def money_text(v: _MoneyInput, currency: str) -> str:
 def to_stored_float(v: Decimal, shown: _MoneyInput = None) -> float:
     """Convert a rounded Decimal to float for JSON storage: the one storage check.
 
-    Only call this AFTER round_money() - never on raw computed values.
-    The explicit wrapper makes every storage boundary searchable in code. A value that is
-    not finite, not below MAX_AMOUNT, or that the float would not keep to its last unit is
-    refused, naming ``shown`` (the figure as entered, when ``v`` was converted from it) or ``v``.
+    Call it on an amount rounded by round_money(). The explicit wrapper makes every storage
+    boundary searchable in code. A value that is not finite, not below MAX_AMOUNT, or that the
+    float would not keep to its last unit is refused, naming ``shown`` (the figure as entered,
+    when ``v`` was converted from it) or ``v``. The last unit is never finer than the finest
+    currency's (_FINEST_UNIT): a value carried to more places than that is checked to it.
     """
     d = to_decimal(v)
-    if not d.is_finite() or abs(d) >= MAX_AMOUNT or Decimal(repr(float(d))) != d:
+    if not d.is_finite() or abs(d) >= MAX_AMOUNT:
+        raise unstorable_refusal(v if shown is None else shown)
+    unit = max(Decimal(1).scaleb(min(d.as_tuple().exponent, 0)), _FINEST_UNIT)
+    if Decimal(repr(float(d))).quantize(unit, ROUND_HALF_UP) != d.quantize(unit, ROUND_HALF_UP):
         raise unstorable_refusal(v if shown is None else shown)
     return float(d)
 

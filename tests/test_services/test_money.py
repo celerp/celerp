@@ -226,7 +226,16 @@ def test_to_stored_float_keeps_what_its_float_reads_back(value):
     assert Decimal(repr(to_stored_float(Decimal(value)))) == Decimal(value)
 
 
-@pytest.mark.parametrize("value", [str(MAX_AMOUNT), "-1000000000000000", "1e100", "99999999999999.99", "999999999999999.7", "NaN", "Infinity"])
+@pytest.mark.parametrize("value", ["100.1653665657439446366782007", "-0.33333333333333333333", "2.00049999999999999999"])
+def test_to_stored_float_checks_a_computed_value_to_the_finest_currency_unit(value):
+    """A value carried past every currency's places (a tax worked out from a rate) is stored as
+    its float when the float keeps it to the finest currency unit (4 places)."""
+    d = Decimal(value)
+    assert Decimal(repr(to_stored_float(d))).quantize(Decimal("0.0001")) == d.quantize(Decimal("0.0001"))
+
+
+@pytest.mark.parametrize("value", [str(MAX_AMOUNT), "-1000000000000000", "1e100", "99999999999999.99", "999999999999999.7",
+                                   "12345678901234.56789", "NaN", "Infinity"])
 def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value):
     """The one storage check: at or past the bound, a figure its float would not keep, not a number."""
     params = _unstorable(lambda: to_stored_float(Decimal(value)))
