@@ -13,6 +13,7 @@ The relay and the Stripe account behind it are stand-ins (stripe_connector_suppo
 agreement, its periods and its bills run for real on the database."""
 from __future__ import annotations
 
+import json
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -291,7 +292,8 @@ async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(s
 
     co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
     moved = await co.ui.post(f"/subscriptions/{eid}/billing-owner", data={**form, "binding": binding_of(panel.text)})
-    assert moved.status_code == 200 and DIFFERS in moved.text and "1 May 2026" in moved.text
+    assert moved.status_code == 200 and "1 May 2026" in moved.text
+    assert DIFFERS in json.loads(moved.headers["HX-Trigger"])["celerpToast"]["message"]
     assert co.relay.writes() == []
 
     done = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
@@ -360,7 +362,12 @@ async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscript
     before = await agreement_of(co, "sub_1")
     shown = await _preview(co, eid, owner="celerp", mode="manual_due")
 
-    async def refused(*a, **k):
+    write = billing.write_agreement
+
+    async def refused(session, company_id, entity_id, changes, *a, **k):
+        # Only the takeover's own write fails; the dry run of its first bill writes as usual.
+        if "stripe_until" not in changes:
+            return await write(session, company_id, entity_id, changes, *a, **k)
         from fastapi import HTTPException
         from ui.i18n import t
         raise HTTPException(status_code=409, detail=t("subscriptions.err_ended_cancelled"))

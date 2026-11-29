@@ -50,6 +50,8 @@ EXPECTED: dict[tuple[str, str], str | frozenset[str]] = {
     # Sending a payer a card setup link or removing their card is consent to charge it.
     ("POST", "/{entity_id}/collection/setup-link"): "automate_collection",
     ("POST", "/{entity_id}/collection/revoke"): "automate_collection",
+    # The chosen mode's own permissions are asked inside (takeover._refuse), as write_agreement does.
+    ("POST", "/{entity_id}/billing-owner"): EDIT,
     ("POST", "/{entity_id}/pause"): EDIT,
     ("POST", "/{entity_id}/resume"): EDIT,
     ("POST", "/{entity_id}/cancel"): EDIT,

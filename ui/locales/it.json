@@ -7187,6 +7187,7 @@
   "subscriptions.billing_heading": "Fatturazione",
   "subscriptions.billed_by_stripe": "Billed by Stripe",
   "subscriptions.billed_by_stripe_until": "Billed by Stripe until {date}, then Celerp",
+  "subscriptions.stripe_bills_until": "Stripe bills until",
   "subscriptions.btn_bill_from_celerp": "Bill from Celerp instead",
   "subscriptions.btn_keep_billing_in_stripe": "Keep billing in Stripe",
   "subscriptions.takeover_preview": "Celerp starts billing on {date}. Stripe stops renewing this subscription at the end of its current period.",

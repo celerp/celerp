@@ -819,7 +819,7 @@ def _build_router() -> APIRouter:
         (takeover.change_billing_owner): ``dry_run`` previews, the confirm sends its ``binding``."""
         result = await takeover.change_billing_owner(
             session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
-            dry_run=body.dry_run, binding=body.binding, actor_id=user.id)
+            dry_run=body.dry_run, binding=body.binding, actor=user)
         await session.commit()
         return result
 

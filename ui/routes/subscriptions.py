@@ -246,6 +246,9 @@ register_fields({
     "billing_failure": ("subscriptions.notice_billing_failed_title", _billing_failure_change),
     "history_review": _counted("subscriptions.history_heading"),
     "history_set_aside": _counted("subscriptions.history_set_aside"),
+    # Taking billing over names the day Stripe stops; handing it back drops the day.
+    "stripe_until": ("subscriptions.stripe_bills_until",
+                     lambda c: change_text(t("subscriptions.stripe_bills_until"), c.get("old"), c.get("new"))),
     "resume_restarts": None,
     "released_bills": None,
 })
@@ -1023,7 +1026,7 @@ def _owner_preview(preview: dict) -> list:
     return [*shown, *binding_input(preview)]
 
 
-def _owner_panel(entity_id: str, preview: dict, said: str = "") -> FT:
+def _owner_panel(entity_id: str, preview: dict) -> FT:
     """The change of who bills, previewed: the mode Celerp bills in when taking over, the
     preview (asked again on any change), and Confirm, enabled by a preview of what is chosen."""
     base = f"/subscriptions/{entity_id}/billing-owner"
@@ -1033,7 +1036,6 @@ def _owner_panel(entity_id: str, preview: dict, said: str = "") -> FT:
         Label(_label("generation_mode"),
               Select(*[Option(_value_text("generation_mode", m), value=m, selected=(m == mode)) for m in _MODES],
                      name="mode", cls="form-input form-input--inline")) if owner == "celerp" else "",
-        P(said, cls="flash flash--warning") if said else "",
         Div(*_owner_preview(preview), id="sub-owner-preview", hx_get=f"{base}/preview",
             hx_include="closest form", hx_trigger="change from:closest form", **PREVIEW_ATTRS),
         operation_key_input(),
@@ -2072,11 +2074,12 @@ def setup_routes(app) -> None:
         except APIError as e:
             if e.status != 409 or (e.data if isinstance(e.data, dict) else {}).get("message_key") != "subscriptions.err_takeover_preview_differs":
                 return _refused(e)
-            # What changed since the preview: show the new one with the refusal, to confirm again.
-            try:
-                return _owner_panel(entity_id, await _owner_dry_run(token, entity_id, form), error_message(e))
-            except APIError as again:
-                return _refused(again)
+
+            async def moved():
+                # What changed since the preview: the new one, to confirm again.
+                return Div(_owner_panel(entity_id, await _owner_dry_run(token, entity_id, form)),
+                           id="sub-billing-owner", hx_swap_oob="true")
+            return await _refused_redrawn(e, moved)
         if done["owner"] == "celerp":
             return _done(f"/subscriptions/{entity_id}", sentence("subscriptions.takeover_done", date=done["stripe_until"]))
         return _done(f"/subscriptions/{entity_id}", t("subscriptions.hand_back_done"))

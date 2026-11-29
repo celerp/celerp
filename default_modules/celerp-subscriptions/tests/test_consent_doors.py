@@ -30,6 +30,11 @@ from consent_census import (
 )
 
 from celerp_subscriptions.billing import AGREEMENT_STATUSES  # noqa: E402
+from migration_support import real_client, real_engine  # noqa: E402,F401  (fixtures)
+from stripe_connector_support import stripe_company, stripe_relay  # noqa: E402,F401  (fixtures)
+from test_stripe_subscriptions import (  # noqa: E402,F401  (fixture and the takeover's refusal case)
+    subscriptions_running, test_takeover_refused_before_stripe_without_mode_permission as _billing_owner,
+)
 
 # The route doors that write a status, read from the code.
 STATUS_DOORS = sorted(name for name, (_, keys, _) in route_doors().items() if "status" in keys)
@@ -148,6 +153,8 @@ DOORS = {
     "pause_subscription": _pause,
     "cancel_subscription": _cancel,
 }
+# Doors only an agreement imported from Stripe reaches, each driven over a Stripe company.
+STRIPE_DOORS = {"billing_owner": _billing_owner}
 
 
 def test_the_census_reads_every_route_door():
@@ -156,9 +163,18 @@ def test_the_census_reads_every_route_door():
     assert {"resume_subscription", "activate_subscription", "change_schedule"} <= set(doors)
 
 
-@pytest.mark.parametrize("door", sorted(route_doors()))
+def test_every_route_door_has_a_case():
+    assert sorted(route_doors()) == sorted({**DOORS, **STRIPE_DOORS})
+
+
+@pytest.mark.parametrize("door", sorted(DOORS))
 async def test_every_door_that_writes_status_or_a_consent_term_asks_for_consent(client, session, monkeypatch, door):
     await DOORS[door](client, session, monkeypatch)
+
+
+@pytest.mark.parametrize("door", sorted(STRIPE_DOORS))
+async def test_every_stripe_door_asks_for_consent(stripe_company, subscriptions_running, monkeypatch, door):
+    await STRIPE_DOORS[door](stripe_company, subscriptions_running, monkeypatch)
 
 
 def test_no_agreement_write_outside_write_agreement_touches_a_mode():

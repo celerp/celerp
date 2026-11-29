@@ -23,6 +23,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import status_census  # noqa: E402
 from agreement_kit import agreement, company_id, contact, freeze_day, schedule, tick  # noqa: E402
 from ui.i18n import sentence  # noqa: E402
+from migration_support import real_client, real_engine  # noqa: E402,F401  (fixtures)
+from stripe_connector_support import agreement_of, stripe_company, stripe_relay  # noqa: E402,F401  (fixtures)
+from test_stripe_subscriptions import _imported, _on_day, subscriptions_running  # noqa: E402,F401
 
 _ROWS = [r for r in status_census.ui_actions() if r.actions]
 _FACT = re.compile(r"\b(?:[A-Z]{2,5}-\d{4}-\d{4}|\d{4}-\d{2}-\d{2})\b")
@@ -287,6 +290,23 @@ async def _collection(ui, session, monkeypatch, arm):
     assert (await ui.api.get(f"/subscriptions/{eid}/collection")).json()["binding"]["state"] == "revoked"
 
 
+async def _billing_owner(stripe_company, monkeypatch, arm):
+    """Bill from Celerp instead names the day Celerp bills from, as stored (a Stripe company)."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    binding = re.search(r'name="binding" value="([^"]+)"', panel.text).group(1)
+    arm()
+    r = await co.ui.post(f"/subscriptions/{eid}/billing-owner", data={
+        "owner": "celerp", "mode": "manual_due", "binding": binding, "idempotency_key": str(uuid.uuid4())})
+    _not_refused(r)
+    assert (await agreement_of(co, "sub_1"))["stripe_until"] == "2026-04-01"
+    assert _toast(r)["message"] == sentence("subscriptions.takeover_done", date="2026-04-01"), _toast(r)
+
+
+# Routes only an agreement imported from Stripe reaches, each driven over a Stripe company.
+STRIPE_SCENARIOS = {"POST /subscriptions/{entity_id}/billing-owner": _billing_owner}
 SCENARIOS = {
     "POST /subscriptions/generate-due": _generate_all_due,
     "POST /subscriptions/catch-up/{action}": _catch_up,
@@ -307,8 +327,15 @@ SCENARIOS = {
 @pytest.mark.parametrize("route", [r.key for r in _ROWS])
 async def test_every_action_answer_matches_what_is_stored(owner_ui, session, monkeypatch, route):
     """Census row by census row: a route with no scenario fails here."""
-    assert route in SCENARIOS, f"{route} answers an action and has no scenario"
-    await SCENARIOS[route](owner_ui, session, monkeypatch, lambda: None)
+    assert route in {**SCENARIOS, **STRIPE_SCENARIOS}, f"{route} answers an action and has no scenario"
+    if route in SCENARIOS:
+        await SCENARIOS[route](owner_ui, session, monkeypatch, lambda: None)
+
+
+@pytest.mark.parametrize("route", sorted(STRIPE_SCENARIOS))
+async def test_every_stripe_action_answer_matches_what_is_stored(stripe_company, subscriptions_running,
+                                                                 monkeypatch, route):
+    await STRIPE_SCENARIOS[route](stripe_company, monkeypatch, lambda: None)
 
 
 @pytest.mark.parametrize("route", [r.key for r in _ROWS if r.reads or r.shared or r.bare])

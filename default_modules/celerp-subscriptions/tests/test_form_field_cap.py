@@ -77,6 +77,11 @@ RENDERERS = {
     "_revenue_filter": lambda n: subs_ui._revenue_filter(QueryParams()),
     "_subscriber_form": lambda n: subs_ui._subscriber_form(
         [{"id": f"item:{i}", "name": f"Plan {i}"} for i in range(n)], {"direction": "sales", "kind": "subscription"}),
+    # The takeover preview lists the first bill's lines; the form posts the owner, mode and binding only.
+    "_owner_panel": lambda n: subs_ui._owner_panel("doc:SUB-0", {
+        "owner": "celerp", "mode": "manual_due", "stop_date": "2026-04-01", "currency": "USD", "tax": "0",
+        "first_period": {"start": "2026-04-01", "end": "2026-04-30"}, "binding": "b",
+        "lines": [{"description": f"Plan {i}", "quantity": 1} for i in range(n)]}),
 }
 
 

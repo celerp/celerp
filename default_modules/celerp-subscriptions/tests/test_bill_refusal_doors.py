@@ -31,7 +31,7 @@ from agreement_kit import (  # noqa: E402
 from consent_census import billable_routes, route_doors  # noqa: E402
 
 from celerp.services.email import EmailResult  # noqa: E402
-from celerp_subscriptions import billing, routes  # noqa: E402
+from celerp_subscriptions import billing, routes, takeover  # noqa: E402
 from celerp_subscriptions.billing import write_agreement  # noqa: E402
 from ui.i18n import t  # noqa: E402
 from ui.routes.documents import persist_then_post  # noqa: E402
@@ -102,15 +102,18 @@ def _calls(fn, name: str) -> bool:
 
 
 def test_every_door_that_makes_an_agreement_bill_asks_the_bill_path():
-    """Activate, Resume and Bill automatically, and any route added later that activates an
-    agreement or chooses how it bills, ask bill_refusal; bill_refusal runs _bill itself."""
+    """Activate, Resume, Bill automatically and Bill from Celerp instead, and any route added later
+    that activates an agreement or chooses how it bills, ask bill_refusal; bill_refusal runs _bill itself."""
     doors = set(billable_routes()) | {name for name, (_, sets, _) in route_doors().items() if "generation_mode" in sets}
-    assert doors == {"activate_subscription", "resume_subscription", "change_schedule"}
+    assert doors == {"activate_subscription", "resume_subscription", "change_schedule", "billing_owner"}
     source = inspect.getsource(routes._build_router)  # the routes are closures of _build_router
     # A door asks in its own body or through a routes helper that does (activate_agreement,
     # shared with the demo data that activates agreements the same way).
     asking = {name for name, fn in vars(routes).items()
               if inspect.isfunction(fn) and fn.__module__ == routes.__name__ and _calls(fn, "bill_refusal")}
+    # The takeover asks before Stripe is asked, in takeover._refuse.
+    if _calls(takeover._refuse, "bill_refusal") and _calls(takeover.change_billing_owner, "_refuse"):
+        asking.add("takeover.change_billing_owner")
     for door in doors:
         body = source.split(f"async def {door}(", 1)[1].split("\n    @router.", 1)[0]
         assert "billing.bill_refusal(" in body or any(f"{name}(" in body for name in asking), door

@@ -83,10 +83,12 @@ async def _celerp_bill_in_stripe_period(session, company_id, state: dict) -> boo
     return False
 
 
-async def _refuse(session, company_id, proj: Projection, owner: str, mode: str | None, actor_id) -> None:
+async def _refuse(session, company, proj: Projection, owner: str, mode: str | None, actor) -> None:
     """What is refused before Stripe is asked: an agreement not imported from Stripe (404), a
     takeover already made, a hand-back past its day or over a bill Celerp made, and for a
-    takeover the mode's own checks (the ones write_agreement runs)."""
+    takeover the mode's own checks (the ones write_agreement runs) and the refusals of its first
+    bill (billing.bill_refusal, as every door that chooses how an agreement bills asks)."""
+    company_id = company.id
     state = proj.state
     if not state.get("stripe_subscription_id"):
         raise HTTPException(status_code=404, detail=t("subscriptions.err_not_found"))
@@ -98,7 +100,10 @@ async def _refuse(session, company_id, proj: Projection, owner: str, mode: str |
             raise billing.schedule_refusal(422, exc) from exc
         # Stripe names the day only once asked; today stands in for it, as no check reads the day.
         changes = {"generation_mode": mode, "stripe_until": (await company_today(session, company_id)).isoformat()}
-        await billing.require_mode_consent(session, company_id, actor_id, state, {**state, **changes}, changes)
+        await billing.require_mode_consent(session, company_id, actor.id, state, {**state, **changes}, changes)
+        if (refused := await billing.bill_refusal(session, company, proj.entity_id, state, changes, actor)) is not None:
+            raise refused
+        await session.refresh(proj)
         return
     until = state.get("stripe_until")
     if not until or date.fromisoformat(str(until)) <= await company_today(session, company_id):
@@ -131,19 +136,19 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
 
 
 async def change_billing_owner(session, company_id, entity_id: str, *, owner: str, mode: str | None,
-                               request_key: str, dry_run: bool, binding: str | None, actor_id) -> dict:
+                               request_key: str, dry_run: bool, binding: str | None, actor) -> dict:
     """Preview (``dry_run``) or confirm who bills an agreement imported from Stripe. Taking over
     sets ``stripe_until`` to the end of Stripe's current period and the chosen mode; handing back
     drops it and leaves billing by hand. The confirm needs the preview's ``binding`` (422 without
     one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
     write refused after Stripe changed is undone in Stripe under ``request_key`` + ":undo". The
     same ``request_key`` repeats the first answer. Caller commits."""
-    await locked_company(session, company_id)
+    company = await locked_company(session, company_id)
     key = f"billing-owner:{entity_id}:{request_key}"
     if not dry_run and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
         return prior.metadata_["result"]
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
-    await _refuse(session, company_id, proj, owner, mode, actor_id)
+    await _refuse(session, company, proj, owner, mode, actor)
     sub_id, cancel = proj.state["stripe_subscription_id"], owner == "celerp"
     tz = await company_timezone(session, company_id)
 
@@ -168,10 +173,10 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         if cancel:
             await billing.write_agreement(session, company_id, entity_id,
                                           {"stripe_until": result["stripe_until"], "generation_mode": mode},
-                                          actor_id, key=key, metadata={"result": result})
+                                          actor.id, key=key, metadata={"result": result})
         else:
             await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
-                                          actor_id, drop=("stripe_until",), key=key, metadata={"result": result})
+                                          actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
     except Exception:
         try:
             await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)

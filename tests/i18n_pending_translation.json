@@ -110,6 +110,10 @@
       "en": "Stripe keeps billing this subscription and renews it as before. Celerp does not take billing over.",
       "params": []
     },
+    "subscriptions.stripe_bills_until": {
+      "en": "Stripe bills until",
+      "params": []
+    },
     "subscriptions.takeover_done": {
       "en": "Celerp bills this agreement from {date}.",
       "params": [
