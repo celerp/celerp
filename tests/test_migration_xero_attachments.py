@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from company_backup_support import token
 from fixtures.xero_export import build
-from migration_support import auth, load_run, maker, real_client, real_engine  # noqa: F401
+from migration_support import auth, load_run, maker, real_client, real_engine, zipped  # noqa: F401
 from test_export_set_adapters import _xero
 from test_migration_e2e import migrate_set
 from ui.i18n import refusal_text
@@ -125,7 +125,7 @@ def relay(monkeypatch):
 
 
 async def _imported(engine, monkeypatch, tmp_path):
-    run, rejected = await migrate_set(engine, list(_xero()), {"mode": "full_history"}, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(engine, [("xero.zip", zipped(_xero()))], {"mode": "full_history"}, monkeypatch, tmp_path)
     assert rejected == [] and run.status == "ready_to_finalize"
     return run, auth(await token(engine, run.created_by_user_id, run.company_id))
 

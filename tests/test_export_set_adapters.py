@@ -21,7 +21,7 @@ from celerp.importers.schema import CIFMode, CoverageClass, ReconciliationMeasur
 from fixtures.manager_io.support import BASIC, artifact
 from fixtures.qbo_export import build as qbo
 from fixtures.xero_export import build
-from migration_support import maker, real_engine  # noqa: F401
+from migration_support import maker, real_engine, zipped  # noqa: F401
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
@@ -417,7 +417,8 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
     from celerp.services import migrations
 
     files = list(_qbo() if source == "quickbooks_online" else _xero())
-    run, rejected = await migrate_set(real_engine, files, decisions, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(real_engine, [("export.zip", zipped(files))], decisions, monkeypatch,
+                                      tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}

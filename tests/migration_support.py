@@ -11,9 +11,11 @@ JSON description of the source it pretends to be.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import tracemalloc
 import uuid
+import zipfile
 from collections.abc import AsyncIterator, Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -232,6 +234,15 @@ class FakeSink:
 async def _chunks(data: bytes, size: int = 1024) -> AsyncIterator[bytes]:
     for i in range(0, len(data), size):
         yield data[i:i + size]
+
+
+def zipped(files: Sequence[tuple[str, bytes]], folder: str = "export") -> bytes:
+    """Several exported files packed as the one zip an upload takes."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in files:
+            z.writestr(f"{folder}/{name}", data)
+    return out.getvalue()
 
 
 async def upload_parts(*files: tuple[str, bytes], source: str | None = None):

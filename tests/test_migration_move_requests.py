@@ -14,9 +14,9 @@ import httpx
 import pytest
 
 from company_backup_support import company, member, owner, token
-from migration_support import auth, multipart, real_client, real_engine  # noqa: F401
-from test_export_set_adapters import _without, _xero
-from ui.i18n import refusal_text
+from migration_support import auth, multipart, real_client, real_engine, zipped  # noqa: F401
+from test_export_set_adapters import _xero
+from ui.i18n import refusal_text, t
 
 BASE = "/migrations/move-requests"
 
@@ -91,42 +91,41 @@ async def _owner_headers(engine) -> dict:
     return auth(await token(engine, user, await company(engine, user, "Firm books", "move-request-firm")))
 
 
-async def _draft(client, headers, files) -> dict:
-    """The export set as the upload page keeps it: checked, held as a draft."""
-    r = await client.post("/migrations/scan", headers=headers, data={"source": "xero", "check": "1"},
-                          files=multipart(*files))
-    assert r.status_code == 200 and "draft_token" in r.json(), r.text
-    return r.json()
+XERO_FILE = "xero.zip"
 
 
-def _ask(draft_token: str, **overrides) -> dict:
+async def _scan(client, headers) -> str:
+    """The Xero export scanned on the upload page, as its scan token."""
+    r = await client.post("/migrations/scan", headers=headers, data={"source": "xero"},
+                          files=multipart((XERO_FILE, zipped(_xero()))))
+    assert r.status_code == 200 and "scan_token" in r.json(), r.text
+    return r.json()["scan_token"]
+
+
+def _ask(scan_token: str, **overrides) -> dict:
     return {"operation_id": str(uuid.uuid4()), "firm_name": "Example Accounting", "client_name": "Client Ltd",
-            "reply_to": "firm@example.com", "draft_token": draft_token, **overrides}
+            "reply_to": "firm@example.com", "scan_token": scan_token, **overrides}
 
 
 @pytest.mark.asyncio
-async def test_a_firm_sends_the_open_export_set_to_the_team(real_engine, real_client, relay):
+async def test_a_firm_sends_the_scanned_file_to_the_team(real_engine, real_client, relay):
     headers = await _owner_headers(real_engine)
     assert (await real_client.get(BASE, headers=headers)).json() == {"items": []}
-    files = dict(_xero())
-    draft = await _draft(real_client, headers, files.items())
-    assert draft["checklist"]["complete"] is True
-
-    body = _ask(draft["draft_token"])
+    body = _ask(await _scan(real_client, headers))
     sent = await real_client.post(BASE, json=body, headers=headers)
     assert sent.status_code == 201, sent.text
     request_id = sent.json()["id"]
     assert sent.json()["status"] == "received"
-    # The cloud gets the request with its source, never the draft token, then every file as uploaded.
+    # The cloud gets the request with its source, never the scan token, then the file as uploaded.
     assert relay.created == [{k: body[k] for k in ("operation_id", "firm_name", "client_name", "reply_to")}
                              | {"source": "xero"}]
-    assert {(name, data) for _, name, data in relay.uploads} == set(files.items())
+    assert [(name, data) for _, name, data in relay.uploads] == [(XERO_FILE, zipped(_xero()))]
     assert relay.submits == [request_id]
 
     # A retry of the same send uploads nothing again.
     again = await real_client.post(BASE, json=body, headers=headers)
     assert again.status_code == 201 and again.json()["id"] == request_id
-    assert len(relay.uploads) == len(files)
+    assert len(relay.uploads) == 1
 
     listed = (await real_client.get(BASE, headers=headers)).json()["items"]
     assert [(r["id"], r["status"]) for r in listed] == [(request_id, "received")]
@@ -137,19 +136,16 @@ async def test_a_firm_sends_the_open_export_set_to_the_team(real_engine, real_cl
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_send_resumes_with_the_files_still_to_go(real_engine, real_client, relay):
+async def test_an_interrupted_send_resumes_and_uploads_the_file_once(real_engine, real_client, relay):
     headers = await _owner_headers(real_engine)
-    files = dict(_xero())
-    draft = await _draft(real_client, headers, files.items())
-    body = _ask(draft["draft_token"])
-    relay.fail_upload = "General Ledger.txt"
+    body = _ask(await _scan(real_client, headers))
+    relay.fail_upload = XERO_FILE
     failed = await real_client.post(BASE, json=body, headers=headers)
     assert failed.status_code == 502 and "Retry" in refusal_text(failed.json()["detail"])
     assert relay.submits == []
     resumed = await real_client.post(BASE, json=body, headers=headers)
     assert resumed.status_code == 201, resumed.text
-    names = [name for _, name, _ in relay.uploads]
-    assert sorted(names) == sorted(files) and len(names) == len(set(names))
+    assert [name for _, name, _ in relay.uploads] == [XERO_FILE]
     assert relay.submits == [resumed.json()["id"]]
 
 
@@ -159,38 +155,33 @@ async def test_a_send_is_refused_with_the_reason(real_engine, real_client, relay
     firm = await company(real_engine, user, "Firm books", "move-request-refusals")
     headers = auth(await token(real_engine, user, firm))
 
-    short = await _draft(real_client, headers, _without("General Ledger.txt"))
-    incomplete = await real_client.post(BASE, json=_ask(short["draft_token"]), headers=headers)
-    assert incomplete.status_code == 422
-    assert "General Ledger is missing" in refusal_text(incomplete.json()["detail"])
-    assert "before asking us to move this client" in refusal_text(incomplete.json()["detail"])
-    gone = await real_client.post(BASE, json=_ask("x" * 43), headers=headers)
-    assert gone.status_code == 410 and "Upload" in refusal_text(gone.json()["detail"])
-    none = await real_client.post(BASE, json=_ask(""), headers=headers)
-    assert none.status_code == 422 and "export files" in refusal_text(none.json()["detail"])
+    scan_token = await _scan(real_client, headers)
+    for no_scan in ("x" * 43, ""):
+        refused = await real_client.post(BASE, json=_ask(no_scan), headers=headers)
+        assert refused.status_code == 422
+        assert refusal_text(refused.json()["detail"]) == refusal_text(t("migration.err_upload_file_first"))
     for bad in ({"client_name": "  "}, {"firm_name": ""}, {"reply_to": "not an email"},
                 {"operation_id": "not-a-uuid"}):
-        assert (await real_client.post(BASE, json=_ask(short["draft_token"], **bad),
+        assert (await real_client.post(BASE, json=_ask(scan_token, **bad),
                                        headers=headers)).status_code == 422, bad
     assert relay.created == []
 
-    whole = await _draft(real_client, headers, _xero())
     relay.no_account = True
-    needed = await real_client.post(BASE, json=_ask(whole["draft_token"]), headers=headers)
+    needed = await real_client.post(BASE, json=_ask(scan_token), headers=headers)
     assert needed.status_code == 428 and "free Celerp account" in refusal_text(needed.json()["detail"])
     relay.no_account = False
     relay.refuse = httpx.Response(403, json={"detail": "Use your verified account email so we can reply to you"})
-    mismatch = await real_client.post(BASE, json=_ask(whole["draft_token"]), headers=headers)
+    mismatch = await real_client.post(BASE, json=_ask(scan_token), headers=headers)
     assert mismatch.status_code == 403 and "verified account email" in refusal_text(mismatch.json()["detail"])
     relay.refuse = None
 
-    # Another user's draft is not theirs to send, and only the owner asks at all.
+    # Another user's scan is not theirs to send, and only the owner asks at all.
     staff = await owner(real_engine, "staff@example.com", "Staff")
     await member(real_engine, staff, firm, "admin")
     others = auth(await token(real_engine, staff, firm, "admin"))
     some_id = str(uuid.uuid4())
     for method, path in (("get", BASE), ("post", BASE), ("post", f"{BASE}/{some_id}/withdraw")):
-        kw = {"json": _ask(whole["draft_token"])} if method == "post" else {}
+        kw = {"json": _ask(scan_token)} if method == "post" else {}
         r = await getattr(real_client, method)(path, headers=others, **kw)
         assert r.status_code == 403, (method, path)
     assert (await real_client.get(BASE)).status_code == 401

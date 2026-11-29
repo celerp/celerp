@@ -18,9 +18,9 @@ import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from company_backup_support import company, member, owner, token
-from migration_support import auth, multipart, real_client, real_engine  # noqa: F401
-from test_export_set_adapters import _without, _xero
-from ui.i18n import refusal_text
+from migration_support import auth, real_client, real_engine, zipped  # noqa: F401
+from test_export_set_adapters import _xero
+from ui.i18n import refusal_text, t
 
 MAGIC = b"CELERP-COPY\x01"
 BASE = "/migrations/export-requests"
@@ -125,7 +125,7 @@ def _ask(**overrides) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_client_uploads_the_checklist_and_the_files_join_the_migration_upload(
+async def test_a_client_uploads_the_one_file_and_it_is_scanned_as_the_migration_upload(
         real_engine, real_client, relay):
     from celerp.importers.adapters.exports import XeroAdapter
     headers = auth(await _owner_token(real_engine))
@@ -137,10 +137,9 @@ async def test_a_client_uploads_the_checklist_and_the_files_join_the_migration_u
     request_id = sent.json()["id"]
     assert "key" not in sent.text
     posted = relay.posted[0]
-    # The email lists every file the source's checklist asks for, with its menu and dates.
-    wanted = [i for i in XeroAdapter().checklist().view()["items"] if i["status"] != "not_needed"]
-    assert posted["items"] == [{"label": i["label"], "menu": i["menu"],
-                                "range": "" if i["range"] == "--" else i["range"]} for i in wanted]
+    # The email names the one file the source reads and how to export it.
+    (spec,) = XeroAdapter().artifact_specs
+    assert posted["items"] == [{"label": spec.label, "menu": XeroAdapter().accepts, "range": ""}]
     assert {k: posted[k] for k in body} == body
     secret = _decode(posted["key"])
 
@@ -148,25 +147,15 @@ async def test_a_client_uploads_the_checklist_and_the_files_join_the_migration_u
     again = await real_client.post(BASE, json=body, headers=headers)
     assert again.json()["id"] == request_id and relay.posted[1]["key"] == posted["key"]
 
-    files = dict(_without("General Ledger.txt"))
-    for name, data in files.items():
-        relay.client_uploads(request_id, secret, name, data)
+    relay.client_uploads(request_id, secret, "xero.zip", zipped(_xero()))
     listed = (await real_client.get(BASE, headers=headers)).json()["items"]
     assert listed[0]["id"] == request_id and listed[0]["readable"] is True
-    assert {f["name"] for f in listed[0]["files"]} == set(files)
+    assert [f["name"] for f in listed[0]["files"]] == ["xero.zip"]
 
     added = await real_client.post(f"{BASE}/{request_id}/add", json={}, headers=headers)
     assert added.status_code == 200, added.text
-    draft = added.json()
-    assert {u["name"] for u in draft["checklist"]["uploads"]} == set(files)
-    assert "General Ledger is missing" in " ".join(draft["checklist"]["problems"])
-    assert len(relay.downloads) == len(files)
-
-    # The rest arrives through the upload page: the draft becomes the scan.
-    ledger = dict(_xero())["General Ledger.txt"]
-    scan = await real_client.post("/migrations/scan", files=multipart(("General Ledger.txt", ledger)),
-                                  data={"source": "xero", "draft": draft["draft_token"]}, headers=headers)
-    assert scan.status_code == 200 and "scan_token" in scan.json(), scan.text
+    assert "scan_token" in added.json()     # read like any upload
+    assert len(relay.downloads) == 1
 
     revoked = await real_client.post(f"{BASE}/{request_id}/revoke", headers=headers)
     assert revoked.status_code == 200 and revoked.json()["status"] == "revoked"
@@ -175,29 +164,14 @@ async def test_a_client_uploads_the_checklist_and_the_files_join_the_migration_u
 
 
 @pytest.mark.asyncio
-async def test_added_files_join_the_draft_already_open(real_engine, real_client, relay):
-    headers = auth(await _owner_token(real_engine))
-    files = dict(_xero())
-    first = await real_client.post("/migrations/scan", headers=headers, data={"source": "xero", "check": "1"},
-                                   files=multipart(*((n, d) for n, d in files.items()
-                                                     if n != "General Ledger.txt")))
-    draft = first.json()["draft_token"]
-    request_id = (await real_client.post(BASE, json=_ask(), headers=headers)).json()["id"]
-    relay.client_uploads(request_id, _decode(relay.posted[0]["key"]), "General Ledger.txt",
-                         files["General Ledger.txt"])
-    added = await real_client.post(f"{BASE}/{request_id}/add", json={"draft_token": draft}, headers=headers)
-    assert added.status_code == 200, added.text
-    assert "scan_token" in added.json()     # the set is whole: it is read like any upload
-
-
-@pytest.mark.asyncio
 async def test_a_send_is_refused_with_the_reason(real_engine, real_client, relay):
     user = await owner(real_engine)
     firm = await company(real_engine, user, "Firm books", "export-request-refusals")
     headers = auth(await token(real_engine, user, firm))
 
-    manager = await real_client.post(BASE, json=_ask(source="manager_io"), headers=headers)
-    assert manager.status_code == 422 and "has no list of files to export" in refusal_text(manager.json()["detail"])
+    unknown = await real_client.post(BASE, json=_ask(source="no_such_program"), headers=headers)
+    assert unknown.status_code == 422
+    assert refusal_text(unknown.json()["detail"]) == refusal_text(t("migration.err_source_unavailable"))
     for bad in ({"recipient": "not an email"}, {"client_name": "  "}, {"firm_name": ""},
                 {"operation_id": "not-a-uuid"}):
         assert (await real_client.post(BASE, json=_ask(**bad), headers=headers)).status_code == 422, bad

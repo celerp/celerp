@@ -74,7 +74,7 @@ def _refusal(tmp_path, files) -> str:
     return str(refused.value)
 
 
-# ── Recognition and the checklist ────────────────────────────────────────────
+# ── Recognition ──────────────────────────────────────────────────────────────
 
 def test_a_sage50_export_set_is_recognised_by_its_columns_alone(tmp_path):
     from celerp.importers.adapters.registry import detect_adapter
@@ -100,18 +100,6 @@ def test_a_sage50_export_set_is_recognised_by_its_columns_alone(tmp_path):
 def test_a_sage50_set_in_one_zip_reads_the_same(tmp_path):
     zipped = _adapter().inspect(_set(tmp_path, [("sage50.zip", _zip(_files()))]))
     assert zipped == _adapter().inspect(_set(tmp_path, _files()))
-
-
-def test_the_checklist_lists_every_template_and_report_with_its_menu():
-    view = _adapter().checklist().view()
-    items = {i["kind"]: i for i in view["items"]}
-    assert set(items) == {"chart", "customers", "vendors", "items", "employees", "general", "sales", "receipts",
-                          "purchases", "payments", "trial_balance", "aged_receivables", "aged_payables"}
-    assert items["sales"]["menu"] == "File > Select Import/Export > Accounts Receivable > Sales Journal > Export"
-    assert items["trial_balance"]["menu"].startswith("Reports & Forms > General Ledger")
-    assert {k for k, i in items.items() if i["status"] == "missing"} == {"chart", "trial_balance"}
-    assert "Include Headings" in view["warning"]
-    assert "Peachtree" in _adapter().accepts and "Include Headings" in _adapter().accepts
 
 
 def test_other_column_names_filled_applied_lines_and_four_digit_years_read_the_same(tmp_path):
@@ -522,19 +510,16 @@ def _route_cases() -> dict[str, tuple[list[tuple[str, bytes]], str]]:
 @pytest.mark.parametrize("source", [None, "sage50"])
 async def test_each_damaged_set_posted_to_the_scan_route_is_refused_by_name(client, monkeypatch, tmp_path, case,
                                                                            source):
-    """A damaged export set is never a server error. A set Celerp recognises is kept as a draft
-    whose problems give the refusal, so the user can replace the one file; nothing is imported."""
+    """A damaged export set is never a server error: the upload is refused with the reason
+    naming what is wrong, and nothing is imported."""
     from celerp.config import settings
     from migration_support import scan_upload
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     files, refusal = _route_cases()[case]
     r = await scan_upload(client, _zip(files), name="sage50.zip", source=source)
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert "scan_token" not in body
-    assert body["checklist"]["complete"] is False
-    assert any(refusal in problem for problem in body["checklist"]["problems"]), body["checklist"]["problems"]
+    assert r.status_code == 422, r.text
+    assert refusal in refusal_text(r.json()["detail"])
 
 
 @pytest.mark.asyncio
@@ -571,7 +556,7 @@ async def test_a_sage50_set_migrates_with_every_check_passing(real_engine, monke
     """The set migrates through the real runner with nothing rejected: the ledger ties out
     against every exported trial balance, and open receivables and payables against the aged
     reports, per customer, vendor and document."""
-    run, rejected = await migrate_set(real_engine, list(_files()), {**decisions, "mappings": {"currency": "ETB"}},
+    run, rejected = await migrate_set(real_engine, [("sage50.zip", _zip(_files()))], {**decisions, "mappings": {"currency": "ETB"}},
                                       monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)

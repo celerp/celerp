@@ -19,7 +19,7 @@ import openpyxl
 
 from fixtures.xero_snapshot.build import (  # noqa: F401 - the export set's users read the model here too
     BANK_CONTACT, BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books,
-    Document, month_ends, simulate,
+    Document, Posting, month_ends, simulate,
 )
 
 BATCH = 500
