@@ -21,7 +21,7 @@ from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.express import build
 from fixtures.manager_io.support import artifact
-from migration_support import real_engine  # noqa: F401 - fixture
+from migration_support import assert_rebuilds_from_ledger, real_engine  # noqa: F401 - fixture
 from test_migration_e2e import _passing, migrate
 from ui.i18n import t
 
@@ -353,7 +353,8 @@ def test_express_account_group_unknown_refused():
 @pytest.mark.asyncio
 async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, tmp_path):
     """The backup reads into the books stated here; the trial balances are GLBAL's own figures,
-    and the backup migrates through the real runner with every reconciliation check passing."""
+    and the backup migrates through the real runner with every reconciliation check passing;
+    replaying the ledger gives back the records stored."""
     book = _book(tmp_path)
     assert (book.source_system, book.company_name, book.base) == ("express", build.COMPANY_THAI, "THB")
     accounts = book.accounts
@@ -420,6 +421,7 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
     _passing(run)
     keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
     assert {"1120@2026-02-28", "4100@2026-02-28", "5100@2026-02-28"} <= keys
+    await assert_rebuilds_from_ledger(real_engine, run.company_id)
 
 
 def test_express_zip_folder_same_book_as_backup(tmp_path):

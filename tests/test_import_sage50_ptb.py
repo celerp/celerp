@@ -18,6 +18,7 @@ from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
 from fixtures.sage50_ptb import build
 from migration_support import (  # noqa: F401 - fixtures
+    assert_rebuilds_from_ledger,
     migration_env,
     multipart,
     real_client,
@@ -252,13 +253,15 @@ def test_ptb_trial_balance_reconciles(tmp_path):
 @pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2025-01-31"}])
 async def test_ptb_migrates_and_ties_to_every_period_close(real_engine, monkeypatch, tmp_path, decisions):
     """The backup migrates through the real runner with nothing rejected, and the ledger ties
-    out against Sage 50's closing balance of every account at each period end in use."""
+    out against Sage 50's closing balance of every account at each period end in use; replaying
+    the ledger gives back the records stored."""
     run, rejected = await migrate(real_engine, build.ptb(), "Books.ptb", {**decisions, "mappings": {"currency": "ETB"}},
                                   monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
     keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
     assert {"10200@2025-02-28", "50000@2025-02-28", "11000@2025-02-28"} <= keys
+    await assert_rebuilds_from_ledger(real_engine, run.company_id)
 
 
 # ── What each special transaction is, from its own fields ────────────────────
