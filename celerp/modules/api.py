@@ -26,8 +26,10 @@ from celerp.importers.adapters.exports.book import (  # noqa: F401  (re-exported
     GLJournal,
     GLLine,
     Item,
+    LineTax,
     StockHolding,
     TaxCode,
+    one_tax,
 )
 from celerp.importers.adapters.express import container, dbf, lzw, mapping  # noqa: F401
 from celerp.importers.adapters.express.book import read_express, write_tables  # noqa: F401

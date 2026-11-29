@@ -436,3 +436,30 @@ def test_module_api_reexports_express_format():
     assert api.read_express is express_book.read_express and api.write_tables is express_book.write_tables
     for module in ("mapping", "dbf", "container", "lzw"):
         assert getattr(api, module) is getattr(express, module), module
+
+
+def test_module_api_reexports_every_book_field_type():
+    """A module builds a Book from celerp.modules.api alone: every record type a field of a
+    re-exported record holds (inside lists, dicts and optionals too), and the helper that
+    builds a line's taxes, is re-exported as the same object."""
+    import dataclasses
+    import typing
+
+    from celerp.importers.adapters.exports import book as book_records
+    from celerp.modules import api
+
+    seen: set[type] = set()
+
+    def walk(tp):
+        for arg in typing.get_args(tp):
+            walk(arg)
+        if dataclasses.is_dataclass(tp) and tp not in seen:
+            seen.add(tp)
+            for hint in typing.get_type_hints(tp).values():
+                walk(hint)
+
+    walk(api.Book)
+    assert {"Book", "DocLine", "LineTax"} <= {tp.__name__ for tp in seen}
+    for tp in seen:
+        assert getattr(api, tp.__name__, None) is tp, tp.__name__
+    assert api.one_tax is book_records.one_tax
