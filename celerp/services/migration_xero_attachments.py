@@ -63,13 +63,17 @@ from ui.i18n import refusal_text, t
 logger = logging.getLogger(__name__)
 
 KINDS = ("Invoices", "CreditNotes")
-PAGE_SIZE = 100  # Xero's page size for its paged lists and the journal list
+PAGE_SIZE = 100  # Xero's page size for its paged lists
 ATTACHMENTS, SNAPSHOT = "attachments", "snapshot"
 SNAPSHOT_FILE = "xero-snapshot.json"
-# The order a snapshot reads them in: the trial balance dates come from the journals.
+# The order a snapshot reads them in: the trial balance dates come from the records before it.
 SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
-                      "Payments", "ManualJournals", "Journals", "Reports/TrialBalance")
-PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "ManualJournals")
+                      "Payments", "BankTransactions", "ManualJournals", "Overpayments", "Prepayments",
+                      "Reports/TrialBalance")
+PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
+         "Prepayments")
+# Xero may refuse these under the granted access; the year end adjustment then covers them.
+REFUSABLE = ("Overpayments", "Prepayments")
 TRIAL_BALANCE = "Reports/TrialBalance"
 LIVE = ("signing_in", "fetching", "waiting")
 OPEN = (*LIVE, "confirming")  # holds Xero access at the relay; "confirming" waits for the owner
@@ -454,9 +458,11 @@ class _Fetch:
         store.delete_scan(self.scan_token)
         raise _Pause
 
-    async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35) -> httpx.Response:
+    async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35,
+                    refusable: bool = False) -> httpx.Response:
         """One read through the relay. A Xero limit pauses the fetch until it resets; a
-        refusal the relay explains ends it with that reason; anything else retries later."""
+        refusal the relay explains ends it with that reason; a 403 is returned when
+        *refusable*; anything else retries later."""
         try:
             response = await cloud_entitlement.authenticated_request("GET", path, params=params, total_s=total_s)
         except (httpx.HTTPError, TimeoutError):
@@ -474,6 +480,8 @@ class _Fetch:
         if response.status_code in (404, 409):
             await self.fail(t("migration.xero_snapshot_not_granted") if self.snapshot
                             else _detail(response) or t("migration.xero_att_ended"))
+        if response.status_code == 403 and refusable:
+            return response
         if response.status_code != 200:
             await self.retry_later()
         return response
@@ -544,8 +552,6 @@ class _Fetch:
         """The parameters of the read at cursor *value*, or None when the resource is read."""
         if resource in PAGED:
             return {"page": str(value or 1)}
-        if resource == "Journals":
-            return {"offset": str(value or 0)}
         if resource == TRIAL_BALANCE:
             dates = self._year_ends()
             return {"date": dates[value or 0].isoformat()} if (value or 0) < len(dates) else None
@@ -553,34 +559,30 @@ class _Fetch:
 
     def _next(self, resource: str, value, body: dict):
         """The cursor after a read of *body*, or None when it was the resource's last read:
-        a paged list or the journal list ends at the first read short of PAGE_SIZE; the next
-        journal read starts at the highest JournalNumber read."""
+        a paged list ends at the first read short of PAGE_SIZE. The earliest record date
+        seen sets the first trial balance date."""
         rows = body.get("Organisations" if resource == "Organisation" else resource)
         rows = rows if isinstance(rows, list) else []
         if resource == "Organisation" and rows and isinstance(rows[0], dict):
             month, day = rows[0].get("FinancialYearEndMonth"), rows[0].get("FinancialYearEndDay")
             if isinstance(month, int) and isinstance(day, int) and 1 <= month <= 12 and 1 <= day <= 31:
                 self.progress["year_end"] = [month, day]
-        if resource == "Journals":
-            from celerp.connectors.xero import xero_when
-            journals = [j for j in rows if isinstance(j, dict)]
-            seen = [w.date().isoformat() for w in map(xero_when, (j.get("JournalDate") for j in journals)) if w]
-            if self.progress.get("first_journal"):
-                seen.append(self.progress["first_journal"])
-            if seen:
-                self.progress["first_journal"] = min(seen)
-            numbers = [j["JournalNumber"] for j in journals if isinstance(j.get("JournalNumber"), int)]
-            offset = int(value or 0)
-            return max(numbers) if len(rows) >= PAGE_SIZE and numbers and max(numbers) > offset else None
         if resource in PAGED:
+            from celerp.connectors.xero import xero_when
+            seen = [w.date().isoformat() for w in map(xero_when, (r.get("Date") for r in rows if isinstance(r, dict)))
+                    if w]
+            if self.progress.get("first_date"):
+                seen.append(self.progress["first_date"])
+            if seen:
+                self.progress["first_date"] = min(seen)
             return int(value or 1) + 1 if len(rows) >= PAGE_SIZE else None
         if resource == TRIAL_BALANCE:
             return int(value or 0) + 1
         return None
 
     def _year_ends(self) -> list[date]:
-        """The financial year ends from the earliest journal through the last one before today."""
-        year_end, first = self.progress.get("year_end"), self.progress.get("first_journal")
+        """The financial year ends from the earliest record through the last one before today."""
+        year_end, first = self.progress.get("year_end"), self.progress.get("first_date")
         if not year_end or not first:
             return []
         (month, day), first, today = year_end, date.fromisoformat(first), self.now.date()
@@ -598,7 +600,17 @@ class _Fetch:
             if params is None:
                 index, value = index + 1, None
                 continue
-            response = await self.relay(f"/xero-attachments/{self.cloud_id}/api/{resource}", params)
+            response = await self.relay(f"/xero-attachments/{self.cloud_id}/api/{resource}", params,
+                                        refusable=resource in REFUSABLE)
+            if response.status_code == 403:
+                if not await self.still_live():
+                    raise _Pause
+                self.progress["unreadable"] = [*self.progress.get("unreadable", []), resource]
+                index, value = index + 1, None
+                self.progress["cursor"] = {"index": index, "value": value}
+                if not await self.save(progress=self.progress, next_attempt_at=None):
+                    return
+                continue
             try:
                 body = response.json()
             except ValueError:
@@ -650,7 +662,8 @@ class _Fetch:
         await self.store(SNAPSHOT_FILE, {
             "kind": "xero-snapshot", "organisation_id": self.tenant_id,
             "fetched_at": datetime.now(timezone.utc).isoformat(),
-            "progress": {r: len(p) for r, p in pages.items()}, "pages": pages})
+            "progress": {r: len(p) for r, p in pages.items()}, "pages": pages,
+            "unreadable": self.progress.get("unreadable", [])})
         try:
             await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
         except store.ScanStoreError as exc:
