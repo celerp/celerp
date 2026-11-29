@@ -183,33 +183,42 @@ class _Reader:
         receivable, payable = book.controlled("receivable"), book.controlled("payable")
         journals: dict[int, GLJournal] = {}
         non_posting: set[int] = set()
-        for table in self.reader.tables:
-            if not table.endswith(LINES) or table == AUDIT:
-                continue
+        lines = [(table, r) for table in self.reader.tables if table.endswith(LINES) and table != AUDIT
+                 for r in self.rows(table)]
+        # An inventory posting names only the line it values (its target); that line gives its transaction.
+        targets = {r["target_id"]: (table, r) for table, r in lines
+                   if "transaction_id" in r and r.get("target_id") is not None}
+        for table, r in lines:
+            if "transaction_id" not in r:
+                if r.get("target_id") not in targets:
+                    self.book.rejected[table] = self.book.rejected.get(table, 0) + 1
+                    continue
+                table, line = targets[r["target_id"]]
+                r = {**r, "transaction_id": line["transaction_id"], "doc_num": line.get("doc_num"),
+                     "transaction_date": line["transaction_date"]}
             source = table.removeprefix("abmc_").removesuffix(LINES)
-            for r in self.rows(table):
-                transaction_id, number = r["transaction_id"], r.get("doc_num") or str(r["transaction_id"])
-                if r.get("is_no_post_bool"):
-                    non_posting.add(transaction_id)
-                    continue
-                if r.get("amount_amt") is None:
-                    continue
-                amount = money(str(r["amount_amt"]), f"{number} ({r['transaction_date']})")
-                if not amount:
-                    continue
-                account_id = r["account_id"]
-                if account_id not in self.codes:
-                    raise ScanError(t("migration.err_qbd_unknown_account",
-                                      transaction=f"{number} ({r['transaction_date']})",
-                                      account=self.listed.get(account_id, str(account_id))))
-                code = self.codes[account_id]
-                j = journals.get(transaction_id)
-                if j is None:
-                    j = journals[transaction_id] = GLJournal(f"J:{transaction_id}", number, r["transaction_date"],
-                                                             source, GENERAL_JOURNAL, "", "", "", book.base, [])
-                contact = (self.customers.get(r.get("customer_id")) if code in receivable
-                           else self.vendors.get(r.get("vendor_id")) if code in payable else None)
-                j.lines.append(GLLine(code, -amount, None, r.get("memo") or "", contact=contact))
+            transaction_id, number = r["transaction_id"], r.get("doc_num") or str(r["transaction_id"])
+            if r.get("is_no_post_bool"):
+                non_posting.add(transaction_id)
+                continue
+            if r.get("amount_amt") is None or r.get("account_id") is None:
+                continue  # a subtotal line names no account and posts nothing
+            amount = money(str(r["amount_amt"]), f"{number} ({r['transaction_date']})")
+            if not amount:
+                continue
+            account_id = r["account_id"]
+            if account_id not in self.codes:
+                raise ScanError(t("migration.err_qbd_unknown_account",
+                                  transaction=f"{number} ({r['transaction_date']})",
+                                  account=self.listed.get(account_id, str(account_id))))
+            code = self.codes[account_id]
+            j = journals.get(transaction_id)
+            if j is None:
+                j = journals[transaction_id] = GLJournal(f"J:{transaction_id}", number, r["transaction_date"],
+                                                         source, GENERAL_JOURNAL, "", "", "", book.base, [])
+            contact = (self.customers.get(r.get("customer_id")) if code in receivable
+                       else self.vendors.get(r.get("vendor_id")) if code in payable else None)
+            j.lines.append(GLLine(code, -amount, None, r.get("memo") or "", contact=contact))
         book.skipped[NON_POSTING] += len(non_posting - journals.keys())
         if not book.skipped[NON_POSTING]:
             del book.skipped[NON_POSTING]

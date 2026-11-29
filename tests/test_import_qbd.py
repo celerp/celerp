@@ -331,6 +331,55 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
     assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table=table), 3)]
 
 
+def _with_inventory(target_id: int, ending: str) -> dict:
+    """The invented company with an inventory asset and cost of goods sold, and the stock an
+    invoice line sold (the line `target_id` names) moved between them at 200.00. The invoice's
+    income line carries target 500; each account ends at `ending` (signed for the asset)."""
+    tables = company_rows()
+    tables["abmc_account_user"] += [
+        {**tables["abmc_account_user"][1], "account_id": 20, "account_num": "1300", "name": "Inventory Asset",
+         "type": 2},
+        {**tables["abmc_account_user"][5], "account_id": 21, "account_num": "5000", "name": "Cost of Goods Sold",
+         "type": 11}]
+    tables["abmc_account_internal"] += [{"account_id": 20, "special_type": 0, "ending_balance_amt": Decimal(ending)},
+                                        {"account_id": 21, "special_type": 0, "ending_balance_amt": -Decimal(ending)}]
+    _line(tables, "abmc_invoice_lineitem", 100, 15)["target_id"] = 500
+    tables["abmc_invoice_inventory_lineitem"] = [
+        {"target_id": target_id, "account_id": 20, "amount_amt": Decimal("200.00"), "memo": None},
+        {"target_id": target_id, "account_id": 21, "amount_amt": Decimal("-200.00"), "memo": None}]
+    return tables
+
+
+def test_qbd_inventory_posts_into_the_line_it_values(tmp_path, monkeypatch):
+    """An inventory posting carries no transaction of its own: it names the invoice line whose
+    stock it moves, and posts into that invoice's journal on its date."""
+    book = _synthetic(tmp_path, monkeypatch, _with_inventory(500, "200.00"))
+    [invoice] = [j for j in book.journals if j.key == "J:100"]
+    assert (invoice.number, invoice.date, invoice.source) == ("1001", date(2026, 1, 10), "invoice")
+    assert sorted((ln.account, ln.amount) for ln in invoice.lines) == [
+        ("1200", Decimal("500.00")), ("1300", Decimal("-200.00")),
+        ("4000", Decimal("-500.00")), ("5000", Decimal("200.00"))]
+    assert not book.rejected
+
+
+def test_qbd_inventory_without_its_line_is_rejected(tmp_path, monkeypatch):
+    """An inventory posting whose line is not in the file posts nothing and is counted as a record
+    openqbw could not place, so the coverage lists it as a blocker."""
+    book = _synthetic(tmp_path, monkeypatch, _with_inventory(999, "0"))
+    assert book.rejected == {"abmc_invoice_inventory_lineitem": 2}
+    assert "1300" not in _posted(book)
+
+
+def test_qbd_subtotal_line_posts_nothing(tmp_path, monkeypatch):
+    """A subtotal line names no account: it is not a posting, and the invoice reads as without it."""
+    tables = company_rows()
+    tables["abmc_invoice_lineitem"].append(
+        {**_line(tables, "abmc_invoice_lineitem", 100, 15), "account_id": None, "memo": "Subtotal"})
+    [invoice] = [j for j in _synthetic(tmp_path, monkeypatch, tables).journals if j.key == "J:100"]
+    assert [(ln.account, ln.amount) for ln in invoice.lines] == [("1200", Decimal("500.00")),
+                                                                 ("4000", Decimal("-500.00"))]
+
+
 # ── The books must tie to the file ────────────────────────────────────────────
 
 def test_qbd_transaction_not_balancing_refused(tmp_path, monkeypatch):
