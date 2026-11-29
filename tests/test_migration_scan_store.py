@@ -332,6 +332,24 @@ async def test_scan_token_is_scoped_expiring_and_tamper_safe(client, session, mi
     assert (await session.execute(select(func.count()).select_from(MigrationRun))).scalar_one() == 1
 
 
+async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserve(migration_env):
+    """A reserved scan takes parts only from the login that reserved it; another login, or the
+    token of an uploaded scan (never reserved), is told the scan has expired."""
+    from celerp.services import migration_scan_store as store
+
+    owner, other = ("user", uuid.uuid4()), ("user", uuid.uuid4())
+    token = store.reserve(owner)
+    store.write_part(token, "Invoices.json", b"[]", owner=owner)
+    uploaded = (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
+    for refused_token, refused_owner in ((token, other), (uploaded, owner)):
+        for call in (lambda: store.write_part(refused_token, "Invoices.json", b"[]", owner=refused_owner),
+                     lambda: store.read_parts(refused_token, owner=refused_owner)):
+            with pytest.raises(store.ScanStoreError) as exc:
+                call()
+            assert (exc.value.status_code, exc.value.detail) == (410, EXPIRED)
+    assert store.read_parts(token, owner=owner) == {"Invoices.json": b"[]"}
+
+
 @pytest.mark.asyncio
 async def test_migration_source_retention_and_cleanup(real_engine, migration_env, monkeypatch):
     from celerp.services import migration_scan_store as store
