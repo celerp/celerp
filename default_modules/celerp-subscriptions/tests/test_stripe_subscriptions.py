@@ -277,6 +277,23 @@ async def test_takeover_bills_from_next_period(stripe_company, subscriptions_run
     assert celerp_bills and min(d["service_start"] for d in celerp_bills) >= "2026-04-01"
 
 
+async def test_takeover_next_bill_date_is_celerps_first_period(stripe_company, subscriptions_running, monkeypatch):
+    """With the March invoice not yet in from Stripe, March is still Stripe's to bill after the
+    takeover: the agreement and the due list both name April as the next bill date."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    co.relay.add(subscription())
+    assert (await sync(co, "subscriptions")).ok
+    eid = (await agreement_of(co, "sub_1"))["entity_id"]
+
+    assert (await _take_over(co, eid)).status_code == 200
+    rows = (await co.api.get("/subscriptions", headers=co.headers)).json()["items"]
+    assert [r["next_bill_date"] for r in rows if r.get("id") == eid] == ["2026-04-01"]
+    due = (await co.api.get("/subscriptions/due", headers=co.headers)).json()
+    assert due["total"] == 0 and due["next_bill_date"] == "2026-04-01"
+
+
 async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(stripe_company, subscriptions_running, monkeypatch):
     import re
     co = stripe_company

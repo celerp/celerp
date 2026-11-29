@@ -1,5 +1,5 @@
 {
-  "celerp-accounting": "a06d46b3c26e0de2364d540a6b1b1db649c5ca6a3e1cff141753b13682686668",
+  "celerp-accounting": "5d25417cdb0e68cde3ac153a1116e4ca5b03ab3840239e66fa0ec205f3493fd3",
   "celerp-admin": "d79467b54b5677b6cb7d0c725ac4a08f3ae9f60d5fcea5802d1dba5c957b69ac",
   "celerp-ai": "20393ba55f2e70a089d28108704ab7a3c3acfd45296bd589bcd1a08b70478bb5",
   "celerp-backup": "e5fab45a97f38ad7fff7f56a6e18c865aaa25c590acc8dbb0d01aaa4ae5b45c6",
@@ -12,6 +12,6 @@
   "celerp-labels": "99cdd9ff20077d7bef7ad7d1c178526a04ea87d905e8d5bb3baaa5ea6f6d51da",
   "celerp-manufacturing": "9cedec99801fd9f3a00671ea06e6c2aa109d66f5dec08ee2af07e45fd4757268",
   "celerp-reports": "58014a15b2a1d90f55f24a7723619a4539d78813442e8f7e38775c458bfce6b0",
-  "celerp-subscriptions": "f015167ac52f07348d5cf173bbbe0d239ea5c80900f63542b0f361a78568c1ec",
+  "celerp-subscriptions": "ece931c970dc3c06d4852c6594b88c5c6368d59c2dd68fdf6baeeff8c9bc6c3d",
   "celerp-verticals": "95f4e04c5602d64f43f2cf274e5f66be69b0844b05ce0d54012d8c108815af96"
 }

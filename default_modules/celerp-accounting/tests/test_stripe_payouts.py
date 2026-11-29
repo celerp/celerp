@@ -155,6 +155,24 @@ async def test_payout_failed_after_post_reverses(stripe_company, accounting_runn
     assert await _balance(co, operating) == 0
     assert await _balance(co, stripe_bank) == 0
 
+    # Stripe sending the failure again moves nothing back a second time.
+    co.relay.change("payout.failed", co.relay.objects["po_1"])
+    again = await sync(co, "journals")
+    assert again.ok and (again.created, again.skipped, again.attention) == (0, 1, [])
+    assert await _balance(co, operating) == 0
+
+
+async def test_payout_not_paid_yet_waits(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000, status="in_transit"))
+
+    result = await sync(co, "journals")
+
+    assert result.ok and (result.created, result.skipped, result.attention) == (0, 1, [])
+    assert await _balance(co, operating) == 0
+    assert await _balance(co, stripe_bank) == 0
+
 
 async def _turn_accounting(co, on: bool) -> None:
     """Turn Accounting on or off for the company."""
