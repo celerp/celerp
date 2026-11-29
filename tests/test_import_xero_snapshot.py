@@ -373,6 +373,25 @@ async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_cli
     assert (await _view(real_client, second, other))["status"] == "fetching"
 
 
+async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, real_client, relay, data_dir):
+    """A part Xero refused stays passed over when the fetch pauses on the next part and
+    resumes: it is asked for once and recorded once."""
+    from celerp.services import migration_scan_store as store
+    boss, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.status_for["Overpayments"] = 403
+    relay.limit_at[("Prepayments", "1")] = httpx.Response(429, headers={"retry-after": "30"})
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    assert (await _view(real_client, fetch_id, headers))["status"] == "fetching"
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=31))
+    assert done["status"] == "done", done
+    asked = [path for method, path in relay.calls if method == "GET" and path.endswith("/Overpayments")]
+    assert len(asked) == 1
+    snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
+    assert snapshot["unreadable"] == ["Overpayments"]
+
+
 async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, data_dir, books):
     _, _, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)

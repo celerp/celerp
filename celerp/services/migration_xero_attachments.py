@@ -603,8 +603,6 @@ class _Fetch:
             response = await self.relay(f"/xero-attachments/{self.cloud_id}/api/{resource}", params,
                                         refusable=resource in REFUSABLE)
             if response.status_code == 403:
-                if not await self.still_live():
-                    raise _Pause
                 self.progress["unreadable"] = [*self.progress.get("unreadable", []), resource]
                 index, value = index + 1, None
                 self.progress["cursor"] = {"index": index, "value": value}
