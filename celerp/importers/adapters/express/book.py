@@ -240,6 +240,21 @@ def read_express(tables: Tables) -> Book:
     return book
 
 
+def coverage_counts(tables: Tables, book: Book, other_files: int) -> Counter:
+    """The records the tables hold that `book` does not carry, by coverage label: each table
+    outside the mapping by its name, the files that are not tables, VAT register entries of no
+    document, stock of an item not in the stock list, and receivable or payable records of a kind
+    the mapping does not read."""
+    counts = Counter({stem: len(rows) for stem, rows in tables.items() if stem not in mapping.FIELDS})
+    counts[mapping.OTHER_FILE] += other_files
+    numbers = {key.partition(":")[2] for key in book.documents}
+    counts[mapping.UNMATCHED_VAT] += sum(r["DOCNUM"] not in numbers for r in tables.get("ISVAT", []))
+    counts[mapping.UNKNOWN_ITEM_STOCK] += sum(r["STKCOD"] not in book.items for r in tables.get("STLOC", []))
+    counts[mapping.OTHER_RECORD] += sum((table, r["RECTYP"]) not in mapping.DOC_TYPES
+                                        for table in ("ARTRN", "APTRN") for r in tables.get(table, []))
+    return +counts
+
+
 # ── Writing ──────────────────────────────────────────────────────────────────
 
 BLANK = {"C": "", "N": ZERO, "B": ZERO, "D": None, "L": None}
