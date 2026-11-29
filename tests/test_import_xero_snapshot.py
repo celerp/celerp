@@ -19,7 +19,9 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -343,22 +345,26 @@ async def test_xero_snapshot_fetch_pages_and_resumes_on_429(real_engine, real_cl
     assert relay.reads == _every_read(books)  # every page once, in order, from page 3 on after the pause
 
 
-async def test_snapshot_journals_offset_paging_ends(real_engine, real_client, relay, data_dir, books):
-    _, _, headers = await _company_owner(real_engine)
+async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_client, relay, data_dir, scanned):
+    """Xero may refuse overpayments or prepayments under the granted access: the fetch
+    records the part as not readable and goes on, and the scan still opens."""
+    from celerp.services import migration_scan_store as store
+    boss, _, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
-    assert (await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc)))["status"] == "done"
-    journals = [p for r, p in relay.reads if r == "Journals"]
-    expected = [page["params"] for page in build.pages(books)["Journals"]]
-    assert journals == expected and journals[0] == {"offset": "0"} and len(journals) == 18
+    relay.status_for["Prepayments"] = 403
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and scanned == ["scan_reserved"], done
+    assert not [r for r, _ in relay.reads if r == "Prepayments"]
+    assert [r for r, _ in relay.reads if r == "Overpayments"]
+    snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
+    assert snapshot["unreadable"] == ["Prepayments"] and snapshot["pages"]["Prepayments"] == []
 
-    # A journal count that is a whole number of pages ends at the empty read after it.
-    books.journals = sorted(books.journals, key=lambda j: j.number)[:200]
-    relay.held = build.records(books)
-    relay.reads.clear()
+    # Any other resource refused is not skipped: the fetch waits and reads it again.
     _, _, other = await _company_owner(real_engine, "other@example.com")
+    relay.status_for = {"Payments": 403}
     second = await _confirmed(real_client, relay, other)
-    assert (await _run_out(real_client, second, other, datetime.now(timezone.utc)))["status"] == "done"
-    assert [p for r, p in relay.reads if r == "Journals"] == [{"offset": "0"}, {"offset": "100"}, {"offset": "200"}]
+    await _advance(second, datetime.now(timezone.utc))
+    assert (await _view(real_client, second, other))["status"] == "fetching"
 
 
 async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, data_dir, books):
@@ -535,7 +541,11 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
     deleted = sum(d.status == "Deleted" for d in books.documents)
     assert deleted and book.skipped[xero.DELETED] == deleted
     assert len(book.documents) + deleted == len(books.documents)  # voided and draft ones carried
-    assert len(book.journals) == len(books.journals)
+    # Every record posts its own journal but a transfer, which the trial balance adjustment
+    # at each year end carries instead.
+    transfers = sum(j.source == "Bank Transfer" for j in books.journals)
+    assert transfers and book.skipped[xero.TRANSFER] == 2 * transfers
+    assert len(book.journals) == len(books.journals) - transfers + len(build.YEAR_ENDS)
     assert sorted(book.trial_balances) == build.YEAR_ENDS
     for on in build.YEAR_ENDS:
         # Balances from the first record: Xero's year-to-date figures rolled up, equal to the ledger's.
@@ -543,6 +553,78 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
             {c: v for c, v in books.balances(on).items() if v}
     assert XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books))).matched
     assert not XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books, kind="qbo-export"))).matched
+
+
+ADJUSTMENT = "Xero balance adjustment"
+
+
+def _adjustments(book) -> dict[date, list[tuple[str, Decimal]]]:
+    out = {}
+    for j in book.journals:
+        if j.source == ADJUSTMENT:
+            assert j.date not in out and j.reference == ADJUSTMENT and sum(ln.amount for ln in j.lines) == 0
+            out[j.date] = sorted((ln.account, ln.amount) for ln in j.lines)
+    return out
+
+
+def _rebuilt(book, on: date) -> dict[str, Decimal]:
+    out: dict[str, Decimal] = defaultdict(Decimal)
+    for j in book.journals:
+        if j.date <= on:
+            for ln in j.lines:
+                out[ln.account] += ln.amount
+    return {c: v for c, v in out.items() if v}
+
+
+def test_fully_explained_snapshot_needs_no_adjustment(tmp_path):
+    """Books whose every line comes from a record the API lists rebuild to Xero's trial
+    balance at each year end with no adjustment: the adjustment never hides a record read wrong."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate(transfers=False)
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert _adjustments(book) == {}
+    for on in build.YEAR_ENDS:
+        assert _rebuilt(book, on) == {c: v for c, v in books.balances(on).items() if v}
+
+
+def test_fx_revaluation_adjusts_exact_lines(tmp_path):
+    """A revaluation Xero posts but does not list is carried by one adjustment at the year
+    end it falls in, with exactly its lines, and nothing at any other year end."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.simulate(transfers=False)
+    on = date(2024, 12, 31)
+    books.post(on, "Currency Revaluation", [build.Posting("091", Decimal("-37.21"), "Unrealised currency loss"),
+                                            build.Posting("499", Decimal("37.21"), "Unrealised currency loss")])
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    assert _adjustments(book) == {on: [("091", Decimal("-37.21")), ("499", Decimal("37.21"))]}
+
+
+def test_transfers_reconcile_by_adjustment(tmp_path, books):
+    """Transfers between bank accounts are not readable as a whole: each year end's
+    adjustment carries that year's per account, and the findings name every line."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.importers.schema import CoverageClass
+    artifacts = _artifacts(tmp_path, build.snapshot(books))
+    book = read_xero(artifacts)
+    expected, start = {}, date.min
+    for on in build.YEAR_ENDS:
+        moved: dict[str, Decimal] = defaultdict(Decimal)
+        for j in books.journals:
+            if j.source == "Bank Transfer" and start < j.on <= on:
+                for p in j.postings:
+                    moved[p.account] += p.amount
+        expected[on], start = sorted((c, v) for c, v in moved.items() if v), on
+    assert _adjustments(book) == expected
+    for on in build.YEAR_ENDS:
+        assert _rebuilt(book, on) == {c: v for c, v in books.balances(on).items() if v}
+    row = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == ADJUSTMENT)
+    names = {c: n for c, n, _, _ in build.CHART}
+    assert row.coverage_class == CoverageClass.MAPPED_WITH_LOSS and row.count == len(build.YEAR_ENDS)
+    assert "do not share" in row.note or "does not share" in row.note
+    for on, lines in expected.items():
+        for code, amount in lines:
+            assert f"{on.isoformat()}: {code} {names[code]} {amount}" in row.note
 
 
 def _first_invoice(payload: dict) -> dict:
