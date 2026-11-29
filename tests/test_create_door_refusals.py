@@ -214,6 +214,20 @@ async def test_work_center_labor_rate_no_float_keeps_is_refused_naming_it():
     assert "99999999999999.99" in json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
 
 
+async def test_contact_default_credit_limit_is_sent_as_typed_or_refused_naming_it():
+    """The default credit limit is a typed amount: one a stored float keeps is sent exactly,
+    one it would change is refused naming it, and nothing is saved."""
+    patch_defaults = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_contact_defaults", new=patch_defaults), \
+         patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])):
+        kept = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "1234567.89"})
+        refused = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "99999999999999.99"})
+    assert kept.status_code == 200
+    assert [c.args[1]["default_credit_limit"] for c in patch_defaults.await_args_list] == [1234567.89]
+    assert refused.status_code == 422 and "99999999999999.99" in refused.text
+
+
 # ── Reorder to a purchase order (J7) ───────────────────────────────────────
 
 _UNITS = [{"name": "piece", "decimals": 0}, {"name": "kg", "decimals": 2}, {"name": "bag"}]
