@@ -8,6 +8,8 @@ every general ledger journal, the sales invoices and purchase bills with their s
 and each account's balance at the start of the year and at every period end in use, as GLBAL
 states them. A journal whose voucher is an invoice's or bill's number is the journal that posts
 it. Reading is pure: what the tables hold beyond the mapping is counted by coverage_counts.
+Writing gives back tables that read into the same books: codes Express keys records by are
+made up where the books keep names (contacts, departments, bank accounts).
 """
 
 from __future__ import annotations
@@ -46,6 +48,11 @@ Tables = dict[str, list[dict]]
 
 def tax_code_name(rate: Decimal) -> str:
     return f"VAT {rate.normalize():f}%"
+
+
+def _sequence(card: dict) -> str:
+    """A stock card line's place in its document: SEQNUM in number order, padded or not."""
+    return card["SEQNUM"].strip().rjust(3)
 
 
 def _contact(row: dict, name: str, role: str) -> Contact:
@@ -154,7 +161,7 @@ class _Reader:
                 if j is not None:
                     self.controls(j, doc_type, total, tax)
                     j.kind, j.invoice, j.contact, j.document = KINDS[doc_type], number, contact, key
-                lines = [self.line(c, j, doc_type) for c in sorted(cards.get(number, []), key=lambda c: c["SEQNUM"])]
+                lines = [self.line(c, j, doc_type) for c in sorted(cards.get(number, []), key=_sequence)]
                 steps.spread_taxes(lines, {self._tax_code(): tax} if tax else {}, BASE)
                 book.documents[key] = Document(
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
@@ -231,3 +238,120 @@ def read_express(tables: Tables) -> Book:
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents), "Journal": len(book.journals)})
     return book
+
+
+# ── Writing ──────────────────────────────────────────────────────────────────
+
+BLANK = {"C": "", "N": ZERO, "B": ZERO, "D": None, "L": None}
+GROUPS = {kind: group for group, kind in mapping.ACCOUNT_TYPES.items()}
+
+
+def _row(table: str, **values) -> dict:
+    """A record of `table` holding every mapped field: those given, the rest blank."""
+    fields = mapping.FIELDS[table]
+    unknown = set(values) - {f.name for f in fields}
+    if unknown:
+        raise KeyError(f"{table} has no field {sorted(unknown)}")
+    return {f.name: values.get(f.name, BLANK[f.type]) for f in fields}
+
+
+def _codes(names, prefix: str = "") -> dict[str, str]:
+    return {name: f"{prefix}{n:0{4 if prefix else 2}d}" for n, name in enumerate(names, 1)}
+
+
+def _periods(book: Book) -> tuple[list[dict], list[dict]]:
+    """ISPRD and GLBAL from the trial balances: the year opens the day after the first, each later
+    one ends a period (the rest of the twelve end month by month after them), and each account's
+    row holds its opening balance and what moved in each period."""
+    dates = sorted(book.trial_balances)
+    if not dates:
+        return [], []
+    opened, ends = dates[0], dates[1:]
+    if len(ends) > len(mapping.PERIODS):
+        raise ValueError(f"{len(ends)} period ends: an Express year has {len(mapping.PERIODS)}")
+    periods, begin = {}, opened + timedelta(days=1)
+    for n in mapping.PERIODS:
+        end = ends[n - 1] if n <= len(ends) else steps.month_end(begin)
+        periods[f"BEG{n}"], periods[f"END{n}"] = begin, end
+        begin = end + timedelta(days=1)
+    accounts = sorted({acc for tb in book.trial_balances.values() for acc in tb})
+    balances = []
+    for acc in accounts:
+        row = _row("GLBAL", ACCNUM=acc, BEGLY=book.trial_balances[opened].get(acc, ZERO))
+        before = row["BEGLY"]
+        for n, end in enumerate(ends, 1):
+            now = book.trial_balances[end].get(acc, ZERO)
+            row[f"DEBIT{n}" if now >= before else f"CREDIT{n}"] = abs(now - before)
+            before = now
+        balances.append(row)
+    return [_row("ISPRD", **periods)], balances
+
+
+def write_tables(book: Book) -> Tables:
+    """The Express tables holding `book`, by table name to its records."""
+    rates = [code.rate for code in book.tax_codes.values()]
+    out: Tables = {"ISINFO": [_row("ISINFO", THINAM=book.company_name, VATRAT=rates[0] if rates else ZERO)]}
+    out["ISPRD"], out["GLBAL"] = _periods(book)
+    out["GLACC"] = [_row("GLACC", ACCNUM=a.code, ACCNAM=a.name, LEVEL=Decimal(1), GROUP=GROUPS[a.account_type],
+                         ACCTYP="1", NATURE=mapping.DEBIT if a.account_type in ("asset", "expense") else mapping.CREDIT,
+                         STATUS="" if a.active else mapping.INACTIVE) for a in book.accounts.values()]
+    banks = [a for a in book.accounts.values() if a.control == "bank"]
+    out["BKMAS"] = [_row("BKMAS", BNKACC=code, BNKNAM=a.name, ACCNUM=a.code)
+                    for a, code in zip(banks, _codes(range(len(banks))).values())]
+
+    listed = [c for c in book.contacts.values() if c.listed]
+    parties = {}
+    for table, code, name, role, prefix in (("ARMAS", "CUSCOD", "CUSNAM", "customer", "C"),
+                                            ("APMAS", "SUPCOD", "SUPNAM", "supplier", "S")):
+        codes = parties[role] = _codes([c.name for c in listed if role in c.roles], prefix)
+        out[table] = []
+        for contact in (book.contacts[n] for n in codes):
+            address = (contact.address or "").split("\n") + ["", ""]
+            out[table].append(_row(table, **{code: codes[contact.name], name: contact.name},
+                                   ADDR01=address[0], ADDR02=address[1], ADDR03=" ".join(address[2:]).strip(),
+                                   TELNUM=contact.phone or "", TAXID=contact.tax_id or ""))
+
+    out["STMAS"] = [_row("STMAS", STKCOD=i.code, STKDES=i.name, SELLPR1=i.price or ZERO,
+                         STATUS="" if i.active else mapping.INACTIVE) for i in book.items.values()]
+    home = book.locations[0] if book.locations else ""
+    out["STLOC"] = []
+    for item in book.items:
+        if item not in book.stock:
+            continue
+        quantity, value = book.stock[item]
+        held = [h for h in book.holdings.values() if h.item == item]
+        rows = []
+        for h in held:
+            q, v = book.stock[h.key]
+            quantity, value = quantity - q, (value or ZERO) - (v or ZERO)
+            rows.append(_row("STLOC", STKCOD=item, LOCCOD=h.location, LOCBAL=q, LOCVAL=v or ZERO))
+        out["STLOC"] += [_row("STLOC", STKCOD=item, LOCCOD=home, LOCBAL=quantity, LOCVAL=value or ZERO), *rows]
+
+    departments = _codes(sorted({ln.tracking[mapping.DEPARTMENT] for j in book.journals for ln in j.lines
+                                 if mapping.DEPARTMENT in ln.tracking}))
+    out["ISTAB"] = [_row("ISTAB", TABTYP=mapping.DEPARTMENTS, TYPCOD=code, SHORTNAM=name[:15], TYPDES=name)
+                    for name, code in departments.items()]
+    out["GLJNL"] = [_row("GLJNL", JNLTYP=j.source, VOUDAT=j.date, VOUCHER=j.number, DESCRP=j.reference)
+                    for j in book.journals]
+    out["GLJNLIT"] = [
+        _row("GLJNLIT", VOUCHER=j.number, ACCNUM=ln.account,
+             DEPCOD=departments.get(ln.tracking.get(mapping.DEPARTMENT, ""), ""),
+             JOBCOD=ln.tracking.get(mapping.JOB, ""), DESCRP=ln.description,
+             TRNTYP=mapping.DEBIT if ln.amount > 0 else mapping.CREDIT, AMOUNT=abs(ln.amount))
+        for j in book.journals for ln in j.lines]
+
+    types = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}
+    out["ARTRN"], out["APTRN"], out["STCRD"] = [], [], []
+    for doc in book.documents.values():
+        table, rectyp = types[doc.doc_type]
+        role, code = ("customer", "CUSCOD") if table == "ARTRN" else ("supplier", "SUPCOD")
+        out[table].append(_row(table, RECTYP=rectyp, DOCNUM=doc.number, DOCDAT=doc.date,
+                               **{code: parties[role].get(doc.contact, doc.contact)}, YOUREF=doc.reference,
+                               DUEDAT=doc.due, TOTAL=doc.total - doc.tax_total, VATAMT=doc.tax_total,
+                               NETAMT=doc.total, REMAMT=doc.amount_due))
+        charged = [ln for ln in doc.lines if ln.item is not None or ln.quantity or ln.net]
+        out["STCRD"] += [_row("STCRD", STKCOD=ln.item or "", LOCCOD=home, DOCNUM=doc.number, SEQNUM=str(n),
+                              TRNQTY=ln.quantity, UNITPR=ln.unit_price, DISCAMT=ln.discount or ZERO, TRNVAL=ln.net,
+                              STKDES=ln.description)
+                         for n, ln in enumerate(charged, 1)]
+    return out
