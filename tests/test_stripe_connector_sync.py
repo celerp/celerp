@@ -263,8 +263,8 @@ async def test_stripe_credit_note_no_double_refund(stripe_company):
     co.relay.add(invoice("in_cn", amount=10000))
     assert (await sync(co)).ok
     await co.relay.deliver()
-    note = {"id": "cn_1", "object": "credit_note", "invoice": "in_cn", "amount": 4000, "currency": "usd",
-            "status": "issued", "created": epoch("2026-03-05T10:00:00"), "number": "EX-0001-CN-01",
+    note = {"id": "cn_1", "object": "credit_note", "invoice": "in_cn", "amount": 4000, "total": 4000,
+            "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"), "number": "EX-0001-CN-01",
             "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
             "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
     co.relay.change("credit_note.created", note)
