@@ -27,10 +27,6 @@ from ui.i18n import t
 log = logging.getLogger(__name__)
 
 # The relay's refusals a person can act on, by the code it answers.
-_STRIPE_REFUSED = {"subscription_ended": "subscriptions.err_stripe_subscription_ended",
-                   "period_ends_differ": "subscriptions.err_stripe_period_ends_differ"}
-
-
 class Bound(BaseModel):
     """Every field of the request that changes what the confirm writes, beside the agreement's
     version: the preview digest covers these."""
@@ -51,8 +47,10 @@ async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool)
     detail = _detail(resp)
     if resp.status_code == 402:
         raise HTTPException(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
-    if resp.status_code == 409 and (key := _STRIPE_REFUSED.get(detail.get("code"))):
-        raise HTTPException(status_code=409, detail=t(key))
+    if resp.status_code == 409 and detail.get("code") == "subscription_ended":
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
+    if resp.status_code == 409 and detail.get("code") == "period_ends_differ":
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
     raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
         detail.get("message") or str(_body(resp).get("detail") or f"Stripe answered {resp.status_code}"))))
 

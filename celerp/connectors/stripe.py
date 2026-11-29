@@ -61,8 +61,9 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
 
 _GONE = "No longer in Stripe"
 _SUBSCRIPTIONS_OFF = "Subscriptions is off; turn it on to import subscriptions"
+_ACCOUNTING_OFF = "Accounting is off; turn it on to post Stripe payouts"
 # The resource a listed Stripe object is read again from, by its id's prefix.
-_RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions"}
+_RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions", "po_": "payouts"}
 _UNCOLLECTIBLE = "Marked uncollectible in Stripe"
 _PAID_OUTSIDE = "Paid outside Stripe: record the payment in Celerp"
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
@@ -224,13 +225,6 @@ class StripeConnector(ConnectorBase):
             return result, []
         return result, list({o["id"]: o for o in objects}.values())
 
-    async def _counted(self, entity: SyncEntity, resource: str, since: datetime | None,
-                       orders_from: datetime | None) -> SyncResult:
-        """A pull whose objects nothing imports yet: each is counted as skipped."""
-        result, objects = await self._pull(entity, resource, since, orders_from)
-        result.skipped = len(objects)
-        return result
-
     async def _adopt(self, company_id: str, object_id: str, label: str,
                      entity_id: str | None, books: dict, result: SyncResult) -> None:
         """Ask the relay to record the payments Stripe holds for one invoice (or one payment
@@ -280,40 +274,48 @@ class StripeConnector(ConnectorBase):
         listed = seen | {e.get("id") for e in result.attention} | {"relisted"}
         result.attention += [e for e in attention or [] if e.get("id") not in listed]
 
-    async def sync_subscriptions(self, ctx: ConnectorContext, since: datetime | None = None,
-                                 orders_from: datetime | None = None,
-                                 attention: list[dict] | None = None) -> SyncResult:
-        """Pull Stripe subscriptions -> Celerp agreements Stripe bills
-        (``upsert_agreement_from_stripe``), each placing the invoices imported for it. One that
-        cannot be imported is listed with its reason and retried on the next run; with
-        Subscriptions off each is listed until it is on. A Stripe failure fails the run."""
-        result, objects = await self._pull(SyncEntity.SUBSCRIPTIONS, "subscriptions", since, orders_from)
+    async def _sync_each(self, entity: SyncEntity, resource: str, prefix: str, since: datetime | None,
+                         orders_from: datetime | None, attention: list[dict] | None, step, off: str) -> SyncResult:
+        """Pull one Stripe resource and hand each object to ``step``, which answers (outcome,
+        notice): a notice is a line a person should read. One that cannot be imported is
+        listed with its reason and retried on the next run; with the module ``step`` needs off
+        each is listed with ``off`` until it is on. A Stripe failure fails the run."""
+        result, objects = await self._pull(entity, resource, since, orders_from)
         if not result.ok:
             return result
         seen = {o["id"] for o in objects} | {e["id"] for e in result.attention}
         try:
             async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-                objects += await self._reread(client, attention, ("sub_",), seen, result)
+                objects += await self._reread(client, attention, (prefix,), seen, result)
         except httpx.HTTPError as exc:
             result.errors = [f"Stripe API error: {exc}"]
             return result
         for obj in {o["id"]: o for o in objects}.values():
-            sub_id = str(obj["id"])
+            object_id = str(obj["id"])
             try:
-                outcome, notice = await self._agreement(ctx, obj)
+                outcome, notice = await step(obj)
             except ModuleOff:
                 result.skipped += 1
-                result.attention.append({"id": sub_id, "label": sub_id, "reason": _SUBSCRIPTIONS_OFF})
+                result.attention.append({"id": object_id, "label": object_id, "reason": off})
                 continue
             except Exception as exc:
-                log.warning("stripe.sync_subscriptions %s needs attention: %s", sub_id, exc)
-                result.attention.append({"id": sub_id, "label": sub_id, "reason": refusal_detail(exc)})
+                log.warning("stripe.sync %s %s needs attention: %s", resource, object_id, exc)
+                result.attention.append({"id": object_id, "label": object_id, "reason": refusal_detail(exc)})
                 continue
             result.record(outcome)
             if notice:
-                result.attention.append({"id": sub_id, "label": sub_id, "reason": notice})
+                result.attention.append({"id": object_id, "label": object_id, "reason": notice})
         self._carried(result, attention, seen)
         return result
+
+    async def sync_subscriptions(self, ctx: ConnectorContext, since: datetime | None = None,
+                                 orders_from: datetime | None = None,
+                                 attention: list[dict] | None = None) -> SyncResult:
+        """Pull Stripe subscriptions -> Celerp agreements Stripe bills
+        (``upsert_agreement_from_stripe``), each placing the invoices imported for it, with
+        Subscriptions on (_sync_each)."""
+        return await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
+                                     attention, lambda sub: self._agreement(ctx, sub), _SUBSCRIPTIONS_OFF)
 
     @needs_modules("celerp-docs", "celerp-subscriptions")
     async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:
@@ -434,6 +436,13 @@ class StripeConnector(ConnectorBase):
         ) for inv in await self._list("invoices", orders_from) if inv.get("status") in _ISSUED]
 
     async def sync_journals(self, ctx: ConnectorContext, since: datetime | None = None,
-                    orders_from: datetime | None = None) -> SyncResult:
-        """Pull Stripe payouts -> transfers from the Stripe balance to the payout bank."""
-        return await self._counted(SyncEntity.JOURNALS, "payouts", since, orders_from)
+                            orders_from: datetime | None = None,
+                            attention: list[dict] | None = None) -> SyncResult:
+        """Pull Stripe payouts -> transfers from the Stripe balance bank to the payout bank
+        (``record_stripe_payout``), with Accounting on (_sync_each)."""
+        return await self._sync_each(SyncEntity.JOURNALS, "payouts", "po_", since, orders_from,
+                                     attention, lambda po: self._payout(ctx, po), _ACCOUNTING_OFF)
+
+    @needs_modules("celerp-accounting")
+    async def _payout(self, ctx: ConnectorContext, payout: dict[str, Any]) -> tuple[str, None]:
+        return await _upsert.record_stripe_payout(ctx.company_id, payout), None

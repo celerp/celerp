@@ -197,7 +197,7 @@ async def test_payout_accounts_validated(stripe_company, accounting_running, mon
 
     assert (await _books(co, stripe_payout_bank=operating["chart_account_code"])).status_code == 200
     co.relay.gone("po_1")
-    co.relay.add(payout("po_2", amount=4000, currency="eur"))
+    co.relay.change("payout.paid", payout("po_2", amount=4000, currency="eur"))
     other = await sync(co, "journals")
     assert "Payout in EUR, bank holds USD" in " ".join(reasons(other))
     assert await _balance(co, operating) == 0

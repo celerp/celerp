@@ -1,8 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
-from contextlib import contextmanager
-
 
 def _f(v, default: float = 0.0) -> float:
     """Null-safe float. Missing/null/empty -> default; a real 0 stays 0.0."""
@@ -1498,20 +1496,12 @@ async def _stripe_number(session, cid, number, entity_id: str, what: str) -> str
         raise
 
 
-@contextmanager
 def _stripe_refusals_listed():
     """A refusal raised while importing a Stripe document becomes StripeListed with its
     English text, so the sync lists it instead of failing."""
-    from fastapi import HTTPException
+    from celerp.accounting_roles import refusals_as
 
-    from celerp.accounting_roles import Refused, refusal_detail
-    from ui.i18n import english, refusal_text
-
-    try:
-        yield
-    except (HTTPException, Refused) as exc:
-        with english():
-            raise StripeListed(refusal_text(refusal_detail(exc)) or str(exc)) from exc
+    return refusals_as(StripeListed)
 
 
 async def _lock_stripe_doc(session, cid, entity_id: str):
