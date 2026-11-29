@@ -576,9 +576,7 @@ class _Fetch:
             if seen:
                 self.progress["first_date"] = min(seen)
             return int(value or 1) + 1 if len(rows) >= PAGE_SIZE else None
-        if resource == TRIAL_BALANCE:
-            return int(value or 0) + 1
-        return None
+        return int(value or 0) + 1 if resource == TRIAL_BALANCE else None
 
     def _year_ends(self) -> list[date]:
         """The financial year ends from the earliest record through the last one before today."""
@@ -632,9 +630,9 @@ class _Fetch:
         try:
             store.write_part(self.scan_token, name, json.dumps(payload).encode("utf-8"), owner=self.scan_owner)
         except store.ScanStoreError as exc:
-            if await self.still_live():
-                await self.fail(refusal_text(exc.detail))
-            raise _Pause from exc
+            if not await self.still_live():
+                raise _Pause from exc
+            await self.fail(refusal_text(exc.detail))
 
     async def finish_snapshot(self) -> None:
         """Every page read: close the Xero access, assemble xero-snapshot.json from the
@@ -643,9 +641,9 @@ class _Fetch:
         try:
             parts = store.read_parts(self.scan_token, owner=self.scan_owner)
         except store.ScanStoreError as exc:
-            if await self.still_live():
-                await self.fail(refusal_text(exc.detail))
-            raise _Pause from exc
+            if not await self.still_live():
+                raise _Pause from exc
+            await self.fail(refusal_text(exc.detail))
         pages: dict[str, list[dict]] = {}
         for resource in SNAPSHOT_RESOURCES:
             pages[resource] = []

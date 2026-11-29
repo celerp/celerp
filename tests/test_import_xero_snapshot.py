@@ -535,6 +535,7 @@ async def test_xero_snapshot_stopped_as_the_last_page_is_read_ends_cleanly(real_
     monkeypatch.setattr(fetching, "close_at_relay", stop_first)
     await _advance(fetch_id, datetime.now(timezone.utc))
     assert stopped and (await _row(real_engine, fetch_id)).status == "stopped"
+    assert [m for m, _ in relay.calls].count("DELETE") == 2  # the Stop's close and the round's own
     _parts_gone(token)
     assert _snapshot_files(data_dir) == [] and scanned == []
 
@@ -608,6 +609,13 @@ async def test_xero_snapshot_write_failure_fails_fetch(real_engine, real_client,
             path.unlink()
     relay.on_read[("Reports/TrialBalance", build.YEAR_ENDS[-1].isoformat())] = lose_stored_invoices
     await ends_with("Invoices")
+    assert scanned == []
+
+    # Stored pages the disk cannot give back when the file is assembled.
+    def unreadable(token, *, owner):
+        raise store.ScanStoreError(507, t(store.STORE_FAILED))
+    monkeypatch.setattr(store, "read_parts", unreadable)
+    await ends_with(t(store.STORE_FAILED))
     assert scanned == []
 
 
@@ -1123,6 +1131,7 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     assert ran and ran[-1] == uuid.UUID(fetch_id) and snapshot_id not in ran
     row = await _row(real_engine, fetch_id)
     assert row.status == "stopped" and row.progress.get("Invoices", 0) <= 1
+    assert [m for m, _ in relay.calls].count("DELETE") == 1  # closed by the Stop alone
     _parts_gone(token)
     assert _snapshot_files(data_dir) == [] and "scan_reserved" not in scanned
 
