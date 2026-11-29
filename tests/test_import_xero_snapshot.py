@@ -592,7 +592,7 @@ async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir
         r = await real_client.post(path, files=multipart(("xero-snapshot.json", data)), **kw)
         if path.endswith("several"):  # each file of a Move several companies upload is answered on its own
             items = r.json()["items"]
-            assert r.status_code == 200 and len(items) == 1 and UPLOADED in refusal_text(items[0]["error"]), r.text
+            assert r.status_code == 201 and len(items) == 1 and UPLOADED in refusal_text(items[0]["error"]), r.text
             return
         assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, r.text)
 
