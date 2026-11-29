@@ -136,6 +136,11 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     return await record(company_id, payout)
 
 
+async def stripe_opening_balance(company_id: str) -> dict:
+    from celerp_accounting.stripe_payouts import stripe_opening_balance as opening
+    return await opening(company_id)
+
+
 async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_credit_note_from_stripe(company_id, note, operation=_operation(first_sync))

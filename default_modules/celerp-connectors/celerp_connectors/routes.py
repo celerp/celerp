@@ -673,6 +673,20 @@ async def stripe_account(
     return {"account": account.get("store_handle"), "name": account.get("display_name")}
 
 
+@router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance on the opening balance date beside the books, with the opening figure that makes them agree.")
+async def stripe_opening_balance(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+) -> dict:
+    """Per currency Stripe holds, its balance on the company's opening balance date and,
+    for the Stripe balance bank account's currency, that bank's books on the date and the
+    opening figure that makes them equal Stripe from then on. ``balances`` is None when
+    Stripe cannot say now, and empty with no opening balance date."""
+    from celerp.connectors import upsert
+
+    return await upsert.stripe_opening_balance(company_id)
+
+
 @router.post("/stripe/connect", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Turn on Stripe sync for the Stripe account already connected for card payments.")
 async def connect_stripe(
     company_id: Annotated[str, Depends(get_current_company_id)],

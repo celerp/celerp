@@ -1842,7 +1842,8 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
                       _: None = require_permission("manage_accounting"), user=Depends(get_current_user),
                       db: AsyncSession = Depends(get_session)) -> dict:
     """The first figure posts the opening entry; a later one posts the difference as an
-    adjustment dated ``date``, so the entries already posted stay as they are."""
+    adjustment dated ``date``, so the entries already posted stay as they are. The answer
+    names the figure before (``previous_opening``), so a person can put it back."""
     from celerp.services.journal_accounts import hold_fund_ledger
     from celerp_accounting.routes import _bank_rate, _base_currency, _opening_je_id, post_opening
 
@@ -1866,7 +1867,8 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         await post_opening(db, company_id, user.id, bank, je_id, change, payload.date.isoformat(), fx, str(memo))
     bank.opening_balance = float(amount)
     result = await _recorded(db, company_id, user.id, key, request, "opening", bank.id,
-                             {"bank_id": str(bank.id), "opening_balance": str(amount), "je_id": je_id})
+                             {"bank_id": str(bank.id), "opening_balance": str(amount),
+                              "previous_opening": str(current), "je_id": je_id})
     await db.commit()
     return result
 

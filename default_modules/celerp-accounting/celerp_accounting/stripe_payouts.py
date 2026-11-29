@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 """Stripe payouts as transfers from the Stripe balance bank account to the bank account
-payouts arrive in, both chosen in the books (stripe_deposit_account, stripe_payout_bank)."""
+payouts arrive in, both chosen in the books (stripe_deposit_account, stripe_payout_bank), and
+the Stripe balance on the opening balance date as that bank's opening figure."""
 
 from __future__ import annotations
 
@@ -76,3 +77,57 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                 description=f"Stripe payout {po}", reference=po, idempotency_key=key))
             await session.commit()
             return "created"
+
+
+async def stripe_opening_balance(company_id: str) -> dict:
+    """The Stripe balance on the company's opening balance date beside the books, per
+    currency Stripe holds: {date, balances} with each balance {currency, figure} and, for the
+    currency of the Stripe balance bank account (stripe_deposit_account), its bank_id,
+    bank_name, opening (its opening figure now), books (its ledger balance on that date, None
+    when an entry's amount in its currency is unknown) and amount: the opening figure that
+    makes the books equal Stripe from that date on, counting what the bank already holds
+    (None when books is). ``balances`` is None when Stripe cannot say; with no opening
+    balance date there is nothing to compare, so none."""
+    from datetime import date, time, timedelta
+    from decimal import Decimal
+
+    import httpx
+
+    from celerp.connectors.stripe import balance_at
+    from celerp.db import SessionLocal
+    from celerp.models.company import Company
+    from celerp.services.business_time import company_timezone
+    from celerp.services.money import round_money, to_decimal
+    from celerp.services.payments import stripe_amount
+    from celerp_accounting.routes import _je_entries_for_account, _opening_je_id
+
+    cid = uuid.UUID(str(company_id))
+    async with SessionLocal() as session:
+        settings = (await session.get(Company, cid)).settings or {}
+        day = settings.get("opening_balance_date") or None
+        if not day:
+            return {"date": None, "balances": []}
+        bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
+        tz = await company_timezone(session, cid)
+        try:
+            held = await balance_at(datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), tz))
+        except httpx.HTTPError:
+            return {"date": day, "balances": None}
+        balances = []
+        for currency, minor in sorted(held.items()):
+            figure = stripe_amount(minor, currency)
+            row: dict = {"currency": currency, "figure": str(figure)}
+            if bank is not None and bank.currency == currency:
+                # The opening entry and its adjustments are what the opening figure sets.
+                opening_ids = (_opening_je_id(bank.id), f"je:opening-adj:{bank.id}:")
+                entries = [e for e in await _je_entries_for_account(session, cid, bank) if str(e["ts"])[:10] <= day]
+                known = all(e["amount"] is not None for e in entries)
+                books = sum((to_decimal(e["amount"]) for e in entries if known), Decimal(0))
+                carried = sum((to_decimal(e["amount"]) for e in entries
+                               if known and not str(e["je_id"]).startswith(opening_ids)), Decimal(0))
+                row.update(bank_id=str(bank.id), bank_name=bank.bank_name,
+                           opening=str(round_money(to_decimal(bank.opening_balance or 0), currency)),
+                           books=str(round_money(books, currency)) if known else None,
+                           amount=str(round_money(figure - carried, currency)) if known else None)
+            balances.append(row)
+    return {"date": day, "balances": balances}

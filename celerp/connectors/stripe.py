@@ -137,6 +137,24 @@ async def set_cancel_at_period_end(sub_id: str, *, cancel: bool, request_key: st
                                  json={"cancel": cancel, "request_key": request_key, "preview": preview})
 
 
+async def balance_at(instant: datetime) -> dict[str, int]:
+    """What the Stripe balance held at ``instant``, per currency (upper case) in Stripe's minor
+    units: the balance now (available plus pending) less the net of every balance movement
+    made since. Raises httpx.HTTPError when the relay or Stripe cannot say."""
+    held: dict[str, int] = {}
+    async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
+        resp = await client.get(f"{_api_base()}/balance", headers=_headers())
+    resp.raise_for_status()
+    balance = resp.json()
+    for part in (*(balance.get("available") or ()), *(balance.get("pending") or ())):
+        currency = str(part["currency"]).upper()
+        held[currency] = held.get(currency, 0) + int(part["amount"])
+    for move in await StripeConnector()._list("balance_transactions", instant):
+        currency = str(move["currency"]).upper()
+        held[currency] = held.get(currency, 0) - int(move["net"])
+    return held
+
+
 class StripeConnector(ConnectorBase):
     name = "stripe"
     display_name = "Stripe"
