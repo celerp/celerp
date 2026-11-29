@@ -23,13 +23,12 @@ in request bodies to the API, never in a URL.
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -135,11 +134,10 @@ def _set_scan_cookies(resp, token: str, prepared_by: str, mode: WizardMode, requ
         if name == EMAIL_COOKIE and not email:
             continue
         _set_cookie(resp, name, value, mode, request)
-    resp.delete_cookie(DRAFT_COOKIE, path=mode.base, domain=cookie_domain(request))   # the draft became the scan
 
 
 def _clear_scan_cookie(resp, mode: WizardMode, request: Request) -> None:
-    for name in (SCAN_COOKIE, PREPARED_BY_COOKIE, EMAIL_COOKIE, DRAFT_COOKIE):
+    for name in (SCAN_COOKIE, PREPARED_BY_COOKIE, EMAIL_COOKIE):
         resp.delete_cookie(name, path=mode.base, domain=cookie_domain(request))
 
 
@@ -358,69 +356,14 @@ def setup_code_field() -> FT:
 # Where each source's file comes from, in the words of that system's own menus.
 _EXPORT_HELP = {"manager_io": "migration.export_help.manager_io"}
 
-# An export set still short of files, kept by the API as a draft the next upload adds to.
-DRAFT_COOKIE = "celerp_migration_draft"
-KEPT_HEADER = "X-Export-Draft-Kept"   # the chosen files are now in the draft
-_EXPORT_BADGE = {"received": "badge--active", "missing": "badge--danger", "pending": "badge--pending",
-                 "optional": "badge--neutral", "not_needed": "badge--neutral"}
-
-
-def _source_checklist(sources: list[dict], key: str) -> dict | None:
-    """The export checklist of the source ``key``; None for a source read from one file."""
-    return next((s.get("checklist") for s in sources if s["key"] == key), None)
-
-
-def _checklist_panel(mode: WizardMode, source: str, checklist: dict | None, error: str | None = None) -> FT:
-    """Every file an export-set source needs, the menu that exports it and the dates to
-    choose, against what the upload holds so far. Files are checked as they are added and
-    each can be taken out; a source read from one file shows nothing here.
-
-    The table follows the source's export order, not newest first: it is a list of steps."""
-    if checklist is None:
-        return Div(id="export-checklist")
-    remove = {"hx_post": f"{mode.base}/check", "hx_target": "#export-checklist", "hx_swap": "outerHTML",
-              "hx_include": "closest form", "hx_encoding": "multipart/form-data"}
-    uploads = checklist.get("uploads", [])
-    problems = checklist.get("problems", []) if uploads else []   # the table's statuses say it before any file
-    return Div(
-        Div(checklist["warning"], cls="flash flash--warning", role="alert"),
-        H3(t("migration.export_checklist_title", source=checklist["source"])),
-        P(t("migration.export_checklist_hint"), cls="form-hint"),
-        wizard_table(
-            Thead(Tr(Th(t("migration.export_col_file")), Th(t("migration.export_col_menu")),
-                     Th(t("migration.export_col_range")), Th(t("migration.export_col_status")),
-                     Th(t("migration.export_col_received")))),
-            Tbody(*(Tr(Td(item["label"]), Td(item["menu"]), Td(item["range"]),
-                       Td(_badge(item["status_label"], _EXPORT_BADGE[item["status"]])),
-                       Td(", ".join(item["files"]) or EMPTY))
-                    for item in checklist["items"])),
-        ),
-        flash(error) if error else "",
-        Div(Ul(*(Li(p) for p in problems)), cls="flash flash--error", role="alert") if problems else "",
-        P(t("migration.export_complete"), cls="form-hint") if checklist.get("complete") else "",
-        Div(
-            H4(t("migration.export_uploaded")),
-            Ul(*(Li(u["name"], " ", Button(t("migration.export_remove"), type="button", cls="btn btn--ghost btn--xs",
-                                         hx_vals=json.dumps({"remove": u["stored_name"]}), **remove))
-                 for u in uploads)),
-            P(t("migration.export_remove_hint"), cls="form-hint"),
-        ) if uploads else "",
-        P(A(t("migration.export_print"), href=safe_url(f"{mode.base}/checklist?{urlencode({'source': source})}"),
-            target="_blank", rel="noopener", cls="auth-link"), cls="export-print-link"),
-        id="export-checklist", cls="export-checklist",
-    )
-
 
 async def _source_page(request: Request, mode: WizardMode, *, selected: str = "", prepared_by: str = "",
                        error: str | None = None, back: str | None = None, email: str = "",
-                       draft: dict | None = None, notice: str | None = None):
+                       notice: str | None = None):
     sources, sources_error = await _sources()
-    swap = {"hx_target": "#export-checklist", "hx_swap": "outerHTML"}
     code_required = await setup_code_required(mode)
     artifacts = [a for s in sources for a in s.get("artifacts", [])]
     extensions = sorted({ext for a in artifacts for ext in a.get("extensions", [])})
-    # One file per source unless a source reads several together, as an export set does.
-    several = any(len(s.get("artifacts", [])) > 1 or s.get("checklist") for s in sources)
     accepted = ", ".join(f"{a['label']} ({', '.join(a.get('extensions', []))})" for a in artifacts)
     # How to export from each system; once a system is chosen only its own steps show.
     guidance = [P(text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
@@ -430,9 +373,7 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
     options = [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in sources]
     radios = [
         Label(
-            Input(type="radio", name="source", value=key, checked=(key == selected),
-                  hx_get=f"{mode.base}/checklist?{urlencode({'source': key})}", hx_select="#export-checklist",
-                  hx_trigger="change", **swap),
+            Input(type="radio", name="source", value=key, checked=(key == selected)),
             Span(label),
             cls="migration-source",
         )
@@ -444,20 +385,12 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
                           "p.hidden = !!event.target.value && p.dataset.exportHelp !== event.target.value)"),
         Div(
             Label(t("migration.files_label"), For="files", cls="form-label"),
-            # An export set's files are checked against its checklist as soon as they are
-            # chosen; once the draft holds them the field empties for the next ones.
-            Input(type="file", id="files", name="files", multiple=several,
-                  accept=",".join(extensions) if extensions else None, cls="form-input",
-                  hx_post=f"{mode.base}/check", hx_trigger="change", hx_include="closest form",
-                  hx_encoding="multipart/form-data",
-                  hx_on__after_request=f"if (event.detail.xhr.getResponseHeader('{KEPT_HEADER}')) this.value=''",
-                  **swap),
+            Input(type="file", id="files", name="files",
+                  accept=",".join(extensions) if extensions else None, cls="form-input"),
             P(t("migration.accepted_files", files=accepted), cls="form-hint") if accepted else "",
             *guidance,
             cls="form-group",
         ),
-        # A draft's error sits in its panel, so the next check that swaps the panel clears it.
-        _checklist_panel(mode, selected, draft or _source_checklist(sources, selected), error if draft else None),
         Div(
             Label(t("migration.prepared_by"), For="prepared_by", cls="form-label"),
             Input(type="text", id="prepared_by", name="prepared_by", value=prepared_by, cls="form-input"),
@@ -481,7 +414,7 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
         _steps(1),
         auth_header(t("migration.title"), t("migration.source_subtitle")),
         P(t("migration.start_company_hint"), cls="form-hint") if mode.start_company else "",
-        flash(error) if error and not draft else "",
+        flash(error) if error else "",
         flash(sources_error) if sources_error else "",
         flash(notice, "success") if notice else "",
         upload,
@@ -547,18 +480,6 @@ async def _choose_source(request: Request, mode: WizardMode):
                 return _change_source_page(request, mode, entry, source)
             clear = True
 
-    draft_token = None if clear or not api_token(request, mode) else await _draft_for(request, source or None)
-    if draft_token and source:
-        # The export set kept so far, such as files a client sent, shown checked.
-        try:
-            result = await api.migration_scan(api_token(request, mode), [], source, draft=draft_token, check=True)
-        except APIError as e:
-            resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, error=str(e.detail))
-            return _with_draft(resp, request, mode, None) if e.status == 410 else resp
-        notice = t("migration.export_request_added") if q.get("added") == "1" else None
-        resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, back=back,
-                                  draft=result.get("checklist"), notice=notice)
-        return _with_draft(resp, request, mode, result.get("draft_token"))
     resp = await _source_page(request, mode, selected=source, prepared_by=prepared_by, back=back)
     return _with_cleared_scan(resp, request, mode) if clear else resp
 
@@ -570,44 +491,17 @@ def _with_cleared_scan(resp, request: Request, mode: WizardMode):
     return resp
 
 
-def _with_draft(resp, request: Request, mode: WizardMode, token: str | None):
-    """``resp`` keeping the export-set draft ``token``, or dropping a draft the API no longer holds."""
-    if not isinstance(resp, Response):
-        resp = html_response(resp)
-    if token:
-        _set_cookie(resp, DRAFT_COOKIE, token, mode, request)
-    else:
-        resp.delete_cookie(DRAFT_COOKIE, path=mode.base, domain=cookie_domain(request))
-    return resp
-
-
-async def _draft_for(request: Request, source: str | None) -> str | None:
-    """The draft an upload adds to: only an export set has one, so a source read from one
-    file never takes in the draft's files."""
-    token = request.cookies.get(DRAFT_COOKIE) or None
-    if token is None or source is None:
-        return token
-    sources, _ = await _sources()
-    return token if _source_checklist(sources, source) is not None else None
-
-
 async def _scan_and_continue(request: Request, mode: WizardMode, files: list, source: str | None,
-                             prepared_by: str, setup_code: str | None, credentials: tuple[str, str] | None,
-                             draft: str | None = None):
+                             prepared_by: str, setup_code: str | None, credentials: tuple[str, str] | None):
     email = credentials[0] if credentials else ""
     page = {"selected": source or "", "prepared_by": prepared_by, "email": email}
     if mode.start_company and credentials is None:
         return await _source_page(request, mode, **page, error=t("auth.email_password_required"))
     try:
         result = await api.migration_scan(api_token(request, mode), files, source, setup_code=setup_code,
-                                          group=mode.api_group, credentials=credentials, draft=draft)
+                                          group=mode.api_group, credentials=credentials)
     except APIError as e:
-        resp = await _source_page(request, mode, **page, error=str(e.detail))
-        return _with_draft(resp, request, mode, None) if draft and e.status == 410 else resp
-    if "draft_token" in result:
-        resp = await _source_page(request, mode, **page, draft=result["checklist"],
-                                  error=t("migration.export_not_ready"))
-        return _with_draft(resp, request, mode, result["draft_token"])
+        return await _source_page(request, mode, **page, error=str(e.detail))
     resp = RedirectResponse(f"{mode.base}/coverage", status_code=303)
     _set_scan_cookies(resp, result["scan_token"], prepared_by, mode, request, email)
     return resp
@@ -622,71 +516,20 @@ async def _upload(request: Request, mode: WizardMode):
     setup_code = str(form.get("setup_code", "")).strip() or None
     credentials = _credentials(form) if mode.start_company else None
     uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
-    draft = await _draft_for(request, source)
-    if not uploads and not draft:
+    if not uploads:
         return await _source_page(request, mode, selected=source or "", prepared_by=prepared_by,
                                   email=str(form.get("email", "")).strip(), error=t("migration.choose_file"))
     files = [(f.filename, f.file) for f in uploads]
-    return await _scan_and_continue(request, mode, files, source, prepared_by, setup_code, credentials, draft)
-
-
-async def _check(request: Request, mode: WizardMode):
-    """Check an export set as its files are chosen or taken out, keeping it as a draft.
-    Answers with the checklist panel alone; a source read from one file has none."""
-    if (denied := await gate(request, mode)) is not None:
-        return denied
-    form = await request.form()
-    source = str(form.get("source", "")).strip()
-    sources, sources_error = await _sources()
-    blank = _source_checklist(sources, source)
-    if blank is None:
-        return _checklist_panel(mode, source, None, sources_error)
-    uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
-    remove = [str(r) for r in form.getlist("remove") if str(r)]
-    draft = request.cookies.get(DRAFT_COOKIE) or None
-    if not uploads and not draft:
-        return _checklist_panel(mode, source, blank)
-    credentials = _credentials(form) if mode.start_company else None
-    if mode.start_company and credentials is None:
-        return _checklist_panel(mode, source, blank, t("auth.email_password_required"))
-    try:
-        result = await api.migration_scan(
-            api_token(request, mode), [(f.filename, f.file) for f in uploads], source,
-            setup_code=str(form.get("setup_code", "")).strip() or None, group=mode.api_group,
-            credentials=credentials, draft=draft, remove=remove, check=True)
-    except APIError as e:
-        resp = _checklist_panel(mode, source, blank, str(e.detail))
-        return _with_draft(resp, request, mode, None) if draft and e.status == 410 else resp
-    resp = _with_draft(_checklist_panel(mode, source, result["checklist"]), request, mode, result["draft_token"])
-    resp.headers[KEPT_HEADER] = "1"
-    return resp
-
-
-async def _printable_checklist(request: Request, mode: WizardMode):
-    """The export checklist of one source on its own page, to print or keep open beside
-    the old system while exporting."""
-    if (denied := await gate(request, mode)) is not None:
-        return denied
-    source = request.query_params.get("source", "")
-    sources, sources_error = await _sources()
-    checklist = _source_checklist(sources, source)
-    return wizard_page(
-        request,
-        flash(sources_error) if sources_error else "",
-        _checklist_panel(mode, source, checklist),     # the upload page swaps this in as a source is chosen
-        "" if checklist else P(t("migration.export_no_checklist")),
-        Button(t("btn.print"), type="button", cls="btn btn--primary", onclick="window.print()"),
-        back_link(f"{mode.base}?{urlencode({'source': source})}"),
-    )
+    return await _scan_and_continue(request, mode, files, source, prepared_by, setup_code, credentials)
 
 
 # ---------------------------------------------------------------------------
-# Export requests: a client sends their export files by link
+# Export requests: a client sends their export file by link
 # ---------------------------------------------------------------------------
-# The owner emails a client the checklist of an export-set source. The client uploads
-# the files from the link, encrypted with a key only the link and this installation
-# hold, and the owner adds what arrived to the upload. Only a signed-in owner has a
-# firm to send from, so only the company mode shows this.
+# The owner emails a client how to export a source's one file. The client uploads it
+# from the link, encrypted with a key only the link and this installation hold, and the
+# owner scans what arrived. Only a signed-in owner has a firm to send from, so only the
+# company mode shows this.
 
 EXPORT_REQUEST_FIELDS = ("operation_id", "firm_name", "client_name", "recipient", "reply_to", "source")
 _REQUEST_BADGE = {"pending": "badge--pending", "sent": "badge--open", "arrived": "badge--active",
@@ -762,7 +605,6 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
     """The ask-a-client section of the upload page, swapped in place by every action on it."""
     token = get_token(request)
     sources, sources_error = await _sources()
-    asked = [s for s in sources if s.get("checklist")]
     if values is None:
         try:
             last = await api.company_backup_sender(token)
@@ -792,7 +634,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Input(type="hidden", name="operation_id", value=operation),
         Div(Label(t("migration.source_label"), For="export-source", cls="form-label"),
             Select(*(Option(s["display_name"], value=s["key"], selected=s["key"] == values.get("source"))
-                     for s in asked), id="export-source", name="source", cls="form-input"), cls="form-group"),
+                     for s in sources), id="export-source", name="source", cls="form-input"), cls="form-group"),
         field("client_name", "migration.export_request_client"),
         field("recipient", "migration.export_request_recipient", "email", "320"),
         field("firm_name", "company_backup.firm_label"),
@@ -800,7 +642,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Button(t("migration.export_request_send"), type="submit", cls="btn btn--secondary btn--full"),
         id="export-request-form", hx_post=f"{mode.base}/requests", hx_target="#export-requests",
         hx_swap="outerHTML", method="post", action=safe_url(f"{mode.base}/requests"), cls="auth-form",
-    ) if asked else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
+    ) if sources else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
     return html_response(Div(
         H3(t("migration.export_requests_title")),
         P(t("migration.export_requests_hint"), cls="form-hint"),
@@ -834,23 +676,16 @@ async def _send_request(request: Request, mode: WizardMode):
 
 
 async def _add_request_files(request: Request, mode: WizardMode):
-    """The client's files, added to the upload or to the draft already open; the upload
-    page shows them checked against the checklist."""
+    """The client's file, scanned as if it had been chosen on the upload page."""
     if (denied := await gate(request, mode)) is not None:
         return denied
     token, request_id = get_token(request), _request_id(request)
     if request_id is None:
         return await _source_page(request, mode, error=t("migration.export_request_not_found"))
     try:
-        rows = await api.migration_export_requests(token)
-        source = next((r.get("source") or "" for r in rows if r.get("id") == request_id), "")
-        result = await api.migration_add_export_request(token, request_id, request.cookies.get(DRAFT_COOKIE) or None)
+        result = await api.migration_add_export_request(token, request_id)
     except APIError as e:
         return await _source_page(request, mode, error=str(e.detail))
-    if "draft_token" in result:
-        resp = RedirectResponse(f"{mode.base}?{urlencode({'source': source, 'added': '1'})}", status_code=303)
-        _set_cookie(resp, DRAFT_COOKIE, result["draft_token"], mode, request)
-        return resp
     resp = RedirectResponse(f"{mode.base}/coverage", status_code=303)
     _set_scan_cookies(resp, result["scan_token"], "", mode, request)
     return resp
@@ -978,15 +813,15 @@ async def _moves(request: Request, mode: WizardMode):
 
 
 async def _send_move(request: Request, mode: WizardMode):
-    """Send the export set open on this page; the API refuses an unfinished one with the
-    files still needed, so the button is always there to press."""
+    """Send the file scanned on this page; the API refuses with what to do when none is
+    open, so the button is always there to press."""
     if (denied := await gate(request, mode)) is not None:
         return denied
     form = await request.form()
     values = {k: str(form.get(k, "")).strip() for k in MOVE_REQUEST_FIELDS}
     try:
         await api.migration_send_move_request(
-            get_token(request), {**values, "draft_token": request.cookies.get(DRAFT_COOKIE) or ""})
+            get_token(request), {**values, "scan_token": request.cookies.get(SCAN_COOKIE) or ""})
     except APIError as e:
         # A retry keeps the same operation, so it continues the same request.
         return await _moves_panel(request, mode, values=values, error=str(e.detail), account=e.status == 428)
@@ -1077,12 +912,10 @@ async def _several(request: Request, mode: WizardMode, *, error: str | None = No
     if (denied := await gate(request, mode)) is not None:
         return denied
     sources, sources_error = await _sources()
-    # An export set is several files of one company, so it moves on its own.
-    single = [s for s in sources if len(s.get("artifacts", [])) == 1 and not s.get("checklist")]
-    extensions = sorted({ext for s in single for a in s["artifacts"] for ext in a.get("extensions", [])})
+    extensions = sorted({ext for s in sources for a in s["artifacts"] for ext in a.get("extensions", [])})
     radios = [Label(Input(type="radio", name="source", value=key, checked=not key), Span(label),
                     cls="migration-source")
-              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in single]]
+              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in sources]]
     upload = Form(
         Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, cls="form-group",
                  onchange="document.querySelectorAll('[data-export-help]').forEach(p => "
@@ -1835,7 +1668,6 @@ def migrations_routes(app) -> None:
 def _register_wizard(app, mode: WizardMode) -> None:
     steps = (
         ("get", "", _choose_source), ("post", "/scan", _upload), ("post", "/sample", _sample),
-        ("post", "/check", _check), ("get", "/checklist", _printable_checklist),
         ("get", "/coverage", _coverage), ("get", "/mapping", _mapping),
         ("post", "/decisions", _save_decisions), ("get", "/review", _review), ("post", "/start", _start),
     )

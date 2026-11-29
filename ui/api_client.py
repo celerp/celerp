@@ -4562,15 +4562,10 @@ def _migration_path(token: str | None, step: str, group: str) -> str:
 
 async def migration_scan(token: str | None, files: list[tuple[str, BinaryIO]], source: str | None,
                          setup_code: str | None = None, *, group: str = "bootstrap",
-                         credentials: tuple[str, str] | None = None, draft: str | None = None,
-                         remove: list[str] = (), check: bool = False) -> dict:
-    """Upload source files for analysis. Returns {"scan_token", "scan"}, or for an export
-    set still short of files {"draft_token", "checklist"}. ``draft`` adds the files to that
-    draft less its ``remove`` files; ``check`` only checks the set. A login with no company
-    signs the upload with its ``credentials`` (email, password)."""
-    # Every field travels as a multipart part, so a request with no new file stays multipart.
-    fields = [("source", source), ("draft", draft), *(("remove", name) for name in remove),
-              ("check", "1" if check else None)]
+                         credentials: tuple[str, str] | None = None) -> dict:
+    """Upload a source's one file for analysis. Returns {"scan_token", "scan"}. A login
+    with no company signs the upload with its ``credentials`` (email, password)."""
+    fields = [("source", source)]
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True,
                                  headers=None if token else _setup_code_headers(setup_code)) as c:
@@ -4732,7 +4727,7 @@ async def company_backup_handoffs(token: str) -> dict:
 
 
 async def migration_export_requests(token: str) -> list[dict]:
-    """The export checklists emailed to clients from here, newest first, with the files that arrived."""
+    """The export requests emailed to clients from here, newest first, with the file that arrived."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
             r = await c.get("/migrations/export-requests")
@@ -4740,20 +4735,18 @@ async def migration_export_requests(token: str) -> list[dict]:
 
 
 async def migration_send_export_request(token: str, values: dict) -> dict:
-    """Email a client a source's export checklist; a retry of the same operation_id sends nothing new."""
+    """Email a client how to export a source's one file; a retry of the same operation_id sends nothing new."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
             r = await c.post("/migrations/export-requests", json=values)
     return _raise(r).json()
 
 
-async def migration_add_export_request(token: str, request_id: str, draft: str | None) -> dict:
-    """Add a request's files to the upload, or to the ``draft`` open: {"draft_token", "checklist"}
-    or {"scan_token", "scan"}, as for an upload."""
+async def migration_add_export_request(token: str, request_id: str) -> dict:
+    """Scan the file a request's client uploaded: {"scan_token", "scan"}, as for an upload."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True) as c:
-            r = await c.post(f"/migrations/export-requests/{request_id}/add",
-                             json={"draft_token": draft} if draft else {})
+            r = await c.post(f"/migrations/export-requests/{request_id}/add")
     return _raise(r).json()
 
 
@@ -4816,7 +4809,7 @@ async def migration_move_requests(token: str) -> list[dict]:
 
 
 async def migration_send_move_request(token: str, values: dict) -> dict:
-    """Send the open export set (``values["draft_token"]``) to Celerp's team; a retry of the
+    """Send the open scan's file (``values["scan_token"]``) to Celerp's team; a retry of the
     same operation_id continues the same request."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True) as c:
