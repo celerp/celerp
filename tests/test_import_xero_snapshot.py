@@ -516,6 +516,29 @@ async def test_xero_snapshot_stop_deletes_parts(real_engine, real_client, relay,
     assert scanned == []
 
 
+async def test_xero_snapshot_stopped_as_the_last_page_is_read_ends_cleanly(real_engine, real_client, relay,
+                                                                          data_dir, monkeypatch, scanned):
+    """A Stop that lands after the last page is read, while the file is being put together,
+    ends the round without a scan and leaves nothing stored."""
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    token = (await _row(real_engine, fetch_id)).scan_token
+    real_close, stopped = fetching.close_at_relay, []
+
+    async def stop_first(cloud_id):
+        if not stopped:
+            stopped.append(cloud_id)
+            r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+            assert r.json()["status"] == "stopped"
+        await real_close(cloud_id)
+    monkeypatch.setattr(fetching, "close_at_relay", stop_first)
+    await _advance(fetch_id, datetime.now(timezone.utc))
+    assert stopped and (await _row(real_engine, fetch_id)).status == "stopped"
+    _parts_gone(token)
+    assert _snapshot_files(data_dir) == [] and scanned == []
+
+
 async def test_xero_snapshot_401_asks_sign_in(real_engine, real_client, relay, data_dir, scanned):
     _, _, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
