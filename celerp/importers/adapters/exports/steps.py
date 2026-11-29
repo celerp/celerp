@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Reading steps every source shares once its files are in a `Book`: the base currency,
 foreign bank accounts, contact roles, tax rates, the trial balances rolled up from the
-first record, the aged balances' date checked against the ledger, and every amount checked
-against its currency's minor units."""
+first record, the aged balances' date checked against the ledger, every amount checked against its
+currency's minor units, and a document's tax spread over its lines."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from datetime import date
 from decimal import Decimal
 
 from celerp.importers.adapters.base import ScanError
-from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
-from celerp.services.money import currency_dp, round_money
+from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book, DocLine, LineTax
+from celerp.services.money import allocate_pro_rata, currency_dp, round_money
 from ui.i18n import t
 
 
@@ -126,3 +126,17 @@ def check_precision(book: Book) -> None:
     for on, owed in book.aged.values():
         for contact, value in owed.items():
             fits(value, book.base, f"{contact}, {show(on)}")
+
+
+def spread_taxes(lines: list[DocLine], taxes: dict[str, Decimal], currency: str) -> None:
+    """Each tax code's amount spread over the document's charged lines in proportion to them."""
+    weights = [ln.net if ln.net > 0 else ZERO for ln in lines]
+    for code, tax in taxes.items():
+        if not tax:
+            continue
+        if not any(weights):
+            lines.append(DocLine(None, code, ZERO, ZERO, None, ZERO, [LineTax(code, tax)], ""))
+            continue
+        for ln, share in zip(lines, allocate_pro_rata(tax, weights, currency)):
+            if share:
+                ln.taxes.append(LineTax(code, share))

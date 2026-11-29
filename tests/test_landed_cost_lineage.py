@@ -178,7 +178,7 @@ _SPREADERS = {
     (_INV, "kept"): "carve_cost's share of one amount",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
-    ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
+    ("celerp/importers/adapters/exports/steps.py", "spread_taxes"): "a document's tax per code over the lines it was charged on",
     (_AJE, "payment_return_entries"): "a payment given back over the funds its own entry posted on",
     (_AJE, "taken"): "payment_return_entries' fund shares of what has been given back so far",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, pro rata to each balance",

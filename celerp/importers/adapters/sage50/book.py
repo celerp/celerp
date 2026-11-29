@@ -38,12 +38,10 @@ from celerp.importers.adapters.exports.book import (
     GLJournal,
     GLLine,
     Item,
-    LineTax,
     TaxCode,
 )
 from celerp.importers.adapters.sage50 import btrieve, ddf
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -309,7 +307,7 @@ class _Reader:
                 item = self.item_codes[r["ItemRecordNumber"]] if r["ItemRecordNumber"] else None
                 lines.append(DocLine(item, ln.description, quantity if net >= 0 else -quantity,
                                      abs(net) / quantity, None, net, [], ln.account))
-        _spread_taxes(lines, taxes, book.base)
+        steps.spread_taxes(lines, taxes, book.base)
         key = f"{letter}:{number}"
         for candidate in (key, f"{key}|{contact}", f"{key}|{contact}|{h['PostOrder']}"):
             if candidate not in book.documents:
@@ -345,20 +343,6 @@ class _Reader:
         kind = ("receivable payment" if sales else "payable payment") if settles else \
             ("cash receipt" if sales else "cash disbursement")
         self.journal(h, "Receipt" if sales else "Payment", kind, contact, posted, settles=settles)
-
-
-def _spread_taxes(lines: list[DocLine], taxes: dict[str, Decimal], currency: str) -> None:
-    """Each tax agency's amount spread over the document's charged lines in proportion to them."""
-    weights = [ln.net if ln.net > 0 else ZERO for ln in lines]
-    for agency, tax in taxes.items():
-        if not tax:
-            continue
-        if not any(weights):
-            lines.append(DocLine(None, agency, ZERO, ZERO, None, ZERO, [LineTax(agency, tax)], ""))
-            continue
-        for ln, share in zip(lines, allocate_pro_rata(tax, weights, currency)):
-            if share:
-                ln.taxes.append(LineTax(agency, share))
 
 
 def read_ptb(artifact: Artifact, currency: str | None) -> PtbBook:
