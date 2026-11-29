@@ -457,6 +457,39 @@ def test_express_unmapped_tables_in_coverage(tmp_path):
     assert "GLACC" not in rows and "GLJNLIT" not in rows
 
 
+def test_express_records_the_book_does_not_carry_counted(tmp_path):
+    """The two files that are not tables, a VAT register entry of no document and stock of an
+    item not in the stock list each show in the coverage with their count."""
+    from celerp.importers.adapters.express import mapping
+
+    tables = build.company()
+    tables["ISVAT"].records.append({**tables["ISVAT"].records[0], "DOCNUM": "IV9999"})
+    tables["STLOC"].records.append({**tables["STLOC"].records[0], "STKCOD": "GONE-01"})
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup(tables))], FULL)
+    counts = {r.source_type: r.count for r in manifest.coverage}
+    assert {k: counts.get(k) for k in (mapping.OTHER_FILE, mapping.UNMATCHED_VAT, mapping.UNKNOWN_ITEM_STOCK)} == {
+        mapping.OTHER_FILE: len(build.EXTRAS), mapping.UNMATCHED_VAT: 1, mapping.UNKNOWN_ITEM_STOCK: 1}
+
+
+def test_express_controls_are_the_party_and_tax_lines_only(tmp_path):
+    """Each document's journal marks the account moving its total as the receivable or payable
+    and the one moving its tax as tax; the sales, purchase and cost accounts stay plain."""
+    book = _book(tmp_path)
+    assert {c: a.control for c, a in book.accounts.items()} == {
+        "1110": None, "1120": "bank", "1130": "receivable", "1140": None, "1150": "tax", "2110": "payable",
+        "2120": "tax", "3100": None, "4100": None, "5100": None, "5200": None}
+
+
+def test_express_document_without_a_journal_reads_with_lines_on_no_account(tmp_path):
+    """An invoice Express never posted to the ledger keeps its lines, on no account, and no journal."""
+    tables = build.company()
+    for name in ("GLJNL", "GLJNLIT"):
+        tables[name].records = [r for r in tables[name].records if r["VOUCHER"] != "IV6902"]
+    build.close(tables)
+    doc = _book(tmp_path, build.backup(tables)).documents["S:IV6902"]
+    assert doc.journal is None and doc.lines and {ln.account for ln in doc.lines} == {""}
+
+
 # ── The one mapping, read both ways ──────────────────────────────────────────
 
 def test_express_mapping_round_trip(tmp_path):
@@ -471,6 +504,45 @@ def test_express_mapping_round_trip(tmp_path):
     other = _book(tmp_path, build.backup(smaller))
     assert other != book
     assert read_express(write_tables(other)) == other
+
+
+def test_express_new_company_round_trip(tmp_path):
+    """A company with no balances and no documents yet writes and reads back as itself."""
+    import dataclasses
+
+    from celerp.importers.adapters.express.book import read_express, write_tables
+
+    book = read_express(write_tables(dataclasses.replace(_book(tmp_path), trial_balances={}, documents={},
+                                                         journals=[], aged={})))
+    assert (book.trial_balances, book.documents, book.aged) == ({}, {}, {})
+    assert read_express(write_tables(book)) == book
+
+
+def test_express_written_periods_follow_on(tmp_path):
+    """Each written period begins the day after the last one ends; past the books' last period
+    end, the year's remaining periods end month by month. A year of more than twelve period ends
+    is not an Express year."""
+    import dataclasses
+    from datetime import timedelta
+
+    from celerp.importers.adapters.express.book import write_tables
+
+    book = _book(tmp_path)
+    [periods] = write_tables(book)["ISPRD"]
+    assert periods["BEG1"] == build.OPENED + timedelta(days=1)
+    assert [periods[f"END{n}"] for n in (1, 2, 3, 12)] == [*build.PERIOD_ENDS, date(2026, 3, 31), date(2026, 12, 31)]
+    for n in range(2, 13):
+        assert periods[f"BEG{n}"] == periods[f"END{n - 1}"] + timedelta(days=1), n
+    ends = {date(2026, 1, 1) + timedelta(days=d): {} for d in range(13)}
+    with pytest.raises(ValueError, match="13 period ends"):
+        write_tables(dataclasses.replace(book, trial_balances={build.OPENED: {}, **ends}))
+
+
+def test_express_writer_refuses_a_field_the_table_does_not_hold():
+    from celerp.importers.adapters.express.book import _row
+
+    with pytest.raises(KeyError, match="GLACC has no field"):
+        _row("GLACC", ACCNUM="1110", NOSUCH="x")
 
 
 def test_module_api_reexports_express_format():
