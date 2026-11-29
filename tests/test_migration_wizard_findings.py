@@ -480,6 +480,30 @@ async def test_company_xero_read_needing_an_account_shows_the_sign_in(ui, router
     assert t("account.gate_xero_snapshot_benefit") in panel
 
 
+async def test_company_xero_read_failed_for_the_sign_in_shows_the_account_panel(ui, router, fake_api, monkeypatch):
+    from test_setup_migration_ui import _owner
+    _owner(ui)
+    fid = str(uuid.uuid4())
+    for next_action, shown in (("sign_in", True), ("connect", False)):
+        router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(
+            {"fetch_id": fid, "status": "failed", "error": "Xero access ended", "next_action": next_action,
+             "pages": {}})
+        panel = _page(await ui.get(f"/setup/new-company/migrate/xero/{fid}"))
+        assert ('id="celerp-account-panel"' in panel) is shown, next_action
+
+
+async def test_start_company_xero_read_sends_a_signed_in_user_home(ui, router, fake_api):
+    from test_setup_migration_ui import _owner
+    _owner(ui)
+    seen: list[httpx.Request] = []
+    router.overrides[("POST", "/migrations/start-company/xero-snapshot")] = _answer({"fetch_id": "x"}, seen)
+    for r in (await ui.get("/setup/start-company/migrate/xero"),
+              await ui.post("/setup/start-company/migrate/xero",
+                            data={"email": "owner@example.com", "password": "secret-pass"})):
+        assert (r.status_code, r.headers["location"]) == (302, "/")
+    assert seen == []
+
+
 async def test_start_company_xero_read_carries_the_sign_in_and_never_echoes_it(ui, router, fake_api):
     fid = str(uuid.uuid4())
     seen: list[httpx.Request] = []
