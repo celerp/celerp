@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "Sage 50 menyimpan bidang ini dalam bentuk yang tidak dibaca Celerp. Setiap catatan yang memuatnya diimpor tanpa bidang itu.",
   "migration.sage50_prepayment_note": "Pembayaran di muka ini disimpan sebagai kredit pelanggan atau pemasok, tetapi Celerp tidak menyimpan uang muka yang dapat diterapkan pada faktur berikutnya. Dampak pembukuannya diimpor sebagai entri jurnal agar seluruh saldo sesuai dengan Sage 50. Impor riwayat lengkap tidak dapat dilakukan: impor dari tanggal peralihan setelah pembayaran tersebut diterapkan.",
   "migration.sage50_unmatched_note": "Penerimaan dan pembayaran ini diterapkan ke catatan yang tidak ada di cadangan sebagai faktur atau pembelian. Masing-masing diimpor sebagai entri jurnal pada pelanggan atau pemasoknya, sehingga setiap saldo berakhir sama dengan Sage 50, tetapi tidak melunasi apa pun. Impor riwayat lengkap tidak dapat dijalankan: impor dari tanggal peralihan setelahnya.",
-  "migration.xero_accepts": "Dari Xero, ekspor dan unggah bersama (sebagai file atau satu zip): bagan akun termasuk yang diarsipkan, kontak, item persediaan, faktur dan tagihan, General Ledger, satu Trial Balance per tahun buku dengan kolom per akhir bulan, serta Aged Receivables Detail dan Aged Payables Detail per hari terakhir buku besar.",
+  "migration.xero_accepts": "Dari Xero tidak ada yang perlu diekspor atau diunggah: hubungkan ke Xero dari penyiapan perusahaan baru, masuk, lalu Celerp membaca sendiri akun, kontak, item, faktur, tagihan, pembayaran, jurnal, dan neraca saldo.",
   "migration.qbo_accepts": "Di QuickBooks Online, pilih Settings > Export data, ekspor laporan dan daftar Anda untuk semua tanggal, lalu unggah satu file zip yang terunduh apa adanya, tanpa mengekstraknya.",
   "migration.sage50_accepts": "Dari Sage 50 atau Peachtree (edisi AS), unggah satu cadangan perusahaan: buka perusahaan di Sage 50, pilih File > Back Up, lalu unggah file .ptb yang disimpannya. Jumlah stok tidak diimpor; hitung stok Anda di Celerp setelah impor.",
   "migration.odoo_accepts": "Dari Odoo 13 hingga 17, unggah satu cadangan dari pengelola basis data: pilih Backup dengan format zip (termasuk filestore) dan unggah zip tersebut apa adanya.",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "Unggah satu file yang diekspor sistem lama Anda untuk perusahaan ini.",
   "migration.err_upload_file_first": "Unggah file terlebih dahulu, lalu kirimkan ke tim Celerp.",
   "migration.err_qbo_zip_missing": "Zip ini tidak berisi: {reports}. Di QuickBooks Online, pilih Settings > Export data, sertakan semua laporan dan daftar untuk semua tanggal, lalu unggah zip yang baru.",
-  "migration.err_qbo_loose_report": "Ini adalah satu laporan QuickBooks Online saja. Unggah satu file zip dari Settings > Export data sebagai gantinya."
+  "migration.err_qbo_loose_report": "Ini adalah satu laporan QuickBooks Online saja. Unggah satu file zip dari Settings > Export data sebagai gantinya.",
+  "notice.xero_snapshot_fetched.title": "Pembukuan Xero telah dibaca",
+  "notice.xero_snapshot_fetched.body": "Celerp telah membaca pembukuan {organisation} dari Xero. Buka penyiapan perusahaan baru untuk melihat apa yang ditemukan dan memindahkannya.",
+  "migration.xero_snapshot_not_granted": "Akses Xero tidak diberikan, atau sudah habis sebelum pembukuan selesai dibaca. Hubungkan ke Xero lagi untuk memulai ulang.",
+  "migration.xero_snapshot_part_missing": "Celerp tidak dapat membaca kembali {resource} yang disimpan dari Xero. Hubungkan ke Xero lagi untuk memulai ulang.",
+  "migration.err_xero_snapshot_unreadable": "File ini bukan snapshot Xero. Hubungkan ke Xero dari penyiapan perusahaan baru dan Celerp akan membaca pembukuannya sendiri.",
+  "migration.err_xero_snapshot_field": "Celerp tidak dapat membaca pembukuan dari Xero: data {resource} nomor {index} memiliki {field} yang kosong atau tidak sesuai. Hubungkan ke Xero lagi untuk memulai ulang.",
+  "migration.err_xero_snapshot_pages": "Celerp tidak dapat membaca pembukuan dari Xero: halaman {resource} yang tersimpan tidak cocok dengan kemajuan pengambilan. Hubungkan ke Xero lagi untuk memulai ulang.",
+  "migration.err_xero_snapshot_total": "Celerp tidak dapat membaca pembukuan dari Xero: jumlah baris {resource} {number} tidak sama dengan totalnya.",
+  "migration.err_xero_uploaded": "Xero dibaca dengan masuk ke akun, bukan dari file. Hubungkan ke Xero dari penyiapan perusahaan baru dan Celerp akan membaca pembukuannya sendiri."
 }

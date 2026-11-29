@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "Sage 50 はこのフィールドを Celerp が読み取らない形式で保存しています。このフィールドを含むレコードは、それを除いてインポートされます。",
   "migration.sage50_prepayment_note": "これらの前払金は顧客または仕入先のクレジットとして保持されていますが、Celerp には後日の請求書に充当するための前払金管理機能がありません。それぞれの記帳内容を仕訳としてインポートし、残高を Sage 50 と一致させます。全履歴はインポートできないため、前払金の充当後の日付を切替日にしてください。",
   "migration.sage50_unmatched_note": "これらの入金と支払は、バックアップに請求書または仕入として存在しないレコードに充当されています。それぞれ得意先または仕入先の仕訳としてインポートされるため、残高はすべて Sage 50 と一致しますが、何も消し込みません。全履歴のインポートは実行できません: これらより後の移行日からインポートしてください。",
-  "migration.xero_accepts": "Xero から次をエクスポートし、まとめて (ファイルのまま、または1つの zip で) アップロードしてください: アーカイブ済みを含む勘定科目表、連絡先、在庫品目、請求書と支払請求書、General Ledger、月末ごとの列を持つ各会計年度の Trial Balance、元帳最終日時点の Aged Receivables Detail と Aged Payables Detail。",
+  "migration.xero_accepts": "Xero ではエクスポートもアップロードも不要です: 新しい会社の設定から Xero に接続してサインインすると、Celerp が勘定科目、連絡先、品目、請求書、支払請求書、支払、仕訳、試算表を直接読み込みます。",
   "migration.qbo_accepts": "QuickBooks Online で Settings > Export data を選び、すべての期間のレポートとリストをエクスポートして、ダウンロードされた 1 つの zip を解凍せずにそのままアップロードしてください。",
   "migration.sage50_accepts": "Sage 50 または Peachtree (米国版) からは、会社のバックアップを 1 つアップロードします: Sage 50 で会社を開き、File > Back Up を選び、保存された .ptb ファイルをアップロードしてください。在庫数量はインポートされません。インポート後に Celerp で在庫を数えてください。",
   "migration.odoo_accepts": "Odoo 13 から 17 のデータベースマネージャーのバックアップを 1 つアップロードしてください: Backup で zip 形式 (filestore を含む) を選び、その zip をそのままアップロードします。",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "以前のシステムがこの会社用に書き出した1つのファイルをアップロードしてください。",
   "migration.err_upload_file_first": "まずファイルをアップロードしてから、Celerp チームに送信してください。",
   "migration.err_qbo_zip_missing": "zip に次のものが含まれていません: {reports}。QuickBooks Online で Settings > Export data を選び、すべての期間のすべてのレポートとリストを含めて、新しい zip をアップロードしてください。",
-  "migration.err_qbo_loose_report": "これは単独の QuickBooks Online レポートです。代わりに Settings > Export data の 1 つの zip をアップロードしてください。"
+  "migration.err_qbo_loose_report": "これは単独の QuickBooks Online レポートです。代わりに Settings > Export data の 1 つの zip をアップロードしてください。",
+  "notice.xero_snapshot_fetched.title": "Xero の帳簿を読み込みました",
+  "notice.xero_snapshot_fetched.body": "Celerp は Xero から {organisation} の帳簿を読み込みました。新しい会社の設定を開いて、見つかった内容を確認し、移行してください。",
+  "migration.xero_snapshot_not_granted": "Xero へのアクセスが許可されなかったか、帳簿を読み込む前に期限が切れました。Xero にもう一度接続してやり直してください。",
+  "migration.xero_snapshot_part_missing": "Celerp は Xero から保存した {resource} を読み戻せませんでした。Xero にもう一度接続してやり直してください。",
+  "migration.err_xero_snapshot_unreadable": "このファイルは Xero のスナップショットではありません。新しい会社の設定から Xero に接続すると、Celerp が帳簿を直接読み込みます。",
+  "migration.err_xero_snapshot_field": "Celerp は Xero から帳簿を読み込めませんでした: {resource} のレコード {index} の {field} がないか、想定外の値です。Xero にもう一度接続してやり直してください。",
+  "migration.err_xero_snapshot_pages": "Celerp は Xero から帳簿を読み込めませんでした: 保存された {resource} のページが取得の進行状況と一致しません。Xero にもう一度接続してやり直してください。",
+  "migration.err_xero_snapshot_total": "Celerp は Xero から帳簿を読み込めませんでした: {resource} {number} の明細の合計が総額と一致しません。",
+  "migration.err_xero_uploaded": "Xero はファイルではなく、サインインして読み込みます。新しい会社の設定から Xero に接続すると、Celerp が帳簿を直接読み込みます。"
 }

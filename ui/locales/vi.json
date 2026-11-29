@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "Sage 50 lưu trường này ở dạng Celerp không đọc. Mọi bản ghi chứa trường này đều được nhập mà không có nó.",
   "migration.sage50_prepayment_note": "Các khoản trả trước này được giữ như khoản tín dụng của khách hàng hoặc nhà cung cấp, nhưng Celerp không quản lý khoản trả trước để cấn trừ vào hóa đơn sau này. Tác động kế toán được nhập thành bút toán nhật ký để mọi số dư khớp Sage 50. Không thể nhập toàn bộ lịch sử: hãy chọn ngày chuyển đổi sau khi các khoản trả trước đã được áp dụng.",
   "migration.sage50_unmatched_note": "Các khoản thu và chi này được áp vào một bản ghi mà bản sao lưu không có dưới dạng hóa đơn hay mua hàng. Mỗi khoản được nhập thành bút toán nhật ký trên khách hàng hoặc nhà cung cấp của nó, để mọi số dư khớp với Sage 50, nhưng không tất toán gì. Không thể nhập toàn bộ lịch sử: hãy nhập từ một ngày chuyển đổi sau chúng.",
-  "migration.xero_accepts": "Từ Xero, hãy xuất và tải lên cùng lúc (các tệp hoặc một tệp zip): hệ thống tài khoản kèm tài khoản đã lưu trữ, danh bạ, mặt hàng tồn kho, hóa đơn bán và hóa đơn mua, General Ledger, một Trial Balance cho mỗi năm tài chính với một cột cho mỗi cuối tháng, cùng Aged Receivables Detail và Aged Payables Detail tính đến ngày cuối của sổ cái.",
+  "migration.xero_accepts": "Với Xero, không cần xuất hay tải lên gì cả: hãy kết nối với Xero từ phần thiết lập công ty mới, đăng nhập, và Celerp sẽ tự đọc tài khoản, liên hệ, mặt hàng, hóa đơn bán, hóa đơn mua, thanh toán, bút toán và bảng cân đối thử.",
   "migration.qbo_accepts": "Trong QuickBooks Online, chọn Settings > Export data, xuất các báo cáo và danh sách cho mọi ngày, rồi tải lên nguyên tệp zip duy nhất đã tải về, không giải nén.",
   "migration.sage50_accepts": "Từ Sage 50 hoặc Peachtree (bản Hoa Kỳ), tải lên một bản sao lưu công ty: mở công ty trong Sage 50, chọn File > Back Up rồi tải lên tệp .ptb được lưu. Số lượng tồn kho không được nhập; hãy kiểm đếm tồn kho trong Celerp sau khi nhập.",
   "migration.odoo_accepts": "Từ Odoo 13 đến 17, hãy tải lên một bản sao lưu từ trình quản lý cơ sở dữ liệu: chọn Backup với định dạng zip (kèm filestore) và tải nguyên tệp zip đó lên.",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "Tải lên một tệp mà hệ thống cũ của bạn đã xuất cho công ty này.",
   "migration.err_upload_file_first": "Hãy tải tệp lên trước, rồi gửi cho đội ngũ Celerp.",
   "migration.err_qbo_zip_missing": "Tệp zip không có: {reports}. Trong QuickBooks Online, chọn Settings > Export data, bao gồm mọi báo cáo và danh sách cho mọi ngày, rồi tải lên tệp zip mới.",
-  "migration.err_qbo_loose_report": "Đây chỉ là một báo cáo QuickBooks Online riêng lẻ. Hãy tải lên tệp zip duy nhất từ Settings > Export data."
+  "migration.err_qbo_loose_report": "Đây chỉ là một báo cáo QuickBooks Online riêng lẻ. Hãy tải lên tệp zip duy nhất từ Settings > Export data.",
+  "notice.xero_snapshot_fetched.title": "Đã đọc sổ sách Xero",
+  "notice.xero_snapshot_fetched.body": "Celerp đã đọc sổ sách của {organisation} từ Xero. Mở phần thiết lập công ty mới để xem những gì đã tìm thấy và chuyển chúng sang.",
+  "migration.xero_snapshot_not_granted": "Quyền truy cập Xero chưa được cấp, hoặc đã hết hạn trước khi đọc xong sổ sách. Hãy kết nối lại với Xero để bắt đầu lại.",
+  "migration.xero_snapshot_part_missing": "Celerp không đọc lại được {resource} đã lưu từ Xero. Hãy kết nối lại với Xero để bắt đầu lại.",
+  "migration.err_xero_snapshot_unreadable": "Tệp này không phải là bản chụp Xero. Hãy kết nối với Xero từ phần thiết lập công ty mới và Celerp sẽ tự đọc sổ sách.",
+  "migration.err_xero_snapshot_field": "Celerp không đọc được sổ sách từ Xero: bản ghi {index} của {resource} thiếu hoặc có {field} không hợp lệ. Hãy kết nối lại với Xero để bắt đầu lại.",
+  "migration.err_xero_snapshot_pages": "Celerp không đọc được sổ sách từ Xero: các trang {resource} đã lưu không khớp với tiến độ tải. Hãy kết nối lại với Xero để bắt đầu lại.",
+  "migration.err_xero_snapshot_total": "Celerp không đọc được sổ sách từ Xero: tổng các dòng của {resource} {number} không khớp với tổng cộng.",
+  "migration.err_xero_uploaded": "Xero được đọc bằng cách đăng nhập, không phải từ tệp. Hãy kết nối với Xero từ phần thiết lập công ty mới và Celerp sẽ tự đọc sổ sách."
 }

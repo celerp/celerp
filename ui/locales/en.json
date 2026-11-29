@@ -4275,7 +4275,7 @@
   "migration.sage50_unread_note": "Sage 50 keeps this field in a form Celerp does not read. Every record that holds it is imported without it.",
   "migration.sage50_prepayment_note": "These advance payments are kept on the customer or vendor as credit, but Celerp holds no prepayment to apply to a later invoice. What each posted is imported as a journal entry, so every balance ends at Sage 50's. A full history import cannot run: import from a cutover date after they were applied.",
   "migration.sage50_unmatched_note": "These receipts and payments are applied to a record the backup does not hold as an invoice or purchase. Each is imported as a journal entry on its customer or vendor, so every balance ends at Sage 50's, but settles nothing. A full history import cannot run: import from a cutover date after them.",
-  "migration.xero_accepts": "From Xero, export and upload together (as the files or one zip): the chart of accounts with archived accounts, contacts, inventory items, invoices and bills, the General Ledger, a Trial Balance for each financial year with a column for every month end, and Aged Receivables Detail and Aged Payables Detail as at the last day of the ledger.",
+  "migration.xero_accepts": "From Xero, there is nothing to export or upload: connect to Xero from the new company setup, sign in, and Celerp reads the accounts, contacts, items, invoices, bills, payments, journals and trial balances itself.",
   "migration.qbo_accepts": "From QuickBooks Online, choose Settings > Export data, export your reports and lists for all dates, and upload the one zip it downloads as it is, without unzipping it.",
   "migration.sage50_accepts": "From Sage 50 or Peachtree (US edition), upload one company backup: open the company in Sage 50, choose File > Back Up, and upload the .ptb file it saves. Stock quantities are not imported; count your stock in Celerp after the import.",
   "migration.odoo_accepts": "From Odoo 13 to 17, upload one backup from the database manager: choose Backup with the zip format (includes filestore) and upload the zip as it is.",
@@ -9284,5 +9284,6 @@
   "migration.err_upload_one_file": "Upload the one file your old system exported for this company.",
   "migration.err_upload_file_first": "Upload the file first, then send it to the Celerp team.",
   "migration.err_qbo_zip_missing": "The zip does not include: {reports}. In QuickBooks Online, choose Settings > Export data, include every report and list for all dates, and upload the new zip.",
-  "migration.err_qbo_loose_report": "This is one QuickBooks Online report on its own. Upload the one zip from Settings > Export data instead."
+  "migration.err_qbo_loose_report": "This is one QuickBooks Online report on its own. Upload the one zip from Settings > Export data instead.",
+  "migration.err_xero_uploaded": "Xero is read by signing in, not from a file. Connect to Xero from the new company setup and Celerp reads the books itself."
 }

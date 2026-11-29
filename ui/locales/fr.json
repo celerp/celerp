@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "Sage 50 conserve ce champ sous une forme que Celerp ne lit pas. Chaque enregistrement qui le contient est importé sans lui.",
   "migration.sage50_prepayment_note": "Ces avances sont conservées comme avoirs du client ou du fournisseur, mais Celerp ne gère pas les acomptes à affecter à une facture ultérieure. Leurs effets comptables sont importés comme écritures de journal, afin que les soldes correspondent à ceux de Sage 50. L'importation de l'historique complet est impossible : utilisez une date de bascule postérieure à leur imputation.",
   "migration.sage50_unmatched_note": "Ces encaissements et paiements sont affectés à un enregistrement que la sauvegarde ne contient pas comme facture ou achat. Chacun est importé comme écriture de journal sur son client ou fournisseur, de sorte que chaque solde finit à celui de Sage 50, mais ne règle rien. Une importation de l'historique complet est impossible : importez à partir d'une date de bascule postérieure.",
-  "migration.xero_accepts": "Depuis Xero, exportez et envoyez ensemble (les fichiers ou un zip) : le plan comptable avec les comptes archivés, les contacts, les articles, les factures clients et fournisseurs, le General Ledger, une Trial Balance par exercice avec une colonne par fin de mois, et les Aged Receivables Detail et Aged Payables Detail au dernier jour du grand livre.",
+  "migration.xero_accepts": "Depuis Xero, rien à exporter ni à téléverser : connectez-vous à Xero depuis la configuration de la nouvelle entreprise, identifiez-vous, et Celerp lit lui-même les comptes, contacts, articles, factures, factures fournisseurs, paiements, journaux et balances.",
   "migration.qbo_accepts": "Dans QuickBooks Online, choisissez Settings > Export data, exportez vos rapports et listes pour toutes les dates, puis téléversez tel quel le zip unique téléchargé, sans le décompresser.",
   "migration.sage50_accepts": "Depuis Sage 50 ou Peachtree (édition américaine), téléversez une sauvegarde de la société : ouvrez la société dans Sage 50, choisissez File > Back Up et téléversez le fichier .ptb enregistré. Les quantités en stock ne sont pas importées ; comptez votre stock dans Celerp après l'importation.",
   "migration.odoo_accepts": "Depuis Odoo 13 à 17, importez une sauvegarde du gestionnaire de bases de données : choisissez Backup au format zip (avec le filestore) et importez le zip tel quel.",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "Téléversez le fichier unique que votre ancien système a exporté pour cette entreprise.",
   "migration.err_upload_file_first": "Téléversez d'abord le fichier, puis envoyez-le à l'équipe Celerp.",
   "migration.err_qbo_zip_missing": "Le zip ne contient pas : {reports}. Dans QuickBooks Online, choisissez Settings > Export data, incluez tous les rapports et listes pour toutes les dates, puis téléversez le nouveau zip.",
-  "migration.err_qbo_loose_report": "Ceci est un rapport QuickBooks Online isolé. Téléversez plutôt le zip unique obtenu via Settings > Export data."
+  "migration.err_qbo_loose_report": "Ceci est un rapport QuickBooks Online isolé. Téléversez plutôt le zip unique obtenu via Settings > Export data.",
+  "notice.xero_snapshot_fetched.title": "Comptabilité Xero lue",
+  "notice.xero_snapshot_fetched.body": "Celerp a lu la comptabilité de {organisation} depuis Xero. Ouvrez la configuration de la nouvelle entreprise pour voir ce qui a été trouvé et la reprendre.",
+  "migration.xero_snapshot_not_granted": "L'accès à Xero n'a pas été accordé, ou il a expiré avant la lecture de la comptabilité. Connectez-vous de nouveau à Xero pour recommencer.",
+  "migration.xero_snapshot_part_missing": "Celerp n'a pas pu relire les {resource} enregistrés depuis Xero. Connectez-vous de nouveau à Xero pour recommencer.",
+  "migration.err_xero_snapshot_unreadable": "Ce fichier n'est pas un instantané Xero. Connectez-vous à Xero depuis la configuration de la nouvelle entreprise et Celerp lira la comptabilité lui-même.",
+  "migration.err_xero_snapshot_field": "Celerp n'a pas pu lire la comptabilité depuis Xero : l'enregistrement {index} de {resource} a un champ {field} manquant ou inattendu. Connectez-vous de nouveau à Xero pour recommencer.",
+  "migration.err_xero_snapshot_pages": "Celerp n'a pas pu lire la comptabilité depuis Xero : les pages enregistrées de {resource} ne correspondent pas à l'avancement de la récupération. Connectez-vous de nouveau à Xero pour recommencer.",
+  "migration.err_xero_snapshot_total": "Celerp n'a pas pu lire la comptabilité depuis Xero : les lignes de {resource} {number} ne correspondent pas à son total.",
+  "migration.err_xero_uploaded": "Xero se lit en vous connectant, pas à partir d'un fichier. Connectez-vous à Xero depuis la configuration de la nouvelle entreprise et Celerp lira la comptabilité lui-même."
 }

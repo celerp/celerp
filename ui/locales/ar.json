@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "يحفظ Sage 50 هذا الحقل بصيغة لا يقرؤها Celerp. يُستورد كل سجل يحتوي عليه من دونه.",
   "migration.sage50_prepayment_note": "تُحفظ هذه الدفعات المقدمة كأرصدة دائنة للعميل أو المورّد، لكن Celerp لا يحتفظ بدفعة مقدمة لتطبيقها على فاتورة لاحقة. تُستورد آثارها المحاسبية كقيود يومية لتطابق جميع الأرصدة Sage 50. لا يمكن استيراد السجل الكامل؛ استورد من تاريخ انتقال يأتي بعد تطبيق تلك الدفعات.",
   "migration.sage50_unmatched_note": "هذه المقبوضات والمدفوعات مطبقة على سجل لا تحتويه النسخة الاحتياطية كفاتورة أو مشتريات. يُستورد كل منها كقيد يومية على عميله أو مورده، فينتهي كل رصيد عند رصيد Sage 50، لكنه لا يسوّي شيئًا. لا يمكن تشغيل استيراد السجل الكامل: استورد من تاريخ تحويل بعدها.",
-  "migration.xero_accepts": "من Xero، صدّر وارفع معًا (كملفات أو ملف zip واحد): دليل الحسابات مع المؤرشفة، وجهات الاتصال، وأصناف المخزون، والفواتير وفواتير الموردين، وGeneral Ledger، وTrial Balance لكل سنة مالية بعمود لكل نهاية شهر، وAged Receivables Detail وAged Payables Detail بتاريخ آخر يوم في الدفتر.",
+  "migration.xero_accepts": "من Xero لا حاجة إلى تصدير أو رفع أي شيء: اتصل بـ Xero من إعداد الشركة الجديدة وسجّل الدخول، وسيقرأ Celerp بنفسه الحسابات وجهات الاتصال والأصناف والفواتير وفواتير الموردين والمدفوعات والقيود وموازين المراجعة.",
   "migration.qbo_accepts": "في QuickBooks Online، اختر Settings > Export data، وصدّر تقاريرك وقوائمك لجميع التواريخ، ثم ارفع ملف zip الوحيد الذي يتم تنزيله كما هو دون فك ضغطه.",
   "migration.sage50_accepts": "من Sage 50 أو Peachtree (الإصدار الأمريكي)، ارفع نسخة احتياطية واحدة للشركة: افتح الشركة في Sage 50، واختر File > Back Up، وارفع ملف .ptb الذي يحفظه. لا تُستورد كميات المخزون؛ اجرد مخزونك في Celerp بعد الاستيراد.",
   "migration.odoo_accepts": "من Odoo 13 إلى 17، ارفع نسخة احتياطية واحدة من مدير قواعد البيانات: اختر Backup بتنسيق zip (يتضمن filestore) وارفع ملف zip كما هو.",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "ارفع الملف الوحيد الذي صدّره نظامك القديم لهذه الشركة.",
   "migration.err_upload_file_first": "ارفع الملف أولاً، ثم أرسله إلى فريق Celerp.",
   "migration.err_qbo_zip_missing": "لا يتضمن ملف zip ما يلي: {reports}. في QuickBooks Online، اختر Settings > Export data، وضمّن كل التقارير والقوائم لجميع التواريخ، ثم ارفع ملف zip الجديد.",
-  "migration.err_qbo_loose_report": "هذا تقرير QuickBooks Online منفرد. ارفع بدلاً منه ملف zip الوحيد من Settings > Export data."
+  "migration.err_qbo_loose_report": "هذا تقرير QuickBooks Online منفرد. ارفع بدلاً منه ملف zip الوحيد من Settings > Export data.",
+  "notice.xero_snapshot_fetched.title": "تمت قراءة دفاتر Xero",
+  "notice.xero_snapshot_fetched.body": "قرأ Celerp دفاتر {organisation} من Xero. افتح إعداد الشركة الجديدة لترى ما وجده وتنقل الدفاتر.",
+  "migration.xero_snapshot_not_granted": "لم يُمنح الوصول إلى Xero، أو انتهت صلاحيته قبل قراءة الدفاتر. اتصل بـ Xero مرة أخرى للبدء من جديد.",
+  "migration.xero_snapshot_part_missing": "تعذر على Celerp إعادة قراءة {resource} التي خزّنها من Xero. اتصل بـ Xero مرة أخرى للبدء من جديد.",
+  "migration.err_xero_snapshot_unreadable": "هذا الملف ليس لقطة من Xero. اتصل بـ Xero من إعداد الشركة الجديدة وسيقرأ Celerp الدفاتر بنفسه.",
+  "migration.err_xero_snapshot_field": "تعذر على Celerp قراءة الدفاتر من Xero: السجل {index} في {resource} يحتوي على {field} مفقود أو غير متوقع. اتصل بـ Xero مرة أخرى للبدء من جديد.",
+  "migration.err_xero_snapshot_pages": "تعذر على Celerp قراءة الدفاتر من Xero: صفحات {resource} المخزنة لا تطابق تقدم الجلب. اتصل بـ Xero مرة أخرى للبدء من جديد.",
+  "migration.err_xero_snapshot_total": "تعذر على Celerp قراءة الدفاتر من Xero: مجموع بنود {resource} {number} لا يساوي إجماليه.",
+  "migration.err_xero_uploaded": "يُقرأ Xero بتسجيل الدخول، وليس من ملف. اتصل بـ Xero من إعداد الشركة الجديدة وسيقرأ Celerp الدفاتر بنفسه."
 }

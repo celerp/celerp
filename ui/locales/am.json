@@ -4206,7 +4206,7 @@
   "migration.sage50_unread_note": "Sage 50 ይህን መስክ Celerp በማያነበው ቅርጽ ያስቀምጠዋል። ይህን የያዘ እያንዳንዱ መዝገብ ያለ እሱ ይመጣል።",
   "migration.sage50_prepayment_note": "እነዚህ ቅድመ ክፍያዎች በደንበኛ ወይም አቅራቢ ላይ እንደ ብድር ቀሪ ሂሳብ ይቀመጣሉ፣ Celerp ግን በኋላ በሚወጣ ደረሰኝ ላይ የሚተገበር ቅድመ ክፍያ አያስቀምጥም። የሂሳብ ውጤታቸው እንደ ጆርናል ግቤት ይገባል፣ ቀሪ ሂሳቦችም ከSage 50 ጋር ይመሳሰላሉ። ሙሉ ታሪኩ ሊገባ አይችልም፤ ክፍያዎቹ ከተተገበሩ በኋላ ያለ የመሸጋገሪያ ቀን ይምረጡ።",
   "migration.sage50_unmatched_note": "እነዚህ ገቢዎችና ክፍያዎች ምትኬው እንደ ደረሰኝ ወይም ግዢ በማይይዘው መዝገብ ላይ ተተግብረዋል። እያንዳንዱ በደንበኛው ወይም በአቅራቢው ላይ እንደ የሂሳብ መዝገብ ግቤት ይመጣል፤ ስለዚህ እያንዳንዱ ቀሪ ሂሳብ በSage 50 ቀሪ ሂሳብ ያበቃል፣ ግን ምንም አያወራርድም። የሙሉ ታሪክ ማስገባት ሊካሄድ አይችልም፦ ከእነሱ በኋላ ካለ የመሸጋገሪያ ቀን ጀምሮ ያስገቡ።",
-  "migration.xero_accepts": "ከXero እነዚህን ወጪ አድርገው በአንድ ላይ ይጫኑ (እንደ ፋይሎች ወይም አንድ zip): የተቀመጡትን ጨምሮ የሂሳብ ሰንጠረዥ፣ እውቂያዎች፣ የዕቃ ዝርዝር፣ ደረሰኞችና ሂሳቦች፣ General Ledger፣ ለእያንዳንዱ የሂሳብ ዓመት በየወሩ መጨረሻ አምድ ያለው Trial Balance፣ እና እስከ መዝገቡ የመጨረሻ ቀን ያሉ Aged Receivables Detail እና Aged Payables Detail።",
+  "migration.xero_accepts": "ከXero የሚላክ ወይም የሚጫን ነገር የለም፦ ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፣ ይግቡ፤ Celerp ሂሳቦችን፣ እውቂያዎችን፣ እቃዎችን፣ የሽያጭ ደረሰኞችን፣ የግዢ ሂሳቦችን፣ ክፍያዎችን፣ የሂሳብ መዝገቦችን እና የሙከራ ሚዛኖችን ራሱ ያነባል።",
   "migration.qbo_accepts": "በ QuickBooks Online ውስጥ Settings > Export data ይምረጡ፣ ሪፖርቶችዎን እና ዝርዝሮችዎን ለሁሉም ቀኖች ይላኩ፣ ከዚያ የሚወርደውን አንድ zip ሳይፈቱት እንዳለ ይስቀሉ።",
   "migration.sage50_accepts": "ከSage 50 ወይም Peachtree (የአሜሪካ እትም) አንድ የኩባንያ ምትኬ ይስቀሉ፦ ኩባንያውን በSage 50 ይክፈቱ፣ File > Back Up ይምረጡ፣ እና የሚያስቀምጠውን .ptb ፋይል ይስቀሉ። የክምችት መጠኖች አይመጡም፤ ከማስገባቱ በኋላ ክምችትዎን በCelerp ውስጥ ይቁጠሩ።",
   "migration.odoo_accepts": "ከOdoo 13 እስከ 17 ከዳታቤዝ አስተዳዳሪው አንድ ምትኬ ይስቀሉ፦ Backupን በzip ቅርጸት (filestoreን ጨምሮ) ይምረጡ እና zipን እንዳለ ይስቀሉ።",
@@ -9276,5 +9276,14 @@
   "migration.err_upload_one_file": "የቀድሞው ሲስተምዎ ለዚህ ኩባንያ የላከውን አንድ ፋይል ይስቀሉ።",
   "migration.err_upload_file_first": "መጀመሪያ ፋይሉን ይስቀሉ፣ ከዚያ ለCelerp ቡድን ይላኩት።",
   "migration.err_qbo_zip_missing": "zip ፋይሉ የሚከተሉትን አያካትትም፦ {reports}። በ QuickBooks Online ውስጥ Settings > Export data ይምረጡ፣ ሁሉንም ሪፖርቶች እና ዝርዝሮች ለሁሉም ቀኖች ያካትቱ፣ ከዚያ አዲሱን zip ይስቀሉ።",
-  "migration.err_qbo_loose_report": "ይህ ብቻውን ያለ የ QuickBooks Online ሪፖርት ነው። በምትኩ ከ Settings > Export data የሚገኘውን አንድ zip ይስቀሉ።"
+  "migration.err_qbo_loose_report": "ይህ ብቻውን ያለ የ QuickBooks Online ሪፖርት ነው። በምትኩ ከ Settings > Export data የሚገኘውን አንድ zip ይስቀሉ።",
+  "notice.xero_snapshot_fetched.title": "የXero መዝገቦች ተነበዋል",
+  "notice.xero_snapshot_fetched.body": "Celerp የ{organisation}ን መዝገቦች ከXero አንብቧል። ያገኘውን ለማየትና ለማዛወር የአዲሱን ኩባንያ ማዋቀሪያ ይክፈቱ።",
+  "migration.xero_snapshot_not_granted": "የXero መዳረሻ አልተፈቀደም፣ ወይም መዝገቦቹ ከመነበባቸው በፊት ጊዜው አልፏል። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.xero_snapshot_part_missing": "Celerp ከXero ያስቀመጠውን {resource} መልሶ ማንበብ አልቻለም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.err_xero_snapshot_unreadable": "ይህ ፋይል የXero ቅጽበታዊ ቅጂ አይደለም። ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፤ Celerp መዝገቦቹን ራሱ ያነባል።",
+  "migration.err_xero_snapshot_field": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} መዝገብ {index} የጎደለ ወይም ያልተጠበቀ {field} አለው። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.err_xero_snapshot_pages": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የተቀመጡት የ{resource} ገጾች ከማምጣቱ ሂደት ጋር አይዛመዱም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.err_xero_snapshot_total": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} {number} መስመሮች ድምር ከጠቅላላው ጋር አይመሳሰልም።",
+  "migration.err_xero_uploaded": "Xero የሚነበበው በመግባት እንጂ ከፋይል አይደለም። ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፤ Celerp መዝገቦቹን ራሱ ያነባል።"
 }
