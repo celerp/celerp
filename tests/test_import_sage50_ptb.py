@@ -258,6 +258,27 @@ def test_ptb_prepayment_settles_nothing_and_is_listed(tmp_path, decisions):
     assert (row.count, row.coverage_class, row.note) == (1, BLOCKER, t("migration.sage50_prepayment_note"))
 
 
+def test_ptb_quote_posts_nothing_and_is_counted(tmp_path):
+    """Quote Q1 is not a sale: no document, no journal, the closing balances unchanged, and the
+    coverage counts it."""
+    data = build.ptb(build.quote(build.company()))
+    book = _read(tmp_path, data)
+    assert not [k for k in book.documents if "Q1" in k] and not [j for j in book.journals if j.reference == "Q1"]
+    _ties(book)
+    assert _coverage(_manifest(tmp_path, data))["Quote"].count == 1
+
+
+def test_ptb_credit_memo_settles_the_invoice_it_applies_to(tmp_path):
+    """CM1 (23.00) applied to invoice 1002 (230.00): the invoice still owes 207.00, the memo is
+    used up, and Bole Cafe owes 207.00."""
+    book = _read(tmp_path, build.ptb(build.credit_memo(build.company())))
+    invoice, memo = book.documents["S:1002"], book.documents["S:CM1"]
+    assert (invoice.paid, invoice.amount_due) == (Decimal("23.00"), Decimal("207.00"))
+    assert (memo.doc_type, memo.total, memo.paid, memo.amount_due) == ("credit_note", Decimal("23.00"), Decimal("23.00"), 0)
+    assert book.aged["receivable"][1]["Bole Cafe"] == Decimal("207.00")
+    _ties(book)
+
+
 def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_customer(tmp_path):
     """Sage 50 keeps a customer's beginning balance outside the general ledger, whose beginning
     balances carry it: invoice 1001 posts nothing, and receipt R1 takes 115.00 off the customer."""

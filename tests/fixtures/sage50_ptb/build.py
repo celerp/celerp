@@ -497,10 +497,11 @@ def add_journal(tables: dict[str, Table], fields: dict, rows, *, post_order: int
 def close(tables: dict[str, Table]) -> dict[str, Table]:
     """Each account's Balance fields: its closing balance at each period end in use, the
     beginning balance plus every posted row dated on or before it. A customer or vendor
-    beginning-balance transaction posts nothing: the beginning balances carry it."""
+    beginning-balance transaction posts nothing: the beginning balances carry it, and a quote
+    posts nothing at all."""
     [general] = tables["General"].records
     ends = [(n, general.get(f)) for n, f in enumerate(PERIOD_FIELDS)]
-    posted = {h["PostOrder"]: h["TransactionDate"] for h in tables["JrnlHdr"].records if not h["BeginningBalance"]}
+    posted = {h["PostOrder"]: h["TransactionDate"] for h in tables["JrnlHdr"].records if not (h["BeginningBalance"] or h["Quote"])}
     for account in tables["Chart"].records:
         rows = [(posted[r["PostOrder"]], r["Amount"]) for r in tables["JrnlRow"].records
                 if r["GLAcntNumber"] == account["GLAcntNumber"] and r["PostOrder"] in posted]
@@ -545,6 +546,24 @@ def prepayment(tables: dict[str, Table]) -> dict[str, Table]:
     add_journal(tables, dict(TransactionDate=date(2025, 1, 21), JournalEx=RECEIPTS, Reference="R4", CustVendId=1,
                              Prepayment=1, Description="Advance"),
                 [("10200", "150.00", CASH, 0, "0", "Advance"), ("11000", "-150.00", PARTY, 0, "0", "Abebe Books")])
+    return tables
+
+
+def quote(tables: dict[str, Table]) -> dict[str, Table]:
+    """Quote Q1 for Bole Cafe on 18 February: its rows are a sale's, and it posts nothing."""
+    add_journal(tables, dict(TransactionDate=date(2025, 2, 18), JournalEx=SALES, Reference="Q1", CustVendId=2,
+                             Quote=1, DateDue=date(2025, 3, 20), Description="Pens"),
+                [("11000", "23.00", PARTY, 0, "0", "Bole Cafe"), ("40000", "-20.00", LINE, 2, "16", "Blue pen"),
+                 ("23100", "-3.00", TAX, 0, "0", "Sales tax")])
+    return tables
+
+
+def credit_memo(tables: dict[str, Table]) -> dict[str, Table]:
+    """Credit memo CM1 for Bole Cafe on 18 February, 23.00 for returned pens, applied to 1002."""
+    add_journal(tables, dict(TransactionDate=date(2025, 2, 18), JournalEx=SALES, Reference="CM1", CustVendId=2,
+                             CreditMemo=1, ApplyToInvoice="1002", Description="Returned pens"),
+                [("11000", "-23.00", PARTY, 0, "0", "Bole Cafe"), ("40000", "20.00", LINE, 2, "16", "Blue pen"),
+                 ("23100", "3.00", TAX, 0, "0", "Sales tax")])
     return tables
 
 
