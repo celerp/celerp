@@ -132,6 +132,23 @@ async def test_qbo_zip_missing_journal_refused_at_scan(client, migration_env, mo
     assert "draft" not in r.json() and "draft_token" not in r.text
 
 
+def test_qbo_zip_report_twice_refused_naming_both(tmp_path):
+    """A zip holding the Account List twice is refused naming both files, not read with
+    one copy silently dropped."""
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in qbo.files().items():
+            z.writestr(f"{qbo.COMPANY}/{name}", data)
+        z.writestr(f"{qbo.COMPANY}/Account List (1).xlsx", qbo.files()["Account List.xlsx"])
+    with pytest.raises(ScanError) as refused:
+        _adapter().inspect(_one(tmp_path, "export.zip", out.getvalue()))
+    text = str(refused.value)
+    assert "uploaded twice" in text and "Account List.xlsx" in text and "Account List (1).xlsx" in text
+
+
 def test_qbo_loose_csv_refused(tmp_path):
     """One report saved as CSV, chosen as QuickBooks Online, is refused with where the zip
     comes from; it is not read as part of an export set."""
