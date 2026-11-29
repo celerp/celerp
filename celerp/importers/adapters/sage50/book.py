@@ -86,12 +86,10 @@ class PtbBook(Book):
     unread: dict[str, int] = field(default_factory=dict)
 
 
-def chosen_currency(decisions: MigrationDecisions) -> str:
-    """The currency the user chose for the books: an import is built only in a chosen one."""
-    currency = decisions.mappings.get(CURRENCY_QUESTION)
-    if not currency:
+def chosen_currency(decisions: MigrationDecisions) -> None:
+    """Refuses until the user has chosen the books' currency: an import is built only in a chosen one."""
+    if not decisions.mappings.get(CURRENCY_QUESTION):
         raise ScanError(t("migration.err_answer_missing", question=t("migration.sage50_currency_question")))
-    return currency
 
 
 def question(suggested: str | None) -> MappingQuestion:

@@ -324,6 +324,11 @@ def test_ptb_amounts_checked_against_the_chosen_currency(tmp_path):
     an amount finer than its minor units (57.50 in yen) refuses the backup by name."""
     data = build.ptb()
     assert [q.key for q in _adapter().inspect([_artifact(tmp_path, data)]).questions] == ["currency"]
+    unanswered = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
+    for build_step in (_adapter().build_manifest, _adapter().source_expectations):
+        with pytest.raises(ScanError) as refused:
+            build_step([_artifact(tmp_path, data)], unanswered)
+        assert str(refused.value) == t("migration.err_answer_missing", question=t("migration.sage50_currency_question"))
     yen = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings={"currency": "JPY"})
     with pytest.raises(ScanError) as refused:
         _manifest(tmp_path, data, yen)

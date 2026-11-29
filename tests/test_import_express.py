@@ -288,6 +288,17 @@ def test_express_company_vat_rate_is_its_tax_code(rate, codes):
     assert set(read_express({"ISINFO": [{"THINAM": "X", "VATRAT": rate}]}).tax_codes) == codes
 
 
+def test_express_account_group_unknown_refused():
+    """An account in a group Express does not define refuses the books, naming the account and group."""
+    from celerp.importers.adapters.express.book import read_express
+
+    tables = {"ISINFO": [{"THINAM": "X", "VATRAT": Decimal("7")}],
+              "GLACC": [{"ACCNUM": "9100", "ACCNAM": "Odd", "GROUP": "9", "STATUS": ""}]}
+    with pytest.raises(ScanError) as refused:
+        read_express(tables)
+    assert str(refused.value) == t("migration.err_express_account_group", account="9100", group="9")
+
+
 # ── Reading the books ─────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
