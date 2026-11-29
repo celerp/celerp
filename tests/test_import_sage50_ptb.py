@@ -208,6 +208,37 @@ def test_ddf_zero_date_empty_and_bad_date_refused(tmp_path):
             "migration.err_ptb_date", table="JrnlHdr", record=2, field="TransactionDate"), raw
 
 
+def test_ddf_zero_terminated_text_ends_at_its_nul_and_floats_read():
+    """A zero-terminated string stops at its first NUL, whatever follows it; 4 and 8 byte floats
+    read as numbers."""
+    from celerp.importers.adapters.sage50 import ddf
+
+    table = ddf.Table("Notes", "NOTES.DAT", [ddf.Field("Memo", build.ZSTRING, 0, 8, 0),
+                                             ddf.Field("Rate", build.FLOAT, 8, 8, 0),
+                                             ddf.Field("Weight", build.FLOAT, 16, 4, 0)])
+    raw = b"ABC\0xyz " + struct.pack("<d", 1.25) + struct.pack("<f", 0.5)
+    assert ddf.values(table, raw, 1) == {"Memo": "ABC", "Rate": 1.25, "Weight": 0.5}
+
+
+def test_ddf_short_dictionary_record_and_field_past_the_record_refused():
+    """A FILE.DDF or FIELD.DDF record shorter than its layout, and a field that runs past the end
+    of its record, are refused naming the table."""
+    from celerp.importers.adapters.sage50 import ddf
+
+    dictionary = build.ddf(build.company())
+    short_file = build.Table("X$File", [build.Field("Xf$Id", build.UNSIGNED, 2)], [{"Xf$Id": 1}], "FILE.DDF")
+    short_field = build.Table("X$Field", [build.Field("Xe$Id", build.UNSIGNED, 2)], [{"Xe$Id": 1}], "FIELD.DDF")
+    for files, fields, table in ((build.dat(short_file), dictionary["FIELD.DDF"], "FILE.DDF"),
+                                 (dictionary["FILE.DDF"], build.dat(short_field), "FIELD.DDF")):
+        with pytest.raises(ScanError) as err:
+            ddf.dictionary(files, fields)
+        assert str(err.value) == t("migration.err_ptb_page", table=table, page=0)
+    table = ddf.Table("Notes", "NOTES.DAT", [ddf.Field("Memo", build.STRING, 4, 8, 0)])
+    with pytest.raises(ScanError) as err:
+        ddf.values(table, b"\0" * 10, 1)
+    assert str(err.value) == t("migration.err_ptb_page", table="Notes", page=0)
+
+
 def test_ptb_trial_balance_reconciles(tmp_path):
     """A transaction whose rows do not balance is refused as damaged, naming it."""
     tables = build.company()
