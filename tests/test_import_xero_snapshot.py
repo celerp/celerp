@@ -884,6 +884,21 @@ def test_xero_snapshot_unnarrated_journal_past_the_currency_places_refused_by_nu
     assert re.match(r"Manual Journal \d+: 10\.005 ", str(refused.value))
 
 
+def test_xero_snapshot_taxed_rates_post_to_the_tax_account_or_are_refused_without_one(tmp_path, books):
+    """Every tax rate that charges tax posts to the chart's tax control account and a rate of
+    nothing posts nowhere; a chart with no tax control account is refused naming a taxed rate."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert {c.name: c.account for c in book.tax_codes.values()} == {
+        name: "820" if rate else None for name, (_, rate) in build.TAX_TYPES.items()}
+    for row in payload["pages"]["Accounts"][0]["body"]["Accounts"]:
+        if row.get("SystemAccount") == "GST":
+            del row["SystemAccount"]
+    refused = _refused(tmp_path, payload)
+    assert refused in {t("migration.err_export_tax_account", tax=name) for name, (_, rate) in build.TAX_TYPES.items() if rate}
+
+
 def test_xero_snapshot_journal_line_on_an_account_not_in_the_chart_refused(tmp_path, books):
     """A journal line posting to an account code the chart does not hold refuses the snapshot naming it."""
     lines = _first_journal(payload := build.snapshot(books))["JournalLines"]

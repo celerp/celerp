@@ -545,6 +545,11 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     book.base = organisation.id("BaseCurrency").upper()
     accounts = _accounts(book, snapshot)
     taxes = _tax_rates(book, snapshot)
+    for code in book.tax_codes.values():  # Xero names no account per rate: tax posts to the tax control account
+        if code.rate:
+            code.account = book.tax_account
+            if code.account is None:
+                raise ScanError(t("migration.err_export_tax_account", tax=code.name))
     contacts = _contacts(book, snapshot)
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)
@@ -560,11 +565,6 @@ def read_xero(artifacts: ArtifactSet) -> Book:
         journal.number = str(number)
     _aged(book)
     steps.roles_from_ledger(book)
-    for code in book.tax_codes.values():
-        if code.rate:
-            code.account = code.account or book.tax_account
-            if code.account is None:
-                raise ScanError(t("migration.err_export_tax_account", tax=code.name))
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents) + book.skipped[DELETED],
                                "Journal": len(book.journals),
