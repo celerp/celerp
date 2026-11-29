@@ -101,7 +101,7 @@ def test_an_odoo_backup_is_recognised_by_content_alone(tmp_path, version):
 
 def test_only_a_real_odoo_backup_is_recognised(tmp_path):
     from celerp.importers.adapters.registry import detect_adapter
-    from fixtures.xero_export import build as xero
+    from fixtures.qbo_export import build as qbo
 
     real = zipfile.ZipFile(io.BytesIO(_backup(17)))
     dump, manifest = real.read("dump.sql"), json.loads(real.read("manifest.json"))
@@ -120,13 +120,13 @@ def test_only_a_real_odoo_backup_is_recognised(tmp_path):
     for label, members in {"no dump": {}, "not a database dump": {"dump.sql": "SELECT 1;\n"}}.items():
         with pytest.raises(SourceRevisionError, match="cannot be read"):
             _adapter().detect(_file(tmp_path, _zip({**members, "manifest.json": json.dumps(manifest)}), f"{label}.zip"))
-    # Two files, a Manager business file and an export set are not a backup; each keeps its own adapter.
+    # Two files, a Manager business file and an export zip are not a backup; each keeps its own adapter.
     assert _adapter().detect([*_file(tmp_path, _backup(17)), *_file(tmp_path, _backup(14), "b.zip")]).matched is False
     assert _adapter().detect([artifact(BASIC)]).matched is False
     assert detect_adapter([artifact(BASIC)]).key == "manager_io"
-    xero_zip = _zip({name: data for name, data in xero.files().items()})
-    assert _adapter().detect(_file(tmp_path, xero_zip, "xero.zip")).matched is False
-    assert detect_adapter(_file(tmp_path, xero_zip, "xero.zip")).key == "xero"
+    qbo_zip = _zip(qbo.files())
+    assert _adapter().detect(_file(tmp_path, qbo_zip, "export.zip")).matched is False
+    assert detect_adapter(_file(tmp_path, qbo_zip, "export.zip")).key == "quickbooks_online"
 
 
 def _rezipped(*folders: str) -> bytes:

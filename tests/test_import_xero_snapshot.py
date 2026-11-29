@@ -680,3 +680,42 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     assert row.status == "stopped" and row.progress.get("Invoices", 0) <= 1
     _parts_gone(token)
     assert _snapshot_files(data_dir) == [] and "scan_reserved" not in scanned
+
+
+# ── End to end ───────────────────────────────────────────────────────────────
+
+
+async def _stored(engine, company_id) -> dict:
+    from celerp.models.projections import Projection
+    async with maker(engine)() as s:
+        rows = (await s.scalars(select(Projection).where(Projection.company_id == company_id))).all()
+        return {(p.entity_type, p.entity_id): p.state for p in rows}
+
+
+@pytest.mark.timeout(240)  # three years of trading through the real runner
+@pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2025-06-30"}])
+async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_engine, monkeypatch, tmp_path,
+                                                                          decisions):
+    """A fetched snapshot migrates through the real runner with nothing rejected and every
+    reconciliation check passing, what each contact owes and is owed included; replaying the
+    ledger gives back exactly the records the import stored."""
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+    from test_migration_e2e import _passing, migrate_set
+
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", build.snapshot_bytes())], decisions,
+                                      monkeypatch, tmp_path, fetched=True)
+    assert rejected == []
+    _passing(run)
+    rows = run.reconciliation["rows"]
+    assert {"trial_balance_at", "ar_by_customer", "ap_by_supplier"} <= {r["check"] for r in rows}
+    owed = {r["key"] for r in rows if r["check"] == "ar_by_customer"}
+    assert owed and owed <= {name for name, *_ in build.CUSTOMERS}
+
+    stored = await _stored(real_engine, run.company_id)
+    assert stored
+    async with maker(real_engine)() as s:
+        await lock_company(s, run.company_id)
+        await ProjectionEngine.rebuild(s, run.company_id)
+        await s.commit()
+    assert await _stored(real_engine, run.company_id) == stored

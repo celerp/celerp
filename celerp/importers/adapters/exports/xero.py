@@ -24,10 +24,9 @@ from celerp.connectors.xero import xero_when
 from celerp.importers.adapters.base import ArtifactSet, ScanError, single
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
-    PARTY_SIGN, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
+    ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import money
-from celerp.services.money import round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "xero"
@@ -241,10 +240,9 @@ def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
 
 
 def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
-               taxes: dict[str, str]) -> tuple[dict[str, Document], dict[str, Decimal]]:
-    """Invoices, bills and credit notes; returns each carried document by its Xero id and the
-    rate Xero states on each (foreign units per base unit) by key. A number two contacts share
-    keys each by its contact."""
+               taxes: dict[str, str]) -> dict[str, Document]:
+    """Invoices, bills and credit notes; returns each carried document by its Xero id. A number
+    two contacts share keys each by its contact."""
     rows = []
     for resource, id_field, number_field in (("Invoices", "InvoiceID", "InvoiceNumber"),
                                              ("CreditNotes", "CreditNoteID", "CreditNoteNumber")):
@@ -255,7 +253,6 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                          _contact(book, contacts, row), resource))
     numbers = Counter((doc_type in ("invoice", "credit_note"), number) for _, _, number, doc_type, _, _, _ in rows)
     by_id: dict[str, Document] = {}
-    rates: dict[str, Decimal] = {}
     for row, xero_id, number, doc_type, status, contact, resource in rows:
         if status is None:
             book.skipped[DELETED] += 1
@@ -297,8 +294,7 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
         book.documents[key] = doc
         book.contact(contact).roles.add("customer" if sales else "supplier")
         by_id[xero_id] = doc
-        rates[key] = row.amount("CurrencyRate", optional=True)
-    return by_id, rates
+    return by_id
 
 
 def _payments(snapshot: dict, docs: dict[str, Document]) -> dict[str, tuple[Document, Decimal]]:
@@ -393,21 +389,22 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> Non
     steps.roll_up_trial_balances(book, years)
 
 
-def _aged(book: Book, rates: dict[str, Decimal]) -> None:
-    """What each customer and supplier owes as at the last journal, from the open documents at
-    the rate Xero states on each, each document's base amount rounded to the base currency."""
+def _aged(book: Book) -> None:
+    """What each customer and supplier owes as at the last journal: their lines on the
+    receivable and payable accounts, as Xero's journals post them at each record's own rate
+    (debit positive, as the ledger carries them)."""
     if not book.journals:
         return
     on = book.journals[-1].date
     owed: dict[str, dict[str, Decimal]] = {"receivable": defaultdict(lambda: ZERO),
                                            "payable": defaultdict(lambda: ZERO)}
-    for doc in book.documents.values():
-        if doc.status != "posted" or not doc.amount_due:
-            continue
-        rate = rates[doc.key] if book.is_foreign(doc.currency) else Decimal(1)
-        base = round_money(doc.amount_due / rate, book.base) if rate else doc.amount_due
-        side = "receivable" if doc.sales else "payable"
-        owed[side][doc.contact] += PARTY_SIGN[doc.doc_type] * base
+    receivable, payable = book.controlled("receivable"), book.controlled("payable")
+    for j in book.journals:
+        for ln in j.lines:
+            contact = ln.contact or j.contact
+            side = "receivable" if ln.account in receivable else "payable" if ln.account in payable else ""
+            if contact and side:
+                owed[side][contact] += ln.amount
     for side, values in owed.items():
         book.aged[side] = (on, dict(values))
 
@@ -427,10 +424,10 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     taxes = _tax_rates(book, snapshot)
     contacts = _contacts(book, snapshot)
     _items(book, snapshot)
-    docs, rates = _documents(book, snapshot, contacts, taxes)
+    docs = _documents(book, snapshot, contacts, taxes)
     _journals(book, snapshot, accounts, docs, _payments(snapshot, docs))
     _trial_balances(book, snapshot, accounts)
-    _aged(book, rates)
+    _aged(book)
     steps.roles_from_ledger(book)
     for code in book.tax_codes.values():
         if code.rate:

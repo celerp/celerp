@@ -24,9 +24,11 @@ async def migrate(engine, data: bytes, name: str, decisions: dict, monkeypatch, 
     return await migrate_set(engine, [(name, data)], decisions, monkeypatch, tmp_path)
 
 
-async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, monkeypatch, tmp_path):
+async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, monkeypatch, tmp_path, *,
+                      fetched: bool = False):
     """Scan, decide and run one upload of source files into a staged company named as the
-    source names itself, as the wizard proposes.
+    source names itself, as the wizard proposes. With *fetched*, the one file is scanned as a
+    fetch writes it (a Xero snapshot), into a reserved scan rather than from an upload.
 
     Returns the finished run and every record a sink rejected, as
     (source_type, source_external_id, message).
@@ -50,7 +52,13 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         s.add(user)
         await s.flush()
         owner = ("user", user.id)
-        scan = await store.create_scan(upload_parts(*files), owner=owner)
+        if fetched:
+            ((name, data),) = files
+            token = store.reserve(owner)
+            store.write_part(token, name, data, owner=owner)
+            scan = await store.scan_reserved(token, name, owner=owner)
+        else:
+            scan = await store.create_scan(upload_parts(*files), owner=owner)
         chosen = migrations.validate_decisions(scan, decisions)
         scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name=scan.scan.company_name)

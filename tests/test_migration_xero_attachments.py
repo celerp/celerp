@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""After a Xero export set is imported, the files attached to its invoices, bills and credit
+"""After a Xero snapshot is imported, the files attached to its invoices, bills and credit
 notes in Xero are fetched through the relay and attached to the imported documents.
 
-An export set carries no attachments, so the owner signs in to Xero once through Celerp's
-read-only Xero app; Celerp reads each document that has files and attaches them. These
-tests import the demo Xero company through the real runner and stand in for the relay with
-its route contract."""
+A snapshot carries no attachments, so the owner signs in to Xero through Celerp's read-only
+Xero app; Celerp reads each document that has files and attaches them. These tests import
+the demo Xero company's fetched snapshot through the real runner and stand in for the relay
+with its route contract."""
 
 from __future__ import annotations
 
@@ -18,9 +18,8 @@ import pytest
 from sqlalchemy import select
 
 from company_backup_support import token
-from fixtures.xero_export import build
-from migration_support import auth, load_run, maker, real_client, real_engine, zipped  # noqa: F401
-from test_export_set_adapters import _xero
+from fixtures.xero_snapshot import build
+from migration_support import auth, load_run, maker, real_client, real_engine  # noqa: F401
 from test_migration_e2e import migrate_set
 from ui.i18n import refusal_text
 
@@ -35,7 +34,7 @@ def _first(kind: str):
 
 
 def _in_xero(doc) -> dict:
-    """The values Xero's API gives the document the export set was built from."""
+    """The values Xero's API gives the document the snapshot was built from."""
     return {"DateString": f"{doc.issued.isoformat()}T00:00:00", "CurrencyCode": doc.currency,
             "Total": float(doc.total)}
 
@@ -125,7 +124,8 @@ def relay(monkeypatch):
 
 
 async def _imported(engine, monkeypatch, tmp_path):
-    run, rejected = await migrate_set(engine, [("xero.zip", zipped(_xero()))], {"mode": "full_history"}, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(engine, [("xero-snapshot.json", build.snapshot_bytes())], {"mode": "full_history"},
+                                      monkeypatch, tmp_path, fetched=True)
     assert rejected == [] and run.status == "ready_to_finalize"
     return run, auth(await token(engine, run.created_by_user_id, run.company_id))
 
@@ -150,7 +150,7 @@ async def _advance(run, now: datetime | None = None) -> None:
         await fetching.advance(fetch_id, now=now)
 
 
-def test_a_xero_document_is_found_by_the_key_the_export_set_gave_it():
+def test_a_xero_document_is_found_by_the_key_the_snapshot_gave_it():
     from celerp.services.migration_xero_attachments import document_keys
     assert document_keys("Invoices", {"Type": "ACCREC", "InvoiceNumber": "INV-1", "Contact": {"Name": "A Ltd"}}) \
         == ["S:INV-1|A Ltd", "S:INV-1"]
@@ -160,7 +160,7 @@ def test_a_xero_document_is_found_by_the_key_the_export_set_gave_it():
                                          "Contact": {"Name": "A Ltd"}}) == ["S:CN-2|A Ltd", "S:CN-2"]
     assert document_keys("CreditNotes", {"Type": "ACCPAYCREDIT", "CreditNoteNumber": "9",
                                          "Contact": {"Name": "B"}}) == ["P:9|B", "P:9"]
-    # A bill entered without a number was exported without one: nothing can match it.
+    # A bill entered without a number was read without one: nothing can match it.
     assert document_keys("Invoices", {"Type": "ACCPAY", "InvoiceNumber": "", "Contact": {"Name": "B"}}) == []
 
 

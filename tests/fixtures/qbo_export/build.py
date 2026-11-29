@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """The same fictitious company's books written as a QuickBooks Online export set.
 
-The trading is the Xero fixture's three years (`xero_export.build.simulate`), so both
+The trading is the Xero fixture's three years (`xero_snapshot.build.simulate`), so both
 sources are checked against one set of books. Here they are written the way QuickBooks
 Online's export menus and reports write them: workbooks headed by the company name,
 the report title and its period; accounts shown as number and name; a Journal report

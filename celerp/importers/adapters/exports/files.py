@@ -17,7 +17,7 @@ import csv
 import re
 import zipfile
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -42,9 +42,6 @@ class Layout:
     columns: frozenset[str]                    # normalized header cells the file must carry
     title: str | None = None                   # a report's title, printed above its header
     many: bool = False                         # the source writes it in batches or per year
-    menu: str = ""                             # where the source's menus export it, in the source's words
-    joined: bool = False                       # exported a period at a time: the periods must join
-    absent: frozenset[str] = frozenset()       # columns another layout carries and this one never does
 
 
 @dataclass
@@ -112,23 +109,15 @@ def _members(name: str, path: Path) -> list[tuple[str, bytes]]:
             raise ScanError(t("migration.err_export_unreadable", name=name)) from exc
 
 
-def heading(cell: str, aliases: dict[str, str]) -> str:
-    """A header cell as the layouts name it: normalized, under its alias where another version
-    of the source heads it differently. Only header cells are read so; data never is."""
-    name = normalize(cell)
-    return aliases.get(name, name)
-
-
-def _match(lines: list[list[str]], layouts: tuple[Layout, ...],
-           aliases: dict[str, str]) -> tuple[Layout, int] | None:
+def _match(lines: list[list[str]], layouts: tuple[Layout, ...]) -> tuple[Layout, int] | None:
     """The layout a file's lines carry and the index of its header line. A report layout
     whose title is printed above its header wins over one matched on columns alone."""
     found: list[tuple[int, int, Layout, int]] = []
     for index, line in enumerate(lines[:HEADER_SEARCH]):
-        cells = {heading(c, aliases) for c in line if c.strip()}
+        cells = {normalize(c) for c in line if c.strip()}
         titles = {normalize(c) for above in lines[:index] for c in above if c.strip()}
         for layout in layouts:
-            if not layout.columns <= cells or layout.absent & cells:
+            if not layout.columns <= cells:
                 continue
             if layout.title and normalize(layout.title) not in titles:
                 continue
@@ -141,18 +130,14 @@ def _match(lines: list[list[str]], layouts: tuple[Layout, ...],
 
 @dataclass(frozen=True)
 class Stranger:
-    """An uploaded file no layout matches, with its lines, or why it could not be read."""
+    """An uploaded file no layout matches, and why it could not be read ("" when it was read
+    and is simply not a file of the set)."""
     name: str
-    lines: list[list[str]]
     reason: str = ""
-    aliases: dict[str, str] = field(default_factory=dict)   # the source's other names for its columns
 
 
-def read_set(artifacts: ArtifactSet, layouts: tuple[Layout, ...],
-             aliases: dict[str, str] | None = None) -> tuple[list[Table], list[Stranger]]:
-    """Every file of the set matched to its layout, and the files no layout matches. `aliases`
-    names a column by the name its layouts use where another version of the source heads it
-    differently (normalized names)."""
+def read_set(artifacts: ArtifactSet, layouts: tuple[Layout, ...]) -> tuple[list[Table], list[Stranger]]:
+    """Every file of the set matched to its layout, and the files no layout matches."""
     tables: list[Table] = []
     strangers: list[Stranger] = []
     for artifact in artifacts:
@@ -161,24 +146,24 @@ def read_set(artifacts: ArtifactSet, layouts: tuple[Layout, ...],
                 raise ScanError(t("migration.err_file_too_large"))
             members = _members(artifact.original_name, artifact.path)
         except ScanError as exc:
-            strangers.append(Stranger(artifact.original_name, [], str(exc)))
+            strangers.append(Stranger(artifact.original_name, str(exc)))
             continue
         for name, data in members:
             try:
                 lines = _lines(name, data)
             except ScanError as exc:
-                strangers.append(Stranger(name, [], str(exc)))
+                strangers.append(Stranger(name, str(exc)))
                 continue
-            matched = _match(lines, layouts, aliases or {})
+            matched = _match(lines, layouts)
             if matched is None:
-                strangers.append(Stranger(name, lines[:HEADER_SEARCH], aliases=aliases or {}))
+                strangers.append(Stranger(name))
                 continue
             layout, index = matched
-            header = [heading(c, aliases or {}) for c in lines[index]]
+            header = [normalize(c) for c in lines[index]]
             try:
                 tables.append(_table(name, layout, lines, index, header))
             except ScanError as exc:
-                strangers.append(Stranger(name, [], str(exc)))
+                strangers.append(Stranger(name, str(exc)))
     return tables, strangers
 
 
@@ -205,120 +190,6 @@ def _table(name: str, layout: Layout, lines: list[list[str]], index: int, header
 
 def of(tables: list[Table], layout: Layout) -> list[Table]:
     return [tb for tb in tables if tb.layout.kind == layout.kind]
-
-
-# ── The set check ────────────────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class SetCheck:
-    """The problems that keep an uploaded set from being read, and what was recognised in it."""
-    problems: tuple[str, ...]
-    recognised: str
-
-    def refuse(self) -> None:
-        """Refuse the set while anything is wrong, naming what was recognised so the user
-        sees what to add or take out."""
-        if self.problems:
-            raise ScanError(" ".join([*self.problems, t("migration.err_export_recognised", files=self.recognised)]))
-
-
-def check_set(tables: list[Table], strangers: list[Stranger], layouts: tuple[Layout, ...], required: list[Layout],
-              *, source: str) -> SetCheck:
-    """The problems with an upload: a required file missing, a file that is not part of the
-    set, a file uploaded twice, or periods that do not join."""
-    # A file named for a layout that could not be read is reported once, as unreadable.
-    unreadable = {_letters(s.name.split(": ")[-1].rsplit(".", 1)[0]) for s in strangers if s.reason}
-    have = {tb.layout.kind for tb in tables}
-    problems = [t("migration.err_export_missing_from", label=layout.label, menu=layout.menu)
-                for layout in required if layout.kind not in have and _letters(layout.label) not in unreadable]
-    company = company_name(tables)
-    problems += [_stranger_problem(s, layouts, source, company) for s in strangers]
-    problems += _duplicates(tables)
-    problems += _joins(tables, layouts)
-    recognised = ", ".join(f"{tb.name} ({tb.layout.label})" for tb in tables) or "--"
-    return SetCheck(tuple(problems), recognised)
-
-
-def _letters(name: str) -> str:
-    """A file or layout name reduced to its letters: "Trial Balance 2024" and
-    "TrialBalance" read the same."""
-    return "".join(c for c in name.lower() if c.isalpha())
-
-
-def _stranger_problem(stranger: Stranger, layouts: tuple[Layout, ...], source: str, company: str) -> str:
-    """Why a file is not part of the set: unreadable, a listed file short of columns, a
-    report the set does not use, or a file of something else entirely."""
-    if stranger.reason:
-        return stranger.reason
-    best: tuple[int, Layout, frozenset[str]] | None = None
-    for index, line in enumerate(stranger.lines):
-        cells = {heading(c, stranger.aliases) for c in line if c.strip()}
-        titles = {normalize(c) for above in stranger.lines[:index] for c in above if c.strip()}
-        for layout in layouts:
-            if layout.title and normalize(layout.title) not in titles:
-                continue
-            found = len(layout.columns & cells)
-            if found >= 2 and found * 2 >= len(layout.columns) and (best is None or found > best[0]):
-                best = (found, layout, layout.columns - cells)
-    if best is not None:
-        _, layout, lacking = best
-        key = "migration.err_export_lacks_column" if len(lacking) == 1 else "migration.err_export_lacks_columns"
-        return t(key, name=stranger.name, label=layout.label, columns=", ".join(sorted(lacking)), menu=layout.menu)
-    title = _report_title(stranger.lines, company)
-    if title:
-        return t("migration.err_export_wrong_report", name=stranger.name, title=title, source=source)
-    return t("migration.err_export_unknown_file", name=stranger.name, source=source)
-
-
-def _report_title(lines: list[list[str]], company: str) -> str:
-    """A report's title: the line above its dated heading that is not the company's name."""
-    for index, line in enumerate(lines[:HEADER_SEARCH]):
-        if any(report_heading(c) for c in line if c.strip()):
-            above = [cells[0] for cells in ([c.strip() for c in ln if c.strip()] for ln in lines[:index]) if cells]
-            return next((c for c in above if normalize(c) != normalize(company)), "")
-    return ""
-
-
-def _duplicates(tables: list[Table]) -> list[str]:
-    problems: list[str] = []
-    seen: dict[str, str] = {}
-    for tb in tables:
-        if tb.layout.many:
-            continue
-        if tb.layout.kind in seen:
-            problems.append(t("migration.err_export_twice", label=tb.layout.label,
-                              files=f"{seen[tb.layout.kind]}, {tb.name}"))
-        seen[tb.layout.kind] = tb.name
-    return problems
-
-
-def short_date(on: date) -> str:
-    return f"{on.day} {on:%b %Y}"
-
-
-def _joins(tables: list[Table], layouts: tuple[Layout, ...]) -> list[str]:
-    """A report exported a period at a time: each file's period starts the day after the
-    one before it ends."""
-    problems: list[str] = []
-    day = timedelta(days=1)
-    for layout in (lt for lt in layouts if lt.joined):
-        spans: list[tuple[date, date, str]] = []
-        for tb in of(tables, layout):
-            try:
-                spans.append((*period(tb), tb.name))
-            except ScanError as exc:
-                problems.append(str(exc))
-        spans.sort()
-        for (_, end, earlier), (start, later_end, later) in zip(spans, spans[1:]):
-            if later_end <= end:
-                problems.append(t("migration.err_export_period_inside", later=later, earlier=earlier))
-            elif start <= end:
-                problems.append(t("migration.err_export_period_overlap", later=later, earlier=earlier,
-                                  start=short_date(start), again=short_date(end + day)))
-            elif start > end + day:
-                problems.append(t("migration.err_export_period_gap", label=layout.label,
-                                  start=short_date(end + day), end=short_date(start - day)))
-    return problems
 
 
 def report_heading(text: str) -> bool:
