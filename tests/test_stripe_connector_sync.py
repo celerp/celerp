@@ -163,7 +163,7 @@ async def test_stripe_invoice_import_posts_once(stripe_company):
 async def test_stripe_customer_import_and_match(stripe_company):
     co = stripe_company
     await turned_on(co)
-    r = await co.api.post("/contacts", headers=co.headers,
+    r = await co.api.post("/crm/contacts", headers=co.headers,
                           json={"name": "Known Buyer", "email": "known@example.com", "contact_type": "customer"})
     known_id = r.json()["id"]
     co.relay.add(
@@ -178,11 +178,11 @@ async def test_stripe_customer_import_and_match(stripe_company):
     assert (await doc_of(co, "in_k"))["contact_id"] == known_id
     names = {(await doc_of(co, i))["contact_name"] for i in ("in_n", "in_x", "in_d")}
     assert names == {"New Buyer", "stripe:cus_x", "Former Buyer"}
-    contacts = (await co.api.get("/contacts", headers=co.headers, params={"limit": 100})).json()
-    count = len(contacts.get("items", contacts))
+    contacts = (await co.api.get("/crm/contacts", headers=co.headers, params={"limit": 100})).json()
+    count = len(contacts["items"])
     assert (await sync(co)).created == 0
-    contacts = (await co.api.get("/contacts", headers=co.headers, params={"limit": 100})).json()
-    assert len(contacts.get("items", contacts)) == count
+    contacts = (await co.api.get("/crm/contacts", headers=co.headers, params={"limit": 100})).json()
+    assert len(contacts["items"]) == count
 
 
 async def test_stripe_number_held_listed_not_imported(stripe_company):
@@ -270,7 +270,7 @@ async def test_stripe_credit_note_no_double_refund(stripe_company):
     co.relay.change("credit_note.created", note)
     assert (await sync(co)).ok
     assert (await sync(co)).ok
-    notes = [d for d in await docs_of(co, "credit_note") if d.get("credit_note_original")]
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
     assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
     assert float(notes[0].get("refunded") or 0) == 0
     from celerp.services.payments import receive_refund
@@ -361,7 +361,7 @@ async def test_stripe_customer_change_updates_contact(stripe_company):
     doc = await _imported(co, invoice("in_c", cust=customer("cus_c", email="old@example.com")))
     co.relay.change("customer.updated", customer("cus_c", email="new@example.com"))
     assert (await sync(co)).ok
-    contact = (await co.api.get(f"/contacts/{doc['contact_id']}", headers=co.headers)).json()
+    contact = (await co.api.get(f"/crm/contacts/{doc['contact_id']}", headers=co.headers)).json()
     assert contact["email"] == "new@example.com"
 
 
@@ -392,7 +392,10 @@ async def test_unlinked_payment_lands_unmatched(stripe_company):
     rows = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
     row = next(r for r in rows.get("items", rows) if r["reference"] == "pi_link")
     assert row["document_id"] is None
-    page = await co.ui.get("/settings/payments")
+    from unittest.mock import AsyncMock, patch
+    paid = AsyncMock(return_value={"entitlement_known": True, "entitled": True})
+    with patch("ui.api_client.get_relay_status", new=paid):
+        page = await co.ui.get("/settings/payments")
     assert "No invoice in Celerp" in page.text
     r = await co.api.post("/docs", headers=co.headers, json={
         "doc_type": "invoice", "contact_name": "Buyer",

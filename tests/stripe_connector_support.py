@@ -300,11 +300,18 @@ def stripe_relay(signed_in_to_cloud, monkeypatch):
 
 @pytest_asyncio.fixture
 async def stripe_company(real_engine, real_client, connector_modules_running, stripe_relay):
-    """A company whose business day runs at UTC+7, signed in to the API and the settings
-    pages, with Stripe sync turned on (first sync done)."""
+    """A company whose business day runs at UTC+7, with the chart and posting accounts a new
+    company gets (a migration-staged company starts without them), signed in to the API and
+    the settings pages."""
+    from celerp_accounting.routes import seed_chart_of_accounts_hook
+    from migration_support import maker
+
     user = await owner(real_engine)
     cid = await company(real_engine, user, "Stripe Studio", "stripe-marker",
                         settings={"timezone": "Asia/Bangkok", "currency": "USD"})
+    async with maker(real_engine)() as s:
+        await seed_chart_of_accounts_hook(session=s, company_id=cid)
+        await s.commit()
     tok = await token(real_engine, user, cid)
     stripe_relay.company_id = str(cid)
     async with ui_signed_in(tok) as ui:

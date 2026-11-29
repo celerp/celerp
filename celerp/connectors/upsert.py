@@ -113,6 +113,26 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, first_sync
         company_id, order, operation=_operation(first_sync), take_next_number=take_next_number)
 
 
+async def upsert_invoice_from_stripe(company_id: str, invoice: dict, first_sync=None) -> str:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.upsert_invoice_from_stripe(company_id, invoice, operation=_operation(first_sync))
+
+
+async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync=None) -> str:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.upsert_credit_note_from_stripe(company_id, note, operation=_operation(first_sync))
+
+
+async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_invoice_adoption(company_id, invoice)
+
+
+async def stripe_payment_books(company_id: str, currency: str) -> dict:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_payment_books(company_id, currency)
+
+
 def woocommerce_reconciliation_signature(order: dict) -> str:
     from celerp_docs import doc_service as docs_svc
     return docs_svc.woocommerce_reconciliation_signature(order)
@@ -192,3 +212,10 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
 async def mark_doc_pushed(company_id: str, entity_id: str, platform: str, external_id: str, entity: str = "invoice") -> None:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.mark_doc_pushed(company_id, entity_id, platform, external_id, entity=entity)
+
+
+async def update_contact_from_stripe(company_id: str, customer: dict) -> str:
+    """A change to a Stripe customer, followed by the contact imported for it, if any."""
+    from celerp_contacts import services as contacts_svc
+    outcome, _ = await contacts_svc.upsert_contact_from_stripe(company_id, customer, None)
+    return outcome

@@ -19,15 +19,20 @@ from typing import Any
 
 import httpx
 
+import celerp.connectors.upsert as _upsert
+from celerp.accounting_roles import refusal_detail
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
     ConnectorContext,
     EntityFlow,
+    FirstSync,
+    RemoteOrder,
     SyncEntity,
     SyncResult,
 )
 from celerp.connectors.http import RateLimitedClient
+from celerp.modules.boundary import needs_modules
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +60,14 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
                 "subscription": "subscriptions", "payout": "payouts"}
 
 _GONE = "No longer in Stripe"
+_UNCOLLECTIBLE = "Marked uncollectible in Stripe"
+_PAID_OUTSIDE = "Paid outside Stripe: record the payment in Celerp"
+# The relay's refusals to adopt a payment that a person must act on, in plain words; any other
+# refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
+_ADOPT_REFUSED = {"adopted_elsewhere": "Imported by another Celerp installation"}
+_ADOPT_DONE = frozenset({"celerp_payment"})
+# Invoice states that import as a Celerp invoice (a draft is not one yet).
+_ISSUED = frozenset({"open", "paid", "uncollectible"})
 _RELISTED = "Re-read everything since {date}: the last sync was over 29 days ago"
 _EVERYTHING = "the start"
 
@@ -69,18 +82,40 @@ def _event_object(event: dict[str, Any]) -> tuple[str, str] | None:
     return (resource, object_id) if resource and isinstance(object_id, str) else None
 
 
+def _watermark(since: datetime | None) -> datetime | None:
+    """Where a pull starts reading Stripe's events from, or None when it lists everything
+    again: there is no watermark, or Stripe may no longer keep the events since it."""
+    if since is None:
+        return None
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    if since < datetime.now(timezone.utc) - _EVENT_RETENTION:
+        return None
+    # Clock skew between Stripe and this machine: re-reads are keyed, so reading a few
+    # minutes twice changes nothing.
+    return since - _EVENT_OVERLAP
+
+
 def _object_missing(resp: httpx.Response) -> bool:
     """The relay's answer for an object Stripe does not have (not a relay with no account)."""
-    try:
-        detail = resp.json().get("detail")
-    except ValueError:
-        return False
-    return isinstance(detail, dict) and detail.get("code") == "object_missing"
+    return _detail(resp).get("code") == "object_missing"
+
+
+def _relay(path: str) -> str:
+    from celerp.gateway.state import relay_http_url
+    return f"{relay_http_url()}/connectors/stripe/{path}"
 
 
 def _api_base() -> str:
-    from celerp.gateway.state import relay_http_url
-    return f"{relay_http_url()}/connectors/stripe/api"
+    return _relay("api")
+
+
+def _detail(resp: httpx.Response) -> dict[str, Any]:
+    try:
+        detail = resp.json().get("detail")
+    except ValueError:
+        return {}
+    return detail if isinstance(detail, dict) else {}
 
 
 def _headers() -> dict[str, str]:
@@ -154,31 +189,53 @@ class StripeConnector(ConnectorBase):
         return objects
 
     async def _pull(self, entity: SyncEntity, resource: str, since: datetime | None,
-                    orders_from: datetime | None) -> SyncResult:
+                    orders_from: datetime | None) -> tuple[SyncResult, list[dict[str, Any]]]:
         """What changed in one Stripe resource since the watermark ``since``: objects created
         since then from the resource's list, changes to older ones from Stripe's event list.
         Stripe keeps events for 30 days, so with no watermark, or one too old for the events
         to cover, every object created since ``orders_from`` is read again. A relay or Stripe
-        failure fails the run, which keeps the watermark."""
+        failure fails the run, which keeps the watermark. Returns the run's result and the
+        objects read (each Stripe object at most once, its latest read)."""
         result = SyncResult(entity=entity, attention=[])
-        if since is not None and since.tzinfo is None:
-            since = since.replace(tzinfo=timezone.utc)
+        start = _watermark(since)
         try:
-            if since is None or since < datetime.now(timezone.utc) - _EVENT_RETENTION:
+            if start is None:
                 objects = await self._list(resource, orders_from)
                 if since is not None:
                     result.attention.append({"id": "relisted", "label": resource, "reason": _RELISTED.format(
                         date=orders_from.date().isoformat() if orders_from else _EVERYTHING)})
             else:
-                # Clock skew between Stripe and this machine: re-reads are keyed, so reading
-                # a few minutes twice changes nothing.
-                start = since - _EVENT_OVERLAP
                 objects = await self._list(resource, start) + await self._changed(resource, start, result)
         except httpx.HTTPError as exc:
             result.errors = [f"Stripe API error: {exc}"]
-            return result
+            return result, []
+        return result, list({o["id"]: o for o in objects}.values())
+
+    async def _counted(self, entity: SyncEntity, resource: str, since: datetime | None,
+                       orders_from: datetime | None) -> SyncResult:
+        """A pull whose objects nothing imports yet: each is counted as skipped."""
+        result, objects = await self._pull(entity, resource, since, orders_from)
         result.skipped = len(objects)
         return result
+
+    async def _adopt(self, company_id: str, object_id: str, label: str,
+                     entity_id: str | None, books: dict, result: SyncResult) -> None:
+        """Ask the relay to record the payments Stripe holds for one invoice (or one payment
+        that pays no invoice); the relay delivers them as it delivers every card payment.
+        A refusal a person must act on is listed; a relay or Stripe failure raises."""
+        async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
+            resp = await client.post(_relay("adopt"), headers=_headers(), json={
+                "object_id": object_id, "company_id": company_id, "entity_id": entity_id, "context": books})
+        if resp.status_code == 409:
+            detail = _detail(resp)
+            code = detail.get("code")
+            if code not in _ADOPT_DONE:
+                result.attention.append({"id": object_id, "label": label, "reason": _ADOPT_REFUSED.get(
+                    code, detail.get("message") or f"Stripe payment not recorded: {code}")})
+            return
+        resp.raise_for_status()
+        if resp.json().get("status") == "paid_outside_stripe":
+            result.attention.append({"id": object_id, "label": label, "reason": _PAID_OUTSIDE})
 
     # -- Syncs -----------------------------------------------------------------
 
@@ -188,14 +245,122 @@ class StripeConnector(ConnectorBase):
     async def sync_subscriptions(self, ctx: ConnectorContext, since: datetime | None = None,
                     orders_from: datetime | None = None) -> SyncResult:
         """Pull Stripe subscriptions -> Celerp agreements."""
-        return await self._pull(SyncEntity.SUBSCRIPTIONS, "subscriptions", since, orders_from)
+        return await self._counted(SyncEntity.SUBSCRIPTIONS, "subscriptions", since, orders_from)
 
+    @needs_modules("celerp-docs")
     async def sync_orders(self, ctx: ConnectorContext, since: datetime | None = None,
-                    orders_from: datetime | None = None) -> SyncResult:
-        """Pull Stripe invoices -> Celerp invoices, with their customers and payments."""
-        return await self._pull(SyncEntity.ORDERS, "invoices", since, orders_from)
+                    orders_from: datetime | None = None, attention: list[dict] | None = None,
+                    first_sync: FirstSync | None = None) -> SyncResult:
+        """Pull Stripe invoices -> Celerp invoices, with their credit notes, customers and
+        payments. Each finalized invoice imports under its own number (``upsert_invoice_from_stripe``),
+        each issued credit note on the invoice it credits, and a change to a customer follows
+        the contact imported for it. One a person must resolve is listed with its reason, and
+        the run still succeeds; an invoice or credit note carried on the list is read again
+        and retried, so it drops off once it imports. Then the relay is asked to record the
+        payments Stripe holds for each imported invoice not yet on it, and every payment that
+        pays no invoice, which land among the unmatched. A relay or Stripe failure fails the
+        run and keeps the watermark."""
+        result, objects = await self._pull(SyncEntity.ORDERS, "invoices", since, orders_from)
+        if not result.ok:
+            return result
+        start = _watermark(since)
+        retried = [e for e in attention or [] if str(e.get("id") or "").startswith(("in_", "cn_"))]
+        try:
+            if start is None:
+                objects += await self._list("credit_notes", orders_from)
+            seen = {o["id"] for o in objects} | {e["id"] for e in result.attention}
+            async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
+                for entry in retried:
+                    object_id = str(entry["id"])
+                    if object_id in seen:
+                        continue
+                    seen.add(object_id)
+                    obj = await self._get(client, _RESOURCE_OF["invoice" if object_id.startswith("in_")
+                                                               else "credit_note"], object_id)
+                    if obj is None:
+                        result.attention.append({**entry, "reason": _GONE})
+                    else:
+                        objects.append(obj)
+            kinds = {"customer": 0, "invoice": 1, "credit_note": 2}
+            for obj in sorted({o["id"]: o for o in objects}.values(),
+                              key=lambda o: kinds.get(o.get("object"), len(kinds))):
+                await self._import(ctx, obj, first_sync, result)
+            for payment in await self._list("unlinked_payments", start or orders_from):
+                seen.add(payment["id"])
+                await self._adopt_unlinked(ctx, payment, result)
+        except httpx.HTTPError as exc:
+            result.errors = [f"Stripe API error: {exc}"]
+            return result
+        # What this run did not read again stays listed, as it was (a refused payment).
+        listed = seen | {e.get("id") for e in result.attention} | {"relisted"}
+        result.attention += [e for e in attention or [] if e.get("id") not in listed]
+        return result
+
+    @needs_modules("celerp-docs")
+    async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],
+                              result: SyncResult) -> None:
+        """Ask the relay to record a Stripe payment that pays no invoice, kept among the
+        unmatched in its own currency."""
+        company_id = ctx.company_id
+        payment_id = str(payment["id"])
+        try:
+            books = await _upsert.stripe_payment_books(company_id, str(payment.get("currency") or ""))
+        except ValueError as exc:
+            result.attention.append({"id": payment_id, "label": payment_id, "reason": refusal_detail(exc)})
+            return
+        await self._adopt(company_id, payment_id, payment_id, None, books, result)
+
+    @needs_modules("celerp-docs", "celerp-contacts")
+    async def _import(self, ctx: ConnectorContext, obj: dict[str, Any],
+                      first_sync: FirstSync | None, result: SyncResult) -> None:
+        """Import one Stripe invoice, credit note or customer change; an imported invoice then
+        has the payments Stripe holds for it recorded. A record a person must resolve is
+        listed; a relay or Stripe failure raises."""
+        company_id = ctx.company_id
+        kind, object_id = obj.get("object"), str(obj["id"])
+        label = str(obj.get("number") or object_id)
+        try:
+            if kind == "customer":
+                result.record(await _upsert.update_contact_from_stripe(company_id, obj))
+                return
+            if kind == "credit_note":
+                result.record(await _upsert.upsert_credit_note_from_stripe(company_id, obj, first_sync))
+                return
+            if kind != "invoice":
+                return
+            result.record(await _upsert.upsert_invoice_from_stripe(company_id, obj, first_sync))
+            if obj.get("status") == "uncollectible":
+                result.attention.append({"id": object_id, "label": label, "reason": _UNCOLLECTIBLE})
+            adoption = await _upsert.stripe_invoice_adoption(company_id, obj)
+        except Exception as exc:
+            log.warning("stripe.sync_orders %s %s needs attention: %s", kind, object_id, exc)
+            result.attention.append({"id": object_id, "label": label, "reason": refusal_detail(exc)})
+            return
+        if adoption is not None:
+            entity_id, books = adoption
+            await self._adopt(company_id, object_id, label, entity_id, books, result)
+
+    @needs_modules("celerp-docs")
+    async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
+        from celerp.services.payments import from_stripe_amount
+
+        def total(inv: dict) -> float | None:
+            try:
+                return float(from_stripe_amount(inv.get("total"), str(inv.get("currency") or "")))
+            except (TypeError, ValueError):
+                return None
+
+        def created(inv: dict) -> datetime | None:
+            at = inv.get("created")
+            return datetime.fromtimestamp(at, timezone.utc) if isinstance(at, int) else None
+
+        return [RemoteOrder(
+            id=str(inv["id"]), number=str(inv.get("number") or inv["id"]), status=str(inv.get("status")),
+            created=created(inv), total=total(inv), currency=str(inv.get("currency") or "").upper() or None,
+            posts=True,
+        ) for inv in await self._list("invoices", orders_from) if inv.get("status") in _ISSUED]
 
     async def sync_journals(self, ctx: ConnectorContext, since: datetime | None = None,
                     orders_from: datetime | None = None) -> SyncResult:
         """Pull Stripe payouts -> transfers from the Stripe balance to the payout bank."""
-        return await self._pull(SyncEntity.JOURNALS, "payouts", since, orders_from)
+        return await self._counted(SyncEntity.JOURNALS, "payouts", since, orders_from)

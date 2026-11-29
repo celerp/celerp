@@ -1511,6 +1511,17 @@ def _stripe_refusals_listed():
             raise StripeInvoiceListed(refusal_text(refusal_detail(exc)) or str(exc)) from exc
 
 
+async def _lock_stripe_doc(session, cid, entity_id: str):
+    """The company, then the imported Stripe document's row (None when not imported yet),
+    locked for this transaction: the company lock (with the module settings it holds
+    first) comes before any doc row, as every other writer takes them."""
+    from celerp.models.projections import Projection
+    from celerp.services.company_lock import lock_company
+
+    await lock_company(session, cid)
+    return await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, with_for_update=True)
+
+
 async def _void_from_stripe(session, cid, row, idem_key: str) -> str:
     """Void an imported document that was voided in Stripe, once; commits."""
     from celerp_docs.routes import DocVoidBody, void_document
@@ -1546,10 +1557,18 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
     entity_id = f"doc:{idem_key}"
     status = invoice.get("status")
     cid = uuid.UUID(str(company_id))
+    # The customer's contact is its own record, written in its own transaction before the
+    # invoice's (one connection at a time), so an invoice listed for a person keeps it.
+    contact_id = None
+    cust = invoice.get("customer")
+    if isinstance(cust, str):
+        cust = {"id": cust}
+    if status in ("open", "paid", "uncollectible") and isinstance(cust, dict) and cust.get("id"):
+        from celerp_contacts.services import upsert_contact_from_stripe
+        _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await session.get(Projection, {"company_id": cid, "entity_id": entity_id},
-                                         with_for_update=True)
+            existing = await _lock_stripe_doc(session, cid, entity_id)
             if existing is not None and existing.state.get("finalized"):
                 if status == "void":
                     return await _void_from_stripe(session, cid, existing, idem_key)
@@ -1567,13 +1586,8 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
             lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz)
             ref_id = await _stripe_number(session, cid, invoice.get("number"), entity_id, "invoice")
 
-            cust = invoice.get("customer")
-            if isinstance(cust, str):
-                cust = {"id": cust}
-            contact_id, contact_name, contact_email = None, None, invoice.get("customer_email")
-            if isinstance(cust, dict) and cust.get("id"):
-                from celerp_contacts.services import upsert_contact_from_stripe
-                _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
+            contact_name, contact_email = None, invoice.get("customer_email")
+            if contact_id is not None:
                 contact = await session.get(Projection, {"company_id": cid, "entity_id": contact_id})
                 contact_state = (contact.state or {}) if contact is not None else {}
                 contact_name = contact_state.get("name")
@@ -1628,8 +1642,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     cid = uuid.UUID(str(company_id))
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await session.get(Projection, {"company_id": cid, "entity_id": entity_id},
-                                         with_for_update=True)
+            existing = await _lock_stripe_doc(session, cid, entity_id)
             if existing is not None and existing.state.get("finalized"):
                 return (await _void_from_stripe(session, cid, existing, idem_key)
                         if note.get("status") == "void" else "noop")
@@ -1675,3 +1688,59 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                                         idempotency_key=f"{idem_key}:apply")
             await session.commit()
             return outcome
+
+
+def _stripe_payment_refs(invoice: dict) -> list[str]:
+    """The Stripe payments (payment intent or charge ids) that paid a Stripe invoice."""
+    refs: list[str] = []
+    for part in (invoice.get("payments") or {}).get("data") or []:
+        payment = part.get("payment") or {}
+        ref = payment.get(payment.get("type") or "")
+        if part.get("status") == "paid" and isinstance(ref, str):
+            refs.append(ref)
+    return refs
+
+
+async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
+    """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
+    imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
+    it, it is not a live imported invoice, or every payment of it is already on it or recorded
+    on an invoice by a person. The books are the invoice's own (payment_books); a refusal
+    raises StripeInvoiceListed."""
+    import uuid
+
+    from celerp.db import SessionLocal
+    from celerp.models.projections import Projection
+    from celerp.services.payments import recorded_on
+    from celerp_docs.routes_payments import payment_books
+
+    status = invoice.get("status")
+    if not (status == "paid" or (status == "open" and (invoice.get("amount_paid") or 0) > 0)):
+        return None
+    cid = uuid.UUID(str(company_id))
+    entity_id = f"doc:stripe:invoice:{invoice['id']}"
+    with _stripe_refusals_listed():
+        async with SessionLocal() as session:
+            row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
+            state = row.state if row is not None else {}
+            if not state.get("finalized") or state.get("status") == "void":
+                return None
+            refs = _stripe_payment_refs(invoice)
+            on_doc = {p.get("reference") for p in state.get("payments") or []}
+            waiting = [r for r in refs if r not in on_doc and await recorded_on(session, r) is None]
+            if refs and not waiting:
+                return None
+            return entity_id, await payment_books(session, cid, state)
+
+
+async def stripe_payment_books(company_id: str, currency: str) -> dict:
+    """The books a Stripe payment that pays no invoice is kept on, in its own currency
+    (payment_books); a refusal raises StripeInvoiceListed."""
+    import uuid
+
+    from celerp.db import SessionLocal
+    from celerp_docs.routes_payments import payment_books
+
+    with _stripe_refusals_listed():
+        async with SessionLocal() as session:
+            return await payment_books(session, uuid.UUID(str(company_id)), {"currency": currency.upper()})

@@ -279,7 +279,7 @@ async def receive_payment(payload: dict) -> bool:
         paid_at = None  # no zone, so no business day it can be placed on
     cid = _company(company_id)
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
             await _deliver_to_recorded(session, home, reference, origin=(company_id, entity_id))
@@ -383,7 +383,7 @@ async def receive_fees(payload: dict) -> bool:
         return False
     home = None
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home if home is not None else (_company(origin), doc_id)
@@ -559,7 +559,7 @@ async def receive_dispute(payload: dict) -> bool:
             or (payload.get("occurred_at") is not None and occurred_at is None)):
         return False
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home if home is not None else (_company(origin), doc_id)
@@ -627,7 +627,7 @@ def _company(company_id: str) -> uuid.UUID | None:
         return None
 
 
-async def _recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
+async def recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
     """The company and invoice a person recorded the unmatched payment *reference* on
     (``record_unmatched_payment``), or None."""
     found = (await session.execute(select(UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document)
@@ -775,7 +775,7 @@ async def receive_refund(payload: dict) -> bool:
               "occurred_at": _instant(payload.get("occurred_at")), "context": payload.get("context")}
     cid = _company(company_id)
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             # A person recorded the payment on another invoice: the refund goes there.
             await _home_uses_documents(session, home)
@@ -842,7 +842,7 @@ async def receive_release(payload: dict) -> bool:
         return False
     cid = _company(company_id)
     async with _own_session() as session:
-        home = await _recorded_on(session, reference)
+        home = await recorded_on(session, reference)
         if home is not None:
             await _home_uses_documents(session, home)
         held = bool(await _lock_company_of(session, home[0]) if home else cid and await _lock_company_of(session, cid))

@@ -311,11 +311,14 @@ async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str
     return await _emit_contact(company_id, idem_key, data)
 
 
-async def upsert_contact_from_stripe(company_id: str, customer: dict, invoice: dict) -> tuple[str, str]:
+async def upsert_contact_from_stripe(company_id: str, customer: dict,
+                                     invoice: dict | None) -> tuple[str, str | None]:
     """The contact of a Stripe invoice's customer, as (outcome, entity_id): the one imported
     for it before (updated from Stripe), else a contact of the company that is the same
     customer (``contact_matches``: email, else name; left as the company keeps it), else a
     new one. A customer deleted in Stripe is the name and email the invoice kept.
+    With no invoice it is a change to the customer in Stripe: only a contact imported for it
+    follows it; anything else is ("skipped", None).
     Idempotency: stripe:customer:{id}."""
     from sqlalchemy import func, or_
     from celerp.connectors.base import contact_matches
@@ -323,13 +326,15 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict, invoice: d
 
     idem_key = f"stripe:customer:{customer['id']}"
     if customer.get("deleted"):
-        name, email, phone = invoice.get("customer_name"), invoice.get("customer_email"), None
+        name, email, phone = (invoice or {}).get("customer_name"), (invoice or {}).get("customer_email"), None
     else:
         name, email, phone = customer.get("name"), customer.get("email"), customer.get("phone")
     scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "contact")
     async with SessionLocal() as session:
         imported = (await session.execute(select(Projection.entity_id).where(
             *scope, Projection.state["idempotency_key"].as_string() == idem_key).limit(1))).scalar()
+        if invoice is None and (imported is None or customer.get("deleted")):
+            return "skipped", None
         if imported is None and (email or name):
             keys = [func.lower(Projection.state[k].as_string()) == str(v).strip().lower()
                     for k, v in (("email", email), ("name", name)) if v]

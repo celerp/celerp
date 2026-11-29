@@ -285,12 +285,15 @@ async def test_the_order_date_is_the_company_business_day_for_the_default_and_a_
 # goes through for both the preview and the import, and the filter taken from that call.
 _ORDER_DATE_FILTERS = {
     "woocommerce": ("celerp.connectors.woocommerce.WooCommerceConnector._paginate",
-                    lambda sql, kw: (kw["params"]["after"], kw["params"]["dates_are_gmt"])),
+                    lambda sql, args, kw: (kw["params"]["after"], kw["params"]["dates_are_gmt"])),
     "shopify": ("celerp.connectors.shopify.ShopifyConnector._paginate",
-                lambda sql, kw: kw["params"]["created_at_min"]),
-    "xero": ("celerp.connectors.xero.XeroConnector._paginate", lambda sql, kw: kw["where"]),
+                lambda sql, args, kw: kw["params"]["created_at_min"]),
+    "xero": ("celerp.connectors.xero.XeroConnector._paginate", lambda sql, args, kw: kw["where"]),
     "quickbooks": ("celerp.connectors.quickbooks._query",
-                   lambda sql, kw: re.search(r"TxnDate >= '[^']*'", sql).group()),
+                   lambda sql, args, kw: re.search(r"TxnDate >= '[^']*'", sql).group()),
+    # Stripe's invoice list (its other lists, credit notes and payments, read no preview).
+    "stripe": ("celerp.connectors.stripe.StripeConnector._list",
+               lambda sql, args, kw: args[2] if args[1] == "invoices" else None),
 }
 
 
@@ -364,7 +367,9 @@ async def test_every_connector_filters_the_import_from_the_day_its_preview_showe
         connector, sent = connectors.get(name), []
 
         async def _fetch(*args, **kw):
-            sent.append(read(next((a for a in args if isinstance(a, str) and "SELECT" in a), ""), kw))
+            got = read(next((a for a in args if isinstance(a, str) and "SELECT" in a), ""), args, kw)
+            if got is not None:
+                sent.append(got)
             return []
 
         with monkeypatch.context() as m:
