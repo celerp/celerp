@@ -9,7 +9,7 @@ that day is only a notice. Every agreement change goes through write_agreement."
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
@@ -59,14 +59,15 @@ def _lines(sub: dict, currency: str) -> list[dict]:
     return lines
 
 
-def _ends(sub: dict, tz) -> date | None:
-    """The day Stripe's billing stops: the day it was cancelled or ends, else the day after the
-    period an end-of-period cancel keeps; None while it runs on."""
+def _ends(sub: dict, tz, today: date) -> date | None:
+    """The day Stripe's billing stops: the day it was cancelled or ends (``today`` when Stripe
+    names no day), else the day after the period an end-of-period cancel keeps; None while it
+    runs on."""
     from celerp_docs.doc_service import _stripe_day
 
     if sub.get("status") == "canceled":
         moment = sub.get("ended_at") or sub.get("canceled_at")
-        return date.fromisoformat(_stripe_day(moment, tz, "end date")) if moment else datetime.now(tz).date()
+        return date.fromisoformat(_stripe_day(moment, tz, "end date")) if moment else today
     if sub.get("cancel_at"):
         return date.fromisoformat(_stripe_day(sub["cancel_at"], tz, "cancel date"))
     if sub.get("cancel_at_period_end"):
@@ -83,7 +84,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
     StripeListed with its reason and writes nothing. Idempotency: stripe:subscription:{id}."""
     from celerp.db import SessionLocal
     from celerp.events.engine import emit_event
-    from celerp.services.business_time import company_timezone
+    from celerp.services.business_time import company_timezone, company_today
     from celerp.services.money import to_stored_float
     from celerp_docs.doc_money import document_money
     from celerp.services.company_lock import locked_company
@@ -108,7 +109,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             company = await locked_company(session, cid)
             existing = await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, with_for_update=True)
             tz = await company_timezone(session, cid)
-            ends = _ends(sub, tz)
+            ends = _ends(sub, tz, await company_today(session, cid))
             if existing is not None:
                 outcome, notice = await _follow(session, cid, existing, sub, ends)
                 await session.commit()

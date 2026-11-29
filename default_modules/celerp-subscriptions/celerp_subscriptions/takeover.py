@@ -53,8 +53,8 @@ async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool)
         raise HTTPException(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
     if resp.status_code == 409 and (key := _STRIPE_REFUSED.get(detail.get("code"))):
         raise HTTPException(status_code=409, detail=t(key))
-    raise HTTPException(status_code=502, detail=detail.get("message") or str(
-        _body(resp).get("detail") or f"Stripe answered {resp.status_code}"))
+    raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
+        detail.get("message") or str(_body(resp).get("detail") or f"Stripe answered {resp.status_code}"))))
 
 
 def _body(resp: httpx.Response) -> dict:

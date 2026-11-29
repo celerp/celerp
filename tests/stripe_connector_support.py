@@ -281,7 +281,9 @@ class StripeRelay:
             side_effect=self._one)
         self.mock.post(f"{RELAY}/connectors/stripe/adopt").mock(side_effect=self._adopt)
         self.mock.post(url__regex=rf"^{re.escape(RELAY)}/connectors/stripe/subscriptions/(?P<sub_id>sub_\w+)"
-                                  r"/cancel-at-period-end$").mock(side_effect=self._cancel)
+                                  r"/cancel-at-period-end$").mock(
+            # Looked up per call, so a test can stand in for Stripe's answer.
+            side_effect=lambda request, sub_id: self._cancel(request, sub_id))
         return self
 
     def __exit__(self, *exc):

@@ -195,10 +195,9 @@ async def test_stripe_agreement_never_billed_by_celerp(stripe_company, subscript
     refused = [
         await bill_early(co.api, co.headers, eid, str(uuid.uuid4())),
         await generate_due(co.api, co.headers, eid),
-        await co.api.post("/subscriptions/catch-up/run", headers=co.headers,
-                          json={"items": [{"entity_id": eid, "period_index": 1, "request_key": str(uuid.uuid4())}]}),
         await co.api.post(f"/subscriptions/{eid}/amend", headers=co.headers,
-                          json={"effective": "2026-04-01", "quantities": {}, "request_key": str(uuid.uuid4())}),
+                          json={"effective": "2026-04-01", "quantities": {before["line_items"][0]["line_id"]: 2},
+                                "request_key": str(uuid.uuid4())}),
         await co.api.post(f"/subscriptions/{eid}/periods/1/skip", headers=co.headers, json={"reason": "x"}),
         await co.api.post(f"/subscriptions/{eid}/periods/0/unskip", headers=co.headers),
         await co.api.post(f"/subscriptions/{eid}/periods/0/reopen", headers=co.headers),
@@ -211,6 +210,12 @@ async def test_stripe_agreement_never_billed_by_celerp(stripe_company, subscript
         assert r.status_code == 409, (r.request.url, r.text)
         assert _code(r) == "subscriptions.err_billed_by_stripe", (r.request.url, r.text)
     assert _text(refused[-1]) == BILLED_BY_STRIPE
+    # Catch-up answers per item: the item is refused with the same reason.
+    caught = await co.api.post("/subscriptions/catch-up/run", headers=co.headers,
+                               json={"items": [{"entity_id": eid, "period_index": 1, "request_key": str(uuid.uuid4())}]})
+    assert caught.status_code == 200, caught.text
+    row = caught.json()["results"][0]
+    assert row["ok"] is False and row["error"] == BILLED_BY_STRIPE, row
 
     # The unattended pass skips it too.
     from agreement_kit import tick
@@ -332,7 +337,8 @@ async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscript
 
     async def refused(*a, **k):
         from fastapi import HTTPException
-        raise HTTPException(status_code=409, detail="subscriptions.err_ended")
+        from ui.i18n import t
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_ended_cancelled"))
     monkeypatch.setattr(billing, "write_agreement", refused)
     key = str(uuid.uuid4())
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
@@ -395,7 +401,8 @@ async def test_billing_owner_reverse_refused_after_celerp_bill(stripe_company, s
     r = await bill_early(co.api, co.headers, eid, str(uuid.uuid4()))
     assert r.status_code == 200, r.text
 
-    r = await _hand_back(co, eid)
+    # Refused at the preview already, before Stripe is asked.
+    r = await _owner(co, eid, owner="stripe", dry_run=True)
     assert r.status_code == 409 and _code(r) == "subscriptions.err_celerp_billed_stripe_period", r.text
     from agreement_kit import billed_docs
     async with maker(co.engine)() as s:
