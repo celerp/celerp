@@ -860,7 +860,7 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
     po_status_filter = []
     hidden_keys = _DOC_PANEL_KEYS
     if doc_type == "purchase_order":
-        choices = [("all", t("doc.all", lang))]
+        choices = [("", t("status.all_issued", lang)), ("all", t("doc.all", lang))]
         for kind in _DOC_CARDS[doc_type][0]:
             card = _DOC_CARD_KINDS[kind]
             choices.append((dict(card.link)["status"], t(card.label, lang)))

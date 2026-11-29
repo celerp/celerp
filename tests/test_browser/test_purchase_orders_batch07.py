@@ -102,7 +102,7 @@ def test_po_status_filter_and_conversion(page, ui_server, api):
     page.goto(listing)
     select = page.locator("#doc-filters select[name=status]")
     expect(select.locator("option")).to_have_text([
-        "All", "Draft", "Sent", "Partially Received", "Received", "Partially Returned", "Returned", "Void",
+        "All Issued", "All", "Draft", "Sent", "Partially Received", "Received", "Partially Returned", "Returned", "Void",
     ])
     draft = page.locator(".status-card", has_text="Draft")
     expect(draft.locator(".status-card-count")).to_have_text("1")
