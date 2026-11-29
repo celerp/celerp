@@ -69,7 +69,8 @@ class UnmatchedPayment(Base):
     amount_minor: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(sa.String(8), nullable=False)
     former_company: Mapped[str] = mapped_column(sa.String(64), nullable=False)
-    document: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    # None for a payment that pays no invoice (one taken in Stripe outside an invoice).
+    document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
     # When the customer paid, as the payment provider reported it; None when not reported.
