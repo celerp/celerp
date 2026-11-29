@@ -463,6 +463,13 @@ async def test_company_xero_read_signs_in_confirms_and_opens_coverage(ui, router
     panel = _page(await ui.post(f"/setup/new-company/migrate/xero/{fid}/confirm"))
     assert t("migration.xero_snapshot_pages", resource="Accounts", pages=2) in panel
 
+    stops: list[httpx.Request] = []
+    router.overrides[("POST", f"/migrations/xero-snapshot/{fid}/stop")] = _answer(
+        {"fetch_id": fid, "status": "stopped", "organisation": "Demo Org", "pages": {"Accounts": 2}}, stops)
+    panel = _page(await ui.post(f"/setup/new-company/migrate/xero/{fid}/stop"))
+    assert len(stops) == 1
+    assert t("migration.xero_snapshot_stopped", attached=0, total=0, organisation="Demo Org") in panel
+
     router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(
         {"fetch_id": fid, "status": "done", "scan_token": "tok-xero", "pages": {"Accounts": 2}})
     r = await ui.get(f"/setup/new-company/migrate/xero/{fid}")
