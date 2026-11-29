@@ -194,7 +194,8 @@ def self_update_blockers() -> list[str]:
         blockers.append("channel")
     if is_dev_build(installed_version()):
         blockers.append("dev_build")
-    if os.environ.get("CELERP_SUPERVISED") != "1":
+    from celerp.config import is_supervised
+    if not is_supervised():
         blockers.append("unsupervised")
     pip = _pip_blocker()
     if pip:

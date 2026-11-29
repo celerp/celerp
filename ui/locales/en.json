@@ -3991,6 +3991,7 @@
   "migration.open_runs_banner": "Moving {company} into Celerp: {status}.",
   "migration.open_runs_link": "Open",
   "migration.preparing_notice": "Celerp is preparing features for this company and restarts once to load them. The migration starts by itself when they are ready. You can leave this page.",
+  "migration.restart_by_hand": "The features this company needs are installed. Stop Celerp and start it again with \"celerp start\" to load them. The migration starts by itself after that.",
   "migration.error_records": "Records involved: {records}",
   "migration.phase": "Step",
   "migration.created": "Created",

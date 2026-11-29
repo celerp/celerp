@@ -291,16 +291,17 @@ async def _start_errors(session: AsyncSession) -> AsyncIterator[None]:
 async def _claim(session: AsyncSession, run_id: uuid.UUID, user_id: uuid.UUID, scan_token: str, *,
                  awaiting: bool) -> None:
     """Start, phase two, after phase one committed: move the source into the run and start
-    it, or, while it waits for its modules, restart Celerp to load them; startup then
-    starts the same run. Only the call that started the run schedules the runner. The
+    it, or, while it waits for its modules, restart Celerp to load them (or, with nothing to
+    restart it, mark the run for the owner to restart it by hand); startup then starts the
+    same run. Only the call that started the run schedules the runner. The
     request acts for the run's company, so a creator who no longer controls it is refused."""
     async with _start_errors(session):
         await migrations.get_owned_migration_run(session, run_id, user_id)
         started = await migrations.claim_source(session, run_id, token=scan_token, start=not awaiting)
     if started:
         migrations.schedule_run(run_id)
-    elif awaiting:
-        requirements.schedule_restart()
+    elif awaiting and not requirements.schedule_restart():
+        await migrations.mark_restart_by_hand(session, run_id)
 
 
 async def _owned_run(session: AsyncSession, run_id: uuid.UUID, ctx: AuthContext) -> MigrationRun:

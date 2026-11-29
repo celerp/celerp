@@ -1356,6 +1356,14 @@ def _awaiting_restart(run: MigrationRun) -> bool:
     return run.status == _S.READY and bool(run.source_summary.get("awaiting_modules"))
 
 
+async def mark_restart_by_hand(session: AsyncSession, run_id: uuid.UUID) -> None:
+    """Record that the run waits for the owner to restart Celerp: nothing can restart it."""
+    run = await session.get(MigrationRun, run_id)
+    await _lock_run(session, run)
+    run.source_summary = {**run.source_summary, "restart_by_hand": True}
+    await session.commit()
+
+
 async def run_view(session: AsyncSession, run: MigrationRun) -> dict:
     company = await session.get(Company, run.company_id)
     state = run.phase_state or {}
@@ -1376,6 +1384,7 @@ async def run_view(session: AsyncSession, run: MigrationRun) -> dict:
         "coverage": (run.coverage or {}).get("entries", []),
         "error": _error_view(run),
         "preparing": _awaiting_restart(run),
+        "restart_by_hand": _awaiting_restart(run) and bool(run.source_summary.get("restart_by_hand")),
         "retention_until": (_retention_start(run) + timedelta(days=RETENTION_DAYS)).isoformat() if retained else None,
         "source_deleted": run.status != _S.PREPARING and not store.run_dir(run.id).exists(),
         "prepared_by": run.prepared_by,

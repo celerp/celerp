@@ -286,7 +286,7 @@ def _config_to_env(cfg: dict, root: Path | None = None) -> dict:
     # explicit channel.
     if cfg.get("server", {}).get("headless"):
         env.setdefault("CELERP_MODE", "headless")
-    # Tells the API a supervisor (`celerp start`) is there to carry out an update.
+    # Tells the API a supervisor (`celerp start`) is there to carry out a restart or an update.
     env["CELERP_SUPERVISED"] = "1"
     # Module directories: a writable drop-in for imports FIRST (the importer
     # installs into MODULE_DIR.split(",")[0]), then the read-only bundled

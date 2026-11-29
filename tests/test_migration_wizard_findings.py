@@ -14,6 +14,7 @@ import json
 import re
 import uuid
 from decimal import Decimal
+from html import unescape
 from pathlib import Path
 
 import httpx
@@ -47,6 +48,7 @@ from test_setup_migration_ui import (  # noqa: F401 - fixtures
     router,
     ui,
 )
+from fasthtml.common import to_xml
 from ui.i18n import t
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -332,9 +334,10 @@ async def test_restart_without_supervisor_asks_for_start(
     assert view["preparing"] is True and view["restart_by_hand"] is True
     await asyncio.sleep(0.7)
     assert sent == []
-    html = str(_progress_fragment(view))
-    assert t("migration.restart_by_hand") in html and "celerp start" in t("migration.restart_by_hand")
-    assert t("migration.preparing_notice") not in html
+    html = to_xml(_progress_fragment(view))
+    shown = unescape(html)
+    assert t("migration.restart_by_hand") in shown and "celerp start" in t("migration.restart_by_hand")
+    assert t("migration.preparing_notice") not in shown
     assert 'hx-trigger="every 2s"' in html and 'data-quiet-error="1"' in html
 
 

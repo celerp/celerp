@@ -706,6 +706,8 @@ function serverEnv(dbUrl, cfg) {
     CELERP_DATA_DIR: DATA_DIR,
     CELERP_CONFIG: PYTHON_CONFIG_PATH,
     CELERP_MODE: "desktop",
+    // The app starts the API again when it asks for a restart (the restart sentinel).
+    CELERP_SUPERVISED: "1",
     // The install channel: the API refuses a pip self-update in the desktop app, and the UI
     // server picks the desktop's update texts and Settings cards by it.
     CELERP_INSTALL_CHANNEL: "electron",

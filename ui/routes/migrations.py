@@ -1451,7 +1451,8 @@ def _progress_fragment(run: dict) -> FT:
     polling = {"hx_get": f"/migrations/{run['id']}", "hx_trigger": "every 2s", "hx_swap": "outerHTML"} \
         if active else {}
     if run.get("preparing"):
-        # Preparing ends in the restart the notice below announces. Polls that fail
+        # Preparing ends in the restart the notice below announces (or asks the owner
+        # to perform when nothing can restart Celerp). Polls that fail
         # while the servers are down must not raise the shell's error alert: this
         # page has no in-page error box, and a native alert freezes the window so
         # it cannot follow the restart to the new servers.
@@ -1478,7 +1479,8 @@ def _progress_fragment(run: dict) -> FT:
                 for p in phases
             ]),
         ),
-        P(t("migration.preparing_notice"), cls="form-hint") if run.get("preparing") else "",
+        P(t("migration.restart_by_hand" if run.get("restart_by_hand") else "migration.preparing_notice"),
+          cls="form-hint") if run.get("preparing") else "",
         _error_block(run.get("error")),
         _run_actions(run),
         id="migration-progress",
