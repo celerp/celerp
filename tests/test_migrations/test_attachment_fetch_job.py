@@ -119,8 +119,9 @@ def test_attachment_fetch_job_migration_round_trip(base_db):
             _fetch(conn, user_id, None)
 
     with base_db.begin() as conn:
+        second_user = _user(conn)
         snapshot = _fetch(conn, user_id, None, job="snapshot")
-        other = _fetch(conn, _user(conn), None, job="snapshot")
+        other = _fetch(conn, second_user, None, job="snapshot")
     # One snapshot fetch per user.
     with pytest.raises(IntegrityError):
         with base_db.begin() as conn:

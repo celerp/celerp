@@ -159,19 +159,33 @@ class MigrationCleanupTask(Base):
 
 
 class MigrationAttachmentFetch(Base):
-    """The files of a Xero migration's documents, fetched from Xero after the import.
+    """A read of one Xero organisation through Celerp's read-only Xero app, as one of two jobs.
 
+    ``attachments``: the files of a Xero migration's documents, fetched after the import.
     One per run: fetching again starts it over under a new operation, and the files already
     attached are recognised by their Xero id, never attached twice. ``progress`` holds
     the listing cursor (``kind`` and ``page``), the files found and attached so far, and
     the ``unmatched`` rows: documents not imported and files that could not be attached,
-    each with its reason."""
+    each with its reason.
+
+    ``snapshot``: the organisation's books, read before any run exists, one per user at a
+    time. Each read is written into the reserved scan ``scan_token`` of ``scan_owner``;
+    ``progress`` holds the reads stored per resource and the cursor."""
     __tablename__ = "migration_attachment_fetches"
+    __table_args__ = (
+        sa.CheckConstraint("(job = 'attachments') = (migration_run_id IS NOT NULL)",
+                           name="ck_migration_attachment_fetches_job_run"),
+        sa.Index("uq_migration_attachment_fetches_snapshot_user", "started_by_user_id", unique=True,
+                 postgresql_where=sa.text("job = 'snapshot'"), sqlite_where=sa.text("job = 'snapshot'")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    migration_run_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid(as_uuid=True), ForeignKey("migration_runs.id", ondelete="CASCADE"), nullable=False, unique=True
+    job: Mapped[str] = mapped_column(String(16), nullable=False, default="attachments", server_default="attachments")
+    migration_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid(as_uuid=True), ForeignKey("migration_runs.id", ondelete="CASCADE"), nullable=True, unique=True
     )
+    scan_owner: Mapped[list | None] = mapped_column(sa.JSON, nullable=True)
+    scan_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_by_user_id: Mapped[uuid.UUID] = mapped_column(
         sa.Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
     )
