@@ -702,15 +702,15 @@ def _capture_clock():
         yield
 
 
-def _sign_in(api_server: str, email: str) -> str:
-    """An access token for ``email``; the installation's one-session slot is left free, as
+def _sign_in(api_server: str, email: str) -> dict:
+    """The access and refresh tokens of a sign-in as ``email``; the installation's one-session slot is left free, as
     test_partner_claim_gate leaves it, so the suite's own sign-ins still go through."""
     clear_session_registry()
     try:
         r = httpx.post(f"{api_server}/auth/login", json={"email": email, "password": _CAPTURE_PASSWORD},
                        timeout=10)
         assert r.status_code == 200, r.text
-        return r.json()["access_token"]
+        return r.json()
     finally:
         clear_session_registry()
 
@@ -736,20 +736,21 @@ def _run_off_loop(coro) -> None:
 
 
 def capture_company(api_server: str, api, email: str) -> dict:
-    """The capture company, filled with the same demo data every run, and an access token of
-    its owner: a member named _CAPTURE_NAME who belongs to no other company, so a picture shows
+    """The capture company, filled with the same demo data every run, and the access and
+    refresh tokens of its owner: a member named _CAPTURE_NAME who belongs to no other company, so a picture shows
     the same company, person and company list wherever it is taken."""
     r = api.post("/companies/me/users", json={"email": email, "name": _CAPTURE_NAME, "role": "viewer",
                                               "password": _CAPTURE_PASSWORD})
     assert r.status_code == 200, r.text
     user_id = r.json()["id"]
     r = httpx.post(f"{api_server}/companies", json={"name": _CAPTURE_COMPANY}, timeout=30,
-                   headers={"Authorization": f"Bearer {_sign_in(api_server, email)}"})
+                   headers={"Authorization": f"Bearer {_sign_in(api_server, email)['access_token']}"})
     assert r.status_code == 200, r.text
     # Added to the suite's company only to reach the companies route, then taken out of it.
     r = api.patch(f"/companies/me/users/{user_id}", json={"is_active": False})
     assert r.status_code == 200, r.text
-    token = _sign_in(api_server, email)
+    signed_in = _sign_in(api_server, email)
+    token = signed_in["access_token"]
     started = datetime.now(timezone.utc)
 
     async def seed():
@@ -819,7 +820,7 @@ def capture_company(api_server: str, api, email: str) -> dict:
     r = httpx.get(f"{api_server}/companies/me", headers={"Authorization": f"Bearer {token}"}, timeout=10)
     assert r.status_code == 200, r.text
     _date_records(r.json()["id"], started)
-    return {"token": token, "id": r.json()["id"]}
+    return {"token": token, "refresh": signed_in["refresh_token"], "id": r.json()["id"]}
 
 
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?")
@@ -903,12 +904,13 @@ def demo_company(api_server, api):
 
 
 @pytest.fixture(scope="session")
-def suite_owner(api) -> dict:
+def suite_owner(api, seeded_user) -> dict:
     """The suite's own company, as a capture company, and the names no picture may show: its
     name and its owners' names and emails."""
     me = api.get("/companies/me").json()
     owners = [u for u in api.get("/companies/me/users").json()["items"] if u["role"] == "owner"]
-    return {"token": api.headers["Authorization"].removeprefix("Bearer "), "id": me["id"],
+    return {"token": api.headers["Authorization"].removeprefix("Bearer "), "refresh": seeded_user["refresh_token"],
+            "id": me["id"],
             "names": {me["name"], *(u[k] for u in owners for k in ("name", "email"))}}
 
 
@@ -1241,7 +1243,9 @@ def test_help_capture_every_page(page, browser_context, api_server, api, demo_co
     company = (capture_company(api_server, api, _CAPTURE_EMAIL.replace("@", f"+{page_id}@"))
                if page_id in _ADDS_RECORDS
                else suite_owner if page_id in _INSTALLATION_PAGES else demo_company)
-    set_session_cookies(browser_context, company["token"])
+    # The access token lives minutes and the session fixtures that hold it outlive it, so the
+    # refresh cookie goes beside it, as a sign-in sets both.
+    set_session_cookies(browser_context, company["token"], company["refresh"])
     page.add_init_script(_CAPTURE_PAGE_SCRIPT)
     # The browser's time zone is pinned too: the company setup suggests a country from it.
     page.context.new_cdp_session(page).send("Emulation.setTimezoneOverride", {"timezoneId": _CAPTURE_ZONE})
