@@ -25,7 +25,7 @@ from celerp.importers.adapters.base import (
     SourceRevisionError,
     SourceScan,
 )
-from celerp.importers.adapters.exports import files, qbo, sage50, steps, xero
+from celerp.importers.adapters.exports import files, qbo, steps, xero
 from celerp.importers.adapters.exports.book import Book
 from celerp.importers.adapters.exports.bundle import Source, build_bundle, coverage
 from celerp.importers.adapters.exports.ledger import Ledger, build_ledger
@@ -153,61 +153,3 @@ class QuickBooksOnlineAdapter(BookSourceAdapter):
     read = staticmethod(qbo.read_qbo)
     matches = staticmethod(qbo.matches)
     artifact_specs = (ArtifactSpec("export_zip", "QuickBooks Online export (.zip)", (".zip",), files.LIMITS.file_bytes),)
-
-
-class Sage50Adapter(BookSourceAdapter):
-    key = sage50.SOURCE_SYSTEM
-    display_name = sage50.SOURCE_NAME
-    accepts_key = "migration.sage50_accepts"
-    skipped = {sage50.EMPLOYEE: CoverageClass.UNSUPPORTED_NONFINANCIAL, sage50.STOCK: CoverageClass.UNSUPPORTED_NONFINANCIAL,
-               sage50.UNASSIGNED_TAX: CoverageClass.MAPPED_WITH_LOSS, sage50.QUOTE: CoverageClass.UNSUPPORTED_NONFINANCIAL,
-               sage50.BEGINNING: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.VOIDED: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.RETAINAGE: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.WAITING: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.REFUND: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.PREPAYMENT: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-               sage50.UNMATCHED: CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER}
-    notes = {sage50.EMPLOYEE: "migration.sage50_employee_note", sage50.STOCK: "migration.sage50_stock_note",
-             sage50.UNASSIGNED_TAX: "migration.sage50_tax_unassigned_note", sage50.QUOTE: "migration.sage50_quote_note",
-             sage50.BEGINNING: "migration.sage50_beginning_note", sage50.VOIDED: "migration.sage50_voided_note",
-             sage50.RETAINAGE: "migration.sage50_retainage_note", sage50.WAITING: "migration.sage50_waiting_note",
-             sage50.REFUND: "migration.sage50_refund_note", sage50.PREPAYMENT: "migration.sage50_prepayment_note",
-             sage50.UNMATCHED: "migration.sage50_unmatched_note"}
-    matches = staticmethod(sage50.matches)
-    artifact_specs = (ArtifactSpec("export_set", "Sage 50 export (.zip)", (".zip", ".csv", ".txt", ".xlsx"),
-                                   files.LIMITS.file_bytes),)
-
-    def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
-        """The books in the chosen currency, every amount checked against it; before one is chosen,
-        in the currency the reports suggest, whose places decide nothing."""
-        currency = decisions.mappings.get(sage50.CURRENCY_QUESTION)
-        book = sage50.read_sage50(artifacts, currency)
-        if currency:
-            steps.check_precision(book)
-        return book
-
-    def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        return (sage50.question(book.base or None),)
-
-    def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
-        """The shared coverage; each journal not uploaded with what leaving it out means (a full
-        history import cannot run without it, a cutover import carries the balances at its date);
-        and the transactions filling a column the import does not read, by journal and column."""
-        absent = [CIFCoverageEntry(source_type=sage50.ABSENT.format(layout.label), count=0,
-                                   coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-                                   note=t(sage50.ABSENT_NOTES[layout.kind]))
-                  for layout in sage50.JOURNALS if layout.kind in ledger.book.absent]
-        unread = [CIFCoverageEntry(source_type=label, count=count,
-                                   coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER,
-                                   note=t("migration.sage50_unread_note"))
-                  for label, count in ledger.book.unread.items()]
-        return sorted(super()._coverage(ledger) + absent + unread, key=lambda r: r.source_type)
-
-    def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        sage50.chosen_currency(decisions)
-        return super().build_manifest(artifacts, decisions)
-
-    def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        sage50.chosen_currency(decisions)
-        return super().source_expectations(artifacts, decisions)
