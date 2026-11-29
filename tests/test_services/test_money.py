@@ -288,8 +288,9 @@ def test_a_form_amount_is_read_as_typed():
     from ui.api_client import APIError, error_message, typed_amount
 
     assert typed_amount("99999999999999.98") == 99999999999999.98
-    with pytest.raises(ValueError):
-        typed_amount("abc")
+    for not_a_number in ("abc", "1__0", "_1"):
+        with pytest.raises(ValueError):
+            typed_amount(not_a_number)
     with pytest.raises(APIError) as refused:
         typed_amount("99999999999999.99")
     assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)

@@ -469,17 +469,15 @@ def error_text(r: httpx.Response, fallback: str) -> str:
 def typed_amount(text) -> float:
     """An amount typed in a form, read from its text as the API reads a request's
     (money.typed_float): a figure no float keeps exactly raises the API's refusal naming it
-    (APIError), text that is no number ValueError, as float() would."""
-    from decimal import InvalidOperation
-
+    (APIError), text that is no number ValueError, as float() would (its syntax judges first)."""
     from fastapi import HTTPException
 
     from celerp.services.money import typed_float
 
+    typed = str(text).strip()
+    float(typed)
     try:
-        return typed_float(str(text).strip())
-    except InvalidOperation:
-        raise ValueError(f"not a number: {text!r}") from None
+        return typed_float(typed)
     except HTTPException as refusal:
         raise _api_error(refusal.status_code, {"detail": refusal.detail}, "") from None
 
