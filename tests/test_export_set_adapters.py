@@ -458,3 +458,19 @@ def test_quickbooks_online_amounts_are_kept_exact(tmp_path):
     for journal in manifest.bundle.journals:
         for line in journal.lines:
             assert line.debit == line.debit.quantize(Decimal("0.01")), journal.source_external_id
+
+
+def test_books_whose_first_trial_balance_states_nothing_open_with_no_journal():
+    """The opening journal carries what the first trial balance states, on its date. Books with
+    no trial balance, or whose first one has every account at nothing, open without one rather
+    than with an empty journal, whatever a later trial balance states."""
+    from celerp.importers.adapters.exports.book import Book
+    from celerp.importers.adapters.exports.steps import opening_journal
+
+    zero = {"1200": Decimal("0"), "3000": Decimal("0")}
+    stated = {"1200": Decimal("150.00"), "3000": Decimal("-150.00"), "4000": Decimal("0")}
+    assert opening_journal(Book("Sage 50", base="GBP")) is None
+    assert opening_journal(Book("Sage 50", base="GBP", trial_balances={date(2024, 1, 1): stated, date(2023, 1, 1): zero})) is None
+    journal = opening_journal(Book("Sage 50", base="GBP", trial_balances={date(2024, 1, 1): zero, date(2023, 1, 1): stated}))
+    assert (journal.date, journal.currency) == (date(2023, 1, 1), "GBP")
+    assert {(ln.account, ln.amount) for ln in journal.lines} == {("1200", Decimal("150.00")), ("3000", Decimal("-150.00"))}
