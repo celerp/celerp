@@ -11,14 +11,15 @@ everything on the Celerp side runs for real on the database."""
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
-    ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, config_of, connected, customer, doc_of, docs_of, epoch, invoice,
+    ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
+    invoice,
     ledger_count, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
@@ -474,3 +475,67 @@ async def test_stripe_link_fields_not_patchable(stripe_company):
     for field, value in (("stripe_subscription_id", "sub_1"), ("stripe_until", "2026-05-01")):
         r = await co.api.patch(f"/docs/{eid}", headers=co.headers, json={"fields_changed": {field: {"new": value}}})
         assert r.status_code == 422, (field, r.text)
+
+
+async def test_stripe_object_read_without_relay_answer_fails_the_run(stripe_company):
+    """A plain 404 for one object (no answer from the relay saying Stripe lacks it) fails the
+    run with the relay's status: the object is not listed as gone and the next run reads the
+    change again."""
+    co = stripe_company
+    await turned_on(co)
+    assert (await sync(co)).ok
+    await runs_earlier(co, timedelta(hours=1))
+    co.relay.change("invoice.finalized", invoice(created="2026-03-01T09:00:00"))
+    co.relay.answer = {"/api/invoices/in_1": httpx.Response(404, text="Not Found")}
+    failed = await sync(co)
+    assert not failed.ok and "No longer in Stripe" not in reasons(failed)
+    assert any("404" in str(e) for e in failed.errors), failed.errors
+    co.relay.answer = {}
+    assert (await sync(co)).ok and await doc_of(co, "in_1") is not None
+
+
+async def test_stripe_relay_calls_carry_the_connect_session(stripe_company, monkeypatch):
+    co = stripe_company
+    monkeypatch.setattr("celerp.gateway.state.relay_session_headers",
+                        lambda: {"X-Session-Token": "test-session-token"})
+    await turned_on(co)
+    co.relay.add(invoice())
+    assert (await sync(co)).ok
+    stripe_calls = [r for r in co.relay.requests if "/connectors/stripe/" in r.url.path]
+    assert stripe_calls
+    assert all(r.headers.get("X-Session-Token") == "test-session-token" for r in stripe_calls)
+
+
+async def test_stripe_balance_at_keeps_each_currency_apart(stripe_relay):
+    from celerp.connectors.stripe import balance_at
+    stripe_relay.balance = {"object": "balance", "available": [{"amount": 20000, "currency": "usd"},
+                                                               {"amount": 5000, "currency": "eur"}],
+                            "pending": [{"amount": 1000, "currency": "eur"}]}
+    stripe_relay.balance_transactions = [balance_txn("txn_1", 3000, "2026-02-01T00:00:00", currency="usd"),
+                                         balance_txn("txn_2", 2000, "2026-02-02T00:00:00", currency="eur")]
+    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000, "EUR": 4000}
+
+
+async def test_stripe_invoice_not_offered_to_an_accounting_push(stripe_company):
+    """An invoice imported from Stripe is already in the books it came from: no accounting
+    connection is offered it to push."""
+    from celerp_docs.doc_service import invoice_for_push, list_unsynced_invoices
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice())
+    assert (await sync(co)).ok
+    doc = await doc_of(co, "in_1")
+    assert doc["entity_id"] not in {i["entity_id"] for i in await list_unsynced_invoices(co.cid, "xero")}
+    assert (await invoice_for_push(co.cid, doc["entity_id"], "xero"))["imported"] is True
+
+
+async def test_stripe_account_change_is_not_refused_as_another_store(stripe_company):
+    """Stripe ids are unique across accounts, so imported records are not tied to the account
+    they came from: a sync after the connected account changes runs."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice())
+    assert (await sync(co)).ok
+    co.relay.context = {**co.relay.context, "store_handle": "acct_2OtherAccount"}
+    co.relay.gone("in_1")
+    assert (await sync(co)).ok

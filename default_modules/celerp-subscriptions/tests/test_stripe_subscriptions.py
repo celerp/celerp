@@ -102,7 +102,12 @@ def _text(r) -> str:
 async def test_subscription_imports_as_stripe_agreement(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
-    ag = await _imported(co)
+    await turned_on(co)
+    co.relay.add(subscription(), invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"))
+    result = await sync(co, "subscriptions")
+    assert result.ok and result.created == 1 and not result.attention, reasons(result)
+    assert (await sync(co, "orders")).ok
+    ag = await agreement_of(co, "sub_1")
 
     assert ag["frequency"] == "monthly" and not ag.get("stripe_until")
     bill = await doc_of(co, "in_mar")
@@ -265,6 +270,11 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     eid = (await agreement_of(co, "sub_2"))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
     taken = await agreement_of(co, "sub_2")
+    co.relay.change("customer.subscription.updated", {**other, "status": "paused"})
+    _on_day(monkeypatch, "2026-03-18")
+    quiet = await sync(co, "subscriptions")
+    assert quiet.ok and not quiet.attention, reasons(quiet)
+    assert (await agreement_of(co, "sub_2"))["status"] == taken["status"]
     co.relay.change("customer.subscription.deleted", {**other, "status": "canceled"})
     _on_day(monkeypatch, "2026-03-20")
     result = await sync(co, "subscriptions")
