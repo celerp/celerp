@@ -278,6 +278,9 @@ def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
     with pytest.raises(ValidationError) as refused:
         field.validate_python("99999999999999.99")
     assert validation_refusal(refused.value.errors())["params"]["amount"] == "99999999999999.99"
+    for not_a_float in ("５", "1__0", "_1"):  # text the float's own syntax refuses stays refused
+        with pytest.raises(ValidationError):
+            field.validate_python(not_a_float)
 
 
 def test_a_form_amount_is_read_as_typed():

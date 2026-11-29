@@ -391,6 +391,11 @@ _DYNAMIC_KEY_SITES = {
     # celerp_fixed_assets/operations.py: disposition() refuses with the keys of its _DISPOSITIONS row
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py": [
         key for no_reason, wrong_line, _kinds in _DISPOSITIONS.values() for key in (no_reason, wrong_line)],
+    # celerp/services/money.py: unstorable_refusal() names a computed figure by the label key its
+    # caller passes to to_stored_float (what=)
+    "celerp/services/money.py": [
+        "label.amount", "label.subtotal", "label.discount", "label.tax", "label.total",
+        "received.th_line_total", "documents.memo_still_on_memo", "opening_tie_out.col_base_amount"],
     # celerp_labels/service.py: label_number() names the field by its LABEL_NUMBERS label key
     "default_modules/celerp-labels/celerp_labels/service.py": [what for what, _lo, _hi in LABEL_NUMBERS.values()],
 }

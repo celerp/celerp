@@ -4,11 +4,10 @@
 FiniteFloat; tests/test_non_finite_numbers.py walks them)."""
 from __future__ import annotations
 
-from decimal import InvalidOperation
 from typing import Annotated
 
 from fastapi import HTTPException
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
 
 from celerp.services.money import MAX_AMOUNT, typed_float
@@ -18,16 +17,21 @@ _BOUND = float(MAX_AMOUNT)
 UNKEPT = "amount_unkept"
 
 
+_FLOAT = TypeAdapter(float)
+
+
 def _as_typed(v):
-    """A number sent as text, read as typed (money.typed_float): a JSON number's text is read so
-    before the body reaches the schema, a string's here. Text that is no number is the float's
-    to refuse."""
+    """A number sent as text, read as typed (money.typed_float) once the float's own syntax takes
+    it; a JSON number's text is read so before the body reaches the schema. Text the float
+    refuses, such as a full-width digit, stays the float's to refuse."""
     if not isinstance(v, str):
         return v
     try:
-        return typed_float(v.strip())
-    except InvalidOperation:
+        _FLOAT.validate_python(v)
+    except ValidationError:
         return v
+    try:
+        return typed_float(v.strip())
     except HTTPException:  # money's refusal, read as this field's error
         raise PydanticCustomError(UNKEPT, "a float cannot keep this figure exactly") from None
 
