@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from fasthtml.common import to_xml
+from fasthtml.common import Div, to_xml
 
 pytestmark = pytest.mark.browser
 
@@ -82,6 +82,10 @@ def _drawn() -> dict:
         "_members_table": lambda: page._members_table([
             {"member_name": "Member", "contact_name": "Payer", "standing": "lapsed", "due_date": "2026-07-01",
              "entity_id": eid, "ref": _REF}]),
+        "_owner_preview": lambda: Div(*page._owner_preview(
+            {"owner": "celerp", "stop_date": "2026-07-01", "currency": "USD", "tax": big,
+             "first_period": {"start": "2026-07-01", "end": "2027-06-30"},
+             "lines": [{"description": long, "quantity": 1234}]})),
         "_plans_table": lambda: page._plans_table(
             [{"id": "item:plan", "name": "Annual membership", "retail_price": big}], {"item:plan": 1234}, "Retail", "USD"),
     }

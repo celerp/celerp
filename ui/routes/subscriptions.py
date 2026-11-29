@@ -1020,7 +1020,7 @@ def _owner_preview(preview: dict) -> list:
         shown = [P(sentence("subscriptions.takeover_preview", date=preview["stop_date"])),
                  P(sentence("subscriptions.takeover_first_period", start=first["start"], end=first["end"])),
                  _data_table(Thead(Tr(Th(t("th.description")), Th(t("th.quantity"), cls="cell--number"))),
-                             Tbody(*[Tr(Td(li.get("description") or EMPTY), Td(_quantity_text(li.get("quantity")), cls="cell--number"))
+                             Tbody(*[Tr(_sentence_cell(li.get("description") or EMPTY), Td(_quantity_text(li.get("quantity")), cls="cell--number"))
                                      for li in preview["lines"]])),
                  P(sentence("subscriptions.takeover_tax", tax=fmt_money(float(tax), preview["currency"]) if tax is not None else EMPTY))]
     return [*shown, *binding_input(preview)]
