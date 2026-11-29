@@ -413,7 +413,7 @@ def roll_forward(schedules: dict[str, dict], journals: dict[str, dict], runs: li
                          if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to), Decimal(0))
         for fund in {"all", schedule.get("fund_id") or UNRESTRICTED}:
             totals[fund]["closing"] += held - recognized[sid]
-    view = lambda b: {k: to_stored_float(v) for k, v in b.items()}  # noqa: E731
+    view = lambda b: {k: float(v) for k, v in b.items()}  # noqa: E731
     out = {**view(totals["all"]),
            "outstanding": [r for r in runs if r["status"] == "outstanding" and date_from[:7] <= r["month"] <= date_to[:7]],
            "void_source": [{"schedule_id": sid, "doc_id": s.get("doc_id"),

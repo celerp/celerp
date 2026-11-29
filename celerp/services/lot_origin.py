@@ -85,7 +85,7 @@ from celerp.services.account_roles import (
     uncertain_stock_line,
 )
 from celerp.services.business_time import business_date_at, business_date_of
-from celerp.services.money import round_money
+from celerp.services.money import round_money, to_stored_float
 
 logger = logging.getLogger(__name__)
 
@@ -823,10 +823,10 @@ async def _place(session: AsyncSession, company_id) -> bool:
         session, company_id=company_id, entity_id=_placement_entity(pid), entity_type=PLACEMENT,
         event_type=PLACED, actor_id=None, location_id=None, source="system",
         idempotency_key=_placement_entity(pid), metadata_={},
-        data={"placement": pid, "day": day, "count": len(ids), "value": float(value), "account": target,
+        data={"placement": pid, "day": day, "count": len(ids), "value": to_stored_float(value), "account": target,
               "rooms": {c: float(v) for c, v in room.items()}, "transferred": float(transferred),
               "recognized": float(max(-gap, Decimal("0"))), "unresolved": float(max(gap, Decimal("0"))),
-              "provisional": float(provisional),
+              "provisional": to_stored_float(provisional),
               "classification": _classify(bool(moved), gap, provisional, bool(evidence)),
               "journal": journal})
     company = await locked_company(session, company_id)
@@ -1946,7 +1946,7 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
                 session, company_id=company_id, entity_id=_placement_entity(pid), entity_type=PLACEMENT,
                 event_type=CORRECTED, actor_id=actor_id, location_id=None, source="system",
                 idempotency_key=f"{_placement_entity(pid)}:correction:{n}", metadata_={},
-                data={"placement": pid, "kind": _CORRECTION_KINDS[kind, surplus], "day": day, "amount": float(delta),
+                data={"placement": pid, "kind": _CORRECTION_KINDS[kind, surplus], "day": day, "amount": to_stored_float(delta),
                       "recognized": float(recognized + delta), "unresolved": float(unresolved + delta),
                       "journal": je_id})
             corrected += 1

@@ -618,7 +618,7 @@ async def list_release_spending(
             if left > 0:
                 items.append({"je_id": entity_id, "line_index": index, "date": day, "memo": state.get("memo"),
                               "account": line["account"], "description": line.get("description"),
-                              "left": to_stored_float(left)})
+                              "left": float(left)})
     items.sort(key=lambda i: (i["date"], i["je_id"], -i["line_index"]), reverse=True)
     return {"items": items}
 

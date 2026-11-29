@@ -42,26 +42,23 @@ def round_basis(v: _MoneyInput) -> float:
     return round(float(v or 0), BASIS_DP)
 
 
-# Every amount is stored as a JSON float, which keeps a decimal of up to MONEY_DIGITS significant
-# digits exactly. An amount is storable when it is a finite number below MAX_AMOUNT and, once
-# rounded to its currency (round_money), the stored float keeps it to its last unit; anything else
-# is refused, never stored short. Request bodies take their bound from here (celerp.schemas.numbers).
+# Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant
+# digits exactly, and some longer ones. to_stored_float is the one storage check: an amount is
+# stored when it is a finite number below MAX_AMOUNT that the float keeps to its last unit;
+# anything else is refused, never stored short. Rounding (round_money) and reading never refuse:
+# a total or balance of stored amounts is shown whatever its size. Request bodies take their
+# bound from here (celerp.schemas.numbers).
 MONEY_DIGITS: int = 15
 MAX_AMOUNT: Decimal = Decimal(10) ** MONEY_DIGITS
 
 
-def _refuse(v: Decimal):
+def unstorable_refusal(shown: _MoneyInput):
+    """The refusal of an amount the books cannot store, naming ``shown``: the figure as entered."""
     from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
 
-    raise refused(422, "money.err_amount_unstorable", amount=v, digits=MONEY_DIGITS)
-
-
-def _in_range(v: _MoneyInput) -> Decimal:
-    """``v`` as a Decimal when it is a finite number below MAX_AMOUNT; refused otherwise."""
-    d = to_decimal(v)
-    if not d.is_finite() or abs(d) >= MAX_AMOUNT:
-        _refuse(d)
-    return d
+    d = to_decimal(shown)
+    return refused(422, "money.err_amount_unstorable",
+                   amount=format(d, "f") if d.is_finite() else str(shown), digits=MONEY_DIGITS)
 
 
 def currency_dp(currency: str) -> int:
@@ -88,13 +85,15 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
 
     This is the only function allowed to round monetary values.
     Call at every computation boundary before storing.
+
+    It rounds whatever it is given: whether the result can be stored is to_stored_float's
+    check, made where it is stored. A value that is not a number cannot be rounded and is
+    refused like an amount that cannot be stored.
     """
-    dp = currency_dp(currency)
-    quant = Decimal(10) ** -dp
-    rounded = _in_range(v).quantize(quant, rounding=ROUND_HALF_UP)
-    if Decimal(repr(float(rounded))) != rounded:
-        _refuse(rounded)
-    return rounded
+    d = to_decimal(v)
+    if not d.is_finite():
+        raise unstorable_refusal(v)
+    return d.quantize(Decimal(10) ** -currency_dp(currency), rounding=ROUND_HALF_UP)
 
 
 def money_text(v: _MoneyInput, currency: str) -> str:
@@ -102,14 +101,18 @@ def money_text(v: _MoneyInput, currency: str) -> str:
     return str(round_money(v, currency))
 
 
-def to_stored_float(v: Decimal) -> float:
-    """Convert a rounded Decimal to float for JSON storage.
+def to_stored_float(v: Decimal, shown: _MoneyInput = None) -> float:
+    """Convert a rounded Decimal to float for JSON storage: the one storage check.
 
     Only call this AFTER round_money() - never on raw computed values.
-    The explicit wrapper makes every storage boundary searchable in code.
+    The explicit wrapper makes every storage boundary searchable in code. A value that is
+    not finite, not below MAX_AMOUNT, or that the float would not keep to its last unit is
+    refused, naming ``shown`` (the figure as entered, when ``v`` was converted from it) or ``v``.
     """
-    _in_range(v)
-    return float(v)
+    d = to_decimal(v)
+    if not d.is_finite() or abs(d) >= MAX_AMOUNT or Decimal(repr(float(d))) != d:
+        raise unstorable_refusal(v if shown is None else shown)
+    return float(d)
 
 
 def line_moves(line: dict) -> bool:
@@ -321,7 +324,7 @@ def to_base(amount: _MoneyInput, rate: _MoneyInput, base_currency: str) -> float
     that re-derives it can never land a unit apart. A rate of 1 returns the amount
     rounded at the base currency, which is what a base-currency document needs.
     """
-    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency))
+    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency), amount)
 
 
 def split_to_base(amounts: list[_MoneyInput], rate: _MoneyInput, base_currency: str) -> list[Decimal]:

@@ -1423,8 +1423,8 @@ async def _journal_payload(
         "date_from": date_from,
         "date_to": date_to,
         "entries": entries_out,
-        "total_debit": to_stored_float(round_money(total_debit, base)),
-        "total_credit": to_stored_float(round_money(total_credit, base)),
+        "total_debit": float(round_money(total_debit, base)),
+        "total_credit": float(round_money(total_credit, base)),
         # Stated by the payload rather than worked out again by each reader, so
         # the page, the print sheet and the CSV cannot disagree about whether
         # what they are showing is the whole book.
@@ -1493,8 +1493,8 @@ def _doc_item_lines(doc: dict, base: str) -> list[dict]:
             "quantity": li.get("quantity"),
             "unit": li.get("unit") or li.get("sell_by"),
             "unit_price": li.get("unit_price"),
-            "fx_amount": to_stored_float(line_total),
-            "amount": to_decimal(to_base(to_stored_float(line_total), rate, base)),
+            "fx_amount": float(line_total),
+            "amount": split_to_base([line_total], rate, base)[0],
         })
     return out
 
@@ -1517,7 +1517,7 @@ def _doc_net_posted(doc: dict, base: str) -> Decimal:
             to_decimal(doc.get("tax") or 0), currency)
     except (ArithmeticError, TypeError, ValueError):
         return Decimal(0)
-    return to_decimal(to_base(to_stored_float(round_money(net, currency)), rate, base))
+    return split_to_base([round_money(net, currency)], rate, base)[0]  # a read: converted, never refused
 
 
 def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal) -> dict:
@@ -1729,9 +1729,9 @@ async def journal_by_doc(
         "list_type": state.get("list_type") if doc.entity_type == "list" else None,
         "currency": base,
         "entries": entries,
-        "total_debit": to_stored_float(round_money(
+        "total_debit": float(round_money(
             sum((to_decimal(l["debit"]) for e in entries if e["status"] == "posted" for l in e["lines"]), Decimal(0)), base)),
-        "total_credit": to_stored_float(round_money(
+        "total_credit": float(round_money(
             sum((to_decimal(l["credit"]) for e in entries if e["status"] == "posted" for l in e["lines"]), Decimal(0)), base)),
     }
 
@@ -2136,9 +2136,9 @@ async def account_ledger(
         "contact_id": contact_id,
         "date_from": date_from,
         "date_to": date_to,
-        "opening_balance": to_stored_float(round_money(opening, base)),
+        "opening_balance": float(round_money(opening, base)),
         "lines": lines,
-        "closing_balance": to_stored_float(round_money(running, base)),
+        "closing_balance": float(round_money(running, base)),
     }
 
 
@@ -2309,10 +2309,10 @@ async def general_ledger(
             # The sign convention is decided here, once; consumers (UI, CSV)
             # must use this flag rather than re-deriving it from account_type.
             "debit_normal": debit_normal,
-            "opening": to_stored_float(round_money(signed_opening, base)),
-            "debit": to_stored_float(round_money(d, base)),
-            "credit": to_stored_float(round_money(c, base)),
-            "closing": to_stored_float(round_money(signed_closing, base)),
+            "opening": float(round_money(signed_opening, base)),
+            "debit": float(round_money(d, base)),
+            "credit": float(round_money(c, base)),
+            "closing": float(round_money(signed_closing, base)),
         }
         if include_lines:
             row_out["lines"] = detail.get(code, [])
@@ -2324,8 +2324,8 @@ async def general_ledger(
         "contact_id": contact_id,
         "rows": rows_out,
         "totals": {
-            "debit": to_stored_float(round_money(tot_debit, base)),
-            "credit": to_stored_float(round_money(tot_credit, base)),
+            "debit": float(round_money(tot_debit, base)),
+            "credit": float(round_money(tot_credit, base)),
         },
         "balanced": abs(raw_closing_total) < Decimal("0.01"),
     }
@@ -2473,17 +2473,17 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
     return {
         "key": key,
         "label_key": f"opening_tie_out.{key}",
-        "ledger": to_stored_float(round_money(ledger, base)),
-        "expected": to_stored_float(round_money(expected, base)),
-        "difference": to_stored_float(difference),
-        "tolerance": to_stored_float(tolerance),
+        "ledger": float(round_money(ledger, base)),
+        "expected": float(round_money(expected, base)),
+        "difference": float(difference),
+        "tolerance": float(tolerance),
         "matches": abs(difference) <= tolerance,
         "by_account": by_account,
-        "by_currency": {cur: to_stored_float(v) for cur, v in sorted(by_currency.items())},
+        "by_currency": {cur: float(v) for cur, v in sorted(by_currency.items())},
         "documents": [{
             "doc_id": h.doc_id, "doc_type": h.doc_type, "number": h.doc_number, "date": h.date,
-            "currency": h.currency, "amount": None if amount is None else to_stored_float(amount),
-            "base_amount": to_stored_float(b), "status": statuses.get(h.doc_id, ""),
+            "currency": h.currency, "amount": None if amount is None else float(amount),
+            "base_amount": float(b), "status": statuses.get(h.doc_id, ""),
         } for h, amount, b in sorted(documents, key=lambda d: (d[0].date, d[0].doc_number), reverse=True)],
     }
 
@@ -2542,9 +2542,9 @@ async def opening_tie_out(
                       for code in sorted(goods_accounts)}
     by_account = [{
         "account": code,
-        "ledger": to_stored_float(round_money(ledger_goods[code], base)),
-        "expected": to_stored_float(round_money(expected_goods[code], base)),
-        "difference": to_stored_float(round_money(ledger_goods[code] - expected_goods[code], base)),
+        "ledger": float(round_money(ledger_goods[code], base)),
+        "expected": float(round_money(expected_goods[code], base)),
+        "difference": float(round_money(ledger_goods[code] - expected_goods[code], base)),
     } for code in sorted(goods_accounts)]
     # Goods are only ever booked in base, so a goods document has no amount in its own currency.
     goods = [(h, None, sum(h.goods_by_account.values(), Decimal(0))) for h in of["goods"] if h.goods_by_account]
@@ -2630,8 +2630,8 @@ async def statement_of_account(
                 "doc_id": ref.get("doc_id"),
                 "doc_ref": ref.get("doc_ref") or state.get("memo", ""),
                 "kind": _statement_kind(ref),
-                "debit": to_stored_float(amounts[0]),
-                "credit": to_stored_float(amounts[1]),
+                "debit": float(amounts[0]),
+                "credit": float(amounts[1]),
                 "_net": amounts[0] - amounts[1],
             }))
 
@@ -2655,7 +2655,7 @@ async def statement_of_account(
     rows_out = []
     for line in in_range:
         running += line.pop("_net")
-        line["balance"] = to_stored_float(round_money(running, base))
+        line["balance"] = float(round_money(running, base))
         rows_out.append(line)
 
     cstate = contact_row.state
@@ -2667,9 +2667,9 @@ async def statement_of_account(
         },
         "date_from": date_from,
         "date_to": date_to,
-        "opening_balance": to_stored_float(round_money(opening, base)),
+        "opening_balance": float(round_money(opening, base)),
         "rows": rows_out,
-        "closing_balance": to_stored_float(round_money(running, base)),
+        "closing_balance": float(round_money(running, base)),
     }
 
 
@@ -2751,7 +2751,7 @@ async def _bank_dicts(
             amounts = _bank_line_amounts(b, base, je_id, entry)
             net = None if net is None or amounts is None else net + amounts[0] - amounts[1]
         d = _bank_to_dict(b)
-        d["balance"] = None if net is None else to_stored_float(round_money(net, b.currency))
+        d["balance"] = None if net is None else float(round_money(net, b.currency))
         d["opening_unbacked"] = bool(b.opening_balance) and _opening_je_id(b.id) not in posted_ids
         d["relabel_to"] = _mislabelled_as(b, base, lines)
         d["books_currency"] = base
@@ -3289,7 +3289,7 @@ def _difference_fields(balance: tuple[Decimal, Decimal] | None) -> dict:
     """The difference as the workspace reads it: rounded at the account currency, None
     when unknown, and whether the session balances. The screen branches on
     ``balanced`` alone, so it judges exactly as completion does."""
-    return {"difference": None if balance is None else to_stored_float(balance[1]),
+    return {"difference": None if balance is None else float(balance[1]),
             "balanced": balance is not None and balance[1] == 0}
 
 
@@ -3508,9 +3508,9 @@ async def _je_entries_for_account(
     result = []
     for row in rows.values():
         amounts = row.pop("amounts")
-        debit, credit = (to_stored_float(round_money(a, bank.currency)) for a in amounts) if amounts else (None, None)
+        debit, credit = (float(round_money(a, bank.currency)) for a in amounts) if amounts else (None, None)
         result.append({**row, "debit": debit, "credit": credit, "amount": None if amounts is None else
-                       to_stored_float(round_money(amounts[0] - amounts[1], bank.currency))})
+                       float(round_money(amounts[0] - amounts[1], bank.currency))})
     refs = await _je_doc_refs(session, company_id, sorted({r["je_id"] for r in result}))
     for r in result:
         r["memo"] = _je_memo(r["memo"], refs.get(r["je_id"]))
@@ -3639,9 +3639,9 @@ async def get_reconciliation(
         "all_entries": all_entries,
         "unreconciled_entries": unreconciled,
         "reconciled_entries": reconciled,
-        "book_balance": None if None in book else to_stored_float(
+        "book_balance": None if None in book else float(
             round_money(sum((to_decimal(a) for a in book), Decimal(0)), bank.currency)),
-        "matched_balance": None if balance is None else to_stored_float(balance[0]),
+        "matched_balance": None if balance is None else float(balance[0]),
         **_difference_fields(balance),
         "needs_review": _needs_review(recon, bank, all_entries),
     })
@@ -4241,7 +4241,7 @@ async def cash_flow(
             {
                 "code": code,
                 "name": account_map[code].name if code in account_map else code,
-                "amount": to_stored_float(round_money(amount, base)),
+                "amount": float(round_money(amount, base)),
             }
             for code, amount in sorted(by_category[cat].items())
             if amount != 0
@@ -4253,7 +4253,7 @@ async def cash_flow(
         lines = _lines(cat)
         subtotal = sum((to_decimal(l["amount"]) for l in lines), Decimal(0))
         direct_total += subtotal
-        direct_sections[cat] = {"lines": lines, "total": to_stored_float(round_money(subtotal, base))}
+        direct_sections[cat] = {"lines": lines, "total": float(round_money(subtotal, base))}
 
     # Revenue and expenses are credit-normal and debit-normal respectively, so the
     # summed debit-credit movement across them is the negative of the profit.
@@ -4264,7 +4264,7 @@ async def cash_flow(
             "name": account_map[code].name if code in account_map else code,
             # Cash moves opposite to a non-cash balance: stock bought (a debit)
             # consumes cash, a supplier balance taken on (a credit) preserves it.
-            "amount": to_stored_float(round_money(-amount, base)),
+            "amount": float(round_money(-amount, base)),
         }
         for code, amount in sorted(non_cash_movement.items())
         if amount != 0
@@ -4278,7 +4278,7 @@ async def cash_flow(
             "bank_account_id": str(b.id),
             "bank_name": b.bank_name,
             "chart_account_code": b.chart_account_code,
-            "opening_balance": to_stored_float(round_money(Decimal(str(b.opening_balance)), base)),
+            "opening_balance": float(round_money(Decimal(str(b.opening_balance)), base)),
         }
         for b in banks
         if b.opening_balance and _opening_je_id(b.id) not in posted_ids
@@ -4289,17 +4289,17 @@ async def cash_flow(
         "cash_accounts": sorted(cash_codes),
         # Named per bank account, not a bare count: fixing one means knowing which.
         "unbacked_bank_openings": sorted(unbacked, key=lambda u: u["chart_account_code"]),
-        "opening_cash": to_stored_float(round_money(opening_cash, base)),
-        "closing_cash": to_stored_float(round_money(closing_cash, base)),
-        "net_change": to_stored_float(round_money(period_cash, base)),
+        "opening_cash": float(round_money(opening_cash, base)),
+        "closing_cash": float(round_money(closing_cash, base)),
+        "net_change": float(round_money(period_cash, base)),
         "direct": {
             **direct_sections,
-            "total": to_stored_float(round_money(direct_total, base)),
+            "total": float(round_money(direct_total, base)),
         },
         "indirect": {
-            "net_profit": to_stored_float(round_money(net_profit, base)),
+            "net_profit": float(round_money(net_profit, base)),
             "adjustments": adjustments,
-            "total": to_stored_float(round_money(indirect_total, base)),
+            "total": float(round_money(indirect_total, base)),
         },
         # Exact, not approximate: a reconciling item here would mean an entry
         # whose sides do not sum to zero, which is a data fault worth surfacing.
@@ -4635,7 +4635,7 @@ async def _held_fund_lines(session: AsyncSession, company_id: uuid.UUID, items: 
     for fund, accounts in (await fund_account_balances(session, company_id)).items():
         for code, amount in accounts.items():
             normal = amount if _is_debit_normal(types.get(code, "unknown")) else -amount
-            by_account.setdefault(code, {})[fund or UNRESTRICTED] = to_stored_float(normal)
+            by_account.setdefault(code, {})[fund or UNRESTRICTED] = float(normal)
     for item in held:
         item["fund_lines"] = [{"account": code, "balances": by_account.get(code, {}) if code else {}}
                               for code in held_accounts(item["fix"])]

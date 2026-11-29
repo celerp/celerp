@@ -43,7 +43,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import books_currency, round_money, to_decimal, to_stored_float
+from celerp.services.money import books_currency, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp.services.visible_text import visible_text
 from celerp_accounting.routes import (
@@ -86,9 +86,9 @@ async def donor_history(session: AsyncSession, company_id, contact_id: str | Non
             else {"je_id": je_id, "ref": state.get("memo") or ""}
         for party, amount in given.items():
             if amount := round_money(amount, base):
-                found.setdefault(party, []).append({"date": day, "amount": to_stored_float(amount), **source})
+                found.setdefault(party, []).append({"date": day, "amount": float(amount), **source})
 
-    return {party: {"total": to_stored_float(round_money(sum(to_decimal(g["amount"]) for g in rows), base)),
+    return {party: {"total": float(round_money(sum(to_decimal(g["amount"]) for g in rows), base)),
                     "gifts": sorted(rows, key=lambda g: (g["date"], g.get("doc_id") or g.get("je_id") or ""),
                                     reverse=True)}
             for party, rows in found.items() if rows}

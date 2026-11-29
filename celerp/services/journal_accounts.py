@@ -293,7 +293,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
             entry[prefix + side] = to_stored_float(rounded)
             if not prefix:
                 given[side] += amount
-                kept[side] += rounded  # what is stored: round_money refuses what a float would not keep
+                kept[side] += rounded  # what is stored: to_stored_float above refused what a float would not keep
         if judged and not line_moves(entry):
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_no_amount"))
     for debits, credits in ((kept["debit"], kept["credit"]), (given["debit"], given["credit"])):

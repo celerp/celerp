@@ -200,7 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} không khớp với {amount} {currency} theo tỷ giá {rate}, tức là {converted} {base}, chênh lệch {gap} {base}. Hãy sửa số tiền, hoặc để trống tỷ giá và Celerp sẽ tính từ hai số tiền.",
   "acct.err_je_two_lines": "Bút toán cần ít nhất hai dòng: một dòng Nợ và một dòng Có. Hãy thêm một dòng rồi ghi sổ lại.",
   "acct.err_je_negative": "Số tiền Nợ và Có không được âm. Hãy nhập số dương ở bên còn lại.",
-  "money.err_amount_unstorable": "Không thể lưu chính xác số tiền {amount}: Celerp lưu tối đa {digits} chữ số có nghĩa, kể cả phần thập phân. Hãy nhập số tiền nhỏ hơn.",
+  "money.err_amount_unstorable": "Không thể lưu chính xác số tiền {amount}. Celerp lưu được mọi số tiền có tối đa {digits} chữ số có nghĩa, kể cả phần thập phân. Hãy nhập số tiền nhỏ hơn hoặc có ít chữ số hơn.",
   "acct.err_je_bank_currency": "Tài khoản {account} là tài khoản ngân hàng được ghi nhận bằng {currency}. Hãy nhập dòng bút toán đó bằng {currency} cùng tỷ giá hối đoái, rồi ghi sổ bút toán.",
   "acct.err_bank_code_mixed_currencies": "Tài khoản sổ cái {account} chứa các tài khoản ngân hàng theo dõi bằng các loại tiền khác nhau: {banks}. Số dư của một tài khoản sổ cái chỉ đọc được bằng một loại tiền. Hãy dùng tài khoản sổ cái riêng cho mỗi loại tiền, hoặc đặt các tài khoản ngân hàng này về cùng một loại tiền.",
   "acct.opening_rate": "Tỷ giá quy đổi sang {base}",

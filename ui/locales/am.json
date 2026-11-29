@@ -200,7 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} ከ{amount} {currency} በምንዛሪ ተመን {rate} ጋር አይዛመድም፤ ይህም {converted} {base} ነው፣ ልዩነቱ {gap} {base} ነው። መጠኖቹን ያስተካክሉ፣ ወይም ተመኑን ባዶ ይተዉት እና Celerp ከሁለቱ መጠኖች ያሰላዋል።",
   "acct.err_je_two_lines": "የመዝገብ ግቤት ቢያንስ ሁለት መስመሮች ያስፈልገዋል፦ አንድ ዴቢት እና አንድ ክሬዲት። ሌላ መስመር ያክሉና እንደገና ይመዝግቡ።",
   "acct.err_je_negative": "የዴቢት እና የክሬዲት መጠኖች አሉታዊ ሊሆኑ አይችሉም። በምትኩ መጠኑን በሌላኛው ጎን እንደ አዎንታዊ ቁጥር ያስገቡ።",
-  "money.err_amount_unstorable": "መጠኑ {amount} በትክክል ሊቀመጥ አይችልም፤ Celerp አስርዮሽን ጨምሮ እስከ {digits} ጉልህ አሃዞችን ብቻ ያስቀምጣል። ያነሰ መጠን ያስገቡ።",
+  "money.err_amount_unstorable": "መጠኑ {amount} በትክክል ሊቀመጥ አይችልም። Celerp አስርዮሽን ጨምሮ እስከ {digits} ጉልህ አሃዞች ያለውን ማንኛውንም መጠን ያስቀምጣል። ያነሰ መጠን ወይም ጥቂት አሃዞች ያለው መጠን ያስገቡ።",
   "acct.err_je_bank_currency": "{account} በ{currency} የሚተዳደር የባንክ ሂሳብ ነው። ያንን የሂሳብ ግቤት መስመር በ{currency} ከምንዛሬ ተመኑ ጋር ያስገቡ፣ ከዚያም ግቤቱን ይመዝግቡ።",
   "acct.err_bank_code_mixed_currencies": "የሂሳብ መዝገብ {account} በተለያዩ ምንዛሬዎች የተያዙ የባንክ ሂሳቦችን ይዟል፦ {banks}። የሂሳብ መዝገብ ቀሪ ሂሳብ የሚነበበው በአንድ ምንዛሬ ብቻ ነው። ለእያንዳንዱ ምንዛሬ የራሱን የሂሳብ መዝገብ ይስጡ፣ ወይም እነዚህን የባንክ ሂሳቦች ወደ አንድ ምንዛሬ ያስተካክሉ።",
   "acct.opening_rate": "ወደ {base} የምንዛሬ ተመን",

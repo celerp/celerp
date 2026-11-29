@@ -27,7 +27,6 @@ from celerp.services.journal_accounts import (
     FUND_MOVEMENT_TYPES, YEAR_CLOSE, fund_account_balances, fund_day_changes, funds_by_id, line_change, line_fund,
 )
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import to_stored_float
 from celerp.services.peer_lines import UNRESTRICTED, leg_funds
 from celerp.services.permissions import require_permission
 from celerp_accounting.models import Account
@@ -79,19 +78,19 @@ async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | 
         if account is None or account.account_type not in _HOLDINGS:
             continue
         sign = -1 if account.account_type == "liability" else 1
-        amounts = {_key(f): to_stored_float(sign * by[code]) for f, by in held.items() if by.get(code)}
+        amounts = {_key(f): float(sign * by[code]) for f, by in held.items() if by.get(code)}
         rows.append({"code": code, "name": account.name, "account_type": account.account_type,
-                     "amounts": amounts, "total": to_stored_float(sum((sign * by.get(code, Decimal(0))
+                     "amounts": amounts, "total": float(sum((sign * by.get(code, Decimal(0))
                                                                        for by in held.values()), Decimal(0)))})
     restricted = Decimal(0)
     for column in columns:
         net = _net_assets(held.get(None if column["id"] == UNRESTRICTED else column["id"], {}), accounts)
-        column["net_assets"] = to_stored_float(net)
+        column["net_assets"] = float(net)
         restricted += net if column["restricted"] else 0
     total = sum((_net_assets(by, accounts) for by in held.values()), Decimal(0))
     return {"as_of": as_of, "funds": columns, "accounts": rows,
-            "restricted_net_assets": to_stored_float(restricted),
-            "available_net_assets": to_stored_float(total - restricted)}
+            "restricted_net_assets": float(restricted),
+            "available_net_assets": float(total - restricted)}
 
 
 def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts: dict) -> dict:
@@ -103,7 +102,7 @@ def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts:
             amounts[key] = amounts.get(key, Decimal(0)) + line_change(line)
     return {"entity_id": entity_id, "je_type": state.get("je_type"), "date": day, "memo": state.get("memo"),
             "reason": state.get("reason"), "reverses": state.get("reverses"), "reversed_by": None,
-            "amounts": {k: to_stored_float(v) for k, v in amounts.items() if v}}
+            "amounts": {k: float(v) for k, v in amounts.items() if v}}
 
 
 async def fund_changes(session: AsyncSession, company_id, *, date_from: str | None = None,
@@ -169,7 +168,7 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
     columns = _columns(funds, figures)
     for column in columns:
         values = figures.get(column["id"], dict.fromkeys(_COLUMNS, Decimal(0)))
-        column.update({c: to_stored_float(values[c]) for c in _COLUMNS})
+        column.update({c: float(values[c]) for c in _COLUMNS})
     for entity_id, view in movements.items():
         view["reversed_by"] = reversed_by.get(entity_id)
     return {"date_from": date_from, "date_to": date_to, "funds": columns,
@@ -271,8 +270,8 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
         for code in set(running_company) | set(running_funds):
             ledger, summed = running_company.get(code, Decimal(0)), running_funds.get(code, Decimal(0))
             if ledger != summed and code not in differences:
-                differences[code] = {"date": day, "account": code, "company_total": to_stored_float(ledger),
-                                     "funds_total": to_stored_float(summed)}
+                differences[code] = {"date": day, "account": code, "company_total": float(ledger),
+                                     "funds_total": float(summed)}
     held = await fund_account_balances(session, company_id, as_of=as_of)
     overdrawn, negative = [], []
     for fund_id in sorted((f for f in held if f and funds.get(f, {}).get("restricted")),
@@ -281,10 +280,10 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
             kind = accounts[code].account_type if code in accounts else None
             if (kind == "asset" and balance < 0) or (kind == "liability" and balance > 0):
                 overdrawn.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "account": code,
-                                  "balance": to_stored_float(balance)})
+                                  "balance": float(balance)})
         net = _net_assets(held[fund_id], accounts)
         if net < 0:
-            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": to_stored_float(net)})
+            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": float(net)})
     posted = [(i, s, d) for i, s, d in rows if not i.endswith(":reversal")]
     return {"as_of": as_of, "balanced": not differences, "differences": list(differences.values()),
             "overdrawn": overdrawn, "negative_net_assets": negative, "mirrors": _mirrors(posted, funds),

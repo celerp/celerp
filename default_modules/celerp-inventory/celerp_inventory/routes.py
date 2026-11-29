@@ -110,7 +110,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import round_basis, round_money, round_rate, to_decimal, to_stored_float
+from celerp.services.money import round_basis, round_money, round_rate, to_decimal
 from celerp.schemas.numbers import FiniteFloat
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -1222,7 +1222,7 @@ def result_aggregates(
         "quantity_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(quantity_by_unit.items())},
         "weight_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(weight_by_unit.items())},
         "pieces_total": None if pieces_total is None else float(pieces_total),
-        "price_totals": {k: to_stored_float(v) for k, v in price_totals.items()},
+        "price_totals": {k: float(v) for k, v in price_totals.items()},
         "price_missing": price_missing,
     }
 
@@ -1632,7 +1632,7 @@ async def get_valuation(
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
 
     price_totals_out = {
-        k: to_stored_float(v) for k, v in price_totals.items()
+        k: float(v) for k, v in price_totals.items()
         if show_cost or k not in _cost_pl_names
     }
 
@@ -1641,8 +1641,8 @@ async def get_valuation(
         "active_item_count": active_item_count,
         "price_totals": price_totals_out,
         # Backward-compatible keys for existing UI
-        "wholesale_total": to_stored_float(price_totals.get("Wholesale", Decimal(0))),
-        "retail_total": to_stored_float(price_totals.get("Retail", Decimal(0))),
+        "wholesale_total": float(price_totals.get("Wholesale", Decimal(0))),
+        "retail_total": float(price_totals.get("Retail", Decimal(0))),
         "category_counts": dict(sorted(category_counts.items(), key=lambda x: -x[1])),
         # total_scoped_count backs the "All" tab: every row the list shows, valued or
         # not (some items may have no category and won't appear in category_counts)
@@ -1650,7 +1650,7 @@ async def get_valuation(
         "count_by_status": count_by_status,
     }
     if show_cost:
-        result["cost_total"] = to_stored_float(price_totals.get("Cost", Decimal(0)))
+        result["cost_total"] = float(price_totals.get("Cost", Decimal(0)))
     return result
 
 
@@ -5433,7 +5433,7 @@ async def export_items_csv(
                 if total_key == "cost_price_total" and row.get("cost_total") not in (None, ""):
                     row[total_key] = exported_cost_text(row)
                 elif row.get(price_col) not in (None, ""):
-                    row[total_key] = to_stored_float(round_money(
+                    row[total_key] = float(round_money(
                         to_decimal(row[price_col]) * to_decimal(row.get("quantity") or 0), currency))
             # The measure the sell unit already IS derives from quantity: the stored companion
             # field is absent on fresh items and can go stale after sales. Matches the table.

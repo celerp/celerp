@@ -14,7 +14,9 @@ each figure. It asserts:
 - an amount from a few units up to 1e100, given to more digits than a stored float keeps, is
   stored exactly as given or the entry is refused by name: an entry is accepted exactly when each
   of its amounts, rounded to the books' unit, reads back from its stored float unchanged and below
-  the books' bound, and what is stored balances.
+  the books' bound, and what is stored balances;
+- the accepted amounts, each in range, sum past the bound in one bank's account, and its ledger
+  and the bank list read that balance as the exact sum of what is stored, never a refusal.
 """
 
 from __future__ import annotations
@@ -196,16 +198,23 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
     company.settings = {**(company.settings or {}), "currency": base}
     await session.commit()
 
+    bank = await client.post("/accounting/bank-accounts", headers=auth["headers"], json={
+        "bank_name": "Oracle", "bank_type": "checking", "currency": base})
+    assert bank.status_code == 200, bank.text
+    cash = bank.json()["chart_account_code"]
+
     rng = random.Random(f"{SEED}:wide:{base}")
     cases = []
     with localcontext(Context(prec=150)):  # the reference only; never around a request
-        for _ in range(60):
+        for n in range(62):
             total = _wide_amount(rng, base)
             # The owner's case among them: a debit and the same split over two credits, one of a single unit.
             # A split one digit finer than the currency balances as given and may not once each line is rounded.
             pick, share = rng.random(), total * Decimal(repr(rng.uniform(0.1, 0.9)))
             part = total - _unit(base) if pick < 0.4 else _q(share, _dp(base) + (pick >= 0.7))
             amounts = (total, part, total - part)
+            if n >= 60:   # two amounts near the bound, each storable: together they pass it in one account
+                amounts = (Decimal("900000000000000"), Decimal("400000000000000"), Decimal("500000000000000"))
             rounded = [_q(a, _dp(base)) for a in amounts]
             storable = all(_kept(a, base) for a in amounts)
             cases.append({"je": f"je:{uuid.uuid4()}", "amounts": amounts, "rounded": rounded,
@@ -215,10 +224,10 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         "entity_id": case["je"], "event_type": "acc.journal_entry.created", "source": "csv",
         "idempotency_key": uuid.uuid4().hex,
         "data": {"status": "posted", "ts": "2026-03-01", "memo": "oracle", "entries": [
-            {"account": "6100", "debit": str(case["amounts"][0])}, {"account": "4100", "credit": str(case["amounts"][1])},
+            {"account": cash, "debit": str(case["amounts"][0])}, {"account": "4100", "credit": str(case["amounts"][1])},
             {"account": "4100", "credit": str(case["amounts"][2])}]}} for case in cases]})
     assert r.status_code == 200, r.text
-    accepted = 0
+    accepted, held = 0, Decimal(0)
     for case in cases:
         row = await session.get(Projection, (company_id, case["je"]))
         rounded = case["rounded"]
@@ -229,8 +238,19 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         stored = [Decimal(str(ln.get("debit") or ln.get("credit"))) for ln in row.state["entries"]]
         assert stored == rounded, (base, case, stored)
         assert stored[0] == stored[1] + stored[2], (base, case, stored)
+        held += stored[0]
     assert 0 < accepted < len(cases), accepted   # the cases reach both sides of the rule
     assert any(c["unbalanced_once_rounded"] for c in cases), base   # a journal that balances only before rounding
+
+    # Reading never refuses: the bank's balance, each amount in range, sums past the bound and reads
+    # exactly as the sum of what is stored, in its ledger and in the bank list.
+    assert held >= Decimal(10) ** 15, held
+    ledger = await client.get(f"/accounting/ledger/{cash}", headers=auth["headers"])
+    assert ledger.status_code == 200, ledger.text
+    assert ledger.json()["closing_balance"] == float(held), (held, ledger.json()["closing_balance"])
+    banks = await client.get("/accounting/bank-accounts", headers=auth["headers"])
+    assert banks.status_code == 200, banks.text
+    assert [b["balance"] for b in banks.json()["items"] if b["chart_account_code"] == cash] == [float(held)], held
 
     # The typed door refuses an amount past the books' bound as invalid input, never a server error.
     for amount in (1e15, 1e16 + 2, 1e100):

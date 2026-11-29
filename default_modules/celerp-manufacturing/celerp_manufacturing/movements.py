@@ -70,7 +70,7 @@ from celerp.services.lot_origin import (
     refuse_draft,
     value_moved,
 )
-from celerp.services.money import allocate_pro_rata, round_money, to_decimal
+from celerp.services.money import allocate_pro_rata, round_money, to_decimal, to_stored_float
 from celerp.services.record_quantities import (EPS, extra_to_receive, main_receipts, outstanding_inputs, outstanding_output,
                                                run_name, run_outputs)
 from celerp.services.units import build_unit_map, get_company_units, require_moving_fits_units, validate_line_quantity
@@ -1627,6 +1627,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
     for line in components:
         item_id = line.get("item_id")
         value = op.round(to_decimal(line.get("value")))
+        to_stored_float(value, line.get("value"))  # a value given is stored: refused, named as given, when it cannot be
         if item_id not in needed or item_id in values or value < 0:
             label = await sku(item_id)
             raise refuse(422, "reconcile_values", f"{label} is not a component still in this run, is named "

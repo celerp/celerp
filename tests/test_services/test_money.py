@@ -5,8 +5,11 @@ from decimal import Decimal
 
 import pytest
 
+from fastapi import HTTPException
+
 from celerp.services.money import (
     CURRENCY_DP,
+    MAX_AMOUNT,
     DEFAULT_DP,
     EXCHANGE_RATE_DP,
     RATE_EXTRA_DP,
@@ -22,6 +25,7 @@ from celerp.services.money import (
     round_money,
     round_rate,
     to_decimal,
+    to_base,
     to_stored_float,
     unit_price_from_total,
 )
@@ -207,6 +211,42 @@ def test_to_stored_float_preserves_value():
 
 def test_to_stored_float_zero():
     assert to_stored_float(Decimal(0)) == 0.0
+
+
+def _unstorable(call) -> dict:
+    with pytest.raises(HTTPException) as refused:
+        call()
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message_key"] == "money.err_amount_unstorable", refused.value.detail
+    return refused.value.detail["params"]
+
+
+@pytest.mark.parametrize("value", ["999999999999999", "999999999999999.9", "123456789012.345", "-12345678901234.56"])
+def test_to_stored_float_keeps_what_its_float_reads_back(value):
+    assert Decimal(repr(to_stored_float(Decimal(value)))) == Decimal(value)
+
+
+@pytest.mark.parametrize("value", [str(MAX_AMOUNT), "-1000000000000000", "1e100", "99999999999999.99", "999999999999999.7", "NaN", "Infinity"])
+def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value):
+    """The one storage check: at or past the bound, a figure its float would not keep, not a number."""
+    params = _unstorable(lambda: to_stored_float(Decimal(value)))
+    assert Decimal(params["amount"]) == Decimal(value) if Decimal(value).is_finite() else params["amount"] == value
+
+
+def test_round_money_rounds_past_the_bound_and_never_refuses():
+    """Rounding is not storing: a total of stored amounts past the bound rounds and is read."""
+    assert round_money(Decimal("1800000000000000.00"), "USD") == Decimal("1800000000000000.00")
+    assert round_money("12345678901234567.891", "USD") == Decimal("12345678901234567.89")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "NaN"])
+def test_round_money_refuses_what_is_not_a_number(value):
+    _unstorable(lambda: round_money(value, "USD"))
+
+
+def test_to_base_refusal_names_the_figure_as_entered_not_the_converted_one():
+    params = _unstorable(lambda: to_base(Decimal("900000000000000"), Decimal("3.000000000000"), "USD"))
+    assert params["amount"] == "900000000000000", params
 
 
 # ---------------------------------------------------------------------------

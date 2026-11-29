@@ -27,7 +27,7 @@ from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.business_time import business_date_of
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.money import doc_rate, round_money, to_stored_float
+from celerp.services.money import doc_rate, round_money
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
@@ -125,7 +125,7 @@ def _ratio(part: Decimal | int, whole: Decimal | int) -> float | None:
 
 
 def _money(value: Decimal, currency: str) -> float:
-    return to_stored_float(round_money(value, currency))
+    return float(round_money(value, currency))
 
 
 async def _histories(session: AsyncSession, company_id) -> dict[str, list]:

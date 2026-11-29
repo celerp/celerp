@@ -35,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
-from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, round_money, round_rate, to_decimal, to_stored_float)
+from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, round_money, round_rate, to_decimal)
 
 
 def _dec(value: object) -> Decimal | None:
@@ -147,7 +147,7 @@ def memo_holdings(
             unit = lines.unit_value(doc_id, item_id, state.get("sku"))
             if unit is not None:
                 qty = _dec(state.get("quantity")) or Decimal(0)
-                value = to_stored_float(round_money(unit * qty, base_currency))
+                value = float(round_money(unit * qty, base_currency))
                 break
         out[item_id] = value
     return out
@@ -196,7 +196,7 @@ def consignment_holdings(
         if cost is None:
             unit = _dec(state.get("cost_price"))
             cost = unit * (_dec(state.get("quantity")) or Decimal(0)) if unit is not None else None
-        out[item_id] = to_stored_float(round_money(cost, base_currency)) if cost is not None else None
+        out[item_id] = float(round_money(cost, base_currency)) if cost is not None else None
     return out
 
 
@@ -221,7 +221,7 @@ def sold_prices(
         state = state or {}
         doc_id = state.get("status_doc_id")
         unit = lines.unit_value(doc_id, item_id, state.get("sku")) if doc_id else None
-        out[item_id] = to_stored_float(round_rate(unit, base_currency)) if unit is not None else None
+        out[item_id] = float(round_rate(unit, base_currency)) if unit is not None else None
     return out
 
 
@@ -233,7 +233,7 @@ def value_total(values: Iterable[float | None], base_currency: str) -> tuple[flo
             missing += 1
         else:
             total += to_decimal(v)
-    return to_stored_float(round_money(total, base_currency)), missing
+    return float(round_money(total, base_currency)), missing
 
 
 def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base_currency: str) -> tuple[float, int]:
@@ -246,5 +246,5 @@ def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base
         if price is None:
             return None
         qty = _dec(r.get("quantity"))
-        return to_stored_float(round_money(to_decimal(price) * (qty if qty is not None else 1), base_currency))
+        return float(round_money(to_decimal(price) * (qty if qty is not None else 1), base_currency))
     return value_total((row_value(r) for r in rows), base_currency)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from celerp.services.money import round_money, round_rate, to_decimal
+from celerp.services.money import round_money, round_rate, to_decimal, to_stored_float
 from celerp_inventory.services import goods_cost_known
 
 MAX_RECIPE_DEPTH = 32
@@ -139,7 +139,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         # Annotate the line in-place so the UI can show each component's catalog unit cost (a rate)
         # and extended cost (an amount) without re-deriving any cost logic (single source = this module).
         comp["unit_cost"] = float(round_rate(child_cost, currency))
-        comp["line_cost"] = float(round_money(line, currency))
+        comp["line_cost"] = to_stored_float(round_money(line, currency))
         if materials is not None:
             materials += line
 
@@ -155,9 +155,9 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         line["unit_cost"] = None if total is None else float(round_rate(
             total * share / 100 / to_decimal(line["quantity"]), currency))
     return {
-        "materials_cost": None if materials is None else float(round_money(materials, currency)),
-        "labor_cost": float(round_money(labor, currency)),
-        "overhead_cost": float(round_money(overhead, currency)),
+        "materials_cost": None if materials is None else to_stored_float(round_money(materials, currency)),
+        "labor_cost": to_stored_float(round_money(labor, currency)),
+        "overhead_cost": to_stored_float(round_money(overhead, currency)),
         "unit_cost": None if total is None else float(round_rate(total * main_share / 100 / to_decimal(output_qty), currency)),
     }
 

@@ -43,7 +43,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import document_line_amount, to_decimal, to_stored_float, round_money, currency_dp, rate_dp
+from celerp.services.money import document_line_amount, to_decimal, round_money, currency_dp, rate_dp
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -2595,14 +2595,14 @@ def setup_routes(app):
             sum((outstanding_balance(d) for d in payable), to_decimal(0)),
             currency,
         )
-        total_outstanding = to_stored_float(total_outstanding_d)
+        total_outstanding = float(total_outstanding_d)
 
         alloc_rows = []
         for d in payable:
             eid = d.get("entity_id") or d.get("id", "")
             doc_num = d.get("doc_number") or d.get("ref_id") or eid
             due = d.get("due_date") or "--"
-            outstanding = to_stored_float(round_money(outstanding_balance(d), currency))
+            outstanding = float(round_money(outstanding_balance(d), currency))
             alloc_rows.append(Tr(
                 Td(doc_num),
                 Td(str(due)[:10]),
@@ -6552,7 +6552,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     total_val = float(doc_value(doc, "total") or 0)
     amount_paid = float(doc.get("amount_paid") or 0)
     outstanding_d = round_money(outstanding_balance(doc) or 0, currency)
-    outstanding = to_stored_float(outstanding_d)
+    outstanding = float(outstanding_d)
     money_dp = currency_dp(currency)
     money_step = _money_step(currency)
     money_value = f"{outstanding_d:.{money_dp}f}"
@@ -8484,11 +8484,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     # that surfaces as a phantom "discount". A line's net amount is the one every document total
     # charges it (document_line_amount).
     def _li_gross(li: dict) -> float:
-        return to_stored_float(round_money(
+        return float(round_money(
             to_decimal(li.get("quantity", 0) or 0) * to_decimal(li.get("unit_price", 0) or 0), currency))
 
     def _li_net(li: dict) -> float:
-        return to_stored_float(document_line_amount(li, currency) or to_decimal(0))
+        return float(document_line_amount(li, currency) or to_decimal(0))
 
     if is_editable:
         def _sku_input(val: str = "", entity_id: str = "", barcode: str = "") -> FT:

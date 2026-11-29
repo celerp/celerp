@@ -200,7 +200,7 @@
   "acct.err_fx_books_disagree": "{line}: {books} {base} doesn't match {amount} {currency} at the rate {rate}, which comes to {converted} {base}, a gap of {gap} {base}. Correct the amounts, or leave the rate out and Celerp works it out from the two amounts.",
   "acct.err_je_two_lines": "A journal entry needs at least two lines: one debit and one credit. Add another line and post again.",
   "acct.err_je_negative": "Debit and credit amounts can't be negative. Enter the amount as a positive number on the other side instead.",
-  "money.err_amount_unstorable": "The amount {amount} can't be stored exactly: Celerp keeps up to {digits} significant digits, decimals included. Enter a smaller amount.",
+  "money.err_amount_unstorable": "The amount {amount} can't be stored exactly. Celerp stores any amount of up to {digits} significant digits, decimals included. Enter a smaller amount or one with fewer digits.",
   "acct.err_je_bank_currency": "Account {account} is a bank account kept in {currency}. Enter that line in {currency} with its exchange rate, then post the entry.",
   "acct.err_bank_code_mixed_currencies": "Ledger account {account} holds bank accounts kept in different currencies: {banks}. A ledger account's balance can be read in one currency only. Give each currency its own ledger account, or set these bank accounts to the same currency.",
   "acct.opening_rate": "Exchange rate to {base}",
