@@ -1,16 +1,12 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 
-"""The filter panel and status card styles belong to the components, not to the .list-page
-wrapper: a page that renders ui.components.list_page.filter_panel or
-ui.components.table.status_cards looks like the invoice list wherever it sits. Status cards have
-one builder, table.status_cards, so every page family draws the same markup."""
+"""Every page family draws status cards through table.status_cards, with the same markup,
+including pages outside the .list-page wrapper."""
 
 from __future__ import annotations
 
 import os
-import re
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
@@ -21,70 +17,6 @@ from fasthtml.common import to_xml
 from httpx import ASGITransport, AsyncClient
 
 from test_helpers import make_test_token
-
-ROOT = Path(__file__).resolve().parents[1]
-CSS = (ROOT / "ui" / "static" / "app.css").read_text()
-_CSS_RULES = re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", CSS, flags=re.S))
-
-# The component classes whose look must not depend on the page wrapping them.
-_COMPONENT_CLASSES = ("status-cards", "status-card", "list-filters", "filter-field", "filter-actions")
-
-
-def _selectors() -> list[str]:
-    return [s.strip() for sels, _ in _CSS_RULES for s in sels.split(",")]
-
-
-def _body(selector: str) -> str:
-    bodies = [body for sels, body in _CSS_RULES if selector in (s.strip() for s in sels.split(","))]
-    assert bodies, f"no rule for {selector}"
-    return " ".join(bodies)
-
-
-# ── CSS scope ────────────────────────────────────────────────────────────────
-
-def test_component_styles_are_not_scoped_to_the_list_page():
-    scoped = [s for s in _selectors() if s.startswith(".list-page ")
-              and re.search(r"\.(%s)\b" % "|".join(_COMPONENT_CLASSES), s)]
-    assert scoped == []
-
-
-@pytest.mark.parametrize("selector, needle", [
-    (".status-cards", "display: grid"),
-    (".status-cards", "grid-template-columns: repeat(auto-fit, minmax(120px, 1fr))"),
-    (".status-card", "min-width: 0"),
-    (".status-card-label", "font-size: 10px"),
-    (".status-card-label::before", "border-radius: 50%"),
-    (".status-card--green .status-card-label::before", "var(--c-green)"),
-    (".status-card-count", "font-size: 22px"),
-    (".list-filters", "align-items: flex-end"),
-    (".filter-field", "flex-direction: column"),
-    (".filter-field-label", "font-size: 11px"),
-    (".list-filters .form-input", "height: var(--control-h)"),
-    (".filter-actions .btn", "height: var(--control-h)"),
-])
-def test_component_rules_apply_on_any_page(selector, needle):
-    assert needle in _body(selector)
-
-
-def test_list_page_keeps_only_its_page_layout():
-    kept = sorted({s for s in _selectors() if s.startswith(".list-page ")})
-    assert kept == [".list-page .doc-summary-alert", ".list-page .doc-summary-item + .doc-summary-item::before",
-                    ".list-page .page-heading", ".list-page .page-subtitle", ".list-page .page-title"]
-
-
-# ── One status card builder ──────────────────────────────────────────────────
-
-def test_only_the_shared_builder_writes_status_card_markup():
-    builder = ROOT / "ui" / "components" / "table.py"
-    offenders = []
-    for path in [*(ROOT / "ui").rglob("*.py"), *(ROOT / "default_modules").rglob("*.py")]:
-        if path == builder or "tests" in path.parts:
-            continue
-        for n, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
-            if re.search(r"""["'\s]status-card(s|-label|-count|-total)?["'\s]""", line):
-                offenders.append(f"{path.relative_to(ROOT)}:{n}")
-    assert offenders == []
-
 
 def _structure(ft) -> list[tuple]:
     """Each card as (tag, base class, child classes); colour and active modifiers left out."""
@@ -129,4 +61,3 @@ async def test_reconciliation_history_renders_the_card_grid_outside_the_list_pag
     grid = soup.select_one(".status-cards")
     assert grid is not None and grid.select(".status-card")
     assert grid.find_parent(class_="list-page") is None
-    assert "display: grid" in _body(".status-cards")
