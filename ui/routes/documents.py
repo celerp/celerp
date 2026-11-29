@@ -4439,7 +4439,7 @@ def setup_routes(app):
                 field_id="payments-search", wide=True,
             ),
             filter_field(
-                t("page.contact_detail"),
+                t("label.contact"),
                 Input(type="text", name="contact", value=contact_filter,
                       placeholder=t("documents.contact_placeholder"), cls="form-input",
                       onchange=call("celerpGoWith", THIS,
