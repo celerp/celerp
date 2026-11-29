@@ -1136,6 +1136,35 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     assert _snapshot_files(data_dir) == [] and "scan_reserved" not in scanned
 
 
+async def test_fetch_loop_advances_every_due_fetch_past_one_that_fails(real_engine, monkeypatch):
+    """Each round advances every due fetch; one fetch failing never stops the others."""
+    from celerp.services import migration_xero_attachments as fetching
+    first, second = uuid.uuid4(), uuid.uuid4()
+    advanced: list[uuid.UUID] = []
+    both = asyncio.Event()
+
+    async def due(session, now):
+        return [first, second]
+
+    async def advance(fetch_id, now=None):
+        advanced.append(fetch_id)
+        if len(advanced) >= 2:
+            both.set()
+        if fetch_id == first:
+            raise RuntimeError("this fetch failed")
+    monkeypatch.setattr(fetching, "LOOP_S", 0)
+    monkeypatch.setattr(fetching, "due_fetches", due)
+    monkeypatch.setattr(fetching, "advance", advance)
+    loop = asyncio.create_task(fetching.fetch_loop())
+    try:
+        await asyncio.wait_for(both.wait(), timeout=10)
+    finally:
+        loop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await loop
+    assert advanced[:2] == [first, second]
+
+
 # ── End to end ───────────────────────────────────────────────────────────────
 
 
