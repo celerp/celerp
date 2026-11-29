@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""A firm asks Celerp's team to move a Xero or QuickBooks Online client: the export set
+"""A firm asks Celerp's team to move a client's books: the file
 open on the upload page goes to the cloud, the team works it and returns a company copy,
 and the firm's list shows each request with its status.
 
@@ -15,7 +15,7 @@ import pytest
 
 from company_backup_support import company, member, owner, token
 from migration_support import auth, multipart, real_client, real_engine, zipped  # noqa: F401
-from test_export_set_adapters import _xero
+from test_export_set_adapters import _qbo
 from ui.i18n import refusal_text, t
 
 BASE = "/migrations/move-requests"
@@ -91,13 +91,13 @@ async def _owner_headers(engine) -> dict:
     return auth(await token(engine, user, await company(engine, user, "Firm books", "move-request-firm")))
 
 
-XERO_FILE = "xero.zip"
+QBO_FILE = "qbo.zip"
 
 
 async def _scan(client, headers) -> str:
-    """The Xero export scanned on the upload page, as its scan token."""
-    r = await client.post("/migrations/scan", headers=headers, data={"source": "xero"},
-                          files=multipart((XERO_FILE, zipped(_xero()))))
+    """The QuickBooks Online export scanned on the upload page, as its scan token."""
+    r = await client.post("/migrations/scan", headers=headers, data={"source": "quickbooks_online"},
+                          files=multipart((QBO_FILE, zipped(_qbo()))))
     assert r.status_code == 200 and "scan_token" in r.json(), r.text
     return r.json()["scan_token"]
 
@@ -118,8 +118,8 @@ async def test_a_firm_sends_the_scanned_file_to_the_team(real_engine, real_clien
     assert sent.json()["status"] == "received"
     # The cloud gets the request with its source, never the scan token, then the file as uploaded.
     assert relay.created == [{k: body[k] for k in ("operation_id", "firm_name", "client_name", "reply_to")}
-                             | {"source": "xero"}]
-    assert [(name, data) for _, name, data in relay.uploads] == [(XERO_FILE, zipped(_xero()))]
+                             | {"source": "quickbooks_online"}]
+    assert [(name, data) for _, name, data in relay.uploads] == [(QBO_FILE, zipped(_qbo()))]
     assert relay.submits == [request_id]
 
     # A retry of the same send uploads nothing again.
@@ -139,13 +139,13 @@ async def test_a_firm_sends_the_scanned_file_to_the_team(real_engine, real_clien
 async def test_an_interrupted_send_resumes_and_uploads_the_file_once(real_engine, real_client, relay):
     headers = await _owner_headers(real_engine)
     body = _ask(await _scan(real_client, headers))
-    relay.fail_upload = XERO_FILE
+    relay.fail_upload = QBO_FILE
     failed = await real_client.post(BASE, json=body, headers=headers)
     assert failed.status_code == 502 and "Retry" in refusal_text(failed.json()["detail"])
     assert relay.submits == []
     resumed = await real_client.post(BASE, json=body, headers=headers)
     assert resumed.status_code == 201, resumed.text
-    assert [name for _, name, _ in relay.uploads] == [XERO_FILE]
+    assert [name for _, name, _ in relay.uploads] == [QBO_FILE]
     assert relay.submits == [resumed.json()["id"]]
 
 

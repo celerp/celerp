@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from company_backup_support import company, member, owner, token
 from migration_support import auth, real_client, real_engine, zipped  # noqa: F401
-from test_export_set_adapters import _xero
+from test_export_set_adapters import _qbo
 from ui.i18n import refusal_text, t
 
 MAGIC = b"CELERP-COPY\x01"
@@ -127,19 +127,19 @@ def _ask(**overrides) -> dict:
 @pytest.mark.asyncio
 async def test_a_client_uploads_the_one_file_and_it_is_scanned_as_the_migration_upload(
         real_engine, real_client, relay):
-    from celerp.importers.adapters.exports import XeroAdapter
+    from celerp.importers.adapters.exports import QuickBooksOnlineAdapter
     headers = auth(await _owner_token(real_engine))
     assert (await real_client.get(BASE, headers=headers)).json() == {"items": []}
 
-    body = _ask()
+    body = _ask(source="quickbooks_online")
     sent = await real_client.post(BASE, json=body, headers=headers)
     assert sent.status_code == 201, sent.text
     request_id = sent.json()["id"]
     assert "key" not in sent.text
     posted = relay.posted[0]
     # The email names the one file the source reads and how to export it.
-    (spec,) = XeroAdapter().artifact_specs
-    assert posted["items"] == [{"label": spec.label, "menu": XeroAdapter().accepts, "range": ""}]
+    (spec,) = QuickBooksOnlineAdapter().artifact_specs
+    assert posted["items"] == [{"label": spec.label, "menu": QuickBooksOnlineAdapter().accepts, "range": ""}]
     assert {k: posted[k] for k in body} == body
     secret = _decode(posted["key"])
 
@@ -147,10 +147,10 @@ async def test_a_client_uploads_the_one_file_and_it_is_scanned_as_the_migration_
     again = await real_client.post(BASE, json=body, headers=headers)
     assert again.json()["id"] == request_id and relay.posted[1]["key"] == posted["key"]
 
-    relay.client_uploads(request_id, secret, "xero.zip", zipped(_xero()))
+    relay.client_uploads(request_id, secret, "qbo.zip", zipped(_qbo()))
     listed = (await real_client.get(BASE, headers=headers)).json()["items"]
     assert listed[0]["id"] == request_id and listed[0]["readable"] is True
-    assert [f["name"] for f in listed[0]["files"]] == ["xero.zip"]
+    assert [f["name"] for f in listed[0]["files"]] == ["qbo.zip"]
 
     added = await real_client.post(f"{BASE}/{request_id}/add", json={}, headers=headers)
     assert added.status_code == 200, added.text
