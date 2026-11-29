@@ -629,6 +629,36 @@ def test_transfers_reconcile_by_adjustment(tmp_path, books):
     for on, lines in expected.items():
         for code, amount in lines:
             assert f"{on.isoformat()}: {code} {names[code]} {amount}" in row.note
+    halves = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == "Bank transfer")
+    assert halves.coverage_class == CoverageClass.MAPPED_WITH_LOSS and halves.count == book.skipped["Bank transfer"]
+    assert halves.note == t("migration.coverage_xero_transfer_note")
+
+
+def test_archived_account_with_a_balance_imports_active_and_is_named(tmp_path, books):
+    """An account archived in Xero that still holds a balance comes in active, so the balance
+    stays reachable, and the findings name it; an archived account with nothing on it stays
+    archived."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.base import MigrationDecisions
+    from celerp.importers.schema import CIFMode, CoverageClass
+    held = books.balances(build.YEAR_ENDS[-1])
+    names = {c: n for c, n, _, _ in build.CHART}
+    used = {p.account for j in books.journals for p in j.postings}
+    kept = next(c for c in names if held.get(c))
+    idle = next(c for c in names if c not in used)
+    payload = build.snapshot(books)
+    for page in payload["pages"]["Accounts"]:
+        for row in page["body"]["Accounts"]:
+            if row["Code"] in (kept, idle):
+                row["Status"] = "ARCHIVED"
+    artifacts = _artifacts(tmp_path, payload)
+    row = next(r for r in XeroAdapter().inspect(artifacts).coverage
+               if r.source_type == "Inactive account with a balance")
+    assert row.coverage_class == CoverageClass.MAPPED_WITH_LOSS and row.count == 1
+    assert row.note == t("migration.coverage_inactive_balance_note", accounts=f"{kept} {names[kept]}")
+    bundle = XeroAdapter().build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY)).bundle
+    active = {a.code: a.is_active for a in bundle.accounts}
+    assert active[kept] is True and active[idle] is False
 
 
 def _first_invoice(payload: dict) -> dict:
