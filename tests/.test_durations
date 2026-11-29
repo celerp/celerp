@@ -33038,5 +33038,8 @@
     "tests/test_journal_line_meaning_oracle.py::test_a_money_text_is_read_as_typed_or_refused_never_as_another_number[item_price_cell]": 0.002938356134109199,
     "tests/test_journal_line_meaning_oracle.py::test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it[1,000,000,000,000,000.50 USD]": 0.08045917702838778,
     "tests/test_journal_line_meaning_oracle.py::test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it[1000000000000000.5]": 0.08896801492664963,
-    "tests/test_journal_line_meaning_oracle.py::test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it[1e15]": 0.06916853890288621
+    "tests/test_journal_line_meaning_oracle.py::test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it[1e15]": 0.06916853890288621,
+    "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[\"1,250.00\",--1250.00]": 0.0464822769863531,
+    "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[\"5.00\",\"12.50\"-7.50]": 0.004782018950209022,
+    "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[,\"12.50\"-12.50]": 0.0044956260826438665
 }

@@ -67,9 +67,15 @@ def test_a_debit_or_credit_that_states_no_figure_leaves_its_row_unread(cells):
 
 
 def test_a_statement_amount_is_read_as_typed_with_its_marks():
-    rows = ['"1,234.56"', '"(12.50)"', '"+12.50"', '"$ 1,000"', '"-0.50"']
+    rows = ['"1,234.56"', '"(12.50)"', '"+12.50"', '"$ 1,000"', '"-0.50"', '"$ (12.50)"']
     parsed = parse_bank_csv(("Date,Description,Amount\n" + "".join(f"2026-01-02,X,{r}\n" for r in rows)).encode())
-    assert [l["amount"] for l in parsed["lines"]] == ["1234.56", "-12.50", "12.50", "1000", "-0.50"]
+    assert [l["amount"] for l in parsed["lines"]] == ["1234.56", "-12.50", "12.50", "1000", "-0.50", "-12.50"]
+
+
+@pytest.mark.parametrize("cells, amount", [('"1,250.00",', "-1250.00"), (',"12.50"', "12.50"), ('"5.00","12.50"', "7.50")])
+def test_a_debit_and_credit_are_read_as_typed(cells, amount):
+    parsed = parse_bank_csv(f"Date,Description,Debit,Credit\n2026-01-02,Fee,{cells}\n".encode())
+    assert parsed["lines"][0]["amount"] == amount and parsed["lines"][0]["flags"] == [], parsed["lines"]
 
 
 def test_line_outside_period_blocks_import():
