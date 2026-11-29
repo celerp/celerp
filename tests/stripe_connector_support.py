@@ -1,0 +1,324 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""A stand-in Celerp relay for the Stripe connector: the connected account's context,
+the read-only proxy over its billing objects (with Stripe's event list), adopt, and
+cancel at period end. Objects are Stripe-shaped at the relay's pinned API version;
+every request is recorded so a test can assert what the app asked for and what it
+never asked for. ``answer`` forces a status for a path (a lapsed Connect, a relay
+outage, an object gone from Stripe).
+
+An adopted payment reaches the app the way the relay delivers every card payment:
+``deliver()`` hands each pending delivery to ``receive_payment``."""
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import pytest_asyncio
+import respx
+
+from company_backup_support import company, owner, token
+from connector_test_support import connected
+from test_helpers import ui_signed_in
+
+RELAY = "https://relay.test"
+API = f"{RELAY}/connectors/stripe/api"
+ACCOUNT = "acct_1TestAccount"
+ACCOUNT_NAME = "Example Studio"
+_PREFIX = {"customers": "cus_", "invoices": "in_", "subscriptions": "sub_", "credit_notes": "cn_",
+           "payouts": "po_"}
+
+
+def epoch(text: str) -> int:
+    """A UTC timestamp written as ISO text, as Stripe's integer epoch seconds."""
+    return int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp())
+
+
+def customer(cid: str = "cus_1", *, name: str | None = "Buyer Co", email: str | None = "buyer@example.com",
+             created: int | None = None, deleted: bool = False) -> dict:
+    if deleted:
+        return {"id": cid, "object": "customer", "deleted": True}
+    return {"id": cid, "object": "customer", "name": name, "email": email,
+            "created": created or epoch("2026-01-01T00:00:00")}
+
+
+def invoice(iid: str = "in_1", *, number: str | None = "EX-0001", status: str = "paid",
+            amount: int = 10000, currency: str = "usd", cust: dict | None = None,
+            finalized: str = "2026-03-01T10:00:00", created: str | None = None,
+            due: str | None = None, paid_parts: list[tuple[str, int, str]] | None = None,
+            subscription: str | None = None, period: tuple[str, str] | None = None,
+            lines: list[dict] | None = None, total: int | None = None) -> dict:
+    """A finalized invoice of one line. ``paid_parts`` are (payment id, amount, paid at)
+    InvoicePayments; a paid invoice with none is paid by one payment ``pi_<id>``."""
+    cust = cust or customer()
+    if paid_parts is None:
+        paid_parts = [(f"pi_{iid[3:]}", amount, finalized)] if status == "paid" else []
+    start, end = period or (finalized, finalized)
+    line = {"id": f"il_{iid[3:]}", "object": "line_item", "description": "Consulting", "quantity": 1,
+            "amount": amount, "pricing": {"unit_amount_decimal": str(amount)},
+            "discount_amounts": [], "taxes": [],
+            "period": {"start": epoch(start), "end": epoch(end)},
+            "parent": ({"type": "subscription_item_details",
+                        "subscription_item_details": {"subscription": subscription}}
+                       if subscription else None)}
+    paid = sum(p[1] for p in paid_parts)
+    return {
+        "id": iid, "object": "invoice", "number": number, "status": status, "currency": currency,
+        "total": amount if total is None else total, "amount_due": amount, "amount_paid": paid,
+        "amount_remaining": amount - paid, "created": epoch(created or finalized),
+        "due_date": epoch(due) if due else None,
+        "status_transitions": {"finalized_at": epoch(finalized) if status != "draft" else None,
+                               "paid_at": epoch(paid_parts[-1][2]) if status == "paid" else None},
+        "customer": cust, "customer_name": cust.get("name"), "customer_email": cust.get("email"),
+        "parent": ({"type": "subscription_details",
+                    "subscription_details": {"subscription": subscription}} if subscription else None),
+        "lines": {"object": "list", "data": lines or [line], "has_more": False},
+        "payments": {"object": "list", "has_more": False, "data": [
+            {"id": f"inpay_{pid}", "object": "invoice_payment", "amount_paid": part, "currency": currency,
+             "status": "paid", "status_transitions": {"paid_at": epoch(at)},
+             "payment": {"type": "payment_intent", "payment_intent": pid}}
+            for pid, part, at in paid_parts]},
+    }
+
+
+def event(etype: str, obj: dict, at: str) -> dict:
+    return {"id": f"evt_{uuid.uuid4().hex[:12]}", "object": "event", "type": etype,
+            "created": epoch(at), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}
+
+
+class StripeRelay:
+    """The relay and the connected Stripe account behind it."""
+
+    def __init__(self):
+        self.objects: dict[str, dict] = {}
+        self.events: list[dict] = []
+        self.balance: dict | None = {"object": "balance", "available": [{"amount": 0, "currency": "usd"}],
+                                     "pending": []}
+        self.balance_transactions: list[dict] = []
+        self.unlinked: list[dict] = []
+        self.context: dict | None = {"platform": "stripe", "store_handle": ACCOUNT,
+                                     "display_name": ACCOUNT_NAME}
+        self.answer: dict[str, httpx.Response] = {}
+        self.requests: list[httpx.Request] = []
+        self.adopted: list[dict] = []
+        self.adopt_answer: dict[str, httpx.Response] = {}
+        self.pending: list[dict] = []
+        self.cancels: list[dict] = []
+        self.cancel_answer: httpx.Response | None = None
+        self.subscription_period_end: dict[str, int] = {}
+        self.company_id: str | None = None
+
+    # -- the account's objects ------------------------------------------------
+    def add(self, *objs: dict) -> None:
+        for obj in objs:
+            self.objects[obj["id"]] = obj
+            cust = obj.get("customer")
+            if isinstance(cust, dict) and not cust.get("deleted"):
+                self.objects.setdefault(cust["id"], cust)
+
+    def change(self, etype: str, obj: dict, at: str) -> None:
+        """``obj`` changes in Stripe at ``at``: its new state is what any later read sees."""
+        self.add(obj)
+        self.events.append(event(etype, obj, at))
+
+    def gone(self, object_id: str) -> None:
+        self.objects.pop(object_id, None)
+
+    # -- recorded requests ----------------------------------------------------
+    def asked(self, path_part: str) -> list[httpx.Request]:
+        return [r for r in self.requests if path_part in r.url.path]
+
+    def event_since(self) -> list[int]:
+        return [int(r.url.params["created[gte]"]) for r in self.asked("/api/events")
+                if "created[gte]" in r.url.params]
+
+    # -- the routes -----------------------------------------------------------
+    def _forced(self, request: httpx.Request) -> httpx.Response | None:
+        for part, response in self.answer.items():
+            if part in request.url.path:
+                return response
+        return None
+
+    def _context(self, request):
+        self.requests.append(request)
+        if forced := self._forced(request):
+            return forced
+        return httpx.Response(200, json=self.context) if self.context else httpx.Response(404)
+
+    def _list(self, request, resource: str):
+        self.requests.append(request)
+        if forced := self._forced(request):
+            return forced
+        since = int(request.url.params.get("created[gte]", 0))
+        if resource == "events":
+            types = set(request.url.params.get_list("types[]"))
+            data = [e for e in self.events if e["created"] >= since and (not types or e["type"] in types)]
+        elif resource == "unlinked_payments":
+            data = [p for p in self.unlinked if p["created"] >= since]
+        elif resource == "balance_transactions":
+            data = list(self.balance_transactions)
+        else:
+            prefix = _PREFIX[resource]
+            data = [o for o in self.objects.values()
+                    if o["id"].startswith(prefix) and o.get("created", 0) >= since]
+        return httpx.Response(200, json={"object": "list", "data": data, "has_more": False})
+
+    def _one(self, request, resource: str, object_id: str):
+        self.requests.append(request)
+        if forced := self._forced(request):
+            return forced
+        if resource == "balance":
+            return httpx.Response(200, json=self.balance) if self.balance else httpx.Response(502)
+        obj = self.objects.get(object_id)
+        if obj is None:
+            return httpx.Response(404, json={"detail": "object_missing"})
+        return httpx.Response(200, json=obj)
+
+    def _adopt(self, request):
+        self.requests.append(request)
+        body = json.loads(request.content)
+        self.adopted.append(body)
+        if forced := self._forced(request) or self.adopt_answer.get(body["object_id"]):
+            return forced
+        obj = self.objects.get(body["object_id"])
+        if obj is None:
+            return httpx.Response(404, json={"detail": "object_missing"})
+        parts = ([(p["payment"]["payment_intent"], p["amount_paid"], p["currency"],
+                   p["status_transitions"]["paid_at"]) for p in obj["payments"]["data"]]
+                 if obj["object"] == "invoice"
+                 else [(obj["id"], obj.get("amount_received") or obj.get("amount_captured"),
+                        obj["currency"], obj["created"])])
+        if obj["object"] == "invoice" and not parts and obj["amount_paid"]:
+            return httpx.Response(200, json={"adopted": [], "status": "paid_outside_stripe"})
+        delivered = {d["reference"] for d in self.pending} | {a.get("reference") for a in self.adopted}
+        for ref, amount, currency, at in parts:
+            if ref not in delivered:
+                self.pending.append({
+                    "company_id": body["company_id"], "entity_id": body.get("entity_id"),
+                    "reference": ref, "amount_minor": amount, "currency": currency.upper(),
+                    "paid_at": datetime.fromtimestamp(at, timezone.utc).isoformat(),
+                    "managed": True, "context": body.get("context")})
+        return httpx.Response(200, json={"adopted": [p[0] for p in parts]})
+
+    def _cancel(self, request, sub_id: str):
+        self.requests.append(request)
+        body = json.loads(request.content)
+        self.cancels.append({"sub_id": sub_id, **body})
+        if self.cancel_answer is not None:
+            return self.cancel_answer
+        sub = self.objects.get(sub_id)
+        if sub is None:
+            return httpx.Response(404, json={"detail": "object_missing"})
+        end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
+        if not body.get("preview"):
+            sub["cancel_at_period_end"] = bool(body["cancel"])
+        return httpx.Response(200, json={"current_period_end": end, "status": sub["status"],
+                                         "cancel_at_period_end": bool(body["cancel"])
+                                         if not body.get("preview") else sub["cancel_at_period_end"]})
+
+    def writes(self) -> list[dict]:
+        return [c for c in self.cancels if not c.get("preview")]
+
+    async def deliver(self) -> None:
+        """The relay delivers every adopted payment it has not delivered yet."""
+        from celerp.services.payments import receive_payment
+        while self.pending:
+            delivery = self.pending.pop(0)
+            if delivery["entity_id"] is None:
+                delivery = {k: v for k, v in delivery.items() if k != "entity_id"}
+            await receive_payment(delivery)
+
+    def __enter__(self):
+        self.mock = respx.mock(assert_all_called=False)
+        self.mock.__enter__()
+        self.mock.get(f"{RELAY}/tokens/stripe/context").mock(side_effect=self._context)
+        self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)$").mock(
+            side_effect=lambda r, resource: (self._one(r, resource, "") if resource == "balance"
+                                             else self._list(r, resource)))
+        self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)/(?P<object_id>[A-Za-z0-9_]+)$").mock(
+            side_effect=self._one)
+        self.mock.post(f"{RELAY}/connectors/stripe/adopt").mock(side_effect=self._adopt)
+        self.mock.post(url__regex=rf"^{re.escape(RELAY)}/connectors/stripe/subscriptions/(?P<sub_id>sub_\w+)"
+                                  r"/cancel-at-period-end$").mock(side_effect=self._cancel)
+        return self
+
+    def __exit__(self, *exc):
+        return self.mock.__exit__(*exc)
+
+
+@pytest.fixture
+def stripe_relay(signed_in_to_cloud, monkeypatch):
+    """The relay at relay.test, its session signed in, answering for the connected account."""
+    monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: RELAY)
+    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {})
+    monkeypatch.setattr("celerp.services.payments.payments_enabled", lambda: True)
+    with StripeRelay() as relay:
+        yield relay
+
+
+@pytest_asyncio.fixture
+async def stripe_company(real_engine, real_client, connector_modules_running, stripe_relay):
+    """A company whose business day runs at UTC+7, signed in to the API and the settings
+    pages, with Stripe sync turned on (first sync done)."""
+    user = await owner(real_engine)
+    cid = await company(real_engine, user, "Stripe Studio", "stripe-marker",
+                        settings={"timezone": "Asia/Bangkok", "currency": "USD"})
+    tok = await token(real_engine, user, cid)
+    stripe_relay.company_id = str(cid)
+    async with ui_signed_in(tok) as ui:
+        yield SimpleNamespace(cid=str(cid), tok=tok, ui=ui, api=real_client, relay=stripe_relay,
+                              engine=real_engine, user=user,
+                              headers={"Authorization": f"Bearer {tok}"})
+
+
+async def turned_on(co, directions: dict | None = None) -> None:
+    """Stripe sync is on for the company, its first sync finished."""
+    await connected(co.cid, "stripe", directions or {"orders": "inbound", "subscriptions": "inbound",
+                                                     "journals": "inbound"}, first_sync="completed")
+
+
+async def sync(co, entity: str = "orders"):
+    """A manual sync of ``entity`` from Stripe."""
+    from celerp.connectors.stripe import StripeConnector
+    from celerp.connectors.sync_runner import run_sync
+    return await run_sync(StripeConnector(), co.cid, entity, purpose="manual_sync")
+
+
+def reasons(result) -> list[str]:
+    return [a["reason"] for a in (result.attention or [])]
+
+
+async def doc_of(co, stripe_id: str) -> dict | None:
+    """The imported document of a Stripe invoice, or None."""
+    import sqlalchemy as sa
+    from celerp.models.projections import Projection
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(sa.select(Projection).where(
+            Projection.company_id == uuid.UUID(co.cid), Projection.entity_type == "doc"))).scalars().all()
+    found = [dict(r.state, entity_id=r.entity_id) for r in rows
+             if (r.state or {}).get("stripe_invoice_id") == stripe_id]
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+async def docs_of(co, doc_type: str) -> list[dict]:
+    import sqlalchemy as sa
+    from celerp.models.projections import Projection
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(sa.select(Projection).where(
+            Projection.company_id == uuid.UUID(co.cid), Projection.entity_type == "doc"))).scalars().all()
+    return [dict(r.state, entity_id=r.entity_id) for r in rows if (r.state or {}).get("doc_type") == doc_type]
+
+
+async def ledger_count(co, event_type: str, entity_id: str | None = None) -> int:
+    from migration_support import count
+    where = "company_id = :c AND event_type = :e" + (" AND entity_id = :i" if entity_id else "")
+    return await count(co.engine, "ledger", where, c=co.cid, e=event_type,
+                       **({"i": entity_id} if entity_id else {}))

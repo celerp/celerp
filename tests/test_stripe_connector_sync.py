@@ -1,0 +1,437 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""The Stripe connector: turning Stripe sync on for the Stripe account already connected
+for card payments, importing its invoices with their own numbers and dates, their
+customers and payments, and keeping them in step through Stripe's event list (later
+payments, voids, uncollectible, credit notes, customer changes). Anything a person must
+resolve is listed with its reason and retried by the next sync; nothing is half-written.
+
+The relay and the Stripe account behind it are stand-ins (stripe_connector_support);
+everything on the Celerp side runs for real on the database."""
+from __future__ import annotations
+
+import uuid
+
+import httpx
+import pytest
+
+from migration_support import maker, real_client, real_engine  # noqa: F401
+from stripe_connector_support import (  # noqa: F401  (fixtures)
+    ACCOUNT, ACCOUNT_NAME, customer, doc_of, docs_of, epoch, invoice, ledger_count, reasons,
+    stripe_company, stripe_relay, sync, turned_on,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+# -- Connect and the card --------------------------------------------------------
+
+async def test_stripe_connect_refuses_without_connect(stripe_company, real_engine):
+    from celerp.models.connector_config import ConnectorConfig
+    co, relay = stripe_company, stripe_company.relay
+
+    for status in (402, 404):
+        relay.answer = {"/tokens/stripe/context": httpx.Response(status)}
+        r = await co.api.post("/connectors/stripe/connect", headers=co.headers)
+        assert r.status_code == status, r.text
+        assert r.json()["detail"]
+        async with maker(real_engine)() as s:
+            assert await s.get(ConnectorConfig, (co.cid, "stripe")) is None
+
+    relay.answer = {}
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert "Turn on Stripe sync" in page.text
+    r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
+    assert r.status_code == 200, r.text
+    async with maker(real_engine)() as s:
+        assert (await s.get(ConnectorConfig, (co.cid, "stripe"))) is not None
+
+    # Another company of the installation cannot claim the same Stripe sync.
+    from company_backup_support import company, token
+    other = await company(real_engine, co.user, "Other Co", "other-marker")
+    r = await co.api.post("/connectors/stripe/connect",
+                          headers={"Authorization": f"Bearer {await token(real_engine, co.user, other)}"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "error.connector_not_here", r.text
+
+
+async def test_stripe_card_names_connected_account(stripe_company):
+    co = stripe_company
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert f"Uses your connected Stripe account {ACCOUNT_NAME} ({ACCOUNT})" in page.text
+    assert "To use another Stripe account, switch the account in Settings &gt; Payments" in page.text \
+        or "To use another Stripe account, switch the account in Settings > Payments" in page.text
+
+
+async def test_stripe_context_without_name_when_stripe_down(stripe_company):
+    co = stripe_company
+    co.relay.context = {"platform": "stripe", "store_handle": ACCOUNT, "display_name": None}
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert ACCOUNT in page.text and "Name not available right now" in page.text
+
+
+async def test_stripe_relay_404_during_sync_shows_connect_card(stripe_company):
+    """BC3: the relay answers 404 (no connected account) during a sync: the card shows
+    J1b with its Connect Stripe link, nothing is imported."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice())
+    co.relay.answer = {"/connectors/stripe/api": httpx.Response(404)}
+    result = await sync(co)
+    assert not result.ok
+    assert await doc_of(co, "in_1") is None
+    co.relay.answer = {"/tokens/stripe/context": httpx.Response(404)}
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert "Connect Stripe" in page.text and 'href="/settings/payments' in page.text
+
+
+# -- Transport failures and the watermark -------------------------------------
+
+async def test_stripe_sync_pauses_on_402(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice())
+    co.relay.answer = {"/tokens/stripe/context": httpx.Response(402)}
+    result = await sync(co)
+    assert not result.ok and result.final
+    assert await doc_of(co, "in_1") is None
+    from celerp.models.connector_config import ConnectorConfig
+    async with maker(co.engine)() as s:
+        assert (await s.get(ConnectorConfig, (co.cid, "stripe"))).connect_lapsed_at is not None
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert "Celerp Connect" in page.text
+
+
+async def test_stripe_sync_keeps_watermark_on_5xx(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    first = await sync(co)
+    assert first.ok
+    co.relay.add(invoice(created="2026-03-01T09:00:00"))
+    co.relay.change("invoice.finalized", co.relay.objects["in_1"], "2026-03-01T10:00:00")
+    co.relay.answer = {"/api/events": httpx.Response(503)}
+    failed = await sync(co)
+    assert not failed.ok and await doc_of(co, "in_1") is None
+    co.relay.answer = {}
+    again = await sync(co)
+    assert again.ok and (await doc_of(co, "in_1")) is not None
+    # The retry read from where the failed run started, not past it.
+    since = co.relay.event_since()
+    assert since[-1] == since[-2]
+
+
+async def test_stripe_object_gone_listed_watermark_moves(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    assert (await sync(co)).ok
+    gone = invoice("in_gone", created="2026-03-01T09:00:00")
+    co.relay.change("invoice.finalized", gone, "2026-03-02T10:00:00")
+    co.relay.gone("in_gone")
+    result = await sync(co)
+    assert result.ok and "No longer in Stripe" in reasons(result)
+    assert (await sync(co)).ok
+    assert co.relay.event_since()[-1] > co.relay.event_since()[-2]
+
+
+# -- First sync of invoices ---------------------------------------------------
+
+async def test_stripe_invoice_import_posts_once(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice(number="EX-0042", amount=12500, finalized="2026-03-01T10:00:00",
+                         due="2026-03-31T10:00:00"))
+    first = await sync(co)
+    await co.relay.deliver()
+    assert first.ok and first.created == 1
+    doc = await doc_of(co, "in_1")
+    assert doc["ref_id"] == "EX-0042" and doc["doc_type"] == "invoice"
+    assert str(doc["issue_date"])[:10] == "2026-03-01" and str(doc["due_date"])[:10] == "2026-03-31"
+    assert float(doc["total"]) == 125.0 and doc["status"] == "paid"
+    assert await ledger_count(co, "doc.finalized", doc["entity_id"]) == 1
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 1
+
+    again = await sync(co)
+    await co.relay.deliver()
+    assert again.created == 0 and again.updated == 0
+    assert await ledger_count(co, "doc.finalized", doc["entity_id"]) == 1
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 1
+    page = await co.ui.get("/settings/connectors/stripe/first-sync")
+    assert "Nothing to import since" in page.text or (await sync(co)).created == 0
+
+
+async def test_stripe_customer_import_and_match(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    r = await co.api.post("/contacts", headers=co.headers,
+                          json={"name": "Known Buyer", "email": "known@example.com", "contact_type": "customer"})
+    known_id = r.json()["id"]
+    co.relay.add(
+        invoice("in_k", number="EX-1", cust=customer("cus_k", name="Known Buyer Ltd", email="known@example.com")),
+        invoice("in_n", number="EX-2", cust=customer("cus_n", name="New Buyer", email="new@example.com")),
+        invoice("in_x", number="EX-3", cust=customer("cus_x", name=None, email=None)),
+        invoice("in_d", number="EX-4", cust=customer("cus_d", deleted=True)),
+    )
+    co.relay.objects["in_d"]["customer_name"] = "Former Buyer"
+    co.relay.objects["in_d"]["customer_email"] = "former@example.com"
+    assert (await sync(co)).ok
+    assert (await doc_of(co, "in_k"))["contact_id"] == known_id
+    names = {(await doc_of(co, i))["contact_name"] for i in ("in_n", "in_x", "in_d")}
+    assert names == {"New Buyer", "stripe:cus_x", "Former Buyer"}
+    contacts = (await co.api.get("/contacts", headers=co.headers, params={"limit": 100})).json()
+    count = len(contacts.get("items", contacts))
+    assert (await sync(co)).created == 0
+    contacts = (await co.api.get("/contacts", headers=co.headers, params={"limit": 100})).json()
+    assert len(contacts.get("items", contacts)) == count
+
+
+async def test_stripe_number_held_listed_not_imported(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    r = await co.api.post("/docs", headers=co.headers, json={
+        "doc_type": "invoice", "ref_id": "EX-0007", "contact_name": "Walk-in",
+        "line_items": [{"description": "Item", "quantity": 1, "unit_price": 5.0}], "total": 5.0})
+    assert r.status_code in (200, 201), r.text
+    co.relay.add(invoice("in_held", number="EX-0007"), invoice("in_nul", number="EX\x000008"))
+    result = await sync(co)
+    assert any(x.startswith("Number EX-0007 is already used by ") for x in reasons(result)), reasons(result)
+    assert await doc_of(co, "in_held") is None and await doc_of(co, "in_nul") is None
+    assert len(reasons(result)) == 2
+
+
+async def test_stripe_invoice_total_mismatch_listed(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_bad", amount=10000, total=10500))
+    result = await sync(co)
+    assert "Does not match the Stripe total" in reasons(result)
+    assert await doc_of(co, "in_bad") is None
+    assert co.relay.adopted == []
+
+
+async def test_stripe_invoice_bad_currency_listed(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_cur", currency="zzz"))
+    result = await sync(co)
+    assert len(reasons(result)) == 1 and await doc_of(co, "in_cur") is None
+
+
+async def test_stripe_dates_in_company_timezone(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_tz", finalized="2026-03-01T23:30:00", due="2026-03-15T23:30:00"))
+    co.relay.add(invoice("in_noepoch", number="EX-9"))
+    co.relay.objects["in_noepoch"]["status_transitions"]["finalized_at"] = "yesterday"
+    result = await sync(co)
+    doc = await doc_of(co, "in_tz")
+    assert str(doc["issue_date"])[:10] == "2026-03-02" and str(doc["due_date"])[:10] == "2026-03-16"
+    assert await doc_of(co, "in_noepoch") is None and len(reasons(result)) == 1
+
+
+async def test_stripe_invoice_in_locked_period_is_listed_not_posted(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": "2026-03-31"})
+    assert r.status_code in (200, 201), r.text
+    co.relay.add(invoice("in_locked", finalized="2026-03-10T10:00:00"))
+    result = await sync(co)
+    assert len(reasons(result)) == 1
+    assert await doc_of(co, "in_locked") is None
+    assert co.relay.adopted == []
+
+
+async def test_stripe_attention_record_retried_next_sync(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": "2026-03-31"})
+    assert r.status_code in (200, 201), r.text
+    co.relay.add(invoice("in_retry", finalized="2026-03-10T10:00:00"))
+    first = await sync(co)
+    assert first.ok and len(reasons(first)) == 1
+    r = await co.api.post("/accounting/period-lock", headers=co.headers, json={"lock_date": None})
+    assert r.status_code in (200, 201), r.text
+    second = await sync(co)
+    await co.relay.deliver()
+    assert second.created == 1 and reasons(second) == []
+    assert (await sync(co)).created == 0
+
+
+async def test_stripe_credit_note_no_double_refund(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_cn", amount=10000))
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    note = {"id": "cn_1", "object": "credit_note", "invoice": "in_cn", "amount": 4000, "currency": "usd",
+            "status": "issued", "created": epoch("2026-03-05T10:00:00"), "number": "EX-0001-CN-01",
+            "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
+            "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
+    co.relay.change("credit_note.created", note, "2026-03-05T10:00:00")
+    assert (await sync(co)).ok
+    assert (await sync(co)).ok
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("credit_note_original")]
+    assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
+    assert float(notes[0].get("refunded") or 0) == 0
+    from celerp.services.payments import receive_refund
+    refund = {"company_id": co.cid, "reference": "pi_cn", "refund_id": "re_1", "amount_minor": 4000,
+              "currency": "USD", "refunded_at": "2026-03-05T10:00:00+00:00"}
+    await receive_refund(refund)
+    await receive_refund(refund)
+    doc = await doc_of(co, "in_cn")
+    assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) <= 1
+
+
+# -- Change detection after the watermark -------------------------------------
+
+async def _imported(co, inv: dict) -> dict:
+    co.relay.add(inv)
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    return await doc_of(co, inv["id"])
+
+
+async def test_stripe_invoice_changed_after_finalize_listed(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    before = await _imported(co, invoice("in_ch", status="open"))
+    changed = invoice("in_ch", status="open", amount=20000)
+    co.relay.change("invoice.updated", changed, "2026-03-03T10:00:00")
+    result = await sync(co)
+    assert "Changed in Stripe after import" in reasons(result)
+    assert float((await doc_of(co, "in_ch"))["total"]) == float(before["total"])
+
+
+async def test_stripe_void_voids_unpaid_import(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_v", status="open"))
+    co.relay.change("invoice.voided", invoice("in_v", status="void"), "2026-03-04T10:00:00")
+    assert (await sync(co)).ok
+    doc = await doc_of(co, "in_v")
+    assert doc["status"] == "void" and "Voided in Stripe" in str(doc.get("void_reason") or doc.get("reason"))
+
+
+async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_late", status="open", amount=10000))
+    part = invoice("in_late", status="open", amount=10000, paid_parts=[("pi_a", 4000, "2026-03-05T10:00:00")])
+    co.relay.change("invoice_payment.paid", part, "2026-03-05T10:00:00")
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    assert (await doc_of(co, "in_late"))["status"] != "paid"
+    full = invoice("in_late", status="paid", amount=10000, paid_parts=[
+        ("pi_a", 4000, "2026-03-05T10:00:00"), ("pi_b", 6000, "2026-03-06T10:00:00")])
+    co.relay.change("invoice.paid", full, "2026-03-06T10:00:00")
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    doc = await doc_of(co, "in_late")
+    assert doc["status"] == "paid"
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 2
+
+
+async def test_stripe_uncollectible_stays_open_with_notice(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_u", status="open"))
+    co.relay.change("invoice.marked_uncollectible", invoice("in_u", status="uncollectible"), "2026-03-04T10:00:00")
+    result = await sync(co)
+    assert "Marked uncollectible in Stripe" in reasons(result)
+    assert (await doc_of(co, "in_u"))["status"] not in ("void", "paid")
+
+
+async def test_stripe_draft_finalized_after_sync_imported(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_dr", status="draft", created="2026-03-01T09:00:00"))
+    assert (await sync(co)).ok
+    assert await doc_of(co, "in_dr") is None
+    co.relay.change("invoice.finalized", invoice("in_dr", status="open", created="2026-03-01T09:00:00",
+                                                 finalized="2026-03-08T10:00:00"), "2026-03-08T10:00:00")
+    assert (await sync(co)).created == 1
+    assert (await doc_of(co, "in_dr")) is not None
+
+
+async def test_stripe_customer_change_updates_contact(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    doc = await _imported(co, invoice("in_c", cust=customer("cus_c", email="old@example.com")))
+    co.relay.change("customer.updated", customer("cus_c", email="new@example.com"), "2026-03-09T10:00:00")
+    assert (await sync(co)).ok
+    contact = (await co.api.get(f"/contacts/{doc['contact_id']}", headers=co.headers)).json()
+    assert contact["email"] == "new@example.com"
+
+
+async def test_stripe_sync_relists_after_event_retention(stripe_company):
+    from datetime import datetime, timedelta, timezone
+
+    import sqlalchemy as sa
+    from celerp.models.connector_config import SyncRun
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_old", status="open"))
+    async with maker(co.engine)() as s:
+        await s.execute(sa.update(SyncRun).where(SyncRun.company_id == co.cid).values(
+            started_at=datetime.now(timezone.utc) - timedelta(days=30)))
+        await s.commit()
+    co.relay.add(invoice("in_old", status="void"))
+    result = await sync(co)
+    assert any(x.startswith("Re-read everything since ") and
+               x.endswith(": the last sync was over 29 days ago") for x in reasons(result) + (result.errors or []))
+    assert (await doc_of(co, "in_old"))["status"] == "void"
+    assert result.created == 0
+
+
+# -- Payments that pay no Celerp invoice, and the migration --------------------
+
+async def test_unlinked_payment_lands_unmatched(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    co.relay.unlinked = [{"id": "pi_link", "object": "payment_intent", "amount_received": 2500,
+                          "currency": "usd", "created": epoch("2026-03-10T10:00:00")}]
+    co.relay.add(co.relay.unlinked[0])
+    assert (await sync(co)).ok
+    assert any(a["object_id"] == "pi_link" and a["entity_id"] is None for a in co.relay.adopted)
+    await co.relay.deliver()
+    rows = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
+    row = next(r for r in rows.get("items", rows) if r["reference"] == "pi_link")
+    assert row["document_id"] is None
+    page = await co.ui.get("/settings/payments")
+    assert "No invoice in Celerp" in page.text
+    r = await co.api.post("/docs", headers=co.headers, json={
+        "doc_type": "invoice", "contact_name": "Buyer",
+        "line_items": [{"description": "Item", "quantity": 1, "unit_price": 25.0}], "total": 25.0,
+        "currency": "USD"})
+    eid = r.json()["id"]
+    await co.api.post(f"/docs/{eid}/finalize", headers=co.headers)
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": row["reference"], "entity_id": eid})
+    assert r.status_code == 200, r.text
+
+
+async def test_unmatched_document_nullable_migration(real_engine):
+    import sqlalchemy as sa
+    async with real_engine.connect() as conn:
+        nullable = (await conn.execute(sa.text(
+            "SELECT is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'unmatched_payments' AND column_name = 'document'"))).scalar_one()
+    assert nullable == "YES"
+    from pathlib import Path
+    versions = Path(__file__).resolve().parents[1] / "celerp" / "migrations" / "versions"
+    revisions = [p for p in versions.glob("*.py") if "unmatched_payments" in p.read_text()
+                 and "nullable=True" in p.read_text() and "document" in p.read_text()]
+    assert revisions, "a forward revision makes unmatched_payments.document nullable"
+    text = revisions[-1].read_text()
+    assert "UPDATE" not in text.upper().split("DEF DOWNGRADE")[0]
+
+
+async def test_stripe_link_fields_not_patchable(stripe_company):
+    co = stripe_company
+    r = await co.api.post("/docs", headers=co.headers, json={
+        "doc_type": "invoice", "contact_name": "Buyer",
+        "line_items": [{"description": "Item", "quantity": 1, "unit_price": 5.0}], "total": 5.0})
+    eid = r.json()["id"]
+    for field, value in (("stripe_subscription_id", "sub_1"), ("stripe_until", "2026-05-01")):
+        r = await co.api.patch(f"/docs/{eid}", headers=co.headers, json={field: value})
+        assert r.status_code == 422, (field, r.text)
