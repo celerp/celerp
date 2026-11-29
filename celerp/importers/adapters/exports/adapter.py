@@ -142,8 +142,7 @@ class XeroAdapter(BookSourceAdapter):
     skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
-    artifact_specs = (ArtifactSpec("export_set", "Xero export (.zip)", (".zip", ".csv", ".txt", ".xlsx"),
-                                   files.LIMITS.file_bytes),)
+    artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), files.LIMITS.file_bytes),)
 
 
 class QuickBooksOnlineAdapter(BookSourceAdapter):

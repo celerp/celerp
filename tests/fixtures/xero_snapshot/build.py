@@ -466,10 +466,22 @@ def _manual_journals(books: Books) -> list[dict]:
             for j in books.journals if j.source == "Manual Journal"]
 
 
+def _source_id(j: Journal) -> str:
+    """The id of the record a journal posts, as Xero states it: the invoice or credit note, the
+    payment, the manual journal; any other source by its own id."""
+    if j.source in ("Receivable Invoice", "Receivable Credit Note", "Payable Invoice", "Payable Credit Note"):
+        return xero_id("document", j.invoice)
+    if j.source.endswith(" Payment"):
+        return xero_id("payment", j.number)
+    if j.source == "Manual Journal":
+        return xero_id("manual", j.number)
+    return xero_id("source", j.number)
+
+
 def _journals(books: Books) -> list[dict]:
     names = {c: (n, ACCOUNT_TYPES[k]) for c, n, k, _ in CHART}
     return [{"JournalID": xero_id("journal", j.number), "JournalNumber": j.number, "JournalDate": xero_date(j.on),
-             "SourceType": SOURCE_TYPES[j.source], "SourceID": xero_id("source", j.number), "Reference": j.reference,
+             "SourceType": SOURCE_TYPES[j.source], "SourceID": _source_id(j), "Reference": j.reference,
              "JournalLines": [
                  {"JournalLineID": xero_id("line", f"{j.number}:{i}"), "AccountID": xero_id("account", p.account),
                   "AccountCode": p.account, "AccountName": names[p.account][0], "AccountType": names[p.account][1],

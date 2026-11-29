@@ -524,6 +524,7 @@ def _artifacts(tmp_path, payload: dict, name: str = "xero-snapshot.json"):
 
 def test_xero_snapshot_reads_to_book(tmp_path, books):
     from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports import xero
     from celerp.importers.adapters.exports.xero import read_xero
     held = build.records(books)
     book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
@@ -531,11 +532,15 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
     assert len(book.accounts) == len(build.CHART)
     assert len(book.contacts) == len(held["Contacts"]) and len(book.items) == len(build.ITEMS)
     assert len(book.tax_codes) == len(held["TaxRates"])
-    assert len(book.documents) == len(books.documents)  # voided, deleted and draft ones included
+    deleted = sum(d.status == "Deleted" for d in books.documents)
+    assert deleted and book.skipped[xero.DELETED] == deleted
+    assert len(book.documents) + deleted == len(books.documents)  # voided and draft ones carried
     assert len(book.journals) == len(books.journals)
     assert sorted(book.trial_balances) == build.YEAR_ENDS
     for on in build.YEAR_ENDS:
-        assert {c: v for c, v in book.trial_balances[on].items() if v} == build.trial_balance(books, on)
+        # Balances from the first record: Xero's year-to-date figures rolled up, equal to the ledger's.
+        assert {c: v for c, v in book.trial_balances[on].items() if v} == \
+            {c: v for c, v in books.balances(on).items() if v}
     assert XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books))).matched
     assert not XeroAdapter().detect(_artifacts(tmp_path, build.snapshot(books, kind="qbo-export"))).matched
 
