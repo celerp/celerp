@@ -625,7 +625,7 @@ async def _names_still_here(session: AsyncSession, rows: list):
             select(Company).where(Company.id.in_(ids.values())))).all()}
         docs = {(d.company_id, d.entity_id): _doc_ref(d.state) or d.entity_id for d in (await session.scalars(
             select(Projection).where(Projection.company_id.in_(ids.values()),
-                                     Projection.entity_id.in_({row.document for row in rows})))).all()}
+                                     Projection.entity_id.in_({row.document for row in rows if row.document})))).all()}
 
     def names(row) -> dict:
         cid = ids.get(row.former_company)

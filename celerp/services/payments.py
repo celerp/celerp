@@ -246,7 +246,8 @@ async def receive_payment(payload: dict) -> bool:
     books its payment page opened with and the day it was paid (``managed``: Stripe
     manages it; one paid on a page opened before pages carried their books is the
     company's, see ``record_stripe_payment``), when the invoice can
-    take the whole charge, otherwise among the unmatched payments, whole (the company
+    take the whole charge, otherwise among the unmatched payments, whole (it names no
+    invoice, as a Stripe payment adopted without one does, the company
     or the invoice no longer exists, the invoice is already paid, it owes less than
     the charge, or it refuses it, as it does a delivery without usable books). True once recorded
     either way (Cloud is then told it arrived), False for a delivery that names no
@@ -265,7 +266,7 @@ async def receive_payment(payload: dict) -> bool:
     from celerp_docs.routes_payments import record_stripe_payment
     company_id, entity_id, reference = (str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference"))
     amount_minor, currency = payload.get("amount_minor"), payload.get("currency")
-    if not (company_id and entity_id and reference and _counted(amount_minor)
+    if not (company_id and reference and _counted(amount_minor)
             and isinstance(currency, str) and currency.strip()):
         return False
     managed = payload.get("managed") is True
@@ -286,7 +287,7 @@ async def receive_payment(payload: dict) -> bool:
             return True
         # A reset waits for this lock; once it has deleted the company, the payment is unmatched.
         live = bool(cid) and await _lock_company_of(session, cid)
-        row = await session.get(Projection, (cid, entity_id)) if live else None
+        row = await session.get(Projection, (cid, entity_id)) if live and entity_id else None
         document = ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number")) if row is not None else None
         if row is not None:
             kept = (await session.execute(delete(UnmatchedPayment).where(
@@ -316,12 +317,12 @@ async def receive_payment(payload: dict) -> bool:
         from sqlalchemy.dialects.postgresql import insert
         await session.execute(insert(UnmatchedPayment).values(
             reference=reference, amount_minor=amount_minor, currency=currency,
-            former_company=company_id, document=entity_id, paid_at=paid_at).on_conflict_do_nothing())
+            former_company=company_id, document=entity_id or None, paid_at=paid_at).on_conflict_do_nothing())
         if live:
             if row is not None:
                 from celerp.services import collection
                 await collection.charge_kept(session, cid, entity_id, reference)
-            await _notify_unmatched(session, cid, document or entity_id, reference,
+            await _notify_unmatched(session, cid, document or entity_id or reference, reference,
                                     dispute_amount(amount_minor, currency))
         await session.commit()
     return True

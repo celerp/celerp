@@ -311,6 +311,42 @@ async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str
     return await _emit_contact(company_id, idem_key, data)
 
 
+async def upsert_contact_from_stripe(company_id: str, customer: dict, invoice: dict) -> tuple[str, str]:
+    """The contact of a Stripe invoice's customer, as (outcome, entity_id): the one imported
+    for it before (updated from Stripe), else a contact of the company that is the same
+    customer (``contact_matches``: email, else name; left as the company keeps it), else a
+    new one. A customer deleted in Stripe is the name and email the invoice kept.
+    Idempotency: stripe:customer:{id}."""
+    from sqlalchemy import func, or_
+    from celerp.connectors.base import contact_matches
+    from celerp.db import SessionLocal
+
+    idem_key = f"stripe:customer:{customer['id']}"
+    if customer.get("deleted"):
+        name, email, phone = invoice.get("customer_name"), invoice.get("customer_email"), None
+    else:
+        name, email, phone = customer.get("name"), customer.get("email"), customer.get("phone")
+    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "contact")
+    async with SessionLocal() as session:
+        imported = (await session.execute(select(Projection.entity_id).where(
+            *scope, Projection.state["idempotency_key"].as_string() == idem_key).limit(1))).scalar()
+        if imported is None and (email or name):
+            keys = [func.lower(Projection.state[k].as_string()) == str(v).strip().lower()
+                    for k, v in (("email", email), ("name", name)) if v]
+            remote = {"email": email, "phone": phone, "name": name}
+            for row in (await session.execute(select(Projection).where(*scope, or_(*keys)))).scalars():
+                if _live(row.state or {}) and contact_matches(row.state or {}, remote):
+                    return "noop", row.entity_id
+    data = {
+        "name": name or email or f"stripe:{customer['id']}",
+        "email": email,
+        "phone": phone,
+        "contact_type": "customer" if imported is None else None,
+        "attributes": {"stripe_id": str(customer["id"])},
+    }
+    return await _emit_contact(company_id, idem_key, data), imported or f"contact:{idem_key}"
+
+
 async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
     """Create/update a CRM contact from a Xero Contact dict. Idempotency: xero:contact:{ContactID}."""
     idem_key = f"xero:contact:{contact['ContactID']}"

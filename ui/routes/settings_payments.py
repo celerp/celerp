@@ -125,11 +125,13 @@ def _invoice_url(reference: str) -> str:
     return f"/settings/payments/unmatched/{quote(reference, safe='')}/invoice"
 
 
-def _invoice_cell(reference: str, document_ref: str | None) -> FT:
-    """The invoice an unmatched payment was made for, "--" once it no longer exists:
-    click-to-edit, to record the payment on an invoice of the current company."""
+def _invoice_cell(reference: str, document_ref: str | None, named: bool = True) -> FT:
+    """The invoice an unmatched payment was made for, "--" once it no longer exists, or
+    a note when the payment never named one: click-to-edit, to record the payment on an
+    invoice of the current company."""
     return display_cell(reference, "invoice", document_ref, cell_type="select",
-                        edit_url=f"{_invoice_url(reference)}/edit")
+                        edit_url=f"{_invoice_url(reference)}/edit",
+                        placeholder=None if named else t("pay.unmatched_no_invoice"))
 
 
 def _invoice_editor(reference: str, invoices: list[dict], value: str = "") -> FT:
@@ -159,7 +161,7 @@ def _unmatched_payments(payments: list[dict]) -> FT | str:
                      Th(t("label.amount"), cls="cell--number"), Th(t("th.company")), Th(t("th.document")))),
             Tbody(*[Tr(Td(p.get("received_on") or EMPTY), Td(p.get("paid_on") or EMPTY), Td(p["reference"]),
                        Td(fmt_money(p["amount"], p["currency"]), cls="cell--money"),
-                       _where(p)[0], _invoice_cell(p["reference"], p.get("document_ref")))
+                       _where(p)[0], _invoice_cell(p["reference"], p.get("document_ref"), p.get("document_id") is not None))
                     for p in payments]),
             cls="data-table",
         ), cls="table-scroll-wrap"),

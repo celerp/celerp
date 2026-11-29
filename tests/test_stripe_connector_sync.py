@@ -428,5 +428,5 @@ async def test_stripe_link_fields_not_patchable(stripe_company):
         "line_items": [{"description": "Item", "quantity": 1, "unit_price": 5.0}], "total": 5.0})
     eid = r.json()["id"]
     for field, value in (("stripe_subscription_id", "sub_1"), ("stripe_until", "2026-05-01")):
-        r = await co.api.patch(f"/docs/{eid}", headers=co.headers, json={field: value})
+        r = await co.api.patch(f"/docs/{eid}", headers=co.headers, json={"fields_changed": {field: {"new": value}}})
         assert r.status_code == 422, (field, r.text)
