@@ -156,6 +156,15 @@ def test_quickbooks_online_export_zip_is_recognised_by_content_alone(tmp_path):
     assert _qbo_adapter().detect([artifact(BASIC)]).matched is False
 
 
+def test_a_quickbooks_online_trial_balance_saved_on_its_own_is_not_taken_for_the_zip(tmp_path):
+    """Only the Export data zip is a QuickBooks Online upload. A trial balance saved on its own
+    carries none of the columns that name a stray QuickBooks Online report, so it is left for
+    another importer rather than read as the zip."""
+    alone = [(n, d) for n, d in _qbo() if n == "Trial Balance 2024-12-31.xlsx"]
+    assert len(alone) == 1
+    assert _qbo_adapter().detect(_set(tmp_path, alone)).matched is False
+
+
 def test_quickbooks_online_zip_with_its_reports_in_a_folder_reads_the_same(tmp_path):
     in_folder = _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo(), folder="Harbour/"))
     assert in_folder == _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo()))

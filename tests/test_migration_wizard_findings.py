@@ -480,6 +480,31 @@ async def test_company_xero_read_needing_an_account_shows_the_sign_in(ui, router
     assert t("account.gate_xero_snapshot_benefit") in panel
 
 
+async def test_company_xero_confirm_refused_shows_the_refusal_over_the_read_as_it_stands(ui, router, fake_api):
+    """A refused confirm or stop keeps the read on screen: the panel shows the refusal and the
+    read's current state, read again from the server. A refused first look shows only the
+    refusal, without asking the server twice."""
+    from test_setup_migration_ui import _owner
+    _owner(ui)
+    fid = str(uuid.uuid4())
+    looks: list[httpx.Request] = []
+    router.overrides[("POST", f"/migrations/xero-snapshot/{fid}/confirm")] = lambda request: httpx.Response(
+        409, json={"detail": "This read is already under way."})
+    router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(
+        {"fetch_id": fid, "status": "fetching", "organisation": "Demo Org", "pages": {"Accounts": 2}}, looks)
+    panel = _page(await ui.post(f"/setup/new-company/migrate/xero/{fid}/confirm"))
+    assert "This read is already under way." in panel
+    assert t("migration.xero_snapshot_pages", resource="Accounts", pages=2) in panel
+    assert f'hx-post="/setup/new-company/migrate/xero/{fid}/stop"' in panel
+    assert len(looks) == 1
+
+    router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = lambda request: (
+        looks.append(request), httpx.Response(404, json={"detail": "No such read."}))[1]
+    panel = _page(await ui.get(f"/setup/new-company/migrate/xero/{fid}"))
+    assert "No such read." in panel and 'hx-post="/setup/new-company/migrate/xero"' in panel
+    assert len(looks) == 2
+
+
 async def test_company_xero_read_failed_for_the_sign_in_shows_the_account_panel(ui, router, fake_api, monkeypatch):
     from test_setup_migration_ui import _owner
     _owner(ui)

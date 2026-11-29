@@ -2153,15 +2153,13 @@ async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Res
     fetch_id = request.path_params.get("fetch_id", "")
     credentials = _credentials(await request.form()) if mode.start_company else None
     if mode.start_company and credentials is None:
-        return html_response(_snapshot_panel(request, mode, {"fetch_id": fetch_id},
-                                             error=t("auth.email_password_required")))
+        return html_response(_snapshot_panel(request, mode, {}, error=t("auth.email_password_required")))
     token = api_token(request, mode)
     error, account, fetch = None, False, {}
     try:
         fetch = await api.migration_xero_snapshot(token, fetch_id, action, credentials=credentials)
     except APIError as e:
         error, account = str(e.detail), e.status == 428 and not mode.start_company
-        fetch = {"fetch_id": fetch_id}
         if fetch_id and action:
             try:
                 fetch = await api.migration_xero_snapshot(token, fetch_id, credentials=credentials)

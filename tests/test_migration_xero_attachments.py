@@ -329,8 +329,11 @@ async def test_files_of_another_organisation_with_the_same_numbers_are_never_att
     other = relay.document("Invoices", invoice.number, "ACCREC", invoice.contact,
                            ("theirs.pdf", "application/pdf", PDF),
                            **{**_in_xero(invoice), "DateString": "2019-02-03T00:00:00", "Total": 12.5})
+    # The note carries only Xero's JSON date form, which still matches the imported date.
+    when = int(datetime(note.issued.year, note.issued.month, note.issued.day, tzinfo=timezone.utc).timestamp() * 1000)
+    note_values = {k: v for k, v in _in_xero(note).items() if k != "DateString"}
     relay.document("CreditNotes", note.number, "ACCRECCREDIT", note.contact, ("their-note.pdf", "application/pdf", PDF),
-                   **{**_in_xero(note), "Total": float(note.total) + 1})
+                   **{**note_values, "Date": f"/Date({when}+0000)/", "Total": float(note.total) + 1})
 
     wrong = await _fetch_from(real_client, run, headers, relay, "Other Trading Ltd", OTHER_TENANT)
     assert wrong["status"] == "done" and wrong["organisation"] == "Other Trading Ltd"
