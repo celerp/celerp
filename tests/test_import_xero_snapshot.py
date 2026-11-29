@@ -688,6 +688,22 @@ def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
         assert "1" in str(refused.value)  # the record's position
 
 
+def test_xero_snapshot_of_another_kind_or_without_its_organisation_refused(tmp_path, books):
+    """A file that is not a Xero snapshot is refused as unreadable, and a snapshot whose
+    organisation read came back empty is refused naming that read."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.xero import read_xero
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, build.snapshot(books, kind="qbo-export")))
+    assert str(refused.value) == t("migration.err_xero_snapshot_unreadable")
+    payload = build.snapshot(books)
+    payload["pages"]["Organisation"][0]["body"]["Organisations"] = []
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource="Organisation", index=1,
+                                   field="Organisations")
+
+
 def test_xero_snapshot_amount_past_the_money_limit_refused(tmp_path, books):
     """A number too large to be money refuses the snapshot naming the record and its field."""
     from celerp.importers.adapters.base import ScanError
