@@ -277,19 +277,35 @@ def _as_json_number(payload: dict, text: str) -> str:
     return json.dumps(payload).replace('"AMOUNT"', text)
 
 
-@pytest.mark.parametrize("door", ["journal", "document_line", "payment", "opening_balance", "import_row"])
+@pytest.mark.parametrize("door", ["journal", "document_line", "payment", "opening_balance", "import_row",
+                                  "item_import_cell", "ai_argument"])
 async def test_a_typed_amount_sent_as_a_json_number_is_stored_as_typed_or_refused_naming_it(client, auth, door):
-    """Every typed door reads a JSON number from its text: a figure a stored float keeps exactly is
-    accepted, one it would change (99999999999999.99 stored as ...98) is refused naming it as typed."""
+    """Every typed door reads a number from its text: a figure a stored float keeps exactly is
+    accepted, one it would change (99999999999999.99 stored as ...98) is refused naming it as typed.
+    The doors are a request's JSON number, an item file's price cell and the assistant's tool
+    arguments (read by _parse_call, then sent to the API as the assistant sends them)."""
+    from celerp.ai.service import LIST_TOOLS, _parse_call
+
     rng = random.Random(f"{SEED}:typed:{door}")
     texts = ["99999999999999.99", "99999999999999.98", *(_typed_amount(rng) for _ in range(8))]
     headers = {**auth["headers"], "content-type": "application/json"}
     for text in texts:
         kept = Decimal(repr(float(text))) == Decimal(text)
-        if door == "journal":
-            url, body = "/accounting/journal-entries", {
-                "ts": "2026-03-01", "memo": "typed", "idempotency_token": uuid.uuid4().hex,
-                "entries": [{"account": "6100", "debit": "AMOUNT"}, {"account": "4100", "credit": "AMOUNT"}]}
+        journal = {"ts": "2026-03-01", "memo": "typed", "idempotency_token": uuid.uuid4().hex,
+                   "entries": [{"account": "6100", "debit": "AMOUNT"}, {"account": "4100", "credit": "AMOUNT"}]}
+        if door == "ai_argument":
+            *_, args, error = _parse_call(
+                {"id": "c1", "function": {"name": LIST_TOOLS, "arguments": _as_json_number(journal, text)}}, {}, set())
+            if args is None:
+                assert not kept and text in str(error), (door, text, error)
+                continue
+            r = await client.post("/accounting/journal-entries", headers=auth["headers"], json=args)
+        elif door == "item_import_cell":
+            r = await client.post("/items/import/rows", headers=auth["headers"], json={
+                "rows": [{"sku": f"T{uuid.uuid4().hex[:8]}", "name": "typed", "quantity": "1", "sell_by": "piece", "location_name": "Main",
+                          "cost_price": text, "retail_price": text}], "idempotency_key": uuid.uuid4().hex})
+        elif door == "journal":
+            url, body = "/accounting/journal-entries", journal
         elif door == "document_line":
             url, body = "/docs", {"doc_type": "invoice", "line_items": [{"name": "S", "quantity": 1, "unit_price": "AMOUNT"}]}
         elif door == "payment":
@@ -308,7 +324,8 @@ async def test_a_typed_amount_sent_as_a_json_number_is_stored_as_typed_or_refuse
                 "entity_id": f"je:{uuid.uuid4()}", "event_type": "acc.journal_entry.created", "source": "csv",
                 "idempotency_key": uuid.uuid4().hex, "data": {"status": "posted", "ts": "2026-03-01", "memo": "typed",
                 "entries": [{"account": "6100", "debit": "AMOUNT"}, {"account": "4100", "credit": "AMOUNT"}]}}]}
-        r = await client.post(url, headers=headers, content=_as_json_number(body, text))
+        if door not in ("ai_argument", "item_import_cell"):
+            r = await client.post(url, headers=headers, content=_as_json_number(body, text))
         if kept:
             # Accepted where nothing else refuses it (a payment past what is owed is refused as that).
             assert "money.err_amount_unstorable" not in r.text, (door, text, r.text)

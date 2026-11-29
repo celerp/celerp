@@ -178,6 +178,18 @@ async def load_import_csv(token: str, ref: str) -> str | None:
     return import_stage.read_stage(await _company_id(token), ref)
 
 
+def cell_number(row: dict, key: str) -> float | None:
+    """A figure in an imported file read as typed (api.typed_amount): blank or no number is
+    None, a figure no float keeps exactly raises the API's refusal naming it (APIError)."""
+    raw = str(row.get(key, "")).strip()
+    if not raw:
+        return None
+    try:
+        return api.typed_amount(raw)
+    except ValueError:
+        return None
+
+
 def import_result_errors(result: dict) -> list[str]:
     """The messages an import result page shows for rows that were not imported.
 

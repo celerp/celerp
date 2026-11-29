@@ -48,6 +48,7 @@ from celerp.help.search import module_enabled
 from celerp.modules.loader import CORE_FOLDED, loaded_modules, manifest_label, module_label
 from celerp.modules.registry import uses_module
 from celerp.services.field_schema import field_visibility
+from celerp.services.money import typed_float
 from celerp.services.permissions import read_authority, role_has_permission
 from ui.i18n import current_lang, kept, lang_label, refusal_text, t
 
@@ -552,7 +553,12 @@ def _parse_call(call: dict, capabilities: dict, opened: set[str]) -> tuple[str, 
         error = _agent_error("invalid_arguments", "ai.err_invalid_arguments", "Tool arguments were missing or too large.")
     else:
         try:
-            arguments = json.loads(raw_args)
+            # A figure the model wrote is read as written (money.typed_float), as a request's is.
+            arguments = json.loads(raw_args, parse_float=typed_float)
+        except HTTPException as exc:
+            refused = exc.detail
+            error = _agent_error("invalid_arguments", refused["message_key"], refused["message"],
+                                 http_status=exc.status_code, **refused["params"])
         except Exception:
             error = _agent_error("invalid_arguments", "ai.err_invalid_arguments", "Tool arguments were not valid JSON.")
         else:

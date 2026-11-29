@@ -26,9 +26,11 @@ from pathlib import Path
 from typing import IO, Any, Callable, Collection, Iterator, Mapping
 
 import openpyxl
+from fastapi import HTTPException
 from openpyxl.utils.exceptions import InvalidFileException
 
 from celerp.accounting_roles import catalog_refusal
+from celerp.services.money import typed_float
 from ui.i18n import refusal_text, t
 
 
@@ -170,18 +172,22 @@ class CsvImportSpec:
 
 
 def finite_float(value: str) -> float:
-    """The number a cell holds. NaN and infinities are refused like any non-number."""
+    """The number a cell holds, read as typed (money.typed_float). NaN and infinities are
+    refused like any non-number; a figure no float keeps exactly raises money's refusal
+    naming it (HTTPException), never stored short."""
     number = float(value)
     if not math.isfinite(number):
         raise ValueError(f"{value!r} is not a finite number")
-    return number
+    return typed_float(value.strip())
 
 
 def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
     """Why a cell is invalid under ``spec``, or None when it is valid.
 
     ``required`` for a blank required cell, ``not_finite`` for a number that is
-    NaN or infinite, ``invalid_value`` for anything else the column's type refuses.
+    NaN or infinite, ``amount_unstorable`` for a figure the column's type refuses as
+    money refuses it (no float keeps it exactly), ``invalid_value`` for anything else
+    the column's type refuses.
     """
     if col in spec.required and not value.strip():
         return "required"
@@ -189,6 +195,8 @@ def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
     if cast and value.strip():
         try:
             cast(value)
+        except HTTPException:
+            return "amount_unstorable"
         except (ValueError, TypeError):
             try:
                 return "invalid_value" if math.isfinite(float(value)) else "not_finite"

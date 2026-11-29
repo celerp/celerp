@@ -58,7 +58,7 @@ from celerp.services.lot_origin import (
 from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float
 from celerp.services.item_erasure import erased_from_connector
 from celerp.services.field_schema import AMOUNT_ITEM_KEYS, reject_system_item_fields
-from celerp.services.money import to_stored_float, unit_price_from_total
+from celerp.services.money import to_stored_float, unit_price_from_total, unstorable_refusal
 from celerp.services.peer_import import SourceRevision
 from celerp.services.line_measures import check_sell_qty_fits_unit, validate_default_sell_qty
 from celerp.services.permissions import role_has_permission
@@ -2916,14 +2916,14 @@ def _to_float(val) -> float | None:
     """The finite number a cell holds, or None when it is blank or holds none.
 
     The semantic preflight has already reported every typed cell that is not a
-    finite number, so None here only ever stands for a blank cell on a clean row.
+    finite number or is a figure no float keeps exactly, so None here only ever stands for a blank cell on a clean row.
     """
     s = str(val).strip() if val is not None else ""
     if not s:
         return None
     try:
         return finite_float(s)
-    except ValueError:
+    except (ValueError, HTTPException):
         return None
 
 
@@ -2941,7 +2941,8 @@ def parse_import_money(value, currency: str, *, stated_currency: str | None = No
     Another currency's code or symbol is ``price_currency_mismatch``; a symbol
     several currencies share (``$``) is ``price_currency_ambiguous`` unless the
     column's header states the currency (``stated_currency``). Anything else is
-    ``invalid_value``. Nothing is converted.
+    ``invalid_value``. Nothing is converted. A figure no float keeps exactly raises
+    money's refusal naming it (``finite_float``).
     """
     text = unicodedata.normalize("NFKC", str(value if value is not None else "")).strip()
     if not text:
@@ -3684,6 +3685,7 @@ _CELL_ERROR_MESSAGES = {
     "required": "Missing {col}",
     "not_finite": "{col} must be a finite number",
     "invalid_value": "Invalid {col}",
+    "amount_unstorable": "{col}: {refusal}",
 }
 
 
@@ -3992,7 +3994,12 @@ def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[l
                 text = str(row.get(key) if row.get(key) is not None else "").strip()
                 if not text or _is_plain_number(text):
                     continue
-                amount, code = parse_import_money(text, currency, stated_currency=row.get(key + PRICE_CURRENCY_SUFFIX))
+                try:
+                    amount, code = parse_import_money(text, currency, stated_currency=row.get(key + PRICE_CURRENCY_SUFFIX))
+                except HTTPException as refusal:
+                    errors.append({"row": n, "field": key, "code": "amount_unstorable",
+                                   "message": f"{key} '{text}': {refusal.detail['message']}"})
+                    continue
                 if code is None:
                     row[key] = repr(amount)
                     continue
@@ -4041,9 +4048,12 @@ async def build_import_plan(
     for n in included:
         row = rows[n - 1]
         for col in dict.fromkeys([*spec.cols, *spec.type_map]):
-            code = cell_error_code(spec, col, str(row.get(col, "") or ""))
+            value = str(row.get(col, "") or "")
+            code = cell_error_code(spec, col, value)
             if code and (n, col) not in money_cells:
-                errors.append({"row": n, "field": col, "code": code, "message": _CELL_ERROR_MESSAGES[code].format(col=col)})
+                refusal = unstorable_refusal(value.strip()).detail["message"] if code == "amount_unstorable" else ""
+                errors.append({"row": n, "field": col, "code": code,
+                               "message": _CELL_ERROR_MESSAGES[code].format(col=col, refusal=refusal)})
         errors.extend({"row": n, **e} for e in _unsupported_item_field_errors(spec, row))
 
     summary_rows = _summary_rows(rows, included)

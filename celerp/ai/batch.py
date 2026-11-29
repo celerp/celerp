@@ -35,8 +35,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.ai import jobs, llm, service
 from celerp.ai.files import TABULAR_UPLOAD_TYPES, load_file, load_file_for_llm
 from celerp.ai.llm import RelayError
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 from celerp.accounting_roles import Refused
+from celerp.services.money import typed_float
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ def parse_extraction(answer: str) -> dict | None:
                     break
     for text in candidates:
         try:
-            parsed = json.loads(text)
+            parsed = json.loads(text, parse_float=typed_float)  # a figure read as the model wrote it
         except (ValueError, TypeError):
             continue
         if isinstance(parsed, dict):
@@ -158,6 +159,8 @@ def _file_error(exc: BaseException) -> str:
         return service.user_error(exc, unknown="ai.file_unreadable")
     if isinstance(exc, asyncio.TimeoutError):
         return t("ai.file_timeout")
+    if isinstance(exc, HTTPException) and exc.status_code == 422 and isinstance(exc.detail, dict):
+        return refusal_text(exc.detail)  # money's refusal of a figure read, naming it
     return t("ai.file_unreadable")
 
 
@@ -253,7 +256,10 @@ async def read_file(run: FileRun, file_id: str, operation_id: uuid.UUID, *,
     answer = result.message.get("content") or ""
     known = result.operation_credits is not None
     credits = result.operation_credits if known else int((result.usage or {}).get("credits") or 0)
-    extraction = parse_extraction(answer)
+    try:
+        extraction = parse_extraction(answer)
+    except HTTPException as exc:  # a figure no float keeps exactly: the step ends failed naming it
+        return _ended("failed", exc, credits, known)
     if statement and (extraction or {}).get("kind") not in ("statement", "receipt"):
         # Nothing readable came back: the step ends failed with the model's reason, to retry.
         return FileOutcome("failed", {"filename": filename, "pages": pages or None,

@@ -17,6 +17,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    cell_number,
     CsvImportSpec,
     discard_import_csv,
     resolve_import_csv,
@@ -286,32 +287,22 @@ def setup_routes(app):
                 skipped += 1
                 continue
 
-            def _f(key: str) -> float:
-                raw = str(r.get(key, "")).strip()
-                if not raw:
-                    return 0.0
-                try:
-                    return float(raw)
-                except ValueError:
-                    return 0.0
-
-            payload = {
-                "name": name,
-                "doc_type": doc_type,
-                "frequency": frequency,
-                "custom_interval_days": None,
-                "start_date": start_date,
-                "end_date": str(r.get("end_date", "")).strip() or None,
-                "contact_id": str(r.get("contact_id", "")).strip() or None,
-                "payment_terms": str(r.get("payment_terms", "")).strip() or None,
-                "shipping": _f("shipping"),
-                "discount": _f("discount"),
-                "tax": _f("tax"),
-                "line_items": [],
-                "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
-            }
-
             try:
+                payload = {
+                    "name": name,
+                    "doc_type": doc_type,
+                    "frequency": frequency,
+                    "custom_interval_days": None,
+                    "start_date": start_date,
+                    "end_date": str(r.get("end_date", "")).strip() or None,
+                    "contact_id": str(r.get("contact_id", "")).strip() or None,
+                    "payment_terms": str(r.get("payment_terms", "")).strip() or None,
+                    "shipping": cell_number(r, "shipping") or 0.0,
+                    "discount": cell_number(r, "discount") or 0.0,
+                    "tax": cell_number(r, "tax") or 0.0,
+                    "line_items": [],
+                    "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
+                }
                 await api.create_doc(token, payload)
                 created += 1
             except APIError as e:

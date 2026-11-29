@@ -2792,8 +2792,11 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return P(t("inventory.unknown_recipe_field"), cls="cell-error")
             restore_url = f"/api/items/{entity_id}/recipe-cell/{section}/{idx}/{fname}/display"
             if cell_type == "number":
-                try:
-                    value = float(str(value) or 0)
+                refusal = None
+                try:  # a rate or amount is read as typed (api.typed_amount), as every typed figure is
+                    value = api.typed_amount(str(value) or 0)
+                except APIError as e:
+                    value, refusal = None, error_message(e)
                 except (ValueError, TypeError):
                     value = None
                 # A component a recipe uses must be more than nothing (the API refuses it too).
@@ -2801,7 +2804,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     edit_td = editable_cell(entity_id=entity_id, field=field, value=str(form.get("value", "")),
                                             cell_type="number", restore_url=restore_url)
                     edit_td.attrs["class"] = (edit_td.attrs.get("class", "") + " cell--error").strip()
-                    if value is not None:
+                    if refusal:
+                        edit_td.attrs["title"] = t("inventory.not_saved_detail", detail=refusal)
+                    elif value is not None:
                         edit_td.attrs["title"] = t("inventory.not_saved_quantity_positive")
                     return edit_td
             try:
@@ -4033,15 +4038,18 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if cost_raw.strip():
             # Read like every other cost door, against the text the box opened with.
             try:
-                if _cost_written_back(await api.get_item(token, entity_id), cost_raw, form.get("child_cost_total_opened"),
-                                      await _company_currency(token), per_unit=False) is not None:
-                    child_cost_total = float(parse_cost(cost_raw))
-            except CostTotalBelowLanded:
-                child_cost_total = float(parse_cost(cost_raw))  # below the parent's freight: the child's goods cost entire
+                try:
+                    written = _cost_written_back(await api.get_item(token, entity_id), cost_raw,
+                                                 form.get("child_cost_total_opened"),
+                                                 await _company_currency(token), per_unit=False) is not None
+                except CostTotalBelowLanded:
+                    written = True  # below the parent's freight: the child's goods cost entire
+                if written:  # the figure as typed (api.typed_amount), refused naming it when no float keeps it
+                    child_cost_total = api.typed_amount(parse_cost(cost_raw))
             except CostRefused as exc:
                 return Div(P(refusal_text(exc.detail), cls="flash flash--warning"), id="bulk-action-result")
             except APIError as e:
-                return Div(P(str(e.detail), cls="flash flash--warning"), id="bulk-action-result")
+                return Div(P(error_message(e), cls="flash flash--warning"), id="bulk-action-result")
 
         child_weight_raw = str(form.get("child_weight", "")).strip()
         child_pieces_raw = str(form.get("child_pieces", "")).strip()

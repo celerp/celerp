@@ -846,13 +846,13 @@ def setup_routes(app):
         entered = dict(zip(form.getlist("item_id"), (str(v).strip() for v in form.getlist("value"))))
         account = str(form.get("account") or "")
         key = str(form.get("idempotency_key") or "")
-        components = []
-        for item_id, raw in entered.items():
-            try:
-                components.append({"item_id": item_id, "value": float(raw)})
-            except ValueError:
-                pass  # left out, so the refusal names it as having no value
         try:
+            components = []
+            for item_id, raw in entered.items():
+                try:
+                    components.append({"item_id": item_id, "value": api.typed_amount(raw)})
+                except ValueError:
+                    pass  # left out, so the refusal names it as having no value
             await api.reconcile_mfg_order(token, run_id, {"components": components, "account": account or None},
                                           idempotency_key=required_operation_key(form))
             return _reconcile_panel(run_id, {}, [], key=key, flash=t("manufacturing.reconcile_done"),
@@ -1026,20 +1026,20 @@ def setup_routes(app):
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         raw = str(form.get("value", "")).strip()
-        if field in ("labor_rate", "capacity", "hours_per_day"):
-            try:
-                value = float(raw) if raw else None
-            except ValueError:
-                value = None
-            # A working day of zero or less is not a day: store it unset so the
-            # board falls back to its default rather than estimating on nonsense.
-            if field == "hours_per_day" and value is not None and value <= 0:
-                value = None
-        else:
-            value = raw or None
-        if field == "name" and not value:
-            return await _wc_table_response(token)  # ignore a blank rename
         try:
+            if field in ("labor_rate", "capacity", "hours_per_day"):
+                try:  # the labor rate is money, read as typed (api.typed_amount)
+                    value = (api.typed_amount if field == "labor_rate" else float)(raw) if raw else None
+                except ValueError:
+                    value = None
+                # A working day of zero or less is not a day: store it unset so the
+                # board falls back to its default rather than estimating on nonsense.
+                if field == "hours_per_day" and value is not None and value <= 0:
+                    value = None
+            else:
+                value = raw or None
+            if field == "name" and not value:
+                return await _wc_table_response(token)  # ignore a blank rename
             await api.patch_work_center(token, wc_id, {field: value})
         except APIError as e:
             if e.status == 401:
@@ -1048,7 +1048,7 @@ def setup_routes(app):
             # caller without manage rights) must say why rather than silently
             # reverting the cell with no explanation.
             return await _wc_error_response(
-                token, str(e.detail) or t("manufacturing.err_wc_save"))
+                token, error_message(e) or t("manufacturing.err_wc_save"))
         return await _wc_table_response(token)
 
     @app.patch("/manufacturing/work-centers/{wc_id}/is_default")

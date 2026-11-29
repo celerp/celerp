@@ -460,6 +460,15 @@ def test_parse_extraction_forms():
     assert parse_extraction('Sure. {"a": {"b": 2}} done') == {"a": {"b": 2}}
     assert parse_extraction("The image is blank.") is None
     assert parse_extraction("[1, 2]") is None
+    assert parse_extraction('{"total": 1234567.89}') == {"total": 1234567.89}
+
+
+def test_extracted_figure_no_float_keeps_ends_the_file_failed_naming_it():
+    from fastapi import HTTPException
+    from celerp.ai.batch import _file_error
+    with pytest.raises(HTTPException) as refused:
+        parse_extraction('{"total": 99999999999999.99}')
+    assert "99999999999999.99" in _file_error(refused.value)
 
 
 @pytest.mark.asyncio

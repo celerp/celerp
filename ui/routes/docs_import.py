@@ -24,6 +24,7 @@ from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
     CsvImportSpec,
+    cell_number,
     discard_import_csv,
     resolve_import_csv,
     _rows_to_csv,
@@ -70,18 +71,6 @@ _DOC_IMPORT_LABEL_KEYS = {
 }
 
 
-def _number(row: dict, key: str) -> float | None:
-    """A figure in the file read as typed (api.typed_amount): blank or no number is None, a
-    figure no float keeps exactly raises the API's refusal naming it (APIError)."""
-    raw = str(row.get(key, "")).strip()
-    if not raw:
-        return None
-    try:
-        return api.typed_amount(raw)
-    except ValueError:
-        return None
-
-
 def _group_documents(rows: list[dict]) -> OrderedDict:
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
     item, the document's own fields taken from its first row."""
@@ -110,15 +99,15 @@ def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
             "issue_date": str(r.get("date", "")).strip() or None,
             "due_date": str(r.get("due_date", "")).strip() or None,
             "contact_name": str(r.get("contact_name", "")).strip() or None,
-            "total": _number(r, "total") or 0.0,
+            "total": cell_number(r, "total") or 0.0,
             "status": str(r.get("status", "")).strip().lower() or "draft",
             "line_items": [],
         }
-        outstanding = _number(r, "amount_outstanding")
+        outstanding = cell_number(r, "amount_outstanding")
         if outstanding is not None:
             doc_map[key]["amount_outstanding"] = outstanding
     line_sku = str(r.get("line_sku", "")).strip()
-    line_total = _number(r, "line_total_price")
+    line_total = cell_number(r, "line_total_price")
     if line_sku or line_total:
         line: dict = {}
         if line_sku:
@@ -127,17 +116,17 @@ def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
             line["barcode"] = str(r.get("line_barcode", "")).strip()
         if str(r.get("line_stone_type", "")).strip():
             line["description"] = str(r.get("line_stone_type", "")).strip()
-        wt = _number(r, "line_weight_ct")
+        wt = cell_number(r, "line_weight_ct")
         if wt:
             line["weight"] = wt
-        qty = _number(r, "line_qty")
+        qty = cell_number(r, "line_qty")
         line["quantity"] = qty if qty is not None else 1.0
-        up = _number(r, "line_unit_price")
+        up = cell_number(r, "line_unit_price")
         if up:
             line["unit_price"] = up
         if line_total:
             line["line_total"] = line_total
-        cost = _number(r, "line_cost_basis")
+        cost = cell_number(r, "line_cost_basis")
         if cost:
             line["cost_basis"] = cost
         doc_map[key]["line_items"].append(line)

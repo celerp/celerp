@@ -1954,8 +1954,8 @@ def setup_routes(app):
         # A withdrawn currency the contact already has may be saved unchanged; the API refuses moving to one.
         if field == "currency" and value and value not in KNOWN_CURRENCY_CODES:
             return P(t("contacts.invalid_currency", code=value), cls="cell-error")
-        data = {field: float(value) if field == "credit_limit" and value else value}
         try:
+            data = {field: api.typed_amount(value) if field == "credit_limit" and value else value}
             await api.patch_contact(token, contact_id, data)
         except APIError as e:
             refused = e
@@ -2413,6 +2413,7 @@ def setup_routes(app):
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []
+        refused: list[str] = []
         for r in rows:
             name = str(r.get("name", "")).strip()
             if not name:
@@ -2435,9 +2436,12 @@ def setup_routes(app):
             credit_limit_raw = str(r.get("credit_limit", "")).strip()
             if credit_limit_raw:
                 try:
-                    data["credit_limit"] = float(credit_limit_raw)
+                    data["credit_limit"] = api.typed_amount(credit_limit_raw)
                 except ValueError:
                     data["credit_limit"] = credit_limit_raw
+                except APIError as e:  # a figure the books cannot keep as typed: the contact is refused
+                    refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
+                    continue
 
             idem = f"csv:contact:{contact_import_identity(data)}"
             records.append({
@@ -2457,9 +2461,9 @@ def setup_routes(app):
 
         created = int(result.get("created", 0) or 0)
         skipped = int(result.get("skipped", 0) or 0)
-        errors = list(result.get("errors", []) or [])
+        errors = [*refused, *(result.get("errors", []) or [])]
 
-        await discard_import_csv(token, form, result)
+        await discard_import_csv(token, form, {**result, "errors": errors})
         return _csv_import_result_panel(
             created=created,
             skipped=skipped,

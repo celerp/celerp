@@ -12,10 +12,12 @@ from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
+import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    cell_number,
     CsvImportSpec,
     discard_import_csv,
     resolve_import_csv,
@@ -257,22 +259,17 @@ def setup_routes(app):
                                  allowed=", ".join(sorted(LIST_STATUSES))))
                 continue
 
-            def _f(key: str) -> float | None:
-                raw = str(r.get(key, "")).strip()
-                if not raw:
-                    return None
-                try:
-                    return float(raw)
-                except ValueError:
-                    return None
-
-            data = {
-                "ref_id": ref_id,
-                "status": status,
-                "total": _f("total") or 0.0,
-                "total_weight": _f("total_weight") or 0.0,
-                "notes": str(r.get("notes", "")).strip() or None,
-            }
+            try:
+                data = {
+                    "ref_id": ref_id,
+                    "status": status,
+                    "total": cell_number(r, "total") or 0.0,
+                    "total_weight": cell_number(r, "total_weight") or 0.0,
+                    "notes": str(r.get("notes", "")).strip() or None,
+                }
+            except APIError as e:  # a figure the books cannot keep as typed: the list is refused
+                refused.append(t("import.record_refused", entity_id=ref_id, refusal=api.error_message(e)))
+                continue
             records.append({
                 "event_type": "list.created",
                 "data": data,

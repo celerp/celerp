@@ -287,12 +287,15 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
-        defaults = {
-            "default_price_list": form.get("default_price_list") or None,
-            "default_payment_terms": form.get("default_payment_terms") or None,
-            "default_credit_limit": float(form.get("default_credit_limit") or 0) or None,
-        }
-        await api.patch_contact_defaults(token, defaults)
+        try:
+            defaults = {
+                "default_price_list": form.get("default_price_list") or None,
+                "default_payment_terms": form.get("default_payment_terms") or None,
+                "default_credit_limit": api.typed_amount(form.get("default_credit_limit") or 0) or None,
+            }
+            await api.patch_contact_defaults(token, defaults)
+        except APIError as e:
+            return api.refusal_response(e)
         try:
             price_lists = await api.get_price_lists(token)
             terms = await api.get_payment_terms(token)

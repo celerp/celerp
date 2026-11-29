@@ -330,7 +330,8 @@ async def test_every_executor_error_is_a_keyed_refusal_that_reads_in_the_reader_
 
 def test_every_agent_error_names_a_catalog_key():
     """Class guard: every _agent_error call under celerp/ai names a catalog key, so no
-    reader of a failed capability call is left with the model's English."""
+    reader of a failed capability call is left with the model's English. A refusal passed
+    through names its own ``message_key`` (refused() keys it by construction)."""
     import ast
     from celerp import ai
     calls = []
@@ -338,9 +339,10 @@ def test_every_agent_error_names_a_catalog_key():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_agent_error":
                 key = node.args[1] if len(node.args) > 1 else None
-                calls.append((f"{path.name}:{node.lineno}", getattr(key, "value", None)))
+                passed = isinstance(key, ast.Subscript) and getattr(key.slice, "value", None) == "message_key"
+                calls.append((f"{path.name}:{node.lineno}", "message_key" if passed else getattr(key, "value", None)))
     assert len(calls) > 10
-    assert [where for where, key in calls if key not in _EN] == []
+    assert [where for where, key in calls if key not in _EN and key != "message_key"] == []
 
 
 async def _stored_message(session, record) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
