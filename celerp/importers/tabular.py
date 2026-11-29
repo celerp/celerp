@@ -63,6 +63,10 @@ ZIP_ENTRY_BYTES = 600
 # dictionary its entry declares, up to 4 GB, outside any budget a reader counts.
 ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 ZIP_PASSWORD = 0x1  # the zip flag of a file packed with a password
+# What one uploaded file may make the server unpack and hold, for every reader of a packed file.
+# Books pack about ten to one; a far higher ratio is a file made to unpack large, not a book.
+MAX_RATIO = 100
+MAX_HELD = 1024 ** 3  # bytes held in memory from one file
 
 
 class ZipMemberRefused(zipfile.BadZipFile):

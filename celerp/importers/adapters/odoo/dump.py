@@ -28,7 +28,14 @@ from pathlib import Path
 from typing import IO
 
 from celerp.importers.adapters.base import ScanError, SourceRevisionError
-from celerp.importers.tabular import ZIP_ERRORS, ZipMemberRefused, open_zip_member, zip_directory_fits
+from celerp.importers.tabular import (
+    MAX_HELD,
+    MAX_RATIO,
+    ZIP_ERRORS,
+    ZipMemberRefused,
+    open_zip_member,
+    zip_directory_fits,
+)
 from ui.i18n import t
 
 MANIFEST = "manifest.json"
@@ -43,11 +50,10 @@ ENCRYPTED = "migration.err_odoo_backup_encrypted"
 DAMAGED = "migration.err_odoo_dump_damaged"
 TOO_LARGE = "migration.err_file_too_large"
 HELD_TOO_LARGE = "migration.err_odoo_backup_too_large"
-# What one backup may make the server unpack and hold. A database's dump packs about ten to one;
-# a far higher ratio is a file made to unpack large, not a database. The most text one row keeps
-# is an attachment stored in it: up to 25 MB as hex, twice the characters, and the rest of its row.
+# What one backup may make the server unpack and hold (MAX_RATIO and MAX_HELD are shared by every
+# zip reader, in tabular). The most text one row keeps is an attachment stored in it: up to 25 MB
+# as hex, twice the characters, and the rest of its row.
 MAX_DUMP_BYTES = 20 * 1024 ** 3  # ten times the largest upload
-MAX_RATIO = 100
 MAX_LINE = 64_000_000  # characters of the columns kept from one row
 MAX_MANIFEST = 1024 ** 2  # Odoo's is a few kilobytes
 ID_DIGITS = 19  # the most a PostgreSQL bigint id writes
@@ -58,10 +64,9 @@ MAX_MAGNITUDE = 20
 # digits, so this reads any down to 1e-31, far below a cent of any amount; a number written with
 # more, such as 1e-999999, is not one a database holds, and would be spelled in as many digits.
 MAX_SCALE = 48
-# What the rows read may take of the server's memory, in bytes, counted as Python holds them:
-# each row a tuple of its kept values, each distinct value a string held once in its table, at
-# its own size (one, two or four bytes a character, by its widest one, and its header).
-MAX_HELD = 1024 ** 3
+# The rows read are charged to MAX_HELD as Python holds them: each row a tuple of its kept
+# values, each distinct value a string held once in its table, at its own size (one, two or four
+# bytes a character, by its widest one, and its header).
 ROW_BYTES, FIELD_BYTES = 64, 8
 # What the read builds from its rows, beyond the rows, is charged to the same budget, so whatever
 # the rows are the whole read stays within about two and a half times it. Measured in bytes

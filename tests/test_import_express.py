@@ -220,6 +220,56 @@ def test_dbf_bad_date_refused_with_field():
                                               field="DAY"), raw
 
 
+def test_dbf_write_reads_back_and_refuses_what_it_cannot_hold(tmp_path):
+    from celerp.importers.adapters.express import dbf
+
+    fields = [dbf.Field("NAME", "C", 12), dbf.Field("QTY", "N", 10, 2), dbf.Field("DAY", "D", 8),
+              dbf.Field("OK", "L", 1), dbf.Field("AMT", "B", 8, 2)]
+    rows = [
+        {"NAME": "เงินสด", "QTY": Decimal("-12.50"), "DAY": date(2399, 12, 31), "OK": True, "AMT": Decimal("0.10")},
+        {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("-1234.56")},
+        {"NAME": "x" * 12, "QTY": Decimal("9999999.99"), "DAY": date(1900, 1, 1), "OK": False, "AMT": Decimal(0)},
+    ]
+    path = tmp_path / "TEST.DBF"
+    dbf.write(path, fields, rows, updated=date(2026, 1, 31))
+    assert dbf.read(path.read_bytes(), "TEST") == rows
+
+    bad = {
+        "NAME": ("中", "cp874"), "QTY": (Decimal("12345678.90"), "wide"), "DAY": (date(2400, 1, 1), "2399"),
+        "OK": ("Y", "boolean"), "AMT": (Decimal("1.005"), "decimals"),
+    }
+    for field, (value, word) in bad.items():
+        path.unlink(missing_ok=True)
+        with pytest.raises(ValueError, match=f"record 2 field {field}: .*{word}"):
+            dbf.write(path, fields, [rows[0], {**rows[0], field: value}], updated=date(2026, 1, 31))
+        assert not path.exists()
+    for value, word in ((Decimal("1.111"), "decimals"), (Decimal("NaN"), "finite"), (Decimal("9" * 40), "wide")):
+        with pytest.raises(ValueError, match=word):
+            dbf.encode(fields[1], value)
+    with pytest.raises(ValueError, match="long"):
+        dbf.encode(fields[0], "x" * 13)
+    with pytest.raises(ValueError, match="finite"):
+        dbf.encode(fields[4], None)
+
+
+def test_express_container_write_walks_back(tmp_path):
+    from celerp.importers.adapters.express import container
+
+    members = build.members()
+    path = tmp_path / "OUT.5"
+    container.write(path, build.COMPANY_THAI, members, stamp=build.MTIME)
+    data = path.read_bytes()
+    assert container.walk(data) == members
+    assert data[0x12:0x12 + 10] == build.COMPANY_THAI.encode("cp874")[:10]
+    found = dict((name, at) for at, name in build.entries(data))
+    assert list(found) == list(members)
+    # A file packing would not make smaller is kept as it is, as Express keeps DB_VER.REF.
+    assert data[found["DB_VER.REF"] + 0x5A:found["DB_VER.REF"] + 0x5B] == b"N"
+    assert data[found["GLACC.DBF"] + 0x5A:found["GLACC.DBF"] + 0x5B] == b"Y"
+    with pytest.raises(ValueError):
+        container.write(path, "x", {"N" * 50: b""}, stamp=0)
+
+
 def test_express_buddhist_dates_converted(tmp_path):
     assert _read_dbf(_dbf("DAY:D8", records=[{"DAY": b"25690115"}, {"DAY": b"20260115"}, {"DAY": None}])) == [
         {"DAY": date(2026, 1, 15)}, {"DAY": date(2026, 1, 15)}, {"DAY": None}]
