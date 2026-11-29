@@ -107,6 +107,7 @@ async def test_subscription_imports_as_stripe_agreement(stripe_company, subscrip
     assert ag["frequency"] == "monthly" and not ag.get("stripe_until")
     bill = await doc_of(co, "in_mar")
     assert bill["source_agreement"] == ag["entity_id"]
+    assert ag["contact_id"] and ag["contact_id"] == bill["contact_id"]
     k = str(bill["period_index"])
     assert ag["periods"][k]["state"] == "billed" and ag["periods"][k]["doc_id"] == bill["entity_id"]
     assert (bill["service_start"], bill["service_end"]) == ("2026-03-01", "2026-03-31")
@@ -269,6 +270,36 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     result = await sync(co, "subscriptions")
     assert result.attention and any(eid in str(a) or taken.get("ref_id", eid) in str(a) for a in result.attention)
     assert (await agreement_of(co, "sub_2"))["status"] == taken["status"]
+
+
+
+async def test_subscription_contact_from_a_customer_id_or_none(stripe_company, subscriptions_running, monkeypatch):
+    """Stripe may name a subscription's customer by id only: it is the contact imported for
+    that customer. A subscription with no customer imports with no contact."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    by_id, nobody = subscription(), subscription("sub_2")
+    by_id["customer"], nobody["customer"] = "cus_1", None
+    co.relay.add(nobody)
+    ag = await _imported(co, by_id)
+    assert ag["contact_id"] and ag["contact_id"] == (await doc_of(co, "in_mar"))["contact_id"]
+    alone = await agreement_of(co, "sub_2")
+    assert alone is not None and alone.get("contact_id") is None
+
+
+async def test_stripe_cancel_date_inside_a_period_keeps_that_period(stripe_company, subscriptions_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription()
+    ag = await _imported(co, sub)
+
+    co.relay.change("customer.subscription.updated", {**sub, "cancel_at": epoch("2026-04-15T00:00:00")})
+    _on_day(monkeypatch, "2026-03-16")
+    result = await sync(co, "subscriptions")
+    assert result.ok, reasons(result)
+    assert any(f"Stripe cancels agreement {ag['ref_id']} on 2026-04-15, inside a billing period." in str(a)
+               for a in result.attention), result.attention
+    assert (await agreement_of(co, "sub_1"))["cancel_at_period_end"] is not None
 
 
 # -- Taking billing over -------------------------------------------------------------

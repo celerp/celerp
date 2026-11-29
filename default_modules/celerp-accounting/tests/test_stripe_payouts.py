@@ -404,6 +404,11 @@ async def test_opening_balance_stripe_down_and_permission(stripe_company, accoun
         r = await viewer_ui.post(url, data=vals, headers={"HX-Request": "true"})
     assert "permission" in html.unescape(r.text)
     assert await _balance(co, stripe_bank) == 40.0
+    from unittest.mock import patch
+    with patch("ui.routes.settings_connectors._token", return_value=None):  # cookie gone past the auth guard
+        r = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert _text("error.session_expired") in html.unescape(r.text)
+    assert await _balance(co, stripe_bank) == 40.0
 
     co.relay.balance = None
     card = await _card(co)
@@ -509,3 +514,10 @@ async def test_stripe_card_lists_its_accounts(stripe_company, accounting_running
     card = await _card(co)
     assert _card_line(card, "Payouts go to") == (payments, f"{operating['chart_account_code']} - Operating")
     assert _card_line(card, "Deposit online payments to") == (payments, DEFAULT_DEPOSIT)
+
+    from unittest.mock import AsyncMock, patch
+    from ui.api_client import APIError
+    with patch("ui.api_client.get_posting_accounts", new=AsyncMock(side_effect=APIError(503, "unavailable"))):
+        card = await _card(co)
+    assert _card_line(card, "Online payment fees") == (posting, "--")
+    assert _card_line(card, "Payouts go to") == (payments, f"{operating['chart_account_code']} - Operating")

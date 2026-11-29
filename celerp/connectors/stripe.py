@@ -91,8 +91,6 @@ def _watermark(since: datetime | None) -> datetime | None:
     again: there is no watermark, or Stripe may no longer keep the events since it."""
     if since is None:
         return None
-    if since.tzinfo is None:
-        since = since.replace(tzinfo=timezone.utc)
     if since < datetime.now(timezone.utc) - _EVENT_RETENTION:
         return None
     # Clock skew between Stripe and this machine: re-reads are keyed, so reading a few

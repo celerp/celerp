@@ -18,8 +18,8 @@ import pytest
 
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
-    ACCOUNT, ACCOUNT_NAME, config_of, customer, doc_of, docs_of, epoch, invoice, ledger_count, reasons,
-    runs_earlier, stripe_company, stripe_relay, sync, turned_on,
+    ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, config_of, connected, customer, doc_of, docs_of, epoch, invoice,
+    ledger_count, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -376,6 +376,29 @@ async def test_stripe_sync_relists_after_event_retention(stripe_company):
                x.endswith(": the last sync was over 29 days ago") for x in reasons(result) + (result.errors or []))
     assert (await doc_of(co, "in_old"))["status"] == "void"
     assert result.created == 0
+
+
+
+async def test_stripe_sync_relists_from_the_start_without_an_import_date(stripe_company):
+    co = stripe_company
+    await connected(co.cid, "stripe", {"invoices": "inbound"}, first_sync="completed")
+    await _imported(co, invoice("in_old", status="open"))
+    await runs_earlier(co, timedelta(days=30))
+    result = await sync(co)
+    assert "Re-read everything since the start: the last sync was over 29 days ago" in reasons(result), reasons(result)
+
+
+async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_company):
+    """The first sync's preview lists the invoices Stripe has issued since the import date;
+    a draft is not an invoice yet and is left out."""
+    co = stripe_company
+    await connected(co.cid, "stripe", {"invoices": "inbound"}, first_sync="pending")
+    co.relay.add(invoice("in_paid", number="EX-0401"), invoice("in_open", number="EX-0402", status="open"),
+                 invoice("in_draft", number=None, status="draft"))
+    r = await co.api.get("/connectors/stripe/first-sync/preview", headers=co.headers,
+                         params={"orders_from": IMPORT_FROM.isoformat()})
+    assert r.status_code == 200, r.text
+    assert sorted(o["id"] for o in r.json()["orders"]) == ["in_open", "in_paid"]
 
 
 # -- Payments that pay no Celerp invoice, and the migration --------------------
