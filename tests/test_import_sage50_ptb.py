@@ -261,6 +261,20 @@ def test_ptb_prepayment_settles_nothing_and_is_listed(tmp_path, decisions):
     assert (row.count, row.coverage_class, row.note) == (1, BLOCKER, t("migration.sage50_prepayment_note"))
 
 
+def test_ptb_receipt_applied_to_an_invoice_not_in_the_backup_is_counted(tmp_path):
+    """R5 pays invoice 9999, which the backup does not hold: it settles nothing and the coverage
+    counts it."""
+    tables = build.company()
+    build.add_journal(tables, dict(TransactionDate=date(2025, 2, 20), JournalEx=build.RECEIPTS, Reference="R5",
+                                   CustVendId=1, ApplyToInvoice="9999", Description="Payment"),
+                      [("10200", "40.00", build.CASH, 0, "0", "Payment"),
+                       ("11000", "-40.00", build.PARTY, 0, "0", "Abebe Books")])
+    data = build.ptb(tables)
+    [receipt] = [j for j in _read(tmp_path, data).journals if j.reference == "R5"]
+    assert not receipt.settles
+    assert _coverage(_manifest(tmp_path, data))["Receipt or payment applied to a record not in the backup"].count == 1
+
+
 def test_ptb_quote_posts_nothing_and_is_counted(tmp_path):
     """Quote Q1 is not a sale: no document, no journal, the closing balances unchanged, and the
     coverage counts it."""
@@ -448,13 +462,27 @@ def test_ptb_zip_bomb_refused(tmp_path, monkeypatch):
 
 # ── Recognition and the scan routes ──────────────────────────────────────────
 
-def test_ptb_detected_as_sage50(tmp_path):
+def test_ptb_detected_as_sage50(tmp_path, monkeypatch):
     from celerp.importers.adapters.registry import detect_adapter
 
     adapter = detect_adapter([_artifact(tmp_path, build.ptb())])
     assert adapter is not None and adapter.key == "sage50"
     tables_only = build.ptb(omit=("FILE.DDF", "FIELD.DDF", "INDEX.DDF"))
     assert not _adapter().detect([_artifact(tmp_path, tables_only, "Tables.zip")]).matched
+    # A backup renamed to .zip is still one; a file that is not a zip, or a zip whose directory
+    # is past the opening budget, is not, and the second is never opened.
+    data = build.ptb()
+    assert _adapter().detect([_artifact(tmp_path, data, "Backup.zip")]).matched
+    assert not _adapter().detect([_artifact(tmp_path, b"not a zip at all", "Notes.zip")]).matched
+    from celerp.importers import tabular
+    from celerp.importers.adapters.sage50 import book as ptb_book
+
+    def unopened(*args, **kwargs):
+        raise AssertionError("the zip was opened")
+
+    monkeypatch.setattr(tabular, "ZIP_METADATA_BUDGET", 100)
+    monkeypatch.setattr(ptb_book.zipfile, "ZipFile", unopened)
+    assert not _adapter().detect([_artifact(tmp_path, data, "Backup.zip")]).matched
     assert [s.extensions for s in _adapter().artifact_specs] == [(".ptb",)]
 
 
