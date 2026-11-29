@@ -385,6 +385,17 @@ async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, 
     assert dates == [{"date": on.isoformat()} for on in build.YEAR_ENDS]
 
 
+async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client, relay, data_dir, books):
+    """A page whose list Xero sends as null holds no records: that part ends there and the
+    fetch reads on to the next one."""
+    _, _, headers = await _company_owner(real_engine)
+    relay.body_for["Prepayments"] = lambda body: {**body, "Prepayments": None}
+    fetch_id = await _confirmed(real_client, relay, headers)
+    await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert [p for r, p in relay.reads if r == "Prepayments"] == [{"page": "1"}]
+    assert relay.reads[-1][0] == "Reports/TrialBalance"
+
+
 async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, relay, data_dir, books, scanned):
     from celerp.services import migration_xero_attachments as fetching
     _, _, headers = await _company_owner(real_engine)
