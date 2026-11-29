@@ -4,9 +4,7 @@
 
 Each upload is a comma or tab separated text file, a workbook, or a plain zip
 archive of them. Every file is matched to one of the source's layouts by its
-header row and, for a report, the title printed above it; never by its name. The
-set is checked against the source's checklist: each file is received, missing,
-optional, not needed, or pending until the ledger shows whether it is needed. A set
+header row and, for a report, the title printed above it; never by its name. A set
 that is missing a required file, holds a file no layout matches or a file twice, a file
 whose values cannot each be told by their heading (a column headed twice, a value under
 none), or a report exported a period at a time whose periods overlap or leave a gap, is
@@ -45,9 +43,7 @@ class Layout:
     title: str | None = None                   # a report's title, printed above its header
     many: bool = False                         # the source writes it in batches or per year
     menu: str = ""                             # where the source's menus export it, in the source's words
-    range_key: str = ""                        # the dates to choose when exporting it; a list has none
     joined: bool = False                       # exported a period at a time: the periods must join
-    optional: bool = False                     # carried when present, never required
     absent: frozenset[str] = frozenset()       # columns another layout carries and this one never does
 
 
@@ -211,42 +207,13 @@ def of(tables: list[Table], layout: Layout) -> list[Table]:
     return [tb for tb in tables if tb.layout.kind == layout.kind]
 
 
-# ── The checklist ────────────────────────────────────────────────────────────
-
-RECEIVED, MISSING, PENDING, OPTIONAL, NOT_NEEDED = "received", "missing", "pending", "optional", "not_needed"
-
-
-@dataclass(frozen=True)
-class Item:
-    """One file of the checklist: what the upload so far holds of it."""
-    layout: Layout
-    status: str
-    files: tuple[str, ...]
-
+# ── The set check ────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class SetCheck:
-    """An upload checked against its source's checklist: every file the source can export,
-    and every problem that keeps the set from being read."""
-    source: str
-    warning: str
-    items: tuple[Item, ...]
+    """The problems that keep an uploaded set from being read, and what was recognised in it."""
     problems: tuple[str, ...]
     recognised: str
-
-    @property
-    def complete(self) -> bool:
-        return not self.problems
-
-    def view(self) -> dict:
-        return {
-            "source": self.source, "warning": self.warning, "complete": self.complete,
-            "problems": list(self.problems),
-            "items": [{"kind": i.layout.kind, "label": i.layout.label, "menu": i.layout.menu,
-                       "range": t(i.layout.range_key) if i.layout.range_key else "--",
-                       "status": i.status, "status_label": t(f"migration.export_status_{i.status}"),
-                       "files": list(i.files)} for i in self.items],
-        }
 
     def refuse(self) -> None:
         """Refuse the set while anything is wrong, naming what was recognised so the user
@@ -256,33 +223,20 @@ class SetCheck:
 
 
 def check_set(tables: list[Table], strangers: list[Stranger], layouts: tuple[Layout, ...], required: list[Layout],
-              *, decider: Layout, source: str, warning_key: str) -> SetCheck:
-    """The checklist for an upload. A file the source needs only when the ledger posts to
-    it is pending until the *decider* arrives."""
-    have = {tb.layout.kind for tb in tables}
+              *, source: str) -> SetCheck:
+    """The problems with an upload: a required file missing, a file that is not part of the
+    set, a file uploaded twice, or periods that do not join."""
     # A file named for a layout that could not be read is reported once, as unreadable.
     unreadable = {_letters(s.name.split(": ")[-1].rsplit(".", 1)[0]) for s in strangers if s.reason}
-    items: list[Item] = []
-    problems: list[str] = []
-    for layout in layouts:
-        names = tuple(tb.name for tb in of(tables, layout))
-        if names:
-            status = RECEIVED
-        elif layout in required:
-            status = MISSING
-            if _letters(layout.label) not in unreadable:
-                problems.append(t("migration.err_export_missing_from", label=layout.label, menu=layout.menu))
-        elif layout.optional:
-            status = OPTIONAL
-        else:
-            status = NOT_NEEDED if decider.kind in have else PENDING
-        items.append(Item(layout, status, names))
+    have = {tb.layout.kind for tb in tables}
+    problems = [t("migration.err_export_missing_from", label=layout.label, menu=layout.menu)
+                for layout in required if layout.kind not in have and _letters(layout.label) not in unreadable]
     company = company_name(tables)
     problems += [_stranger_problem(s, layouts, source, company) for s in strangers]
     problems += _duplicates(tables)
     problems += _joins(tables, layouts)
     recognised = ", ".join(f"{tb.name} ({tb.layout.label})" for tb in tables) or "--"
-    return SetCheck(source, t(warning_key), tuple(items), tuple(problems), recognised)
+    return SetCheck(tuple(problems), recognised)
 
 
 def _letters(name: str) -> str:

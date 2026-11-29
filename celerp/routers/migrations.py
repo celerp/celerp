@@ -9,8 +9,8 @@ Two entry modes share one flow (scan, decide, start, watch, verify, finish):
   Start creates the first owner and the staged company in one transaction.
 - company: an authenticated company owner moves another company in. Their session stays
   on the company they are working in; they open the new company only after finishing.
-  The owner can also email a client the export checklist of a source and add the files
-  the client uploads to the scan (``migration_export_requests``).
+  The owner can also email a client how to export a source's one file and scan the file
+  the client uploads (``migration_export_requests``).
 
 Run routes belong to the run's creator while they own its company, whichever company
 their current token is scoped to (``migrations.get_owned_migration_run``); to anyone
@@ -315,14 +315,11 @@ async def sources() -> list[dict]:
         "key": a.key, "display_name": a.display_name, "accepts": a.accepts,
         "artifacts": [{"key": s.key, "label": s.label, "extensions": list(s.extensions), "max_bytes": s.max_bytes}
                       for s in a.artifact_specs],
-        "checklist": a.checklist().view() if hasattr(a, "checklist") else None,
     } for a in list_adapters()]
 
 
-def _scan_result(result: store.ScanSession | store.DraftSession) -> dict:
-    """An upload's answer: the scan to review, or the export set still being brought in."""
-    if isinstance(result, store.DraftSession):
-        return {"draft_token": result.token, "checklist": result.view()}
+def _scan_result(result: store.ScanSession) -> dict:
+    """An upload's answer: the scan to review."""
     return {"scan_token": result.token, "scan": migrations.scan_view(result)}
 
 
@@ -545,27 +542,22 @@ class ExportRequestIn(BaseModel):
     source: str
 
 
-class AddExportFilesIn(BaseModel):
-    draft_token: str | None = None
-
-
-@router.get("/export-requests", openapi_extra={"x-celerp-agent": True}, summary="List the export checklists sent to clients and whether they uploaded their files.")
+@router.get("/export-requests", openapi_extra={"x-celerp-agent": True}, summary="List the export requests sent to clients and whether they uploaded their file.")
 async def export_requests(ctx: AuthContext = Depends(user_owner)) -> dict:
     return {"items": await sender.as_http(export_requests_service.list_requests())}
 
 
-@router.post("/export-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Email a client the checklist of files to export from their old system, with a link to upload them.")
+@router.post("/export-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Email a client how to export their books file from their old system, with a link to upload it.")
 async def send_export_request(payload: ExportRequestIn, ctx: AuthContext = Depends(user_owner)) -> dict:
-    """Email a client the export checklist of a source; the files they upload are added here."""
+    """Email a client how to export a source's one file; the file they upload is scanned here."""
     return await sender.as_http(export_requests_service.send_request(**payload.model_dump()))
 
 
-@router.post("/export-requests/{request_id}/add", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Add the files a client uploaded for an export request to the migration.")
-async def add_export_files(request_id: uuid.UUID, payload: AddExportFilesIn,
-                           ctx: AuthContext = Depends(user_owner)) -> dict:
-    """The client's files, read and added to the upload or to the open draft."""
+@router.post("/export-requests/{request_id}/add", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Scan the file a client uploaded for an export request.")
+async def add_export_files(request_id: uuid.UUID, ctx: AuthContext = Depends(user_owner)) -> dict:
+    """The client's file, read and scanned as if it had been chosen on the page."""
     return _scan_result(await sender.as_http(export_requests_service.add_files(
-        request_id, payload.draft_token, owner=("user", ctx.user.id))))
+        request_id, owner=("user", ctx.user.id))))
 
 
 @router.post("/export-requests/{request_id}/revoke", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Cancel an export request so its upload link stops working.")
@@ -580,7 +572,7 @@ class MoveRequestIn(BaseModel):
     firm_name: str
     client_name: str
     reply_to: str
-    draft_token: str = ""
+    scan_token: str = ""
 
 
 @router.get("/move-requests", openapi_extra={"x-celerp-agent": True}, summary="List the requests sent to the Celerp team to move a client's data, with their status.")
@@ -588,9 +580,9 @@ async def move_requests(ctx: AuthContext = Depends(user_owner)) -> dict:
     return {"items": await sender.as_http(move_requests_service.list_requests())}
 
 
-@router.post("/move-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Ask the Celerp team to move a client's data in from the export files collected so far.")
+@router.post("/move-requests", status_code=201, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company"}, summary="Ask the Celerp team to move a client's data in from the file scanned on the upload page.")
 async def send_move_request(payload: MoveRequestIn, ctx: AuthContext = Depends(user_owner)) -> dict:
-    """Send the open export set to Celerp's team, who move the client and send back a company copy."""
+    """Send the open scan's file to Celerp's team, who move the client and send back a company copy."""
     return await sender.as_http(move_requests_service.send(**payload.model_dump(), owner=("user", ctx.user.id)))
 
 

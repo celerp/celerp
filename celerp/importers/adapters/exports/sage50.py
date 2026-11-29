@@ -72,7 +72,6 @@ from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
-WARNING_KEY = "migration.export_warning_sage50"
 CURRENCY_QUESTION = "currency"
 EMPLOYEE = "Employee"
 STOCK = "Stock item quantity on hand"
@@ -114,21 +113,20 @@ def _report(area: str, title: str) -> str:
 def _journal(kind: str, label: str, columns: set[str], area: str, absent: frozenset[str] = frozenset()) -> Layout:
     """A journal template: every transaction, in one file."""
     return Layout(kind, label, frozenset(columns | {"date", "number of distributions", "g/l account", "amount"}),
-                  menu=_template(area, label), range_key="migration.export_range_ledger", optional=True,
-                  absent=absent)
+                  menu=_template(area, label), absent=absent)
 
 
 CHART = Layout("chart", "Chart of Accounts List", frozenset({"account id", "account description", "account type"}),
                menu=_template("General Ledger", "Chart of Accounts List"))
 # The lists carry Inactive, which no journal does, so a journal short of a column is never read as a list.
 CUSTOMERS = Layout("customers", "Customer List", frozenset({"customer id", "customer name", "inactive"}),
-                   menu=_template("Accounts Receivable", "Customer List"), optional=True)
+                   menu=_template("Accounts Receivable", "Customer List"))
 VENDORS = Layout("vendors", "Vendor List", frozenset({"vendor id", "vendor name", "inactive"}),
-                 menu=_template("Accounts Payable", "Vendor List"), optional=True)
+                 menu=_template("Accounts Payable", "Vendor List"))
 ITEMS = Layout("items", "Inventory Item List", frozenset({"item id", "item description"}),
-               menu=_template("Inventory", "Item List"), optional=True)
+               menu=_template("Inventory", "Item List"))
 EMPLOYEES = Layout("employees", "Employee List", frozenset({"employee id", "employee name"}),
-                   menu=_template("Payroll", "Employee List"), optional=True)
+                   menu=_template("Payroll", "Employee List"))
 # A general journal entry names no customer or vendor, so another journal short of a column is
 # never read as the General Journal.
 GENERAL = _journal("general", "General Journal", {"reference"}, "General Ledger",
@@ -222,14 +220,11 @@ KNOWN = {
 TRIAL_BALANCE = Layout("trial_balance", "General Ledger Trial Balance",
                        frozenset({"account id", "account description", "debit amt", "credit amt"}),
                        title="General Ledger Trial Balance", many=True,
-                       menu=_report("General Ledger", "General Ledger Trial Balance"),
-                       range_key="migration.export_range_sage50_trial_balance")
+                       menu=_report("General Ledger", "General Ledger Trial Balance"))
 AGED_RECEIVABLES = Layout("aged_receivables", "Aged Receivables", frozenset({"customer id", "invoice/cm #", "amount due"}),
-                          title="Aged Receivables", menu=_report("Accounts Receivable", "Aged Receivables"),
-                          range_key="migration.export_range_last_day", optional=True)
+                          title="Aged Receivables", menu=_report("Accounts Receivable", "Aged Receivables"))
 AGED_PAYABLES = Layout("aged_payables", "Aged Payables", frozenset({"vendor id", "invoice/cm #", "amount due"}),
-                       title="Aged Payables", menu=_report("Accounts Payable", "Aged Payables"),
-                       range_key="migration.export_range_last_day", optional=True)
+                       title="Aged Payables", menu=_report("Accounts Payable", "Aged Payables"))
 LAYOUTS = (CHART, CUSTOMERS, VENDORS, ITEMS, EMPLOYEES, GENERAL, SALES, RECEIPTS, PURCHASES, PAYMENTS, TRIAL_BALANCE,
            AGED_RECEIVABLES, AGED_PAYABLES)
 JOURNALS = (GENERAL, SALES, RECEIPTS, PURCHASES, PAYMENTS)
@@ -847,17 +842,11 @@ class _Reader:
 
 
 def _check(tables: list[Table], strangers: list[Stranger]) -> SetCheck:
-    return check_set(tables, strangers, LAYOUTS, _required(tables), decider=CHART, source=SOURCE_NAME,
-                     warning_key=WARNING_KEY)
+    return check_set(tables, strangers, LAYOUTS, _required(tables), source=SOURCE_NAME)
 
 
 def _tables(artifacts: ArtifactSet) -> tuple[list[Table], list[Stranger]]:
     return read_set(artifacts, LAYOUTS, ALIASES)
-
-
-def check(artifacts: ArtifactSet) -> SetCheck:
-    """The upload checked against the Sage 50 export checklist."""
-    return _check(*_tables(artifacts))
 
 
 def read_sage50(artifacts: ArtifactSet, currency: str | None) -> SageBook:

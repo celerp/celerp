@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """The migration scan store: uploaded source files waiting to be migrated.
 
-An upload is streamed to disk under a fresh random token, bounded by the file
-count, each source's per-file limit and an aggregate limit, recognised by content
+An upload is one native file, streamed to disk under a fresh random token, bounded
+by its source's per-file limit and an aggregate limit, recognised by content
 and inspected read only. The scan lives at ``<data_dir>/migration_scans/<token>/``
 (0700, files 0600) until it expires, is replaced by the same owner's next scan, or
 is claimed by a run. A run records the scan's claim (``scan_claim``) in its committed
@@ -26,7 +26,7 @@ import time
 import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -47,7 +47,6 @@ from celerp.importers.adapters.base import (
     SourceRevisionError,
     SourceScan,
 )
-from celerp.importers.adapters.exports.files import SetCheck
 from celerp.importers.schema import CIFCoverageEntry, CIFMode
 from ui.i18n import t
 
@@ -56,7 +55,8 @@ SCAN_TTL_SECONDS = 3600
 # day, and one person may hold many at once.
 SEVERAL = "several"
 SEVERAL_TTL_SECONDS = 24 * 3600
-MAX_ARTIFACTS = 50                    # an export set: one trial balance per year, invoices in batches
+MAX_ARTIFACTS = 1                     # one native file per scan
+MAX_SEVERAL_FILES = 50                # a Move several companies upload: one file per client
 MAX_AGGREGATE_BYTES = 2 * 1024**3
 
 EXPIRED = "migration.err_scan_expired"
@@ -64,6 +64,8 @@ BUSY = "migration.err_scan_busy"
 STORE_FAILED = "migration.err_store_failed"
 CHOOSE_FILE = "migration.choose_file"
 SOURCE_MISSING = "migration.err_source_file_missing"
+ONE_FILE = "migration.err_upload_one_file"
+UNREADABLE = "migration.err_export_unreadable"
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _STORED_RE = re.compile(r"artifact-\d+")
 _SOURCE_KEY_MAX = 200
@@ -100,34 +102,11 @@ class ScanSession:
     expires_at: datetime
 
 
-@dataclass(frozen=True)
-class DraftSession:
-    """An export set still being brought in: its files so far, checked against the
-    source's checklist, and why the set could not be read when it was checked as whole."""
-    token: str
-    owner: ScanOwner
-    adapter_key: str
-    artifacts: ArtifactSet
-    check: SetCheck
-    error: str
-    expires_at: datetime
-
-    def view(self) -> dict:
-        view = self.check.view()
-        return {**view, "complete": view["complete"] and not self.error,
-                "problems": [*view["problems"], *([self.error] if self.error else [])],
-                "uploads": [{"name": a.original_name, "stored_name": a.path.name} for a in self.artifacts]}
-
-
 @dataclass
 class _Upload:
-    """What one upload request carries: new files, the chosen source, and for an export
-    set, the draft it adds to, the draft files it takes out, and whether only to check."""
+    """What one upload request carries: its file and the chosen source."""
     artifacts: ArtifactSet
     adapter: SourceAdapter | None
-    draft: str = ""
-    remove: set[str] = field(default_factory=set)
-    check_only: bool = False
 
 
 # ── Filesystem primitives (single points tests can fault) ────────────────────
@@ -316,7 +295,7 @@ async def _read_text(chunks: AsyncIterator[bytes], too_long: str, limit: int = _
 
 
 async def _read_field(chunks: AsyncIterator[bytes]) -> str:
-    """A short form field (a source key, a draft token), refused as an unknown source past its limit."""
+    """A short form field (a source key), refused as an unknown source past its limit."""
     return await _read_text(chunks, t("migration.err_source_unavailable"))
 
 
@@ -357,15 +336,9 @@ async def _receive(files: AsyncIterable[UploadPart], directory: Path) -> _Upload
                 upload.adapter = registry.get_adapter(key)
                 if upload.adapter is None:
                     raise ScanStoreError(422, t("migration.err_source_unavailable"))
-        elif part.name == "draft":
-            upload.draft = await _read_field(part.chunks)
-        elif part.name == "remove":
-            upload.remove.add(await _read_field(part.chunks))
-        elif part.name == "check":
-            upload.check_only = await _read_field(part.chunks) == "1"
         elif part.name == "files" and part.filename:
             if len(artifacts) >= MAX_ARTIFACTS:
-                raise ScanStoreError(413, t("migration.err_too_many_files", count=MAX_ARTIFACTS))
+                raise ScanStoreError(422, t(ONE_FILE))
             path = directory / f"artifact-{len(artifacts) + 1}"
             artifact = await _stream_file(part, path, per_file=_per_file_limit(upload.adapter),
                                           remaining=MAX_AGGREGATE_BYTES - total)
@@ -374,35 +347,9 @@ async def _receive(files: AsyncIterable[UploadPart], directory: Path) -> _Upload
         else:
             async for _ in part.chunks:
                 pass
-    if not artifacts and not upload.draft:
+    if not artifacts:
         raise ScanStoreError(422, t(CHOOSE_FILE))
     return upload
-
-
-def _add_draft(upload: _Upload, directory: Path, owner: ScanOwner) -> None:
-    """Bring the owner's draft files, less those taken out, into the new upload. They are
-    linked, not moved, so the draft stays whole until the new upload is stored."""
-    old = _directory(upload.draft)
-    try:
-        data = json.loads((old / "scan.json").read_text())
-        if data["owner"] != _owner_json(owner) or not data.get("draft") or float(data["expires_at"]) <= _now():
-            raise ScanStoreError(410, t(EXPIRED))
-        kept = [a for a in data["artifacts"] if a["stored_name"] not in upload.remove]
-        if len(upload.artifacts) + len(kept) > MAX_ARTIFACTS:
-            raise ScanStoreError(413, t("migration.err_too_many_files", count=MAX_ARTIFACTS))
-        if sum(a.size_bytes for a in upload.artifacts) + sum(int(a["size_bytes"]) for a in kept) > MAX_AGGREGATE_BYTES:
-            raise ScanStoreError(413, t("migration.err_upload_too_large"))
-        carried: ArtifactSet = []
-        for n, a in enumerate(kept, len(upload.artifacts) + 1):
-            if not _STORED_RE.fullmatch(a["stored_name"]):
-                raise ValueError("stored artifact name is not a scan artifact")
-            path = directory / f"artifact-{n}"
-            os.link(old / a["stored_name"], path)
-            carried.append(Artifact(path, str(a["original_name"]), int(a["size_bytes"]), str(a["sha256"])))
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ScanStoreError(410, t(EXPIRED)) from exc
-    upload.artifacts[:0] = carried
-    upload.adapter = upload.adapter or registry.get_adapter(data["adapter_key"])
 
 
 def _accepted(adapters) -> str:
@@ -423,6 +370,8 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None) -> SourceAd
         adapter = registry.detect_adapter(artifacts)
     except SourceRevisionError as exc:
         raise ScanStoreError(422, refusal_detail(exc)) from exc
+    except OSError as exc:
+        raise _unreadable(artifacts) from exc
     if adapter is None:
         raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(registry.list_adapters())))
     return adapter
@@ -443,32 +392,23 @@ def _owned_tokens(owner: ScanOwner) -> list[str]:
     return tokens
 
 
-async def _inspect(adapter: SourceAdapter, artifacts: ArtifactSet, check_only: bool) -> SourceScan | DraftSession:
-    """The scan of a whole set. An export set short of a file, holding a file it should not,
-    that the reader refuses, or sent only to be checked stays a draft (token and owner
-    filled in by the caller) so the user can add or take out files."""
-    check = getattr(adapter, "check", None)
-    if check is None:
-        try:
-            return await asyncio.to_thread(adapter.inspect, artifacts)
-        except (ScanError, SourceRevisionError) as exc:
-            raise ScanStoreError(422, refusal_detail(exc)) from exc
+def _unreadable(artifacts: ArtifactSet) -> ScanStoreError:
+    """The stored upload vanished or became unreadable on disk while it was being read."""
+    return ScanStoreError(422, t(UNREADABLE, name=", ".join(f'"{a.original_name}"' for a in artifacts)))
+
+
+async def _inspect(adapter: SourceAdapter, artifacts: ArtifactSet) -> SourceScan:
+    """The read-only scan of the uploaded file; a file the reader refuses is refused here."""
     try:
-        checked = await asyncio.to_thread(check, artifacts)
-    except SourceRevisionError as exc:
+        return await asyncio.to_thread(adapter.inspect, artifacts)
+    except (ScanError, SourceRevisionError) as exc:
         raise ScanStoreError(422, refusal_detail(exc)) from exc
-    error = ""
-    if checked.complete and not check_only:
-        try:
-            return await asyncio.to_thread(adapter.inspect, artifacts)
-        except (ScanError, SourceRevisionError) as exc:
-            error = str(exc)
-    return DraftSession("", ("", None), adapter.key, artifacts, checked, error, datetime.now(timezone.utc))
+    except OSError as exc:
+        raise _unreadable(artifacts) from exc
 
 
-async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> ScanSession | DraftSession:
-    """Store and inspect an upload, or keep an unfinished export set as a draft. The owner's
-    previous scan or draft is replaced on success, except a file of several companies,
+async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> ScanSession:
+    """Store and inspect an upload of one file. The owner's previous scan is replaced on success, except a file of several companies,
     which sits beside the others of its person."""
     purge_expired()
     token = secrets.token_urlsafe(32)
@@ -478,17 +418,11 @@ async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> 
     directory.mkdir(mode=0o700)
     try:
         upload = await _receive(files, directory)
-        if upload.draft:
-            _add_draft(upload, directory, owner)
         artifacts = upload.artifacts
-        if upload.draft and upload.adapter is not None and hasattr(upload.adapter, "check"):
-            adapter = upload.adapter            # a draft is checked, never refused, for what it holds
-        else:
-            adapter = _recognise(artifacts, upload.adapter)
-        result = await _inspect(adapter, artifacts, upload.check_only)
+        adapter = _recognise(artifacts, upload.adapter)
+        result = await _inspect(adapter, artifacts)
         previous = [] if owner[0] == SEVERAL else _owned_tokens(owner)
         expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
-        draft = result if isinstance(result, DraftSession) else None
         try:
             _write_json(directory / "scan.json", {
                 "owner": _owner_json(owner),
@@ -496,9 +430,8 @@ async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> 
                 "artifacts": [{"original_name": a.original_name, "stored_name": a.path.name,
                                "size_bytes": a.size_bytes, "sha256": a.sha256} for a in artifacts],
                 "expires_at": expires_at,
-                "scan": None if draft else _scan_json(result),
+                "scan": _scan_json(result),
                 "decisions": None,
-                "draft": draft is not None,
             })
         except OSError as exc:
             raise ScanStoreError(500, t(STORE_FAILED)) from exc
@@ -508,17 +441,15 @@ async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> 
     for old in previous:
         _discard(root / old)
     expires = datetime.fromtimestamp(expires_at, timezone.utc)
-    if draft is not None:
-        return DraftSession(token, owner, adapter.key, artifacts, draft.check, draft.error, expires)
     return ScanSession(token, owner, adapter.key, artifacts, result, None, expires)
 
 
 @dataclass(frozen=True)
 class SeveralUpload:
     """A Move several companies upload: its Prepared by, and per file, in the order sent,
-    the file's name and its scan, the draft it would begin, or why it could not be read."""
+    the file's name and its scan or why it could not be read."""
     prepared_by: str
-    files: list[tuple[str, ScanSession | DraftSession | ScanStoreError]]
+    files: list[tuple[str, ScanSession | ScanStoreError]]
 
 
 async def _file_parts(source: str, artifact: Artifact) -> AsyncIterator[UploadPart]:
@@ -556,8 +487,8 @@ async def create_several(files: AsyncIterable[UploadPart], *, owner: ScanOwner) 
                 prepared_by = await _read_text(part.chunks, t("migration.err_prepared_by_too_long", max=200),
                                                limit=4 * 200)
             elif part.name == "files" and part.filename:
-                if len(received) >= MAX_ARTIFACTS:
-                    raise ScanStoreError(422, t("migration.several_too_many", count=MAX_ARTIFACTS))
+                if len(received) >= MAX_SEVERAL_FILES:
+                    raise ScanStoreError(422, t("migration.several_too_many", count=MAX_SEVERAL_FILES))
                 adapter = registry.get_adapter(source) if source else None
                 try:
                     artifact = await _stream_file(part, staging / f"artifact-{len(received) + 1}",
@@ -573,7 +504,7 @@ async def create_several(files: AsyncIterable[UploadPart], *, owner: ScanOwner) 
                     pass
         if not received:
             raise ScanStoreError(422, t(CHOOSE_FILE))
-        results: list[tuple[str, ScanSession | DraftSession | ScanStoreError]] = []
+        results: list[tuple[str, ScanSession | ScanStoreError]] = []
         for item in received:
             if isinstance(item, tuple):
                 results.append(item)
@@ -601,8 +532,6 @@ def _directory(token: str) -> Path:
 def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
     try:
         data = json.loads((directory / "scan.json").read_text())
-        if data.get("draft"):
-            raise ScanStoreError(410, t(EXPIRED))      # a draft is added to, never analysed
         session = _session_from_json(token, directory, data)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         _discard(directory)
@@ -617,20 +546,6 @@ def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
 
 def load_scan(token: str, *, owner: ScanOwner) -> ScanSession:
     return _read(token, _directory(token), owner)
-
-
-def draft_files(token: str, *, owner: ScanOwner) -> tuple[str, ArtifactSet]:
-    """The source and files of the owner's open draft, to be sent on as they are; a draft
-    that is not theirs, has expired, or cannot be read reads as expired."""
-    directory = _directory(token)
-    try:
-        data = json.loads((directory / "scan.json").read_text())
-        if (not data.get("draft") or data["owner"] != _owner_json(owner)
-                or float(data["expires_at"]) <= _now()):
-            raise ScanStoreError(410, t(EXPIRED))
-        return str(data["adapter_key"]), _artifacts_from_json(directory, data)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ScanStoreError(410, t(EXPIRED)) from exc
 
 
 def scan_owner(token: str) -> ScanOwner:

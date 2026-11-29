@@ -1,10 +1,11 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Export-set source adapters: one export set in, one CIF manifest out. Each source
-names its reader, the records its reader counts but does not carry, and its display name.
+"""Book source adapters: one source file in, one CIF manifest out. Each source names its
+one artifact spec, its reader, the records its reader counts but does not carry, and its
+display name.
 
-Every step that reads the set passes one conversion boundary: a value the reader cannot
-convert (CONVERSION_ERRORS) refuses the set as damaged, in the user's language, never as a
+Every step that reads the file passes one conversion boundary: a value the reader cannot
+convert (CONVERSION_ERRORS) refuses the file as damaged, in the user's language, never as a
 server error."""
 
 from __future__ import annotations
@@ -43,14 +44,14 @@ DAMAGED = "migration.err_export_damaged"
 T = TypeVar("T")
 
 
-class ExportSetAdapter:
-    """One source read from its export set. A subclass names the source."""
+class BookSourceAdapter:
+    """One source read into a Book from its one native file. A subclass names the source."""
     key: str
     display_name: str
     accepts_key: str
     read: Callable[[ArtifactSet], Book]            # the source's reader
-    matches: Callable[[ArtifactSet], bool]         # whether any uploaded file is laid out as this source's
-    check_files: Callable[[ArtifactSet], files.SetCheck]  # the upload against the source's export checklist
+    matches: Callable[[ArtifactSet], bool]         # whether the uploaded file is laid out as this source's
+    artifact_specs: tuple[ArtifactSpec, ...]       # the source's one native file
     adapter_version = "1"
     # Records the export counts but no migration carries, by coverage label, and the catalog
     # note that says why for any of them.
@@ -58,17 +59,8 @@ class ExportSetAdapter:
     notes: dict[str, str] = {}
 
     @property
-    def artifact_specs(self) -> tuple[ArtifactSpec, ...]:
-        return (ArtifactSpec("export_set", f"{self.display_name} export files", (".csv", ".txt", ".xlsx", ".zip"),
-                             files.LIMITS.file_bytes),)
-
-    @property
     def accepts(self) -> str:
         return t(self.accepts_key)
-
-    def checklist(self) -> files.SetCheck:
-        """Every file the source exports for a migration, before any is uploaded."""
-        return self.check([])
 
     def _guarded(self, step: Callable[[], T]) -> T:
         """The conversion boundary every step that reads the set passes."""
@@ -99,10 +91,6 @@ class ExportSetAdapter:
 
     def detect(self, artifacts: ArtifactSet) -> DetectionResult:
         return DetectionResult(self._guarded(lambda: self.matches(artifacts)))
-
-    def check(self, artifacts: ArtifactSet) -> files.SetCheck:
-        """The upload against the source's export checklist."""
-        return self._guarded(lambda: self.check_files(artifacts))
 
     def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
         book, ledger = self._read(artifacts, FULL)
@@ -143,30 +131,31 @@ class ExportSetAdapter:
         return self._guarded(lambda: expectations_from(book, ledger))
 
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
-        """An export set carries no attachments."""
+        """A book source file carries no attachments."""
         raise ScanError(t("migration.err_attachment_not_found"))
 
 
-class XeroAdapter(ExportSetAdapter):
+class XeroAdapter(BookSourceAdapter):
     key = xero.SOURCE_SYSTEM
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
     skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
-    check_files = staticmethod(xero.check)
+    artifact_specs = (ArtifactSpec("export_set", "Xero export (.zip)", (".zip", ".csv", ".txt", ".xlsx"),
+                                   files.LIMITS.file_bytes),)
 
 
-class QuickBooksOnlineAdapter(ExportSetAdapter):
+class QuickBooksOnlineAdapter(BookSourceAdapter):
     key = qbo.SOURCE_SYSTEM
     display_name = qbo.SOURCE_NAME
     accepts_key = "migration.qbo_accepts"
     read = staticmethod(qbo.read_qbo)
     matches = staticmethod(qbo.matches)
-    check_files = staticmethod(qbo.check)
+    artifact_specs = (ArtifactSpec("export_zip", "QuickBooks Online export (.zip)", (".zip",), files.LIMITS.file_bytes),)
 
 
-class Sage50Adapter(ExportSetAdapter):
+class Sage50Adapter(BookSourceAdapter):
     key = sage50.SOURCE_SYSTEM
     display_name = sage50.SOURCE_NAME
     accepts_key = "migration.sage50_accepts"
@@ -186,7 +175,8 @@ class Sage50Adapter(ExportSetAdapter):
              sage50.REFUND: "migration.sage50_refund_note", sage50.PREPAYMENT: "migration.sage50_prepayment_note",
              sage50.UNMATCHED: "migration.sage50_unmatched_note"}
     matches = staticmethod(sage50.matches)
-    check_files = staticmethod(sage50.check)
+    artifact_specs = (ArtifactSpec("export_set", "Sage 50 export (.zip)", (".zip", ".csv", ".txt", ".xlsx"),
+                                   files.LIMITS.file_bytes),)
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
         """The books in the chosen currency, every amount checked against it; before one is chosen,

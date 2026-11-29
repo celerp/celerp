@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Email a client the export checklist of a migration source, and bring the files the
+"""Email a client how to export a migration source's one file, and bring the file the
 client uploads into the migration upload.
 
 The client's browser encrypts each file with a key that travels only in the emailed link
 and in this installation, so the cloud stores files it cannot read. Files are read here:
 downloaded, authenticated and decrypted, then handed to the scan store as one upload,
-or added to the draft already open, exactly as if they had been chosen on the page.
+exactly as if it had been chosen on the page.
 """
 from __future__ import annotations
 
@@ -60,20 +60,17 @@ async def _cloud(method: str, path: str, **kw) -> dict:
 
 async def send_request(*, operation_id: uuid.UUID, firm_name: str, client_name: str,
                        recipient: str, reply_to: str, source: str) -> dict:
-    """Email the client the files ``source`` asks for, each with the menu and dates to
-    export. A retry of the same ``operation_id`` sends the same key, so a link already
+    """Email the client the one file ``source`` reads and how to export it. A retry of the same ``operation_id`` sends the same key, so a link already
     emailed still opens the request."""
     adapter = get_adapter(source)
-    checklist = getattr(adapter, "checklist", None)
-    if checklist is None:
-        name = adapter.display_name if adapter is not None else source
-        raise HTTPException(status_code=422, detail=t("migration.err_name_has_no_list_files_export", name=name))
+    if adapter is None:
+        raise HTTPException(status_code=422, detail=t("migration.err_source_unavailable"))
+    (spec,) = adapter.artifact_specs
     payload = {"operation_id": str(operation_id), "firm_name": required_text(firm_name, "firm name"),
                "client_name": required_text(client_name, "client name"),
                "recipient": required_email(recipient, "client email"), "reply_to": required_email(reply_to, "reply-to email"),
                "source": adapter.key,
-               "items": [{"label": i["label"], "menu": i["menu"], "range": "" if i["range"] == "--" else i["range"]}
-                         for i in checklist().view()["items"] if i["status"] != "not_needed"]}
+               "items": [{"label": spec.label, "menu": adapter.accepts, "range": ""}]}
     key = await asyncio.to_thread(files.export_request_key, operation_id)
     if key is None:
         key = encode_key(os.urandom(32))
@@ -150,9 +147,8 @@ async def _text_part(value: str) -> AsyncIterator[bytes]:
     yield value.encode()
 
 
-async def add_files(request_id: uuid.UUID, draft_token: str | None, *, owner: store.ScanOwner):
-    """Read every file the client uploaded and add them to the migration upload, or to the
-    owner's open draft. Nothing is added unless every file is read."""
+async def add_files(request_id: uuid.UUID, *, owner: store.ScanOwner):
+    """Read the file the client uploaded and scan it as the owner's migration upload."""
     row = await _row(request_id)
     uploaded = [f for f in row.get("files") or [] if isinstance(f, dict)]
     if not uploaded:
@@ -170,8 +166,6 @@ async def add_files(request_id: uuid.UUID, draft_token: str | None, *, owner: st
 
         async def parts():
             yield store.UploadPart("source", None, _text_part(str(row.get("source") or "")))
-            if draft_token:
-                yield store.UploadPart("draft", None, _text_part(draft_token))
             for f, path in plain:
                 yield store.UploadPart("files", str(f.get("name") or "file"), _chunks(path))
 

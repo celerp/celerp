@@ -34,7 +34,6 @@ from ui.i18n import t
 SOURCE_SYSTEM = "quickbooks_online"
 
 SOURCE_NAME = "QuickBooks Online"
-WARNING_KEY = "migration.export_warning_qbo"
 
 
 def _report(title: str) -> str:
@@ -43,8 +42,7 @@ def _report(title: str) -> str:
 
 def _yearly(kind: str, label: str, columns: frozenset[str]) -> Layout:
     """A transaction report: every date, in one file or a file per period that join."""
-    return Layout(kind, label, columns, title=label, many=True, joined=True, menu=_report(label),
-                  range_key="migration.export_range_by_year")
+    return Layout(kind, label, columns, title=label, many=True, joined=True, menu=_report(label))
 
 
 ACCOUNTS = Layout("accounts", "Account List", frozenset({"account", "type", "detail type"}), title="Account List",
@@ -54,7 +52,7 @@ CUSTOMERS = Layout("customers", "Customer Contact List", frozenset({"customer", 
 VENDORS = Layout("vendors", "Vendor Contact List", frozenset({"vendor", "email"}), title="Vendor Contact List",
                  menu=_report("Vendor Contact List"))
 PRODUCTS = Layout("products", "Product/Service List", frozenset({"product/service", "type"}),
-                  title="Product/Service List", menu=_report("Product/Service List"), optional=True)
+                  title="Product/Service List", menu=_report("Product/Service List"))
 JOURNAL = _yearly("journal", "Journal", frozenset({
     "date", "transaction type", "num", "name", "account", "debit", "credit"}))
 _LINES = frozenset({"date", "transaction type", "num", "product/service", "qty", "amount", "account"})
@@ -65,13 +63,11 @@ RECEIVED = _yearly("received", "Invoices and Received Payments", frozenset({
 APPLIED = _yearly("applied", "Bills and Applied Payments", frozenset({
     "date", "transaction type", "num", "vendor", "amount"}))
 TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"debit", "credit"}), title="Trial Balance",
-                       many=True, menu=_report("Trial Balance"), range_key="migration.export_range_tb_year_end")
+                       many=True, menu=_report("Trial Balance"))
 AR_AGING = Layout("ar_aging", "A/R Aging Detail", frozenset({"transaction type", "num", "customer", "open balance"}),
-                  title="A/R Aging Detail", menu=_report("A/R Aging Detail"),
-                  range_key="migration.export_range_last_day")
+                  title="A/R Aging Detail", menu=_report("A/R Aging Detail"))
 AP_AGING = Layout("ap_aging", "A/P Aging Detail", frozenset({"transaction type", "num", "vendor", "open balance"}),
-                  title="A/P Aging Detail", menu=_report("A/P Aging Detail"),
-                  range_key="migration.export_range_last_day")
+                  title="A/P Aging Detail", menu=_report("A/P Aging Detail"))
 LAYOUTS = (ACCOUNTS, CUSTOMERS, VENDORS, PRODUCTS, JOURNAL, SALES, PURCHASES, RECEIVED, APPLIED, TRIAL_BALANCE,
            AR_AGING, AP_AGING)
 
@@ -372,13 +368,7 @@ def _dates(tables: list[Table]) -> DateReader:
 
 
 def _check(tables: list[Table], strangers: list[Stranger]) -> SetCheck:
-    return check_set(tables, strangers, LAYOUTS, _required(tables), decider=JOURNAL, source=SOURCE_NAME,
-                     warning_key=WARNING_KEY)
-
-
-def check(artifacts: ArtifactSet) -> SetCheck:
-    """The upload checked against the QuickBooks Online export checklist."""
-    return _check(*read_set(artifacts, LAYOUTS))
+    return check_set(tables, strangers, LAYOUTS, _required(tables), source=SOURCE_NAME)
 
 
 def read_qbo(artifacts: ArtifactSet) -> Book:

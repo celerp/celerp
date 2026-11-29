@@ -30,32 +30,27 @@ from ui.i18n import t
 SOURCE_SYSTEM = "xero"
 
 SOURCE_NAME = "Xero"
-WARNING_KEY = "migration.export_warning_xero"
 
 CHART = Layout("chart", "Chart of accounts", frozenset({"code", "name", "type", "tax code"}),
                menu="Accounting > Chart of accounts > Export")
 CONTACTS = Layout("contacts", "Contacts", frozenset({"contactname", "firstname", "lastname"}),
                   menu="Contacts > All contacts > Export")
 ITEMS = Layout("items", "Inventory items", frozenset({"itemcode", "itemname"}),
-               menu="Business > Products and services > Export", optional=True)
+               menu="Business > Products and services > Export")
 DOCUMENTS = Layout("documents", "Invoices and bills", frozenset({
     "contactname", "invoicenumber", "invoicedate", "total", "description", "quantity", "unitamount",
     "accountcode", "taxtype", "currency", "type", "status"}), many=True,
-    menu="Business > Invoices > Export, and Business > Bills to pay > Export",
-    range_key="migration.export_range_all_documents")
+    menu="Business > Invoices > Export, and Business > Bills to pay > Export")
 LEDGER = Layout("ledger", "General Ledger", frozenset({
     "journal number", "date", "source", "account code", "debit", "credit"}),
-    menu="Accounting > Reports > General Ledger > Export", range_key="migration.export_range_ledger")
+    menu="Accounting > Reports > General Ledger > Export")
 TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"account code", "account"}),
-                       title="Trial Balance", many=True, menu="Accounting > Reports > Trial Balance > Export",
-                       range_key="migration.export_range_tb_months")
+                       title="Trial Balance", many=True, menu="Accounting > Reports > Trial Balance > Export")
 AGED_RECEIVABLES = Layout("aged_receivable", "Aged Receivables Detail", frozenset({"invoice number", "total"}),
                           title="Aged Receivables Detail",
-                          menu="Accounting > Reports > Aged Receivables Detail > Export",
-                          range_key="migration.export_range_last_day")
+                          menu="Accounting > Reports > Aged Receivables Detail > Export")
 AGED_PAYABLES = Layout("aged_payable", "Aged Payables Detail", frozenset({"invoice number", "total"}),
-                       title="Aged Payables Detail", menu="Accounting > Reports > Aged Payables Detail > Export",
-                       range_key="migration.export_range_last_day")
+                       title="Aged Payables Detail", menu="Accounting > Reports > Aged Payables Detail > Export")
 LAYOUTS = (CHART, CONTACTS, ITEMS, DOCUMENTS, LEDGER, TRIAL_BALANCE, AGED_RECEIVABLES, AGED_PAYABLES)
 
 # Xero account type -> (account type, control)
@@ -306,13 +301,7 @@ def _dates(tables: list[Table]) -> DateReader:
 
 
 def _check(tables: list[Table], strangers: list[Stranger]) -> SetCheck:
-    return check_set(tables, strangers, LAYOUTS, _required(tables), decider=LEDGER, source=SOURCE_NAME,
-                     warning_key=WARNING_KEY)
-
-
-def check(artifacts: ArtifactSet) -> SetCheck:
-    """The upload checked against the Xero export checklist."""
-    return _check(*read_set(artifacts, LAYOUTS))
+    return check_set(tables, strangers, LAYOUTS, _required(tables), source=SOURCE_NAME)
 
 
 def _settles(book: Book) -> None:

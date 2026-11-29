@@ -1,11 +1,11 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Ask Celerp's team to move a client: the export set open on the upload page goes to the
+"""Ask Celerp's team to move a client: the file scanned on the upload page goes to the
 cloud, the team reads it, runs the migration and sends the company copy back through
 the normal send of a company copy, and the firm sees each request's status here.
 
-Unlike a client's export request, these files are sent readable: the team has to read
-them to do the move. The cloud stores them encrypted at rest and deletes them when the
+Unlike a client's export request, the file is sent readable: the team has to read it to
+do the move. The cloud stores it encrypted at rest and deletes it when the
 request closes or 30 days after it was sent. The page says so before anything is sent.
 """
 from __future__ import annotations
@@ -15,9 +15,6 @@ import uuid
 
 from fastapi import HTTPException
 
-from celerp.accounting_roles import refusal_detail
-from celerp.importers.adapters.base import SourceRevisionError
-from celerp.importers.adapters.registry import get_adapter
 from celerp.services import migration_scan_store as store
 from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.migration_export_requests import required_email, required_text
@@ -25,7 +22,7 @@ from ui.i18n import t
 
 ACCOUNT_NEEDED = "migration.move_account_needed"
 UNCONFIRMED = "migration.move_unconfirmed"
-NO_SET = "migration.err_no_export_set"
+FILE_FIRST = "migration.err_upload_file_first"
 UPLOAD_S = 600
 
 
@@ -34,27 +31,18 @@ async def _cloud(method: str, path: str, **kw) -> dict:
 
 
 async def send(*, operation_id: uuid.UUID, firm_name: str, client_name: str, reply_to: str,
-               draft_token: str, owner: store.ScanOwner) -> dict:
-    """Send the owner's open export set to the team. Only a whole set is sent. A retry of
-    the same ``operation_id`` continues the same request and uploads only the files the
-    cloud does not hold yet, so an interrupted send resumes and the team is told once."""
+               scan_token: str, owner: store.ScanOwner) -> dict:
+    """Send the owner's open scan's file to the team. A retry of the same ``operation_id``
+    continues the same request and uploads the file only when the cloud does not hold it
+    yet, so an interrupted send resumes and the team is told once."""
     payload = {"operation_id": str(operation_id), "firm_name": required_text(firm_name, "firm name"),
                "client_name": required_text(client_name, "client name"), "reply_to": required_email(reply_to, "reply-to email")}
-    if not (draft_token or "").strip():
-        raise HTTPException(status_code=422, detail=t(NO_SET))
-    adapter_key, artifacts = await asyncio.to_thread(store.draft_files, draft_token, owner=owner)
-    adapter = get_adapter(adapter_key)
-    check = getattr(adapter, "check", None)
-    if check is None or not artifacts:
-        raise HTTPException(status_code=422, detail=t(NO_SET))
     try:
-        checked = await asyncio.to_thread(check, artifacts)
-    except SourceRevisionError as exc:
-        raise HTTPException(status_code=422, detail=refusal_detail(exc)) from None
-    if not checked.complete:
-        raise HTTPException(status_code=422, detail=t(
-            "migration.err_finish_export_set", problems=" ".join(checked.problems)))
-    created = await _cloud("POST", "/move-requests", payload={**payload, "source": adapter.key}, expected=201)
+        session = await asyncio.to_thread(store.load_scan, (scan_token or "").strip(), owner=owner)
+    except store.ScanStoreError:
+        raise HTTPException(status_code=422, detail=t(FILE_FIRST)) from None
+    artifacts = session.artifacts
+    created = await _cloud("POST", "/move-requests", payload={**payload, "source": session.adapter_key}, expected=201)
     request_id = uuid.UUID(str(created.get("id")))
     if created.get("status") == "uploading":
         held = {str(f.get("name")) for f in (await _row(request_id)).get("files") or []}
