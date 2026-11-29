@@ -57,11 +57,15 @@ async def test_a_real_date_is_saved_and_shown(client, doc_type):
 @pytest.mark.parametrize("doc_type", TYPES)
 async def test_the_snapshot_import_door_refuses_a_non_date_too(client, doc_type):
     hd = await register(client)
-    r = await client.post("/docs/import", json={"entity_id": "doc:SUB-X", "event_type": "doc.created",
-                                                "data": _body(doc_type, start_date="kk"), "source": "import",
-                                                "idempotency_key": "kk-1"}, headers=hd)
-    assert r.status_code in (404, 405, 422), r.text
-    assert r.status_code != 200
+    snapshot = {"entity_id": "doc:SUB-X", "event_type": "doc.created", "data": _body(doc_type, start_date="kk"),
+                "source": "import", "idempotency_key": "date-import"}
+    r = await client.post("/docs/import", json=snapshot, headers=hd)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["ctx"]["error"]["detail"]["message_key"] == "error.business_date_invalid"
+    snapshot["data"]["start_date"] = "2026-12-01"
+    r = await client.post("/docs/import", json=snapshot, headers=hd)
+    assert r.status_code == 200, r.text
+    assert (await template(client, hd, r.json()["id"]))["start_date"] == "2026-12-01"
 
 
 async def test_the_schedule_page_refuses_a_non_date_and_stores_nothing(owner_ui, monkeypatch):
