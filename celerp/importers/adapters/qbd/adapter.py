@@ -28,14 +28,16 @@ class QbdAdapter(ChosenCurrencyAdapter):
         return len(artifacts) == 1 and qbd.matches(artifacts[0])
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
-        """The shared coverage, and as blockers each table's records openqbw could not read and the
-        row pages it could not decode (their records may belong to any table)."""
-        unread = [(t("migration.qbd_rejected_label", table=table), count, "migration.qbd_rejected_note")
-                  for table, count in ledger.book.rejected.items()]
-        if ledger.book.unread_pages:
-            unread.append((t("migration.qbd_unread_pages_label"), ledger.book.unread_pages,
-                           "migration.qbd_unread_pages_note"))
-        blockers = [CIFCoverageEntry(source_type=label, count=count, note=t(note),
-                                     coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER)
-                    for label, count, note in unread]
-        return sorted(super()._coverage(ledger) + blockers, key=lambda r: r.source_type)
+        """The shared coverage, each table's records openqbw could not read as blockers, and the row
+        pages it could not decode as a note: their records may belong to any table, but every
+        account's balance tied to the file's, so nothing they held posts to the books unseen."""
+        book = ledger.book
+        rows = [CIFCoverageEntry(source_type=t("migration.qbd_rejected_label", table=table), count=count,
+                                 note=t("migration.qbd_rejected_note"),
+                                 coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER)
+                for table, count in book.rejected.items()]
+        if book.unread_pages:
+            rows.append(CIFCoverageEntry(source_type=t("migration.qbd_unread_pages_label"), count=book.unread_pages,
+                                         note=t("migration.qbd_unread_pages_note"),
+                                         coverage_class=CoverageClass.UNSUPPORTED_NONFINANCIAL))
+        return sorted(super()._coverage(ledger) + rows, key=lambda r: r.source_type)

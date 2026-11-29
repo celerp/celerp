@@ -335,10 +335,13 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
 
 def test_qbd_undecoded_pages_in_coverage(tmp_path, monkeypatch):
     """Row pages openqbw could not decode may hold records of any table: they are listed as one
-    blocker with the number of pages, and the books still read when every balance ties."""
+    note with the number of pages, and the books still read when every balance ties."""
     _serve(monkeypatch, unresolved=[7, 9])
-    rows = [r for r in _coverage(tmp_path, QBW, SYNTHETIC_QBW).values() if r.coverage_class == BLOCKER]
-    assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_unread_pages_label"), 2)]
+    coverage = _coverage(tmp_path, QBW, SYNTHETIC_QBW)
+    assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
+    note = coverage[t("migration.qbd_unread_pages_label")]
+    assert (note.count, note.coverage_class) == (2, CoverageClass.UNSUPPORTED_NONFINANCIAL)
+    assert note.note == t("migration.qbd_unread_pages_note")
 
 
 def _with_inventory(target_id: int, ending: str) -> dict:
@@ -486,7 +489,10 @@ def test_qbd_real_company_ties_to_its_trial_balance(tmp_path):
     assert {k: v for k, v in posted.items() if k not in closing} == \
         {k: v for k, v in expected.items() if k not in closing}
     assert sum(v for k, v in posted.items() if k in closing) == sum(v for k, v in expected.items() if k in closing)
-    assert not [r for r in _coverage(tmp_path).values() if r.coverage_class == BLOCKER]
+    coverage = _coverage(tmp_path)
+    assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
+    note = coverage[t("migration.qbd_unread_pages_label")]
+    assert (note.count, note.coverage_class) == (89, CoverageClass.UNSUPPORTED_NONFINANCIAL)
 
 
 @real_company
