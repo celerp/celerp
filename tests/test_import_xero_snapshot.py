@@ -222,9 +222,7 @@ async def _run_out(client, fetch_id: str, headers: dict, now: datetime, base: st
 
 def _parts_gone(token: str | None) -> None:
     from celerp.services import migration_scan_store as store
-    assert token
-    with pytest.raises(store.ScanStoreError):
-        store.scan_owner(token)
+    assert token and not (store._scans_root() / token).exists()
 
 
 def _snapshot_files(root) -> list:
@@ -1065,3 +1063,59 @@ async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_
     assert owed and owed <= {name for name, *_ in build.CUSTOMERS}
 
     await assert_rebuilds_from_ledger(real_engine, run.company_id)
+
+
+async def test_xero_snapshot_start_replaces_an_ended_fetch_and_yields_to_a_racing_start(
+        real_engine, real_client, relay, data_dir):
+    from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+
+    boss, _, headers = await _company_owner(real_engine)
+    owner_key = ("user", boss)
+
+    # A start after a failed fetch takes its place and deletes the pages that fetch left.
+    left = store.reserve(owner_key)
+    async with maker(real_engine)() as s:
+        ended = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
+                                         status="failed", scan_owner=store.owner_json(owner_key), scan_token=left)
+        s.add(ended)
+        await s.commit()
+        fetch_id = str(ended.id)
+    started = await real_client.post(BASE, headers=headers)
+    assert started.status_code in (200, 201), started.text
+    assert started.json()["fetch_id"] == fetch_id and started.json()["status"] == "signing_in"
+    _parts_gone(left)
+    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+    assert stopped.json()["status"] == "stopped", stopped.text
+
+    # Another start takes the fetch while ours asks the relay: ours closes the Xero access
+    # it opened, deletes the scan it reserved and shows the winner's fetch.
+    reserved: list[str] = []
+    winners: list[dict] = []
+    real_reserve, real_cloud = store.reserve, fetching._cloud
+
+    def reserve(owner):
+        reserved.append(real_reserve(owner))
+        return reserved[-1]
+
+    async def cloud(method, path, **kw):
+        if method == "POST" and not winners:
+            winners.append({})
+            won = await real_client.post(BASE, headers=headers)
+            assert won.status_code in (200, 201), won.text
+            winners[0] = won.json()
+        return await real_cloud(method, path, **kw)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(store, "reserve", reserve)
+        mp.setattr(fetching, "_cloud", cloud)
+        lost = await real_client.post(BASE, headers=headers)
+    assert lost.status_code == 200, lost.text
+    ours, theirs = reserved
+    winner = (await _row(real_engine, fetch_id))
+    assert lost.json()["fetch_id"] == winners[0]["fetch_id"] == fetch_id and lost.json()["status"] == "signing_in"
+    assert relay.last != winner.cloud_id and relay.fetches[relay.last]["status"] == "closed"
+    assert relay.fetches[winner.cloud_id]["status"] == "signing_in"
+    _parts_gone(ours)
+    assert winner.scan_token == theirs and store.read_parts(theirs, owner=owner_key) == {}
