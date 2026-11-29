@@ -66,6 +66,11 @@ CHOOSE_FILE = "migration.choose_file"
 SOURCE_MISSING = "migration.err_source_file_missing"
 ONE_FILE = "migration.err_upload_one_file"
 UNREADABLE = "migration.err_export_unreadable"
+XERO = "xero"
+XERO_UPLOADED = "migration.err_xero_uploaded"
+RESERVED_TTL_SECONDS = 30 * 24 * 3600  # a Xero fetch runs for up to 30 days before it closes itself
+_RESERVED = "reserved.json"
+_PARTS = "parts"
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 _STORED_RE = re.compile(r"artifact-\d+")
 _SOURCE_KEY_MAX = 200
@@ -357,10 +362,11 @@ def _accepted(adapters) -> str:
     return ", ".join(f"{s.label} ({', '.join(s.extensions)})" for a in adapters for s in a.artifact_specs)
 
 
-def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None) -> SourceAdapter:
+def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched: bool) -> SourceAdapter:
     """The adapter that reads the upload. A recognised source saved at a file format
     revision its adapter does not read is refused with that adapter's own message.
-    A refusal names the uploaded file and the files that are accepted."""
+    A refusal names the uploaded file and the files that are accepted. A Xero snapshot
+    is read only when Celerp fetched it by the Xero sign-in (*fetched*), never from an upload."""
     names = ", ".join(f'"{a.original_name}"' for a in artifacts)
     try:
         if chosen is not None:
@@ -374,6 +380,8 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None) -> SourceAd
         raise _unreadable(artifacts) from exc
     if adapter is None:
         raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(registry.list_adapters())))
+    if adapter.key == XERO and not fetched:
+        raise ScanStoreError(422, t(XERO_UPLOADED))
     return adapter
 
 
@@ -411,17 +419,32 @@ async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> 
     """Store and inspect an upload of one file. The owner's previous scan is replaced on success, except a file of several companies,
     which sits beside the others of its person."""
     purge_expired()
+    token, directory = _new_directory()
+    try:
+        upload = await _receive(files, directory)
+    except BaseException:
+        _discard(directory)
+        raise
+    return await _store_scan(token, directory, upload.artifacts, upload.adapter, owner=owner, fetched=False)
+
+
+def _new_directory() -> tuple[str, Path]:
     token = secrets.token_urlsafe(32)
     root = _scans_root()
     _private_dir(root)
     directory = root / token
     directory.mkdir(mode=0o700)
+    return token, directory
+
+
+async def _store_scan(token: str, directory: Path, artifacts: ArtifactSet, chosen: SourceAdapter | None, *,
+                      owner: ScanOwner, fetched: bool) -> ScanSession:
+    """Recognise and inspect the stored file and record the scan; the directory goes on any refusal."""
+    root = _scans_root()
     try:
-        upload = await _receive(files, directory)
-        artifacts = upload.artifacts
-        adapter = _recognise(artifacts, upload.adapter)
+        adapter = _recognise(artifacts, chosen, fetched=fetched)
         result = await _inspect(adapter, artifacts)
-        previous = [] if owner[0] == SEVERAL else _owned_tokens(owner)
+        previous = [] if owner[0] == SEVERAL else [t for t in _owned_tokens(owner) if t != token]
         expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
         try:
             _write_json(directory / "scan.json", {
@@ -442,6 +465,88 @@ async def create_scan(files: AsyncIterable[UploadPart], *, owner: ScanOwner) -> 
         _discard(root / old)
     expires = datetime.fromtimestamp(expires_at, timezone.utc)
     return ScanSession(token, owner, adapter.key, artifacts, result, None, expires)
+
+
+# ── Reserved scans (a file Celerp fetches itself, written part by part) ──────
+
+def reserve(owner: ScanOwner) -> str:
+    """A private scan directory for a file Celerp fetches over time, recorded as the
+    owner's; returns its token. It goes with ``delete_scan`` or, abandoned, with
+    ``purge_expired`` once the longest fetch window has passed."""
+    purge_expired()
+    try:
+        token, directory = _new_directory()
+        try:
+            _private_dir(directory / _PARTS)
+            _write_json(directory / _RESERVED, {"owner": _owner_json(owner),
+                                                "expires_at": _now() + RESERVED_TTL_SECONDS})
+        except BaseException:
+            _discard(directory)
+            raise
+    except OSError as exc:
+        raise ScanStoreError(500, t(STORE_FAILED)) from exc
+    return token
+
+
+def _reserved(token: str, owner: ScanOwner) -> Path:
+    """The reserved directory under *token*, after checking it is *owner*'s."""
+    directory = _directory(token)
+    try:
+        recorded = json.loads((directory / _RESERVED).read_text())["owner"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ScanStoreError(410, t(EXPIRED)) from exc
+    if recorded != _owner_json(owner):
+        raise ScanStoreError(410, t(EXPIRED))
+    return directory
+
+
+def write_part(token: str, name: str, data: bytes, *, owner: ScanOwner) -> None:
+    """Write one part of a reserved scan atomically, replacing a part of the same name.
+    The parts together are capped at ``MAX_AGGREGATE_BYTES``."""
+    parts = _reserved(token, owner) / _PARTS
+    path = parts / _sanitize_name(name)
+    try:
+        held = sum(p.stat().st_size for p in parts.iterdir() if p.is_file() and p != path)
+        if held + len(data) > MAX_AGGREGATE_BYTES:
+            raise ScanStoreError(413, t("migration.err_upload_too_large"))
+        tmp = path.with_name(path.name + ".tmp")
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
+                for start in range(0, len(data), _WRITE_BYTES):
+                    fh.write(data[start:start + _WRITE_BYTES])
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        raise ScanStoreError(500, t(STORE_FAILED)) from exc
+
+
+def read_parts(token: str, *, owner: ScanOwner) -> dict[str, bytes]:
+    """Every part written to a reserved scan so far, by name."""
+    parts = _reserved(token, owner) / _PARTS
+    try:
+        return {p.name: p.read_bytes() for p in sorted(parts.iterdir())
+                if p.is_file() and not p.name.endswith(".tmp")}
+    except OSError as exc:
+        raise ScanStoreError(500, t(STORE_FAILED)) from exc
+
+
+async def scan_reserved(token: str, name: str, *, owner: ScanOwner) -> ScanSession:
+    """Scan the part *name* of a reserved scan as a fetched file, under the same token;
+    the other parts go. A refused file leaves nothing behind."""
+    directory = _reserved(token, owner)
+    source = directory / _PARTS / _sanitize_name(name)
+    stored = directory / "artifact-1"
+    try:
+        os.replace(source, stored)
+        artifact = Artifact(stored, source.name, stored.stat().st_size, file_sha256(stored))
+        _discard(directory / _PARTS)
+        (directory / _RESERVED).unlink()
+    except OSError as exc:
+        _discard(directory)
+        raise ScanStoreError(500, t(STORE_FAILED)) from exc
+    return await _store_scan(token, directory, [artifact], None, owner=owner, fetched=True)
 
 
 @dataclass(frozen=True)
@@ -675,7 +780,12 @@ def purge_expired() -> int:
         try:
             expired = float(json.loads((directory / "scan.json").read_text())["expires_at"]) <= now
         except FileNotFoundError:
-            expired = directory.stat().st_mtime + SCAN_TTL_SECONDS <= now
+            try:
+                expired = float(json.loads((directory / _RESERVED).read_text())["expires_at"]) <= now
+            except FileNotFoundError:
+                expired = directory.stat().st_mtime + SCAN_TTL_SECONDS <= now
+            except (OSError, ValueError, KeyError, TypeError):
+                expired = True
         except (OSError, ValueError, KeyError, TypeError):
             expired = True
         if expired:
