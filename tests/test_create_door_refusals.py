@@ -187,6 +187,33 @@ async def test_work_center_refusal_is_shown():
         assert _signed_out(r), (r.status_code, dict(r.headers))
 
 
+@pytest.mark.parametrize("field,typed,sent", [
+    ("labor_rate", "1234567.89", 1234567.89), ("labor_rate", "", None), ("labor_rate", "abc", None),
+    ("capacity", "2.5", 2.5), ("hours_per_day", "7.5", 7.5), ("hours_per_day", "0", None),
+    ("hours_per_day", "-1", None), ("name", "Bench 2", "Bench 2"), ("notes", "", None), ("name", "", "unsent"),
+])
+async def test_work_center_inline_edit_sends_each_field_as_entered(field, typed, sent):
+    """A cell edit sends its field to the API: numbers read from their text (the labor rate as
+    a typed amount), a working day of zero or less unset, a blank name not sent at all."""
+    patch_wc = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_work_center", new=patch_wc), \
+         patch("ui.api_client.list_work_centers", new=AsyncMock(return_value={"items": []})), \
+         patch("ui.api_client.get_locations", new=AsyncMock(return_value=_LOCATIONS)):
+        r = await _ui("post", f"/manufacturing/work-centers/wc:1/save/{field}", data={"value": typed})
+    assert r.status_code == 200 and 'id="wc-table"' in r.text
+    assert [c.args[1:] for c in patch_wc.await_args_list] == ([] if sent == "unsent" else [("wc:1", {field: sent})])
+
+
+async def test_work_center_labor_rate_no_float_keeps_is_refused_naming_it():
+    patch_wc = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_work_center", new=patch_wc), \
+         patch("ui.api_client.list_work_centers", new=AsyncMock(return_value={"items": []})), \
+         patch("ui.api_client.get_locations", new=AsyncMock(return_value=_LOCATIONS)):
+        r = await _ui("post", "/manufacturing/work-centers/wc:1/save/labor_rate", data={"value": "99999999999999.99"})
+    assert patch_wc.await_count == 0
+    assert "99999999999999.99" in json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+
+
 # ── Reorder to a purchase order (J7) ───────────────────────────────────────
 
 _UNITS = [{"name": "piece", "decimals": 0}, {"name": "kg", "decimals": 2}, {"name": "bag"}]
