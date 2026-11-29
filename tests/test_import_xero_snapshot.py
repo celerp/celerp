@@ -749,6 +749,54 @@ def test_xero_snapshot_lines_not_adding_to_the_total_refused(tmp_path, books, re
     assert str(refused.value) == t(xero.TOTAL, resource=resource, number=number)
 
 
+def _refused(tmp_path, payload) -> str:
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.xero import read_xero
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    return str(refused.value)
+
+
+def _first_journal(payload: dict) -> dict:
+    return payload["pages"]["ManualJournals"][0]["body"]["ManualJournals"][0]
+
+
+def _trial_balance_rows(payload: dict) -> list[dict]:
+    return payload["pages"]["Reports/TrialBalance"][0]["body"]["Reports"][0]["Rows"][1]["Rows"]
+
+
+def test_xero_snapshot_manual_journal_not_balancing_refused(tmp_path, books):
+    """A manual journal whose lines do not sum to zero refuses the snapshot naming the record."""
+    from celerp.importers.adapters.exports import xero
+    payload = build.snapshot(books)
+    _first_journal(payload)["JournalLines"][0]["LineAmount"] += 1
+    assert _refused(tmp_path, payload) == t(xero.FIELD, resource="ManualJournals", index=1, field="JournalLines")
+
+
+def test_xero_snapshot_journal_line_on_an_account_not_in_the_chart_refused(tmp_path, books):
+    """A journal line posting to an account code the chart does not hold refuses the snapshot naming it."""
+    lines = _first_journal(payload := build.snapshot(books))["JournalLines"]
+    lines[0]["AccountCode"] = lines[1]["AccountCode"] = "999"
+    assert _refused(tmp_path, payload) == t("migration.err_export_account_missing", accounts="999")
+
+
+def test_xero_snapshot_trial_balance_row_short_of_cells_refused(tmp_path, books):
+    """A trial balance row with fewer than its five cells refuses the snapshot naming the report."""
+    from celerp.importers.adapters.exports import xero
+    payload = build.snapshot(books)
+    _trial_balance_rows(payload)[0]["Cells"].pop()
+    assert _refused(tmp_path, payload) == t(xero.FIELD, resource="Reports/TrialBalance", index=1, field="Cells")
+
+
+def test_xero_snapshot_trial_balance_account_read_from_its_label_and_missing_refused(tmp_path, books):
+    """A trial balance row without an account id is read by the code in its label; a code the
+    chart does not hold refuses the snapshot, listing the code and the label."""
+    payload = build.snapshot(books)
+    row = _trial_balance_rows(payload)[0]
+    row["Cells"][0] = {"Value": "Old suspense (999)"}
+    assert _refused(tmp_path, payload) == t("migration.err_export_account_missing", accounts="999 Old suspense (999)")
+
+
 async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_client, relay, data_dir, scanned):
     _, _, headers = await _company_owner(real_engine)
 
