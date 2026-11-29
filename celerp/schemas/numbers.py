@@ -32,10 +32,11 @@ def _as_typed(v):
         raise PydanticCustomError(UNKEPT, "a float cannot keep this figure exactly") from None
 
 
-# An amount, price, rate or quantity sent in a request. JSON allows NaN and Infinity, which are
+# An amount, price, rate or quantity sent in a request (the text read first, so non-finite is
+# refused as such before the bound is compared). JSON allows NaN and Infinity, which are
 # never a real figure, and a figure past what the books store (money.MAX_AMOUNT) or one a float
 # would change is none either, so they are refused as invalid input.
-FiniteFloat = Annotated[float, BeforeValidator(_as_typed), Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False)]
+FiniteFloat = Annotated[float, Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
 
 # A quantity that must be more than nothing, such as how much of a component a run uses.
-PositiveFloat = Annotated[float, BeforeValidator(_as_typed), Field(gt=0, lt=_BOUND, allow_inf_nan=False)]
+PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
