@@ -279,6 +279,15 @@ def test_express_buddhist_dates_converted(tmp_path):
     assert _journal(book, "J:JV6902").date == date(2026, 2, 5)
 
 
+@pytest.mark.parametrize("rate, codes", [(Decimal("7.00"), {"VAT 7%"}), (Decimal("0"), set())])
+def test_express_company_vat_rate_is_its_tax_code(rate, codes):
+    """The company's VAT rate is a tax code even before any document charges it; a company
+    without VAT has none."""
+    from celerp.importers.adapters.express.book import read_express
+
+    assert set(read_express({"ISINFO": [{"THINAM": "X", "VATRAT": rate}]}).tax_codes) == codes
+
+
 # ── Reading the books ─────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -304,7 +313,7 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
     assert book.stock["A4-80G"] == (Decimal("300"), Decimal("15000"))
     assert book.stock["PEN-BL"] == (Decimal("1400"), Decimal("7000"))
     assert set(book.locations) == {"MAIN", "WH2"}
-    assert [tc.rate for tc in book.tax_codes.values()] == [Decimal("7")]
+    assert {n: tc.rate for n, tc in book.tax_codes.items()} == {"VAT 7%": Decimal("7")}
 
     assert sorted(j.key for j in book.journals) == ["J:IV6901", "J:IV6902", "J:JV6902", "J:RE6901", "J:RR6901"]
     assert _lines(_journal(book, "J:RE6901")) == [("1120", Decimal("10700")), ("1130", Decimal("-10700"))]
@@ -323,6 +332,8 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
     assert [(ln.item, ln.quantity, ln.unit_price, ln.net) for ln in first.lines] == [
         ("A4-80G", Decimal("100"), Decimal("80"), Decimal("8000")),
         ("PEN-BL", Decimal("400"), Decimal("5"), Decimal("2000"))]
+    assert {(t.code, t.amount) for ln in first.lines for t in ln.taxes} == {
+        ("VAT 7%", Decimal("560")), ("VAT 7%", Decimal("140"))}
     assert [(ln.discount, ln.net) for ln in docs["S:IV6902"].lines] == [(Decimal("500"), Decimal("2000"))]
 
     assert _nonzero(book.trial_balances[build.OPENED]) == OPENING
