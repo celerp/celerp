@@ -639,8 +639,9 @@ def _first_invoice(payload: dict) -> dict:
     lambda p: _first_invoice(p).update(Status="SHIPPED"),
     lambda p: p["progress"].update(Invoices=p["progress"]["Invoices"] - 1),
     lambda p: p["pages"]["Invoices"][0]["body"].update(Invoices=5),
+    lambda p: p["pages"]["Invoices"][0]["body"]["Invoices"].__setitem__(0, "invoice"),
 ], ids=["id-not-string", "id-missing", "amount-not-number", "date-unparseable", "status-unlisted",
-        "pages-short", "page-not-a-list"])
+        "pages-short", "page-not-a-list", "record-not-an-object"])
 def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
     from celerp.importers.adapters.base import ScanError
     from celerp.importers.adapters.exports.xero import read_xero

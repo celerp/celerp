@@ -361,6 +361,21 @@ def test_ptb_refuses_undecodable_text(tmp_path):
         "migration.err_ptb_text", table="Chart", record=2, field="AccountDescription")
 
 
+def test_ptb_directory_past_the_budget_refused_unopened(tmp_path, monkeypatch):
+    """A backup whose zip directory would take more than opening it may hold is refused by name
+    from its end records, before zipfile builds an entry for any member."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.sage50 import book as ptb_book
+
+    def unopened(*args, **kwargs):
+        raise AssertionError("the zip was opened")
+
+    data = build.ptb()
+    monkeypatch.setattr(tabular, "ZIP_METADATA_BUDGET", 100)
+    monkeypatch.setattr(ptb_book.zipfile, "ZipFile", unopened)
+    assert _refusal(tmp_path, data) == t("migration.err_export_archive_too_large", name="Books.ptb")
+
+
 def test_ptb_zip_bomb_refused(tmp_path, monkeypatch):
     """A member whose declared size is past the reader's limit is refused by name before a byte
     of it is inflated."""
