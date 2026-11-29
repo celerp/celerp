@@ -129,7 +129,7 @@ def test_qbd_reads_fixture_to_book(tmp_path):
 def test_qbb_zlib_reads_same_book_as_qbw(tmp_path):
     """A QuickBooks backup of the same company (zlib) reads into the same book as its company file."""
     adapter = _adapter()
-    assert ZLIB in QBB.read_bytes()[:4096]
+    assert QBB.read_bytes().count(ZLIB) == 1
     for d in ("w", "b"):
         (tmp_path / d).mkdir()
     from_qbw, from_qbb = _read(tmp_path / "w"), _read(tmp_path / "b", QBB)
@@ -153,13 +153,99 @@ def test_qbd_detected_by_suffix_and_header(tmp_path):
     assert sorted(e for s in adapter.artifact_specs for e in s.extensions) == [".qbb", ".qbw"]
 
 
+# ── The backup ────────────────────────────────────────────────────────────────
+# A .QBB is a compound file (OLE2) whose stream file_COMPANY_FILE is the company file packed by
+# zlib; its stream Compression_Header names the packing.
+
+COMPANY_STREAM = "file_COMPANY_FILE".encode("utf-16-le")
+SUPERBLOCK = (20, (0xDA7ABA5E).to_bytes(4, "little"))  # where a company file names itself
+PAGE = 4096
+
+
+def _unpack(tmp_path, data: bytes | None = None) -> bytes:
+    from celerp.importers.adapters.qbd import qbb
+
+    source, out = tmp_path / "Company.QBB", tmp_path / "Company.QBW"
+    source.write_bytes(QBB.read_bytes() if data is None else data)
+    qbb.unpack(source, out)
+    return out.read_bytes()
+
+
+def _company_chain(data: bytes) -> tuple[int, int, int]:
+    """Where the backup's company stream starts: the sector size, the stream's first sector and
+    the byte offset of that sector's allocation-table entry (the fixture has one table sector
+    run, so entry n sits n * 4 bytes into it)."""
+    size = 1 << int.from_bytes(data[0x1E:0x20], "little")
+    entry = data.index(COMPANY_STREAM)
+    first = int.from_bytes(data[entry + 116:entry + 120], "little")
+    fat0 = int.from_bytes(data[0x4C:0x50], "little")
+    return size, first, (fat0 + 1) * size + first * 4
+
+
+def test_qbb_unpacks_to_company_file(tmp_path):
+    """The backup unpacks to a company file: whole pages, named as one at its superblock, like the
+    company file it was backed up from."""
+    company = _unpack(tmp_path)
+    at, magic = SUPERBLOCK
+    assert company[at:at + 4] == magic == QBW.read_bytes()[at:at + 4]
+    assert len(company) % PAGE == 0 and len(company) > PAGE
+
+
+def test_qbb_not_compound_file_refused(tmp_path):
+    with pytest.raises(ScanError) as refused:
+        _unpack(tmp_path, b"not a backup" * 1000)
+    assert str(refused.value) == t("migration.err_qbb_not_backup")
+
+
+def test_qbb_non_zlib_unpack_refused_with_restore_message(tmp_path):
+    other = QBB.read_bytes().replace(ZLIB, b"Compression_Format=Deflate_LZMA;", 1)
+    with pytest.raises(ScanError) as refused:
+        _unpack(tmp_path, other)
+    assert str(refused.value) == RESTORE == t("migration.qbd_restore_backup")
+
+
+def _looped(data: bytes) -> bytes:
+    _, first, at = _company_chain(data)
+    return data[:at] + first.to_bytes(4, "little") + data[at + 4:]
+
+
+def _garbled(data: bytes) -> bytes:
+    size, first, _ = _company_chain(data)
+    at = (first + 1) * size + 64
+    return data[:at] + bytes(b ^ 0x5A for b in data[at:at + 256]) + data[at + 256:]
+
+
+@pytest.mark.parametrize("damage", [
+    pytest.param(lambda d: d[:len(d) // 2], id="cut-short"),
+    pytest.param(lambda d: d.replace(COMPANY_STREAM, "file_COMPANY_FILX".encode("utf-16-le"), 1), id="no-company"),
+    pytest.param(_looped, id="chain-loops"),
+    pytest.param(_garbled, id="bad-zlib"),
+])
+def test_qbb_damage_refused(tmp_path, damage):
+    """A backup cut short, missing its company file, whose sector chain loops, or whose packed
+    company file does not inflate, is refused as damaged."""
+    with pytest.raises(ScanError) as refused:
+        _unpack(tmp_path, damage(QBB.read_bytes()))
+    assert str(refused.value) == t("migration.err_qbb_damaged")
+
+
+def test_qbb_unpack_past_ratio_refused(tmp_path, monkeypatch):
+    """A company file that unpacks past MAX_RATIO times its packed size is refused, not written out."""
+    from celerp.importers.adapters.qbd import qbb
+
+    monkeypatch.setattr(qbb, "MAX_RATIO", 1)
+    with pytest.raises(ScanError) as refused:
+        _unpack(tmp_path)
+    assert str(refused.value) == t("migration.err_qbb_damaged")
+
+
 # ── What openqbw could not read ──────────────────────────────────────────────
 
 def test_qbb_non_zlib_refused_with_restore_message(tmp_path):
     """A backup whose compression is not zlib is refused with how to get a file Celerp reads."""
     adapter = _adapter()
     data = QBB.read_bytes()
-    assert ZLIB in data[:4096]
+    assert data.count(ZLIB) == 1
     other = data.replace(ZLIB, b"Compression_Format=Deflate_LZMA;", 1)
     with pytest.raises(ScanError) as refused:
         _read(tmp_path, QBB, other)
