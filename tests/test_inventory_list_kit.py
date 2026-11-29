@@ -14,12 +14,10 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
 import pytest
-from fasthtml.common import Div, Input, to_xml
 from httpx import ASGITransport, AsyncClient
 
 from list_kit_support import list_kit, search_field
 from test_helpers import make_test_token
-from ui.components.list_page import filter_field
 
 _SCHEMA = [
     {"key": "name", "label": "Name", "type": "text", "editable": True},
@@ -95,10 +93,3 @@ async def test_inventory_search_still_reaches_the_items_api():
     assert params.get("q") == "ruby"
     assert "Ruby" in r.text
 
-
-def test_filter_field_does_not_repeat_an_id_its_control_already_holds():
-    wrapped = Div(Input(name="q", id="search-input"), cls="page-search-wrap")
-    xml = to_xml(filter_field("Search", wrapped, field_id="search-input"))
-    assert xml.count('id="search-input"') == 1
-    bare = to_xml(filter_field("Search", Input(name="q"), field_id="f-q"))
-    assert 'id="f-q"' in bare and 'for="f-q"' in bare

@@ -14,7 +14,7 @@ from pathlib import Path
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
 from bs4 import BeautifulSoup
-from fasthtml.common import A, Input, to_xml
+from fasthtml.common import A, Div, Input, to_xml
 
 from ui.components.list_page import (
     date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field,
@@ -73,6 +73,10 @@ def test_filter_field_label_is_tied_to_its_control():
 def test_filter_field_keeps_a_control_id_it_already_has():
     soup = _soup(filter_field("Search", Input(name="q", id="search-input"), field_id="search-input"))
     _assert_labels_tied(soup)
+    # A control wrapped with extras (search box and help button) keeps the id on its input, once.
+    wrapped = to_xml(filter_field("Search", Div(Input(name="q", id="search-input"), cls="page-search-wrap"),
+                                  field_id="search-input"))
+    assert wrapped.count('id="search-input"') == 1
 
 
 def test_select_field_submits_on_change_and_marks_the_value():
