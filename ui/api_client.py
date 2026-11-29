@@ -4420,6 +4420,22 @@ async def store_connector_credentials(
         )).json()
 
 
+async def stripe_account(token: str) -> dict | None:
+    """GET /connectors/stripe/account - the Stripe account connected for card payments
+    ({"account", "name"}), None when none is connected."""
+    async with _api_client(token) as c:
+        r = await c.get("/connectors/stripe/account")
+    if r.status_code == 404:
+        return None
+    return _raise(r).json()
+
+
+async def connect_stripe(token: str) -> dict:
+    """POST /connectors/stripe/connect - turn on Stripe sync for that account."""
+    async with _api_client(token, timeout=20.0) as c:
+        return _raise(await c.post("/connectors/stripe/connect")).json()
+
+
 async def delete_connector_credentials(token: str, platform: str, *, force: bool = False) -> dict:
     """DELETE /connectors/{platform}/credentials - revoke stored credentials on the
     relay via the API process. `force` disconnects even when removing the store's

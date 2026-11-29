@@ -28,7 +28,7 @@ def test_entity_set_defined_once():
     assert base.OUTBOUND_ENTITIES == (
         "products_out", "contacts_out", "journals_out", "invoices_out", "documents_out",
         "inventory_out", "attachments_out")
-    assert base.INBOUND_ENTITIES == ("products", "orders", "contacts", "inventory", "journals", "period_lock")
+    assert base.INBOUND_ENTITIES == ("products", "subscriptions", "orders", "contacts", "inventory", "journals", "period_lock")
     for copy in ("_OUTBOUND_ENTITIES", "_INBOUND_ENTITIES", "_OUTBOUND_ENTITY_METHODS"):
         assert not hasattr(sync_runner, copy) and not hasattr(base, copy), copy
     assert settings_connectors._ENTITY_ORDER == [*base.INBOUND_ENTITIES, *base.OUTBOUND_ENTITIES]

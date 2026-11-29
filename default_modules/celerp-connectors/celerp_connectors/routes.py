@@ -108,17 +108,24 @@ class SyncResponse(BaseModel):
     ok: bool
 
 
-async def _connector_context(company_id: str, connector_name: str, **kwargs):
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable, fetch_context
+async def _relay_answer(call):
+    """What a relay read answers, its refusals as the answer a person sees."""
+    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable
 
     try:
-        return await fetch_context(company_id, connector_name, **kwargs)
+        return await call
     except RelayUnavailable as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
         raise HTTPException(status_code=402, detail=exc.detail) from exc
+
+
+async def _connector_context(company_id: str, connector_name: str, **kwargs):
+    from celerp.connectors.relay_token import fetch_context
+
+    return await _relay_answer(fetch_context(company_id, connector_name, **kwargs))
 
 
 # The message key for each reason an execution refuses that carries no message of its own.
@@ -650,6 +657,44 @@ async def store_credentials(
     except Exception as exc:
         return await _failure("local_cleanup_failed", str(exc))
     return {"ok": True}
+
+
+@router.get("/stripe/account", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe account connected for card payments, which Stripe sync uses.")
+async def stripe_account(
+    _: None = require_permission("manage_integrations"),
+) -> dict:
+    """The Stripe account the relay holds for card payments: its id and, when Stripe could
+    say it now, its name. 404 when no Stripe account is connected."""
+    from celerp.connectors.relay_token import account_context
+
+    account = await _relay_answer(account_context("stripe"))
+    if account is None:
+        raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
+    return {"account": account.get("store_handle"), "name": account.get("display_name")}
+
+
+@router.post("/stripe/connect", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Turn on Stripe sync for the Stripe account already connected for card payments.")
+async def connect_stripe(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Claim Stripe sync for this company. The relay holds the Stripe account connected for
+    card payments; with none, or with Connect ended, nothing is claimed. Turning it on
+    imports nothing: the first sync waits for the person to start it."""
+    from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
+    from celerp.connectors.relay_token import account_context
+
+    account = await _relay_answer(account_context("stripe"))
+    if account is None:
+        raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
+    try:
+        await claim_connector_ownership(session, company_id, "stripe", default_sync_frequency="manual")
+    except ConnectorOwnershipError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
+    await session.commit()
+    return {"ok": True, "account": account.get("store_handle"), "name": account.get("display_name")}
 
 
 @open_router.delete("/{connector_name}/credentials", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a connected store or app from this company.")

@@ -311,8 +311,8 @@ async def stripe_company(real_engine, real_client, connector_modules_running, st
 
 async def turned_on(co, directions: dict | None = None) -> None:
     """Stripe sync is on for the company, its first sync finished."""
-    await connected(co.cid, "stripe", directions or {"orders": "inbound", "subscriptions": "inbound",
-                                                     "journals": "inbound"}, first_sync="completed")
+    await connected(co.cid, "stripe", directions or {"invoices": "inbound", "subscriptions": "inbound",
+                                                     "payouts": "inbound"}, first_sync="completed")
 
 
 async def sync(co, entity: str = "orders"):
@@ -320,6 +320,16 @@ async def sync(co, entity: str = "orders"):
     from celerp.connectors.stripe import StripeConnector
     from celerp.connectors.sync_runner import run_sync
     return await run_sync(StripeConnector(), co.cid, entity, purpose="manual_sync")
+
+
+async def config_of(co):
+    """The company's Stripe connection row, or None."""
+    import sqlalchemy as sa
+    from celerp.models.connector_config import ConnectorConfig
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        return await s.scalar(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == co.cid, ConnectorConfig.connector == "stripe"))
 
 
 def reasons(result) -> list[str]:

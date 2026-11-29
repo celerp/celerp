@@ -403,6 +403,11 @@ async def _get_connector_config(company_id: str, connector: str):
         return None
 
 
+# How each connector is connected when not by OAuth: an API key, or (Stripe) the account
+# already connected for card payments.
+_AUTH_TYPES = {"woocommerce": "api_key", "celerp": "api_key", "stripe": "payments_account"}
+
+
 def _local_connector_entry(platform: str) -> dict:
     """Build display metadata for a locally known connector."""
     connector = get_connector(platform)
@@ -411,7 +416,7 @@ def _local_connector_entry(platform: str) -> dict:
         "id": platform,
         "name": connector.display_name,
         "category": category,
-        "auth_type": "api_key" if platform in ("woocommerce", "celerp") else "oauth",
+        "auth_type": _AUTH_TYPES.get(platform, "oauth"),
         "connected": False,
         "entities": [
             key for key, flow in connector.entity_flows.items() if flow.inbound or flow.outbound
@@ -472,6 +477,7 @@ _HOW_IT_WORKS: dict[str, list[str]] = {
 # products get connector-scoped keys. The raw entity value stays canonical elsewhere.
 _ENTITY_LABELS: dict[str, str] = {
     "products": "connectors.entity_products",
+    "subscriptions": "connectors.flow_subscriptions",
     "orders": "dashboard.orders",
     "contacts": "dashboard.contacts",
     "inventory": "nav.inventory",
@@ -787,6 +793,7 @@ def _connector_detail_body(
         sync_btn = _first_sync_link(cid, lang)
     return Div(
         _connect_lapsed_notice(cid, config, lang),
+        (c.get("stripe_account") or (Span(),))[0],
         Div(sync_btn, disconnect_btn, cls="connector-action-area"),
         Div(id=f"connector-disconnect-result-{cid}"),
         Div(*config_rows, cls="connector-connected-details"),
@@ -796,6 +803,30 @@ def _connector_detail_body(
             cls="btn btn--sm btn--outline"), cls="connector-synced-link"),
         cls="settings-card",
     )
+
+
+async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
+    """The Stripe account Stripe sync uses, read from the relay at each render, and whether
+    sync can be turned on for it. With none connected, how to connect one on the Payments
+    page; when the relay cannot say, its reason."""
+    from ui.api_client import APIError, stripe_account
+
+    try:
+        account = await stripe_account(token)
+    except APIError as e:
+        return P(refusal_text(e.detail), cls="flash flash--warning"), False
+    if account is None:
+        return Div(
+            P(t("connectors.stripe_connect_intro", lang)),
+            A(t("connectors.stripe_connect", lang), href="/settings/payments", cls="btn btn--sm btn--primary"),
+            cls="connector-stripe-account",
+        ), False
+    name = account.get("name") or t("connectors.stripe_name_unavailable", lang)
+    return Div(
+        P(t("connectors.stripe_uses_account", lang, name=name, account=account.get("account") or "")),
+        P(t("connectors.stripe_switch_hint", lang), cls="settings-hint"),
+        cls="connector-stripe-account",
+    ), True
 
 
 def _connect_lapsed_notice(cid: str, config, lang: str) -> FT:
@@ -990,6 +1021,21 @@ def _connector_card(
                 hx_swap="outerHTML",
                 hx_confirm=_disconnect_confirm(cid, lang, kept=_links_holding_store_values(config)),
             )] if c.get("local_claim") else []),
+            cls="connector-action-area",
+        )
+    elif c.get("auth_type") == "payments_account":
+        account_view, can_turn_on = c.get("stripe_account") or (Span(), False)
+        action_area = Div(
+            account_view,
+            *([Button(
+                t("connectors.stripe_turn_on", lang),
+                cls="btn btn--sm btn--primary",
+                hx_post=f"/settings/connectors/{cid}/connect",
+                hx_target=f"#connector-card-{cid}",
+                hx_swap="outerHTML",
+                hx_disabled_elt="this",
+            )] if can_turn_on else []),
+            Div(id=f"connector-connect-result-{cid}"),
             cls="connector-action-area",
         )
     elif c.get("auth_type") == "oauth":
@@ -2124,6 +2170,8 @@ def setup_routes(app):
         lang = get_lang(request)
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
         c = next((x for x in catalog if x["id"] == platform), _local_connector_entry(platform))
+        if platform == "stripe":
+            c = {**c, "stripe_account": await _stripe_account(token, lang)}
         config = await _get_connector_config(company_id, platform)
         runs = await _entity_runs(company_id, platform)
         deposit = await _deposit_context(token) if platform == "woocommerce" else None
@@ -2202,6 +2250,30 @@ def setup_routes(app):
         _, saved = await _fund_default_of(request, platform, item["origin"], item["source_key"])
         message = t("fund.default_saved" if value else "fund.default_cleared", source=item.get("label") or "")
         return html_response(connection_default(view, saved or item), headers=toast_header(message, "success"))
+
+    @app.post("/settings/connectors/stripe/connect")
+    async def connector_connect_stripe(request: Request):
+        """HTMX: turn on Stripe sync for the Stripe account connected for card payments. The
+        answer is the connection's detail, whose next step is reviewing the first sync."""
+        from ui.api_client import APIError, connect_stripe
+
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        company_id = _request_company_id(request)
+        lang = get_lang(request)
+        c = {**_local_connector_entry("stripe"), "stripe_account": await _stripe_account(token, lang)}
+        try:
+            await connect_stripe(token)
+        except APIError as e:
+            return _connect_refused("stripe", refusal_text(e.detail))
+        config = await _get_connector_config(company_id, "stripe")
+        return Div(
+            _connector_detail_body(c, await _entity_runs(company_id, "stripe"), config, lang),
+            id="connector-card-stripe",
+        )
 
     @app.post("/settings/connectors/{platform}/connect-apikey")
     async def connector_connect_apikey(request: Request, platform: str):

@@ -35,6 +35,7 @@ class SyncDirection(str, Enum):
 
 class SyncEntity(str, Enum):
     PRODUCTS = "products"
+    SUBSCRIPTIONS = "subscriptions"
     ORDERS = "orders"
     CONTACTS = "contacts"
     INVENTORY = "inventory"
@@ -60,7 +61,7 @@ class SyncFrequency(str, Enum):
 # *_out entities are pushed from Celerp to the platform, in dispatch order (documents
 # before the stock counts and files that refer to them). Each entity is run by the
 # connector method named sync_<entity>.
-INBOUND_ENTITIES = ("products", "orders", "contacts", "inventory", "journals", "period_lock")
+INBOUND_ENTITIES = ("products", "subscriptions", "orders", "contacts", "inventory", "journals", "period_lock")
 OUTBOUND_ENTITIES = (
     "products_out", "contacts_out", "journals_out", "invoices_out", "documents_out",
     "inventory_out", "attachments_out",

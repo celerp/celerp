@@ -17,7 +17,7 @@ import pytest
 
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
-    ACCOUNT, ACCOUNT_NAME, customer, doc_of, docs_of, epoch, invoice, ledger_count, reasons,
+    ACCOUNT, ACCOUNT_NAME, config_of, customer, doc_of, docs_of, epoch, invoice, ledger_count, reasons,
     stripe_company, stripe_relay, sync, turned_on,
 )
 
@@ -27,7 +27,6 @@ pytestmark = pytest.mark.asyncio
 # -- Connect and the card --------------------------------------------------------
 
 async def test_stripe_connect_refuses_without_connect(stripe_company, real_engine):
-    from celerp.models.connector_config import ConnectorConfig
     co, relay = stripe_company, stripe_company.relay
 
     for status in (402, 404):
@@ -35,23 +34,21 @@ async def test_stripe_connect_refuses_without_connect(stripe_company, real_engin
         r = await co.api.post("/connectors/stripe/connect", headers=co.headers)
         assert r.status_code == status, r.text
         assert r.json()["detail"]
-        async with maker(real_engine)() as s:
-            assert await s.get(ConnectorConfig, (co.cid, "stripe")) is None
+        assert await config_of(co) is None
 
     relay.answer = {}
     page = await co.ui.get("/settings/connectors/stripe")
     assert "Turn on Stripe sync" in page.text
     r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
     assert r.status_code == 200, r.text
-    async with maker(real_engine)() as s:
-        assert (await s.get(ConnectorConfig, (co.cid, "stripe"))) is not None
+    assert await config_of(co) is not None
 
     # Another company of the installation cannot claim the same Stripe sync.
     from company_backup_support import company, token
     other = await company(real_engine, co.user, "Other Co", "other-marker")
     r = await co.api.post("/connectors/stripe/connect",
                           headers={"Authorization": f"Bearer {await token(real_engine, co.user, other)}"})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "error.connector_not_here", r.text
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "error.connector_other_company", r.text
 
 
 async def test_stripe_card_names_connected_account(stripe_company):
@@ -91,12 +88,14 @@ async def test_stripe_sync_pauses_on_402(stripe_company):
     await turned_on(co)
     co.relay.add(invoice())
     co.relay.answer = {"/tokens/stripe/context": httpx.Response(402)}
-    result = await sync(co)
-    assert not result.ok and result.final
+    # Connect ended: the execution refuses before any Stripe read, and the refusal reaches
+    # the caller so the scheduler and webhooks drop the run rather than retry it.
+    from celerp.connectors.relay_token import ConnectRequired
+    with pytest.raises(ConnectRequired):
+        await sync(co)
+    assert not co.relay.asked("/connectors/stripe/api")
     assert await doc_of(co, "in_1") is None
-    from celerp.models.connector_config import ConnectorConfig
-    async with maker(co.engine)() as s:
-        assert (await s.get(ConnectorConfig, (co.cid, "stripe"))).connect_lapsed_at is not None
+    assert (await config_of(co)).connect_lapsed_at is not None
     page = await co.ui.get("/settings/connectors/stripe")
     assert "Celerp Connect" in page.text
 
