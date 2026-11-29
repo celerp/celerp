@@ -22,16 +22,15 @@ from fasthtml.common import *
 from urllib.parse import quote
 
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
 from ui.api_client import APIError, error_message
 from ui.components.cloud_gate import upgrade_banner
-from ui.components.encode import as_js
 from ui.components.module_off import module_off_page
 from ui.components.shell import base_shell, page_header, page_title, flash, error_flash
 from ui.components.table import (
-    EMPTY, add_new_option, bank_account_options, display_cell, editable_cell, fmt_money,
+    EMPTY, bank_account_labels, display_cell, editable_cell, fmt_money,
 )
 from ui.i18n import t
 from ui.routes.settings import _check_permission, _token
@@ -66,28 +65,45 @@ def _pitch() -> FT:
     )
 
 
-def _connected_panel(deposit_account: str, bank_accounts: list[dict], saved: bool = False) -> FT:
-    """Post-connect operating page: status line, deposit selector, disconnect."""
-    _new_opt, _new_js = add_new_option(t("acct.add_bank_account"), "/settings/accounting/bank-accounts/new")
-    deposit_select = Select(
-        # Blank = the server-side default: payments book to the default deposit account.
-        Option(t("pay.deposit_default_option"), value="", selected=not deposit_account),
-        *bank_account_options(bank_accounts, default_code=deposit_account or None),
-        _new_opt,
-        name="stripe_deposit_account", cls="form-input", onchange=as_js(_new_js),
-    )
+BOOKS_CELLS = {"stripe_deposit_account": "pay.deposit_label", "stripe_payout_bank": "pay.payout_bank_label"}
+
+
+def _books_url(key: str) -> str:
+    return f"/settings/payments/books/{key}"
+
+
+def _bank_labels(key: str, bank_accounts: list[dict]) -> dict[str, str]:
+    """The choices of a books cell: the active bank accounts; a blank deposit account is
+    the default deposit account, so it is the deposit cell's first choice."""
+    labels = bank_account_labels([b for b in bank_accounts if b.get("is_active", True)])
+    return {"": t("pay.deposit_default_option"), **labels} if key == "stripe_deposit_account" else labels
+
+
+def _books_cell(key: str, value: str, bank_accounts: list[dict]) -> FT:
+    """The bank account a books setting names, click to edit; a blank deposit account
+    reads as the default deposit account, a blank payout bank as "--"."""
+    labels = _bank_labels(key, bank_accounts)
+    return display_cell(key, key, value or "", cell_type="select", label_map=labels,
+                        edit_url=f"{_books_url(key)}/edit",
+                        placeholder=labels.get("") if key == "stripe_deposit_account" else None)
+
+
+def _books_editor(key: str, value: str, bank_accounts: list[dict]) -> FT:
+    """The searchable list of bank accounts: Enter saves in place, Esc puts the cell back."""
+    labels = _bank_labels(key, bank_accounts)
+    return editable_cell(key, key, value or "", cell_type="select", options=list(labels), label_map=labels,
+                         patch_url=_books_url(key), searchable=True, aria_label=t(BOOKS_CELLS[key]))
+
+
+def _connected_panel(books: dict, bank_accounts: list[dict]) -> FT:
+    """Post-connect operating page: status line, the accounts Stripe money books to, disconnect."""
     return Div(
         P(t("pay.settings_connected"), cls="form-hint"),
         P(t("pay.fee_note"), cls="form-hint"),
-        flash(t("flash.saved")) if saved else "",
-        Form(
-            Div(Label(t("pay.deposit_label"), cls="form-label"),
-                deposit_select,
-                P(t("pay.deposit_hint"), cls="form-hint"),
-                cls="form-group"),
-            Button(t("btn.save"), type="submit", cls="btn btn--secondary"),
-            method="post", action="/settings/payments", cls="settings-form",
-        ),
+        Table(Tbody(*[Tr(Th(t(label)), _books_cell(key, books.get(key) or "", bank_accounts))
+                      for key, label in BOOKS_CELLS.items()]), cls="data-table"),
+        P(t("pay.deposit_hint"), cls="form-hint"),
+        A(t("acct.add_bank_account"), href="/settings/accounting/bank-accounts/new", cls="btn btn--sm btn--outline"),
         Form(Button(t("btn.disconnect"), type="submit", cls="btn btn--danger"),
              method="post", action="/settings/payments/disconnect",
              data_confirm=t("pay.disconnect_confirm"),
@@ -189,8 +205,8 @@ def _unmatched_refunds(refunds: list[dict]) -> FT | str:
     )
 
 
-def _page(relay_ok: bool, enabled: bool, deposit_account: str,
-          bank_accounts: list[dict], has_team_features: bool, saved: bool = False,
+def _page(relay_ok: bool, enabled: bool, books: dict,
+          bank_accounts: list[dict], has_team_features: bool,
           state: str | None = None, unmatched: dict | None = None) -> FT:
     if not relay_ok:
         body = upgrade_banner(t("nav.payments"), t("pay.upgrade_desc"), plan="cloud")
@@ -201,7 +217,7 @@ def _page(relay_ok: bool, enabled: bool, deposit_account: str,
     elif not enabled:
         body = _pitch()
     else:
-        body = _connected_panel(deposit_account, bank_accounts, saved=saved)
+        body = _connected_panel(books, bank_accounts)
     return Div(
         page_header(t("nav.payments")),
         _cloud_tabs("payments", has_team_features=has_team_features),
@@ -210,7 +226,7 @@ def _page(relay_ok: bool, enabled: bool, deposit_account: str,
     )
 
 
-async def _load(token: str) -> tuple[bool, bool, str, list[dict], str | None, dict]:
+async def _load(token: str) -> tuple[bool, bool, dict, list[dict], str | None, dict]:
     relay_ok = False
     try:
         relay_ok = _relay_has_paid_access(await api.get_relay_status(token))
@@ -219,7 +235,7 @@ async def _load(token: str) -> tuple[bool, bool, str, list[dict], str | None, di
     status = await api.get_payments_status(token)
     enabled = bool(status.get("enabled"))
     company = await api.get_company(token)
-    deposit = company.get("stripe_deposit_account") or ""
+    books = {key: company.get(key) or "" for key in BOOKS_CELLS}
     banks: list[dict] = []
     if enabled:
         try:
@@ -231,7 +247,7 @@ async def _load(token: str) -> tuple[bool, bool, str, list[dict], str | None, di
         unmatched = await api.get_unmatched_payments(token)
     except APIError:
         pass  # only the installation owner sees them
-    return relay_ok, enabled, deposit, banks, status.get("state"), unmatched
+    return relay_ok, enabled, books, banks, status.get("state"), unmatched
 
 
 async def _documents_off(request: Request, token: str):
@@ -244,11 +260,11 @@ async def _page_with_error(request: Request, token: str, error: APIError):
     off = await _documents_off(request, token)
     if off is not None:
         return off
-    relay_ok, enabled, deposit, banks, state, unmatched = await _load(token)
+    relay_ok, enabled, books, banks, state, unmatched = await _load(token)
     has_team = _has_team_features(await _commercial_state(request))
     return await base_shell(
         Div(flash(str(error.detail)),
-            _page(relay_ok, enabled, deposit, banks, has_team, state=state,
+            _page(relay_ok, enabled, books, banks, has_team, state=state,
                   unmatched=unmatched)),
         title=page_title("nav.payments"), nav_active="web-access", request=request)
 
@@ -318,31 +334,67 @@ def setup_routes(app):
             off = await _documents_off(request, token)
             if off is not None:
                 return off
-            relay_ok, enabled, deposit, banks, state, unmatched = await _load(token)
+            relay_ok, enabled, books, banks, state, unmatched = await _load(token)
         except APIError as e:
             return await base_shell(error_flash(e), title=page_title("nav.payments"),
                                     nav_active="web-access", request=request)
         has_team = _has_team_features(await _commercial_state(request))
         return await base_shell(
-            _page(relay_ok, enabled, deposit, banks, has_team,
-                  saved=request.query_params.get("saved") == "1", state=state,
+            _page(relay_ok, enabled, books, banks, has_team,
+                  state=state,
                   unmatched=unmatched),
             title=page_title("nav.payments"), nav_active="web-access", request=request)
 
-    @app.post("/settings/payments")
-    async def payments_settings_save(request: Request):
+    async def _books_banks(token: str) -> list[dict]:
+        return (await api.get_bank_accounts(token)).get("items", [])
+
+    @app.get("/settings/payments/books/{key}/edit")
+    async def payments_books_edit(request: Request, key: str):
+        if key not in BOOKS_CELLS:
+            return Response(status_code=404)
         token = _token(request)
         if not token:
-            return RedirectResponse("/login", status_code=302)
-        redir = await _check_permission(request, "manage_integrations")
-        if redir:
-            return redir
-        form = await request.form()
+            return P(t("error.session_expired"), cls="cell-error")
         try:
-            await api.patch_company(token, {"stripe_deposit_account": str(form.get("stripe_deposit_account", "")).strip()})
+            company, banks = await api.get_company(token), await _books_banks(token)
         except APIError as e:
-            return await _page_with_error(request, token, e)
-        return RedirectResponse("/settings/payments?saved=1", status_code=302)
+            return P(error_message(e), cls="cell-error")
+        return _books_editor(key, company.get(key) or "", banks)
+
+    @app.get("/settings/payments/books/{key}/display")
+    async def payments_books_display(request: Request, key: str):
+        if key not in BOOKS_CELLS:
+            return Response(status_code=404)
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        try:
+            company, banks = await api.get_company(token), await _books_banks(token)
+        except APIError as e:
+            return P(error_message(e), cls="cell-error")
+        return _books_cell(key, company.get(key) or "", banks)
+
+    @app.patch("/settings/payments/books/{key}")
+    async def payments_books_save(request: Request, key: str):
+        """Save the chosen bank account in place. Refused (not an active bank account, or
+        no permission to change the books), the editor stays open with the reason and the
+        old value stays in place."""
+        if key not in BOOKS_CELLS:
+            return Response(status_code=404)
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        value = str((await request.form()).get("value", "")).strip()
+        try:
+            banks = await _books_banks(token)
+            await api.patch_company(token, {key: value})
+        except APIError as e:
+            try:
+                banks = await _books_banks(token)
+            except APIError:
+                banks = []
+            return _books_editor(key, value, banks)(P(error_message(e), cls="cell-error"))
+        return _books_cell(key, value, banks)
 
     @app.post("/settings/payments/connect")
     async def payments_connect(request: Request):

@@ -1304,6 +1304,7 @@
   "pay.connect_with_stripe": "Stripe と接続",
   "pay.deposit_hint": "各オンライン決済を帳簿上で記帳する勘定科目です。",
   "pay.deposit_label": "オンライン決済の入金先",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "より早く入金：顧客はこの請求書をオンラインで支払えます。",
   "pay.not_awaiting_payment": "この書類は支払い待ちではないため、オンラインで支払うことはできません。",
   "pay.fee_note": "手数料の1%とStripeの決済処理手数料は、請求書が支払われたときにのみ発生します。",

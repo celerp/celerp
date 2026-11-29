@@ -1304,6 +1304,7 @@
   "pay.connect_with_stripe": "Kết nối với Stripe",
   "pay.deposit_hint": "Tài khoản dùng để ghi nhận từng khoản thanh toán trực tuyến trong sổ sách của bạn.",
   "pay.deposit_label": "Ghi nhận thanh toán trực tuyến vào",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "Nhận tiền nhanh hơn: khách hàng có thể thanh toán hóa đơn này trực tuyến.",
   "pay.not_awaiting_payment": "Chứng từ này không chờ thanh toán nên không thể thanh toán trực tuyến.",
   "pay.fee_note": "Bạn chỉ trả 1% cộng phí xử lý của Stripe khi hóa đơn được thanh toán.",

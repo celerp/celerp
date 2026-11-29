@@ -86,6 +86,10 @@
         "name"
       ]
     },
+    "pay.payout_bank_label": {
+      "en": "Payouts go to",
+      "params": []
+    },
     "pay.unmatched_no_invoice": {
       "en": "No invoice in Celerp",
       "params": []

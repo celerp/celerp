@@ -2835,21 +2835,20 @@ def breadcrumbs(crumbs: list[tuple[str, str | None]]) -> FT:
     return Div(*parts, cls="breadcrumbs")
 
 
+def bank_account_labels(bank_accounts: list[dict] | None) -> dict[str, str]:
+    """{chart account code: "1110 - Bank name"} for every bank account given. Key names
+    match _bank_to_dict in celerp-accounting: chart_account_code and bank_name."""
+    return {ba.get("chart_account_code", ""): f"{ba.get('chart_account_code', '')} - {ba.get('bank_name', '')}"
+            for ba in (bank_accounts or [])}
+
+
 def bank_account_options(bank_accounts: list[dict] | None, default_code: str | None = None) -> list:
     """Option elements for every active bank account ("1110 - Bank name").
 
-    DRY: doc payment forms, the bulk-pay modal, and the payments settings
-    deposit selector. Key names match _bank_to_dict in celerp-accounting:
-    chart_account_code and bank_name. default_code pre-selects its option.
+    DRY: doc payment forms and the bulk-pay modal. default_code pre-selects its option.
     """
-    return [
-        Option(
-            f"{ba.get('chart_account_code', '')} - {ba.get('bank_name', '')}",
-            value=ba.get("chart_account_code", ""),
-            selected=(ba.get("chart_account_code") == default_code),
-        )
-        for ba in (bank_accounts or [])
-    ]
+    return [Option(label, value=code, selected=(code == default_code))
+            for code, label in bank_account_labels(bank_accounts).items()]
 
 
 def add_new_option(label: str = "", redirect_url: str = "#") -> tuple:

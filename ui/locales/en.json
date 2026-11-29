@@ -1561,6 +1561,7 @@
   "pay.connect_with_stripe": "Connect with Stripe",
   "pay.deposit_hint": "The account each online payment is recorded against in your books.",
   "pay.deposit_label": "Deposit online payments to",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "Get paid faster: customers can pay this invoice online.",
   "pay.not_awaiting_payment": "This document is not awaiting payment, so it cannot be paid online.",
   "pay.fee_note": "You pay 1% plus Stripe's processing fee only when an invoice gets paid.",

@@ -415,7 +415,10 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
     operating = await _bank(co, "Operating", "0001")
     base = "/settings/payments/books"
 
-    page = await co.ui.get("/settings/payments")
+    from unittest.mock import AsyncMock, patch
+    paid = AsyncMock(return_value={"entitlement_known": True, "entitled": True})
+    with patch("ui.api_client.get_relay_status", new=paid):
+        page = await co.ui.get("/settings/payments")
     assert DEFAULT_DEPOSIT in page.text
     shown = await co.ui.get(f"{base}/stripe_payout_bank/display")
     assert shown.status_code == 200 and "--" in shown.text
@@ -429,14 +432,14 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
                               headers={"HX-Request": "true"})
         assert r.status_code == 200, r.text
         assert "HX-Redirect" not in r.headers and "location" not in r.headers
-    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]
     assert books["stripe_deposit_account"] == stripe_bank["chart_account_code"]
 
     refused = await co.ui.patch(f"{base}/stripe_payout_bank", data={"value": "4100"},
                                 headers={"HX-Request": "true"})
     assert refused.status_code in (200, 422)
-    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]
 
     assert (await co.ui.get(f"{base}/not_a_key/edit")).status_code == 404
@@ -448,5 +451,5 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
         r = await viewer_ui.patch(f"{base}/stripe_payout_bank", data={"value": stripe_bank["chart_account_code"]},
                                   headers={"HX-Request": "true"})
     assert "permission" in html.unescape(r.text)
-    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]

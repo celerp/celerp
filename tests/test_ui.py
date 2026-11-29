@@ -12211,17 +12211,20 @@ class TestPaymentsSettingsPage:
         assert "/settings/payments/connect" not in r.text
 
     @pytest.mark.asyncio
-    async def test_connected_state_deposit_dropdown_with_add_new(self, ui_client):
+    async def test_connected_state_deposit_cells_with_add_bank_link(self, ui_client):
         banks = [{"chart_account_code": "1120", "bank_name": "Kasikorn"}]
         ui_client.cookies.update(_authed(role="admin"))
         with self._mocks(relay=True, enabled=True, banks=banks, deposit="1120"):
             r = await ui_client.get("/settings/payments")
         assert r.status_code == 200
-        # Dropdown, not a free-text field: bank option selected, Cash default, add-new.
+        # Click-to-edit cells, not a form: the chosen bank shown, each cell opens its editor,
+        # and adding a bank account is a link.
         assert "1120 - Kasikorn" in r.text
-        assert 'value="__new__"' in r.text and "/settings/accounting/bank-accounts/new" in r.text
+        assert "/settings/payments/books/stripe_deposit_account/edit" in r.text
+        assert "/settings/payments/books/stripe_payout_bank/edit" in r.text
+        assert 'href="/settings/accounting/bank-accounts/new"' in r.text
+        assert 'action="/settings/payments"' not in r.text and 'value="__new__"' not in r.text
         assert "/settings/payments/disconnect" in r.text
-        assert 'type="text" name="stripe_deposit_account"' not in r.text
 
     @pytest.mark.asyncio
     async def test_disconnecting_asks_first_and_says_where_later_refunds_are_recorded(self, ui_client):

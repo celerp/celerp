@@ -1304,6 +1304,7 @@
   "pay.connect_with_stripe": "Conectar com o Stripe",
   "pay.deposit_hint": "A conta em que cada pagamento online é registrado na sua contabilidade.",
   "pay.deposit_label": "Depositar pagamentos online em",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "Receba mais rápido: os clientes podem pagar esta fatura online.",
   "pay.not_awaiting_payment": "Este documento não está aguardando pagamento, portanto não pode ser pago online.",
   "pay.fee_note": "Você paga 1% mais a taxa de processamento do Stripe somente quando uma fatura é paga.",

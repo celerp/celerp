@@ -1406,6 +1406,7 @@
   "pay.connect_with_stripe": "ከStripe ጋር ተገናኝ",
   "pay.deposit_hint": "እያንዳንዱ የመስመር ላይ ክፍያ በሒሳብ መዝገብዎ ውስጥ የሚመዘገብበት ሒሳብ።",
   "pay.deposit_label": "የመስመር ላይ ክፍያዎችን ገቢ የሚያደርጉበት ሒሳብ",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "በፍጥነት ይክፈሉ፦ ደንበኞች ይህን የሽያጭ ደረሰኝ በመስመር ላይ መክፈል ይችላሉ።",
   "pay.not_awaiting_payment": "ይህ ሰነድ ክፍያ እየጠበቀ አይደለም፣ ስለዚህ በመስመር ላይ መክፈል አይቻልም።",
   "pay.fee_note": "የሽያጭ ደረሰኙ ሲከፈል ብቻ 1% በተጨማሪ የStripe የአገልግሎት ክፍያን ይከፍላሉ።",

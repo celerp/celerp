@@ -1304,6 +1304,7 @@
   "pay.connect_with_stripe": "Mit Stripe verbinden",
   "pay.deposit_hint": "Das Konto, auf dem jede Online-Zahlung in Ihrer Buchhaltung verbucht wird.",
   "pay.deposit_label": "Online-Zahlungen gutschreiben auf",
+  "pay.payout_bank_label": "Payouts go to",
   "pay.doc_hint": "Schneller bezahlt werden: Kunden können diese Rechnung online bezahlen.",
   "pay.not_awaiting_payment": "Dieses Dokument wartet nicht auf Zahlung und kann daher nicht online bezahlt werden.",
   "pay.fee_note": "Sie zahlen 1 % plus Stripe-Bearbeitungsgebühr nur dann, wenn eine Rechnung bezahlt wird.",
