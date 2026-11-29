@@ -367,7 +367,7 @@ async def test_stripe_sync_relists_after_event_retention(stripe_company):
     from datetime import datetime, timedelta, timezone
 
     import sqlalchemy as sa
-    from celerp.models.connector_config import SyncRun
+    from celerp.models.sync_run import SyncRun
     co = stripe_company
     await turned_on(co)
     await _imported(co, invoice("in_old", status="open"))
