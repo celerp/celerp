@@ -26,7 +26,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_has_role, line_roles
-from celerp.services.money import currency_dp, money_text, round_money, to_decimal
+from celerp.services.money import currency_dp, money_text, round_money, to_decimal, to_stored_float
 from celerp_fixed_assets import disposal, runs, setup
 from celerp_fixed_assets.projections import said
 from celerp_fixed_assets.operations import (
@@ -316,7 +316,7 @@ async def sell(session, company_id, user_id, asset_id: str, body: dict) -> dict:
         asset = context["asset"]
         invoice_id = await _draft_invoice(
             session, company_id, user_id, asset_id, asset, day=context["day"],
-            line={"name": f"{asset['number']} {asset['name']}", "unit_price": float(context["price"])},
+            line={"name": f"{asset['number']} {asset['name']}", "unit_price": to_stored_float(context["price"], shown=context["price"])},
             header=dict(context["buyer"]), sale={"price": money_text(context["price"], context["currency"]), **context["buyer"]})
         return {"invoice_id": invoice_id, "assets": [{"id": asset_id, "number": asset["number"]}]}, _effects()
 
@@ -341,8 +341,9 @@ async def reissue(session, company_id, user_id, asset_id: str, body: dict) -> di
     async def apply(context, op_key):
         asset, sale, invoice = context["asset"], context["sale"], context["invoice"] or {}
         old = _carries(invoice, asset_id)
+        price = to_decimal(sale.get("price"))
         line = ({k: v for k, v in old.items() if k not in ("line_id", "line_total", "asset_id")} if old else
-                {"name": f"{asset['number']} {asset['name']}", "unit_price": float(to_decimal(sale.get("price")))})
+                {"name": f"{asset['number']} {asset['name']}", "unit_price": to_stored_float(price, shown=price)})
         header = {k: invoice[k] for k in ("currency", "conversion_rate", "contact_id", "contact_name")
                   if invoice.get(k) not in (None, "")}
         header = {**{k: sale[k] for k in ("contact_id", "contact_name") if sale.get(k)}, **header}
@@ -425,7 +426,10 @@ async def credit(session, company_id, user_id, asset_id: str, body: dict) -> dic
         if context.get("open_draft"):
             return {"credit_note_id": context["open_draft"]}, _effects()
         invoice, sale, source = context["invoice"], context["sale"], context["source"]
-        line = {"name": source.get("name"), "quantity": 1, "unit_price": float(context["amount"]),
+        # A typed amount is named as typed; what is left of the sale, worked out, as an amount.
+        amount = context["amount"]
+        unit_price = to_stored_float(amount, shown=amount if context["kind"] == "adjust" else None)
+        line = {"name": source.get("name"), "quantity": 1, "unit_price": unit_price,
                 "asset_id": asset_id, "source_line_id": source["line_id"], "line_id": uuid.uuid4().hex,
                 **{k: source[k] for k in _TAX_FIELDS if source.get(k) is not None}}
         if context["kind"] == "returned":

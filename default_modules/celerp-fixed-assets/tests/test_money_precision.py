@@ -156,3 +156,65 @@ async def test_f01_kwd_sale_credit_return_and_refinalize_keep_three_places(clien
     await _assert_clearing(fa, car, "100.125")
     await fa.fold_matches(car)
     assert D(await fa.balance("1160")) == 0
+
+
+UNKEPT = "99999999999999.99"  # a float reads it back as 99999999999999.98
+KEPT = "99999999999999.97"  # sixteen digits a float keeps
+
+
+async def _refused_naming(fa: FA, path: str, body: dict, figure: str) -> None:
+    from ui.i18n import refusal_text
+
+    got = await fa.post(path, {**body, "preview": True, "op_key": f"r-{len(figure)}"})
+    assert got.status_code == 422 and figure in refusal_text(got.json()["detail"]), got.text[:300]
+    assert "worked out" not in refusal_text(got.json()["detail"])
+
+
+@pytest.mark.parametrize("figure", [UNKEPT, "1000000000000000"])
+async def test_a_typed_figure_the_books_cannot_store_is_refused_naming_it_at_every_door(fa, figure):
+    """A sale price, a credit of part of it and a contributed cost are stored exactly as typed or
+    refused naming the figure as typed, never stored a cent short."""
+    await _managed_from(fa)
+    class_id = (await fa.classes())["Vehicles"]["id"]
+    await _refused_naming(fa, "/assets", {"kind": "contributed", "class_id": class_id, "name": "Car",
+                                          "available_date": "2026-01-15", "cost": figure,
+                                          "credit_account": "3100"}, figure)
+    car = await _contributed(fa)
+    await _refused_naming(fa, f"/assets/{car}/sell", {"date": "2026-05-20", "price": figure,
+                                                      "contact_id": await fa.buyer()}, figure)
+    assert not (await fa.asset(car)).get("sale")
+    inv = await _sell(fa, car, price="99999999999999.9")
+    await _finalize(fa, inv)
+    await _refused_naming(fa, f"/assets/{car}/sale/credit", {"kind": "adjust", "amount": figure,
+                                                             "date": "2026-06-10"}, figure)
+
+
+async def test_a_kept_sixteen_digit_price_reaches_the_invoice_as_typed(fa):
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    shown = await fa.ok(await fa.post(f"/assets/{car}/sell", {"date": "2026-05-20", "price": KEPT,
+                                                              "contact_id": await fa.buyer(), "preview": True,
+                                                              "op_key": "k-p"}))
+    # The gain worked out from it is the price less what the asset carries, as before.
+    assert D(shown["gain_or_loss"]) == D(KEPT) - D(shown["carrying_amount"])
+    inv = await _sell(fa, car, price=KEPT)
+    (line,) = (await fa.state(inv))["line_items"]
+    assert repr(line["unit_price"]) == KEPT and (await fa.asset(car))["sale"]["price"] == KEPT
+    await _finalize(fa, inv)
+    assert (await fa.asset(car))["disposal"]["gain_or_loss"] == shown["gain_or_loss"]
+
+
+async def test_a_reissued_sale_price_the_books_cannot_store_is_refused_naming_it(fa):
+    """A sale price read back for a new draft goes through the same storage check."""
+    from celerp.models.projections import Projection
+    from ui.i18n import refusal_text
+
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    inv = await _sell(fa, car)
+    assert (await fa.client.delete(f"/docs/{inv}", headers=fa.h)).status_code == 200
+    row = await fa.session.get(Projection, {"company_id": fa.auth["company_id"], "entity_id": car})
+    row.state = {**row.state, "sale": {**row.state["sale"], "price": UNKEPT}}
+    await fa.session.commit()
+    got = await fa.post(f"/assets/{car}/sale/reissue", {"preview": True, "op_key": "re-p"})
+    assert got.status_code == 422 and UNKEPT in refusal_text(got.json()["detail"]), got.text[:300]
