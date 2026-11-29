@@ -163,6 +163,13 @@ UNDER_ROW_LOCK: dict[tuple[str, str], RowLocked] = {
     ("migration_cleanup_tasks", "DELETE"): RowLocked(
         "migration_cleanup_tasks", ("celerp/services/migrations.py _run_task",),
         "a cleanup task deleted once its files are, after its company was discarded, reset or replaced"),
+    ("migration_attachment_fetches", "INSERT"): RowLocked(
+        "users", ("celerp/services/migration_xero_attachments.py start_snapshot",),
+        "a login's Xero snapshot fetch, one per login and in no company, started under the login's row"),
+    ("migration_attachment_fetches", "UPDATE"): RowLocked(
+        "migration_attachment_fetches", tuple(f"celerp/services/migration_xero_attachments.py {name}" for name in (
+            "start_snapshot", "confirm_snapshot", "stop_snapshot")),
+        "a login's Xero snapshot fetch, in no company, started again, confirmed or stopped under its own row"),
     ("session_registry", "INSERT"): _TOKEN_ISSUE,
     ("session_registry", "UPDATE"): _TOKEN_ISSUE,
     ("session_registry", "DELETE"): _TOKEN_REVOKE,

@@ -141,8 +141,13 @@ async def _doc_files(engine, run, number_key: str) -> list[dict]:
 
 
 async def _advance(run, now: datetime | None = None) -> None:
+    from celerp.models.migration import MigrationAttachmentFetch
     from celerp.services import migration_xero_attachments as fetching
-    await fetching.advance(run.id, now=now)
+    async with fetching._maker()() as s:
+        fetch_id = await s.scalar(select(MigrationAttachmentFetch.id).where(
+            MigrationAttachmentFetch.migration_run_id == run.id))
+    if fetch_id is not None:
+        await fetching.advance(fetch_id, now=now)
 
 
 def test_a_xero_document_is_found_by_the_key_the_export_set_gave_it():

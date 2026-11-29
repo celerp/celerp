@@ -28,7 +28,7 @@ from sqlalchemy import select
 from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
-from migration_support import auth, count, maker, multipart, real_client, real_engine  # noqa: F401
+from migration_support import FakeAdapter, auth, count, maker, multipart, real_client, real_engine  # noqa: F401
 from test_company_reset_migration import _basic, _companyless
 from ui.i18n import refusal_text, t
 
@@ -158,11 +158,22 @@ def scanned(monkeypatch):
     return calls
 
 
+def _books_name(email: str | None) -> str:
+    return f"Books of {email or 'the owner'}"
+
+
 async def _company_owner(engine, email: str | None = None):
     """A user with a company and their token; the installation owner unless `email` is given."""
     boss = await owner(engine) if email is None else await owner(engine, email, "Other")
-    co = await company(engine, boss, f"Books of {email or 'the owner'}", (email or "owner").split("@")[0])
+    co = await company(engine, boss, _books_name(email), (email or "owner").split("@")[0])
     return boss, co, auth(await token(engine, boss, co))
+
+
+async def _reset_company(client, engine, boss, co, email: str | None = None) -> None:
+    """Reset a company made by _company_owner, so a later _companyless finds no company."""
+    r = await client.post("/companies/me/reset", json={"company_name": _books_name(email)},
+                          headers=auth(await token(engine, boss, co)))
+    assert r.status_code == 200, r.text
 
 
 async def _advance(fetch_id: str, now: datetime | None = None) -> None:
@@ -222,13 +233,13 @@ def _snapshot_files(root) -> list:
 
 
 async def test_xero_fetch_requires_celerp_account(real_engine, real_client, relay, data_dir):
-    _, _, headers = await _company_owner(real_engine)
     relay.no_account = True
-    refused = await real_client.post(BASE, headers=headers)
-    assert refused.status_code == 428
-    assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
     await _companyless(real_client, real_engine)
     refused = await real_client.post(R2, headers=_basic())
+    assert refused.status_code == 428
+    assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
+    _, _, headers = await _company_owner(real_engine, "other@example.com")
+    refused = await real_client.post(BASE, headers=headers)
     assert refused.status_code == 428
     assert t("migration.xero_att_account_needed") in refusal_text(refused.json()["detail"])
     assert await count(real_engine, "migration_attachment_fetches") == 0
@@ -286,10 +297,6 @@ async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, dat
 async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_dir):
     # R1 bootstrap: not offered, no user exists to own the fetch.
     assert (await real_client.post("/migrations/bootstrap/xero-snapshot")).status_code in (404, 405)
-    # R3 company: needs the signed-in owner.
-    assert (await real_client.post(BASE)).status_code == 401
-    _, _, company_headers = await _company_owner(real_engine, "other@example.com")
-    in_company = (await real_client.post(BASE, headers=company_headers)).json()
     # R2 start-company: basic credentials of a login with no company.
     boss = await _companyless(real_client, real_engine)
     assert (await real_client.post(R2)).status_code == 401
@@ -300,6 +307,10 @@ async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_
     assert (await _view(real_client, fetch_id, _basic(), R2))["status"] == "signing_in"
     row = await _row(real_engine, fetch_id)
     assert row.started_by_user_id == boss and row.migration_run_id is None and row.job == "snapshot"
+    # R3 company: needs the signed-in owner.
+    assert (await real_client.post(BASE)).status_code == 401
+    _, _, company_headers = await _company_owner(real_engine, "other@example.com")
+    in_company = (await real_client.post(BASE, headers=company_headers)).json()
     # Each route reads only the caller's own fetch.
     assert (await real_client.get(f"{BASE}/{fetch_id}", headers=company_headers)).status_code == 404
     assert (await real_client.get(f"{R2}/{in_company['fetch_id']}", headers=_basic())).status_code == 404
@@ -397,6 +408,7 @@ async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_cl
     assert [n.i18n["title"] for n in notices] == ["notice.xero_snapshot_fetched.title"]
 
     # A login with no company gets the same scan on its fetch page, and no notice.
+    await _reset_company(real_client, real_engine, boss, co, "other@example.com")
     boss = await _companyless(real_client, real_engine)
     second = await _confirmed(real_client, relay, _basic(), R2)
     done = await _run_out(real_client, second, _basic(), datetime.now(timezone.utc), R2)
@@ -576,9 +588,10 @@ async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir
         assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, r.text)
 
     await refused("/migrations/bootstrap/scan")
-    _, _, headers = await _company_owner(real_engine)
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
     await refused("/migrations/scan", headers=headers)
     await refused("/migrations/several", headers=headers)
+    await _reset_company(real_client, real_engine, boss, co, "other@example.com")
     await _companyless(real_client, real_engine)
     await refused("/migrations/start-company/scan", headers=_basic())
     assert _snapshot_files(data_dir) == []
@@ -604,11 +617,13 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     assert callers == ["migration_xero_attachments.py"]
 
     # due_fetches gives the fetch ids of both jobs; ended and paused fetches are not due.
-    run = await staged_run(real_engine)
+    from celerp.importers.adapters import registry
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, FakeAdapter()))
+    run_id, _, run_user = await staged_run(real_engine, start=False)
     boss, _, headers = await _company_owner(real_engine, "other@example.com")
     now = datetime.now(timezone.utc)
     async with maker(real_engine)() as s:
-        attachments = MigrationAttachmentFetch(migration_run_id=run.id, started_by_user_id=run.created_by_user_id,
+        attachments = MigrationAttachmentFetch(migration_run_id=run_id, started_by_user_id=run_user,
                                                operation_id=uuid.uuid4(), status="fetching")
         snapshot = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
                                             status="waiting", next_attempt_at=now - timedelta(seconds=1),
@@ -645,4 +660,4 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     row = await _row(real_engine, fetch_id)
     assert row.status == "stopped" and row.progress.get("Invoices", 0) <= 1
     _parts_gone(token)
-    assert _snapshot_files(data_dir) == [] and scanned == []
+    assert _snapshot_files(data_dir) == [] and "scan_reserved" not in scanned

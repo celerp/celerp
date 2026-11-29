@@ -390,7 +390,7 @@ def test_a_key_every_taker_only_tries_may_be_held_while_waiting_on_another_conne
     recorder = Recorder()
 
     async def body():
-        recorder.acquire(1, _lock("adv:xero-attachments-round", "session exclusive try"), 0.0)
+        recorder.acquire(1, _lock("adv:xero-fetch-round", "session exclusive try"), 0.0)
         recorder.acquire(2, _lock("row:migration_attachment_fetches", "update wait"), 0.0)
 
     asyncio.run(body())
@@ -399,8 +399,8 @@ def test_a_key_every_taker_only_tries_may_be_held_while_waiting_on_another_conne
 
 def test_a_waiting_take_of_a_key_every_taker_should_only_try_fails():
     recorder = Recorder()
-    recorder.acquire(1, _lock("adv:xero-attachments-round", "session exclusive wait"), 0.0)
-    assert ("try-only", "adv:xero-attachments-round") in _kinds(recorder)
+    recorder.acquire(1, _lock("adv:xero-fetch-round", "session exclusive wait"), 0.0)
+    assert ("try-only", "adv:xero-fetch-round") in _kinds(recorder)
 
 
 def test_a_key_every_taker_takes_shared_orders_nothing_it_is_held_before():

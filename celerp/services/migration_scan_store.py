@@ -187,7 +187,7 @@ def _token_lock(directory: Path) -> Iterator[None]:
 
 # ── Serialization ────────────────────────────────────────────────────────────
 
-def _owner_json(owner: ScanOwner) -> list:
+def owner_json(owner: ScanOwner) -> list:
     kind, ident = owner
     return [kind, str(ident) if ident is not None else None]
 
@@ -389,7 +389,7 @@ def _owned_tokens(owner: ScanOwner) -> list[str]:
     root = _scans_root()
     if not root.exists():
         return []
-    wanted = _owner_json(owner)
+    wanted = owner_json(owner)
     tokens = []
     for directory in root.iterdir():
         try:
@@ -448,7 +448,7 @@ async def _store_scan(token: str, directory: Path, artifacts: ArtifactSet, chose
         expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
         try:
             _write_json(directory / "scan.json", {
-                "owner": _owner_json(owner),
+                "owner": owner_json(owner),
                 "adapter_key": adapter.key,
                 "artifacts": [{"original_name": a.original_name, "stored_name": a.path.name,
                                "size_bytes": a.size_bytes, "sha256": a.sha256} for a in artifacts],
@@ -478,7 +478,7 @@ def reserve(owner: ScanOwner) -> str:
         token, directory = _new_directory()
         try:
             _private_dir(directory / _PARTS)
-            _write_json(directory / _RESERVED, {"owner": _owner_json(owner),
+            _write_json(directory / _RESERVED, {"owner": owner_json(owner),
                                                 "expires_at": _now() + RESERVED_TTL_SECONDS})
         except BaseException:
             _discard(directory)
@@ -495,7 +495,7 @@ def _reserved(token: str, owner: ScanOwner) -> Path:
         recorded = json.loads((directory / _RESERVED).read_text())["owner"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ScanStoreError(410, t(EXPIRED)) from exc
-    if recorded != _owner_json(owner):
+    if recorded != owner_json(owner):
         raise ScanStoreError(410, t(EXPIRED))
     return directory
 
@@ -641,7 +641,7 @@ def _read(token: str, directory: Path, owner: ScanOwner) -> ScanSession:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         _discard(directory)
         raise ScanStoreError(410, t(EXPIRED)) from exc
-    if data["owner"] != _owner_json(owner):
+    if data["owner"] != owner_json(owner):
         raise ScanStoreError(410, t(EXPIRED))
     if float(data["expires_at"]) <= _now():
         _discard(directory)

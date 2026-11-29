@@ -1,8 +1,15 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Fetch the files attached to a Xero migration's documents and attach them in Celerp.
+"""Read Xero through Celerp's read-only Xero app on the relay, as one fetch machine with two jobs.
 
-A Xero export set carries no attachments. After the import, the owner signs in to Xero
+The snapshot job reads an organisation's books before any migration exists: the owner
+signs in to Xero, sees which organisation the sign-in chose and starts the fetch. Each
+read of each resource is written into a reserved scan as it arrives and the progress is
+saved after it, so a Xero limit or a restart resumes at the first unread page. Once every
+resource is read, the pages become one xero-snapshot.json that the scan store scans like
+an upload. A stop or a failure deletes what was stored.
+
+The attachments job runs after a Xero migration. A Xero export set carries no attachments. After the import, the owner signs in to Xero
 once through Celerp's read-only Xero app on the relay, sees which organisation the sign-in
 chose and starts the fetch. Celerp then lists the invoices, bills and credit notes that
 have files, finds each one among the documents the migration imported by the key the
@@ -18,11 +25,12 @@ Finishing or stopping closes the Xero access at the relay."""
 from __future__ import annotations
 
 import asyncio
+import calendar
+import json
 import logging
 import mimetypes
-import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -30,7 +38,9 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.connectors.xero import xero_when
 from celerp.events.engine import find_event_by_idempotency
+from celerp.models.company import User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
     MigrationAttachmentFetch,
@@ -42,18 +52,26 @@ from celerp.models.migration import (
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
 from celerp.services import cloud_entitlement
+from celerp.services import migration_scan_store as store
 from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, store_file
 from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
 from celerp.services.money import round_money
 from celerp.services.migrations import _try_xact_lock
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 
 logger = logging.getLogger(__name__)
 
 KINDS = ("Invoices", "CreditNotes")
-PAGE_SIZE = 100  # Xero's page size for invoices and credit notes
+PAGE_SIZE = 100  # Xero's page size for its paged lists and the journal list
+ATTACHMENTS, SNAPSHOT = "attachments", "snapshot"
+SNAPSHOT_FILE = "xero-snapshot.json"
+# The order a snapshot reads them in: the trial balance dates come from the journals.
+SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
+                      "Payments", "ManualJournals", "Journals", "Reports/TrialBalance")
+PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "ManualJournals")
+TRIAL_BALANCE = "Reports/TrialBalance"
 LIVE = ("signing_in", "fetching", "waiting")
 OPEN = (*LIVE, "confirming")  # holds Xero access at the relay; "confirming" waits for the owner
 LOOP_S = 60
@@ -83,10 +101,11 @@ def _idempotency_key(run_id: uuid.UUID, attachment_id: str) -> str:
     return f"xero-attachment:{run_id}:{attachment_id}"
 
 
-def _next_operation(run_id: uuid.UUID, current: uuid.UUID | None) -> uuid.UUID:
-    """A fetch's operation id follows from the one before it, so a start whose answer was
-    lost is retried under the same id and the relay continues the same sign-in."""
-    return uuid.uuid5(current or run_id, "xero-attachments")
+def _next_operation(seed: uuid.UUID, current: uuid.UUID | None) -> uuid.UUID:
+    """A fetch's operation id follows from the one before it (the first from *seed*: the
+    run, or for a snapshot the user), so a start whose answer was lost, or two starts at
+    once, ask the relay under the same id and it continues the same sign-in."""
+    return uuid.uuid5(current or seed, "xero-attachments")
 
 
 def _maker():
@@ -140,14 +159,44 @@ async def view(session: AsyncSession, run: MigrationRun) -> dict:
     progress = row.progress or {}
     out = {"status": row.status, "organisation": row.organisation, "error": row.error,
            "attached": int(progress.get("attached", 0)), "total": int(progress.get("total", 0)),
-           "unmatched": list(progress.get("unmatched", [])),
-           "resume_at": row.next_attempt_at.isoformat() if row.status == "waiting" and row.next_attempt_at else None}
+           "unmatched": list(progress.get("unmatched", [])), "resume_at": _resume_at(row)}
+    return await _with_authorize_url(row, out)
+
+
+def _resume_at(row: MigrationAttachmentFetch) -> str | None:
+    return row.next_attempt_at.isoformat() if row.status == "waiting" and row.next_attempt_at else None
+
+
+async def _with_authorize_url(row: MigrationAttachmentFetch, out: dict) -> dict:
+    """*out* with the Xero sign-in link while the fetch waits for the sign-in."""
     if row.status == "signing_in" and row.cloud_id:
         try:
             out["authorize_url"] = (await _cloud("GET", f"/xero-attachments/{row.cloud_id}")).get("authorize_url")
         except Exception:  # the link is shown again on the next poll
             logger.info("Xero sign-in link for fetch %s not available right now", row.cloud_id)
     return out
+
+
+async def _confirm_row(session: AsyncSession, row: MigrationAttachmentFetch | None) -> None:
+    """Bind the fetch to the organisation its sign-in chose, as the owner saw it, and
+    start reading. Refused when no sign-in is waiting for it."""
+    if row is None or row.status != "confirming" or not row.tenant_id:
+        raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
+    row.bound_tenant_id, row.bound_organisation = row.tenant_id, row.organisation
+    row.status, row.error, row.next_attempt_at = "fetching", "", None
+    await session.commit()
+
+
+async def _stop_row(session: AsyncSession, row: MigrationAttachmentFetch | None) -> None:
+    """End an open fetch, close its Xero access and delete what a snapshot stored."""
+    if row is not None and row.status in OPEN:
+        row.status, row.next_attempt_at = "stopped", None
+        cloud_id, token = row.cloud_id, row.scan_token
+        await session.commit()
+        await close_at_relay(cloud_id)
+        store.delete_scan(token)
+    else:
+        await session.commit()
 
 
 async def start(session: AsyncSession, run: MigrationRun, user_id: uuid.UUID) -> dict:
@@ -192,24 +241,126 @@ async def confirm(session: AsyncSession, run: MigrationRun) -> dict:
     """The owner saw the organisation the sign-in chose and starts fetching from it, which
     binds these books to it. Refused when no sign-in is waiting for it."""
     _require_xero(run)
-    row = await _locked_row(session, run)
-    if row is None or row.status != "confirming" or not row.tenant_id:
-        raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
-    row.bound_tenant_id, row.bound_organisation = row.tenant_id, row.organisation
-    row.status, row.error, row.next_attempt_at = "fetching", "", None
-    await session.commit()
+    await _confirm_row(session, await _locked_row(session, run))
     return await view(session, run)
 
 
 async def stop(session: AsyncSession, run: MigrationRun) -> dict:
     """End a fetch in progress and close its Xero access. Files already attached stay."""
-    row = await _locked_row(session, run)
-    if row is not None and row.status in OPEN:
-        row.status, row.next_attempt_at = "stopped", None
-        cloud_id = row.cloud_id
-        await session.commit()
-        await close_at_relay(cloud_id)
+    await _stop_row(session, await _locked_row(session, run))
     return await view(session, run)
+
+
+# ── The snapshot job ─────────────────────────────────────────────────────────
+
+async def _snapshot_row(session: AsyncSession, user_id, *, lock: bool = False) -> MigrationAttachmentFetch | None:
+    query = select(MigrationAttachmentFetch).where(MigrationAttachmentFetch.job == SNAPSHOT,
+                                                   MigrationAttachmentFetch.started_by_user_id == user_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return await session.scalar(query)
+
+
+async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner, *,
+                          lock: bool = False) -> MigrationAttachmentFetch:
+    """The caller's own snapshot fetch, started from the same place; anyone else's is not found."""
+    query = select(MigrationAttachmentFetch).where(MigrationAttachmentFetch.id == fetch_id,
+                                                   MigrationAttachmentFetch.job == SNAPSHOT,
+                                                   MigrationAttachmentFetch.started_by_user_id == owner[1])
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = await session.scalar(query)
+    if row is None or row.scan_owner != store.owner_json(owner):
+        raise HTTPException(status_code=404, detail=t("migration.err_not_found"))
+    return row
+
+
+async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
+    """The snapshot fetch as the owner sees it: its status, the organisation, the pages
+    read of each resource, once done the scan it opened, and after a failure what to do."""
+    progress = row.progress or {}
+    out = {"fetch_id": str(row.id), "status": row.status, "organisation": row.organisation, "error": row.error,
+           "pages": {r: int(progress[r]) for r in SNAPSHOT_RESOURCES if progress.get(r)},
+           "resume_at": _resume_at(row), "scan_token": row.scan_token if row.status == "done" else None,
+           "next_action": progress.get("next_action", "connect") if row.status == "failed" else None}
+    return await _with_authorize_url(row, out)
+
+
+async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_id: uuid.UUID | None) -> dict:
+    """Start reading the books from Xero, or return the fetch already open. Starting after
+    a fetch ended starts a new one in its place. The scan the pages go into is reserved
+    first, so a store that cannot write refuses the start before Xero is asked. The caller
+    turns cloud refusals into HTTP errors (company_handoff_sender.as_http).
+
+    The relay is asked with no lock held. The fetch is then written only if no other start,
+    confirm, stop or fetch round changed it meanwhile; otherwise it is shown as it is now."""
+    user_id = owner[1]
+    row = await _snapshot_row(session, user_id)
+    if row is not None and row.status in OPEN and row.scan_owner == store.owner_json(owner):
+        return await _snapshot_view(row)
+    seen = None if row is None else (row.operation_id, row.status)
+    operation = _next_operation(user_id, row.operation_id if row else None)
+    await session.rollback()  # nothing is held while the store and the relay are asked
+    token = store.reserve(owner)
+    try:
+        created = await _cloud("POST", "/xero-attachments", payload={"operation_id": str(operation)}, expected=201)
+    except BaseException:
+        store.delete_scan(token)
+        raise
+    cloud_id = str(created.get("id") or "") or None
+
+    async def lost(current: MigrationAttachmentFetch | None) -> dict:
+        store.delete_scan(token)
+        if current is None or current.cloud_id != cloud_id:
+            await close_at_relay(cloud_id)
+        if current is None:
+            raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
+        return await _snapshot_view(current)
+
+    # The login's row serialises its starts: one snapshot fetch per login, and no company holds it.
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    row = await _snapshot_row(session, user_id, lock=True)
+    if row is not None and (row.operation_id, row.status) != seen:
+        await session.commit()
+        return await lost(row)
+    previous = None
+    if row is None:
+        row = MigrationAttachmentFetch(job=SNAPSHOT, started_by_user_id=user_id)
+        session.add(row)
+    else:
+        previous = (row.scan_token, row.cloud_id if row.status in OPEN else None)
+    row.operation_id, row.status, row.cloud_id = operation, "signing_in", cloud_id
+    row.scan_owner, row.scan_token = store.owner_json(owner), token
+    row.progress = {"company_id": str(company_id)} if company_id else {}
+    row.organisation, row.error, row.tenant_id, row.next_attempt_at = "", "", None, None
+    row.bound_tenant_id, row.bound_organisation = None, ""
+    await session.commit()
+    if previous is not None:
+        if previous[0] != token:
+            store.delete_scan(previous[0])
+        if previous[1] and previous[1] != cloud_id:
+            await close_at_relay(previous[1])
+    out = await _snapshot_view(row)
+    out["authorize_url"] = created.get("authorize_url") or out.get("authorize_url")
+    return out
+
+
+async def snapshot_view(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
+    return await _snapshot_view(await _owned_snapshot(session, fetch_id, owner))
+
+
+async def confirm_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
+    """The owner saw the organisation the sign-in chose and starts reading from it."""
+    row = await _owned_snapshot(session, fetch_id, owner, lock=True)
+    await _confirm_row(session, row)
+    return await _snapshot_view(row)
+
+
+async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
+    """End the fetch, close its Xero access and delete the pages read so far."""
+    row = await _owned_snapshot(session, fetch_id, owner, lock=True)
+    await _stop_row(session, row)
+    return await _snapshot_view(row)
 
 
 async def discarded_cloud_id(session: AsyncSession, run_id: uuid.UUID) -> str | None:
@@ -228,8 +379,8 @@ def _xero_date(doc: dict) -> str | None:
     """The document's date as YYYY-MM-DD, from DateString or Xero's /Date(ms)/ form."""
     if isinstance(doc.get("DateString"), str) and len(doc["DateString"]) >= 10:
         return doc["DateString"][:10]
-    ms = re.match(r"/Date\((-?\d+)", str(doc.get("Date") or ""))
-    return datetime.fromtimestamp(int(ms[1]) / 1000, timezone.utc).date().isoformat() if ms else None
+    when = xero_when(doc.get("Date"))
+    return when.date().isoformat() if when else None
 
 
 def _total(value, currency: str) -> Decimal | None:
@@ -264,10 +415,16 @@ class _Fetch:
     """One round of one fetch. Every write is conditional on the fetch still being the
     same operation in a live status, so a stop or a new fetch wins over a round in flight."""
 
-    def __init__(self, run: MigrationRun, row: MigrationAttachmentFetch, now: datetime) -> None:
-        self.run_id, self.company_id, self.user_id = run.id, run.company_id, row.started_by_user_id
+    def __init__(self, run: MigrationRun | None, row: MigrationAttachmentFetch, now: datetime) -> None:
+        self.snapshot = row.job == SNAPSHOT
         self.row_id, self.operation, self.cloud_id = row.id, row.operation_id, row.cloud_id
         self.status, self.progress, self.now = row.status, dict(row.progress or {}), now
+        self.user_id = row.started_by_user_id
+        self.run_id = run.id if run is not None else None
+        self.company_id = run.company_id if run is not None else (
+            uuid.UUID(self.progress["company_id"]) if self.progress.get("company_id") else None)
+        self.scan_token = row.scan_token
+        self.scan_owner = tuple(row.scan_owner) if row.scan_owner else None
         self.organisation = row.organisation
         self.tenant_id, self.bound_tenant_id = row.tenant_id, row.bound_tenant_id
         self.bound_organisation = row.bound_organisation
@@ -286,9 +443,15 @@ class _Fetch:
                 MigrationAttachmentFetch.id == self.row_id, MigrationAttachmentFetch.operation_id == self.operation))
         return status in LIVE
 
-    async def fail(self, message: str) -> None:
-        await self.save(status="failed", error=message, next_attempt_at=None)
+    async def fail(self, message: str, next_action: str = "connect") -> None:
+        """End the fetch with *message*; a snapshot also says what the owner does next
+        ("sign_in" to Celerp, or "connect" to Xero again) and deletes what it stored."""
+        values = {"status": "failed", "error": message, "next_attempt_at": None}
+        if self.snapshot:
+            values["progress"] = {**self.progress, "next_action": next_action}
+        await self.save(**values)
         await close_at_relay(self.cloud_id)
+        store.delete_scan(self.scan_token)
         raise _Pause
 
     async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35) -> httpx.Response:
@@ -298,8 +461,8 @@ class _Fetch:
             response = await cloud_entitlement.authenticated_request("GET", path, params=params, total_s=total_s)
         except (httpx.HTTPError, TimeoutError):
             await self.retry_later()
-        if response is None:
-            await self.fail(t("migration.xero_att_account_needed"))
+        if response is None or response.status_code == 401:
+            await self.fail(t("migration.xero_att_account_needed"), "sign_in")
         if response.status_code == 429:
             wait = _retry_after(response)
             if response.headers.get("x-rate-limit-problem", "").lower() == "day":
@@ -309,7 +472,8 @@ class _Fetch:
                 await self.save(next_attempt_at=self.now + timedelta(seconds=wait))
             raise _Pause
         if response.status_code in (404, 409):
-            await self.fail(_detail(response) or t("migration.xero_att_ended"))
+            await self.fail(t("migration.xero_snapshot_not_granted") if self.snapshot
+                            else _detail(response) or t("migration.xero_att_ended"))
         if response.status_code != 200:
             await self.retry_later()
         return response
@@ -328,7 +492,7 @@ class _Fetch:
             organisation, tenant = str(fetch.get("organisation") or "")[:200], str(fetch.get("tenant_id") or "")[:64]
             if not tenant:
                 await self.fail(t("migration.xero_att_ended"))
-            if self.bound_tenant_id and tenant != self.bound_tenant_id:
+            if not self.snapshot and self.bound_tenant_id and tenant != self.bound_tenant_id:
                 async with _maker()() as s:
                     attached = await _attached_any(s, self.run_id)
                 if attached:
@@ -340,7 +504,8 @@ class _Fetch:
             return False
         if status == "signing_in":
             return False
-        await self.fail(str(fetch.get("error") or "") or t("migration.xero_att_ended"))
+        await self.fail(t("migration.xero_snapshot_not_granted") if self.snapshot
+                        else str(fetch.get("error") or "") or t("migration.xero_att_ended"))
         return False
 
     async def run(self) -> None:
@@ -352,6 +517,9 @@ class _Fetch:
                               bound=self.bound_organisation or "Xero"))
         if self.status == "waiting":
             await self.save(status="fetching", error="", next_attempt_at=None)
+        if self.snapshot:
+            await self.read_snapshot()
+            return
         kind_index, page = int(self.progress.get("kind", 0)), int(self.progress.get("page", 1))
         while kind_index < len(KINDS):
             kind = KINDS[kind_index]
@@ -371,6 +539,130 @@ class _Fetch:
                 return
         if await self.save(status="done", error="", next_attempt_at=None):
             await self.finished()
+
+    def _params(self, resource: str, value) -> dict | None:
+        """The parameters of the read at cursor *value*, or None when the resource is read."""
+        if resource in PAGED:
+            return {"page": str(value or 1)}
+        if resource == "Journals":
+            return {"offset": str(value or 0)}
+        if resource == TRIAL_BALANCE:
+            dates = self._year_ends()
+            return {"date": dates[value or 0].isoformat()} if (value or 0) < len(dates) else None
+        return {}
+
+    def _next(self, resource: str, value, body: dict):
+        """The cursor after a read of *body*, or None when it was the resource's last read:
+        a paged list or the journal list ends at the first read short of PAGE_SIZE; the next
+        journal read starts at the highest JournalNumber read."""
+        rows = body.get("Organisations" if resource == "Organisation" else resource)
+        rows = rows if isinstance(rows, list) else []
+        if resource == "Organisation" and rows and isinstance(rows[0], dict):
+            month, day = rows[0].get("FinancialYearEndMonth"), rows[0].get("FinancialYearEndDay")
+            if isinstance(month, int) and isinstance(day, int) and 1 <= month <= 12 and 1 <= day <= 31:
+                self.progress["year_end"] = [month, day]
+        if resource == "Journals":
+            journals = [j for j in rows if isinstance(j, dict)]
+            seen = [w.date().isoformat() for w in map(xero_when, (j.get("JournalDate") for j in journals)) if w]
+            if self.progress.get("first_journal"):
+                seen.append(self.progress["first_journal"])
+            if seen:
+                self.progress["first_journal"] = min(seen)
+            numbers = [j["JournalNumber"] for j in journals if isinstance(j.get("JournalNumber"), int)]
+            offset = int(value or 0)
+            return max(numbers) if len(rows) >= PAGE_SIZE and numbers and max(numbers) > offset else None
+        if resource in PAGED:
+            return int(value or 1) + 1 if len(rows) >= PAGE_SIZE else None
+        if resource == TRIAL_BALANCE:
+            return int(value or 0) + 1
+        return None
+
+    def _year_ends(self) -> list[date]:
+        """The financial year ends from the earliest journal through the last one before today."""
+        year_end, first = self.progress.get("year_end"), self.progress.get("first_journal")
+        if not year_end or not first:
+            return []
+        (month, day), first, today = year_end, date.fromisoformat(first), self.now.date()
+        ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, today.year + 1))
+        return [on for on in ends if first <= on < today]
+
+    async def read_snapshot(self) -> None:
+        """Read each resource page by page into the reserved scan, saving the cursor after
+        each read, then write the snapshot file and scan it."""
+        cursor = self.progress.get("cursor") or {}
+        index, value = int(cursor.get("index", 0)), cursor.get("value")
+        while index < len(SNAPSHOT_RESOURCES):
+            resource = SNAPSHOT_RESOURCES[index]
+            params = self._params(resource, value)
+            if params is None:
+                index, value = index + 1, None
+                continue
+            response = await self.relay(f"/xero-attachments/{self.cloud_id}/api/{resource}", params)
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                await self.retry_later()
+            if not await self.still_live():
+                raise _Pause
+            reads = int(self.progress.get(resource, 0)) + 1
+            await self.store(_part_name(resource, reads), {"params": params, "body": body})
+            value = self._next(resource, value, body)
+            self.progress[resource] = reads
+            if value is None:
+                index += 1
+            self.progress["cursor"] = {"index": index, "value": value}
+            if not await self.save(progress=self.progress, next_attempt_at=None):
+                return
+        await self.finish_snapshot()
+
+    async def store(self, name: str, payload: dict) -> None:
+        """Write one part of the snapshot. A store that cannot write ends the fetch; a stop
+        that came first wins."""
+        try:
+            store.write_part(self.scan_token, name, json.dumps(payload).encode("utf-8"), owner=self.scan_owner)
+        except store.ScanStoreError as exc:
+            if await self.still_live():
+                await self.fail(refusal_text(exc.detail))
+            raise _Pause from exc
+
+    async def finish_snapshot(self) -> None:
+        """Every page read: close the Xero access, assemble xero-snapshot.json from the
+        stored pages and scan it under the reserved token."""
+        await close_at_relay(self.cloud_id)
+        try:
+            parts = store.read_parts(self.scan_token, owner=self.scan_owner)
+        except store.ScanStoreError as exc:
+            if await self.still_live():
+                await self.fail(refusal_text(exc.detail))
+            raise _Pause from exc
+        pages: dict[str, list[dict]] = {}
+        for resource in SNAPSHOT_RESOURCES:
+            pages[resource] = []
+            for n in range(1, int(self.progress.get(resource, 0)) + 1):
+                try:
+                    page = json.loads(parts[_part_name(resource, n)])
+                    pages[resource].append({"params": page["params"], "body": page["body"]})
+                except (KeyError, ValueError, TypeError):
+                    await self.fail(t("migration.xero_snapshot_part_missing", resource=resource))
+        await self.store(SNAPSHOT_FILE, {
+            "kind": "xero-snapshot", "organisation_id": self.tenant_id,
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "progress": {r: len(p) for r, p in pages.items()}, "pages": pages})
+        try:
+            await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
+        except store.ScanStoreError as exc:
+            await self.fail(refusal_text(exc.detail))
+        if not await self.save(status="done", error="", next_attempt_at=None):
+            store.delete_scan(self.scan_token)
+            return
+        if self.company_id is not None:
+            async with _maker()() as s:
+                await notification_service.create_keyed(
+                    s, self.company_id, "system", "notice.xero_snapshot_fetched",
+                    {"organisation": self.organisation}, action_url="/setup/new-company")
+                await s.commit()
 
     async def page(self, kind: str, rows: list[dict]) -> dict:
         """Attach the files of one page of documents. A page interrupted part way is read
@@ -483,6 +775,10 @@ class _Fetch:
             await s.commit()
 
 
+def _part_name(resource: str, n: int) -> str:
+    return f"{resource.replace('/', '-')}-{n:05d}.json"
+
+
 def _retry_after(response: httpx.Response) -> int:
     try:
         return max(int(response.headers.get("retry-after", "60")), 1)
@@ -498,24 +794,24 @@ def _detail(response: httpx.Response) -> str | None:
     return detail if isinstance(detail, str) and detail else None
 
 
-async def advance(run_id: uuid.UUID, *, now: datetime | None = None) -> None:
-    """Take one fetch as far as it can go now: check the sign-in, then read and attach
-    until done, paused by a Xero limit, or stopped. A second call for the same run while
-    one is running returns at once."""
+async def advance(fetch_id: uuid.UUID, *, now: datetime | None = None) -> None:
+    """Take one fetch as far as it can go now: check the sign-in, then read (and for the
+    attachments job attach) until done, paused by a Xero limit, or stopped. A second call
+    for the same fetch while one is running returns at once."""
     import celerp.db
 
     now = now or datetime.now(timezone.utc)
     async with celerp.db.engine.connect() as holder:
-        key = {"k": f"xero-attachments-round:{run_id}"}
+        key = {"k": f"xero-fetch-round:{fetch_id}"}
         locked = await holder.scalar(text("SELECT pg_try_advisory_lock(hashtext(:k))"), key)
         await holder.commit()
         if not locked:
             return
         try:
             async with _maker()() as s:
-                row = await _row(s, run_id)
-                run = await s.get(MigrationRun, run_id)
-            if row is None or run is None or row.status not in LIVE:
+                row = await s.get(MigrationAttachmentFetch, fetch_id)
+                run = await s.get(MigrationRun, row.migration_run_id) if row and row.migration_run_id else None
+            if row is None or row.status not in LIVE or (row.job != SNAPSHOT and run is None):
                 return
             if row.next_attempt_at is not None and row.next_attempt_at > now:
                 return
@@ -528,8 +824,9 @@ async def advance(run_id: uuid.UUID, *, now: datetime | None = None) -> None:
             await holder.commit()
 
 
-async def due_runs(session: AsyncSession, now: datetime) -> list[uuid.UUID]:
-    return list((await session.scalars(select(MigrationAttachmentFetch.migration_run_id).where(
+async def due_fetches(session: AsyncSession, now: datetime) -> list[uuid.UUID]:
+    """The live fetches of both jobs whose next round is due."""
+    return list((await session.scalars(select(MigrationAttachmentFetch.id).where(
         MigrationAttachmentFetch.status.in_(LIVE),
         (MigrationAttachmentFetch.next_attempt_at.is_(None)) | (MigrationAttachmentFetch.next_attempt_at <= now),
     ))).all())
@@ -541,13 +838,13 @@ async def fetch_loop() -> None:
         await asyncio.sleep(LOOP_S)
         try:
             async with _maker()() as s:
-                run_ids = await due_runs(s, datetime.now(timezone.utc))
-            for run_id in run_ids:
+                fetch_ids = await due_fetches(s, datetime.now(timezone.utc))
+            for fetch_id in fetch_ids:
                 try:
-                    await advance(run_id)
+                    await advance(fetch_id)
                 except Exception:
-                    logger.exception("Fetching Xero attachments for migration %s failed; retried next round", run_id)
+                    logger.exception("Xero fetch %s failed; retried next round", fetch_id)
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Xero attachment fetch loop round failed")
+            logger.exception("Xero fetch loop round failed")

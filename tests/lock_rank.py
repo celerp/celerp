@@ -102,7 +102,7 @@ RANKS: dict[str, int] = {
     # Bookkeeping rows written last.
     "row:migration_runs": 70, "row:migration_cleanup_tasks": 71, "row:migration_templates": 72,
     # A fetch's start takes its key before its row, which may not exist yet.
-    "adv:xero-attachments": 73, "row:migration_attachment_fetches": 74, "adv:xero-attachments-round": 75,
+    "adv:xero-attachments": 73, "row:migration_attachment_fetches": 74, "adv:xero-fetch-round": 75,
     "row:migration_batch_files": 76, "row:migration_entity_maps": 77,
     "row:ai_conversations": 78, "row:ai_messages": 79,
     "row:ai_batch_jobs": 80, "row:instance_meta": 81,
@@ -208,7 +208,7 @@ def _own_connection(lock: Lock) -> bool:
 
 # Keys every taker only tries (pg_try_advisory_lock): no one waits on them, so holding one
 # closes no cycle, on its own connection or another. A waiting take of one fails ("try-only").
-_TRY_ONLY = ("adv:migration-run", "adv:xero-attachments-round", "adv:restore-landing")
+_TRY_ONLY = ("adv:migration-run", "adv:xero-fetch-round", "adv:restore-landing")
 # Keys every taker takes shared: a version's fence (compatibility.py; versions are kept apart by
 # polling under the admit lock, never by an exclusive take). No one waits on them, so holding one
 # closes no cycle either. An exclusive take of one fails ("shared-only").
@@ -1323,11 +1323,12 @@ def _has_company(table: str) -> bool:
 
 
 # Tables whose rows belong to no one company: the installation's users, their sign-in state,
-# password resets and badges, a user's own import files and templates, the runtime state, and
-# the payments and refunds the installation holds for whichever company it matches them to.
+# password resets and badges, a user's own import files and templates, the runtime state, the
+# Xero fetches (a login's snapshot fetch names no company; an attachment fetch names its run),
+# and the payments and refunds the installation holds for whichever company it matches them to.
 # The census judges no take of them under a company's lock.
 INSTALLATION_TABLES = frozenset({
-    "migration_batch_files", "migration_templates", "password_reset_notices", "password_resets",
+    "migration_attachment_fetches", "migration_batch_files", "migration_templates", "password_reset_notices", "password_resets",
     "payment_closures", "payment_recoveries", "supporter_badges", "system_runtime_state",
     "unmatched_payments", "unmatched_refunds", "user_auth_state", "users"})
 
