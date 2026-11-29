@@ -291,6 +291,21 @@ async def test_a_figure_no_float_keeps_refuses_its_document_naming_it_as_typed(c
     assert (await _doc(client, auth, good)).get("total") == 100
 
 
+async def test_a_file_line_carries_every_column_it_names():
+    """Each line column of a row reaches its line, read as typed; a row naming only a line total
+    gets quantity 1 and nothing it did not name."""
+    from ui.routes import docs_import
+
+    full = {"doc_type": "invoice", "doc_number": "L-1", "line_sku": "SKU-1", "line_barcode": "B-1",
+            "line_stone_type": "Ruby", "line_weight_ct": "1.5", "line_qty": "2", "line_unit_price": "3.25",
+            "line_total_price": "6.5", "line_cost_basis": "4"}
+    bare = {"doc_type": "invoice", "doc_number": "L-1", "line_total_price": "7"}
+    lines = docs_import._group_documents([full, bare])[("invoice", "L-1")]["line_items"]
+    assert lines == [{"sku": "SKU-1", "barcode": "B-1", "description": "Ruby", "weight": 1.5, "quantity": 2.0,
+                      "unit_price": 3.25, "line_total": 6.5, "cost_basis": 4.0},
+                     {"quantity": 1.0, "line_total": 7.0}]
+
+
 # N4: other systems export an open document as "Unpaid" or "Overdue". Overdue is never a
 # stored status (it is read from the due date), and both mean the whole total is still owed,
 # so both import as awaiting_payment and are checked and booked exactly as it is.
