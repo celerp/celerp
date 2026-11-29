@@ -1,0 +1,182 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: MIT
+"""Who bills an agreement imported from a Stripe subscription. Bill from Celerp instead tells
+Stripe to end the subscription at its current period end and has Celerp bill every period from
+that day (``stripe_until``); handing back, allowed until that day, tells Stripe to run on and
+leaves the agreement billed by Stripe again. One call previews (``dry_run``) and confirms: the
+preview is bound with the shared preview digest, the mode's checks run before Stripe is asked,
+and a write refused after Stripe changed is undone in Stripe."""
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+import httpx
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from celerp.events.engine import find_event_by_idempotency
+from celerp.models.projections import Projection
+from celerp.services.business_time import company_timezone, company_today
+from celerp.services.company_lock import locked_company
+from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
+from celerp_subscriptions import billing
+from celerp_subscriptions.periods import BILLED, Schedule, term_error
+from ui.i18n import t
+
+log = logging.getLogger(__name__)
+
+# The relay's refusals a person can act on, by the code it answers.
+_STRIPE_REFUSED = {"subscription_ended": "subscriptions.err_stripe_subscription_ended",
+                   "period_ends_differ": "subscriptions.err_stripe_period_ends_differ"}
+
+
+class Bound(BaseModel):
+    """Every field of the request that changes what the confirm writes, beside the agreement's
+    version: the preview digest covers these."""
+    owner: str
+    mode: str | None
+    stop_date: str | None
+
+
+async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool) -> int:
+    """Ask the relay to set whether the Stripe subscription ends at its current period end (a
+    preview only reads); the end of that period as Stripe holds it (epoch seconds). A refusal
+    raises the HTTPException naming its cause, before anything is written here."""
+    from celerp.connectors.stripe import set_cancel_at_period_end
+
+    resp = await set_cancel_at_period_end(sub_id, cancel=cancel, request_key=request_key, preview=preview)
+    if resp.status_code == 200:
+        return resp.json()["current_period_end"]
+    detail = _detail(resp)
+    if resp.status_code == 402:
+        raise HTTPException(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
+    if resp.status_code == 409 and (key := _STRIPE_REFUSED.get(detail.get("code"))):
+        raise HTTPException(status_code=409, detail=t(key))
+    raise HTTPException(status_code=502, detail=detail.get("message") or str(
+        _body(resp).get("detail") or f"Stripe answered {resp.status_code}"))
+
+
+def _body(resp: httpx.Response) -> dict:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _detail(resp: httpx.Response) -> dict:
+    detail = _body(resp).get("detail")
+    return detail if isinstance(detail, dict) else {}
+
+
+async def _celerp_bill_in_stripe_period(session, company_id, state: dict) -> bool:
+    """Celerp holds a bill in a period from ``stripe_until`` on: one handing back gives Stripe."""
+    schedule = Schedule.from_state(state)
+    first = billing.first_celerp_period(schedule, date.fromisoformat(str(state["stripe_until"])))
+    doc_ids = [p["doc_id"] for k, p in schedule.periods.items()
+               if k >= first and p.get("state") == BILLED and p.get("doc_id")]
+    for doc_id in doc_ids:
+        doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+        if doc is not None and not (doc.state or {}).get("stripe_invoice_id"):
+            return True
+    return False
+
+
+async def _refuse(session, company_id, proj: Projection, owner: str, mode: str | None, actor_id) -> None:
+    """What is refused before Stripe is asked: an agreement not imported from Stripe (404), a
+    takeover already made, a hand-back past its day or over a bill Celerp made, and for a
+    takeover the mode's own checks (the ones write_agreement runs)."""
+    state = proj.state
+    if not state.get("stripe_subscription_id"):
+        raise HTTPException(status_code=404, detail=t("subscriptions.err_not_found"))
+    billing.refuse_unscheduled(state, proj.entity_id)
+    if owner == "celerp":
+        if state.get("stripe_until"):
+            raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_made"))
+        if (exc := term_error("generation_mode", mode)) is not None:
+            raise billing.schedule_refusal(422, exc) from exc
+        # Stripe names the day only once asked; today stands in for it, as no check reads the day.
+        changes = {"generation_mode": mode, "stripe_until": (await company_today(session, company_id)).isoformat()}
+        await billing.require_mode_consent(session, company_id, actor_id, state, {**state, **changes}, changes)
+        return
+    until = state.get("stripe_until")
+    if not until or date.fromisoformat(str(until)) <= await company_today(session, company_id):
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_hand_back_closed"))
+    if await _celerp_bill_in_stripe_period(session, company_id, state):
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_celerp_billed_stripe_period"))
+
+
+async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None) -> dict:
+    """What the confirm writes: the day Celerp bills from and the lines and tax of the first
+    period it bills (none when handing back), bound with the shared preview digest."""
+    from celerp_docs import routes as docs_routes
+
+    shown = {"owner": owner, "mode": mode, "stop_date": stop_date.isoformat() if stop_date else None,
+             "first_period": None, "lines": [], "tax": None}
+    if stop_date is not None:
+        state = proj.state
+        schedule = Schedule.from_state(state)
+        k = billing.first_celerp_period(schedule, stop_date)
+        company = await locked_company(session, company_id)
+        currency = billing.agreement_currency(state, company)
+        lines = billing.period_lines(state, schedule, k, currency)
+        money_inputs = {f: state[f] for f in HEADER_MONEY_FIELDS if f in state}
+        money = document_money({**money_inputs, "currency": currency}, lines, currency, keep_unrated_tax=True)
+        shown |= {"first_period": {"period_index": k, "start": schedule.start(k).isoformat(),
+                                   "end": schedule.service_end(k).isoformat()},
+                  "lines": lines, "tax": money["tax"]}
+    shown["binding"] = docs_routes.preview_binding([proj], Bound(owner=owner, mode=mode, stop_date=shown["stop_date"]))
+    return shown
+
+
+async def change_billing_owner(session, company_id, entity_id: str, *, owner: str, mode: str | None,
+                               request_key: str, dry_run: bool, binding: str | None, actor_id) -> dict:
+    """Preview (``dry_run``) or confirm who bills an agreement imported from Stripe. Taking over
+    sets ``stripe_until`` to the end of Stripe's current period and the chosen mode; handing back
+    drops it and leaves billing by hand. The confirm needs the preview's ``binding`` (422 without
+    one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
+    write refused after Stripe changed is undone in Stripe under ``request_key`` + ":undo". The
+    same ``request_key`` repeats the first answer. Caller commits."""
+    await locked_company(session, company_id)
+    key = f"billing-owner:{entity_id}:{request_key}"
+    if not dry_run and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
+        return prior.metadata_["result"]
+    proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+    await _refuse(session, company_id, proj, owner, mode, actor_id)
+    sub_id, cancel = proj.state["stripe_subscription_id"], owner == "celerp"
+    tz = await company_timezone(session, company_id)
+
+    def day(end: int) -> date | None:
+        from celerp_docs.doc_service import _stripe_day
+        return date.fromisoformat(_stripe_day(end, tz, "period end")) if cancel else None
+
+    stop = day(await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=True))
+    shown = await _preview(session, company_id, proj, owner, mode, stop)
+    if dry_run:
+        return shown
+    if not binding:
+        raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
+    if binding != shown["binding"]:
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
+    ended = day(await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=False))
+    result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
+              "generation_mode": mode if cancel else "manual_due"}
+    try:
+        if ended != stop:
+            raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
+        if cancel:
+            await billing.write_agreement(session, company_id, entity_id,
+                                          {"stripe_until": result["stripe_until"], "generation_mode": mode},
+                                          actor_id, key=key, metadata={"result": result})
+        else:
+            await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
+                                          actor_id, drop=("stripe_until",), key=key, metadata={"result": result})
+    except Exception:
+        try:
+            await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
+        except Exception:
+            # The next sync reads the Stripe change and lists it (stripe_link).
+            log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
+        raise
+    return result

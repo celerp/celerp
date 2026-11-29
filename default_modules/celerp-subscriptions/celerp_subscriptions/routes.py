@@ -25,7 +25,7 @@ from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.permissions import require_permission
 from celerp_docs.doc_constants import NO_SEND_DOC_TYPES
-from celerp_subscriptions import billing, collect, members, metrics, migration, summary
+from celerp_subscriptions import billing, collect, members, metrics, migration, summary, takeover
 from celerp_subscriptions.periods import (
     AUTO_MODES, BILLED, CLAIMED_STATES, KINDS, RELEASED, SKIPPED, Schedule, ScheduleError, UNRESOLVED, shown,
 )
@@ -63,6 +63,14 @@ async def refused_period(session, company_id, entity_id: str, k: int | None) -> 
         return {}
     schedule = Schedule.from_state(state)
     return {"service_start": schedule.start(k).isoformat(), "service_end": schedule.service_end(k).isoformat()}
+
+
+class BillingOwnerBody(BaseModel):
+    owner: Literal["celerp", "stripe"]
+    mode: str | None = None
+    request_key: str = Field(..., min_length=1, max_length=200)
+    dry_run: bool = False
+    binding: str | None = None
 
 
 class AckBody(BaseModel):
@@ -797,6 +805,23 @@ def _build_router() -> APIRouter:
                      {"periods": periods, "history_review": review, **({"history_set_aside": aside} if aside else {})},
                      user, drop=("history_set_aside",) if set_aside is not None and not aside else ())
         return {"ok": True}
+
+    @router.post("/{entity_id}/billing-owner", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "request_key", "x-celerp-agent-result-permissions": "*"}, summary="Preview or confirm who bills an agreement imported from Stripe: Celerp from Stripe's next period, or Stripe again.")
+    async def billing_owner(
+        entity_id: str,
+        body: BillingOwnerBody,
+        company_id: uuid.UUID = Depends(get_current_company_id),
+        _: None = require_permission("edit_documents"),
+        user=Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> dict:
+        """Bill from Celerp instead, or hand billing back to Stripe before that day
+        (takeover.change_billing_owner): ``dry_run`` previews, the confirm sends its ``binding``."""
+        result = await takeover.change_billing_owner(
+            session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
+            dry_run=body.dry_run, binding=body.binding, actor_id=user.id)
+        await session.commit()
+        return result
 
     @router.post("/{entity_id}/pause", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions", "x-celerp-agent-result-permissions": "*"}, summary="Pause billing of a subscription agreement.")
     async def pause_subscription(
