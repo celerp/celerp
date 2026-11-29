@@ -359,18 +359,29 @@ def setup_code_field() -> FT:
 _EXPORT_HELP = {"manager_io": "migration.export_help.manager_io", "quickbooks_online": "migration.export_warning_qbo"}
 
 
+def _fetched_help(mode: WizardMode) -> list[tuple]:
+    """The source step's words for Xero, read by signing in: before setup there is no
+    login to sign in with yet."""
+    if mode.bootstrap:
+        return [(t("migration.xero_snapshot_bootstrap"),)]
+    return [(t("migration.err_xero_uploaded"), " ",
+             A(t("migration.xero_snapshot_connect"), href=safe_url(f"{mode.base}/xero"), cls="auth-link"))]
+
+
 async def _source_page(request: Request, mode: WizardMode, *, selected: str = "", prepared_by: str = "",
                        error: str | None = None, back: str | None = None, email: str = "",
                        notice: str | None = None):
     sources, sources_error = await _sources()
     code_required = await setup_code_required(mode)
-    artifacts = [a for s in sources for a in s.get("artifacts", [])]
+    artifacts = [a for s in sources if not s.get("fetched") for a in s.get("artifacts", [])]
     accepted = ", ".join(f"{a['label']} ({', '.join(a.get('extensions', []))})" for a in artifacts)
-    # How to export from each system; once a system is chosen only its own steps show.
-    guidance = [P(text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
+    # How to export from each system; once a system is chosen only its own steps show. A
+    # system Celerp reads by signing in shows the way to sign in instead.
+    guidance = [P(*text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
                 for s in sources
-                for text in ([t(_EXPORT_HELP[s["key"]])] if s["key"] in _EXPORT_HELP else []) + (
-                    [s["accepts"]] if s.get("accepts") else [])]
+                for text in (_fetched_help(mode) if s.get("fetched") else
+                             ([(t(_EXPORT_HELP[s["key"]]),)] if s["key"] in _EXPORT_HELP else []) + (
+                                 [(s["accepts"],)] if s.get("accepts") else []))]
     options = [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in sources]
     radios = [
         Label(
@@ -1696,6 +1707,12 @@ def _register_wizard(app, mode: WizardMode) -> None:
                   ("get", "/several", _several), ("post", "/several", _upload_several),
                   ("post", "/several/{file_id}/open", _open_several),
                   ("post", "/several/{file_id}/remove", _remove_several))
+    if not mode.bootstrap:
+        # Before setup no user exists to own a Xero read; the source page says so.
+        steps += (("get", "/xero", _xero_snapshot_page), ("post", "/xero", _xero_snapshot_start),
+                  ("get", "/xero/{fetch_id}", _xero_snapshot_view), ("post", "/xero/{fetch_id}", _xero_snapshot_view),
+                  ("post", "/xero/{fetch_id}/confirm", _xero_snapshot_confirm),
+                  ("post", "/xero/{fetch_id}/stop", _xero_snapshot_stop))
     for method, suffix, handler in steps:
         getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "migrate"))
 
@@ -1975,21 +1992,48 @@ def _xero_attachments_slot(run: dict) -> FT | str:
                hx_trigger="load", hx_swap="outerHTML")
 
 
-def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error: str | None = None,
-                            account: bool = False) -> Response:
-    """The Xero attachments section, swapped in place by every action on it and refreshed
-    every few seconds while a fetch is under way."""
-    base = f"/migrations/{run_id}/xero-attachments"
+@dataclass(frozen=True)
+class _XeroFetch:
+    """What differs between the two Xero fetches, the files attached after Finish and the
+    books read into a scan before it: the panel's id and the words on it. Everything else
+    is the one panel below."""
+    panel_id: str
+    title: str
+    hint: str
+    start: str
+    retry: str
+    again: str
+    confirm_hint: str
+    confirm: str
+    stopped: str
+
+
+_ATTACHMENTS = _XeroFetch("xero-attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
+                          "migration.xero_attachments_fetch", "migration.xero_attachments_retry",
+                          "migration.xero_attachments_again", "migration.xero_attachments_confirm_hint",
+                          "migration.xero_attachments_confirm", "migration.xero_attachments_stopped")
+_SNAPSHOT = _XeroFetch("xero-snapshot", "migration.xero_snapshot_title", "migration.xero_snapshot_hint",
+                       "migration.xero_snapshot_connect", "migration.xero_snapshot_connect",
+                       "migration.xero_snapshot_connect", "migration.xero_snapshot_confirm_hint",
+                       "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped")
+
+
+def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: str, view_url: str,
+                progress: list, error: str | None = None, account: bool = False, include: str = "") -> FT:
+    """A Xero fetch, swapped in place by every action on it and refreshed every few seconds
+    while it is under way. ``start_url`` starts or restarts it, ``view_url`` shows it and
+    takes /confirm and /stop; ``include`` names inputs every request carries (the sign-in of
+    a login with no company)."""
     status = fetch.get("status") or "none"
-    swap = {"hx_target": "#xero-attachments", "hx_swap": "outerHTML"}
-    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0),
-              "organisation": fetch.get("organisation") or "Xero"}
-    stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{base}/stop",
+    swap = {"hx_target": f"#{kind.panel_id}", "hx_swap": "outerHTML", **({"hx_include": include} if include else {})}
+    organisation = fetch.get("organisation") or "Xero"
+    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0), "organisation": organisation}
+    stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{view_url}/stop",
                   cls="btn btn--secondary btn--sm", **swap)
 
     def start(label: str) -> FT:
         return Form(Button(t(label), type="submit", cls="btn btn--secondary btn--full"),
-                    id="xero-attachments-form", hx_post=base, method="post", action=base, **swap)
+                    id=f"{kind.panel_id}-form", hx_post=start_url, method="post", action=start_url, **swap)
 
     if status == "signing_in":
         url = fetch.get("authorize_url") or ""
@@ -2000,34 +2044,44 @@ def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error
                            **{"data-copy": "", "data-copy-text": url}) if url else "",
                     stop, cls="form-actions")]
     elif status == "confirming":
-        body = [P(t("migration.xero_attachments_confirm_hint", **counts)),
-                Div(Button(t("migration.xero_attachments_confirm"), type="button", hx_post=f"{base}/confirm",
+        body = [P(t(kind.confirm_hint, **counts)),
+                Div(Button(t(kind.confirm), type="button", hx_post=f"{view_url}/confirm",
                            cls="btn btn--primary btn--sm", **swap),
-                    Button(t("migration.xero_attachments_other_org"), type="button", hx_post=base,
+                    Button(t("migration.xero_attachments_other_org"), type="button", hx_post=start_url,
                            cls="btn btn--secondary btn--sm", **swap),
                     stop, cls="form-actions")]
     elif status in ("fetching", "waiting"):
         body = [flash(fetch["error"], "warning") if status == "waiting" and fetch.get("error") else "",
-                P(t("migration.xero_attachments_progress", **counts)), stop]
+                *progress, stop]
     elif status == "done":
-        body = [P(t("migration.xero_attachments_done", **counts), cls="flash flash--success"),
-                start("migration.xero_attachments_again")]
+        body = [P(t("migration.xero_attachments_done", **counts), cls="flash flash--success"), start(kind.again)]
     elif status == "stopped":
-        body = [P(t("migration.xero_attachments_stopped", **counts)), start("migration.xero_attachments_again")]
+        body = [P(t(kind.stopped, **counts)), start(kind.again)]
     elif status == "failed":
-        body = [flash(fetch.get("error") or t("migration.xero_att_ended")), start("migration.xero_attachments_retry")]
+        body = [flash(fetch.get("error") or t("migration.xero_att_ended")), start(kind.retry)]
     else:
-        body = [start("migration.xero_attachments_fetch")]
-    unmatched = fetch.get("unmatched") or []
-    message = account_panel(get_lang(request), next_action="xero-attachments") if account \
+        body = [start(kind.start)]
+    message = account_panel(get_lang(request), next_action=kind.panel_id) if account \
         else (flash(error) if error else "")
-    polling = {"hx_get": base, "hx_trigger": "every 5s", "hx_swap": "outerHTML"} if status in _XERO_LIVE else {}
-    return html_response(Div(
-        H3(t("migration.xero_attachments_title")),
-        P(t("migration.xero_attachments_hint"), cls="form-hint"),
-        message,
-        *body,
-        Div(
+    # A poll carrying a sign-in is a POST: a query string would leak the password.
+    poll = {"hx_post": view_url, "hx_include": include} if include else {"hx_get": view_url}
+    polling = {**poll, "hx_trigger": "every 5s", "hx_swap": "outerHTML"} if status in _XERO_LIVE else {}
+    return Div(H3(t(kind.title)), P(t(kind.hint), cls="form-hint"), message, *body,
+               id=kind.panel_id, cls="export-requests mt-md", **polling)
+
+
+def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error: str | None = None,
+                            account: bool = False) -> Response:
+    """The Xero attachments section of a Xero migration's result pages, with the files the
+    fetch could not attach and why."""
+    base = f"/migrations/{run_id}/xero-attachments"
+    counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0),
+              "organisation": fetch.get("organisation") or "Xero"}
+    panel = _xero_panel(request, _ATTACHMENTS, fetch, start_url=base, view_url=base,
+                        progress=[P(t("migration.xero_attachments_progress", **counts))], error=error, account=account)
+    unmatched = fetch.get("unmatched") or []
+    if unmatched:
+        panel.children = (*panel.children, Div(
             H4(t("migration.xero_attachments_not_attached")),
             wizard_table(
                 Thead(Tr(Th(t("migration.xero_attachments_document")), Th(t("migration.xero_attachments_contact")),
@@ -2038,9 +2092,8 @@ def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error
                         for row in unmatched)),
             ),
             cls="mt-md",
-        ) if unmatched else "",
-        id="xero-attachments", cls="export-requests mt-md", **polling,
-    ))
+        ))
+    return html_response(panel)
 
 
 async def _xero_attachments(request: Request, run_id: str, action: str = "") -> Response:
@@ -2056,6 +2109,85 @@ async def _xero_attachments(request: Request, run_id: str, action: str = "") -> 
     except APIError as e:
         fetch, error = {}, error or str(e.detail)
     return _xero_attachments_panel(request, run_id, fetch, error=error, account=account)
+
+
+# ── Xero: the books read by signing in ──────────────────────────────────────
+# Xero has no file to upload: the source step opens this panel, the sign-in reads the
+# books page by page into a scan, and the finished read moves on to Coverage with that
+# scan. A login with no company signs every request with its email and password, which
+# stay in the page's fields and are never sent back.
+
+_SIGN_IN_ID = "xero-sign-in"
+
+
+def _snapshot_panel(request: Request, mode: WizardMode, fetch: dict, *, error: str | None = None,
+                    account: bool = False) -> FT:
+    base = f"{mode.base}/xero"
+    view = f"{base}/{fetch['fetch_id']}" if fetch.get("fetch_id") else base
+    progress = [P(t("migration.xero_snapshot_reading", organisation=fetch.get("organisation") or "Xero")),
+                Ul(*(Li(t("migration.xero_snapshot_pages", resource=resource, pages=pages))
+                     for resource, pages in (fetch.get("pages") or {}).items()))]
+    if fetch.get("status") == "failed" and fetch.get("next_action") == "sign_in" and not mode.start_company:
+        account = True
+    return _xero_panel(request, _SNAPSHOT, fetch, start_url=base, view_url=view, progress=progress,
+                       error=error, account=account, include=f"#{_SIGN_IN_ID}" if mode.start_company else "")
+
+
+async def _xero_snapshot_page(request: Request, mode: WizardMode):
+    if (denied := await gate(request, mode)) is not None:
+        return denied
+    return wizard_page(
+        request,
+        _steps(1),
+        auth_header(t("migration.title"), t("migration.source_subtitle")),
+        Div(*sign_in_fields(), id=_SIGN_IN_ID) if mode.start_company else "",
+        _snapshot_panel(request, mode, {}),
+        back_link(f"{mode.base}?source=xero"),
+    )
+
+
+async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Response:
+    """Start, show, confirm or stop the read; a finished read opens Coverage with its scan."""
+    if (denied := await gate(request, mode)) is not None:
+        return denied
+    fetch_id = request.path_params.get("fetch_id", "")
+    credentials = _credentials(await request.form()) if mode.start_company else None
+    if mode.start_company and credentials is None:
+        return html_response(_snapshot_panel(request, mode, {"fetch_id": fetch_id},
+                                             error=t("auth.email_password_required")))
+    token = api_token(request, mode)
+    error, account, fetch = None, False, {}
+    try:
+        fetch = await api.migration_xero_snapshot(token, fetch_id, action, credentials=credentials)
+    except APIError as e:
+        error, account = str(e.detail), e.status == 428 and not mode.start_company
+        fetch = {"fetch_id": fetch_id}
+        if fetch_id and action:
+            try:
+                fetch = await api.migration_xero_snapshot(token, fetch_id, credentials=credentials)
+            except APIError:
+                pass  # the refusal above is the message; the panel offers a fresh start
+    if fetch.get("status") == "done" and fetch.get("scan_token"):
+        resp = Response(headers={"HX-Redirect": f"{mode.base}/coverage"})
+        _set_scan_cookies(resp, fetch["scan_token"], "", mode, request, credentials[0] if credentials else "")
+        return resp
+    return html_response(_snapshot_panel(request, mode, fetch, error=error, account=account))
+
+
+async def _xero_snapshot_start(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "")
+
+
+async def _xero_snapshot_view(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "")
+
+
+async def _xero_snapshot_confirm(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "confirm")
+
+
+async def _xero_snapshot_stop(request: Request, mode: WizardMode) -> Response:
+    return await _xero_snapshot(request, mode, "stop")
 
 
 def _discard_page(request: Request, run: dict, error: str | None = None):

@@ -4834,6 +4834,23 @@ async def migration_xero_attachments(token: str, run_id: str, action: str = "") 
     return _raise(r).json()
 
 
+async def migration_xero_snapshot(token: str | None, fetch_id: str = "", action: str = "", *,
+                                  credentials: tuple[str, str] | None = None) -> dict:
+    """Reading the books from Xero by signing in. With no ``fetch_id`` it starts the read
+    (or returns the one under way); with one it shows it, or acts on it first when
+    ``action`` is "confirm" or "stop". A login with no company signs every call with its
+    ``credentials`` (email, password); starting and stopping reach the cloud, so they get
+    the cloud's time to answer."""
+    path = "/migrations/xero-snapshot" if token else "/migrations/start-company/xero-snapshot"
+    if fetch_id:
+        path += f"/{fetch_id}" + (f"/{action}" if action in ("confirm", "stop") else "")
+    auth = httpx.BasicAuth(*credentials) if credentials else httpx.USE_CLIENT_DEFAULT
+    async with _local_error_mapping():
+        async with _local_client(token, timeout=40.0) as c:
+            r = await (c.get(path, auth=auth) if fetch_id and not action else c.post(path, auth=auth))
+    return _raise(r).json()
+
+
 async def company_backup_sender(token: str) -> dict:
     """The firm name and reply address of the last company copy sent here."""
     async with _local_error_mapping():

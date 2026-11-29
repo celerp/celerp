@@ -9286,5 +9286,15 @@
   "migration.err_qbo_zip_missing": "The zip does not include: {reports}. In QuickBooks Online, choose Settings > Export data, include every report and list for all dates, and upload the new zip.",
   "migration.err_qbo_loose_report": "This is one QuickBooks Online report on its own. Upload the one zip from Settings > Export data instead.",
   "migration.err_xero_uploaded": "Xero is read by signing in, not from a file. Connect to Xero from the new company setup and Celerp reads the books itself.",
-  "migration.scan_rate_limited": "Too many scans in a minute; wait a minute and upload again."
+  "migration.scan_rate_limited": "Too many scans in a minute; wait a minute and upload again.",
+  "migration.xero_snapshot_title": "Read the books from Xero",
+  "migration.xero_snapshot_hint": "Celerp signs in to Xero with read-only access and reads the books page by page. When every part is read, the next step shows what it found. Nothing is created until you start the move.",
+  "migration.xero_snapshot_connect": "Connect to Xero",
+  "migration.xero_snapshot_confirm_hint": "Signed in to Xero as {organisation}. Check this is the organisation to move in, then read its books.",
+  "migration.xero_snapshot_confirm": "Read the books",
+  "migration.xero_snapshot_reading": "Reading the books of {organisation} from Xero. This page moves on by itself when every part is read.",
+  "migration.xero_snapshot_pages": "Pages of {resource} read: {pages}",
+  "migration.xero_snapshot_stopped": "Reading stopped and the pages read were deleted. Connect to Xero to start over.",
+  "migration.xero_snapshot_bootstrap": "Xero needs a Celerp login: finish setup, then choose New company from import, then Xero.",
+  "account.gate_xero_snapshot_benefit": "Sign in with your Celerp account to read the books from Xero."
 }

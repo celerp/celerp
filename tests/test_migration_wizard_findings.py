@@ -408,3 +408,100 @@ def test_check_no_export_set_keys():
             text = path.read_text(encoding="utf-8")
             named += [f"{path.relative_to(ROOT)}: {n}" for n in (*DELETED_KEYS, *DELETED_NAMES) if n in text]
     assert named == []
+
+
+# ── Xero by one sign-in (J4) ─────────────────────────────────────────────────
+
+_XERO_SOURCE = {"key": "xero", "display_name": "Xero", "fetched": True,
+                "artifacts": [{"key": "snapshot", "label": "Xero snapshot", "extensions": [".json"],
+                               "max_bytes": 1024 ** 3}]}
+
+
+def _with_xero(monkeypatch) -> None:
+    from test_setup_migration_ui import _SOURCES
+    monkeypatch.setattr("test_setup_migration_ui._SOURCES", [*_SOURCES, _XERO_SOURCE])
+
+
+def _answer(body: dict, seen: list | None = None):
+    def hook(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(200, json=body)
+    return hook
+
+
+async def test_bootstrap_source_page_says_xero_needs_a_login(ui, router, fake_api, monkeypatch):
+    _with_xero(monkeypatch)
+    page = _page(await ui.get("/setup/migrate"))
+    assert t("migration.xero_snapshot_bootstrap") in page
+    assert "/setup/migrate/xero" not in page
+    assert "Xero snapshot (.json)" not in page          # no file to upload for it
+    assert (await ui.get("/setup/migrate/xero")).status_code in (404, 405)
+
+
+async def test_company_source_page_links_the_xero_sign_in(ui, router, fake_api, monkeypatch):
+    from test_setup_migration_ui import _owner
+    _with_xero(monkeypatch)
+    _owner(ui)
+    page = _page(await ui.get("/setup/new-company/migrate?source=xero"))
+    assert re.search(r'<a[^>]*href="/setup/new-company/migrate/xero"[^>]*>Connect to Xero</a>', page)
+    panel = _page(await ui.get("/setup/new-company/migrate/xero"))
+    assert 'hx-post="/setup/new-company/migrate/xero"' in panel and "Connect to Xero" in panel
+
+
+async def test_company_xero_read_signs_in_confirms_and_opens_coverage(ui, router, fake_api, monkeypatch):
+    from test_setup_migration_ui import _owner
+    _owner(ui)
+    fid = str(uuid.uuid4())
+    router.overrides[("POST", "/migrations/xero-snapshot")] = _answer(
+        {"fetch_id": fid, "status": "signing_in", "authorize_url": "https://login.xero.com/x", "pages": {}})
+    panel = _page(await ui.post("/setup/new-company/migrate/xero"))
+    assert 'href="https://login.xero.com/x"' in panel
+    assert f'hx-get="/setup/new-company/migrate/xero/{fid}"' in panel          # polls the read
+    assert f'hx-post="/setup/new-company/migrate/xero/{fid}/stop"' in panel
+
+    router.overrides[("POST", f"/migrations/xero-snapshot/{fid}/confirm")] = _answer(
+        {"fetch_id": fid, "status": "fetching", "organisation": "Demo Org", "pages": {"Accounts": 2}})
+    panel = _page(await ui.post(f"/setup/new-company/migrate/xero/{fid}/confirm"))
+    assert t("migration.xero_snapshot_pages", resource="Accounts", pages=2) in panel
+
+    router.overrides[("GET", f"/migrations/xero-snapshot/{fid}")] = _answer(
+        {"fetch_id": fid, "status": "done", "scan_token": "tok-xero", "pages": {"Accounts": 2}})
+    r = await ui.get(f"/setup/new-company/migrate/xero/{fid}")
+    assert r.headers["HX-Redirect"] == "/setup/new-company/migrate/coverage"
+    assert _cookie_value(r, SCAN_COOKIE) == "tok-xero"
+
+
+async def test_company_xero_read_needing_an_account_shows_the_sign_in(ui, router, fake_api, monkeypatch):
+    from test_setup_migration_ui import _owner
+    _owner(ui)
+    router.overrides[("POST", "/migrations/xero-snapshot")] = lambda request: httpx.Response(
+        428, json={"detail": "A Celerp account is needed."})
+    panel = _page(await ui.post("/setup/new-company/migrate/xero"))
+    assert 'id="celerp-account-panel"' in panel
+    assert t("account.gate_xero_snapshot_benefit") in panel
+
+
+async def test_start_company_xero_read_carries_the_sign_in_and_never_echoes_it(ui, router, fake_api):
+    fid = str(uuid.uuid4())
+    seen: list[httpx.Request] = []
+    page = _page(await ui.get("/setup/start-company/migrate/xero"))
+    assert 'id="xero-sign-in"' in page and 'hx-include="#xero-sign-in"' in page
+
+    missing = _page(await ui.post("/setup/start-company/migrate/xero"))
+    assert t("auth.email_password_required") in missing
+
+    router.overrides[("POST", "/migrations/start-company/xero-snapshot")] = _answer(
+        {"fetch_id": fid, "status": "fetching", "organisation": "Demo Org", "pages": {}}, seen)
+    form = {"email": "owner@example.com", "password": "secret-pass"}
+    panel = _page(await ui.post("/setup/start-company/migrate/xero", data=form))
+    assert seen[0].headers["Authorization"].startswith("Basic ")
+    assert "secret-pass" not in panel
+    # The poll is a POST carrying the sign-in, never a GET with it in the query string.
+    assert f'hx-post="/setup/start-company/migrate/xero/{fid}"' in panel and "hx-get" not in panel
+
+    router.overrides[("GET", f"/migrations/start-company/xero-snapshot/{fid}")] = _answer(
+        {"fetch_id": fid, "status": "done", "scan_token": "tok-sc"})
+    r = await ui.post(f"/setup/start-company/migrate/xero/{fid}", data=form)
+    assert r.headers["HX-Redirect"] == "/setup/start-company/migrate/coverage"
+    assert _cookie_value(r, SCAN_COOKIE) == "tok-sc"
