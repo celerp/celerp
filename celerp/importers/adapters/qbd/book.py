@@ -213,7 +213,8 @@ class _Reader:
                  for r in self.rows(table)]
         superseded = _superseded(lines)
         # A memorized transaction is a saved template; only its header says so.
-        memorized = {r["transaction_id"] for table in self.reader.tables if table.endswith(HEADERS)
+        posting = {table.removesuffix(LINES) + HEADERS for table, _ in lines}
+        memorized = {r["transaction_id"] for table in sorted(posting & set(self.reader.tables))
                      for r in self.rows(table) if r.get("is_memorized_transaction_bool")}
         lines = [(table, r) for table, r in lines if (r.get("transaction_id"), r.get("target_id")) not in superseded]
         # An inventory posting names only the line it values (its target); that line gives its transaction.
