@@ -18,12 +18,12 @@ from decimal import Decimal, InvalidOperation
 import pytest
 
 import bank_statement_helpers as B
+from celerp.services.money import MAX_AMOUNT   # what a stored amount can hold
 from celerp_accounting.models import BankStatementLine, ReconciliationSession
 from celerp_accounting.statement_reader import review_statement
 
 pytestmark = pytest.mark.asyncio
 
-_LIMIT = Decimal(10) ** 16          # what a stored statement amount can hold
 _AMOUNTS = ["-5.00", "12.34", "-0.50", "250.00", "-99.99", "1e17", "-123456789012345678", "7"]
 _PADS = ["", " ", "  ", "\t", " ", " ", "  "]
 
@@ -33,7 +33,7 @@ def _fits(text: str) -> bool:
         value = Decimal(text)
     except InvalidOperation:
         return False
-    return value.is_finite() and abs(value) < _LIMIT
+    return value.is_finite() and abs(value) < MAX_AMOUNT
 
 
 def _ofx(rows: list[tuple[str, str, str]]) -> bytes:
@@ -93,7 +93,7 @@ async def test_generated_statement_files_import_or_refuse_by_key(client, seed):
 
 def _money_ok(value: float) -> bool:
     amount = Decimal(str(value))
-    return amount != 0 and abs(amount) < _LIMIT and amount == amount.quantize(Decimal("0.01"))
+    return amount != 0 and abs(amount) < MAX_AMOUNT and amount == amount.quantize(Decimal("0.01"))
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -116,7 +116,10 @@ async def test_generated_decisions_post_or_refuse_by_key(client, session, seed):
     assert r.status_code < 500, r.text
     if not (_money_ok(first) and _money_ok(second)):
         assert r.status_code == 422, r.text
-        assert r.json()["detail"]["message_key"].startswith("acct.err_amount_")
+        if max(abs(Decimal(str(first))), abs(Decimal(str(second)))) >= MAX_AMOUNT:   # past the request bound
+            assert any(e["loc"][-1] == "amount" for e in r.json()["detail"]), r.text
+        else:
+            assert r.json()["detail"]["message_key"].startswith("acct.err_amount_")
         return
     assert r.status_code == 200, r.text
     [result] = r.json()["results"]

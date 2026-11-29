@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
+from fastapi import HTTPException
+
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
 from celerp.services.money import round_money
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
@@ -91,16 +93,12 @@ def counterparty_key(description: str, reference: str | None, amount: Decimal,
 def _money(value, currency: str) -> Decimal | None:
     if value is None or value == "":
         return None
-    from celerp_accounting.statement_lines import MONEY_LIMIT
     try:
-        amount = Decimal(str(value))
-        # NaN and infinity parse as Decimals but are no amount: unread, never compared or rounded.
-        if not amount.is_finite():
-            return None
-        amount = round_money(amount, currency)
-    except (InvalidOperation, ValueError):
+        # NaN, infinity and any amount the books cannot store (money.round_money refuses them)
+        # are no amount: unread, never compared.
+        return round_money(Decimal(str(value)), currency)
+    except (InvalidOperation, ValueError, HTTPException):
         return None
-    return amount if abs(amount) < MONEY_LIMIT else None
 
 
 def block_refusal(code: str, /, **params) -> dict:
