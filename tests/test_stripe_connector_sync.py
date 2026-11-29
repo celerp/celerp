@@ -11,14 +11,15 @@ everything on the Celerp side runs for real on the database."""
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import httpx
 import pytest
 
-from migration_support import maker, real_client, real_engine  # noqa: F401
+from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
     ACCOUNT, ACCOUNT_NAME, config_of, customer, doc_of, docs_of, epoch, invoice, ledger_count, reasons,
-    stripe_company, stripe_relay, sync, turned_on,
+    runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -105,8 +106,9 @@ async def test_stripe_sync_keeps_watermark_on_5xx(stripe_company):
     await turned_on(co)
     first = await sync(co)
     assert first.ok
+    await runs_earlier(co, timedelta(hours=1))
     co.relay.add(invoice(created="2026-03-01T09:00:00"))
-    co.relay.change("invoice.finalized", co.relay.objects["in_1"], "2026-03-01T10:00:00")
+    co.relay.change("invoice.finalized", co.relay.objects["in_1"])
     co.relay.answer = {"/api/events": httpx.Response(503)}
     failed = await sync(co)
     assert not failed.ok and await doc_of(co, "in_1") is None
@@ -122,8 +124,9 @@ async def test_stripe_object_gone_listed_watermark_moves(stripe_company):
     co = stripe_company
     await turned_on(co)
     assert (await sync(co)).ok
+    await runs_earlier(co, timedelta(hours=1))
     gone = invoice("in_gone", created="2026-03-01T09:00:00")
-    co.relay.change("invoice.finalized", gone, "2026-03-02T10:00:00")
+    co.relay.change("invoice.finalized", gone)
     co.relay.gone("in_gone")
     result = await sync(co)
     assert result.ok and "No longer in Stripe" in reasons(result)
@@ -264,7 +267,7 @@ async def test_stripe_credit_note_no_double_refund(stripe_company):
             "status": "issued", "created": epoch("2026-03-05T10:00:00"), "number": "EX-0001-CN-01",
             "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
             "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
-    co.relay.change("credit_note.created", note, "2026-03-05T10:00:00")
+    co.relay.change("credit_note.created", note)
     assert (await sync(co)).ok
     assert (await sync(co)).ok
     notes = [d for d in await docs_of(co, "credit_note") if d.get("credit_note_original")]
@@ -293,7 +296,7 @@ async def test_stripe_invoice_changed_after_finalize_listed(stripe_company):
     await turned_on(co)
     before = await _imported(co, invoice("in_ch", status="open"))
     changed = invoice("in_ch", status="open", amount=20000)
-    co.relay.change("invoice.updated", changed, "2026-03-03T10:00:00")
+    co.relay.change("invoice.updated", changed)
     result = await sync(co)
     assert "Changed in Stripe after import" in reasons(result)
     assert float((await doc_of(co, "in_ch"))["total"]) == float(before["total"])
@@ -303,7 +306,7 @@ async def test_stripe_void_voids_unpaid_import(stripe_company):
     co = stripe_company
     await turned_on(co)
     await _imported(co, invoice("in_v", status="open"))
-    co.relay.change("invoice.voided", invoice("in_v", status="void"), "2026-03-04T10:00:00")
+    co.relay.change("invoice.voided", invoice("in_v", status="void"))
     assert (await sync(co)).ok
     doc = await doc_of(co, "in_v")
     assert doc["status"] == "void" and "Voided in Stripe" in str(doc.get("void_reason") or doc.get("reason"))
@@ -314,13 +317,13 @@ async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
     await turned_on(co)
     await _imported(co, invoice("in_late", status="open", amount=10000))
     part = invoice("in_late", status="open", amount=10000, paid_parts=[("pi_a", 4000, "2026-03-05T10:00:00")])
-    co.relay.change("invoice_payment.paid", part, "2026-03-05T10:00:00")
+    co.relay.change("invoice_payment.paid", part)
     assert (await sync(co)).ok
     await co.relay.deliver()
     assert (await doc_of(co, "in_late"))["status"] != "paid"
     full = invoice("in_late", status="paid", amount=10000, paid_parts=[
         ("pi_a", 4000, "2026-03-05T10:00:00"), ("pi_b", 6000, "2026-03-06T10:00:00")])
-    co.relay.change("invoice.paid", full, "2026-03-06T10:00:00")
+    co.relay.change("invoice.paid", full)
     assert (await sync(co)).ok
     await co.relay.deliver()
     assert (await sync(co)).ok
@@ -334,7 +337,7 @@ async def test_stripe_uncollectible_stays_open_with_notice(stripe_company):
     co = stripe_company
     await turned_on(co)
     await _imported(co, invoice("in_u", status="open"))
-    co.relay.change("invoice.marked_uncollectible", invoice("in_u", status="uncollectible"), "2026-03-04T10:00:00")
+    co.relay.change("invoice.marked_uncollectible", invoice("in_u", status="uncollectible"))
     result = await sync(co)
     assert "Marked uncollectible in Stripe" in reasons(result)
     assert (await doc_of(co, "in_u"))["status"] not in ("void", "paid")
@@ -347,7 +350,7 @@ async def test_stripe_draft_finalized_after_sync_imported(stripe_company):
     assert (await sync(co)).ok
     assert await doc_of(co, "in_dr") is None
     co.relay.change("invoice.finalized", invoice("in_dr", status="open", created="2026-03-01T09:00:00",
-                                                 finalized="2026-03-08T10:00:00"), "2026-03-08T10:00:00")
+                                                 finalized="2026-03-08T10:00:00"))
     assert (await sync(co)).created == 1
     assert (await doc_of(co, "in_dr")) is not None
 
@@ -356,24 +359,17 @@ async def test_stripe_customer_change_updates_contact(stripe_company):
     co = stripe_company
     await turned_on(co)
     doc = await _imported(co, invoice("in_c", cust=customer("cus_c", email="old@example.com")))
-    co.relay.change("customer.updated", customer("cus_c", email="new@example.com"), "2026-03-09T10:00:00")
+    co.relay.change("customer.updated", customer("cus_c", email="new@example.com"))
     assert (await sync(co)).ok
     contact = (await co.api.get(f"/contacts/{doc['contact_id']}", headers=co.headers)).json()
     assert contact["email"] == "new@example.com"
 
 
 async def test_stripe_sync_relists_after_event_retention(stripe_company):
-    from datetime import datetime, timedelta, timezone
-
-    import sqlalchemy as sa
-    from celerp.models.sync_run import SyncRun
     co = stripe_company
     await turned_on(co)
     await _imported(co, invoice("in_old", status="open"))
-    async with maker(co.engine)() as s:
-        await s.execute(sa.update(SyncRun).where(SyncRun.company_id == co.cid).values(
-            started_at=datetime.now(timezone.utc) - timedelta(days=30)))
-        await s.commit()
+    await runs_earlier(co, timedelta(days=30))
     co.relay.add(invoice("in_old", status="void"))
     result = await sync(co)
     assert any(x.startswith("Re-read everything since ") and

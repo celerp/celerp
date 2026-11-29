@@ -225,7 +225,7 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     sub = subscription()
     await _imported(co, sub)
 
-    co.relay.change("customer.subscription.updated", {**sub, "cancel_at_period_end": True}, "2026-03-16T00:00:00")
+    co.relay.change("customer.subscription.updated", {**sub, "cancel_at_period_end": True})
     _on_day(monkeypatch, "2026-03-16")
     assert (await sync(co, "subscriptions")).ok
     ag = await agreement_of(co, "sub_1")
@@ -237,7 +237,7 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     eid = (await agreement_of(co, "sub_2"))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
     taken = await agreement_of(co, "sub_2")
-    co.relay.change("customer.subscription.deleted", {**other, "status": "canceled"}, "2026-03-20T00:00:00")
+    co.relay.change("customer.subscription.deleted", {**other, "status": "canceled"})
     _on_day(monkeypatch, "2026-03-20")
     result = await sync(co, "subscriptions")
     assert result.attention and any(eid in str(a) or taken.get("ref_id", eid) in str(a) for a in result.attention)

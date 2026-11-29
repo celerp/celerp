@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -30,6 +31,7 @@ RELAY = "https://relay.test"
 API = f"{RELAY}/connectors/stripe/api"
 ACCOUNT = "acct_1TestAccount"
 ACCOUNT_NAME = "Example Studio"
+IMPORT_FROM = date(2026, 1, 1)  # the import-from day the first sync review saved
 _PREFIX = {"customers": "cus_", "invoices": "in_", "subscriptions": "sub_", "credit_notes": "cn_",
            "payouts": "po_"}
 
@@ -119,9 +121,10 @@ def balance_txn(tid: str, net: int, at: str, *, currency: str = "usd", kind: str
             "created": epoch(at), "type": kind}
 
 
-def event(etype: str, obj: dict, at: str) -> dict:
+def event(etype: str, obj: dict) -> dict:
+    """A Stripe event about ``obj``, stamped with the moment it happens, as Stripe stamps it."""
     return {"id": f"evt_{uuid.uuid4().hex[:12]}", "object": "event", "type": etype,
-            "created": epoch(at), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}
+            "created": int(time.time()), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}
 
 
 class StripeRelay:
@@ -154,10 +157,10 @@ class StripeRelay:
             if isinstance(cust, dict) and not cust.get("deleted"):
                 self.objects.setdefault(cust["id"], cust)
 
-    def change(self, etype: str, obj: dict, at: str) -> None:
-        """``obj`` changes in Stripe at ``at``: its new state is what any later read sees."""
+    def change(self, etype: str, obj: dict) -> None:
+        """``obj`` changes in Stripe now: its new state is what any later read sees."""
         self.add(obj)
-        self.events.append(event(etype, obj, at))
+        self.events.append(event(etype, obj))
 
     def gone(self, object_id: str) -> None:
         self.objects.pop(object_id, None)
@@ -209,7 +212,8 @@ class StripeRelay:
             return httpx.Response(200, json=self.balance) if self.balance else httpx.Response(502)
         obj = self.objects.get(object_id)
         if obj is None:
-            return httpx.Response(404, json={"detail": "object_missing"})
+            return httpx.Response(404, json={"detail": {"code": "object_missing",
+                                                        "message": "Stripe has no such object."}})
         return httpx.Response(200, json=obj)
 
     def _adopt(self, request):
@@ -270,7 +274,7 @@ class StripeRelay:
         self.mock = respx.mock(assert_all_called=False)
         self.mock.__enter__()
         self.mock.get(f"{RELAY}/tokens/stripe/context").mock(side_effect=self._context)
-        self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)$").mock(
+        self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)(\?.*)?$").mock(
             side_effect=lambda r, resource: (self._one(r, resource, "") if resource == "balance"
                                              else self._list(r, resource)))
         self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)/(?P<object_id>[A-Za-z0-9_]+)$").mock(
@@ -310,9 +314,10 @@ async def stripe_company(real_engine, real_client, connector_modules_running, st
 
 
 async def turned_on(co, directions: dict | None = None) -> None:
-    """Stripe sync is on for the company, its first sync finished."""
+    """Stripe sync is on for the company, importing from IMPORT_FROM, its first sync finished."""
     await connected(co.cid, "stripe", directions or {"invoices": "inbound", "subscriptions": "inbound",
-                                                     "payouts": "inbound"}, first_sync="completed")
+                                                     "payouts": "inbound"}, first_sync="completed",
+                    orders_from=IMPORT_FROM)
 
 
 async def sync(co, entity: str = "orders"):
@@ -330,6 +335,17 @@ async def config_of(co):
     async with maker(co.engine)() as s:
         return await s.scalar(sa.select(ConnectorConfig).where(
             ConnectorConfig.company_id == co.cid, ConnectorConfig.connector == "stripe"))
+
+
+async def runs_earlier(co, delta) -> None:
+    """Every sync run so far started ``delta`` earlier than it did."""
+    import sqlalchemy as sa
+    from celerp.models.sync_run import SyncRun
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        await s.execute(sa.update(SyncRun).where(SyncRun.company_id == co.cid).values(
+            started_at=SyncRun.started_at - delta))
+        await s.commit()
 
 
 def reasons(result) -> list[str]:

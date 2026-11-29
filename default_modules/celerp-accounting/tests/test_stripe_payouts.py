@@ -134,7 +134,7 @@ async def test_payout_resync_posts_once(stripe_company, accounting_running, monk
     co.relay.add(payout("po_1", amount=5000))
 
     assert (await sync(co, "journals")).ok
-    co.relay.change("payout.paid", co.relay.objects["po_1"], "2026-03-12T01:00:00")
+    co.relay.change("payout.paid", co.relay.objects["po_1"])
     assert (await sync(co, "journals")).ok
     assert (await sync(co, "journals")).ok
 
@@ -148,7 +148,7 @@ async def test_payout_failed_after_post_reverses(stripe_company, accounting_runn
     assert (await sync(co, "journals")).ok
     assert await _balance(co, operating) == 50.0
 
-    co.relay.change("payout.failed", payout("po_1", amount=5000, status="failed"), "2026-03-14T00:00:00")
+    co.relay.change("payout.failed", payout("po_1", amount=5000, status="failed"))
     assert (await sync(co, "journals")).ok
     assert (await sync(co, "journals")).ok
 
