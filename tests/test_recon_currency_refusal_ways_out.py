@@ -244,3 +244,76 @@ async def test_every_currency_refusal_has_a_way_out_listed():
 async def test_the_way_out_of_each_currency_refusal_works(client, session, key):
     tok, h = await admin(client)
     await WAYS_OUT[key](client, h, session, tok)
+
+
+async def _legacy_shared(client, h, session):
+    """A ledger account an older release left shared by a EUR bank (with its opening balance) and
+    a GBP bank: the second bank is added in EUR, as today's writers allow, then labelled GBP the
+    way the older release kept it."""
+    from sqlalchemy import update
+
+    from celerp_accounting.models import BankAccount
+
+    eur = await bank(client, h, currency="EUR", opening=100.0, rate=1.1, name="Euro Bank")
+    code = eur["chart_account_code"]
+    r = await client.post("/accounting/bank-accounts", headers=h, json={
+        "bank_name": "Pound Bank", "account_number": "0002", "bank_type": "checking", "currency": "EUR",
+        "account_code": code, "opening_balance": 0})
+    assert r.status_code == 200, r.text
+    gbp = r.json()
+    await session.execute(update(BankAccount).where(BankAccount.id == uuid.UUID(gbp["id"])).values(currency="GBP"))
+    await session.commit()
+    return eur, gbp, code
+
+
+async def _fx_line_je(client, h, lines):
+    return await client.post("/accounting/journal-entries", headers=h, json={
+        "ts": "2026-09-10", "memo": "Shared account", "idempotency_token": uuid.uuid4().hex, "entries": lines})
+
+
+def _fx(code, currency, amount, base_amount, *, debit=True):
+    return {"account": code, "debit": amount if debit else 0, "credit": 0 if debit else amount,
+            "currency": currency, "rate": base_amount / amount}
+
+
+async def _balances(client, h):
+    return {b["bank_name"]: b["balance"] for b in (await client.get("/accounting/bank-accounts", headers=h)).json()["items"]}
+
+
+async def test_a_legacy_shared_account_whose_second_bank_has_no_lines_gets_one_currency(client, session):
+    """Shape (a): the EUR bank posts in EUR, the GBP bank has no history of its own (the EUR
+    opening is the EUR bank's), so it is set to EUR, and every balance reads."""
+    _, h = await admin(client)
+    eur, gbp, code = await _legacy_shared(client, h, session)
+    r = await _fx_line_je(client, h, [_fx(code, "EUR", 10.0, 11.0), {"account": "4100", "debit": 0, "credit": 11.0}])
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"/accounting/bank-accounts/{gbp['id']}", headers=h, json={"currency": "EUR"})
+    assert r.status_code == 200, r.text
+    balances = await _balances(client, h)
+    assert (balances["Euro Bank"], balances["Pound Bank"]) == (110.0, 110.0), balances
+
+
+async def test_a_legacy_shared_account_whose_banks_both_have_lines_is_left_by_moving_one(client, session):
+    """Shape (b): each bank has lines of its own. Each line is the bank's kept in the currency it
+    states, so each balance reads; the GBP balance moves to a GBP bank on a ledger account of its
+    own, the emptied bank archives, the EUR bank keeps posting, and a line in a currency neither
+    bank is kept in is refused naming both."""
+    _, h = await admin(client)
+    eur, gbp, code = await _legacy_shared(client, h, session)
+    r = await _fx_line_je(client, h, [_fx(code, "GBP", 50.0, 65.0), {"account": "4100", "debit": 0, "credit": 65.0}])
+    assert r.status_code == 200, r.text
+    balances = await _balances(client, h)
+    assert (balances["Euro Bank"], balances["Pound Bank"]) == (100.0, 50.0), balances
+    new = await bank(client, h, currency="GBP", opening=0.0, name="New Pound Bank", number="0003")
+    r = await _fx_line_je(client, h, [_fx(code, "GBP", 50.0, 65.0, debit=False),
+                                      _fx(new["chart_account_code"], "GBP", 50.0, 65.0)])
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"/accounting/bank-accounts/{gbp['id']}", headers=h, json={"is_active": False})
+    assert r.status_code == 200, r.text
+    r = await _fx_line_je(client, h, [_fx(code, "EUR", 10.0, 11.0), {"account": "4100", "debit": 0, "credit": 11.0}])
+    assert r.status_code == 200, r.text
+    balances = await _balances(client, h)
+    assert balances["Euro Bank"] == 110.0 and balances["New Pound Bank"] == 50.0, balances
+    r = await _fx_line_je(client, h, [_fx(code, "JPY", 1000.0, 7.0), {"account": "4100", "debit": 0, "credit": 7.0}])
+    assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
+        "acct.err_je_bank_currency", account=code, currency="EUR or GBP"), r.text

@@ -274,10 +274,10 @@ async def test_a_migrated_foreign_bank_line_without_its_amount_is_refused(client
     assert status[carried.entity_id][0] == "created", status
 
 
-async def test_a_line_on_an_account_two_bank_currencies_share_is_refused_naming_both(client, session):
+async def test_a_line_on_an_account_two_bank_currencies_share_belongs_to_the_bank_kept_in_its_currency(client, session):
     """Two banks in different foreign currencies on one ledger account (set up before the bank
-    writers refused it): no balance on it can be read in one currency, so a line with its amount
-    in either one's currency is refused, naming both banks and the fix."""
+    writers refused it): a line stated in either one's currency is that bank's and posts; a line
+    in a currency neither is kept in is refused, naming both currencies as the way out."""
     from fastapi import HTTPException
 
     from celerp.events.engine import emit_event
@@ -287,15 +287,22 @@ async def test_a_line_on_an_account_two_bank_currencies_share_is_refused_naming_
     session.add(BankAccount(company_id=uuid.UUID(co["company_id"]), chart_account_code=code, bank_name="Pound Bank",
                             account_number="****0002", bank_type="checking", currency="GBP"))
     await session.commit()
-    lines = [dict(_books_only_lines(code)[0], fx_debit=13.89, fx_currency="EUR", fx_rate=1.08),
-             _books_only_lines(code)[1]]
-    with pytest.raises(HTTPException) as e:
+
+    async def post(currency):
+        lines = [dict(_books_only_lines(code)[0], fx_debit=13.89, fx_currency=currency, fx_rate=1.08),
+                 _books_only_lines(code)[1]]
         await emit_event(session, company_id=uuid.UUID(co["company_id"]), entity_id=f"je:{uuid.uuid4()}",
                          entity_type="journal_entry", event_type="acc.journal_entry.created",
                          data={"ts": DAY, "memo": "shared account", "status": "posted", "entries": lines},
                          actor_id=None, location_id=None, source="test", idempotency_key=uuid.uuid4().hex, metadata_={})
-    assert e.value.detail["message_key"] == "acct.err_bank_code_mixed_currencies"
-    assert "Pound Bank (GBP)" in e.value.detail["message"] and "(EUR)" in e.value.detail["message"]
+
+    await post("EUR")
+    await post("GBP")
+    await session.commit()
+    with pytest.raises(HTTPException) as e:
+        await post("JPY")
+    assert e.value.detail["message_key"] == "acct.err_je_bank_currency"
+    assert "EUR or GBP" in e.value.detail["message"], e.value.detail
 
 
 # Lines on a foreign bank with no amount in its currency that net to zero in the books'

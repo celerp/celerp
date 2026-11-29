@@ -176,13 +176,13 @@ def sentence(key: str, lang: str | None = None, **params) -> str:
     return t(key, lang, **{k: _day_param(v) for k, v in params.items()})
 
 
-def list_text(items, lang: str | None = None) -> str:
-    """Names listed in running text with the locale's own separator and conjunction
-    ("A, B and C"), never a hardcoded English word."""
+def list_text(items, lang: str | None = None, *, conjunction: str = "and") -> str:
+    """Names listed in running text with the locale's own separator and *conjunction*
+    (``"and"``: "A, B and C"; ``"or"``: "A, B or C"), never a hardcoded English word."""
     items = list(items)
     if len(items) < 2:
         return "".join(items)
-    return t("list.and", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
+    return t(f"list.{conjunction}", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
 
 
 _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")

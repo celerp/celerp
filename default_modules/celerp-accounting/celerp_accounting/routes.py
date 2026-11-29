@@ -2743,10 +2743,11 @@ async def _bank_dicts(
     rows = await journal_rows(session, company_id)
     posted_ids = {je_id for je_id, _state, _ts in rows}
     base = await _base_currency(session, company_id)
+    peers = await bank_peers(session, company_id)
     out = []
     for b in banks:
         net: Decimal | None = Decimal(0)
-        lines = _bank_lines(rows, b, base)
+        lines = _bank_lines(rows, b, base, peers)
         for je_id, entry in lines:
             amounts = _bank_line_amounts(b, base, je_id, entry)
             net = None if net is None or amounts is None else net + amounts[0] - amounts[1]
@@ -2918,12 +2919,44 @@ def _moves_on_bank(lines: list[dict], read, base: str) -> list[dict]:
     return lines
 
 
-def _bank_lines(rows: list, bank: BankAccount, base: str) -> list[tuple[str, dict]]:
-    """(entry id, line) of every posted line on the account's ledger account that moves
-    the bank (``_moves_on_bank``)."""
+BankPeers = dict[str, list[tuple[uuid.UUID, str]]]
+
+
+async def bank_peers(session: AsyncSession, company_id: uuid.UUID) -> BankPeers:
+    """``(id, currency)`` of every bank account, archived or not, by its ledger account, in
+    currency order."""
+    peers: BankPeers = {}
+    for bank_id, code, currency in (await session.execute(
+        select(BankAccount.id, BankAccount.chart_account_code, BankAccount.currency)
+        .where(BankAccount.company_id == company_id).order_by(BankAccount.currency, BankAccount.id)
+    )).all():
+        peers.setdefault(code, []).append((bank_id, currency))
+    return peers
+
+
+def line_owner(je_id: str, line: dict, peers: list[tuple[uuid.UUID, str]], base: str) -> str | None:
+    """The currency of the bank accounts on a ledger account (*peers*, ``(id, currency)`` of
+    every one on it) that a line on it in entry *je_id* belongs to: a bank's own opening entry
+    belongs to that bank, any other line to the banks kept in the currency it states (its
+    foreign amount's, else the books'). None when no bank on it is kept in that currency: every
+    bank reads it, or cannot. Where the banks on an account share one currency, as every bank
+    writer keeps them, a line's owner is that currency or None; on an account an older release
+    left shared by banks in two currencies, each bank holds the lines that are its own."""
+    for bank_id, currency in peers:
+        if je_id == _opening_je_id(bank_id):
+            return currency
+    stated = line["fx_currency"].upper() if _carries_foreign_amount(line, base) else base
+    return stated if any(currency == stated for _, currency in peers) else None
+
+
+def _bank_lines(rows: list, bank: BankAccount, base: str, peers: BankPeers) -> list[tuple[str, dict]]:
+    """(entry id, line) of every posted line on the account's ledger account that is the
+    bank's (``line_owner``, *peers* from ``bank_peers``) and moves it (``_moves_on_bank``)."""
+    code = bank.chart_account_code
     return [(je_id, entry) for je_id, state, _ts in rows for entry in _moves_on_bank(
-        [e for e in state.get("entries", []) if e.get("account") == bank.chart_account_code
-         and _line_amounts(e) is not None], lambda e, je_id=je_id: _bank_line_amounts(bank, base, je_id, e), base)]
+        [e for e in state.get("entries", []) if e.get("account") == code and _line_amounts(e) is not None
+         and line_owner(je_id, e, peers.get(code, []), base) in (None, bank.currency)],
+        lambda e, je_id=je_id: _bank_line_amounts(bank, base, je_id, e), base)]
 
 
 def _relabel_to(bank: BankAccount, base: str, lines: list[tuple[str, dict]]) -> str | None:
@@ -2953,7 +2986,8 @@ async def refuse_mislabelled_bank(session: AsyncSession, company_id: uuid.UUID, 
     base = await _base_currency(session, company_id)
     if bank.currency == base:
         return
-    lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base)
+    lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base,
+                        await bank_peers(session, company_id))
     relabel = _mislabelled_as(bank, base, lines)
     if relabel:
         raise HTTPException(status_code=422, detail=catalog_refusal(
@@ -2977,7 +3011,8 @@ async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: 
     if shared:
         return shared
     base = await _base_currency(session, company_id)
-    lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base)
+    lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base,
+                        await bank_peers(session, company_id))
     statuses = set((await session.execute(select(ReconciliationSession.status).where(
         ReconciliationSession.company_id == company_id, ReconciliationSession.bank_account_id == bank.id,
     ))).scalars())
@@ -3493,7 +3528,7 @@ async def _je_entries_for_account(
     posted = await journal_rows(session, company_id, account=bank.chart_account_code, days=days,
                                 entry_ids=entry_ids, skip_ids=skip_ids)
     states = {je_id: state for je_id, state, _ in posted}
-    for je_id, entry in _bank_lines(posted, bank, base):
+    for je_id, entry in _bank_lines(posted, bank, base, await bank_peers(session, company_id)):
         state = states[je_id]
         amounts = _bank_line_amounts(bank, base, je_id, entry)
         inflow = None if amounts is None else amounts[0] > amounts[1]
