@@ -666,6 +666,40 @@ def test_xero_snapshot_amount_past_the_money_limit_refused(tmp_path, books):
     assert str(refused.value) == t(xero.FIELD, resource="Invoices", index=1, field="Total")
 
 
+def test_xero_snapshot_reads_without_a_base_rate_or_due_date(tmp_path, books):
+    """A record in the base currency is its own amount, whether or not it states a rate, and an
+    document without a due date reads with none."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    stated = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    payload = build.snapshot(books)
+    for pages in payload["pages"].values():
+        for page in pages:
+            for rows in page["body"].values():
+                for row in rows if isinstance(rows, list) else []:
+                    row.pop("DueDate", None)
+                    if row.get("CurrencyCode") == build.BASE:
+                        row.pop("CurrencyRate", None)
+    bare = read_xero(_artifacts(tmp_path, payload))
+    assert bare.journals == stated.journals
+    assert {k: d.total for k, d in bare.documents.items()} == {k: d.total for k, d in stated.documents.items()}
+    assert {d.due for d in bare.documents.values()} == {None}
+
+
+def test_xero_snapshot_rate_too_small_to_convert_refused(tmp_path, books):
+    """A foreign record whose rate puts its amount past what money holds refuses the snapshot
+    naming the record and the rate."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    rows = payload["pages"]["Invoices"][0]["body"]["Invoices"]
+    index, row = next((i, r) for i, r in enumerate(rows, 1) if r["CurrencyCode"] != build.BASE and r["Status"] != "DELETED")
+    row["CurrencyRate"] = 1e-300
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    assert str(refused.value) == t(xero.FIELD, resource="Invoices", index=index, field="CurrencyRate")
+
+
 @pytest.mark.parametrize("resource", ["Invoices", "BankTransactions"])
 def test_xero_snapshot_lines_not_adding_to_the_total_refused(tmp_path, books, resource):
     """A record whose lines and tax do not add up to the total Xero states refuses the snapshot,
