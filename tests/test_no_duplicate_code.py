@@ -156,8 +156,6 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::_get_doc_file'): _QUEUED,
     _group('default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py::_settle.money',
            'default_modules/celerp-docs/celerp_docs/routes.py::settle_imported_credit.money'): _QUEUED,
-    _group('default_modules/celerp-docs/celerp_docs/migration_sink.py::_money',
-           'default_modules/celerp-subscriptions/celerp_subscriptions/metrics.py::_money'): _QUEUED,
     _group('default_modules/celerp-docs/celerp_docs/received.py::_sender_number',
            'default_modules/celerp-docs/celerp_docs/routes_payments.py::_doc_ref'): _QUEUED,
     _group('default_modules/celerp-docs/celerp_docs/received.py::document_digest',

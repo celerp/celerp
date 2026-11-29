@@ -413,12 +413,11 @@ def _api_error(status: int, body, text: str) -> APIError:
         extra = {k: v for k, v in body.items() if k != "detail"}
         return APIError(status, refusal_text(detail) or t("error.unexpected_error_body"), data={**extra, **detail})
     if isinstance(detail, list):
-        # A request validation error: name the rejected fields in a sentence and
-        # carry the original list on data.
-        fields = ", ".join(dict.fromkeys(
-            str(e["loc"][-1]) for e in detail if isinstance(e, dict) and e.get("loc")))
-        return APIError(status, t("error.invalid_input_fields", fields=fields) if fields
-                        else t("error.invalid_input"), data=body)
+        # A request validation error: one sentence (validation_refusal), the original
+        # list carried on data.
+        from celerp.error_body import validation_refusal
+
+        return APIError(status, refusal_text(validation_refusal(detail)), data=body)
     if isinstance(detail, str):
         detail = refusal_text(detail)
     return APIError(status, detail, data=body if set(body) - {"detail"} else None)

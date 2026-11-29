@@ -433,3 +433,24 @@ def test_a_peer_attention_reason_reads_in_the_readers_language_and_an_older_one_
         assert i18n.refusal_text(peer_attention.reason_of(older)) == older.reason
     finally:
         i18n._current_lang.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount, key, param", [
+    (10**15, "money.err_amount_unstorable", ("amount", "1000000000000000")),
+    ("1e100", "money.err_amount_unstorable", ("amount", "1" + "0" * 100)),
+    ("ten", "error.invalid_input_fields", ("fields", "debit, credit")),
+])
+async def test_a_journal_row_a_schema_refuses_reads_as_the_doors_refusal(client, auth, amount, key, param):
+    """A journal import row whose payload the schema refuses is answered with the refusal the
+    typed door gives (error_body.validation_refusal): an amount past the books' bound as money's
+    own refusal naming the figure entered, any other field by name, never the validator's text."""
+    rec = _batch_rec("je-big", "acc.journal_entry.created", {"entries": [
+        {"account": "1111", "debit": amount, "credit": 0}, {"account": "4100", "debit": 0, "credit": amount}]})
+    r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [rec]})
+    assert r.status_code == 200, r.text
+    [error] = r.json()["errors"]
+    inner = error["params"]["refusal"]
+    assert (error["message_key"], inner["message_key"]) == ("import.record_refused", key), error
+    assert inner["params"][param[0]] == param[1]
+    assert "pydantic" not in str(error) and "validation error" not in str(error)

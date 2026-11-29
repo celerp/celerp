@@ -67,6 +67,26 @@ def test_validation_list_becomes_a_sentence_naming_the_fields():
     assert ei.value.data == {"detail": detail}
 
 
+@pytest.mark.parametrize("value, bound_reached", [(1e15, True), (-1e16, True), (float("nan"), False)])
+def test_validation_list_names_an_amount_past_the_books_bound(value, bound_reached):
+    """The schema's bound on a request amount reads as money's refusal naming the figure
+    entered (the same text a stored amount past it gets); any other invalid field by name."""
+    from decimal import Decimal
+    from pydantic import TypeAdapter, ValidationError
+    from fastapi.encoders import jsonable_encoder
+    from celerp.schemas.numbers import FiniteFloat
+    from ui.api_client import APIError, _raise
+    with pytest.raises(ValidationError) as bad:
+        TypeAdapter(FiniteFloat).validate_python(value)
+    detail = [{**e, "loc": ["body", "debit"]} for e in jsonable_encoder(
+        bad.value.errors(), custom_encoder={float: lambda v: v if v == v else str(v)})]
+    with pytest.raises(APIError) as ei:
+        _raise(_response(422, {"detail": detail}))
+    want = (t("money.err_amount_unstorable", "en", amount=format(Decimal(repr(value)), "f"), digits=15) if bound_reached
+            else t("error.invalid_input_fields", "en", fields="debit"))
+    assert ei.value.detail == want
+
+
 def test_unexpected_redirect_hides_the_address():
     from ui.api_client import APIError, _raise
     with pytest.raises(APIError) as ei:
