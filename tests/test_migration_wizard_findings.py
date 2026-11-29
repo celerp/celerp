@@ -190,9 +190,9 @@ async def test_review_shows_chosen_currency(ui, fake_api):
     fake_api.scans[token]["scan"]["base_currency"] = None
     fake_api.scans[token]["scan"]["decisions"] = {"mode": "full_history", "cutover_date": None,
                                                  "mappings": {"currency": "THB"}}
-    text = _visible(await ui.get("/setup/migrate/review"))
+    text = re.sub(r"<[^>]+>", " ", _visible(await ui.get("/setup/migrate/review")))
     row = text[text.index(t("migration.base_currency")):]
-    assert row.split(t("migration.period"))[0].strip().endswith("THB")
+    assert row.split(t("migration.period"))[0].split() == [*t("migration.base_currency").split(), "THB"]
 
 
 # ── Several mode ─────────────────────────────────────────────────────────────
@@ -281,7 +281,8 @@ def test_inactive_account_with_balance_warns(tmp_path):
     moved = _manifest(tmp_path, ptb_build.ptb(tables))
     account = next(a for a in moved.bundle.accounts if a.code == "64000")
     assert account.is_active is True
-    added = [r for r in moved.coverage if r not in base.coverage]
+    # The added journal changes its own row's count; the warning is the one new kind of row.
+    added = [r for r in moved.coverage if r.source_type not in {b.source_type for b in base.coverage}]
     assert len(added) == 1
     assert "Office Supplies" in f"{added[0].source_type} {added[0].note}"
 

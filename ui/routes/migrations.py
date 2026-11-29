@@ -1041,7 +1041,8 @@ def _summary(scan: dict) -> FT:
     rows = [
         (t("migration.file"), f"{scan.get('file_name', '')} ({fmt_size(scan.get('size_bytes') or 0)})"),
         (t("label.company_name"), scan.get("company_name") or "--"),
-        (t("migration.base_currency"), scan.get("base_currency") or "--"),
+        (t("migration.base_currency"),
+         (_decisions(scan).get("mappings") or {}).get(_CURRENCY_QUESTION) or scan.get("base_currency") or "--"),
         (t("migration.period"), period),
         (t("migration.lock_date"), scan.get("lock_date") or "--"),
         (t("migration.currencies"), ", ".join(scan.get("currencies") or []) or "--"),
@@ -1239,6 +1240,9 @@ async def _save_decisions(request: Request, mode: WizardMode):
         if e.status == 410:
             return _expired(request, mode, str(e.detail))
         if errors := field_errors(e):
+            # A refused answer to a scan question belongs on Mapping, where the question is asked.
+            if errors.keys() & {q["key"] for q in scan.get("questions") or []}:
+                render = _mapping_page
             return render(request, mode, entry, errors=errors)
         return render(request, mode, entry, error=str(e.detail))
     if step == "coverage" and new_scan.get("questions"):
