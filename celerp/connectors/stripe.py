@@ -32,7 +32,7 @@ from celerp.connectors.base import (
     SyncResult,
 )
 from celerp.connectors.http import RateLimitedClient
-from celerp.modules.boundary import needs_modules
+from celerp.modules.boundary import ModuleOff, needs_modules
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,9 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
                 "subscription": "subscriptions", "payout": "payouts"}
 
 _GONE = "No longer in Stripe"
+_SUBSCRIPTIONS_OFF = "Subscriptions is off; turn it on to import subscriptions"
+# The resource a listed Stripe object is read again from, by its id's prefix.
+_RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions"}
 _UNCOLLECTIBLE = "Marked uncollectible in Stripe"
 _PAID_OUTSIDE = "Paid outside Stripe: record the payment in Celerp"
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
@@ -242,10 +245,83 @@ class StripeConnector(ConnectorBase):
     async def sync_products(self, ctx: ConnectorContext, since: datetime | None = None) -> SyncResult:
         raise NotImplementedError("stripe does not sync products")
 
+    async def _reread(self, client: RateLimitedClient, attention: list[dict] | None, prefixes: tuple[str, ...],
+                      seen: set, result: SyncResult) -> list[dict[str, Any]]:
+        """The current state of each object the last run listed (ids starting with ``prefixes``)
+        that this run has not read: it is retried, so it drops off once it imports. One Stripe
+        no longer has stays listed as gone."""
+        objects = []
+        for entry in attention or []:
+            object_id = str(entry.get("id") or "")
+            if not object_id.startswith(prefixes) or object_id in seen:
+                continue
+            seen.add(object_id)
+            obj = await self._get(client, _RESOURCE_BY_PREFIX[next(p for p in prefixes if object_id.startswith(p))],
+                                  object_id)
+            if obj is None:
+                result.attention.append({**entry, "reason": _GONE})
+            else:
+                objects.append(obj)
+        return objects
+
+    @staticmethod
+    def _carried(result: SyncResult, attention: list[dict] | None, seen: set) -> None:
+        """What this run did not read again stays listed, as it was (a refused payment)."""
+        listed = seen | {e.get("id") for e in result.attention} | {"relisted"}
+        result.attention += [e for e in attention or [] if e.get("id") not in listed]
+
     async def sync_subscriptions(self, ctx: ConnectorContext, since: datetime | None = None,
-                    orders_from: datetime | None = None) -> SyncResult:
-        """Pull Stripe subscriptions -> Celerp agreements."""
-        return await self._counted(SyncEntity.SUBSCRIPTIONS, "subscriptions", since, orders_from)
+                                 orders_from: datetime | None = None,
+                                 attention: list[dict] | None = None) -> SyncResult:
+        """Pull Stripe subscriptions -> Celerp agreements Stripe bills
+        (``upsert_agreement_from_stripe``), each placing the invoices imported for it. One that
+        cannot be imported is listed with its reason and retried on the next run; with
+        Subscriptions off each is listed until it is on. A Stripe failure fails the run."""
+        result, objects = await self._pull(SyncEntity.SUBSCRIPTIONS, "subscriptions", since, orders_from)
+        if not result.ok:
+            return result
+        seen = {o["id"] for o in objects} | {e["id"] for e in result.attention}
+        try:
+            async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
+                objects += await self._reread(client, attention, ("sub_",), seen, result)
+        except httpx.HTTPError as exc:
+            result.errors = [f"Stripe API error: {exc}"]
+            return result
+        for obj in {o["id"]: o for o in objects}.values():
+            sub_id = str(obj["id"])
+            try:
+                outcome, notice = await self._agreement(ctx, obj)
+            except ModuleOff:
+                result.skipped += 1
+                result.attention.append({"id": sub_id, "label": sub_id, "reason": _SUBSCRIPTIONS_OFF})
+                continue
+            except Exception as exc:
+                log.warning("stripe.sync_subscriptions %s needs attention: %s", sub_id, exc)
+                result.attention.append({"id": sub_id, "label": sub_id, "reason": refusal_detail(exc)})
+                continue
+            result.record(outcome)
+            if notice:
+                result.attention.append({"id": sub_id, "label": sub_id, "reason": notice})
+        self._carried(result, attention, seen)
+        return result
+
+    @needs_modules("celerp-docs", "celerp-subscriptions")
+    async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:
+        return await _upsert.upsert_agreement_from_stripe(ctx.company_id, sub)
+
+    @needs_modules("celerp-docs", "celerp-subscriptions")
+    async def _placed_invoice(self, ctx: ConnectorContext, obj: dict[str, Any], first_sync: FirstSync | None) -> str:
+        return await _upsert.upsert_invoice_from_stripe(ctx.company_id, obj, first_sync,
+                                                        place=_upsert.place_stripe_invoice)
+
+    @needs_modules("celerp-docs")
+    async def _invoice(self, ctx: ConnectorContext, obj: dict[str, Any], first_sync: FirstSync | None) -> str:
+        """One Stripe invoice, placed on its subscription's agreement while Subscriptions is on,
+        else imported plain (placed once the module is on and its subscriptions sync)."""
+        try:
+            return await self._placed_invoice(ctx, obj, first_sync)
+        except ModuleOff:
+            return await _upsert.upsert_invoice_from_stripe(ctx.company_id, obj, first_sync)
 
     @needs_modules("celerp-docs")
     async def sync_orders(self, ctx: ConnectorContext, since: datetime | None = None,
@@ -264,23 +340,12 @@ class StripeConnector(ConnectorBase):
         if not result.ok:
             return result
         start = _watermark(since)
-        retried = [e for e in attention or [] if str(e.get("id") or "").startswith(("in_", "cn_"))]
         try:
             if start is None:
                 objects += await self._list("credit_notes", orders_from)
             seen = {o["id"] for o in objects} | {e["id"] for e in result.attention}
             async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-                for entry in retried:
-                    object_id = str(entry["id"])
-                    if object_id in seen:
-                        continue
-                    seen.add(object_id)
-                    obj = await self._get(client, _RESOURCE_OF["invoice" if object_id.startswith("in_")
-                                                               else "credit_note"], object_id)
-                    if obj is None:
-                        result.attention.append({**entry, "reason": _GONE})
-                    else:
-                        objects.append(obj)
+                objects += await self._reread(client, attention, ("in_", "cn_"), seen, result)
             kinds = {"customer": 0, "invoice": 1, "credit_note": 2}
             for obj in sorted({o["id"]: o for o in objects}.values(),
                               key=lambda o: kinds.get(o.get("object"), len(kinds))):
@@ -291,9 +356,7 @@ class StripeConnector(ConnectorBase):
         except httpx.HTTPError as exc:
             result.errors = [f"Stripe API error: {exc}"]
             return result
-        # What this run did not read again stays listed, as it was (a refused payment).
-        listed = seen | {e.get("id") for e in result.attention} | {"relisted"}
-        result.attention += [e for e in attention or [] if e.get("id") not in listed]
+        self._carried(result, attention, seen)
         return result
 
     @needs_modules("celerp-docs")
@@ -328,7 +391,7 @@ class StripeConnector(ConnectorBase):
                 return
             if kind != "invoice":
                 return
-            result.record(await _upsert.upsert_invoice_from_stripe(company_id, obj, first_sync))
+            result.record(await self._invoice(ctx, obj, first_sync))
             if obj.get("status") == "uncollectible":
                 result.attention.append({"id": object_id, "label": label, "reason": _UNCOLLECTIBLE})
             adoption = await _upsert.stripe_invoice_adoption(company_id, obj)

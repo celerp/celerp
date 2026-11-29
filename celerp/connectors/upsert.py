@@ -113,9 +113,22 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, first_sync
         company_id, order, operation=_operation(first_sync), take_next_number=take_next_number)
 
 
-async def upsert_invoice_from_stripe(company_id: str, invoice: dict, first_sync=None) -> str:
+async def upsert_invoice_from_stripe(company_id: str, invoice: dict, first_sync=None, place=None) -> str:
+    """One Stripe invoice; ``place`` (place_stripe_invoice) places a new one on the agreement
+    of its subscription."""
     from celerp_docs import doc_service as docs_svc
-    return await docs_svc.upsert_invoice_from_stripe(company_id, invoice, operation=_operation(first_sync))
+    return await docs_svc.upsert_invoice_from_stripe(company_id, invoice, operation=_operation(first_sync),
+                                                     place=place)
+
+
+async def place_stripe_invoice(session, company_id, doc_id: str) -> None:
+    from celerp_subscriptions.stripe_link import place_stripe_invoice as place
+    await place(session, company_id, doc_id)
+
+
+async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str, str | None]:
+    from celerp_subscriptions.stripe_link import upsert_agreement_from_stripe as upsert
+    return await upsert(company_id, sub)
 
 
 async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync=None) -> str:

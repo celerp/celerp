@@ -161,8 +161,10 @@ async def test_subscriptions_off_keeps_stripe_links(stripe_company, subscription
     async def module(on: bool):
         async with maker(co.engine)() as s:
             settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
-            changed = (enable_for_company(settings, "celerp-subscriptions")[0] if on
-                       else disable_for_company(settings, "celerp-subscriptions"))
+            # A chosen list (Subscriptions and what it needs), so turning it off keeps the rest on.
+            changed = enable_for_company(settings, "celerp-subscriptions")[0]
+            if not on:
+                changed = disable_for_company(changed, "celerp-subscriptions")
             await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid)).values(settings=changed))
             await s.commit()
 
@@ -222,7 +224,9 @@ async def test_stripe_agreement_never_billed_by_celerp(stripe_company, subscript
 async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
-    sub = subscription()
+    sub, other = subscription(), subscription("sub_2")
+    co.relay.add(other, invoice("in_two", number="EX-0002", subscription="sub_2", period=MARCH,
+                                finalized="2026-03-01T01:00:00"))
     await _imported(co, sub)
 
     co.relay.change("customer.subscription.updated", {**sub, "cancel_at_period_end": True})
@@ -232,8 +236,6 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     assert ag["cancel_at_period_end"] is not None and ag.get("stripe_until") is None
 
     # After takeover nothing is mirrored; a Stripe end before stripe_until is only a notice.
-    other = subscription("sub_2")
-    await _imported(co, other, invoice("in_two", subscription="sub_2", period=MARCH, finalized="2026-03-01T01:00:00"))
     eid = (await agreement_of(co, "sub_2"))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
     taken = await agreement_of(co, "sub_2")
