@@ -21,6 +21,25 @@
       "en": "Subscriptions",
       "params": []
     },
+    "connectors.stripe_balance_moved": {
+      "en": "The Stripe balance changed since this page opened. Check the new figure, then try again.",
+      "params": []
+    },
+    "connectors.stripe_balance_on": {
+      "en": "Stripe balance on {date}: {figure} {currency}. In the books: {books}.",
+      "params": [
+        "books",
+        "currency",
+        "date",
+        "figure"
+      ]
+    },
+    "connectors.stripe_balance_unavailable": {
+      "en": "Stripe balance on {date} not available right now.",
+      "params": [
+        "date"
+      ]
+    },
     "connectors.stripe_connect": {
       "en": "Connect Stripe",
       "params": []
@@ -31,6 +50,25 @@
     },
     "connectors.stripe_name_unavailable": {
       "en": "Name not available right now",
+      "params": []
+    },
+    "connectors.stripe_opening_set": {
+      "en": "Opening balance of {bank} is now {amount}, was {previous}.",
+      "params": [
+        "amount",
+        "bank",
+        "previous"
+      ]
+    },
+    "connectors.stripe_opening_undone": {
+      "en": "Opening balance of {bank} is back to {amount}.",
+      "params": [
+        "amount",
+        "bank"
+      ]
+    },
+    "connectors.stripe_set_opening": {
+      "en": "Set as opening balance",
       "params": []
     },
     "connectors.stripe_switch_hint": {

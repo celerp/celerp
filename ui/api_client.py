@@ -4436,6 +4436,21 @@ async def stripe_account(token: str) -> dict | None:
     return _raise(r).json()
 
 
+async def stripe_opening_balance(token: str) -> dict:
+    """GET /connectors/stripe/opening-balance - the Stripe balance on the opening balance
+    date beside the Stripe balance bank's books, with the opening figure that makes them agree."""
+    async with _api_client(token, timeout=20.0) as c:
+        return _raise(await c.get("/connectors/stripe/opening-balance")).json()
+
+
+async def set_bank_opening(token: str, bank_id: str, amount: float, date: str, key: str) -> dict:
+    """PUT /accounting/bank-accounts/{id}/opening - set a bank's opening balance; the answer
+    names the figure before (previous_opening)."""
+    async with _api_client(token) as c:
+        return _raise(await c.put(f"/accounting/bank-accounts/{bank_id}/opening",
+                                  json={"amount": amount, "date": date, "idempotency_key": key})).json()
+
+
 async def connect_stripe(token: str) -> dict:
     """POST /connectors/stripe/connect - turn on Stripe sync for that account."""
     async with _api_client(token, timeout=20.0) as c:
