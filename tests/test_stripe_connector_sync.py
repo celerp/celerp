@@ -380,6 +380,24 @@ async def test_stripe_sync_relists_after_event_retention(stripe_company):
 
 # -- Payments that pay no Celerp invoice, and the migration --------------------
 
+async def test_invoice_payment_not_in_stripe_is_listed_with_its_reason(stripe_company):
+    """An invoice Stripe marks paid with no Stripe payment, or one another installation
+    imported, is listed with what the person should do; the invoice itself still imports."""
+    co = stripe_company
+    await turned_on(co)
+    outside = invoice("in_outside", number="EX-0301")
+    outside["payments"]["data"] = []
+    co.relay.add(outside, invoice("in_else", number="EX-0302"))
+    co.relay.adopt_answer["in_else"] = httpx.Response(
+        409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
+    result = await sync(co)
+    assert result.ok, reasons(result)
+    why = {a["id"]: a["reason"] for a in result.attention}
+    assert why == {"in_outside": "Paid outside Stripe: record the payment in Celerp",
+                   "in_else": "Imported by another Celerp installation"}, result.attention
+    assert await doc_of(co, "in_outside") is not None and await doc_of(co, "in_else") is not None
+
+
 async def test_unlinked_payment_lands_unmatched(stripe_company):
     co = stripe_company
     await turned_on(co)

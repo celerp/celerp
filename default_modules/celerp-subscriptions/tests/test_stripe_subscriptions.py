@@ -152,6 +152,25 @@ async def test_subscription_unmappable_interval_listed(stripe_company, subscript
     assert await agreement_of(co, "sub_two") is None and await agreement_of(co, "sub_ok") is not None
 
 
+async def test_subscription_interval_maps_or_is_listed(stripe_company, subscriptions_running, monkeypatch):
+    """A day count imports as a custom interval; a metered price or a count of weeks with no
+    frequency of its own is listed, never imported as the nearest frequency."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    metered = subscription("sub_metered")
+    metered["items"]["data"][0]["price"]["recurring"]["usage_type"] = "metered"
+    co.relay.add(metered, subscription("sub_weeks", interval="week", count=3),
+                 subscription("sub_days", interval="day", count=10))
+    result = await sync(co, "subscriptions")
+    listed = {a["id"] for a in result.attention
+              if a["reason"] == "Can't import this subscription's billing interval"}
+    assert listed == {"sub_metered", "sub_weeks"}, result.attention
+    assert await agreement_of(co, "sub_metered") is None and await agreement_of(co, "sub_weeks") is None
+    days = await agreement_of(co, "sub_days")
+    assert (days["frequency"], days["custom_interval_days"]) == ("custom", 10)
+
+
 async def test_subscriptions_off_keeps_stripe_links(stripe_company, subscriptions_running, monkeypatch):
     import sqlalchemy as sa
     from celerp.models.company import Company
