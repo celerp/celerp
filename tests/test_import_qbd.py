@@ -3,14 +3,15 @@
 """QuickBooks Desktop: the company file (.QBW) or a QuickBooks backup of it (.QBB), read
 through openqbw as the company's books.
 
-The fixtures are a trial company built in QuickBooks Desktop on a Windows machine, saved as
-its company file, backed up with File > Back Up Company, and its Trial Balance report
-exported beside them (tests/fixtures/qbd). They hold no customer data. The report, not the
-reader, states every expected balance."""
+The backup tests run on synthetic files built from invented bytes (fixtures.qbd.support). The
+tests marked `real_company` read a company file made in QuickBooks Desktop, its backup and its
+Trial Balance report from the folder CELERP_QBD_SAMPLES names; they are skipped when it is not
+set. The report, not the reader, states every expected balance."""
 
 from __future__ import annotations
 
 import csv
+import os
 import pathlib
 import types
 from datetime import date
@@ -21,13 +22,16 @@ import pytest
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
+from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, backup, company_file
 from migration_support import migration_env, scan_upload  # noqa: F401 - fixtures
 from ui.i18n import refusal_text, t
 
-FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "qbd"
-QBW = FIXTURES / "Company.QBW"
-QBB = FIXTURES / "Company.QBB"
-ZLIB = b"Compression_Format=Deflate_ZLIB;"
+SAMPLES = pathlib.Path(os.environ.get("CELERP_QBD_SAMPLES") or "/nonexistent")
+QBW, QBB = SAMPLES / "Company.QBW", SAMPLES / "Company.QBB"
+real_company = pytest.mark.skipif(not QBW.is_file() or not QBB.is_file(), reason=(
+    "local acceptance: CELERP_QBD_SAMPLES names no folder holding Company.QBW and Company.QBB"))
+SYNTHETIC_QBW = company_file()
+SYNTHETIC_QBB = backup(SYNTHETIC_QBW)
 USD = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings={"currency": "USD"})
 BLOCKER = CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER
 RESTORE = ("This backup uses a compression Celerp cannot read. Restore it in QuickBooks and upload the .QBW "
@@ -39,7 +43,7 @@ RESTORE = ("This backup uses a compression Celerp cannot read. Restore it in Qui
 def _report() -> tuple[date, dict[str, Decimal]]:
     """QuickBooks' own Trial Balance of the fixture company: the date it is as of (in the file
     name, trial-balance-YYYY-MM-DD.csv) and each account's balance by name, debit positive."""
-    [path] = FIXTURES.glob("trial-balance-*.csv")
+    [path] = SAMPLES.glob("trial-balance-*.csv")
     on = date.fromisoformat(path.stem.removeprefix("trial-balance-"))
     with path.open(newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -48,6 +52,8 @@ def _report() -> tuple[date, dict[str, Decimal]]:
 
 
 def _copy(tmp_path, source: pathlib.Path, data: bytes | None = None, name: str | None = None):
+    """`data` (by default the bytes of `source`) as an uploaded artifact named `name` (by default
+    the name of `source`)."""
     path = tmp_path / (name or source.name)
     path.write_bytes(source.read_bytes() if data is None else data)
     return artifact(path)
@@ -113,7 +119,8 @@ def _report_of(items, rejected, warnings=()):
 
 # ── Reading the books ─────────────────────────────────────────────────────────
 
-def test_qbd_reads_fixture_to_book(tmp_path):
+@real_company
+def test_qbd_reads_company_file_to_book(tmp_path):
     """The company file reads into a book whose journals bring every account to QuickBooks'
     own Trial Balance, which nets to zero, with nothing rejected."""
     book = _read(tmp_path)
@@ -126,6 +133,7 @@ def test_qbd_reads_fixture_to_book(tmp_path):
     assert not [r for r in _coverage(tmp_path).values() if r.coverage_class == BLOCKER]
 
 
+@real_company
 def test_qbb_zlib_reads_same_book_as_qbw(tmp_path):
     """A QuickBooks backup of the same company (zlib) reads into the same book as its company file."""
     adapter = _adapter()
@@ -147,8 +155,9 @@ def test_qbd_detected_by_suffix_and_header(tmp_path):
     adapter = _adapter()
     from celerp.importers.adapters.registry import detect_adapter
 
-    found = detect_adapter([_copy(tmp_path, QBW)])
+    found = detect_adapter([_copy(tmp_path, QBW, SYNTHETIC_QBW)])
     assert found is not None and found.key == "qbd"
+    assert adapter.detect([_copy(tmp_path, QBB, SYNTHETIC_QBB)]).matched
     assert not adapter.detect([_copy(tmp_path, QBW, b"not a company file" * 300, "Fake.QBW")]).matched
     assert sorted(e for s in adapter.artifact_specs for e in s.extensions) == [".qbb", ".qbw"]
 
@@ -158,23 +167,21 @@ def test_qbd_detected_by_suffix_and_header(tmp_path):
 # zlib; its stream Compression_Header names the packing.
 
 COMPANY_STREAM = "file_COMPANY_FILE".encode("utf-16-le")
-SUPERBLOCK = (20, (0xDA7ABA5E).to_bytes(4, "little"))  # where a company file names itself
-PAGE = 4096
 
 
 def _unpack(tmp_path, data: bytes | None = None) -> bytes:
     from celerp.importers.adapters.qbd import qbb
 
     source, out = tmp_path / "Company.QBB", tmp_path / "Company.QBW"
-    source.write_bytes(QBB.read_bytes() if data is None else data)
+    source.write_bytes(SYNTHETIC_QBB if data is None else data)
     qbb.unpack(source, out)
     return out.read_bytes()
 
 
 def _company_chain(data: bytes) -> tuple[int, int, int]:
     """Where the backup's company stream starts: the sector size, the stream's first sector and
-    the byte offset of that sector's allocation-table entry (the fixture has one table sector
-    run, so entry n sits n * 4 bytes into it)."""
+    the byte offset of that sector's allocation-table entry (the synthetic backup keeps its table
+    in one run of sectors, so entry n sits n * 4 bytes into it)."""
     size = 1 << int.from_bytes(data[0x1E:0x20], "little")
     entry = data.index(COMPANY_STREAM)
     first = int.from_bytes(data[entry + 116:entry + 120], "little")
@@ -187,7 +194,8 @@ def test_qbb_unpacks_to_company_file(tmp_path):
     company file it was backed up from."""
     company = _unpack(tmp_path)
     at, magic = SUPERBLOCK
-    assert company[at:at + 4] == magic == QBW.read_bytes()[at:at + 4]
+    assert company == SYNTHETIC_QBW
+    assert company[at:at + 4] == magic
     assert len(company) % PAGE == 0 and len(company) > PAGE
 
 
@@ -198,7 +206,7 @@ def test_qbb_not_compound_file_refused(tmp_path):
 
 
 def test_qbb_non_zlib_unpack_refused_with_restore_message(tmp_path):
-    other = QBB.read_bytes().replace(ZLIB, b"Compression_Format=Deflate_LZMA;", 1)
+    other = SYNTHETIC_QBB.replace(ZLIB, b"Compression_Format=Deflate_LZMA;", 1)
     with pytest.raises(ScanError) as refused:
         _unpack(tmp_path, other)
     assert str(refused.value) == RESTORE == t("migration.qbd_restore_backup")
@@ -225,7 +233,7 @@ def test_qbb_damage_refused(tmp_path, damage):
     """A backup cut short, missing its company file, whose sector chain loops, or whose packed
     company file does not inflate, is refused as damaged."""
     with pytest.raises(ScanError) as refused:
-        _unpack(tmp_path, damage(QBB.read_bytes()))
+        _unpack(tmp_path, damage(SYNTHETIC_QBB))
     assert str(refused.value) == t("migration.err_qbb_damaged")
 
 
@@ -244,7 +252,7 @@ def test_qbb_unpack_past_ratio_refused(tmp_path, monkeypatch):
 def test_qbb_non_zlib_refused_with_restore_message(tmp_path):
     """A backup whose compression is not zlib is refused with how to get a file Celerp reads."""
     adapter = _adapter()
-    data = QBB.read_bytes()
+    data = SYNTHETIC_QBB
     assert data.count(ZLIB) == 1
     other = data.replace(ZLIB, b"Compression_Format=Deflate_LZMA;", 1)
     with pytest.raises(ScanError) as refused:
@@ -255,7 +263,7 @@ def test_qbb_non_zlib_refused_with_restore_message(tmp_path):
     assert RESTORE in str(refused.value)
 
 
-@pytest.mark.parametrize("where", ["open", "rows"])
+@pytest.mark.parametrize("where", ["open", pytest.param("rows", marks=real_company)])
 def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
     """Whatever openqbw raises (a corrupt page, a version it does not know, a file it cannot
     decrypt) is refused with openqbw's own reason."""
@@ -279,7 +287,7 @@ def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
                 raise book.openqbw.ContentError(reason)
         monkeypatch.setattr(book.openqbw, "open", lambda path, **kw: Broken(real_open(path, **kw)))
     with pytest.raises(ScanError) as refused:
-        _read(tmp_path)
+        _read(tmp_path, QBW, None if where == "rows" else SYNTHETIC_QBW)
     assert reason in str(refused.value)
 
 
@@ -295,13 +303,14 @@ async def test_qbd_openqbw_error_leaves_no_scan(client, migration_env, monkeypat
     def broken(path, **kw):
         raise book.openqbw.FormatError("unsupported file version 41")
     monkeypatch.setattr(book.openqbw, "open", broken)
-    r = await scan_upload(client, QBW.read_bytes(), name="Company.QBW", source="qbd")
+    r = await scan_upload(client, SYNTHETIC_QBW, name="Company.QBW", source="qbd")
     assert r.status_code == 422, r.text
     assert "unsupported file version 41" in refusal_text(r.json()["detail"])
     scans = pathlib.Path(settings.data_dir) / "migration_scans"
     assert not scans.exists() or not any(scans.iterdir())
 
 
+@real_company
 def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
     """Records openqbw skipped are listed as blockers with their count, per table."""
     table = _book_module().ACCOUNT_TABLE
@@ -312,6 +321,7 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
     assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table=table), 3)]
 
 
+@real_company
 def test_qbd_unbalanced_tb_blocks(tmp_path, monkeypatch):
     """With one transaction line missing, the recomputed trial balance does not net to zero:
     the scan carries a blocker naming the difference."""
