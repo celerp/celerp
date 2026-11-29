@@ -139,10 +139,20 @@ class XeroAdapter(BookSourceAdapter):
     key = xero.SOURCE_SYSTEM
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
-    skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS}
+    skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS}
+    notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note"}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
     artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), files.LIMITS.file_bytes),)
+
+    def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
+        """The adjustment row names every account it brings to Xero's trial balance, by date and amount."""
+        accounts = ledger.book.accounts
+        lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
+                          for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
+        return [row.model_copy(update={"coverage_class": CoverageClass.MAPPED_WITH_LOSS,
+                                       "note": t("migration.coverage_xero_adjustment_note", lines=lines)})
+                if row.source_type == xero.ADJUSTMENT else row for row in super()._coverage(ledger)]
 
 
 class QuickBooksOnlineAdapter(BookSourceAdapter):

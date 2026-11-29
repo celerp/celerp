@@ -4,11 +4,18 @@
 
 The snapshot is the one file Celerp writes when it has read an organisation through
 the Xero relay: the organisation, chart of accounts, tax rates, contacts, items,
-invoices, bills and credit notes, payments, manual journals, the journal list (the
-ledger) and a trial balance at each financial year end. Every read is stored with its
-parameters and body, as Xero gave it. Every field is checked as it is read; a field
-that is missing or of the wrong type refuses the file naming the resource and the
-record's position.
+invoices, bills and credit notes, payments, bank transactions, manual journals,
+overpayments, prepayments and a trial balance at each financial year end. Every read is
+stored with its parameters and body, as Xero gave it. Every field is checked as it is
+read; a field that is missing or of the wrong type refuses the file naming the resource
+and the record's position.
+
+Xero does not share its ledger through the API, so the ledger is rebuilt: each document,
+payment, bank transaction and manual journal posts its own journal, converted at the rate
+Xero gives the record, as Xero posts it. What Xero keeps but does not list (a revaluation,
+a transfer between bank accounts, a conversion balance) is carried by one adjustment at
+each trial balance date, account by account, so the rebuilt ledger equals Xero's trial
+balance there.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from celerp.importers.adapters.exports.book import (
     ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import money
+from celerp.services.money import round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "xero"
@@ -54,25 +62,16 @@ SYSTEM_CONTROLS = {"DEBTORS": "receivable", "CREDITORS": "payable", "GST": "tax"
 DOCUMENT_TYPES = {"ACCREC": "invoice", "ACCPAY": "bill", "ACCRECCREDIT": "credit_note", "ACCPAYCREDIT": "debit_note"}
 DOCUMENT_STATUS = {"AUTHORISED": "posted", "PAID": "posted", "VOIDED": "void", "DRAFT": "draft",
                    "SUBMITTED": "draft", "DELETED": None}
-# Xero's journal source type -> the name Xero shows for it; the kind is its lower case.
-SOURCE_TYPES = {
-    "ACCREC": "Receivable Invoice", "ACCRECCREDIT": "Receivable Credit Note", "ACCPAY": "Payable Invoice",
-    "ACCPAYCREDIT": "Payable Credit Note", "ACCRECPAYMENT": "Receivable Payment", "ACCPAYPAYMENT": "Payable Payment",
-    "ARCREDITPAYMENT": "Receivable Credit Note Payment", "APCREDITPAYMENT": "Payable Credit Note Payment",
-    "AROVERPAYMENT": "Receivable Overpayment", "APOVERPAYMENT": "Payable Overpayment",
-    "AROVERPAYMENTPAYMENT": "Receivable Overpayment Payment", "APOVERPAYMENTPAYMENT": "Payable Overpayment Payment",
-    "ARPREPAYMENT": "Receivable Prepayment", "APPREPAYMENT": "Payable Prepayment",
-    "ARPREPAYMENTPAYMENT": "Receivable Prepayment Payment", "APPREPAYMENTPAYMENT": "Payable Prepayment Payment",
-    "CASHREC": "Receive Money", "CASHPAID": "Spend Money", "TRANSFER": "Bank Transfer",
-    "EXPCLAIM": "Expense Claim", "EXPPAYMENT": "Expense Claim Payment", "MANJOURNAL": "Manual Journal",
-    "PAYSLIP": "Payslip", "WAGEPAYABLE": "Wage Payable", "INTEGRATEDPAYROLLPE": "Payroll Expense",
-    "INTEGRATEDPAYROLLPT": "Payroll Payment", "INTEGRATEDPAYROLLEPT": "Payroll Employee Payment",
-    "INTEGRATEDPAYROLLT": "Payroll Tax Payment", "EXTERNALSPENDMONEY": "External Spend Money",
-    "INTEGRATEDPAYROLLRP": "Payroll Remittance Payment", "INTEGRATEDPAYROLLDC": "Payroll Deduction",
-    "FIXEDASSET": "Fixed Asset", "CREDITNOTE": "Credit Note",
-}
-DOCUMENT_SOURCES = frozenset({"ACCREC", "ACCRECCREDIT", "ACCPAY", "ACCPAYCREDIT"})
-PAYMENT_SOURCES = frozenset({"ACCRECPAYMENT", "ACCPAYPAYMENT"})
+# The name Xero shows for the journal each kind of record posts; the journal's kind is its lower case.
+DOCUMENT_SOURCES = {"ACCREC": "Receivable Invoice", "ACCRECCREDIT": "Receivable Credit Note",
+                    "ACCPAY": "Payable Invoice", "ACCPAYCREDIT": "Payable Credit Note"}
+BANK_SOURCES = {"RECEIVE": "Receive Money", "SPEND": "Spend Money", "RECEIVE-OVERPAYMENT": "Receivable Overpayment",
+                "SPEND-OVERPAYMENT": "Payable Overpayment", "RECEIVE-PREPAYMENT": "Receivable Prepayment",
+                "SPEND-PREPAYMENT": "Payable Prepayment"}
+# Each half of a transfer names only its own bank account, so the transfer is carried by the adjustment.
+TRANSFERS = frozenset({"RECEIVE-TRANSFER", "SPEND-TRANSFER"})
+TRANSFER = "Bank transfer"
+ADJUSTMENT = "Xero balance adjustment"
 _CODE = re.compile(r"\(([^()]*)\)\s*$")
 
 
@@ -131,6 +130,19 @@ class _Row:
         try:
             return money(format(Decimal(repr(value)), "f"))
         except (ScanError, InvalidOperation) as exc:
+            raise self.fail(field) from exc
+
+    def base(self, native: Decimal, currency: str, base: str, field: str = "CurrencyRate") -> Decimal:
+        """`native` in the base currency at the record's rate (record currency per base unit),
+        rounded as Xero rounds it; a base currency record is its own amount."""
+        if currency == base:
+            return native
+        value = self.row.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise self.fail(field)
+        try:
+            return round_money(native / Decimal(repr(value)), base)
+        except (ArithmeticError, ValueError) as exc:
             raise self.fail(field) from exc
 
     def date(self, field: str, *, optional: bool = False) -> date | None:
@@ -240,9 +252,9 @@ def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
 
 
 def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
-               taxes: dict[str, str]) -> dict[str, Document]:
-    """Invoices, bills and credit notes; returns each carried document by its Xero id. A number
-    two contacts share keys each by its contact."""
+               taxes: dict[str, str]) -> dict[str, tuple[Document, _Row]]:
+    """Invoices, bills and credit notes; returns each carried document, with the record it was
+    read from, by its Xero id. A number two contacts share keys each by its contact."""
     rows = []
     for resource, id_field, number_field in (("Invoices", "InvoiceID", "InvoiceNumber"),
                                              ("CreditNotes", "CreditNoteID", "CreditNoteNumber")):
@@ -252,7 +264,7 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
             rows.append((row, row.id(id_field), row.text(number_field), doc_type, status,
                          _contact(book, contacts, row), resource))
     numbers = Counter((doc_type in ("invoice", "credit_note"), number) for _, _, number, doc_type, _, _, _ in rows)
-    by_id: dict[str, Document] = {}
+    by_id: dict[str, tuple[Document, _Row]] = {}
     for row, xero_id, number, doc_type, status, contact, resource in rows:
         if status is None:
             book.skipped[DELETED] += 1
@@ -293,66 +305,148 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
             tax_total=row.amount("TotalTax", optional=True), paid=total - due, amount_due=due, file=resource)
         book.documents[key] = doc
         book.contact(contact).roles.add("customer" if sales else "supplier")
-        by_id[xero_id] = doc
+        by_id[xero_id] = doc, row
     return by_id
 
 
-def _payments(snapshot: dict, docs: dict[str, Document]) -> dict[str, tuple[Document, Decimal]]:
-    """The invoice or bill each payment settles and the amount, in the document's currency, by PaymentID."""
-    out = {}
-    for row in _Records(snapshot, "Payments"):
-        payment_id, amount = row.id("PaymentID"), row.amount("Amount")
-        invoice = row.child("Invoice") if row.get("Invoice") is not None else None
-        doc = docs.get(invoice.id("InvoiceID")) if invoice is not None else None
-        if doc is not None and row.text("Status") != "DELETED":
-            out[payment_id] = doc, amount
-    return out
+def _code(accounts: dict[str, str], ref: _Row) -> str:
+    """The account code a reference names by AccountID or Code."""
+    return accounts.get(ref.text("AccountID")) or ref.text("Code") or ref.id("AccountID")
 
 
-def _journals(book: Book, snapshot: dict, accounts: dict[str, str], docs: dict[str, Document],
-              payments: dict[str, tuple[Document, Decimal]]) -> None:
-    """The journal list is the ledger. Xero states its lines in the base currency only, so a
-    foreign document's or payment's own amount is set on its customer or supplier line (and on
-    the bank line of an account kept in that currency) from the document or payment."""
-    missing: dict[str, str] = {}
-    parties = book.controlled("receivable", "payable")
-    for row in _Records(snapshot, "Journals"):
-        number = str(row.amount("JournalNumber"))
-        source_type = row.enum("SourceType", SOURCE_TYPES)
-        source = SOURCE_TYPES[source_type]
-        source_id = row.text("SourceID")
-        doc = docs.get(source_id) if source_type in DOCUMENT_SOURCES else None
-        paid = payments.get(source_id) if source_type in PAYMENT_SOURCES else None
-        linked = doc or (paid[0] if paid else None)
+def _journal(book: Book, key: str, on: date, source: str, lines: list[GLLine], *, reference: str = "",
+             invoice: str = "", contact: str = "", currency: str | None = None) -> GLJournal:
+    journal = GLJournal(key, "", on, source, source.lower(), reference, invoice, contact, currency or book.base,
+                        [ln for ln in lines if ln.amount])
+    book.journals.append(journal)
+    return journal
+
+
+def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> None:
+    """Each posted invoice, bill and credit note posts as Xero posts it: every line's net and tax
+    at the document's rate, the customer or supplier line their sum."""
+    for doc, row in docs.values():
+        if doc.status != "posted":
+            continue
+        sign = (1 if doc.sales else -1) * (-1 if doc.doc_type in ("credit_note", "debit_note") else 1)
         lines = []
-        for ln in row.children("JournalLines"):
-            code = accounts.get(ln.text("AccountID")) or ln.text("AccountCode")
-            if code not in book.accounts:
-                missing[code] = ln.text("AccountName")
-            base = ln.amount("NetAmount")
-            tracking = {tr.text("Name"): tr.text("Option") for tr in ln.children("TrackingCategories")
+        for ln in doc.lines:
+            lines.append(GLLine(ln.account, -sign * row.base(ln.net, doc.currency, book.base), None, ln.description,
+                                ln.tracking))
+            lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.base(tax.amount, doc.currency, book.base),
+                             None, ln.description, ln.tracking) for tax in ln.taxes if tax.amount]
+        foreign = sign * doc.total if book.is_foreign(doc.currency) else None
+        lines.append(GLLine(book.party_account(doc.doc_type), -sum((ln.amount for ln in lines), ZERO), foreign,
+                            doc.number))
+        journal = _journal(book, f"J:{doc.file}:{row.id('CreditNoteID' if doc.file == 'CreditNotes' else 'InvoiceID')}",
+                           doc.date, DOCUMENT_SOURCES[doc.source_type], lines, reference=doc.reference,
+                           invoice=doc.number, contact=doc.contact, currency=doc.currency)
+        journal.document = doc.key
+
+
+def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
+                      docs: dict[str, tuple[Document, _Row]]) -> None:
+    """Each payment of a posted invoice or bill, or refund of a credit note: the bank line at the
+    payment's rate, the customer or supplier line at the document's, the difference a realised
+    currency gain or loss."""
+    for row in _Records(snapshot, "Payments"):
+        if row.text("Status") == "DELETED":
+            continue
+        field = next((f for f in ("Invoice", "CreditNote") if row.get(f) is not None), None)
+        if field is None:
+            continue
+        ref = row.child(field)
+        doc, doc_row = docs.get(ref.text(f"{field}ID"), (None, None))
+        if doc is None or doc.status != "posted":
+            continue
+        refund = doc.doc_type in ("credit_note", "debit_note")
+        sign = (1 if doc.sales else -1) * (-1 if refund else 1)
+        amount = row.amount("Amount")
+        bank = _code(accounts, row.child("Account"))
+        foreign = book.is_foreign(doc.currency)
+        same = bank in book.accounts and book.accounts[bank].currency == doc.currency
+        lines = [GLLine(bank, sign * row.base(amount, doc.currency, book.base), sign * amount if foreign and same else None,
+                        doc.number),
+                 GLLine(book.party_account(doc.doc_type), -sign * doc_row.base(amount, doc.currency, book.base),
+                        -sign * amount if foreign else None, doc.number)]
+        gain = -sum((ln.amount for ln in lines), ZERO)
+        if gain:
+            lines.append(GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain"))
+        prefix = "Receivable" if doc.sales else "Payable"
+        journal = _journal(book, f"J:Payments:{row.id('PaymentID')}", row.date("Date"),
+                           f"{prefix} Credit Note Payment" if refund else f"{prefix} Payment", lines,
+                           reference=row.text("Reference"), invoice=doc.number, contact=doc.contact,
+                           currency=doc.currency)
+        if not refund:
+            journal.settles = {doc.key: amount}
+
+
+def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: dict[str, str],
+                   contacts: dict[str, str]) -> None:
+    """Money received and spent, overpayments and prepayments included: every line's net and
+    tax at the record's rate, the bank line their sum. A transfer half is counted, not posted."""
+    parties = book.controlled("receivable", "payable")
+    for row in _Records(snapshot, "BankTransactions"):
+        kind = row.enum("Type", BANK_SOURCES.keys() | TRANSFERS)
+        if row.text("Status") != "AUTHORISED":
+            continue
+        if kind in TRANSFERS:
+            book.skipped[TRANSFER] += 1
+            continue
+        bank = _code(accounts, row.child("BankAccount"))
+        currency = row.text("CurrencyCode").upper() or book.base
+        foreign = book.is_foreign(currency)
+        sign = 1 if kind.startswith("RECEIVE") else -1
+        inclusive = row.text("LineAmountTypes") == "Inclusive"
+        lines, stated = [], ZERO
+        for ln in row.children("LineItems"):
+            tax = ln.amount("TaxAmount", optional=True)
+            net = ln.amount("LineAmount") - (tax if inclusive else ZERO)
+            stated += net + tax
+            code = ln.text("AccountCode")
+            tracking = {tr.text("Name"): tr.text("Option") for tr in ln.children("Tracking")
                         if tr.text("Name") and tr.text("Option")}
             book.tracking |= set(tracking)
-            foreign = None
-            if linked is not None and book.is_foreign(linked.currency) and base:
-                stated = linked.total if doc else paid[1]
-                bank = code in book.accounts and book.accounts[code].currency == linked.currency
-                if code in parties or (paid and bank):
-                    foreign = stated if base > 0 else -stated
-            if base:
-                lines.append(GLLine(code, base, foreign, ln.text("Description"), tracking))
-        journal = GLJournal(f"J:{number}", number, row.date("JournalDate"), source, source.lower(),
-                            row.text("Reference"), linked.number if linked else "",
-                            linked.contact if linked else "", linked.currency if linked else book.base, lines)
-        if doc is not None:
-            journal.document = doc.key
-        if paid is not None:
-            journal.settles = {paid[0].key: paid[1]}
-        book.journals.append(journal)
+            lines.append(GLLine(code, -sign * row.base(net, currency, book.base),
+                                -sign * net if foreign and code in parties else None, ln.text("Description"), tracking))
+            if tax:
+                tax_type = ln.text("TaxType")
+                lines.append(GLLine(book.tax_account_for(taxes.get(tax_type, tax_type)) or "",
+                                    -sign * row.base(tax, currency, book.base), None, ln.text("Description"), tracking))
+        total, reference = row.amount("Total"), row.text("Reference")
+        if stated != total:
+            raise ScanError(t(TOTAL, resource="BankTransactions", number=reference or row.id("BankTransactionID")))
+        same = bank in book.accounts and book.accounts[bank].currency == currency
+        lines.append(GLLine(bank, -sum((ln.amount for ln in lines), ZERO), sign * total if foreign and same else None,
+                            reference))
+        _journal(book, f"J:BankTransactions:{row.id('BankTransactionID')}", row.date("Date"), BANK_SOURCES[kind],
+                 lines, reference=reference, contact=_contact(book, contacts, row) if row.get("Contact") else "",
+                 currency=currency)
+
+
+def _manual_journals(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
+    """Each posted manual journal, in the base currency, debits positive."""
+    for row in _Records(snapshot, "ManualJournals"):
+        if row.text("Status") != "POSTED":
+            continue
+        lines = []
+        for ln in row.children("JournalLines"):
+            tracking = {tr.text("Name"): tr.text("Option") for tr in ln.children("Tracking")
+                        if tr.text("Name") and tr.text("Option")}
+            book.tracking |= set(tracking)
+            lines.append(GLLine(ln.text("AccountCode") or _code(accounts, ln), ln.amount("LineAmount"), None,
+                                ln.text("Description"), tracking))
+        if sum((ln.amount for ln in lines), ZERO):
+            raise row.fail("JournalLines")
+        _journal(book, f"J:ManualJournals:{row.id('ManualJournalID')}", row.date("Date"), "Manual Journal", lines,
+                 reference=row.text("Narration"))
+
+
+def _check_accounts(book: Book) -> None:
+    """Every journal line names an account in the chart."""
+    missing = sorted({ln.account for j in book.journals for ln in j.lines if ln.account not in book.accounts})
     if missing:
-        listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
-        raise ScanError(t("migration.err_export_account_missing", accounts=listed))
-    book.journals.sort(key=lambda j: (j.date, int(j.number) if j.number.isdigit() else 0, j.number))
+        raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(c or "?" for c in missing)))
 
 
 def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
@@ -389,10 +483,37 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> Non
     steps.roll_up_trial_balances(book, years)
 
 
+def _adjust(book: Book) -> None:
+    """At each trial balance date, one journal brings every account of the rebuilt ledger to
+    Xero's balance: a line per account that differs, never one plug. Both sides balance, so
+    the journal does."""
+    running: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    journals = sorted(book.journals, key=lambda j: j.date)
+    done = 0
+    for on in sorted(book.trial_balances):
+        for j in journals[done:]:
+            if j.date > on:
+                break
+            done += 1
+            for ln in j.lines:
+                running[ln.account] += ln.amount
+        stated = book.trial_balances[on]
+        lines = [GLLine(code, stated.get(code, ZERO) - running[code], None, ADJUSTMENT)
+                 for code in sorted(set(stated) | set(running)) if stated.get(code, ZERO) != running[code]]
+        if not lines:
+            continue
+        if sum((ln.amount for ln in lines), ZERO):
+            raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=sorted(book.trial_balances).index(on) + 1,
+                              field="Rows"))
+        for ln in lines:
+            running[ln.account] += ln.amount
+        _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)
+
+
 def _aged(book: Book) -> None:
     """What each customer and supplier owes as at the last journal: their lines on the
-    receivable and payable accounts, as Xero's journals post them at each record's own rate
-    (debit positive, as the ledger carries them)."""
+    receivable and payable accounts, posted at each record's own rate (debit positive, as the
+    ledger carries them)."""
     if not book.journals:
         return
     on = book.journals[-1].date
@@ -425,8 +546,16 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     contacts = _contacts(book, snapshot)
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)
-    _journals(book, snapshot, accounts, docs, _payments(snapshot, docs))
+    _document_journals(book, docs)
+    _payment_journals(book, snapshot, accounts, docs)
+    _bank_journals(book, snapshot, accounts, taxes, contacts)
+    _manual_journals(book, snapshot, accounts)
+    _check_accounts(book)
     _trial_balances(book, snapshot, accounts)
+    _adjust(book)
+    book.journals.sort(key=lambda j: j.date)
+    for number, journal in enumerate(book.journals, 1):
+        journal.number = str(number)
     _aged(book)
     steps.roles_from_ledger(book)
     for code in book.tax_codes.values():
@@ -436,7 +565,9 @@ def read_xero(artifacts: ArtifactSet) -> Book:
                 raise ScanError(t("migration.err_export_tax_account", tax=code.name))
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents) + book.skipped[DELETED],
-                               "Journal": len(book.journals)})
+                               "Journal": len(book.journals),
+                               "Overpayment": len(_Records(snapshot, "Overpayments").rows),
+                               "Prepayment": len(_Records(snapshot, "Prepayments").rows)})
     return book
 
 

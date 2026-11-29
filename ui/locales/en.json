@@ -4297,6 +4297,8 @@
   "migration.odoo_attachment_type": "This attachment's file name, type or contents aren't accepted, so it will be left out. Download it from Odoo if you need it.",
   "migration.coverage_fallback_note": "What the source booked for these records less what Celerp books for them (a rounding cent, an exchange difference, or a payment's part left on the contact as credit) is carried as a journal on the record.",
   "migration.coverage_inactive_balance_note": "These accounts are inactive in your old books but still hold a balance, so Celerp imports them as active accounts: {accounts}.",
+  "migration.coverage_xero_adjustment_note": "Xero keeps some amounts it does not share through its API: foreign exchange revaluation, overpayments and prepayments, conversion balances and system journals. Celerp brings each account to Xero's trial balance at each year end with one adjustment journal dated that day: {lines}.",
+  "migration.coverage_xero_transfer_note": "Xero lists each half of a transfer between bank accounts on its own, without the other account. Celerp carries transfers in the adjustment at each year end.",
   "migration.coverage_tracking_note": "Invoice and bill lines keep their tracking options. Journal entry lines are imported without them. Celerp does not report by tracking options.",
   "migration.odoo_attachments_rejected_note": "Files left out are listed in the run summary with the reason and are not imported.",
   "migration.odoo_attachments_ignored_note": "Odoo's own interface files and the smaller copies it keeps of each picture. The full-size picture is imported.",
