@@ -48,8 +48,14 @@ def test_po_mark_sent_and_receive(page, ui_server, api, width):
     assert form.get_attribute("data-submit-attempts") == "0"
     assert api.get(f"/docs/{order}").json()["status"] == "sent"
     fields.nth(0).fill("1")
+    fields.nth(1).fill("1")
     form.get_by_role("button", name="Receive Goods").click()
     expect(page.locator(".badge").get_by_text("Partially Received", exact=True)).to_be_visible()
+    expect(page.locator("#li-bulk-select option[value=li-fulfill]")).to_have_count(1)
+    lot = api.get(f"/docs/{order}").json()["received_item_ids"][-1]
+    returned = api.post(f"/docs/{order}/return-items", json={"items": [{"item_id": lot, "quantity_returned": 1}]})
+    assert returned.status_code == 200, returned.text
+    page.reload()
     _select_all_and_act(page, "li-fulfill", "li-bulk-fulfill-btn")
     assert fields.first.input_value() == "2"
     form.get_by_role("button", name="Receive Goods").click()
@@ -121,3 +127,17 @@ def test_po_status_filter_and_conversion(page, ui_server, api):
     assert api.post(f"/docs/{order}/revert-to-draft", json={}).status_code == 200
     page.goto(f"{ui_server}/docs/{order}")
     expect(page.get_by_text(f"Converted from {old}", exact=True)).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_po_all_includes_matching_draft(page, ui_server, api, width):
+    order = _create(api)
+    ref = api.get(f"/docs/{order}").json()["ref_id"]
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{ui_server}/docs?type=purchase_order&preset=all&q={ref}")
+    for status in ("draft", "all"):
+        page.locator("select[name=status]").select_option(status)
+        page.wait_for_url(f"**/*status={status}*")
+        expect(page.locator(f'table a[href="/docs/{order}"]')).to_have_count(1)
+        expect(page.locator("#search-input")).to_have_value(ref)
+        expect(page.locator("select[name=preset]")).to_have_value("all")

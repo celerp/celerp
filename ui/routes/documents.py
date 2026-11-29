@@ -651,7 +651,8 @@ def _doc_api_params(state: dict[str, str], date_from: str, date_to: str, *, limi
     elif state.get("all_issued"):
         params["all_issued"] = "1"
     elif state.get("status"):
-        params["status"] = state["status"]
+        if (state.get("type"), state["status"]) != ("purchase_order", "all"):
+            params["status"] = state["status"]
     elif state.get("fund_choice"):
         pass  # the documents waiting for a fund choice are drafts and open documents alike
     elif not has_status_filter and state.get("type") in _ALL_ISSUED_DEFAULT_TYPES:
@@ -859,11 +860,11 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
     po_status_filter = []
     hidden_keys = _DOC_PANEL_KEYS
     if doc_type == "purchase_order":
-        choices = [("", t("doc.all", lang))]
+        choices = [("all", t("doc.all", lang))]
         for kind in _DOC_CARDS[doc_type][0]:
             card = _DOC_CARD_KINDS[kind]
             choices.append((dict(card.link)["status"], t(card.label, lang)))
-        po_status_filter.append(select_field("status", t("doc.status", lang), choices,
+        po_status_filter.append(select_field("status", t("label.status", lang), choices,
                                             state.get("status", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
         hidden_keys += ("status", "status_in", "all_issued", "view")
     return filter_panel(
@@ -11202,7 +11203,6 @@ async function celerpCsvImport(input, entityId) {
             and bool(line_items)
             and (doc_type != "purchase_order" or (
                 role_has_permission(settings or {}, role, "fulfill_documents")
-                and status in {"sent", "partially_received"}
                 and any(_receive_remaining(line) > 1e-9 for line in line_items)
             ))
         )
@@ -12045,9 +12045,9 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
     "not_restocked": _DocCard("documents.not_restocked", "orange", (("not_restocked", "1"),), "not_restocked_count"),
     "not_stocked": _DocCard("documents.not_stocked_goods", "orange", (("not_stocked", "1"),), "not_stocked_count"),
     "sent": _DocCard("doc.sent", "blue", (("status", "sent"),)),
-    "partially_received": _DocCard("enum.doc_status.partially_received", "orange", (("status", "partially_received"),)),
+    "partially_received": _DocCard("enum.doc_status.partially_received", "yellow", (("status", "partially_received"),)),
     "received": _DocCard("enum.doc_status.received", "green", (("status", "received"),)),
-    "partial_returned": _DocCard("enum.doc_status.partial_returned", "orange", (("status", "partial_returned"),)),
+    "partial_returned": _DocCard("enum.doc_status.partial_returned", "yellow", (("status", "partial_returned"),)),
     "returned": _DocCard("enum.doc_status.returned", "gray", (("status", "returned"),)),
     "open": _DocCard("connectors.open", "blue", (("status_in", "awaiting_payment,final,partial,sent"),)),
     "converted": _DocCard("status.converted", "green", (("status", "converted"),)),
