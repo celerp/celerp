@@ -230,7 +230,7 @@ async def check_template_schedule_integrity(session: AsyncSession, company_id) -
         entries = {int(k): e for k, e in (state.get("periods") or {}).items()}
         if any(k >= 0 for k in entries) or any(e.get("state") == RELEASED for e in entries.values()):
             continue
-        nxt = Schedule.from_state(state).next_bill_date(floor=billing.review_floor(state))
+        nxt = Schedule.from_state(state).next_bill_date(floor=billing.billing_floor(state))
         if nxt is None or nxt.isoformat() != before:
             problems.append(f"{tid} next bills on {nxt}, not {before} as before the move to schedules")
     return problems

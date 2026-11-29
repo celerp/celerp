@@ -43,7 +43,7 @@ def next_bill_date(state: dict) -> str | None:
     """The derived next bill date of an active or paused agreement on a schedule."""
     if state.get("status") not in ("active", "paused") or not billing.on_schedule(state):
         return None
-    nxt = Schedule.from_state(state).next_bill_date(floor=billing.review_floor(state))
+    nxt = Schedule.from_state(state).next_bill_date(floor=billing.billing_floor(state))
     return nxt.isoformat() if nxt else None
 
 
@@ -499,6 +499,7 @@ def _build_router() -> APIRouter:
         if not reason:
             raise HTTPException(status_code=422, detail=t("subscriptions.err_skip_reason"))
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state, k)
         billing.refuse_ended(proj.state, entity_id)
         periods = _periods(proj.state)
         entry = periods.get(str(k)) or {}
@@ -516,6 +517,7 @@ def _build_router() -> APIRouter:
 
     async def _hand_back(entity_id: str, k: int, company_id, user, session, *, after_void: bool) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state, k)
         billing.refuse_ended(proj.state, entity_id)
         periods = _periods(proj.state)
         entry = periods.get(str(k)) or {}
@@ -635,6 +637,7 @@ def _build_router() -> APIRouter:
             changes["anchor_date"] = changes["trial_end"]  # the first period starts when the trial ends
         company = await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if migration.is_legacy(proj.state):
             return await _move_with(session, company_id, proj, sent, user)
         state = proj.state
@@ -804,6 +807,7 @@ def _build_router() -> APIRouter:
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if proj.state.get("status") != "active":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_pause_not_active"))
         await _write(session, company_id, entity_id, {"status": "paused"}, user)
@@ -826,6 +830,7 @@ def _build_router() -> APIRouter:
         (billing.bill_refusal)."""
         company = await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id)
+        billing.refuse_stripe_owned(proj.state)
         state = proj.state
         if state.get("status") != "paused":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_resume_not_paused"))
@@ -836,7 +841,7 @@ def _build_router() -> APIRouter:
             today = await company_today(session, company_id)
             periods = _periods(state)
             try:
-                started = schedule.started_open(today, floor=billing.review_floor(state))
+                started = schedule.started_open(today, floor=billing.billing_floor(state))
             except ScheduleError as exc:
                 raise billing.schedule_refusal(409, exc) from exc
             for k in started:
@@ -861,6 +866,7 @@ def _build_router() -> APIRouter:
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+        billing.refuse_stripe_owned(proj.state)
         if proj.state.get("status") == "cancelled":
             raise HTTPException(status_code=409, detail=t("subscriptions.err_already_cancelled"))
         await _write(session, company_id, entity_id, {"status": "cancelled"}, user)

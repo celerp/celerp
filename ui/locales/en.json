@@ -7104,6 +7104,7 @@
   "inventory.err_rfid_epc_taken": "Another item already has RFID / EPC code {code}. Use a different code, or change it on the other item first.",
   "inventory.err_rfid_epc_taken_unnamed": "Another item already has this RFID / EPC code. Use a different code, or change it on the other item first.",
   "subscriptions.err_bill_draft": "This subscription is still a draft, so it can't bill yet. Activate it first.",
+  "subscriptions.err_billed_by_stripe": "Stripe bills this agreement. Use Bill from Celerp instead to take billing over.",
   "subscriptions.err_bill_paused": "This subscription is paused, so it can't bill. Resume it to bill the periods that are due.",
   "subscriptions.err_bill_ended": "This subscription has ended: every period in its term is billed or skipped. Nothing more to bill.",
   "subscriptions.err_nothing_due": "Nothing is due yet. The next bill date is {date}. To bill that period now, use Bill early.",
