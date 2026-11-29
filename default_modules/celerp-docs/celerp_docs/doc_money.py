@@ -263,7 +263,8 @@ def memo_fixed_amounts(state: dict, out_by_line: dict[str, float]) -> dict:
                                       [ln for t in takes for ln in t["lines"]
                                        if ln["memo_line_id"] == line.get("line_id")], currency)
                      for line in state.get("line_items") or [] if isinstance(line, dict)), to_decimal(0))
-        still = to_stored_float(round_money(goods + shipping + tax - discount, currency))
+        still = to_stored_float(round_money(goods + shipping + tax - discount, currency),
+                                what="documents.memo_still_on_memo")
     return {"shipping": to_stored_float(round_money(shipping, currency)),
             "discount": to_stored_float(round_money(discount, currency)),
             "tax": to_stored_float(round_money(tax, currency)),
@@ -416,8 +417,8 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
             has_line_tax = True
 
     result: dict = {
-        "subtotal": to_stored_float(subtotal),
-        "discount_amount": to_stored_float(discount_amount),
+        "subtotal": to_stored_float(subtotal, what="label.subtotal"),
+        "discount_amount": to_stored_float(discount_amount, what="label.discount"),
     }
     doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
@@ -441,8 +442,8 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
 
     tax_total = round_money(tax_total, currency)
     shipping = round_money(state.get("shipping", 0) or 0, currency)
-    result["tax"] = to_stored_float(tax_total)
-    result["total"] = to_stored_float(round_money(taxable + tax_total + shipping, currency))
+    result["tax"] = to_stored_float(tax_total, what="label.tax")
+    result["total"] = to_stored_float(round_money(taxable + tax_total + shipping, currency), what="label.total")
     return result
 
 
@@ -451,6 +452,6 @@ def money_from_lines(data: dict, currency: str) -> dict:
     line's total (its own, or quantity times unit price) and the document's subtotal,
     discount, taxes and total (document_money). The one rule for a document created in the
     app and a draft imported without totals."""
-    lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency))}
+    lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency), what="received.th_line_total")}
              for line in data.get("line_items") or [] if isinstance(line, dict)]
     return {**data, **document_money(data, lines, currency, keep_unrated_tax=True), "line_items": lines}

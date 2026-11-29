@@ -214,11 +214,11 @@ def test_to_stored_float_zero():
     assert to_stored_float(Decimal(0)) == 0.0
 
 
-def _unstorable(call) -> dict:
+def _unstorable(call, key: str = "money.err_amount_unstorable") -> dict:
     with pytest.raises(HTTPException) as refused:
         call()
     assert refused.value.status_code == 422
-    assert refused.value.detail["message_key"] == "money.err_amount_unstorable", refused.value.detail
+    assert refused.value.detail["message_key"] == key, refused.value.detail
     return refused.value.detail["params"]
 
 
@@ -244,18 +244,21 @@ def test_a_computed_value_rounded_to_its_currency_is_stored_from_1e10_to_the_bou
         if abs(rounded) < always or Decimal(repr(float(rounded))) == rounded:
             assert Decimal(repr(to_stored_float(rounded))) == rounded, (currency, raw)
         else:
-            assert Decimal(_unstorable(lambda: to_stored_float(rounded))["amount"]) == rounded
+            params = _unstorable(lambda: to_stored_float(rounded), "money.err_total_unstorable")
+            assert Decimal(params["amount"]) == rounded and params["digits"] == 15 < len(rounded.as_tuple().digits)
 
 
 def test_a_computed_value_not_rounded_to_its_currency_is_refused():
     """Callers round a computed amount first: one carried to more digits than its float keeps is
     refused, never stored as a neighbouring figure."""
-    _unstorable(lambda: to_stored_float(Decimal("100000000000.000049999999")))
+    _unstorable(lambda: to_stored_float(Decimal("100000000000.000049999999")), "money.err_total_unstorable")
 
 
 @pytest.mark.parametrize("text", ["99999999999999.99", "9999999999999.999", "12345678901234567", "0.12345678901234567"])
 def test_typed_float_refuses_a_figure_no_float_keeps_naming_it_as_typed(text):
-    assert _unstorable(lambda: typed_float(text))["amount"] == text
+    past = abs(Decimal(text)) >= MAX_AMOUNT   # the reason that holds: past the bound, else its digits
+    assert _unstorable(lambda: typed_float(text),
+                       "money.err_amount_too_large" if past else "money.err_amount_unstorable")["amount"] == text
 
 
 @pytest.mark.parametrize("text", ["99999999999999.98", "1.10", "0.1", "-12345678901234.5", "1e3", "0.30000000000000004"])
@@ -289,12 +292,26 @@ def test_a_form_amount_is_read_as_typed():
     assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)
 
 
-@pytest.mark.parametrize("value", [str(MAX_AMOUNT), "-1000000000000000", "1e100", "99999999999999.99", "999999999999999.7",
-                                   "12345678901234.56789", "NaN", "Infinity"])
-def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value):
-    """The one storage check: at or past the bound, a figure its float would not keep, not a number."""
-    params = _unstorable(lambda: to_stored_float(Decimal(value)))
-    assert Decimal(params["amount"]) == Decimal(value) if Decimal(value).is_finite() else params["amount"] == value
+@pytest.mark.parametrize("value, past", [(str(MAX_AMOUNT), True), ("-1000000000000000", True), ("1e100", True),
+                                         ("99999999999999.99", False), ("999999999999999.7", False),
+                                         ("12345678901234.56789", False)])
+def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value, past):
+    """The one storage check: at or past the bound, or a figure its float would not keep. A figure
+    entered (``shown``) is named as entered; a computed one by what it is. The reason given is the
+    one that holds: past the bound names the bound, never the 15 digits a shorter figure has."""
+    typed = _unstorable(lambda: to_stored_float(Decimal(value), value),
+                        "money.err_amount_too_large" if past else "money.err_amount_unstorable")
+    computed = _unstorable(lambda: to_stored_float(Decimal(value), what="label.total"),
+                           "money.err_total_too_large" if past else "money.err_total_unstorable")
+    for params in (typed, computed):
+        assert Decimal(params["amount"]) == Decimal(value)
+        assert params == {**params, **({"bound": "1000000000000000"} if past else {"digits": 15})}
+    assert computed["what"]["message_key"] == "label.total"
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+def test_to_stored_float_refuses_what_is_not_a_number_as_invalid_input(value):
+    _unstorable(lambda: to_stored_float(Decimal(value)), "error.invalid_input")
 
 
 def test_round_money_rounds_past_the_bound_and_never_refuses():
@@ -305,12 +322,16 @@ def test_round_money_rounds_past_the_bound_and_never_refuses():
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "NaN"])
 def test_round_money_refuses_what_is_not_a_number(value):
-    _unstorable(lambda: round_money(value, "USD"))
+    _unstorable(lambda: round_money(value, "USD"), "error.invalid_input")
 
 
-def test_to_base_refusal_names_the_figure_as_entered_not_the_converted_one():
-    params = _unstorable(lambda: to_base(Decimal("900000000000000"), Decimal("3.000000000000"), "USD"))
-    assert params["amount"] == "900000000000000", params
+def test_to_base_refusal_names_the_converted_amount_as_what_it_is():
+    """A conversion past the bound is refused naming the converted figure and its currency, with
+    the bound as the reason: never "up to 15 significant digits" beside a shorter figure."""
+    params = _unstorable(lambda: to_base(Decimal("900000000000000"), Decimal("3.000000000000"), "USD"),
+                         "money.err_total_too_large")
+    assert (params["amount"], params["bound"]) == ("2700000000000000.00", "1000000000000000"), params
+    assert params["what"]["params"] == {"currency": "USD"}
 
 
 # ---------------------------------------------------------------------------

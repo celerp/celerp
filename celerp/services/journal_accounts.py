@@ -290,7 +290,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         for (prefix, side), amount in amounts.items():
             currency = (entry.get("fx_currency") or "").upper() if prefix else ""
             rounded = amount if copy else round_money(amount, currency or base)
-            entry[prefix + side] = to_stored_float(rounded)
+            entry[prefix + side] = to_stored_float(rounded, amount)
             if not prefix:
                 given[side] += amount
                 kept[side] += rounded  # what is stored: to_stored_float above refused what a float would not keep

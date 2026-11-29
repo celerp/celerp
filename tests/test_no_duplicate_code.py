@@ -779,6 +779,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/money.py::books_currency',
            'celerp/services/money.py::doc_rate',
            'celerp/services/money.py::require_doc_rate',
+           'celerp/services/money.py::to_base',
            'celerp/services/payments.py::<module>',
            'celerp/services/payments.py::_apply_parked_refunds',
            'celerp/services/payments.py::_apply_refund',

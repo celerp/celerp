@@ -176,9 +176,12 @@ async def test_a_foreign_line_is_accepted_exactly_when_its_books_amount_is_its_a
 
 
 def _kept(value: Decimal, base: str) -> bool:
-    """The reference: rounded to the books' unit, *value* is below 10**15 and its stored float reads back as it."""
+    """The reference: *value* as typed is read back exactly from its float (else it is refused as
+    typed, never changed on the way in) and, rounded to the books' unit, is below 10**15 and its
+    stored float reads back as it."""
     rounded = _q(value, _dp(base))
-    return abs(rounded) < Decimal(10) ** 15 and Decimal(str(float(rounded))) == rounded
+    return (Decimal(str(float(value))) == value and abs(rounded) < Decimal(10) ** 15
+            and Decimal(str(float(rounded))) == rounded)
 
 
 def _wide_amount(rng: random.Random, base: str) -> Decimal:

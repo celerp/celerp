@@ -54,13 +54,26 @@ MONEY_DIGITS: int = 15
 MAX_AMOUNT: Decimal = Decimal(10) ** MONEY_DIGITS
 
 
-def unstorable_refusal(shown: _MoneyInput):
-    """The refusal of an amount the books cannot store, naming ``shown``: the figure as entered."""
-    from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+def unstorable_refusal(shown: _MoneyInput, what: str | tuple[str, dict] | None = None):
+    """The refusal of an amount the books cannot store. A figure entered is named as entered
+    (``shown``); a figure Celerp worked out is named by ``what``, its label (a catalog key, or a
+    key and its params) beside the figure. The reason given is the one that holds: past
+    MAX_AMOUNT, or more significant digits than a float keeps (an amount of up to MONEY_DIGITS
+    is always kept, so that reason only ever stands beside a longer figure). Not a number at
+    all is invalid input."""
+    from celerp.accounting_roles import catalog_refusal, refused  # imports ui.i18n, which reads prices
 
     d = to_decimal(shown)
-    return refused(422, "money.err_amount_unstorable",
-                   amount=format(d, "f") if d.is_finite() else str(shown), digits=MONEY_DIGITS)
+    if not d.is_finite():
+        return refused(422, "error.invalid_input")
+    past = abs(d) >= MAX_AMOUNT
+    reason = {"bound": format(MAX_AMOUNT, "f")} if past else {"digits": MONEY_DIGITS}
+    if what is None:
+        return refused(422, "money.err_amount_too_large" if past else "money.err_amount_unstorable",
+                       amount=format(d, "f"), **reason)
+    key, params = (what, {}) if isinstance(what, str) else what
+    return refused(422, "money.err_total_too_large" if past else "money.err_total_unstorable",
+                   what=catalog_refusal(key, **params), amount=format(d, "f"), **reason)
 
 
 def currency_dp(currency: str) -> int:
@@ -117,17 +130,18 @@ def typed_float(text: str) -> float:
     return float(d)
 
 
-def to_stored_float(v: Decimal, shown: _MoneyInput = None) -> float:
+def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str, dict] = "label.amount") -> float:
     """Convert an amount to float for JSON storage: the one storage check.
 
     Call it on a typed amount as typed or on a computed amount rounded by round_money(). The
     explicit wrapper makes every storage boundary searchable in code. A value that is not finite,
-    not below MAX_AMOUNT, or that the float would not read back as exactly is refused, naming
-    ``shown`` (the figure as entered, when ``v`` was converted from it) or ``v``.
+    not below MAX_AMOUNT, or that the float would not read back as exactly is refused: a typed
+    amount naming ``shown`` (the figure as entered, when ``v`` was converted from it), a computed
+    one naming ``v`` with ``what`` it is (unstorable_refusal).
     """
     d = to_decimal(v)
     if not d.is_finite() or abs(d) >= MAX_AMOUNT or not _float_keeps(d):
-        raise unstorable_refusal(v if shown is None else shown)
+        raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
     return float(d)
 
 
@@ -342,7 +356,8 @@ def to_base(amount: _MoneyInput, rate: _MoneyInput, base_currency: str) -> float
     that re-derives it can never land a unit apart. A rate of 1 returns the amount
     rounded at the base currency, which is what a base-currency document needs.
     """
-    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency), amount)
+    return to_stored_float(round_money(to_decimal(amount) * to_decimal(rate), base_currency),
+                           what=("opening_tie_out.col_base_amount", {"currency": base_currency}))
 
 
 def split_to_base(amounts: list[_MoneyInput], rate: _MoneyInput, base_currency: str) -> list[Decimal]:

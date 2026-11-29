@@ -84,7 +84,8 @@ def test_validation_list_names_an_amount_past_the_books_bound(value, bound_reach
         bad.value.errors(), custom_encoder={float: lambda v: v if v == v else str(v)})]
     with pytest.raises(APIError) as ei:
         _raise(_response(422, {"detail": detail}))
-    want = (t("money.err_amount_unstorable", "en", amount=format(Decimal(repr(value)), "f"), digits=15) if bound_reached
+    want = (t("money.err_amount_too_large", "en", amount=format(Decimal(repr(value)), "f"), bound="1000000000000000")
+            if bound_reached
             else t("error.invalid_input_fields", "en", fields="debit"))
     assert ei.value.detail == want
 

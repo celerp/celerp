@@ -49,6 +49,7 @@ from celerp_docs.taxes import TaxApplication
 from celerp.services.field_schema import reject_system_item_fields
 from celerp.services.locations import require_company_location, require_ship_from
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, VALUED_FROM_KEY, AccountRole, Refused, catalog_refusal, refusal, refusal_detail
+from celerp.error_body import validation_refusal
 from celerp.services.account_roles import current_settings, is_consigned, lineage, lot_account, new_lot_account, role_map
 from celerp.services.background import spawn_background
 from celerp.services.company_lock import lock_company, lock_projections, locked_company, locked_state
@@ -8762,11 +8763,8 @@ def imported_receipt(entity_id: str, data: dict, received: list[dict], key: str)
         items = [ReceivedItem.model_validate({k: v for k, v in x.items() if k in ReceivedItem.model_fields})
                  for x in received]
     except ValidationError as exc:
-        problem = "; ".join(str(e.get("msg")) for e in exc.errors())
-        raise HTTPException(status_code=422, detail=refusal(
-            "doc_import.received_invalid",
-            f"Document {number}: a line of goods received on it cannot be read ({problem}). Correct its "
-            "received quantities in the file and import it again.", number=number, problem=problem)) from exc
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "doc_import.received_invalid", number=number, problem=validation_refusal(exc.errors()))) from exc
     return ReceiveBody(location_id=str(data.get("location_id") or ""), received_items=items,
                        idempotency_key=f"{key}:receipt")
 
@@ -12427,7 +12425,8 @@ def _draw_bill(snap: _DrawSnapshot, picks: list[tuple[int, float]], draw_id: str
         lines.append(line)
         take_lines.append({"invoice_line_id": line["line_id"], "memo_line_id": ml.get("line_id"), "lot_ids": [],
                            "quantity": n, "memo_amount": to_stored_float(amount),
-                           "memo_line_amount": to_stored_float(document_line_amount(ml, currency) or to_decimal(0))})
+                           "memo_line_amount": to_stored_float(document_line_amount(ml, currency) or to_decimal(0),
+                                                               what="received.th_line_total")})
     fixed = memo_fixed_amounts(memo, snap.out_by_line())
     goods = sum((to_decimal(ln["memo_amount"]) for ln in take_lines), to_decimal(0))
     take = {"draw_id": draw_id, "invoice_id": invoice_id, "doc_number": doc_number, "lines": take_lines,

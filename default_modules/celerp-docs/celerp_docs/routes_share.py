@@ -292,7 +292,8 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     lines: list[dict] = []
     for raw in public.get("line_items") or []:
         line: dict = {k: v for k, v in raw.items() if k in _LINE_STR_FIELDS or k in _LINE_NUM_FIELDS}
-        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0))
+        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0),
+                                             what="received.th_line_total")
         taxes = _sanitize_taxes(raw.get("taxes"))
         if taxes:
             line["taxes"] = [t.model_dump() for t in taxes]
