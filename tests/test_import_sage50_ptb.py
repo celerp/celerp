@@ -319,6 +319,17 @@ def test_ptb_refuses_missing_ddf(tmp_path, data):
     assert NOT_A_PTB in str(refused.value)
 
 
+def test_ptb_amounts_checked_against_the_chosen_currency(tmp_path):
+    """Before a currency is chosen the backup reads with its question asked; once one is chosen,
+    an amount finer than its minor units (57.50 in yen) refuses the backup by name."""
+    data = build.ptb()
+    assert [q.key for q in _adapter().inspect([_artifact(tmp_path, data)]).questions] == ["currency"]
+    yen = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings={"currency": "JPY"})
+    with pytest.raises(ScanError) as refused:
+        _manifest(tmp_path, data, yen)
+    assert "57.50" in str(refused.value) and "JPY" in str(refused.value)
+
+
 def _damaged(how):
     tables = build.company()
     name, data = build.table_file(tables, "Chart")

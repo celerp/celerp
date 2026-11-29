@@ -638,8 +638,9 @@ def _first_invoice(payload: dict) -> dict:
     lambda p: _first_invoice(p).update(Date="/Date(x)/"),
     lambda p: _first_invoice(p).update(Status="SHIPPED"),
     lambda p: p["progress"].update(Invoices=p["progress"]["Invoices"] - 1),
+    lambda p: p["pages"]["Invoices"][0]["body"].update(Invoices=5),
 ], ids=["id-not-string", "id-missing", "amount-not-number", "date-unparseable", "status-unlisted",
-        "pages-short"])
+        "pages-short", "page-not-a-list"])
 def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
     from celerp.importers.adapters.base import ScanError
     from celerp.importers.adapters.exports.xero import read_xero
@@ -650,6 +651,27 @@ def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
     assert "Invoices" in str(refused.value)
     if "progress" not in str(refused.value).lower():
         assert "1" in str(refused.value)  # the record's position
+
+
+@pytest.mark.parametrize("resource", ["Invoices", "BankTransactions"])
+def test_xero_snapshot_lines_not_adding_to_the_total_refused(tmp_path, books, resource):
+    """A record whose lines and tax do not add up to the total Xero states refuses the snapshot,
+    naming the resource and the record's number or reference."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    rows = payload["pages"][resource][0]["body"][resource]
+    if resource == "Invoices":
+        row = next(r for r in rows if r["Status"] != "DELETED")
+        number = row["InvoiceNumber"]
+    else:
+        row = next(r for r in rows if r["Type"] not in xero.TRANSFERS and r["Status"] == "AUTHORISED")
+        number = row["Reference"] or row["BankTransactionID"]
+    row["Total"] += 1
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    assert str(refused.value) == t(xero.TOTAL, resource=resource, number=number)
 
 
 async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_client, relay, data_dir, scanned):
