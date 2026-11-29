@@ -104,6 +104,24 @@ def _named(rows: Rows, key: str) -> dict[int, str]:
     return {row_id: name(row_id) for row_id in by_id}
 
 
+def _superseded(lines: list[tuple[str, dict]]) -> set[tuple[int, int]]:
+    """The (transaction, target) of each line an edit replaced. A transaction links its lines in
+    order (next_target_id); an edit leaves the earlier copy of a line in the file, and no line
+    links to it. A line other than the transaction's first that nothing links to is such a copy,
+    but only while every link finds its line: otherwise lines are missing, not superseded."""
+    by_transaction: dict[int, list[dict]] = defaultdict(list)
+    for _, r in lines:
+        if "transaction_id" in r:
+            by_transaction[r["transaction_id"]].append(r)
+    superseded: set[tuple[int, int]] = set()
+    for transaction_id, rows in by_transaction.items():
+        links = {r.get("next_target_id") for r in rows} - {None, 0}
+        if links and links <= {r.get("target_id") for r in rows}:
+            superseded |= {(transaction_id, r["target_id"]) for r in rows
+                           if r.get("is_source_bool") == 0 and r["target_id"] not in links}
+    return superseded
+
+
 class _Reader:
     def __init__(self, reader, company: str, currency: str) -> None:
         self.reader = reader
@@ -193,6 +211,8 @@ class _Reader:
         non_posting: set[int] = set()
         lines = [(table, r) for table in self.reader.tables if table.endswith(LINES) and table != AUDIT
                  for r in self.rows(table)]
+        superseded = _superseded(lines)
+        lines = [(table, r) for table, r in lines if (r.get("transaction_id"), r.get("target_id")) not in superseded]
         # An inventory posting names only the line it values (its target); that line gives its transaction.
         targets = {r["target_id"]: (table, r) for table, r in lines
                    if "transaction_id" in r and r.get("target_id") is not None}

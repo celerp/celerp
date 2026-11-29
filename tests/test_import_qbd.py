@@ -393,6 +393,38 @@ def test_qbd_subtotal_line_posts_nothing(tmp_path, monkeypatch):
                                                                  ("4000", Decimal("-500.00"))]
 
 
+def _edited_payment(stale_link: int | None = None) -> dict:
+    """The invented company with its payment linked as QuickBooks links a transaction's lines
+    (the deposit line, then the customer line it names), and an earlier copy of the customer
+    line that an edit of the payment left in the file. `stale_link` is a link the copy carries."""
+    tables = company_rows()
+    deposit = _line(tables, "abmc_received_payment_lineitem", 101, 10)
+    customer = _line(tables, "abmc_received_payment_lineitem", 101, 11)
+    deposit.update(target_id=601, next_target_id=602, is_source_bool=1)
+    customer.update(target_id=602, next_target_id=0, is_source_bool=0)
+    tables["abmc_received_payment_lineitem"].append(
+        {**customer, "target_id": 590, "next_target_id": stale_link, "memo": "Before the edit"})
+    return tables
+
+
+def test_qbd_superseded_copy_of_an_edited_line_posts_nothing(tmp_path, monkeypatch):
+    """A line no other line of its transaction links to is the copy an edit replaced: the payment
+    posts only its linked lines, and the books still tie to the file."""
+    def payment(tables):
+        [journal] = [j for j in _synthetic(tmp_path, monkeypatch, tables).journals if j.key == "J:101"]
+        return sorted((ln.account, ln.amount) for ln in journal.lines)
+
+    assert payment(_edited_payment()) == payment(company_rows())
+    assert ("1200", Decimal("-500.00")) in payment(company_rows())
+
+
+def test_qbd_line_linking_outside_its_transaction_keeps_every_line(tmp_path, monkeypatch):
+    """When a link names a line the file does not hold, the transaction is missing lines: nothing
+    is set aside as a superseded copy, and the payment is refused for not netting to zero."""
+    assert _refusal(tmp_path, monkeypatch, _edited_payment(stale_link=599)) == t(
+        "migration.err_qbd_unbalanced", transactions="1001 (2026-01-20, 500.00)")
+
+
 # ── The books must tie to the file ────────────────────────────────────────────
 
 def test_qbd_transaction_not_balancing_refused(tmp_path, monkeypatch):
