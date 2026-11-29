@@ -379,28 +379,34 @@ def test_ptb_detected_as_sage50(tmp_path):
     assert [s.extensions for s in _adapter().artifact_specs] == [(".ptb",)]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["bootstrap", "start_company"])
-async def test_ptb_scans_through_bootstrap_and_start_company(request, migration_env, monkeypatch, route):
-    """The backup uploaded to the bootstrap scan and to a login with no company left returns a
-    Sage 50 scan with the company's accounts and journals."""
-    from celerp.importers.adapters import registry
-
-    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
-    if route == "bootstrap":
-        r = await scan_upload(request.getfixturevalue("client"), build.ptb(), name="Books.ptb")
-    else:
-        from test_company_reset_migration import _basic, _companyless
-
-        client, engine = request.getfixturevalue("real_client"), request.getfixturevalue("real_engine")
-        await _companyless(client, engine)
-        r = await client.post("/migrations/start-company/scan", files=multipart(("Books.ptb", build.ptb())),
-                              headers=_basic())
+def _assert_ptb_scan(r) -> None:
     assert r.status_code == 200, r.text
     scan = r.json()["scan"]
     assert (scan["source_system"], scan["file_name"], scan["company_name"]) == (
         "sage50", "Books.ptb", "Highland Paper Trading")
     assert (scan["object_counts"]["Account"], scan["object_counts"]["Journal"]) == (9, 7)
+
+
+@pytest.mark.asyncio
+async def test_ptb_scans_through_bootstrap(client, migration_env, monkeypatch):
+    """The backup uploaded to the bootstrap scan returns a Sage 50 scan with the company's
+    accounts and journals."""
+    from celerp.importers.adapters import registry
+
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
+    _assert_ptb_scan(await scan_upload(client, build.ptb(), name="Books.ptb"))
+
+
+@pytest.mark.asyncio
+async def test_ptb_scans_through_start_company(real_client, real_engine, migration_env, monkeypatch):
+    """The backup uploaded at a login with no company left returns the same Sage 50 scan."""
+    from celerp.importers.adapters import registry
+    from test_company_reset_migration import _basic, _companyless
+
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
+    await _companyless(real_client, real_engine)
+    _assert_ptb_scan(await real_client.post("/migrations/start-company/scan",
+                                            files=multipart(("Books.ptb", build.ptb())), headers=_basic()))
 
 
 @pytest.mark.asyncio

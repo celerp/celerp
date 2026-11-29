@@ -30,7 +30,7 @@ class Sage50Adapter(BookSourceAdapter):
     notes = {ptb.QUOTE: "migration.sage50_quote_note", ptb.BEGINNING: "migration.sage50_beginning_note",
              ptb.VOIDED: "migration.sage50_voided_note", ptb.RETAINAGE: "migration.sage50_retainage_note",
              ptb.PREPAYMENT: "migration.sage50_prepayment_note", ptb.UNMATCHED: "migration.sage50_unmatched_note"}
-    artifact_specs = (ArtifactSpec("backup", "Sage 50 backup (.ptb)", (".ptb",), ptb.MAX_MEMBER_BYTES),)
+    artifact_specs = (ArtifactSpec("backup", "Sage 50 backup", (".ptb",), ptb.MAX_MEMBER_BYTES),)
 
     @staticmethod
     def matches(artifacts: ArtifactSet) -> bool:

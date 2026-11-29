@@ -26,6 +26,7 @@ from pathlib import PurePosixPath
 from celerp.importers import tabular
 from celerp.importers.adapters.base import Artifact, MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports import steps
+from celerp.importers.adapters.exports.reconcile import OPEN_SIGN
 from celerp.importers.adapters.exports.book import (
     PARTY_SIGN,
     ZERO,
@@ -216,6 +217,31 @@ class _Reader:
             rows = sorted(lines[h["PostOrder"]], key=lambda r: r["RowNumber"])
             self.transaction(h, rows, voided=bool(h["VoidedBy"]) or h["PostOrder"] in reversals)
         self.book.journals.sort(key=lambda j: (j.date, int(j.number)))
+        self.residuals()
+
+    def residuals(self) -> None:
+        """What each document still owes at the end: the backup states no open amount, so it is the
+        total less the receipts or payments that settle it and the credit memos applied to it (a
+        memo applied to a document in the backup is itself used up)."""
+        settled: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for j in self.book.journals:
+            for key, amount in j.settles.items():
+                settled[key] += amount or ZERO
+        for doc in self.book.documents.values():
+            target = self.documents.get(f"{doc.key[0]}:{doc.reference}") if doc.reference else None
+            if target is not None:
+                settled[target] += doc.total
+                settled[doc.key] += doc.total
+        owed: dict[str, dict[str, Decimal]] = {"receivable": defaultdict(lambda: ZERO),
+                                                "payable": defaultdict(lambda: ZERO)}
+        for doc in self.book.documents.values():
+            doc.paid = min(settled[doc.key], doc.total)
+            doc.amount_due = doc.total - doc.paid
+            owed["receivable" if doc.sales else "payable"][doc.contact] += OPEN_SIGN[doc.doc_type] * doc.amount_due
+        # The backup has no aged report either: each contact's balance is what its documents owe.
+        last = max((j.date for j in self.book.journals), default=None)
+        if last is not None:
+            self.book.aged = {side: (last, dict(amounts)) for side, amounts in owed.items()}
 
     def transaction(self, h: dict, rows: list[dict], voided: bool) -> None:
         book, ex = self.book, h["JournalEx"]
@@ -296,7 +322,7 @@ class _Reader:
             key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
             reference=h["ApplyToInvoice"] if credit else "", date=h["TransactionDate"], due=h["DateDue"],
             currency=book.base, status="posted", lines=lines, total=total,
-            tax_total=sum((ln.tax for ln in lines), ZERO), paid=total, amount_due=ZERO)
+            tax_total=sum((ln.tax for ln in lines), ZERO), paid=ZERO, amount_due=total)
         self.documents.setdefault(f"{letter}:{number}", key)
         side = "receivable" if sales else "payable"
         self.journal(h, source, f"{side} {'credit note' if credit else 'invoice'}", contact, posted,
@@ -350,7 +376,10 @@ def read_ptb(artifact: Artifact, currency: str | None) -> PtbBook:
 
 
 def matches(artifact: Artifact) -> bool:
-    """Whether the file is a zip holding the DDF dictionary a Sage 50 backup carries."""
+    """Whether the file is a Sage 50 backup: named .ptb (the reader says what such a file lacks),
+    or a zip holding the DDF dictionary a backup carries."""
+    if artifact.original_name.lower().endswith(".ptb"):
+        return True
     try:
         with open(artifact.path, "rb") as file:
             if file.read(2) != b"PK" or not tabular.zip_directory_fits(file):

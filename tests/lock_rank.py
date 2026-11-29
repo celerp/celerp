@@ -1124,7 +1124,7 @@ def _site() -> str:
     frames = []
     for frame in _frames(sys._getframe(2)):
         path = frame.f_code.co_filename
-        if path.startswith(_ROOT) and "/.venv/" not in path and not path.endswith("lock_rank.py"):
+        if path.startswith(_ROOT + os.sep) and "/.venv/" not in path and not path.endswith("lock_rank.py"):
             frames.append((path, path.rsplit("/", 1)[-1], frame))
     for chosen in ((f for p, n, f in frames if "/tests/" not in p and not n.startswith("test_") and n != "conftest.py"),
                    (f for p, n, f in frames if n != "conftest.py"),
@@ -1139,7 +1139,7 @@ def _origin() -> str:
     while frame is not None:
         path = frame.f_code.co_filename
         name = path.rsplit("/", 1)[-1]
-        if path.startswith(_ROOT) and (name.startswith("test_") or "/tests/" in path) and "/.venv/" not in path:
+        if path.startswith(_ROOT + os.sep) and (name.startswith("test_") or "/tests/" in path) and "/.venv/" not in path:
             return f"{name}:{frame.f_lineno}"
         frame = frame.f_back
     return ""
