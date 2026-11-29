@@ -370,6 +370,33 @@ def test_express_zip_without_glacc_refused(tmp_path):
         assert not _adapter().detect([_artifact(tmp_path, data, "Other.zip")]).matched
 
 
+def test_express_zip_with_two_files_of_one_name_refused(tmp_path):
+    """Two files whose names differ only in case are two company folders in one zip: refused."""
+    data = build.folder_zip(files={"glacc.dbf": build.members()["GLACC.DBF"]}, lower=())
+    assert _refused(_tables, tmp_path, data, "Two.zip") == t("migration.err_express_not_folder")
+    assert not _adapter().detect([_artifact(tmp_path, data, "Two.zip")]).matched
+
+
+def test_express_detects_one_file_only(tmp_path):
+    backup = _artifact(tmp_path, build.backup())
+    assert _adapter().detect([backup]).matched
+    assert not _adapter().detect([backup, backup]).matched
+
+
+def test_express_zip_tables_past_the_held_limit_refused(tmp_path, monkeypatch):
+    """Tables that each pass the ratio check but together unpack past the held limit are refused,
+    naming the table that crosses it."""
+    from celerp.importers import tabular
+
+    data = build.folder_zip()
+    with zipfile.ZipFile(_artifact(tmp_path, data, "SIAMPAPER.zip").path) as z:
+        tables = [i for i in z.infolist() if i.filename.upper().endswith(".DBF")]
+    held = sum(i.file_size for i in tables)
+    monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
+    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_express_member_too_large",
+                                                                   name=tables[-1].filename)
+
+
 def test_express_zip_ratio_bomb_refused(tmp_path, monkeypatch):
     """A member that inflates past the shared ratio limit is refused by name before it is opened."""
     from celerp.importers import tabular
