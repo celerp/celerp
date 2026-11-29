@@ -58,8 +58,10 @@ def _response(status: int, body=None, headers=None) -> httpx.Response:
 
 
 def test_validation_list_becomes_a_sentence_naming_the_fields():
+    """A list body names its fields; an entry that is not a field error (a bare string some
+    server put in the list) is skipped, never read as one."""
     from ui.api_client import APIError, _raise
-    detail = [{"loc": ["body", "quantity"], "msg": "bad", "type": "x"},
+    detail = [{"loc": ["body", "quantity"], "msg": "bad", "type": "x"}, "stray text",
               {"loc": ["body", "price"], "msg": "bad", "type": "x"}]
     with pytest.raises(APIError) as ei:
         _raise(_response(422, {"detail": detail}))
