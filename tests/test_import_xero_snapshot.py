@@ -396,6 +396,22 @@ async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client,
     assert relay.reads[-1][0] == "Reports/TrialBalance"
 
 
+async def test_xero_organisation_without_a_year_end_reads_no_trial_balance(real_engine, real_client, relay,
+                                                                          data_dir, books):
+    """Without a financial year end from Xero there is no trial balance date to ask for:
+    the fetch reads every other part and ends without one."""
+    _, _, headers = await _company_owner(real_engine)
+
+    def no_year_end(body):
+        body["Organisations"][0].pop("FinancialYearEndMonth", None)
+        return body
+    relay.body_for["Organisation"] = no_year_end
+    fetch_id = await _confirmed(real_client, relay, headers)
+    view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert view["status"] == "done" and "Reports/TrialBalance" not in view["pages"], view
+    assert relay.reads == [read for read in _every_read(books) if read[0] != "Reports/TrialBalance"]
+
+
 async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, relay, data_dir, books, scanned):
     from celerp.services import migration_xero_attachments as fetching
     _, _, headers = await _company_owner(real_engine)
