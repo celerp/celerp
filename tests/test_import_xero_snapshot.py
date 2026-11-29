@@ -867,6 +867,23 @@ def test_xero_snapshot_manual_journal_not_balancing_refused(tmp_path, books):
     assert _refused(tmp_path, payload) == t(xero.FIELD, resource="ManualJournals", index=1, field="JournalLines")
 
 
+def test_xero_snapshot_unnarrated_journal_past_the_currency_places_refused_by_number(tmp_path, books):
+    """A manual journal with no narration whose amount carries more decimal places than the
+    base currency keeps is refused naming the journal by its number in the books."""
+    import re
+    journal = _first_journal(payload := build.snapshot(books))
+    journal["Narration"] = ""
+    journal["JournalLines"][0]["LineAmount"] = 10.005
+    journal["JournalLines"][1]["LineAmount"] = -10.005
+    for line in journal["JournalLines"][2:]:
+        line["LineAmount"] = 0
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    with pytest.raises(ScanError) as refused:
+        XeroAdapter().inspect(_artifacts(tmp_path, payload))
+    assert re.match(r"Manual Journal \d+: 10\.005 ", str(refused.value))
+
+
 def test_xero_snapshot_journal_line_on_an_account_not_in_the_chart_refused(tmp_path, books):
     """A journal line posting to an account code the chart does not hold refuses the snapshot naming it."""
     lines = _first_journal(payload := build.snapshot(books))["JournalLines"]
