@@ -335,6 +335,13 @@ def test_ptb_amounts_checked_against_the_chosen_currency(tmp_path):
     assert "57.50" in str(refused.value) and "JPY" in str(refused.value)
 
 
+def test_ptb_refuses_a_missing_table_file(tmp_path):
+    """A dictionary naming a table whose file is not in the backup refuses it by the table."""
+    tables = build.company()
+    data = build.ptb(tables, members={tables["Chart"].location: None})
+    assert _refusal(tmp_path, data) == t("migration.err_ptb_page", table="Chart", page=0)
+
+
 def _damaged(how):
     tables = build.company()
     name, data = build.table_file(tables, "Chart")

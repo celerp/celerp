@@ -654,6 +654,18 @@ def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
         assert "1" in str(refused.value)  # the record's position
 
 
+def test_xero_snapshot_amount_past_the_money_limit_refused(tmp_path, books):
+    """A number too large to be money refuses the snapshot naming the record and its field."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    _first_invoice(payload)["Total"] = 1e20
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload))
+    assert str(refused.value) == t(xero.FIELD, resource="Invoices", index=1, field="Total")
+
+
 @pytest.mark.parametrize("resource", ["Invoices", "BankTransactions"])
 def test_xero_snapshot_lines_not_adding_to_the_total_refused(tmp_path, books, resource):
     """A record whose lines and tax do not add up to the total Xero states refuses the snapshot,
