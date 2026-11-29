@@ -4177,7 +4177,6 @@
   "migration.err_export_account_type": "A conta {account} tem o tipo \"{type}\", que o Celerp não conhece.",
   "migration.err_export_account_missing": "O razão lança em contas que o plano de contas não lista: {accounts}. Exporte o plano novamente incluindo as contas arquivadas (archived).",
   "migration.err_export_precision": "{where}: {value} tem mais casas decimais do que {currency} permite ({places}). Confirme se a contabilidade é mantida em {currency}.",
-  "migration.err_export_reference_ambiguous": "{contact} tem mais de um documento com o número {number}, então um pagamento, crédito ou relatório que mencione {number} pode se referir a documentos diferentes. Dê um número exclusivo a cada um no sistema de origem e exporte o conjunto novamente.",
   "migration.err_export_no_base": "O razão não tem lançamentos na moeda base, então ela não pode ser determinada.",
   "migration.err_export_tb_year_end": "Nenhum {label} tem a data {dates}. Adicione um balancete no último dia de cada exercício e na última data do razão, cada um a partir do primeiro dia do seu exercício.",
   "migration.err_export_aged_stale": "{label} está em {as_at}, antes da última data do razão, {last}. Gere novamente em {last}.",

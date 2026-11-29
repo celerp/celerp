@@ -283,12 +283,6 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
     assert find_document(book, True, "INV-1", "").key == "S:INV-1"    # a journal naming no contact
     assert find_document(book, False, "INV-1", "Cy").key == "P:INV-1|Cy"
     assert find_document(book, False, "INV-1", "Ann") is None
-    # Two of Bob's documents share the number: a reference to it names neither, and is refused.
-    book.repeated.add(("S", "INV-1", "Bob"))
-    with pytest.raises(ScanError) as refused:
-        find_document(book, True, "INV-1", "Bob")
-    assert str(refused.value) == t("migration.err_export_reference_ambiguous", number="INV-1", contact="Bob")
-    assert find_document(book, True, "INV-1", "Ann").key == "S:INV-1"
 
 
 # ── Values an export set holds ────────────────────────────────────────────────

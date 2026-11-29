@@ -4177,7 +4177,6 @@
   "migration.err_export_account_type": "Akun {account} memiliki tipe \"{type}\" yang tidak dikenal Celerp.",
   "migration.err_export_account_missing": "Buku besar memakai akun yang tidak ada di bagan akun: {accounts}. Ekspor ulang bagan akun termasuk akun yang diarsipkan (archived).",
   "migration.err_export_precision": "{where}: {value} memiliki lebih banyak angka di belakang koma daripada yang didukung {currency} ({places}). Pastikan pembukuan ini menggunakan {currency}.",
-  "migration.err_export_reference_ambiguous": "{contact} memiliki lebih dari satu dokumen bernomor {number}, sehingga pembayaran, kredit, atau laporan yang menyebut {number} dapat mengacu pada dokumen berbeda. Beri nomor unik pada setiap dokumen di sistem asal dan ekspor ulang seluruhnya.",
   "migration.err_export_no_base": "Buku besar tidak memuat jurnal dalam mata uang dasar, jadi mata uang dasar tidak dapat ditentukan.",
   "migration.err_export_tb_year_end": "Tidak ada {label} bertanggal {dates}. Tambahkan neraca saldo per hari terakhir tiap tahun buku dan per tanggal terakhir buku besar, masing-masing dijalankan dari hari pertama tahun bukunya.",
   "migration.err_export_aged_stale": "{label} per {as_at}, sebelum tanggal buku besar terakhir, {last}. Jalankan ulang per {last}.",

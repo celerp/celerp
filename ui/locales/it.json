@@ -4177,7 +4177,6 @@
   "migration.err_export_account_type": "Il conto {account} ha il tipo \"{type}\", che Celerp non conosce.",
   "migration.err_export_account_missing": "Il libro mastro registra su conti assenti dal piano dei conti: {accounts}. Esporta di nuovo il piano includendo i conti archiviati (archived).",
   "migration.err_export_precision": "{where}: {value} ha più cifre decimali di quelle previste per {currency} ({places}). Verifica che la contabilità sia tenuta in {currency}.",
-  "migration.err_export_reference_ambiguous": "{contact} ha più documenti con numero {number}, quindi un pagamento, una nota di credito o un report che cita {number} potrebbe riferirsi a documenti diversi. Assegna numeri distinti nell'origine ed esporta nuovamente tutto.",
   "migration.err_export_no_base": "Il libro mastro non contiene registrazioni nella valuta base, quindi non è possibile determinarla.",
   "migration.err_export_tb_year_end": "Nessun {label} alla data {dates}. Aggiungi un bilancio di verifica all'ultimo giorno di ogni esercizio e all'ultima data del libro mastro, ciascuno dal primo giorno del suo esercizio.",
   "migration.err_export_aged_stale": "{label} è al {as_at}, prima dell'ultima data del mastro, {last}. Generalo di nuovo al {last}.",

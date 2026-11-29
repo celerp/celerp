@@ -253,7 +253,8 @@ def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
 def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                taxes: dict[str, str]) -> dict[str, tuple[Document, _Row]]:
     """Invoices, bills and credit notes; returns each carried document, with the record it was
-    read from, by its Xero id. A number two contacts share keys each by its contact."""
+    read from, by its Xero id. A number two contacts share keys each by its contact; a number one
+    contact holds twice keys the later one by its Xero id too, so each document is kept."""
     rows = []
     for resource, id_field, number_field in (("Invoices", "InvoiceID", "InvoiceNumber"),
                                              ("CreditNotes", "CreditNoteID", "CreditNoteNumber")):
@@ -297,6 +298,8 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
         else:
             due = row.amount("AmountDue")
         key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[(sales, number)] > 1 else "")
+        if key in book.documents:
+            key += f"|{xero_id}"
         doc = Document(
             key=key, number=number, doc_type=doc_type, source_type=row.text("Type"), contact=contact,
             reference=row.text("Reference"), date=row.date("Date"), due=row.date("DueDate", optional=True),

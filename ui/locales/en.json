@@ -4247,7 +4247,6 @@
   "migration.err_export_account_type": "Account {account} has the type \"{type}\", which Celerp does not know.",
   "migration.err_export_account_missing": "The ledger posts to accounts the chart of accounts does not list: {accounts}. Export the chart of accounts again with archived accounts included.",
   "migration.err_export_precision": "{where}: {value} carries more decimal places than {currency} keeps ({places}). Check that these books are kept in {currency}.",
-  "migration.err_export_reference_ambiguous": "{contact} holds more than one document numbered {number}, so a payment, credit or report naming {number} could mean either. Give each its own number in the source and export the set again.",
   "migration.err_export_no_base": "The ledger states no journal in the base currency, so the base currency cannot be found.",
   "migration.err_export_tb_year_end": "No {label} is dated {dates}. Add a trial balance as of the last day of each financial year and of the ledger, each run from the first day of its financial year.",
   "migration.err_export_aged_stale": "{label} is as at {as_at}, before the last ledger date, {last}. Run it again as at {last}.",

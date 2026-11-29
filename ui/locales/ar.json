@@ -4177,7 +4177,6 @@
   "migration.err_export_account_type": "للحساب {account} النوع \"{type}\" الذي لا يعرفه Celerp.",
   "migration.err_export_account_missing": "يرحّل دفتر الأستاذ إلى حسابات لا يتضمنها دليل الحسابات: {accounts}. صدّر الدليل مجددًا مع تضمين الحسابات المؤرشفة (archived).",
   "migration.err_export_precision": "{where}: تحتوي القيمة {value} على منازل عشرية أكثر مما تسمح به {currency} ({places}). تحقق من أن الدفاتر ممسوكة بعملة {currency}.",
-  "migration.err_export_reference_ambiguous": "لدى {contact} أكثر من مستند يحمل الرقم {number}، ولذلك قد تشير دفعة أو مذكرة ائتمان أو تقرير يذكر الرقم {number} إلى أكثر من مستند. أعطِ كل مستند رقمًا فريدًا في النظام المصدر وأعد تصدير المجموعة.",
   "migration.err_export_no_base": "لا يتضمن دفتر الأستاذ العام أي قيد بالعملة الأساسية، فلا يمكن تحديدها.",
   "migration.err_export_tb_year_end": "لا يوجد {label} بتاريخ {dates}. أضف ميزان مراجعة في آخر يوم من كل سنة مالية وفي آخر تاريخ في الدفتر، يبدأ كل منها من أول يوم في سنته المالية.",
   "migration.err_export_aged_stale": "{label} بتاريخ {as_at}، قبل آخر تاريخ في الدفتر {last}. أعد إنشاءه بتاريخ {last}.",

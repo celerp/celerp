@@ -749,6 +749,54 @@ def test_xero_snapshot_lines_not_adding_to_the_total_refused(tmp_path, books, re
     assert str(refused.value) == t(xero.TOTAL, resource=resource, number=number)
 
 
+def test_xero_snapshot_one_contact_two_documents_of_one_number_each_kept(tmp_path, books):
+    """A contact with two invoices of the same number (Xero allows it) keeps both, each with its
+    own total and its own ledger journal."""
+    import copy
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.importers.adapters.base import MigrationDecisions
+    from celerp.importers.schema import CIFMode
+    payload = build.snapshot(books)
+    rows = payload["pages"]["Invoices"][0]["body"]["Invoices"]
+    first = next(r for r in rows if r["Status"] == "AUTHORISED" and r["Type"] == "ACCREC" and r["LineItems"])
+    second = copy.deepcopy(first)
+    second["InvoiceID"] = "repeat-number-id"
+    for ln in second["LineItems"]:
+        for name in ("LineAmount", "TaxAmount"):
+            if ln.get(name):
+                ln[name] *= 2
+    for name in ("Total", "TotalTax", "SubTotal", "AmountDue", "AmountPaid"):
+        if second.get(name):
+            second[name] *= 2
+    rows.append(second)
+    book = read_xero(_artifacts(tmp_path, payload))
+    docs = [d for d in book.documents.values() if d.number == first["InvoiceNumber"] and d.sales]
+    assert sorted(d.total for d in docs) == sorted(Decimal(str(r["Total"])) for r in (first, second))
+    build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    assert all(d.journal for d in docs) and len({d.journal for d in docs}) == 2
+
+
+def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, books):
+    """A bank transaction line carrying tax posts the tax to its rate's account, the bank line
+    taking the whole total."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    row = next(r for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"]
+               if r["Type"] not in xero.TRANSFERS and r["Status"] == "AUTHORISED" and r["CurrencyCode"] == build.BASE)
+    row["LineAmountTypes"] = "Exclusive"
+    row["LineItems"][0].update(TaxType="OUTPUT2", TaxAmount=10.0)
+    row["Total"] += 10.0
+    sign = 1 if row["Type"].startswith("RECEIVE") else -1
+    book = read_xero(_artifacts(tmp_path, payload))
+    journal = next(j for j in book.journals if j.key == f"J:BankTransactions:{row['BankTransactionID']}")
+    name = next(r["Name"] for r in payload["pages"]["TaxRates"][0]["body"]["TaxRates"] if r["TaxType"] == "OUTPUT2")
+    tax_account = book.tax_account_for(name)
+    assert tax_account and (tax_account, Decimal(-sign * 10)) in {(ln.account, ln.amount) for ln in journal.lines}
+    assert journal.lines[-1].amount == sign * Decimal(str(row["Total"]))
+
+
 def _refused(tmp_path, payload) -> str:
     from celerp.importers.adapters.base import ScanError
     from celerp.importers.adapters.exports.xero import read_xero
