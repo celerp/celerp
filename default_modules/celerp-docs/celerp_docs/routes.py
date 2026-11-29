@@ -2953,8 +2953,11 @@ async def finalize_document(
     session: AsyncSession,
     *,
     commit: bool = True,
+    keep_number: bool = False,
 ) -> dict:
-    """Finalize with caller-owned transaction support for domain integrations."""
+    """Finalize with caller-owned transaction support for domain integrations.
+    ``keep_number``: an invoice imported with the number its own system issued keeps that
+    number instead of drawing the next one."""
     from celerp.services import auto_je
 
     # Company before the doc row: finalizing may draw the next invoice or bill number, and an
@@ -3015,7 +3018,7 @@ async def finalize_document(
     if doc_type == "invoice":
         existing_inv_ref = _initial_doc_state.get("ref_id", "")
         is_re_finalize = bool(_initial_doc_state.get("revert_count", 0))
-        if is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-"):
+        if keep_number or (is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-")):
             # Reuse existing INV ref; keep existing source_proforma_ref untouched.
             finalize_data["ref_id"] = existing_inv_ref
         else:

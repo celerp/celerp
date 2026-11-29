@@ -43,6 +43,8 @@ SERVER_BUILT = {
         "writes the reconciled mark",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce":
         "builds the order from the fields it maps",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_stripe":
+        "builds the invoice from the Stripe fields it maps, its subscription link included",
     "default_modules/celerp-docs/celerp_docs/imported_cutover.py::_correct": "corrects the cutover figures it computes",
     "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py::_void_with_invoice":
         "moves stored credit notes onto the current shape",

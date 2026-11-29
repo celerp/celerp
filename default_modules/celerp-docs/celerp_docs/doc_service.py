@@ -579,6 +579,22 @@ async def _notify_goods_taken(session, company_id, moved: list[dict]) -> None:
             i18n={"title": title, "body": body, "params": params})
 
 
+async def _owner_actor(session, cid, what: str):
+    """The company's first owner, as the actor a connector posts ``what`` as."""
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    from celerp.models.accounting import UserCompany
+
+    owner_id = (await session.execute(
+        select(UserCompany.user_id).where(UserCompany.company_id == cid, UserCompany.role == "owner")
+        .order_by(UserCompany.id).limit(1))).scalar_one_or_none()
+    if owner_id is None:
+        raise ValueError(f"Company has no owner available to post {what}")
+    return SimpleNamespace(id=owner_id)
+
+
 async def upsert_order_from_woocommerce(company_id: str, order: dict, operation: str | None = None, *,
                                         take_next_number: bool = False) -> str:
     """Reconcile one WooCommerce order through Celerp's canonical sales lifecycle.
@@ -589,14 +605,9 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
-    from types import SimpleNamespace
-
-    from sqlalchemy import select
-
     from celerp.db import SessionLocal
     from celerp.connectors.base import first_sync_metadata
     from celerp.events.engine import connector_upsert, emit_event, find_event_by_idempotency
-    from celerp.models.accounting import UserCompany
     from celerp.models.company import Company
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
@@ -1051,15 +1062,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             await session.commit()
             return outcome
 
-        owner_id = (await session.execute(
-            select(UserCompany.user_id).where(
-                UserCompany.company_id == cid,
-                UserCompany.role == "owner",
-            ).order_by(UserCompany.id).limit(1)
-        )).scalar_one_or_none()
-        if owner_id is None:
-            raise ValueError("Company has no owner available to post the WooCommerce sale")
-        actor = SimpleNamespace(id=owner_id)
+        actor = await _owner_actor(session, cid, "the WooCommerce sale")
 
         doc = await _get_doc(session, cid, entity_id, for_update=True)
         changed = outcome != "noop"
@@ -1223,7 +1226,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     "bank_account": bank_code,
                 },
                 source="woocommerce",
-                actor_id=owner_id,
+                actor_id=actor.id,
                 idempotency_key=f"{idem_key}:payment",
                 commit=False,
             )
@@ -1240,7 +1243,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             await emit_event(
                 session, company_id=cid, entity_id=entity_id, entity_type="doc",
                 event_type="doc.updated", data={"fields_changed": fields},
-                actor_id=owner_id, location_id=None, source="connector",
+                actor_id=actor.id, location_id=None, source="connector",
                 idempotency_key=f"{idem_key}:status:{wc_status}", metadata_={},
             )
             changed = True
@@ -1366,3 +1369,201 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
             external_identity=("xero_invoice_id", str(invoice["InvoiceID"])), operation=operation,
             origin="accounting_system", platform="xero",
         )
+
+
+class StripeInvoiceListed(ValueError):
+    """A Stripe invoice the import leaves for a person, with the reason the sync lists; nothing
+    of it was written."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+STRIPE_VOIDED = "Voided in Stripe"
+
+
+def _stripe_int(value, what: str) -> int:
+    """An integer Stripe reports, or the invoice is listed: ``what`` is not one."""
+    if type(value) is not int:
+        raise StripeInvoiceListed(f"Stripe gives no usable {what}")
+    return value
+
+
+def _stripe_money(api_amount, currency: str):
+    """A signed Stripe amount as an exact amount of ``currency`` (from_stripe_amount for its size)."""
+    from decimal import Decimal
+
+    from celerp.services.payments import from_stripe_amount
+
+    amount = _stripe_int(api_amount, "amount")
+    if amount == 0:
+        return Decimal(0)
+    value = from_stripe_amount(abs(amount), currency)
+    return value if amount > 0 else -value
+
+
+def _stripe_day(epoch, tz, what: str) -> str:
+    from datetime import datetime
+
+    return datetime.fromtimestamp(_stripe_int(epoch, what), tz).date().isoformat()
+
+
+def stripe_invoice_fingerprint(invoice: dict) -> str:
+    """The commercial identity of a finalized Stripe invoice: its number, currency, total and
+    lines. Stripe keeps these fixed once an invoice is finalized, so a change is listed."""
+    import hashlib
+    import json
+
+    lines = [(li.get("description"), li.get("quantity"), li.get("amount"),
+              [d.get("amount") for d in li.get("discount_amounts") or []],
+              [x.get("amount") for x in li.get("taxes") or []])
+             for li in (invoice.get("lines") or {}).get("data") or []]
+    payload = {"number": invoice.get("number"), "currency": invoice.get("currency"),
+               "total": invoice.get("total"), "lines": lines}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict], object, object]:
+    """(line items, subtotal, tax) of a Stripe invoice. A line's total is its amount less its
+    discounts and any tax included in it; tax is every tax Stripe charged. Listed when the
+    lines do not come to the Stripe total."""
+    from decimal import Decimal
+
+    from celerp.services.money import round_money, to_stored_float
+
+    page = invoice.get("lines") or {}
+    if page.get("has_more") or not page.get("data"):
+        raise StripeInvoiceListed("Stripe gives the invoice lines only in part")
+    lines, subtotal, tax = [], Decimal(0), Decimal(0)
+    for li in page["data"]:
+        qty = li.get("quantity") if li.get("quantity") is not None else 1
+        if type(qty) is not int or qty <= 0:
+            raise StripeInvoiceListed("Stripe gives a line no usable quantity")
+        taxes = [(_stripe_money(x.get("amount"), currency), x.get("tax_behavior")) for x in li.get("taxes") or []]
+        net = (_stripe_money(li.get("amount"), currency)
+               - sum((_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or []), Decimal(0))
+               - sum((a for a, behavior in taxes if behavior == "inclusive"), Decimal(0)))
+        subtotal += net
+        tax += sum((a for a, _ in taxes), Decimal(0))
+        line = {"name": li.get("description") or "", "description": li.get("description") or "",
+                "quantity": qty, "unit_price": to_stored_float(net / qty),
+                "line_total": to_stored_float(round_money(net, currency))}
+        period = li.get("period") or {}
+        start, end = (_stripe_day(period.get(k), tz, "service period") for k in ("start", "end"))
+        if start != end:
+            line["service_start"], line["service_end"] = start, end
+        lines.append(line)
+    if subtotal + tax != _stripe_money(invoice.get("total"), currency):
+        raise StripeInvoiceListed("Does not match the Stripe total")
+    return lines, subtotal, tax
+
+
+async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: str | None = None) -> str:
+    """Import one finalized Stripe invoice as a finalized Celerp invoice under Stripe's own
+    number, dates (in the company's timezone), lines and customer, or keep an imported one in
+    step: voided in Stripe voids it, anything else that changed is listed, never rewritten.
+    A draft, or a void never imported, is skipped. Anything a person must resolve raises
+    StripeInvoiceListed with its reason and writes nothing of the invoice.
+    Returns "created", "updated", "noop" or "skipped". Idempotency: stripe:invoice:{id}."""
+    import uuid
+
+    from fastapi import HTTPException
+
+    from celerp.accounting_roles import Refused, refusal_detail
+    from celerp.connectors.base import first_sync_metadata
+    from celerp.db import SessionLocal
+    from celerp.events.engine import connector_upsert
+    from celerp.models.projections import Projection, strip_number
+    from celerp.services.business_time import company_timezone
+    from celerp.services.currencies import require_currency_code
+    from celerp.services.money import round_money, to_stored_float
+    from celerp_docs.routes import DocVoidBody, finalize_document, void_document
+    from celerp_docs.sequences import number_holder, require_number_free, require_storable_number
+    from ui.i18n import english, refusal_text
+
+    invoice_id = str(invoice["id"])
+    idem_key = f"stripe:invoice:{invoice_id}"
+    entity_id = f"doc:{idem_key}"
+    status = invoice.get("status")
+    cid = uuid.UUID(str(company_id))
+    try:
+        async with SessionLocal() as session:
+            existing = await session.get(Projection, {"company_id": cid, "entity_id": entity_id},
+                                         with_for_update=True)
+            if existing is not None and existing.state.get("finalized"):
+                state = existing.state
+                if status == "void":
+                    if state.get("status") == "void":
+                        return "noop"
+                    actor = await _owner_actor(session, cid, "a Stripe void")
+                    await void_document(entity_id, DocVoidBody(reason=STRIPE_VOIDED,
+                                                               idempotency_key=f"{idem_key}:void"),
+                                        str(cid), actor, session, commit=False)
+                    await session.commit()
+                    return "updated"
+                if stripe_invoice_fingerprint(invoice) != state.get("stripe_fingerprint"):
+                    raise StripeInvoiceListed("Changed in Stripe after import")
+                return "noop"
+            if status not in ("open", "paid", "uncollectible"):
+                return "skipped"
+
+            code = invoice.get("currency")
+            if not isinstance(code, str) or not code:
+                raise StripeInvoiceListed("Stripe gives the invoice no currency")
+            code = code.upper()
+            require_currency_code(code)
+            tz = await company_timezone(session, cid)
+            issue = _stripe_day((invoice.get("status_transitions") or {}).get("finalized_at"), tz, "finalize date")
+            due = (_stripe_day(invoice["due_date"], tz, "due date")
+                   if invoice.get("due_date") is not None else None)
+            lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz)
+            number = invoice.get("number")
+            if not isinstance(number, str) or not strip_number(number):
+                raise StripeInvoiceListed("Stripe gives the invoice no number")
+            require_storable_number(strip_number(number))
+            try:
+                ref_id = await require_number_free(session, cid, number, exclude_entity_id=entity_id)
+            except HTTPException as exc:
+                holder = exc.status_code == 409 and await number_holder(
+                    session, cid, strip_number(number), exclude_entity_id=entity_id)
+                if holder:
+                    raise StripeInvoiceListed(f"Number {strip_number(number)} is already used by {holder.shown}")
+                raise
+
+            cust = invoice.get("customer")
+            if isinstance(cust, str):
+                cust = {"id": cust}
+            contact_id, contact_name, contact_email = None, None, invoice.get("customer_email")
+            if isinstance(cust, dict) and cust.get("id"):
+                from celerp_contacts.services import upsert_contact_from_stripe
+                _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
+                contact = await session.get(Projection, {"company_id": cid, "entity_id": contact_id})
+                contact_state = (contact.state or {}) if contact is not None else {}
+                contact_name = contact_state.get("name")
+                contact_email = contact_state.get("email") or contact_email
+            total = to_stored_float(round_money(subtotal + tax, code))
+            subscription = ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
+            data = {
+                "doc_type": "invoice", "ref_id": ref_id, "status": "draft", "line_items": lines,
+                "subtotal": to_stored_float(round_money(subtotal, code)),
+                "tax": to_stored_float(round_money(tax, code)), "discount": 0.0, "total": total,
+                "amount_paid": 0.0, "amount_outstanding": total, "currency": code,
+                "issue_date": issue, "due_date": due or issue,
+                "contact_id": contact_id,
+                "contact_name": contact_name or invoice.get("customer_name") or contact_email or ref_id,
+                "contact_email": contact_email,
+                "stripe_invoice_id": invoice_id, "stripe_subscription_id": subscription,
+                "stripe_fingerprint": stripe_invoice_fingerprint(invoice),
+            }
+            outcome = await connector_upsert(
+                session, company_id=cid, entity_type="doc", event_type="doc.created", idem_key=idem_key,
+                data=data, external_identity=("stripe_invoice_id", invoice_id),
+                metadata_=first_sync_metadata(operation), origin=None)
+            actor = await _owner_actor(session, cid, "the Stripe invoice")
+            await finalize_document(entity_id, cid, actor, session, commit=False, keep_number=True)
+            await session.commit()
+            return outcome
+    except (HTTPException, Refused) as exc:
+        with english():
+            raise StripeInvoiceListed(refusal_text(refusal_detail(exc)) or str(exc)) from exc
