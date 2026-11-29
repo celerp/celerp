@@ -4130,7 +4130,7 @@
   "migration.err_export_period_overlap": "{later} trùng với {earlier} từ {start}. Hãy xuất lại {later} từ {again}.",
   "migration.err_export_period_inside": "{later} chỉ gồm các ngày {earlier} đã có. Hãy bỏ {later} ra.",
   "migration.err_export_period_gap": "{label}: không tệp nào gồm từ {start} đến {end}. Hãy xuất thêm khoảng thời gian đó.",
-  "migration.export_warning_qbo": "Công ty QuickBooks Online đã hủy vẫn ở chế độ chỉ đọc trong một năm, nên bạn vẫn có thể xuất.",
+  "migration.export_warning_qbo": "Công ty QuickBooks Online đã hủy vẫn ở chế độ chỉ đọc trong một năm, nên bạn vẫn có thể tải tệp zip từ Export data.",
   "migration.export_request_add": "Thêm vào tải lên",
   "migration.export_request_client": "Khách hàng",
   "migration.export_request_files": "Tệp",
@@ -4207,7 +4207,7 @@
   "migration.sage50_prepayment_note": "Các khoản trả trước này được giữ như khoản tín dụng của khách hàng hoặc nhà cung cấp, nhưng Celerp không quản lý khoản trả trước để cấn trừ vào hóa đơn sau này. Tác động kế toán được nhập thành bút toán nhật ký để mọi số dư khớp Sage 50. Không thể nhập toàn bộ lịch sử: hãy chọn ngày chuyển đổi sau khi các khoản trả trước đã được áp dụng.",
   "migration.sage50_unmatched_note": "Các khoản thu và chi này được áp vào một bản ghi mà bản sao lưu không có dưới dạng hóa đơn hay mua hàng. Mỗi khoản được nhập thành bút toán nhật ký trên khách hàng hoặc nhà cung cấp của nó, để mọi số dư khớp với Sage 50, nhưng không tất toán gì. Không thể nhập toàn bộ lịch sử: hãy nhập từ một ngày chuyển đổi sau chúng.",
   "migration.xero_accepts": "Từ Xero, hãy xuất và tải lên cùng lúc (các tệp hoặc một tệp zip): hệ thống tài khoản kèm tài khoản đã lưu trữ, danh bạ, mặt hàng tồn kho, hóa đơn bán và hóa đơn mua, General Ledger, một Trial Balance cho mỗi năm tài chính với một cột cho mỗi cuối tháng, cùng Aged Receivables Detail và Aged Payables Detail tính đến ngày cuối của sổ cái.",
-  "migration.qbo_accepts": "Từ QuickBooks Online, xuất và tải lên cùng lúc (dạng tệp hoặc một tệp zip): Account List, Customer và Vendor Contact Lists, Product/Service List, báo cáo Journal, Sales by Customer Detail, Purchases by Vendor Detail, Invoices and Received Payments, Bills and Applied Payments, Trial Balance tại ngày cuối mỗi năm tài chính và ngày cuối của sổ cái, mỗi bảng chạy từ ngày đầu năm tài chính, cùng A/R Aging Detail và A/P Aging Detail tại ngày cuối của sổ cái.",
+  "migration.qbo_accepts": "Trong QuickBooks Online, chọn Settings > Export data, xuất các báo cáo và danh sách cho mọi ngày, rồi tải lên nguyên tệp zip duy nhất đã tải về, không giải nén.",
   "migration.sage50_accepts": "Từ Sage 50 hoặc Peachtree (bản Hoa Kỳ), tải lên một bản sao lưu công ty: mở công ty trong Sage 50, chọn File > Back Up rồi tải lên tệp .ptb được lưu. Số lượng tồn kho không được nhập; hãy kiểm đếm tồn kho trong Celerp sau khi nhập.",
   "migration.odoo_accepts": "Từ Odoo 13 đến 17, hãy tải lên một bản sao lưu từ trình quản lý cơ sở dữ liệu: chọn Backup với định dạng zip (kèm filestore) và tải nguyên tệp zip đó lên.",
   "migration.err_odoo_not_backup": "Đây không phải là bản sao lưu Odoo. Hãy tải nguyên tệp zip do trình quản lý cơ sở dữ liệu của Odoo tạo ra (Backup, định dạng zip kèm filestore).",
@@ -9274,5 +9274,7 @@
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
   "migration.err_upload_one_file": "Tải lên một tệp mà hệ thống cũ của bạn đã xuất cho công ty này.",
-  "migration.err_upload_file_first": "Hãy tải tệp lên trước, rồi gửi cho đội ngũ Celerp."
+  "migration.err_upload_file_first": "Hãy tải tệp lên trước, rồi gửi cho đội ngũ Celerp.",
+  "migration.err_qbo_zip_missing": "Tệp zip không có: {reports}. Trong QuickBooks Online, chọn Settings > Export data, bao gồm mọi báo cáo và danh sách cho mọi ngày, rồi tải lên tệp zip mới.",
+  "migration.err_qbo_loose_report": "Đây chỉ là một báo cáo QuickBooks Online riêng lẻ. Hãy tải lên tệp zip duy nhất từ Settings > Export data."
 }

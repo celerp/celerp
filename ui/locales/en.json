@@ -4199,7 +4199,7 @@
   "migration.err_export_period_overlap": "{later} overlaps {earlier} from {start}. Export {later} again from {again}.",
   "migration.err_export_period_inside": "{later} covers only dates {earlier} already covers. Take {later} out.",
   "migration.err_export_period_gap": "{label}: nothing covers {start} to {end}. Export that period as well.",
-  "migration.export_warning_qbo": "A cancelled QuickBooks Online company stays read-only for a year, so you can still export.",
+  "migration.export_warning_qbo": "A cancelled QuickBooks Online company stays read-only for a year, so you can still download the Export data zip.",
   "migration.export_request_add": "Add to upload",
   "migration.export_request_client": "Client",
   "migration.export_request_files": "Files",
@@ -4276,7 +4276,7 @@
   "migration.sage50_prepayment_note": "These advance payments are kept on the customer or vendor as credit, but Celerp holds no prepayment to apply to a later invoice. What each posted is imported as a journal entry, so every balance ends at Sage 50's. A full history import cannot run: import from a cutover date after they were applied.",
   "migration.sage50_unmatched_note": "These receipts and payments are applied to a record the backup does not hold as an invoice or purchase. Each is imported as a journal entry on its customer or vendor, so every balance ends at Sage 50's, but settles nothing. A full history import cannot run: import from a cutover date after them.",
   "migration.xero_accepts": "From Xero, export and upload together (as the files or one zip): the chart of accounts with archived accounts, contacts, inventory items, invoices and bills, the General Ledger, a Trial Balance for each financial year with a column for every month end, and Aged Receivables Detail and Aged Payables Detail as at the last day of the ledger.",
-  "migration.qbo_accepts": "From QuickBooks Online, export and upload together (as the files or one zip): the Account List, the Customer and Vendor Contact Lists, the Product/Service List, the Journal report, Sales by Customer Detail, Purchases by Vendor Detail, Invoices and Received Payments, Bills and Applied Payments, a Trial Balance as of the last day of each financial year and of the ledger, each run from the first day of its financial year, and A/R Aging Detail and A/P Aging Detail as of the last day of the ledger.",
+  "migration.qbo_accepts": "From QuickBooks Online, choose Settings > Export data, export your reports and lists for all dates, and upload the one zip it downloads as it is, without unzipping it.",
   "migration.sage50_accepts": "From Sage 50 or Peachtree (US edition), upload one company backup: open the company in Sage 50, choose File > Back Up, and upload the .ptb file it saves. Stock quantities are not imported; count your stock in Celerp after the import.",
   "migration.odoo_accepts": "From Odoo 13 to 17, upload one backup from the database manager: choose Backup with the zip format (includes filestore) and upload the zip as it is.",
   "migration.err_odoo_not_backup": "This is not an Odoo backup. Upload the zip the Odoo database manager makes (Backup, zip format with the filestore), as it is.",
@@ -9274,5 +9274,7 @@
   "enum.scopes.products": "Products",
   "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
   "migration.err_upload_one_file": "Upload the one file your old system exported for this company.",
-  "migration.err_upload_file_first": "Upload the file first, then send it to the Celerp team."
+  "migration.err_upload_file_first": "Upload the file first, then send it to the Celerp team.",
+  "migration.err_qbo_zip_missing": "The zip does not include: {reports}. In QuickBooks Online, choose Settings > Export data, include every report and list for all dates, and upload the new zip.",
+  "migration.err_qbo_loose_report": "This is one QuickBooks Online report on its own. Upload the one zip from Settings > Export data instead."
 }

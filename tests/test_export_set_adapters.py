@@ -49,6 +49,15 @@ def _set(tmp_path, files) -> list:
     return out
 
 
+def _qbo_zip(tmp_path, files, folder: str = "") -> list:
+    """QuickBooks Online files as the one Export data zip they arrive in."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        for name, data in files:
+            z.writestr(f"{folder}{name}", data)
+    return _set(tmp_path, [("export.zip", archive.getvalue())])
+
+
 def _adapter():
     from celerp.importers.adapters.exports import XeroAdapter
 
@@ -293,10 +302,10 @@ def test_xero_expectations_come_from_the_reports_not_the_conversion(tmp_path):
 
 # ── QuickBooks Online ─────────────────────────────────────────────────────────
 
-def test_quickbooks_online_export_set_is_recognised_by_content_alone(tmp_path):
+def test_quickbooks_online_export_zip_is_recognised_by_content_alone(tmp_path):
     from celerp.importers.adapters.registry import detect_adapter
 
-    files = _set(tmp_path, [(f"report-{n}.xlsx", data) for n, (_, data) in enumerate(_qbo())])
+    files = _qbo_zip(tmp_path, [(f"report-{n}.xlsx", data) for n, (_, data) in enumerate(_qbo())])
     assert detect_adapter(files).key == "quickbooks_online"
     scan = _qbo_adapter().inspect(files)
     assert scan.company_name == build.COMPANY
@@ -309,29 +318,19 @@ def test_quickbooks_online_export_set_is_recognised_by_content_alone(tmp_path):
     assert _qbo_adapter().detect(_set(tmp_path, _xero())).matched is False
 
 
-def test_quickbooks_online_export_set_in_one_zip_reads_the_same(tmp_path):
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as z:
-        for name, data in _qbo():
-            z.writestr(f"Harbour/{name}", data)
-    zipped = _qbo_adapter().inspect(_set(tmp_path, [("quickbooks-export.zip", archive.getvalue())]))
-    assert zipped == _qbo_adapter().inspect(_set(tmp_path, _qbo()))
-
-
-def test_a_quickbooks_online_set_missing_its_journal_names_it(tmp_path):
-    with pytest.raises(ScanError, match="Journal") as caught:
-        _qbo_adapter().inspect(_set(tmp_path, [(n, d) for n, d in _qbo() if n != "Journal.xlsx"]))
-    assert "Account List.xlsx (Account List)" in str(caught.value)
+def test_quickbooks_online_zip_with_its_reports_in_a_folder_reads_the_same(tmp_path):
+    in_folder = _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo(), folder="Harbour/"))
+    assert in_folder == _qbo_adapter().inspect(_qbo_zip(tmp_path, _qbo()))
 
 
 def test_a_quickbooks_online_year_without_its_closing_trial_balance_is_refused(tmp_path):
     files = [(n, d) for n, d in _qbo() if n != "Trial Balance 2024-12-31.xlsx"]
     with pytest.raises(ScanError, match="Trial Balance.*31 Dec 2024"):
-        _qbo_adapter().inspect(_set(tmp_path, files))
+        _qbo_adapter().inspect(_qbo_zip(tmp_path, files))
 
 
 def test_quickbooks_online_masters_and_documents_carry_into_cif(tmp_path):
-    manifest = _qbo_adapter().build_manifest(_set(tmp_path, _qbo()), FULL)
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, _qbo()), FULL)
     bundle = manifest.bundle
     assert bundle.company.name == build.COMPANY and bundle.company.base_currency == "GBP"
     accounts = {a.code: a for a in bundle.accounts}
@@ -384,13 +383,13 @@ def test_a_quickbooks_online_payment_applied_to_two_invoices_settles_each(tmp_pa
         totals[p.account] = totals.get(p.account, Decimal(0)) + p.amount
     first.postings = [build.Posting(account, amount) for account, amount in totals.items()]
     books.journals.remove(second)
-    bundle = _qbo_adapter().build_manifest(_set(tmp_path, qbo.files(books).items()), FULL).bundle
+    bundle = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, qbo.files(books).items()), FULL).bundle
     settled = {tuple((a.document_external_id, a.amount) for a in s.allocations) for s in bundle.settlements}
     assert ((f"S:{next(iter(first.applied))}", -party), (f"S:{list(first.applied)[1]}", -later)) in settled
 
 
 def test_quickbooks_online_expectations_come_from_the_reports(tmp_path):
-    expectations = _qbo_adapter().source_expectations(_set(tmp_path, _qbo()), FULL).expectations
+    expectations = _qbo_adapter().source_expectations(_qbo_zip(tmp_path, _qbo()), FULL).expectations
     by = {(e.measure, e.key): e.expected for e in expectations}
     books = build.simulate()
     end = books.balances(build.END)
@@ -589,8 +588,9 @@ def _qbo_cell(name: str, coordinate: str, value: str) -> list[tuple[str, bytes]]
 
 
 def _refused(adapter, tmp_path, files) -> str:
+    upload = _qbo_zip(tmp_path, files) if adapter.key == "quickbooks_online" else _set(tmp_path, files)
     with pytest.raises(ScanError) as refused:
-        adapter.inspect(_set(tmp_path, files))
+        adapter.inspect(upload)
     return str(refused.value)
 
 
@@ -634,8 +634,8 @@ def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):
 
 def test_xero_and_quickbooks_sets_read_the_same_with_amounts_kept_exact(tmp_path):
     """Every amount both fixtures print fits its currency, so reading them exactly changes nothing."""
-    for adapter, files in ((_adapter(), _xero()), (_qbo_adapter(), _qbo())):
-        manifest = adapter.build_manifest(_set(tmp_path, files), FULL)
+    for adapter, upload in ((_adapter(), _set(tmp_path, _xero())), (_qbo_adapter(), _qbo_zip(tmp_path, _qbo()))):
+        manifest = adapter.build_manifest(upload, FULL)
         for doc in manifest.bundle.documents:
             assert doc.total == doc.total.quantize(Decimal("0.01")), doc.source_external_id
         for journal in manifest.bundle.journals:

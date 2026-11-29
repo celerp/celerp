@@ -4130,7 +4130,7 @@
   "migration.err_export_period_overlap": "{later} se solapa con {earlier} desde el {start}. Exporte {later} de nuevo desde el {again}.",
   "migration.err_export_period_inside": "{later} solo cubre fechas que ya cubre {earlier}. Quite {later}.",
   "migration.err_export_period_gap": "{label}: nada cubre del {start} al {end}. Exporte también ese periodo.",
-  "migration.export_warning_qbo": "Una empresa de QuickBooks Online cancelada queda en solo lectura durante un año, así que aún puede exportar.",
+  "migration.export_warning_qbo": "Una empresa de QuickBooks Online cancelada queda en solo lectura durante un año, así que aún puede descargar el zip de Export data.",
   "migration.export_request_add": "Añadir a la carga",
   "migration.export_request_client": "Cliente",
   "migration.export_request_files": "Archivos",
@@ -4207,7 +4207,7 @@
   "migration.sage50_prepayment_note": "Estos anticipos se mantienen como saldo a favor del cliente o proveedor, pero Celerp no admite anticipos que puedan aplicarse a una factura posterior. Sus efectos contables se importan como asientos del diario, de modo que todos los saldos coinciden con Sage 50. No se puede importar todo el historial: importe desde una fecha de transición posterior a su aplicación.",
   "migration.sage50_unmatched_note": "Estos cobros y pagos están aplicados a un registro que la copia de seguridad no contiene como factura o compra. Cada uno se importa como asiento de diario en su cliente o proveedor, de modo que cada saldo termina en el de Sage 50, pero no liquida nada. No se puede hacer una importación del historial completo: importe desde una fecha de corte posterior a ellos.",
   "migration.xero_accepts": "Desde Xero, exporte y suba juntos (los archivos o un zip): el plan de cuentas con las archivadas, contactos, artículos, facturas y facturas de proveedor, el General Ledger, un Trial Balance por ejercicio con una columna por fin de mes, y Aged Receivables Detail y Aged Payables Detail a la última fecha del libro.",
-  "migration.qbo_accepts": "Desde QuickBooks Online, exporte y suba juntos (como archivos o un zip): la Account List, las Customer y Vendor Contact Lists, la Product/Service List, el informe Journal, Sales by Customer Detail, Purchases by Vendor Detail, Invoices and Received Payments, Bills and Applied Payments, un Trial Balance al último día de cada ejercicio y del libro, cada uno desde el primer día de su ejercicio, y A/R Aging Detail y A/P Aging Detail al último día del libro.",
+  "migration.qbo_accepts": "En QuickBooks Online, elija Settings > Export data, exporte sus informes y listas para todas las fechas y suba tal cual el único zip que se descarga, sin descomprimirlo.",
   "migration.sage50_accepts": "Desde Sage 50 o Peachtree (edición de EE. UU.), suba una copia de seguridad de la empresa: abra la empresa en Sage 50, elija File > Back Up y suba el archivo .ptb que guarda. Las cantidades en existencia no se importan; cuente sus existencias en Celerp después de la importación.",
   "migration.odoo_accepts": "Desde Odoo 13 a 17, suba una copia de seguridad del gestor de bases de datos: elija Backup con el formato zip (incluye filestore) y suba el zip tal cual.",
   "migration.err_odoo_not_backup": "Esto no es una copia de seguridad de Odoo. Suba tal cual el zip que genera el gestor de bases de datos de Odoo (Backup, formato zip con el filestore).",
@@ -9274,5 +9274,7 @@
   "ai.card_name_unavailable": "Nombre no disponible",
   "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}.",
   "migration.err_upload_one_file": "Suba el único archivo que su sistema anterior exportó para esta empresa.",
-  "migration.err_upload_file_first": "Sube primero el archivo y luego envíalo al equipo de Celerp."
+  "migration.err_upload_file_first": "Sube primero el archivo y luego envíalo al equipo de Celerp.",
+  "migration.err_qbo_zip_missing": "El zip no incluye: {reports}. En QuickBooks Online, elija Settings > Export data, incluya todos los informes y listas para todas las fechas y suba el nuevo zip.",
+  "migration.err_qbo_loose_report": "Este es un informe suelto de QuickBooks Online. Suba en su lugar el único zip de Settings > Export data."
 }

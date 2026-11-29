@@ -4130,7 +4130,7 @@
   "migration.err_export_period_overlap": "{later} ከ{start} ጀምሮ ከ{earlier} ጋር ይደራረባል። {later}ን ከ{again} ጀምሮ እንደገና ያውጡት።",
   "migration.err_export_period_inside": "{later} የሚሸፍነው {earlier} አስቀድሞ የሸፈናቸውን ቀኖች ብቻ ነው። {later}ን ያስወግዱ።",
   "migration.err_export_period_gap": "{label}: ከ{start} እስከ {end} ያለውን የሚሸፍን የለም። ያንንም ጊዜ ያውጡ።",
-  "migration.export_warning_qbo": "የተሰረዘ የQuickBooks Online ኩባንያ ለአንድ ዓመት ለንባብ ብቻ ይቆያል፤ ስለዚህ አሁንም ማውጣት ይችላሉ።",
+  "migration.export_warning_qbo": "የተሰረዘ የ QuickBooks Online ኩባንያ ለአንድ ዓመት ለንባብ ብቻ ይቆያል፣ ስለዚህ የ Export data zip አሁንም ማውረድ ይችላሉ።",
   "migration.export_request_add": "ወደ ስቀላው አክል",
   "migration.export_request_client": "ደንበኛ",
   "migration.export_request_files": "ፋይሎች",
@@ -4207,7 +4207,7 @@
   "migration.sage50_prepayment_note": "እነዚህ ቅድመ ክፍያዎች በደንበኛ ወይም አቅራቢ ላይ እንደ ብድር ቀሪ ሂሳብ ይቀመጣሉ፣ Celerp ግን በኋላ በሚወጣ ደረሰኝ ላይ የሚተገበር ቅድመ ክፍያ አያስቀምጥም። የሂሳብ ውጤታቸው እንደ ጆርናል ግቤት ይገባል፣ ቀሪ ሂሳቦችም ከSage 50 ጋር ይመሳሰላሉ። ሙሉ ታሪኩ ሊገባ አይችልም፤ ክፍያዎቹ ከተተገበሩ በኋላ ያለ የመሸጋገሪያ ቀን ይምረጡ።",
   "migration.sage50_unmatched_note": "እነዚህ ገቢዎችና ክፍያዎች ምትኬው እንደ ደረሰኝ ወይም ግዢ በማይይዘው መዝገብ ላይ ተተግብረዋል። እያንዳንዱ በደንበኛው ወይም በአቅራቢው ላይ እንደ የሂሳብ መዝገብ ግቤት ይመጣል፤ ስለዚህ እያንዳንዱ ቀሪ ሂሳብ በSage 50 ቀሪ ሂሳብ ያበቃል፣ ግን ምንም አያወራርድም። የሙሉ ታሪክ ማስገባት ሊካሄድ አይችልም፦ ከእነሱ በኋላ ካለ የመሸጋገሪያ ቀን ጀምሮ ያስገቡ።",
   "migration.xero_accepts": "ከXero እነዚህን ወጪ አድርገው በአንድ ላይ ይጫኑ (እንደ ፋይሎች ወይም አንድ zip): የተቀመጡትን ጨምሮ የሂሳብ ሰንጠረዥ፣ እውቂያዎች፣ የዕቃ ዝርዝር፣ ደረሰኞችና ሂሳቦች፣ General Ledger፣ ለእያንዳንዱ የሂሳብ ዓመት በየወሩ መጨረሻ አምድ ያለው Trial Balance፣ እና እስከ መዝገቡ የመጨረሻ ቀን ያሉ Aged Receivables Detail እና Aged Payables Detail።",
-  "migration.qbo_accepts": "ከQuickBooks Online አውጥተው በአንድ ላይ ይስቀሉ (እንደ ፋይሎች ወይም አንድ zip)፦ Account List፣ Customer እና Vendor Contact Lists፣ Product/Service List፣ የJournal ሪፖርት፣ Sales by Customer Detail፣ Purchases by Vendor Detail፣ Invoices and Received Payments፣ Bills and Applied Payments፣ ለእያንዳንዱ የሂሳብ ዓመት የመጨረሻ ቀን እና ለመዝገቡ የመጨረሻ ቀን Trial Balance (እያንዳንዱ ከሂሳብ ዓመቱ የመጀመሪያ ቀን ጀምሮ)፣ እና በመዝገቡ የመጨረሻ ቀን A/R Aging Detail እና A/P Aging Detail።",
+  "migration.qbo_accepts": "በ QuickBooks Online ውስጥ Settings > Export data ይምረጡ፣ ሪፖርቶችዎን እና ዝርዝሮችዎን ለሁሉም ቀኖች ይላኩ፣ ከዚያ የሚወርደውን አንድ zip ሳይፈቱት እንዳለ ይስቀሉ።",
   "migration.sage50_accepts": "ከSage 50 ወይም Peachtree (የአሜሪካ እትም) አንድ የኩባንያ ምትኬ ይስቀሉ፦ ኩባንያውን በSage 50 ይክፈቱ፣ File > Back Up ይምረጡ፣ እና የሚያስቀምጠውን .ptb ፋይል ይስቀሉ። የክምችት መጠኖች አይመጡም፤ ከማስገባቱ በኋላ ክምችትዎን በCelerp ውስጥ ይቁጠሩ።",
   "migration.odoo_accepts": "ከOdoo 13 እስከ 17 ከዳታቤዝ አስተዳዳሪው አንድ ምትኬ ይስቀሉ፦ Backupን በzip ቅርጸት (filestoreን ጨምሮ) ይምረጡ እና zipን እንዳለ ይስቀሉ።",
   "migration.err_odoo_not_backup": "ይህ የOdoo ምትኬ አይደለም። የOdoo ዳታቤዝ አስተዳዳሪው የሚሰራውን zip (Backup፣ የzip ቅርጸት ከfilestore ጋር) እንዳለ ይስቀሉ።",
@@ -9274,5 +9274,7 @@
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
   "migration.err_upload_one_file": "የቀድሞው ሲስተምዎ ለዚህ ኩባንያ የላከውን አንድ ፋይል ይስቀሉ።",
-  "migration.err_upload_file_first": "መጀመሪያ ፋይሉን ይስቀሉ፣ ከዚያ ለCelerp ቡድን ይላኩት።"
+  "migration.err_upload_file_first": "መጀመሪያ ፋይሉን ይስቀሉ፣ ከዚያ ለCelerp ቡድን ይላኩት።",
+  "migration.err_qbo_zip_missing": "zip ፋይሉ የሚከተሉትን አያካትትም፦ {reports}። በ QuickBooks Online ውስጥ Settings > Export data ይምረጡ፣ ሁሉንም ሪፖርቶች እና ዝርዝሮች ለሁሉም ቀኖች ያካትቱ፣ ከዚያ አዲሱን zip ይስቀሉ።",
+  "migration.err_qbo_loose_report": "ይህ ብቻውን ያለ የ QuickBooks Online ሪፖርት ነው። በምትኩ ከ Settings > Export data የሚገኘውን አንድ zip ይስቀሉ።"
 }

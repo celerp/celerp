@@ -4130,7 +4130,7 @@
   "migration.err_export_period_overlap": "يتداخل {later} مع {earlier} من {start}. صدّر {later} مجددًا بدءًا من {again}.",
   "migration.err_export_period_inside": "يغطي {later} تواريخ يغطيها {earlier} بالفعل فقط. أزل {later}.",
   "migration.err_export_period_gap": "{label}: لا شيء يغطي الفترة من {start} إلى {end}. صدّر تلك الفترة أيضًا.",
-  "migration.export_warning_qbo": "تبقى شركة QuickBooks Online الملغاة للقراءة فقط لمدة سنة، لذا يمكنك التصدير.",
+  "migration.export_warning_qbo": "تبقى شركة QuickBooks Online الملغاة للقراءة فقط لمدة عام، لذا لا يزال بإمكانك تنزيل ملف zip من Export data.",
   "migration.export_request_add": "إضافة إلى الرفع",
   "migration.export_request_client": "العميل",
   "migration.export_request_files": "الملفات",
@@ -4207,7 +4207,7 @@
   "migration.sage50_prepayment_note": "تُحفظ هذه الدفعات المقدمة كأرصدة دائنة للعميل أو المورّد، لكن Celerp لا يحتفظ بدفعة مقدمة لتطبيقها على فاتورة لاحقة. تُستورد آثارها المحاسبية كقيود يومية لتطابق جميع الأرصدة Sage 50. لا يمكن استيراد السجل الكامل؛ استورد من تاريخ انتقال يأتي بعد تطبيق تلك الدفعات.",
   "migration.sage50_unmatched_note": "هذه المقبوضات والمدفوعات مطبقة على سجل لا تحتويه النسخة الاحتياطية كفاتورة أو مشتريات. يُستورد كل منها كقيد يومية على عميله أو مورده، فينتهي كل رصيد عند رصيد Sage 50، لكنه لا يسوّي شيئًا. لا يمكن تشغيل استيراد السجل الكامل: استورد من تاريخ تحويل بعدها.",
   "migration.xero_accepts": "من Xero، صدّر وارفع معًا (كملفات أو ملف zip واحد): دليل الحسابات مع المؤرشفة، وجهات الاتصال، وأصناف المخزون، والفواتير وفواتير الموردين، وGeneral Ledger، وTrial Balance لكل سنة مالية بعمود لكل نهاية شهر، وAged Receivables Detail وAged Payables Detail بتاريخ آخر يوم في الدفتر.",
-  "migration.qbo_accepts": "من QuickBooks Online، صدّر وارفع معًا (كملفات أو ملف zip واحد): Account List، وCustomer وVendor Contact Lists، وProduct/Service List، وتقرير Journal، وSales by Customer Detail، وPurchases by Vendor Detail، وInvoices and Received Payments، وBills and Applied Payments، وTrial Balance في آخر يوم من كل سنة مالية وفي آخر تاريخ في الدفتر، يبدأ كل منها من أول يوم في سنته المالية، وA/R Aging Detail وA/P Aging Detail في آخر تاريخ في الدفتر.",
+  "migration.qbo_accepts": "في QuickBooks Online، اختر Settings > Export data، وصدّر تقاريرك وقوائمك لجميع التواريخ، ثم ارفع ملف zip الوحيد الذي يتم تنزيله كما هو دون فك ضغطه.",
   "migration.sage50_accepts": "من Sage 50 أو Peachtree (الإصدار الأمريكي)، ارفع نسخة احتياطية واحدة للشركة: افتح الشركة في Sage 50، واختر File > Back Up، وارفع ملف .ptb الذي يحفظه. لا تُستورد كميات المخزون؛ اجرد مخزونك في Celerp بعد الاستيراد.",
   "migration.odoo_accepts": "من Odoo 13 إلى 17، ارفع نسخة احتياطية واحدة من مدير قواعد البيانات: اختر Backup بتنسيق zip (يتضمن filestore) وارفع ملف zip كما هو.",
   "migration.err_odoo_not_backup": "هذا الملف ليس نسخة احتياطية من Odoo. ارفع ملف zip الذي ينشئه مدير قواعد بيانات Odoo (Backup، بتنسيق zip مع filestore) كما هو.",
@@ -9274,5 +9274,7 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "migration.err_upload_one_file": "ارفع الملف الوحيد الذي صدّره نظامك القديم لهذه الشركة.",
-  "migration.err_upload_file_first": "ارفع الملف أولاً، ثم أرسله إلى فريق Celerp."
+  "migration.err_upload_file_first": "ارفع الملف أولاً، ثم أرسله إلى فريق Celerp.",
+  "migration.err_qbo_zip_missing": "لا يتضمن ملف zip ما يلي: {reports}. في QuickBooks Online، اختر Settings > Export data، وضمّن كل التقارير والقوائم لجميع التواريخ، ثم ارفع ملف zip الجديد.",
+  "migration.err_qbo_loose_report": "هذا تقرير QuickBooks Online منفرد. ارفع بدلاً منه ملف zip الوحيد من Settings > Export data."
 }

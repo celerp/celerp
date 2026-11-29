@@ -353,8 +353,9 @@ def setup_code_field() -> FT:
     )
 
 
-# Where each source's file comes from, in the words of that system's own menus.
-_EXPORT_HELP = {"manager_io": "migration.export_help.manager_io"}
+# Where each source's file comes from, in the words of that system's own menus, or what to
+# know before exporting it.
+_EXPORT_HELP = {"manager_io": "migration.export_help.manager_io", "quickbooks_online": "migration.export_warning_qbo"}
 
 
 async def _source_page(request: Request, mode: WizardMode, *, selected: str = "", prepared_by: str = "",

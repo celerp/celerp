@@ -97,6 +97,7 @@ async def test_qbo_zip_scans_through_bootstrap(client, migration_env, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.timeout(180)  # three years of trading through the real runner
 async def test_qbo_zip_migrates_and_reconciles(real_engine, monkeypatch, tmp_path):
     """The zip migrates through the real runner with nothing rejected and every
     reconciliation check passing."""

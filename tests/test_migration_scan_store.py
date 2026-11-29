@@ -91,16 +91,15 @@ async def test_migration_scan_streams_and_bounds_upload(client, session, migrati
 
     await rejected([], 422, t("migration.choose_file"))
     await rejected(multipart(("empty.fake", b"")), 422, t("migration.err_upload_empty", "en"))
-    await rejected(multipart(*[(f"f{i}.fake", data) for i in range(store.MAX_ARTIFACTS + 1)]), 413,
-                   f"Upload at most {store.MAX_ARTIFACTS} files at a time.")
+    await rejected(multipart(("a.fake", data), ("b.fake", data)), 422, t("migration.err_upload_one_file", "en"))
 
     specs = adapter.artifact_specs
     monkeypatch.setattr(adapter, "artifact_specs", (ArtifactSpec("source_file", "Source file", (".fake",), 100),))
     await rejected(multipart(("big.fake", data + b" " * 200)), 413, t("migration.err_file_too_large", "en"))
     monkeypatch.setattr(adapter, "artifact_specs", specs)
 
-    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", len(data) + 10)
-    await rejected(multipart(("a.fake", data), ("b.fake", data)), 413, t("migration.err_upload_too_large", "en"))
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", len(data) - 1)
+    await rejected(multipart(("a.fake", data)), 413, t("migration.err_upload_too_large", "en"))
     monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", 2 * 1024**3)
 
     real_open = store._open_artifact

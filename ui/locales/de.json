@@ -4130,7 +4130,7 @@
   "migration.err_export_period_overlap": "{later} überschneidet sich ab {start} mit {earlier}. Exportieren Sie {later} erneut ab {again}.",
   "migration.err_export_period_inside": "{later} deckt nur Daten ab, die {earlier} bereits abdeckt. Entfernen Sie {later}.",
   "migration.err_export_period_gap": "{label}: Der Zeitraum {start} bis {end} ist nicht abgedeckt. Exportieren Sie auch diesen Zeitraum.",
-  "migration.export_warning_qbo": "Ein gekündigtes QuickBooks Online-Unternehmen bleibt ein Jahr lang lesbar, Sie können also weiterhin exportieren.",
+  "migration.export_warning_qbo": "Ein gekündigtes QuickBooks-Online-Unternehmen bleibt ein Jahr lang schreibgeschützt, Sie können die ZIP-Datei aus Export data also weiterhin herunterladen.",
   "migration.export_request_add": "Zum Upload hinzufügen",
   "migration.export_request_client": "Mandant",
   "migration.export_request_files": "Dateien",
@@ -4207,7 +4207,7 @@
   "migration.sage50_prepayment_note": "Diese Vorauszahlungen werden als Guthaben beim Kunden oder Lieferanten geführt, aber Celerp verwaltet keine Vorauszahlung zur späteren Verrechnung mit einer Rechnung. Ihre Buchungswirkungen werden als Journalbuchungen importiert, sodass alle Salden denen in Sage 50 entsprechen. Ein Import der vollständigen Historie ist nicht möglich: Importieren Sie ab einem Umstellungsstichtag nach ihrer Verrechnung.",
   "migration.sage50_unmatched_note": "Diese Zahlungseingänge und Zahlungen sind einem Datensatz zugeordnet, den die Sicherung nicht als Rechnung oder Einkauf enthält. Jede wird als Journalbuchung auf ihrem Kunden oder Lieferanten importiert, sodass jeder Saldo dem von Sage 50 entspricht, gleicht aber nichts aus. Ein Import der vollständigen Historie ist nicht möglich: Importieren Sie ab einem Stichtag nach diesen Buchungen.",
   "migration.xero_accepts": "Exportieren Sie aus Xero und laden Sie gemeinsam hoch (als Dateien oder eine ZIP): Kontenplan mit archivierten Konten, Kontakte, Artikel, Rechnungen und Eingangsrechnungen, das Hauptbuch (General Ledger), eine Saldenliste (Trial Balance) je Geschäftsjahr mit einer Spalte pro Monatsende sowie Aged Receivables Detail und Aged Payables Detail zum letzten Buchungstag.",
-  "migration.qbo_accepts": "Aus QuickBooks Online exportieren und zusammen hochladen (als Dateien oder ein Zip): die Account List, die Customer und Vendor Contact Lists, die Product/Service List, den Journal-Bericht, Sales by Customer Detail, Purchases by Vendor Detail, Invoices and Received Payments, Bills and Applied Payments, eine Trial Balance zum letzten Tag jedes Geschäftsjahres und zum letzten Buchungsdatum, jeweils ab dem ersten Tag des Geschäftsjahres, sowie A/R Aging Detail und A/P Aging Detail zum letzten Buchungsdatum.",
+  "migration.qbo_accepts": "Wählen Sie in QuickBooks Online Settings > Export data, exportieren Sie Ihre Berichte und Listen für alle Zeiträume und laden Sie die eine heruntergeladene ZIP-Datei unverändert hoch, ohne sie zu entpacken.",
   "migration.sage50_accepts": "Aus Sage 50 oder Peachtree (US-Ausgabe) laden Sie eine Firmensicherung hoch: Öffnen Sie die Firma in Sage 50, wählen Sie File > Back Up und laden Sie die gespeicherte .ptb-Datei hoch. Lagerbestände werden nicht importiert; zählen Sie Ihren Bestand nach dem Import in Celerp.",
   "migration.odoo_accepts": "Laden Sie aus Odoo 13 bis 17 ein Backup aus der Datenbankverwaltung hoch: Wählen Sie Backup im Zip-Format (inklusive Filestore) und laden Sie die Zip-Datei unverändert hoch.",
   "migration.err_odoo_not_backup": "Dies ist kein Odoo-Backup. Laden Sie die Zip-Datei der Odoo-Datenbankverwaltung (Backup, Zip-Format mit Filestore) unverändert hoch.",
@@ -9274,5 +9274,7 @@
   "ai.card_name_unavailable": "Name nicht verfügbar",
   "error.fix_ask_roles": "Ihre Rolle kann diesen Schritt auf der Seite {place} nicht ausführen. Bitten Sie jemanden mit einer dieser Rollen: {roles}.",
   "migration.err_upload_one_file": "Laden Sie die eine Datei hoch, die Ihr altes System für dieses Unternehmen exportiert hat.",
-  "migration.err_upload_file_first": "Laden Sie zuerst die Datei hoch und senden Sie sie dann an das Celerp-Team."
+  "migration.err_upload_file_first": "Laden Sie zuerst die Datei hoch und senden Sie sie dann an das Celerp-Team.",
+  "migration.err_qbo_zip_missing": "Die ZIP-Datei enthält nicht: {reports}. Wählen Sie in QuickBooks Online Settings > Export data, schließen Sie alle Berichte und Listen für alle Zeiträume ein und laden Sie die neue ZIP-Datei hoch.",
+  "migration.err_qbo_loose_report": "Dies ist ein einzelner QuickBooks-Online-Bericht. Laden Sie stattdessen die eine ZIP-Datei aus Settings > Export data hoch."
 }
