@@ -313,7 +313,7 @@ async def _owned_run(session: AsyncSession, run_id: uuid.UUID, ctx: AuthContext)
 @router.get("/sources", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": "the systems any company can move its data in from"}, summary="List the systems the company can move its data in from, such as Xero, QuickBooks or a spreadsheet.")
 async def sources() -> list[dict]:
     return [{
-        "key": a.key, "display_name": a.display_name, "accepts": a.accepts,
+        "key": a.key, "display_name": a.display_name, "accepts": a.accepts, "fetched": a.key == store.XERO,
         "artifacts": [{"key": s.key, "label": s.label, "extensions": list(s.extensions), "max_bytes": s.max_bytes}
                       for s in a.artifact_specs],
     } for a in list_adapters()]

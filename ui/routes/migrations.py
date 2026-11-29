@@ -364,7 +364,6 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
     sources, sources_error = await _sources()
     code_required = await setup_code_required(mode)
     artifacts = [a for s in sources for a in s.get("artifacts", [])]
-    extensions = sorted({ext for a in artifacts for ext in a.get("extensions", [])})
     accepted = ", ".join(f"{a['label']} ({', '.join(a.get('extensions', []))})" for a in artifacts)
     # How to export from each system; once a system is chosen only its own steps show.
     guidance = [P(text, cls="form-hint", data_export_help=s["key"], hidden=bool(selected) and s["key"] != selected)
@@ -386,8 +385,8 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
                           "p.hidden = !!event.target.value && p.dataset.exportHelp !== event.target.value)"),
         Div(
             Label(t("migration.files_label"), For="files", cls="form-label"),
-            Input(type="file", id="files", name="files",
-                  accept=",".join(extensions) if extensions else None, cls="form-input"),
+            # No accept filter: an unexpected file reaches the scan and its refusal message.
+            Input(type="file", id="files", name="files", cls="form-input"),
             P(t("migration.accepted_files", files=accepted), cls="form-hint") if accepted else "",
             *guidance,
             cls="form-group",
@@ -502,7 +501,8 @@ async def _scan_and_continue(request: Request, mode: WizardMode, files: list, so
         result = await api.migration_scan(api_token(request, mode), files, source, setup_code=setup_code,
                                           group=mode.api_group, credentials=credentials)
     except APIError as e:
-        return await _source_page(request, mode, **page, error=str(e.detail))
+        error = t("migration.scan_rate_limited") if e.status == 429 else str(e.detail)
+        return await _source_page(request, mode, **page, error=error)
     resp = RedirectResponse(f"{mode.base}/coverage", status_code=303)
     _set_scan_cookies(resp, result["scan_token"], prepared_by, mode, request, email)
     return resp
@@ -913,17 +913,19 @@ async def _several(request: Request, mode: WizardMode, *, error: str | None = No
     if (denied := await gate(request, mode)) is not None:
         return denied
     sources, sources_error = await _sources()
-    extensions = sorted({ext for s in sources for a in s["artifacts"] for ext in a.get("extensions", [])})
+    # A source Celerp reads by signing in has no file to upload; it is listed with that reason.
+    files = [s for s in sources if not s.get("fetched")]
     radios = [Label(Input(type="radio", name="source", value=key, checked=not key), Span(label),
                     cls="migration-source")
-              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in sources]]
+              for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in files]]
+    signed_in = [P(Strong(s["display_name"]), ": ", t("migration.err_xero_uploaded"), cls="form-hint")
+                 for s in sources if s.get("fetched")]
     upload = Form(
-        Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, cls="form-group",
+        Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, *signed_in, cls="form-group",
                  onchange="document.querySelectorAll('[data-export-help]').forEach(p => "
                           "p.hidden = !!event.target.value && p.dataset.exportHelp !== event.target.value)"),
         Div(Label(t("migration.files_label"), For="files", cls="form-label"),
-            Input(type="file", id="files", name="files", multiple=True,
-                  accept=",".join(extensions) if extensions else None, cls="form-input"),
+            Input(type="file", id="files", name="files", multiple=True, cls="form-input"),
             P(t("migration.several_files_hint"), cls="form-hint"), cls="form-group"),
         Div(Label(t("migration.prepared_by"), For="prepared_by", cls="form-label"),
             Input(type="text", id="prepared_by", name="prepared_by", cls="form-input"),

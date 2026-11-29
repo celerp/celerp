@@ -9284,5 +9284,6 @@
   "migration.err_upload_file_first": "Upload the file first, then send it to the Celerp team.",
   "migration.err_qbo_zip_missing": "The zip does not include: {reports}. In QuickBooks Online, choose Settings > Export data, include every report and list for all dates, and upload the new zip.",
   "migration.err_qbo_loose_report": "This is one QuickBooks Online report on its own. Upload the one zip from Settings > Export data instead.",
-  "migration.err_xero_uploaded": "Xero is read by signing in, not from a file. Connect to Xero from the new company setup and Celerp reads the books itself."
+  "migration.err_xero_uploaded": "Xero is read by signing in, not from a file. Connect to Xero from the new company setup and Celerp reads the books itself.",
+  "migration.scan_rate_limited": "Too many scans in a minute; wait a minute and upload again."
 }

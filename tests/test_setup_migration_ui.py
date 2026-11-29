@@ -730,7 +730,8 @@ async def test_source_selection_offers_source_request_link(ui, router, fake_api,
     from celerp.importers.adapters.registry import list_adapters
     body = r.json()
     assert [s["key"] for s in body] == [a.key for a in list_adapters()]
-    assert all(set(s) == {"key", "display_name", "accepts", "artifacts"} for s in body)
+    assert all(set(s) == {"key", "display_name", "accepts", "fetched", "artifacts"} for s in body)
+    assert [s["key"] for s in body if s["fetched"]] == ["xero"]  # read by signing in, not from a file
     assert all(len(s["artifacts"]) == 1 for s in body)        # every source reads one file
 
     r = await ui.post("/setup/migrate/scan", files=_UPLOAD,
