@@ -38,7 +38,7 @@ NON_POSTING = "Non-posting transaction"
 
 ACCOUNTS, BALANCES = "abmc_account_user", "abmc_account_internal"
 CUSTOMERS, VENDORS, ITEMS = "abmc_customer_user", "abmc_vendor_user", "abmc_item_user"
-LINES, AUDIT = "_lineitem", "abmc_audit_lineitem"
+LINES, HEADERS, AUDIT = "_lineitem", "_header", "abmc_audit_lineitem"
 RETAINED_EARNINGS = 8  # abmc_account_internal.special_type
 NOT_POSTING = 15       # abmc_account_user.type of a non-posting account, which the books do not carry
 # abmc_account_user.type -> (account type, control)
@@ -212,6 +212,9 @@ class _Reader:
         lines = [(table, r) for table in self.reader.tables if table.endswith(LINES) and table != AUDIT
                  for r in self.rows(table)]
         superseded = _superseded(lines)
+        # A memorized transaction is a saved template; only its header says so.
+        memorized = {r["transaction_id"] for table in self.reader.tables if table.endswith(HEADERS)
+                     for r in self.rows(table) if r.get("is_memorized_transaction_bool")}
         lines = [(table, r) for table, r in lines if (r.get("transaction_id"), r.get("target_id")) not in superseded]
         # An inventory posting names only the line it values (its target); that line gives its transaction.
         targets = {r["target_id"]: (table, r) for table, r in lines
@@ -226,7 +229,7 @@ class _Reader:
                      "transaction_date": line["transaction_date"]}
             source = table.removeprefix("abmc_").removesuffix(LINES)
             transaction_id, number = r["transaction_id"], r.get("doc_num") or str(r["transaction_id"])
-            if r.get("is_no_post_bool"):
+            if r.get("is_no_post_bool") or transaction_id in memorized:
                 non_posting.add(transaction_id)
                 continue
             if r.get("amount_amt") is None or r.get("account_id") is None:

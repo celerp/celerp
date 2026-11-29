@@ -425,6 +425,20 @@ def test_qbd_line_linking_outside_its_transaction_keeps_every_line(tmp_path, mon
         "migration.err_qbd_unbalanced", transactions="1001 (2026-01-20, 500.00)")
 
 
+def test_qbd_memorized_transaction_posts_nothing(tmp_path, monkeypatch):
+    """A memorized transaction is a saved template, flagged on its header: its lines post nothing,
+    it counts as a non-posting document, and the books still tie to the file."""
+    tables = company_rows()
+    tables["abmc_check_header"] = [{"transaction_id": 106, "is_memorized_transaction_bool": 1}]
+    tables["abmc_check_lineitem"] = [
+        {**_line(tables, "abmc_bill_check_lineitem", 103, account), "transaction_id": 106,
+         "transaction_date": date(2026, 3, 1), "account_id": moved, "doc_num": "Template"}
+        for account, moved in ((10, 10), (12, 16))]
+    book = _synthetic(tmp_path, monkeypatch, tables)
+    assert "J:106" not in {j.key for j in book.journals}
+    assert book.skipped == {_book_module().NON_POSTING: 2}
+
+
 # ── The books must tie to the file ────────────────────────────────────────────
 
 def test_qbd_transaction_not_balancing_refused(tmp_path, monkeypatch):
