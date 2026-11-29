@@ -539,6 +539,8 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
     assert len(book.contacts) == len(held["Contacts"]) and len(book.items) == len(build.ITEMS)
     assert {name: c.roles for name, c in book.contacts.items() if c.roles} == {
         **{name: {"customer"} for name, *_ in build.CUSTOMERS}, **{name: {"supplier"} for name, _ in build.SUPPLIERS}}
+    assert {code: (i.name, i.price) for code, i in book.items.items()} == {
+        code: (name, price) for code, name, price in build.ITEMS}
     assert len(book.tax_codes) == len(held["TaxRates"])
     deleted = sum(d.status == "Deleted" for d in books.documents)
     assert deleted and book.skipped[xero.DELETED] == deleted
@@ -685,6 +687,30 @@ def test_xero_snapshot_reads_without_a_base_rate_or_due_date(tmp_path, books):
     assert bare.journals == stated.journals
     assert {k: d.total for k, d in bare.documents.items()} == {k: d.total for k, d in stated.documents.items()}
     assert {d.due for d in bare.documents.values()} == {None}
+
+
+def test_xero_snapshot_document_without_a_number_or_listed_contact_and_item(tmp_path, books):
+    """An invoice with no number reads by its Xero id, its contact missing from the contact list
+    is added as an unlisted customer, a bank transaction's missing contact is added as unlisted,
+    and an item code missing from the item list is added from its line."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    row = next(r for r in payload["pages"]["Invoices"][0]["body"]["Invoices"]
+               if r["Status"] != "DELETED" and r["LineItems"])
+    row.pop("InvoiceNumber", None)
+    row["Contact"] = {"ContactID": "walk-in-id", "Name": "Walk-in Buyer"}
+    row["LineItems"][0]["ItemCode"] = "LOOSE-1"
+    row["LineItems"][0]["Description"] = "Loose part"
+    spent = next(r for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"] if r.get("Contact"))
+    spent["Contact"] = {"ContactID": "counter-id", "Name": "Counter Sale"}
+    book = read_xero(_artifacts(tmp_path, payload))
+    doc = book.documents[f"S:{row['InvoiceID']}"]
+    assert (doc.number, doc.contact) == (row["InvoiceID"], "Walk-in Buyer")
+    walk_in = book.contacts["Walk-in Buyer"]
+    assert (walk_in.listed, walk_in.roles) == (False, {"customer"})
+    assert {name for name, c in book.contacts.items() if not c.listed} == {"Walk-in Buyer", "Counter Sale"}
+    assert (book.items["LOOSE-1"].name, book.items["LOOSE-1"].price) == ("Loose part", None)
+    assert doc.lines[0].item == "LOOSE-1"
 
 
 def test_xero_snapshot_rate_too_small_to_convert_refused(tmp_path, books):

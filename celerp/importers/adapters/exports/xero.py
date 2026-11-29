@@ -246,8 +246,7 @@ def _items(book: Book, snapshot: dict) -> None:
 def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
     ref = row.child("Contact")
     name = contacts.get(ref.text("ContactID")) or ref.text("Name") or ref.id("ContactID")
-    if name not in book.contacts:
-        book.contacts[name] = Contact(name, listed=False)
+    book.contact(name)
     return name
 
 
