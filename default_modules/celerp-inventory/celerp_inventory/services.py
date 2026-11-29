@@ -2927,23 +2927,31 @@ def _to_float(val) -> float | None:
         return None
 
 
+def import_price(text: str) -> float:
+    """A price cell's figure as typed (finite_float), held to money's storage check
+    (to_stored_float): a figure past the books' bound is refused naming it at its cell, as one no
+    float keeps exactly is, never later as a worked-out amount without its row."""
+    finite_float(text)
+    return to_stored_float(Decimal(text.strip()), shown=text.strip())
+
+
 def parse_import_money(value, currency: str, *, stated_currency: str | None = None) -> tuple[float | None, str | None]:
     """``(amount, error code)`` for a price cell, read in the company currency.
 
-    A plain number is read as it is (``finite_float``). Otherwise the cell may
+    A plain number is read as it is (``import_price``). Otherwise the cell may
     carry the company currency's code or its own symbol and comma grouping:
     ``฿65.00``, ``฿ 85`` and ``1,250 THB`` are 65, 85 and 1250 for a THB company.
     Another currency's code or symbol is ``price_currency_mismatch``; a symbol
     several currencies share (``$``) is ``price_currency_ambiguous`` unless the
     column's header states the currency (``stated_currency``). Anything else is
-    ``invalid_value``. Nothing is converted. A figure no float keeps exactly raises
-    money's refusal naming it (``finite_float``).
+    ``invalid_value``. Nothing is converted. A figure no float keeps exactly or past the
+    books' bound raises money's refusal naming it (``import_price``).
     """
     text = unicodedata.normalize("NFKC", str(value if value is not None else "")).strip()
     if not text:
         return None, None
     try:
-        return finite_float(text), None
+        return import_price(text), None
     except ValueError:
         pass
     symbols = [ch for ch in text if unicodedata.category(ch) == "Sc"]
@@ -2961,7 +2969,7 @@ def parse_import_money(value, currency: str, *, stated_currency: str | None = No
             return None, "price_currency_ambiguous"
     if code != currency:
         return None, "price_currency_mismatch"
-    return finite_float(str(number)), None
+    return import_price(str(number)), None
 
 
 def _source_weight(row: dict, unit_canonical: dict[str, str]) -> tuple[float | None, str]:
@@ -3168,7 +3176,8 @@ def build_item_import_spec(price_lists: list[dict]) -> CsvImportSpec:
     price lists. Shared by the browser mapper and the agent preview/commit."""
     price_cols = [price_key(pl["name"]) for pl in importable_price_lists(price_lists)]
     price_total_cols = [f"{col}_total" for col in price_cols]
-    type_map = {col: finite_float for col in (*_ITEM_IMPORT_NUMBER_KEYS, *price_cols, *price_total_cols)}
+    type_map = {**{col: finite_float for col in _ITEM_IMPORT_NUMBER_KEYS},
+                **{col: import_price for col in (*price_cols, *price_total_cols)}}
     return CsvImportSpec(
         cols=ITEM_IMPORT_BASE_COLS + price_cols + price_total_cols + ITEM_IMPORT_TAIL_COLS,
         # sell_by may come from the category's default unit, so it is checked
