@@ -466,6 +466,24 @@ def error_text(r: httpx.Response, fallback: str) -> str:
     return refusal_text(body.get("detail") if isinstance(body, dict) else None) or fallback
 
 
+def typed_amount(text) -> float:
+    """An amount typed in a form, read from its text as the API reads a request's
+    (money.typed_float): a figure no float keeps exactly raises the API's refusal naming it
+    (APIError), text that is no number ValueError, as float() would."""
+    from decimal import InvalidOperation
+
+    from fastapi import HTTPException
+
+    from celerp.services.money import typed_float
+
+    try:
+        return typed_float(str(text).strip())
+    except InvalidOperation:
+        raise ValueError(f"not a number: {text!r}") from None
+    except HTTPException as refusal:
+        raise _api_error(refusal.status_code, {"detail": refusal.detail}, "") from None
+
+
 def _raise(r: httpx.Response) -> httpx.Response:
     if r.is_redirect:
         raise APIError(r.status_code, t("error.unexpected_redirect"))

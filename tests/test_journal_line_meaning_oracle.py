@@ -258,3 +258,58 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
             "ts": "2026-03-01", "memo": "oracle", "idempotency_token": uuid.uuid4().hex,
             "entries": [{"account": "6100", "debit": amount}, {"account": "4100", "credit": amount}]})
         assert typed.status_code == 422, (amount, typed.text)
+
+
+def _typed_amount(rng: random.Random) -> str:
+    """A figure as a user types it: 14 to 15 digits before the point and 1 or 2 after, so 15 to 17
+    significant digits, some of which no float keeps exactly."""
+    whole = str(rng.randint(1, 9)) + "".join(rng.choice("0123456789") for _ in range(rng.randint(13, 14)))
+    return f"{whole}.{rng.randint(0, 99):02d}" if rng.random() < 0.8 else f"{whole}.{rng.randint(1, 9)}"
+
+
+def _as_json_number(payload: dict, text: str) -> str:
+    """The request body with every "AMOUNT" placeholder written as the JSON number *text*."""
+    import json
+
+    return json.dumps(payload).replace('"AMOUNT"', text)
+
+
+@pytest.mark.parametrize("door", ["journal", "document_line", "payment", "opening_balance", "import_row"])
+async def test_a_typed_amount_sent_as_a_json_number_is_stored_as_typed_or_refused_naming_it(client, auth, door):
+    """Every typed door reads a JSON number from its text: a figure a stored float keeps exactly is
+    accepted, one it would change (99999999999999.99 stored as ...98) is refused naming it as typed."""
+    rng = random.Random(f"{SEED}:typed:{door}")
+    texts = ["99999999999999.99", "99999999999999.98", *(_typed_amount(rng) for _ in range(8))]
+    headers = {**auth["headers"], "content-type": "application/json"}
+    for text in texts:
+        kept = Decimal(repr(float(text))) == Decimal(text)
+        if door == "journal":
+            url, body = "/accounting/journal-entries", {
+                "ts": "2026-03-01", "memo": "typed", "idempotency_token": uuid.uuid4().hex,
+                "entries": [{"account": "6100", "debit": "AMOUNT"}, {"account": "4100", "credit": "AMOUNT"}]}
+        elif door == "document_line":
+            url, body = "/docs", {"doc_type": "invoice", "line_items": [{"name": "S", "quantity": 1, "unit_price": "AMOUNT"}]}
+        elif door == "payment":
+            r = await client.post("/docs", headers=auth["headers"], json={
+                "doc_type": "invoice", "line_items": [{"name": "S", "quantity": 1, "unit_price": 99999999999999.0}]})
+            assert r.status_code == 200, r.text
+            doc = r.json()["id"]
+            assert (await client.post(f"/docs/{doc}/finalize", headers=auth["headers"])).status_code == 200
+            url, body = f"/docs/{doc}/payment", {"amount": "AMOUNT", "payment_date": "2026-03-02", "bank_account": "1111"}
+        elif door == "opening_balance":
+            url, body = "/accounting/bank-accounts", {"bank_name": f"B{uuid.uuid4().hex[:6]}",
+                                                      "account_number": uuid.uuid4().hex[:8], "bank_type": "checking",
+                                                      "currency": "USD", "opening_balance": "AMOUNT"}
+        else:
+            url, body = "/accounting/import/batch", {"records": [{
+                "entity_id": f"je:{uuid.uuid4()}", "event_type": "acc.journal_entry.created", "source": "csv",
+                "idempotency_key": uuid.uuid4().hex, "data": {"status": "posted", "ts": "2026-03-01", "memo": "typed",
+                "entries": [{"account": "6100", "debit": "AMOUNT"}, {"account": "4100", "credit": "AMOUNT"}]}}]}
+        r = await client.post(url, headers=headers, content=_as_json_number(body, text))
+        if kept:
+            # Accepted where nothing else refuses it (a payment past what is owed is refused as that).
+            assert "money.err_amount_unstorable" not in r.text, (door, text, r.text)
+            assert door == "payment" or r.status_code == 200, (door, text, r.text)
+            continue
+        assert r.status_code == 422, (door, text, r.status_code, r.text)
+        assert text in r.text, (door, text, r.text)

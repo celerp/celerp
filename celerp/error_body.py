@@ -99,12 +99,13 @@ def validation_refusal(errors: list) -> dict:
     the one refusal a reader sees: a figure past what the books store as money's own refusal
     naming the figure entered, else the fields that are not valid."""
     from celerp.accounting_roles import catalog_refusal
+    from celerp.schemas.numbers import UNKEPT
     from celerp.services.money import MAX_AMOUNT, unstorable_refusal
 
     errors = [e for e in errors if isinstance(e, dict)]
     for e in errors:
         bounds = (e.get("ctx") or {}).values() if e.get("type") in ("less_than", "greater_than") else ()
-        if any(isinstance(b, (int, float)) and abs(b) == MAX_AMOUNT for b in bounds):
+        if e.get("type") == UNKEPT or any(isinstance(b, (int, float)) and abs(b) == MAX_AMOUNT for b in bounds):
             return unstorable_refusal(e.get("input")).detail
     fields = ", ".join(dict.fromkeys(str(e["loc"][-1]) for e in errors if e.get("loc")))
     return catalog_refusal("error.invalid_input_fields", fields=fields) if fields else catalog_refusal("error.invalid_input")

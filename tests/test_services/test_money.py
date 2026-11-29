@@ -27,6 +27,7 @@ from celerp.services.money import (
     to_decimal,
     to_base,
     to_stored_float,
+    typed_float,
     unit_price_from_total,
 )
 
@@ -226,12 +227,66 @@ def test_to_stored_float_keeps_what_its_float_reads_back(value):
     assert Decimal(repr(to_stored_float(Decimal(value)))) == Decimal(value)
 
 
-@pytest.mark.parametrize("value", ["100.1653665657439446366782007", "-0.33333333333333333333", "2.00049999999999999999"])
-def test_to_stored_float_checks_a_computed_value_to_the_finest_currency_unit(value):
-    """A value carried past every currency's places (a tax worked out from a rate) is stored as
-    its float when the float keeps it to the finest currency unit (4 places)."""
-    d = Decimal(value)
-    assert Decimal(repr(to_stored_float(d))).quantize(Decimal("0.0001")) == d.quantize(Decimal("0.0001"))
+@pytest.mark.parametrize("currency", ["USD", "JPY", "KWD", "CLF"])
+def test_a_computed_value_rounded_to_its_currency_is_stored_from_1e10_to_the_bound(currency):
+    """A computed amount (a tax from a rate, a conversion) rounded to its currency (round_money) is
+    never refused for its raw places: up to 15 significant digits it is always stored, and from
+    there to the bound it is stored exactly when its float keeps it, else refused naming it."""
+    import random
+
+    rng = random.Random(f"computed:{currency}")
+    always = Decimal(10) ** (15 - currency_dp(currency))
+    for _ in range(400):
+        raw = Decimal(rng.randint(10**10, 10**15 - 1)) + Decimal(rng.random()) / Decimal(rng.choice((1, 3, 7)))
+        rounded = round_money(raw, currency)
+        if abs(rounded) >= MAX_AMOUNT:
+            continue
+        if abs(rounded) < always or Decimal(repr(float(rounded))) == rounded:
+            assert Decimal(repr(to_stored_float(rounded))) == rounded, (currency, raw)
+        else:
+            assert Decimal(_unstorable(lambda: to_stored_float(rounded))["amount"]) == rounded
+
+
+def test_a_computed_value_not_rounded_to_its_currency_is_refused():
+    """Callers round a computed amount first: one carried to more digits than its float keeps is
+    refused, never stored as a neighbouring figure."""
+    _unstorable(lambda: to_stored_float(Decimal("100000000000.000049999999")))
+
+
+@pytest.mark.parametrize("text", ["99999999999999.99", "9999999999999.999", "12345678901234567", "0.12345678901234567"])
+def test_typed_float_refuses_a_figure_no_float_keeps_naming_it_as_typed(text):
+    assert _unstorable(lambda: typed_float(text))["amount"] == text
+
+
+@pytest.mark.parametrize("text", ["99999999999999.98", "1.10", "0.1", "-12345678901234.5", "1e3", "0.30000000000000004"])
+def test_typed_float_keeps_a_figure_its_float_reads_back_as(text):
+    assert Decimal(repr(typed_float(text))) == Decimal(text)
+
+
+def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
+    """FiniteFloat reads a string from its text (money.typed_float) and its refusal names the figure."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from celerp.error_body import validation_refusal
+    from celerp.schemas.numbers import FiniteFloat
+
+    field = TypeAdapter(FiniteFloat)
+    assert field.validate_python(" 12.5 ") == 12.5
+    with pytest.raises(ValidationError) as refused:
+        field.validate_python("99999999999999.99")
+    assert validation_refusal(refused.value.errors())["params"]["amount"] == "99999999999999.99"
+
+
+def test_a_form_amount_is_read_as_typed():
+    """The UI reads a typed amount as the API does: a figure no float keeps is the API's refusal."""
+    from ui.api_client import APIError, error_message, typed_amount
+
+    assert typed_amount("99999999999999.98") == 99999999999999.98
+    with pytest.raises(ValueError):
+        typed_amount("abc")
+    with pytest.raises(APIError) as refused:
+        typed_amount("99999999999999.99")
+    assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)
 
 
 @pytest.mark.parametrize("value", [str(MAX_AMOUNT), "-1000000000000000", "1e100", "99999999999999.99", "999999999999999.7",

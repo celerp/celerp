@@ -298,7 +298,7 @@ def _doc_record(
         "issue_date": record.issue_date.isoformat() if record.issue_date else None,
         "due_date": record.payment_due_date.isoformat() if record.payment_due_date else None,
         "currency": currency,
-        "conversion_rate": to_stored_float(record.exchange_rate) if currency != base else None,
+        "conversion_rate": float(record.exchange_rate) if currency != base else None,
         "line_items": lines,
         "subtotal": _money(record.total - tax, currency),
         "tax": _money(tax, currency),
@@ -341,7 +341,7 @@ def _currency(record: CIFDocument | CIFSettlement, base: str) -> str:
 
 def _rate(record: CIFDocument | CIFSettlement, base: str) -> float | None:
     """The rate a foreign record converts at, passed on so Celerp books the same base amounts."""
-    return to_stored_float(record.exchange_rate) if _currency(record, base) != base else None
+    return float(record.exchange_rate) if _currency(record, base) != base else None
 
 
 def _posts(record: CIFDocument) -> bool:

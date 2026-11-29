@@ -382,7 +382,7 @@ def _judge_line_rate(entry: dict, base: str, where: dict) -> None:
     if currency == base and rate != 1:
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "acct.err_fx_base_rate", line=where, currency=currency))
-    entry["fx_rate"] = to_stored_float(rate)
+    entry["fx_rate"] = float(rate)
 
 
 def _judge_line_amounts(entry: dict, amounts: dict, side: str, base: str, where: dict) -> None:
@@ -422,7 +422,7 @@ def _judge_line_amounts(entry: dict, amounts: dict, side: str, base: str, where:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "acct.err_fx_no_rate", line=where, currency=currency))
         try:
-            entry["fx_rate"] = to_stored_float(implied_rate(books, amount))
+            entry["fx_rate"] = float(implied_rate(books, amount))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "acct.err_fx_rate_invalid", line=where)) from exc

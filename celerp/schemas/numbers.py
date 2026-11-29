@@ -4,18 +4,38 @@
 FiniteFloat; tests/test_non_finite_numbers.py walks them)."""
 from __future__ import annotations
 
+from decimal import InvalidOperation
 from typing import Annotated
 
-from pydantic import Field
+from fastapi import HTTPException
+from pydantic import BeforeValidator, Field
+from pydantic_core import PydanticCustomError
 
-from celerp.services.money import MAX_AMOUNT
+from celerp.services.money import MAX_AMOUNT, typed_float
 
 _BOUND = float(MAX_AMOUNT)
+# The error a figure no float keeps exactly reads as (error_body.validation_refusal names it).
+UNKEPT = "amount_unkept"
+
+
+def _as_typed(v):
+    """A number sent as text, read as typed (money.typed_float): a JSON number's text is read so
+    before the body reaches the schema, a string's here. Text that is no number is the float's
+    to refuse."""
+    if not isinstance(v, str):
+        return v
+    try:
+        return typed_float(v.strip())
+    except InvalidOperation:
+        return v
+    except HTTPException:  # money's refusal, read as this field's error
+        raise PydanticCustomError(UNKEPT, "a float cannot keep this figure exactly") from None
+
 
 # An amount, price, rate or quantity sent in a request. JSON allows NaN and Infinity, which are
-# never a real figure, and a figure past what the books store (money.MAX_AMOUNT) is none either,
-# so they are refused as invalid input.
-FiniteFloat = Annotated[float, Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False)]
+# never a real figure, and a figure past what the books store (money.MAX_AMOUNT) or one a float
+# would change is none either, so they are refused as invalid input.
+FiniteFloat = Annotated[float, BeforeValidator(_as_typed), Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False)]
 
 # A quantity that must be more than nothing, such as how much of a component a run uses.
-PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False)]
+PositiveFloat = Annotated[float, BeforeValidator(_as_typed), Field(gt=0, lt=_BOUND, allow_inf_nan=False)]

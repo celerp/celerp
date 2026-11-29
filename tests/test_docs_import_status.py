@@ -278,6 +278,19 @@ async def test_a_status_the_file_cannot_back_is_refused(client, session, auth, m
     assert await _doc(client, auth, number) == {}
 
 
+async def test_a_figure_no_float_keeps_refuses_its_document_naming_it_as_typed(client, session, auth, monkeypatch):
+    """A file's figures are read as typed (api.typed_amount): a total of 99999999999999.99 is
+    refused for its own document, named as written, never imported as 99999999999999.98; the
+    other documents of the file import."""
+    routes = _screen(monkeypatch, client, auth)
+    bad, good = f"U-{uuid.uuid4().hex[:6]}", f"U-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _HEAD + _row("invoice", bad, "draft", "", total="99999999999999.99")
+                          + _row("invoice", good, "draft", ""))
+    assert bad in html and "99999999999999.99" in html, html
+    assert await _doc(client, auth, bad) == {}
+    assert (await _doc(client, auth, good)).get("total") == 100
+
+
 # N4: other systems export an open document as "Unpaid" or "Overdue". Overdue is never a
 # stored status (it is read from the due date), and both mean the whole total is still owed,
 # so both import as awaiting_payment and are checked and booked exactly as it is.

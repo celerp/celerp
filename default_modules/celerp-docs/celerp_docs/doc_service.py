@@ -39,7 +39,7 @@ def _source_rate(value, *, invert: bool = False):
         rate = checked_exchange_rate(to_decimal(1) / raw) if invert else raw
     except (ArithmeticError, TypeError, ValueError):
         return None
-    return to_stored_float(rate)
+    return float(rate)
 
 
 # WooCommerce order statuses whose import issues the invoice, posting revenue and

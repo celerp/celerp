@@ -2845,7 +2845,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 value = None  # blanking an optional price/cost cell = clear it (issue #202)
             else:
                 try:
-                    value = float(value)
+                    value = api.typed_amount(value)
+                except APIError as e:
+                    return await _refused_cell(request, entity_id, field, error_message(e), raw_str)
                 except (ValueError, TypeError):
                     # Return editable cell with error so user can correct without a page reload.
                     cell_type = "number" if field == "quantity" else "money"
@@ -4410,7 +4412,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     await api.patch_item(token, entity_id, {conventional_key: {"old": item_for_price.get(conventional_key), "new": None}})
                     continue
                 try:
-                    price = float(val)
+                    price = api.typed_amount(val)
                 except ValueError:
                     continue
                 await api.set_item_price(token, entity_id, pl_name, price)

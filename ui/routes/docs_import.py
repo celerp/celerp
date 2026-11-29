@@ -71,11 +71,13 @@ _DOC_IMPORT_LABEL_KEYS = {
 
 
 def _number(row: dict, key: str) -> float | None:
+    """A figure in the file read as typed (api.typed_amount): blank or no number is None, a
+    figure no float keeps exactly raises the API's refusal naming it (APIError)."""
     raw = str(row.get(key, "")).strip()
     if not raw:
         return None
     try:
-        return float(raw)
+        return api.typed_amount(raw)
     except ValueError:
         return None
 
@@ -90,45 +92,55 @@ def _group_documents(rows: list[dict]) -> OrderedDict:
         if not doc_type or not doc_number:
             continue
         key = (doc_type, doc_number)
-        if key not in doc_map:
-            doc_map[key] = {
-                "doc_type": doc_type,
-                "doc_number": doc_number,
-                "issue_date": str(r.get("date", "")).strip() or None,
-                "due_date": str(r.get("due_date", "")).strip() or None,
-                "contact_name": str(r.get("contact_name", "")).strip() or None,
-                "total": _number(r, "total") or 0.0,
-                "status": str(r.get("status", "")).strip().lower() or "draft",
-                "line_items": [],
-            }
-            outstanding = _number(r, "amount_outstanding")
-            if outstanding is not None:
-                doc_map[key]["amount_outstanding"] = outstanding
-        line_sku = str(r.get("line_sku", "")).strip()
-        line_total = _number(r, "line_total_price")
-        if line_sku or line_total:
-            line: dict = {}
-            if line_sku:
-                line["sku"] = line_sku
-            if str(r.get("line_barcode", "")).strip():
-                line["barcode"] = str(r.get("line_barcode", "")).strip()
-            if str(r.get("line_stone_type", "")).strip():
-                line["description"] = str(r.get("line_stone_type", "")).strip()
-            wt = _number(r, "line_weight_ct")
-            if wt:
-                line["weight"] = wt
-            qty = _number(r, "line_qty")
-            line["quantity"] = qty if qty is not None else 1.0
-            up = _number(r, "line_unit_price")
-            if up:
-                line["unit_price"] = up
-            if line_total:
-                line["line_total"] = line_total
-            cost = _number(r, "line_cost_basis")
-            if cost:
-                line["cost_basis"] = cost
-            doc_map[key]["line_items"].append(line)
+        try:
+            _group_row(doc_map, key, r)
+        except APIError as e:  # a figure the books cannot keep as typed: the document is refused
+            doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
+            doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
     return doc_map
+
+
+def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
+    """Add one spreadsheet row to its document in ``doc_map``."""
+    doc_type, doc_number = key
+    if key not in doc_map:
+        doc_map[key] = {
+            "doc_type": doc_type,
+            "doc_number": doc_number,
+            "issue_date": str(r.get("date", "")).strip() or None,
+            "due_date": str(r.get("due_date", "")).strip() or None,
+            "contact_name": str(r.get("contact_name", "")).strip() or None,
+            "total": _number(r, "total") or 0.0,
+            "status": str(r.get("status", "")).strip().lower() or "draft",
+            "line_items": [],
+        }
+        outstanding = _number(r, "amount_outstanding")
+        if outstanding is not None:
+            doc_map[key]["amount_outstanding"] = outstanding
+    line_sku = str(r.get("line_sku", "")).strip()
+    line_total = _number(r, "line_total_price")
+    if line_sku or line_total:
+        line: dict = {}
+        if line_sku:
+            line["sku"] = line_sku
+        if str(r.get("line_barcode", "")).strip():
+            line["barcode"] = str(r.get("line_barcode", "")).strip()
+        if str(r.get("line_stone_type", "")).strip():
+            line["description"] = str(r.get("line_stone_type", "")).strip()
+        wt = _number(r, "line_weight_ct")
+        if wt:
+            line["weight"] = wt
+        qty = _number(r, "line_qty")
+        line["quantity"] = qty if qty is not None else 1.0
+        up = _number(r, "line_unit_price")
+        if up:
+            line["unit_price"] = up
+        if line_total:
+            line["line_total"] = line_total
+        cost = _number(r, "line_cost_basis")
+        if cost:
+            line["cost_basis"] = cost
+        doc_map[key]["line_items"].append(line)
 
 
 # Document types whose money the import books (receivable or payable), and the statuses a
@@ -328,7 +340,7 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
         company = await api.get_company(token)
     except APIError:
         company = {}
-    docs = list(_group_documents(rows).values())
+    docs = [d for d in _group_documents(rows).values() if "refusal" not in d]
     submitted = form or {}
     parts = [part for part in (_treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
                                await _fund_choice(token, docs, company, submitted)) if part]
@@ -883,7 +895,7 @@ def setup_routes(app):
         refused: list[str] = []
         for (doc_type, doc_number), data in _group_documents(rows).items():
             chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, doc_number=doc_number)) or "")
-            refusal = _status_refusal(data, chosen)
+            refusal = data.get("refusal") or _status_refusal(data, chosen)
             if refusal:
                 refused.append(refusal)
                 continue

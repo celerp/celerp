@@ -1171,9 +1171,11 @@ def setup_routes(app):
         if not bank_name or not account_number:
             return P(t("acct.bank_name_and_account_number_are_required"), cls="error-banner")
         try:
-            opening_balance = float(opening_balance_raw)
+            opening_balance = api.typed_amount(opening_balance_raw)
         except ValueError:
             return P(t("acct.opening_balance_must_be_a_number"), cls="error-banner")
+        except APIError as e:
+            return P(error_message(e), cls="error-banner")
         rate_raw = str(form.get("rate", "")).strip()
         try:
             rate = float(rate_raw) if rate_raw else None

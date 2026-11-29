@@ -28,8 +28,6 @@ CURRENCY_DP: dict[str, int] = {
     "CLF": 4,
 }
 DEFAULT_DP: int = 2
-# The finest unit any currency keeps: the last unit to_stored_float checks a value to.
-_FINEST_UNIT: Decimal = Decimal(1).scaleb(-max(*CURRENCY_DP.values(), DEFAULT_DP))
 
 _MoneyInput = Union[float, str, int, Decimal, None]
 
@@ -46,11 +44,12 @@ def round_basis(v: _MoneyInput) -> float:
 
 # Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant
 # digits exactly, and some longer ones. to_stored_float is the one storage check: an amount is
-# stored when it is a finite number below MAX_AMOUNT that the float keeps to its last unit (never
-# finer than the finest currency's);
-# anything else is refused, never stored short. Rounding (round_money) and reading never refuse:
-# a total or balance of stored amounts is shown whatever its size. Request bodies take their
-# bound from here (celerp.schemas.numbers).
+# stored when it is a finite number below MAX_AMOUNT that the float reads back as exactly; anything
+# else is refused, never stored short. A typed amount reaches it as typed (typed_float reads a
+# request's numbers from their text), a computed one rounded to its currency (round_money), so
+# neither is changed on the way in. Rounding (round_money) and reading never refuse: a total or
+# balance of stored amounts is shown whatever its size. Request bodies take their bound from here
+# (celerp.schemas.numbers).
 MONEY_DIGITS: int = 15
 MAX_AMOUNT: Decimal = Decimal(10) ** MONEY_DIGITS
 
@@ -104,20 +103,30 @@ def money_text(v: _MoneyInput, currency: str) -> str:
     return str(round_money(v, currency))
 
 
-def to_stored_float(v: Decimal, shown: _MoneyInput = None) -> float:
-    """Convert a rounded Decimal to float for JSON storage: the one storage check.
+def _float_keeps(d: Decimal) -> bool:
+    """Whether the float of ``d`` reads back (to_decimal) as exactly ``d``."""
+    return Decimal(repr(float(d))) == d
 
-    Call it on an amount rounded by round_money(). The explicit wrapper makes every storage
-    boundary searchable in code. A value that is not finite, not below MAX_AMOUNT, or that the
-    float would not keep to its last unit is refused, naming ``shown`` (the figure as entered,
-    when ``v`` was converted from it) or ``v``. The last unit is never finer than the finest
-    currency's (_FINEST_UNIT): a value carried to more places than that is checked to it.
+
+def typed_float(text: str) -> float:
+    """A number as typed (its text, as a request carries it) as the float that keeps it; a figure
+    no float reads back as exactly is refused naming it, never changed on the way in."""
+    d = Decimal(text)
+    if d.is_finite() and not _float_keeps(d):
+        raise unstorable_refusal(d)
+    return float(d)
+
+
+def to_stored_float(v: Decimal, shown: _MoneyInput = None) -> float:
+    """Convert an amount to float for JSON storage: the one storage check.
+
+    Call it on a typed amount as typed or on a computed amount rounded by round_money(). The
+    explicit wrapper makes every storage boundary searchable in code. A value that is not finite,
+    not below MAX_AMOUNT, or that the float would not read back as exactly is refused, naming
+    ``shown`` (the figure as entered, when ``v`` was converted from it) or ``v``.
     """
     d = to_decimal(v)
-    if not d.is_finite() or abs(d) >= MAX_AMOUNT:
-        raise unstorable_refusal(v if shown is None else shown)
-    unit = max(Decimal(1).scaleb(min(d.as_tuple().exponent, 0)), _FINEST_UNIT)
-    if Decimal(repr(float(d))).quantize(unit, ROUND_HALF_UP) != d.quantize(unit, ROUND_HALF_UP):
+    if not d.is_finite() or abs(d) >= MAX_AMOUNT or not _float_keeps(d):
         raise unstorable_refusal(v if shown is None else shown)
     return float(d)
 
@@ -178,11 +187,13 @@ def round_exchange_rate(v: _MoneyInput) -> Decimal:
 
 
 def checked_exchange_rate(v: _MoneyInput) -> Decimal:
-    """A rate ready to store, or ValueError if the value is not a usable rate.
+    """A rate ready to store (as its float), or ValueError if the value is not a usable rate.
 
     Every door that accepts a rate goes through here, so one rate is one stored
     fact whichever way it arrived: entered on a document, on a payment, or on a
-    manual journal line.
+    manual journal line. A rate is a ratio, not an amount: to_stored_float does not
+    judge it, as twelve places on a rate of a thousand or more are more digits than
+    any float keeps.
 
     A rate multiplies every amount it converts, so zero, negative and non-finite
     are not slow paths, they are wrong answers. A zero rate posts a foreign

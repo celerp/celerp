@@ -383,7 +383,7 @@ def _journal_record(
                     "fx_debit": to_stored_float(line.fx_debit) if line.fx_debit else None,
                     "fx_credit": to_stored_float(line.fx_credit) if line.fx_credit else None,
                     "fx_currency": line.fx_currency.upper(),
-                    "fx_rate": to_stored_float(line.fx_rate),
+                    "fx_rate": float(line.fx_rate),
                 }
             if line.contact_external_id:
                 if line.contact_external_id not in contacts:
@@ -409,7 +409,7 @@ def _journal_record(
                    "credit": amount if side == "credit" else 0.0}
             if currency != base:
                 leg |= {f"fx_{side}": to_stored_float(round_money(native, currency)), "fx_currency": currency,
-                        "fx_rate": to_stored_float(implied_rate(moved, native))}
+                        "fx_rate": float(implied_rate(moved, native))}
             legs.append(leg)
         data = {
             "memo": f"Transfer {record.source_ref or record.source_external_id}",

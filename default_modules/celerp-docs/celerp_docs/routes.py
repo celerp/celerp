@@ -166,7 +166,7 @@ def _stored_conversion_rate(v: float | None) -> float | None:
     if v is None:
         return v
     try:
-        return to_stored_float(checked_exchange_rate(v))
+        return float(checked_exchange_rate(v))
     except ValueError as exc:
         raise ValueError(f"conversion_rate {exc}") from exc
 
@@ -2558,7 +2558,7 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
             if value in (None, ""):
                 return None
             try:
-                return to_stored_float(checked_exchange_rate(value))
+                return float(checked_exchange_rate(value))
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=catalog_refusal("error.rate_invalid", raw=value)) from exc
         return value
@@ -8102,11 +8102,12 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
         settles = charging.settles(row.state, rate, currency) if charging and all_returned else None
         payable = await auto_je.create_for_supplier_return(
             session, company_id=company_id, user_id=user.id, doc_id=entity_id, return_key=key,
-            goods=goods, billed=billed, gain=to_stored_float(gain), loss=to_stored_float(restated_loss),
+            goods=goods, billed=billed, gain=to_stored_float(round_money(gain, currency)),
+            loss=to_stored_float(round_money(restated_loss, currency)),
             landed_by_account={code: value - round_money(goods_off.get(code, 0.0), currency)
                                for code, value in lot_moved.items()},
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,
-                                          tax=to_stored_float(tax), settles=settles and settles[1],
+                                          tax=to_stored_float(round_money(tax, currency)), settles=settles and settles[1],
                                           owed=charging.owed(row.state, rate, currency) if charging else None),
         )
         # What the document owes falls by what the return took off it, in the document's

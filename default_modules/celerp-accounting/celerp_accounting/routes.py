@@ -3454,7 +3454,7 @@ def _money_line(fields: dict, currency: str, rate: Decimal | None, amount: Decim
     if rate is not None:
         line.update({"fx_debit": to_stored_float(amount) if debit else None,
                      "fx_credit": None if debit else to_stored_float(amount),
-                     "fx_currency": currency, "fx_rate": to_stored_float(rate)})
+                     "fx_currency": currency, "fx_rate": float(rate)})
     return line
 
 

@@ -2334,9 +2334,11 @@ def setup_routes(app):
             except ValueError:
                 qty = 1
             try:
-                unit_price = float(price_str) if price_str else None
+                unit_price = api.typed_amount(price_str) if price_str else None
             except ValueError:
                 unit_price = None
+            except APIError as e:
+                return _J({"error": error_message(e)}, status_code=e.status)
             try:
                 discount_pct = float(disc_str) if disc_str else 0
             except ValueError:
@@ -3682,15 +3684,15 @@ def setup_routes(app):
             return JSONResponse({"error": "Invalid expected_version"}, status_code=400)
         # The lines, the header discount and the document taxes are inputs; the API computes the
         # document's subtotal, discount amount, taxes and total from them.
-        patch_data = {"line_items": [_local_fund(li) for li in body.get("line_items", [])]}
-        # Always sent (0 clears it) so removing a discount sticks.
-        if "discount" in body:
-            patch_data["discount"] = float(body.get("discount") or 0)
-            patch_data["discount_type"] = body.get("discount_type") or "flat"
-        # An empty list clears them, so removing the last document tax sticks.
-        if "doc_taxes" in body:
-            patch_data["doc_taxes"] = body["doc_taxes"]
         try:
+            patch_data = {"line_items": [_typed_line(_local_fund(li)) for li in body.get("line_items", [])]}
+            # Always sent (0 clears it) so removing a discount sticks.
+            if "discount" in body:
+                patch_data["discount"] = api.typed_amount(body.get("discount") or 0)
+                patch_data["discount_type"] = body.get("discount_type") or "flat"
+            # An empty list clears them, so removing the last document tax sticks.
+            if "doc_taxes" in body:
+                patch_data["doc_taxes"] = body["doc_taxes"]
             result = await api.patch_doc(token, entity_id, patch_data, expected_version=expected_version)
         except APIError as e:
             if e.status == 401:
@@ -3886,7 +3888,7 @@ def setup_routes(app):
             form = await request.form()
             amount_str = str(form.get("amount", "0"))
             try:
-                amount = float(amount_str)
+                amount = api.typed_amount(amount_str)
             except ValueError:
                 amount = 0.0
             payment_date = str(form.get("payment_date", "")).strip() or None
@@ -4104,7 +4106,7 @@ def setup_routes(app):
         try:
             form = await request.form()
             try:
-                amount = float(str(form.get("amount", "0")))
+                amount = api.typed_amount(form.get("amount", "0"))
             except ValueError:
                 amount = 0.0
             try:
@@ -4168,7 +4170,7 @@ def setup_routes(app):
         try:
             form = await request.form()
             target_doc_id = str(form.get("target_doc_id", "")).strip()
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             date = str(form.get("date", "")).strip() or None
             await apply(token, entity_id, target_doc_id, amount, date, **submitted_operation_key(form))
         except APIError as e:
@@ -4193,7 +4195,7 @@ def setup_routes(app):
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
         try:
             form = await request.form()
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             date = str(form.get("date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
@@ -4283,7 +4285,7 @@ def setup_routes(app):
         try:
             form = await request.form()
             doc_ids = [v.strip() for v in form.getlist("doc_ids") if v.strip()]
-            amount = float(form.get("amount", 0))
+            amount = api.typed_amount(form.get("amount", 0))
             payment_date = str(form.get("payment_date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
@@ -5464,7 +5466,8 @@ def setup_routes(app):
             # Save only the submitted page slice: the server replaces the stored window
             # [offset, offset+original_count) under a row lock and recomputes totals from the full
             # merged array, so off-page rows are never disturbed and a shorter page truncates.
-            result = await api.patch_list_line_page(token, entity_id, page, offset, original_count, expected_version)
+            result = await api.patch_list_line_page(token, entity_id, [_typed_line(li) for li in page], offset,
+                                                    original_count, expected_version)
         except APIError as e:
             if e.status == 401:
                 raise
@@ -7708,6 +7711,13 @@ async def _doc_fund_open(token: str, doc: dict, settings: dict) -> dict | None:
         if e.status == 401:
             raise
         return None
+
+
+def _typed_line(line):
+    """A line as the editor sent it, its price read from the text typed (api.typed_amount)."""
+    if isinstance(line, dict) and isinstance(line.get("unit_price"), str):
+        return {**line, "unit_price": api.typed_amount(line["unit_price"])}
+    return line
 
 
 def _local_fund(line):
@@ -10319,7 +10329,8 @@ function _celerpCollectLines() {
         const sku = row.querySelector('[data-name="sku"]')?.value;
         const qty = _celerpReadQuantity(row);
         const unitEl = row.querySelector('[data-name="unit"]'); const unit = unitEl ? (unitEl.value || unitEl.dataset.unit || '').trim() : '';
-        const price = parseFloat(row.querySelector('[data-name="unit_price"]')?.value || 0);
+        const priceText = (row.querySelector('[data-name="unit_price"]')?.value || '').trim();
+        const price = parseFloat(priceText || 0);
         const discPct = parseFloat(row.querySelector('[data-name="discount_pct"]')?.value || 0);
         const rate = _celerpTaxRate(row);
         const hsCode = row.querySelector('[data-name="hs_code"]')?.value || null;
@@ -10355,7 +10366,8 @@ function _celerpCollectLines() {
             const lineTotalEl = row.querySelector('.line-total');
             const discounted = lineTotalEl ? (parseFloat(lineTotalEl.value) || 0) : qty * price * (1 - discPct / 100);
             lines.push({line_id: _celerpRowLineId(row), description: desc || '', sku: sku || '', quantity: qty, unit,
-                         unit_price: price, discount_pct: discPct, tax_rate: rate, taxes: _celerpLineTaxes(row),
+                         // The price as typed: the server reads it from its text, never a float's neighbour.
+                         unit_price: priceText !== '' && !isNaN(Number(priceText)) ? priceText : price, discount_pct: discPct, tax_rate: rate, taxes: _celerpLineTaxes(row),
                          line_total: discounted, hs_code: hsCode || undefined,
                          country_of_origin: countryOfOrigin || undefined,
                          entity_id: entityId || undefined,
@@ -10531,7 +10543,7 @@ async function _celerpRefreshHeldBadges() {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(Object.assign({line_items: sent, offset: _CELERP_LINE_OFFSET,
             original_count: _CELERP_ORIGINAL_COUNT,
-            discount: hd.value, discount_type: hd.type,
+            discount: hd.value > 0 ? document.getElementById('doc-discount-value').value.trim() : 0, discount_type: hd.type,
             expected_version: _celerpEntityVersion},
             _docTaxesState ? {doc_taxes: JSON.parse(_docTaxesState.value || '[]').filter(x => x !== null)} : {}))
     });

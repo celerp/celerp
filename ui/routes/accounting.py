@@ -309,7 +309,8 @@ def setup_routes(app):
             # the columns existed: no currency key, no rate key. Same for a line
             # nobody named and the contact key.
             entries = [
-                {"account": l["account"], "debit": float(l["debit"] or 0), "credit": float(l["credit"] or 0),
+                {"account": l["account"], "debit": api.typed_amount(l["debit"] or 0),
+                 "credit": api.typed_amount(l["credit"] or 0),
                  **({"contact": l["contact"]} if l["contact"] else {}),
                  **({"currency": l["currency"]} if l["currency"] else {}),
                  **({"rate": float(l["rate"])} if l["rate"] else {}),
@@ -322,6 +323,8 @@ def setup_routes(app):
                 error = t("acct.err_amounts_numeric")
         except ValueError:
             error = t("acct.err_amounts_numeric")
+        except APIError as e:
+            error = api.error_message(e)
 
         if error is None:
             try:
