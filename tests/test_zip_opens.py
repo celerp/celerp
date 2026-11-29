@@ -46,8 +46,10 @@ PREFLIGHT_CALLERS = {
     "celerp/importers/adapters/exports/files.py:_members": ("scan", "scan:xero", "scan:quickbooks_online"),
     "celerp/importers/adapters/odoo/dump.py:__init__": ("scan:odoo",),
     "celerp/importers/adapters/sage50/book.py:_members": ("scan:sage50",),
-    # Detection runs every adapter, so the plain scan way above probes this open too.
+    "celerp/importers/adapters/express/adapter.py:_zip_files": ("scan:express",),
+    # Detection runs every adapter, so the plain scan way above probes these opens too.
     "celerp/importers/adapters/sage50/book.py:matches": (),
+    "celerp/importers/adapters/express/adapter.py:matches": (),
     "celerp/modules/importer.py:install_from_zip": ("install_from_zip",),
     "celerp/services/company_backup.py:read_backup": ("read_backup",),
     f"{ATTACHMENTS}:bulk_attach_files": ("files/bulk",),
