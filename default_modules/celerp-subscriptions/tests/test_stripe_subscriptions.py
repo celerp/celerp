@@ -276,6 +276,31 @@ async def test_takeover_bills_from_next_period(stripe_company, subscriptions_run
     assert celerp_bills and min(d["service_start"] for d in celerp_bills) >= "2026-04-01"
 
 
+async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(stripe_company, subscriptions_running, monkeypatch):
+    import re
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    def binding_of(html: str) -> str:
+        return re.search(r'name="binding" value="([^"]+)"', html).group(1)
+
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    assert panel.status_code == 200 and "1 Apr 2026" in panel.text
+    form = {"owner": "celerp", "mode": "manual_due", "idempotency_key": str(uuid.uuid4())}
+
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-05-01T00:00:00")
+    moved = await co.ui.post(f"/subscriptions/{eid}/billing-owner", data={**form, "binding": binding_of(panel.text)})
+    assert moved.status_code == 200 and DIFFERS in moved.text and "1 May 2026" in moved.text
+    assert co.relay.writes() == []
+
+    done = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
+                            data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(moved.text)})
+    assert done.status_code == 204 and done.headers["HX-Redirect"] == f"/subscriptions/{eid}"
+    assert (await agreement_of(co, "sub_1"))["stripe_until"] == "2026-05-01"
+    assert [c["cancel"] for c in co.relay.writes()] == [True]
+
+
 async def test_takeover_reverse_before_date(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")

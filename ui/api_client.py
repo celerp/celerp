@@ -2333,6 +2333,12 @@ async def subscription_action(token: str, entity_id: str, action: str, body: dic
         return _raise(await c.post(f"/subscriptions/{entity_id}/{action}", json=body)).json()
 
 
+async def subscription_billing_owner(token: str, entity_id: str, body: dict) -> dict:
+    """Preview (dry_run) or confirm who bills an agreement imported from Stripe."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/subscriptions/{entity_id}/billing-owner", json=body)).json()
+
+
 async def amend_subscription(token: str, entity_id: str, body: dict) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/subscriptions/{entity_id}/amend", json=body)).json()
