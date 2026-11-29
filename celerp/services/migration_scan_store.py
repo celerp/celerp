@@ -379,7 +379,8 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched:
     except OSError as exc:
         raise _unreadable(artifacts) from exc
     if adapter is None:
-        raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(registry.list_adapters())))
+        # The Xero snapshot is never an upload: Celerp fetches it by the Xero sign-in.
+        raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(a for a in registry.list_adapters() if a.key != XERO)))
     if adapter.key == XERO and not fetched:
         raise ScanStoreError(422, t(XERO_UPLOADED))
     return adapter

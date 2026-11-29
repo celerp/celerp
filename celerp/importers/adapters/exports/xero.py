@@ -27,6 +27,7 @@ from celerp.importers.adapters.exports.book import (
     PARTY_SIGN, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import money
+from celerp.services.money import round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "xero"
@@ -394,7 +395,7 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> Non
 
 def _aged(book: Book, rates: dict[str, Decimal]) -> None:
     """What each customer and supplier owes as at the last journal, from the open documents at
-    the rate Xero states on each."""
+    the rate Xero states on each, each document's base amount rounded to the base currency."""
     if not book.journals:
         return
     on = book.journals[-1].date
@@ -404,7 +405,7 @@ def _aged(book: Book, rates: dict[str, Decimal]) -> None:
         if doc.status != "posted" or not doc.amount_due:
             continue
         rate = rates[doc.key] if book.is_foreign(doc.currency) else Decimal(1)
-        base = money(format(doc.amount_due / rate, "f")) if rate else doc.amount_due
+        base = round_money(doc.amount_due / rate, book.base) if rate else doc.amount_due
         side = "receivable" if doc.sales else "payable"
         owed[side][doc.contact] += PARTY_SIGN[doc.doc_type] * base
     for side, values in owed.items():

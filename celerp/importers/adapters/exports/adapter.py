@@ -151,4 +151,4 @@ class QuickBooksOnlineAdapter(BookSourceAdapter):
     accepts_key = "migration.qbo_accepts"
     read = staticmethod(qbo.read_qbo)
     matches = staticmethod(qbo.matches)
-    artifact_specs = (ArtifactSpec("export_zip", "QuickBooks Online export (.zip)", (".zip",), files.LIMITS.file_bytes),)
+    artifact_specs = (ArtifactSpec("export_zip", "QuickBooks Online export", (".zip",), files.LIMITS.file_bytes),)

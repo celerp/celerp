@@ -352,7 +352,7 @@ async def test_snapshot_journals_offset_paging_ends(real_engine, real_client, re
     assert journals == expected and journals[0] == {"offset": "0"} and len(journals) == 18
 
     # A journal count that is a whole number of pages ends at the empty read after it.
-    books.journals = books.journals[:200]
+    books.journals = sorted(books.journals, key=lambda j: j.number)[:200]
     relay.held = build.records(books)
     relay.reads.clear()
     _, _, other = await _company_owner(real_engine, "other@example.com")
@@ -590,6 +590,10 @@ async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir
 
     async def refused(path: str, **kw) -> None:
         r = await real_client.post(path, files=multipart(("xero-snapshot.json", data)), **kw)
+        if path.endswith("several"):  # each file of a Move several companies upload is answered on its own
+            items = r.json()["items"]
+            assert r.status_code == 200 and len(items) == 1 and UPLOADED in refusal_text(items[0]["error"]), r.text
+            return
         assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, r.text)
 
     await refused("/migrations/bootstrap/scan")
@@ -600,6 +604,16 @@ async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir
     await _companyless(real_client, real_engine)
     await refused("/migrations/start-company/scan", headers=_basic())
     assert _snapshot_files(data_dir) == []
+
+
+async def test_files_accepted_for_an_upload_leave_out_the_xero_snapshot(real_client, data_dir):
+    """An upload no reader knows lists what can be uploaded: each file once, and never the Xero
+    snapshot, which Celerp only ever fetches by the Xero sign-in."""
+    r = await real_client.post("/migrations/bootstrap/scan", files=multipart(("notes.txt", b"call the bank\n")))
+    assert r.status_code == 422, r.text
+    detail = refusal_text(r.json()["detail"])
+    assert "QuickBooks Online export (.zip)" in detail and "(.zip) (.zip)" not in detail, detail
+    assert "Xero" not in detail, detail
 
 
 # ── One machine ──────────────────────────────────────────────────────────────

@@ -522,10 +522,10 @@ def recognition_peak(monkeypatch) -> list[int]:
     peaks: list[int] = []
     recognise = store._recognise
 
-    def traced(*args):
+    def traced(*args, **kwargs):
         tracemalloc.start()
         try:
-            return recognise(*args)
+            return recognise(*args, **kwargs)
         finally:
             peaks.append(tracemalloc.get_traced_memory()[1])
             tracemalloc.stop()
