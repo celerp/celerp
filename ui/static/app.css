@@ -2754,8 +2754,8 @@ th.cell--right { text-align: right !important; }
 .ai-dropzone {
   border: 2px dashed var(--c-accent);
   border-radius: var(--radius);
-  padding: 1.5rem 1rem;
-  margin-bottom: 1.25rem;
+  padding: var(--spacing-lg) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
   color: var(--c-accent);
   font-size: 0.95rem;
   font-weight: 600;
@@ -2766,12 +2766,15 @@ th.cell--right { text-align: right !important; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--spacing-sm);
 }
 
+.ai-dropzone--over { background: var(--c-bg2); }
+.ai-dropzone .file-camera-btn { min-height: var(--control-h); }
+.ai-dropzone .files-notice:empty { display: none; }
 .ai-dropzone__icon {
   font-size: 1.5rem;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--spacing-xs);
 }
 .ai-dropzone__sub {
   font-size: 0.75rem;
