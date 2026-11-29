@@ -6,6 +6,7 @@ company the fixture builds (tests/fixtures/express/build.py), never taken from t
 
 from __future__ import annotations
 
+import io
 import random
 import shutil
 import struct
@@ -465,6 +466,37 @@ def test_express_zip_tables_past_the_held_limit_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
     assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_express_member_too_large",
                                                                    name=tables[-1].filename)
+
+
+def test_express_zip_directory_past_the_budget_refused_unopened(tmp_path, monkeypatch):
+    """A zipped company folder whose directory would take more than opening it may hold is refused
+    by name from its end records, before zipfile builds an entry for any member."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.express import adapter as express_adapter
+
+    def unopened(*args, **kwargs):
+        raise AssertionError("the zip was opened")
+
+    data = build.folder_zip()
+    monkeypatch.setattr(tabular, "ZIP_METADATA_BUDGET", 100)
+    monkeypatch.setattr(express_adapter.zipfile, "ZipFile", unopened)
+    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_export_archive_too_large",
+                                                                   name="SIAMPAPER.zip")
+
+
+def test_express_zip_whose_tables_do_not_unpack_refused_as_no_company_folder(tmp_path):
+    """Every member stored with a compression method zipfile does not know: refused as not a
+    company folder, never a server error."""
+    data = bytearray(build.folder_zip())
+    with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:
+        locals_, start = [i.header_offset for i in z.infolist()], z.start_dir
+    for offset in locals_:
+        struct.pack_into("<H", data, offset + 8, 99)
+    at = data.find(b"PK\x01\x02", start)
+    while at != -1:
+        struct.pack_into("<H", data, at + 10, 99)
+        at = data.find(b"PK\x01\x02", at + 46)
+    assert _refused(_tables, tmp_path, bytes(data), "SIAMPAPER.zip") == t("migration.err_express_not_folder")
 
 
 def test_express_zip_ratio_bomb_refused(tmp_path, monkeypatch):
