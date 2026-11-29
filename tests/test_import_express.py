@@ -146,6 +146,13 @@ def test_lzw_decode_stops_at_declared_size():
         lzw.decode(b"\x1f\x8b\x08" + build.compress(b"hello")[3:], 5)
     with pytest.raises(ValueError):
         lzw.decode(build.compress(b"hello world"), 20)
+    # A gzip magic on an otherwise good stream, and flags without block mode or past 12 bits.
+    good = build.compress(b"hello")
+    with pytest.raises(ValueError, match="not a compress stream"):
+        lzw.decode(b"\x1f\x8b" + good[2:], 5)
+    for flags in (0x0C, 0x8D):
+        with pytest.raises(ValueError, match="flags"):
+            lzw.decode(good[:2] + bytes([flags]) + good[3:], 5)
 
 
 # ── The .5 container ──────────────────────────────────────────────────────────
