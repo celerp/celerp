@@ -106,6 +106,19 @@ def subscription(sid: str = "sub_1", *, interval: str = "month", count: int = 1,
             "items": {"object": "list", "data": items or [item], "has_more": False}}
 
 
+def payout(pid: str = "po_1", *, amount: int = 5000, currency: str = "usd", arrival: str = "2026-03-12T00:00:00",
+           status: str = "paid", created: str | None = None) -> dict:
+    """A payout from the Stripe balance to the account's bank, arriving on ``arrival``."""
+    return {"id": pid, "object": "payout", "amount": amount, "currency": currency,
+            "arrival_date": epoch(arrival), "status": status, "created": epoch(created or arrival)}
+
+
+def balance_txn(tid: str, net: int, at: str, *, currency: str = "usd", kind: str = "charge") -> dict:
+    """A movement of the Stripe balance (``net`` after fees) made at ``at``."""
+    return {"id": tid, "object": "balance_transaction", "amount": net, "net": net, "currency": currency,
+            "created": epoch(at), "type": kind}
+
+
 def event(etype: str, obj: dict, at: str) -> dict:
     return {"id": f"evt_{uuid.uuid4().hex[:12]}", "object": "event", "type": etype,
             "created": epoch(at), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}

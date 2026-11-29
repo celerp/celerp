@@ -1,0 +1,452 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: MIT
+"""Stripe payouts and the Stripe balance in the books. Each paid payout posts one transfer
+from the Stripe balance bank to the bank payouts go to, on its arrival date, keyed on the
+payout so a re-sync never posts it twice; a payout that fails after posting is reversed once.
+Payouts wait, listed, while accounting is off, a bank is missing or neither bank holds the
+payout's currency; a foreign currency with no rate refuses with the books' FX reason.
+
+The Stripe balance at the import-from date is offered as the Stripe bank's opening figure and
+posted only when the person selects Set as opening balance. The figure and date come from the
+invariant (the books balance of the Stripe bank equals the balance Stripe reports, counting the
+card payments the bank already holds once), never from the request as sent; every refusal of
+the opening route shows on the card; Undo restores the old figure. Settings > Payments edits
+both accounts in place.
+
+The relay and the Stripe account behind it are stand-ins (stripe_connector_support); the
+banks, transfers and opening entries run for real on the database."""
+from __future__ import annotations
+
+import html
+import json
+import re
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "celerp-subscriptions" / "tests"))
+from agreement_kit import freeze_instant  # noqa: E402
+
+from migration_support import maker, real_client, real_engine  # noqa: E402,F401
+from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
+    balance_txn, payout, reasons, stripe_company, stripe_relay, sync, turned_on,
+)
+
+pytestmark = pytest.mark.asyncio
+
+IMPORT_FROM = "2026-03-01"
+TODAY = "2026-03-20"
+CHOOSE_BANKS = "Choose bank accounts for Stripe payouts"
+ACCOUNTING_OFF = "Accounting is off; turn it on to post Stripe payouts"
+SET_OPENING = "Set as opening balance"
+UNAVAILABLE = "not available right now"
+STALE = "The Stripe balance changed since this page opened. Check the new figure, then try again."
+DEFAULT_DEPOSIT = "Default deposit account"
+
+
+def _on_day(monkeypatch, day: str) -> None:
+    """The company's business day (UTC+7) is ``day``."""
+    freeze_instant(monkeypatch, datetime.fromisoformat(day).replace(hour=5, tzinfo=timezone.utc))
+
+
+def _text(key: str, **params) -> str:
+    from ui.i18n import t
+    return str(t(key, **params))
+
+
+def _message(r) -> str:
+    detail = r.json()["detail"]
+    return detail.get("message", "") if isinstance(detail, dict) else str(detail)
+
+
+@pytest.fixture
+def accounting_running(monkeypatch):
+    from test_helpers import mark_running
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+
+
+async def _chart(co) -> None:
+    """The chart and posting accounts a new company gets (a migration-staged company starts
+    without them)."""
+    from celerp_accounting.routes import seed_chart_of_accounts_hook
+    async with maker(co.engine)() as s:
+        await seed_chart_of_accounts_hook(session=s, company_id=uuid.UUID(co.cid))
+        await s.commit()
+
+
+async def _bank(co, name: str, number: str, currency: str = "USD") -> dict:
+    r = await co.api.post("/accounting/bank-accounts", headers=co.headers, json={
+        "bank_name": name, "account_number": number, "bank_type": "checking",
+        "currency": currency, "opening_balance": 0})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _books(co, **values):
+    return await co.api.patch("/companies/me/books", headers=co.headers, json=values)
+
+
+async def _setup(co, monkeypatch, *, currency: str = "USD", payout_bank: bool = True):
+    """A Stripe balance bank (the deposit account) and an operating bank payouts go to;
+    Stripe turned on with import-from on IMPORT_FROM, the day moved on to TODAY."""
+    _on_day(monkeypatch, IMPORT_FROM)
+    await _chart(co)
+    stripe_bank = await _bank(co, "Stripe balance", "STRIPE", currency)
+    operating = await _bank(co, "Operating", "0001", currency)
+    values = {"stripe_deposit_account": stripe_bank["chart_account_code"], "opening_balance_date": IMPORT_FROM}
+    if payout_bank:
+        values["stripe_payout_bank"] = operating["chart_account_code"]
+    r = await _books(co, **values)
+    assert r.status_code == 200, r.text
+    await turned_on(co)
+    _on_day(monkeypatch, TODAY)
+    return stripe_bank, operating
+
+
+async def _balance(co, bank: dict, on: str = TODAY) -> float:
+    r = await co.api.get(f"/accounting/ledger/{bank['chart_account_code']}", headers=co.headers,
+                         params={"date_to": on})
+    assert r.status_code == 200, r.text
+    return r.json()["closing_balance"]
+
+
+# ── Payouts ──────────────────────────────────────────────────────────────────
+
+async def test_payout_posts_transfer(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000, arrival="2026-03-12T00:00:00"))
+
+    result = await sync(co, "journals")
+
+    assert result.ok, reasons(result)
+    assert await _balance(co, operating, "2026-03-11") == 0
+    assert await _balance(co, operating, "2026-03-12") == 50.0
+    assert await _balance(co, stripe_bank, "2026-03-12") == -50.0
+
+
+async def test_payout_resync_posts_once(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    _stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000))
+
+    assert (await sync(co, "journals")).ok
+    co.relay.change("payout.paid", co.relay.objects["po_1"], "2026-03-12T01:00:00")
+    assert (await sync(co, "journals")).ok
+    assert (await sync(co, "journals")).ok
+
+    assert await _balance(co, operating) == 50.0
+
+
+async def test_payout_failed_after_post_reverses(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000))
+    assert (await sync(co, "journals")).ok
+    assert await _balance(co, operating) == 50.0
+
+    co.relay.change("payout.failed", payout("po_1", amount=5000, status="failed"), "2026-03-14T00:00:00")
+    assert (await sync(co, "journals")).ok
+    assert (await sync(co, "journals")).ok
+
+    assert await _balance(co, operating) == 0
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_payouts_wait_while_accounting_off(stripe_company, accounting_running, monkeypatch):
+    import sqlalchemy as sa
+    from celerp.models.company import Company
+    from celerp.modules.registry import disable_for_company, enable_for_company
+    co = stripe_company
+    _stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000))
+
+    async def turn(on: bool):
+        async with maker(co.engine)() as s:
+            settings = await s.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(co.cid)))
+            settings = enable_for_company(settings, "celerp-accounting")[0] if on \
+                else disable_for_company(settings, "celerp-accounting")
+            await s.execute(sa.update(Company).where(Company.id == uuid.UUID(co.cid)).values(settings=settings))
+            await s.commit()
+
+    await turn(False)
+    first = await sync(co, "journals")
+    again = await sync(co, "journals")
+    assert ACCOUNTING_OFF in " ".join(reasons(first))
+    assert ACCOUNTING_OFF in " ".join(reasons(again))
+
+    await turn(True)
+    assert (await sync(co, "journals")).ok
+    assert (await sync(co, "journals")).ok
+    assert await _balance(co, operating) == 50.0
+
+
+async def test_payout_accounts_validated(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch, payout_bank=False)
+
+    r = await _books(co, stripe_payout_bank="4100")
+    assert r.status_code == 422, r.text
+    co.relay.add(payout("po_1", amount=5000))
+    missing = await sync(co, "journals")
+    assert CHOOSE_BANKS in " ".join(reasons(missing))
+    assert await _balance(co, stripe_bank) == 0
+
+    assert (await _books(co, stripe_payout_bank=operating["chart_account_code"])).status_code == 200
+    co.relay.gone("po_1")
+    co.relay.add(payout("po_2", amount=4000, currency="eur"))
+    other = await sync(co, "journals")
+    assert "Payout in EUR, bank holds USD" in " ".join(reasons(other))
+    assert await _balance(co, operating) == 0
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_payout_foreign_currency_without_rate_refused(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch, currency="EUR")
+    co.relay.add(payout("po_1", amount=5000, currency="eur"))
+
+    result = await sync(co, "journals")
+
+    fx = _text("acct.err_bank_rate_required", currency="EUR", base="USD")
+    assert fx in " ".join(reasons(result))
+    assert await _balance(co, operating) == 0
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_manual_transfer_unchanged(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    _on_day(monkeypatch, TODAY)
+    await _chart(co)
+    stripe_bank, operating = await _bank(co, "Stripe balance", "STRIPE"), await _bank(co, "Operating", "0001")
+    body = {"from_bank_id": stripe_bank["id"], "to_bank_id": operating["id"], "amount": 50.0,
+            "date": TODAY, "idempotency_key": uuid.uuid4().hex}
+
+    first = await co.api.post("/accounting/transfers", headers=co.headers, json=body)
+    again = await co.api.post("/accounting/transfers", headers=co.headers, json=body)
+
+    assert first.status_code == 200, first.text
+    assert again.status_code == 200 and again.json() == first.json()
+    assert await _balance(co, operating) == 50.0
+
+
+# ── The Stripe balance as the opening figure ─────────────────────────────────
+
+def _action(page_html: str, label: str) -> tuple[str, dict]:
+    """The hx-post target and hx-vals of the button labelled ``label``."""
+    for tag in re.findall(r"<button[^>]*>.*?</button>", page_html, flags=re.S):
+        if label in html.unescape(tag):
+            post = re.search(r'hx-post="([^"]+)"', tag)
+            vals = re.search(r"hx-vals='([^']+)'", tag) or re.search(r'hx-vals="([^"]+)"', tag)
+            assert post and vals, tag
+            return html.unescape(post.group(1)), json.loads(html.unescape(vals.group(1)))
+    raise AssertionError(f"no {label!r} button")
+
+
+async def _held_balance(co, monkeypatch, *, currency: str = "USD"):
+    """Stripe reports 250.00 (available plus pending) today; one card payment of 40.00 net came
+    in after import-from and the Stripe bank already holds it. At import-from Stripe held 210.00."""
+    stripe_bank, operating = await _setup(co, monkeypatch, currency=currency)
+    cur = currency.lower()
+    co.relay.balance = {"object": "balance", "available": [{"amount": 20000, "currency": cur}],
+                        "pending": [{"amount": 5000, "currency": cur}]}
+    co.relay.balance_transactions = [balance_txn("txn_1", 4000, "2026-03-10T03:00:00", currency=cur)]
+    if currency == "USD":
+        r = await co.api.post("/accounting/journal-entries", headers=co.headers, json={
+            "ts": "2026-03-10", "memo": "Card payment", "idempotency_token": uuid.uuid4().hex,
+            "entries": [{"account": stripe_bank["chart_account_code"], "debit": 40.0, "credit": 0.0},
+                        {"account": "4100", "debit": 0.0, "credit": 40.0}]})
+        assert r.status_code == 200, r.text
+    return stripe_bank, operating
+
+
+async def _card(co) -> str:
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert page.status_code == 200, page.text
+    return page.text
+
+
+async def test_stripe_opening_balance_offered_not_posted(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+
+    card = await _card(co)
+    assert "210.00" in card and SET_OPENING in card
+    assert await _balance(co, stripe_bank) == 40.0
+
+    url, vals = _action(card, SET_OPENING)
+    assert url == "/settings/connectors/stripe/opening-balance"
+    assert set(vals) >= {"bank_id", "amount", "date", "key"} and vals["bank_id"] == stripe_bank["id"]
+    answer = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert answer.status_code == 200, answer.text
+    assert "210.00" in answer.text and "0.00" in answer.text
+    # The invariant: from the opening date on, the books equal what Stripe reports.
+    assert await _balance(co, stripe_bank, IMPORT_FROM) == 210.0
+    assert await _balance(co, stripe_bank) == 250.0
+
+    # A double click replays the first answer.
+    again = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert again.status_code == 200
+    assert await _balance(co, stripe_bank) == 250.0
+
+    undo_url, undo_vals = _action(answer.text, "Undo")
+    assert undo_vals["key"] != vals["key"]
+    undone = await co.ui.post(undo_url, data=undo_vals, headers={"HX-Request": "true"})
+    assert undone.status_code == 200, undone.text
+    assert await _balance(co, stripe_bank) == 40.0
+    assert await _balance(co, stripe_bank, IMPORT_FROM) == 0
+
+
+async def test_opening_balance_figure_and_date_from_stripe_not_body(stripe_company, accounting_running,
+                                                                    monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    tampered = await co.ui.post(url, data={**vals, "amount": "999.00"}, headers={"HX-Request": "true"})
+    assert STALE in html.unescape(tampered.text)
+    assert await _balance(co, stripe_bank) == 40.0
+
+    # Stripe's balance moves after the card was shown: the shown figure is stale.
+    co.relay.balance["available"][0]["amount"] = 21000
+    moved = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert STALE in html.unescape(moved.text)
+    assert await _balance(co, stripe_bank) == 40.0
+    co.relay.balance["available"][0]["amount"] = 20000
+
+    # A date other than the company's opening date is not used.
+    dated = await co.ui.post(url, data={**vals, "date": "2026-03-15"}, headers={"HX-Request": "true"})
+    assert dated.status_code == 200, dated.text
+    assert await _balance(co, stripe_bank, IMPORT_FROM) == 210.0
+    assert await _balance(co, stripe_bank) == 250.0
+
+
+async def test_opening_balance_refusals_named_on_card(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    async def route_says(bank_id: str, amount: float, key: str) -> str:
+        r = await co.api.put(f"/accounting/bank-accounts/{bank_id}/opening", headers=co.headers,
+                             json={"amount": amount, "date": IMPORT_FROM, "idempotency_key": key})
+        assert r.status_code >= 400, r.text
+        return _message(r)
+
+    # Another company's (or no) bank: the route's own refusal, on the card.
+    stranger = str(uuid.uuid4())
+    shown = await co.ui.post(url, data={**vals, "bank_id": stranger}, headers={"HX-Request": "true"})
+    assert await route_says(stranger, 210.0, uuid.uuid4().hex) in html.unescape(shown.text)
+
+    # A locked period.
+    assert (await co.api.post("/accounting/period-lock", headers=co.headers,
+                              json={"lock_date": "2026-03-31"})).status_code == 200
+    locked = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert await route_says(stripe_bank["id"], 210.0, uuid.uuid4().hex) in html.unescape(locked.text)
+    assert await _balance(co, stripe_bank) == 40.0
+    assert (await co.api.post("/accounting/period-lock", headers=co.headers,
+                              json={"lock_date": None})).status_code == 200
+
+    # The key reused with another figure: Stripe's balance moved and the old key is sent again.
+    assert (await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).status_code == 200
+    co.relay.balance["available"][0]["amount"] = 25000
+    _url, fresh = _action(await _card(co), SET_OPENING)
+    reused = await co.ui.post(url, data={**fresh, "key": vals["key"]}, headers={"HX-Request": "true"})
+    assert _text("request.key_reused") in html.unescape(reused.text)
+    assert await _balance(co, stripe_bank) == 250.0
+
+
+async def test_opening_balance_body_invalid(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    for bad in ({"amount": "abc"}, {"amount": "NaN"}, {"date": "2026-13-40"}, {"bank_id": "not-a-bank"},
+                {"key": ""}):
+        r = await co.ui.post(url, data={**vals, **bad}, headers={"HX-Request": "true"})
+        assert r.status_code == 422, (bad, r.status_code)
+    r = await co.ui.post(url, data={k: v for k, v in vals.items() if k != "key"}, headers={"HX-Request": "true"})
+    assert r.status_code == 422
+    assert await _balance(co, stripe_bank) == 40.0
+
+
+async def test_opening_balance_stripe_down_and_permission(stripe_company, accounting_running, monkeypatch):
+    from test_helpers import invite_user, ui_signed_in
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    async with maker(co.engine)() as s:
+        viewer_tok = await invite_user(co.api, s, co.headers, f"v-{uuid.uuid4().hex[:6]}@test.test", "viewer")
+    async with ui_signed_in(viewer_tok) as viewer_ui:
+        r = await viewer_ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert "permission" in html.unescape(r.text)
+    assert await _balance(co, stripe_bank) == 40.0
+
+    co.relay.balance = None
+    card = await _card(co)
+    assert "Stripe balance on" in card and UNAVAILABLE in card
+    assert SET_OPENING not in card
+    assert await _balance(co, stripe_bank) == 40.0
+
+
+async def test_opening_balance_foreign_currency_without_rate_refused(stripe_company, accounting_running,
+                                                                     monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch, currency="EUR")
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    r = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+
+    assert _text("acct.err_bank_rate_required", currency="EUR", base="USD") in html.unescape(r.text)
+    assert await _balance(co, stripe_bank) == 0
+
+
+# ── Settings > Payments ──────────────────────────────────────────────────────
+
+async def test_payments_accounts_save_inline(stripe_company, accounting_running, monkeypatch):
+    from test_helpers import invite_user, ui_signed_in
+    co = stripe_company
+    _on_day(monkeypatch, TODAY)
+    await _chart(co)
+    stripe_bank = await _bank(co, "Stripe balance", "STRIPE")
+    operating = await _bank(co, "Operating", "0001")
+    base = "/settings/payments/books"
+
+    page = await co.ui.get("/settings/payments")
+    assert DEFAULT_DEPOSIT in page.text
+    shown = await co.ui.get(f"{base}/stripe_payout_bank/display")
+    assert shown.status_code == 200 and "--" in shown.text
+
+    edit = await co.ui.get(f"{base}/stripe_payout_bank/edit")
+    assert edit.status_code == 200 and "search" in edit.text.lower()
+    assert operating["chart_account_code"] in edit.text and "4100" not in edit.text
+
+    for key, bank in (("stripe_payout_bank", operating), ("stripe_deposit_account", stripe_bank)):
+        r = await co.ui.patch(f"{base}/{key}", data={"value": bank["chart_account_code"]},
+                              headers={"HX-Request": "true"})
+        assert r.status_code == 200, r.text
+        assert "HX-Redirect" not in r.headers and "location" not in r.headers
+    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    assert books["stripe_payout_bank"] == operating["chart_account_code"]
+    assert books["stripe_deposit_account"] == stripe_bank["chart_account_code"]
+
+    refused = await co.ui.patch(f"{base}/stripe_payout_bank", data={"value": "4100"},
+                                headers={"HX-Request": "true"})
+    assert refused.status_code in (200, 422)
+    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    assert books["stripe_payout_bank"] == operating["chart_account_code"]
+
+    assert (await co.ui.get(f"{base}/not_a_key/edit")).status_code == 404
+    assert (await co.ui.post("/settings/payments", data={})).status_code == 405
+
+    async with maker(co.engine)() as s:
+        viewer_tok = await invite_user(co.api, s, co.headers, f"v-{uuid.uuid4().hex[:6]}@test.test", "viewer")
+    async with ui_signed_in(viewer_tok) as viewer_ui:
+        r = await viewer_ui.patch(f"{base}/stripe_payout_bank", data={"value": stripe_bank["chart_account_code"]},
+                                  headers={"HX-Request": "true"})
+    assert "permission" in html.unescape(r.text)
+    books = (await co.api.get("/companies/me/books", headers=co.headers)).json()
+    assert books["stripe_payout_bank"] == operating["chart_account_code"]
