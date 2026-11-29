@@ -334,6 +334,26 @@ def maker(engine):
     return lambda: AsyncSession(bind=engine, expire_on_commit=False)
 
 
+async def assert_rebuilds_from_ledger(engine, company_id) -> None:
+    """Replaying the company's ledger gives back exactly the records the import stored."""
+    from celerp.models.projections import Projection
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    async def stored() -> dict:
+        async with maker(engine)() as s:
+            rows = (await s.scalars(select(Projection).where(Projection.company_id == company_id))).all()
+            return {(p.entity_type, p.entity_id): p.state for p in rows}
+
+    before = await stored()
+    assert before
+    async with maker(engine)() as s:
+        await lock_company(s, company_id)
+        await ProjectionEngine.rebuild(s, company_id)
+        await s.commit()
+    assert await stored() == before
+
+
 async def count(engine, table: str, where: str = "", **params) -> int:
     async with engine.connect() as conn:
         sql = f"SELECT count(*) FROM {table}" + (f" WHERE {where}" if where else "")

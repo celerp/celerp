@@ -26,7 +26,7 @@ from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
 from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
-from migration_support import migration_env, real_engine, scan_upload  # noqa: F401 - fixtures
+from migration_support import assert_rebuilds_from_ledger, migration_env, real_engine, scan_upload  # noqa: F401 - fixtures
 from test_migration_e2e import _passing, migrate
 from ui.i18n import refusal_text, t
 
@@ -523,13 +523,14 @@ def test_qbd_asks_currency_before_building(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2026-01-31"}])
 async def test_qbd_migrates_and_ties(real_engine, monkeypatch, tmp_path, decisions):
-    """The company file migrates through the real runner with nothing rejected, and the ledger
-    ties out to the file's own balances."""
+    """The company file migrates through the real runner with nothing rejected, the ledger ties
+    out to the file's own balances, and replaying the ledger gives back the records stored."""
     _serve(monkeypatch)
     run, rejected = await migrate(real_engine, SYNTHETIC_QBW, "Company.QBW",
                                   {**decisions, "mappings": {"currency": "USD"}}, monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
+    await assert_rebuilds_from_ledger(real_engine, run.company_id)
 
 
 # ── Local acceptance on a real company file ──────────────────────────────────

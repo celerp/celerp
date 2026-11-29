@@ -30,7 +30,7 @@ from sqlalchemy import select
 from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
-from migration_support import FakeAdapter, auth, count, maker, multipart, real_client, real_engine  # noqa: F401
+from migration_support import FakeAdapter, assert_rebuilds_from_ledger, auth, count, maker, multipart, real_client, real_engine  # noqa: F401
 from test_company_reset_migration import _basic, _companyless
 from ui.i18n import refusal_text, t
 
@@ -1044,13 +1044,6 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
 # ── End to end ───────────────────────────────────────────────────────────────
 
 
-async def _stored(engine, company_id) -> dict:
-    from celerp.models.projections import Projection
-    async with maker(engine)() as s:
-        rows = (await s.scalars(select(Projection).where(Projection.company_id == company_id))).all()
-        return {(p.entity_type, p.entity_id): p.state for p in rows}
-
-
 @pytest.mark.timeout(240)  # three years of trading through the real runner
 @pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2025-06-30"}])
 async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_engine, monkeypatch, tmp_path,
@@ -1058,8 +1051,6 @@ async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_
     """A fetched snapshot migrates through the real runner with nothing rejected and every
     reconciliation check passing, what each contact owes and is owed included; replaying the
     ledger gives back exactly the records the import stored."""
-    from celerp.projections.engine import ProjectionEngine
-    from celerp.services.company_lock import lock_company
     from test_migration_e2e import _passing, migrate_set
 
     run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", build.snapshot_bytes())], decisions,
@@ -1071,10 +1062,4 @@ async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_
     owed = {r["key"] for r in rows if r["check"] == "ar_by_customer"}
     assert owed and owed <= {name for name, *_ in build.CUSTOMERS}
 
-    stored = await _stored(real_engine, run.company_id)
-    assert stored
-    async with maker(real_engine)() as s:
-        await lock_company(s, run.company_id)
-        await ProjectionEngine.rebuild(s, run.company_id)
-        await s.commit()
-    assert await _stored(real_engine, run.company_id) == stored
+    await assert_rebuilds_from_ledger(real_engine, run.company_id)
