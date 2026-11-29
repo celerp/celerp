@@ -39,6 +39,8 @@ FIELDS: dict[str, list[Field]] = {
                      "NETAMT:B8.2 REMAMT:B8.2 DOCSTAT:C1"),
     "APTRN": _fields("RECTYP:C1 DOCNUM:C12 DOCDAT:D8 SUPCOD:C10 YOUREF:C30 DUEDAT:D8 TOTAL:B8.2 VATAMT:B8.2 "
                      "NETAMT:B8.2 REMAMT:B8.2 DOCSTAT:C1"),
+    "ARRCPIT": _fields("RCPNUM:C12 DOCNUM:C12 RECTYP:C1 RCVAMT:B8.2"),
+    "APRCPIT": _fields("RCPNUM:C12 DOCNUM:C12 RECTYP:C1 PAYAMT:B8.2"),
     "STCRD": _fields("STKCOD:C20 LOCCOD:C4 DOCNUM:C12 SEQNUM:C3 TRNQTY:B8.4 UNITPR:B8.4 DISCAMT:B8.2 TRNVAL:B8.2 "
                      "STKDES:C50"),
     "STMAS": _fields("STKCOD:C20 STKDES:C50 SELLPR1:B8.4 STATUS:C1"),
@@ -55,6 +57,9 @@ INACTIVE = "I"
 DEBIT, CREDIT = "D", "C"                        # GLJNLIT.TRNTYP
 # (table, RECTYP) -> (document type, the record's name in Express)
 DOC_TYPES = {("ARTRN", "3"): ("invoice", "Sales invoice"), ("APTRN", "3"): ("bill", "Purchase bill")}
+# Receipt or payment lines: table -> (document key letter, amount field, journal kind). RCPNUM is the
+# voucher of the journal that posts the receipt or payment, as DOCNUM is of a document's.
+SETTLEMENTS = {"ARRCPIT": ("S", "RCVAMT", "receivable payment"), "APRCPIT": ("P", "PAYAMT", "payable payment")}
 DEPARTMENTS = "DP"                              # ISTAB.TABTYP of a department
 DEPARTMENT, JOB = "Department", "Job"           # tracking category names
 
@@ -63,11 +68,12 @@ OTHER_FILE = "Report form or index file"
 UNMATCHED_VAT = "VAT register entry matching no document"
 UNKNOWN_ITEM_STOCK = "Stock of an item not in the stock list"
 OTHER_RECORD = "Receivable or payable record of another kind"
+UNMATCHED_SETTLEMENT = "Receipt or payment line matching no invoice or bill"
 
 # Records whose money Express also posts to the general ledger journals, which are carried:
 # the detail itself is not.
-DETAIL = ("APBAL", "APBIL", "APBILIT", "APRCPCQ", "APRCPIT", "ARBAL", "ARBIL", "ARBILIT", "ARRCPCQ", "ARRCPIT",
-          "BKTRN", "BKTRNIT", "FADPRIT", "FAMAS", "PSTRN", "PSTRNIT", "STTRN", OTHER_RECORD)
+DETAIL = ("APBAL", "APBIL", "APBILIT", "APRCPCQ", "ARBAL", "ARBIL", "ARBILIT", "ARRCPCQ", "BKTRN", "BKTRNIT",
+          "FADPRIT", "FAMAS", "PSTRN", "PSTRNIT", "STTRN", OTHER_RECORD)
 DETAIL_NOTE = "migration.express_detail_note"
 NONFINANCIAL = ("ARTRNRM", "ARSHIP", "GLBUD", "ISSN", "ISSNIT", "JBLIST", "JBMAS", "OESLM", "OESO", "OESOIT", "POPR",
                 "POPRIT", "STBOM", "STCOD", "STLOT", "STMIN", "STPRI", "STSTA", "STTAK")
@@ -78,4 +84,5 @@ COVERAGE: dict[str, CoverageClass] = {
     **{label: CoverageClass.IGNORED_NON_BUSINESS for label in SETTINGS},
     UNMATCHED_VAT: CoverageClass.MAPPED_WITH_LOSS,
     UNKNOWN_ITEM_STOCK: CoverageClass.MAPPED_WITH_LOSS,
+    UNMATCHED_SETTLEMENT: CoverageClass.MAPPED_WITH_LOSS,
 }

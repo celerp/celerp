@@ -169,6 +169,33 @@ class _Reader:
                     lines=lines, total=total, tax_total=tax, paid=total - due, amount_due=due,
                     journal=j.key if j is not None else None)
 
+    def read_settlements(self, journals: dict[str, GLJournal]) -> None:
+        """Each receipt or payment journal settling the invoices or bills its lines name, by the
+        amount each line received or paid."""
+        for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
+            for r in self.rows(table):
+                doc = self.book.documents.get(f"{letter}:{r['DOCNUM']}")
+                j = journals.get(r["RCPNUM"])
+                if doc is None or j is None or j.document is not None:
+                    continue
+                j.kind, j.contact = kind, doc.contact
+                j.settles[doc.key] = (j.settles.get(doc.key) or ZERO) + (r[field] or ZERO)
+
+    def read_aged(self) -> None:
+        """What each customer and supplier owes, from the open amount Express keeps on each
+        invoice and bill, as at the last day the books cover (debit positive)."""
+        book = self.book
+        on = max(book.trial_balances, default=None) or max((d.date for d in book.documents.values()), default=None)
+        if on is None:
+            return
+        owed: dict[str, dict[str, Decimal]] = {"receivable": defaultdict(lambda: ZERO),
+                                               "payable": defaultdict(lambda: ZERO)}
+        for doc in book.documents.values():
+            side = "receivable" if doc.doc_type in SALES else "payable"
+            owed[side][doc.contact] += PARTY_SIGN[doc.doc_type] * doc.amount_due
+        for side, values in owed.items():
+            book.aged[side] = (on, dict(values))
+
     def controls(self, j: GLJournal, doc_type: str, total: Decimal, tax: Decimal) -> None:
         """The receivable or payable and tax accounts a document's journal posts it on: the line
         moving the document's total on the party and the line moving its tax the other way."""
@@ -234,7 +261,9 @@ def read_express(tables: Tables) -> Book:
     reader.read_stock()
     journals = reader.read_journals()
     reader.read_documents(journals)
+    reader.read_settlements(journals)
     reader.read_balances()
+    reader.read_aged()
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents), "Journal": len(book.journals)})
     return book
@@ -250,6 +279,10 @@ def coverage_counts(tables: Tables, book: Book, other_files: int) -> Counter:
     numbers = {key.partition(":")[2] for key in book.documents}
     counts[mapping.UNMATCHED_VAT] += sum(r["DOCNUM"] not in numbers for r in tables.get("ISVAT", []))
     counts[mapping.UNKNOWN_ITEM_STOCK] += sum(r["STKCOD"] not in book.items for r in tables.get("STLOC", []))
+    vouchers = {j.number for j in book.journals if j.document is None}
+    for table, (letter, _, _) in mapping.SETTLEMENTS.items():
+        counts[mapping.UNMATCHED_SETTLEMENT] += sum(
+            f"{letter}:{r['DOCNUM']}" not in book.documents or r["RCPNUM"] not in vouchers for r in tables.get(table, []))
     counts[mapping.OTHER_RECORD] += sum((table, r["RECTYP"]) not in mapping.DOC_TYPES
                                         for table in ("ARTRN", "APTRN") for r in tables.get(table, []))
     return +counts
@@ -369,4 +402,9 @@ def write_tables(book: Book) -> Tables:
                               TRNQTY=ln.quantity, UNITPR=ln.unit_price, DISCAMT=ln.discount or ZERO, TRNVAL=ln.net,
                               STKDES=ln.description)
                          for n, ln in enumerate(charged, 1)]
+    for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
+        out[table] = [_row(table, RCPNUM=j.number, DOCNUM=book.documents[key].number,
+                           RECTYP=types[book.documents[key].doc_type][1], **{field: amount})
+                      for j in book.journals if j.kind == kind for key, amount in j.settles.items()
+                      if amount is not None and key.startswith(f"{letter}:")]
     return out

@@ -20,7 +20,6 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from celerp.connectors.xero import xero_when
 from celerp.importers.adapters.base import ArtifactSet, ScanError, single
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
@@ -135,6 +134,7 @@ class _Row:
             raise self.fail(field) from exc
 
     def date(self, field: str, *, optional: bool = False) -> date | None:
+        from celerp.connectors.xero import xero_when
         value = self.row.get(field)
         if value is None and optional:
             return None

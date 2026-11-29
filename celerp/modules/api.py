@@ -4,6 +4,9 @@
 
 Module authors may import from this file. Celerp internals remain private to the
 application and can change without becoming part of the module contract.
+
+The books records and the Express format readers and writers are part of the contract, so an
+export module can write a company's books as Express tables.
 """
 from __future__ import annotations
 
@@ -14,6 +17,20 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import HTTPException, status
+from celerp.importers.adapters.exports.book import (  # noqa: F401  (re-exported for modules)
+    Account,
+    Book,
+    Contact,
+    DocLine,
+    Document,
+    GLJournal,
+    GLLine,
+    Item,
+    StockHolding,
+    TaxCode,
+)
+from celerp.importers.adapters.express import container, dbf, lzw, mapping  # noqa: F401
+from celerp.importers.adapters.express.book import read_express, write_tables  # noqa: F401
 from ui.i18n import t
 
 if TYPE_CHECKING:

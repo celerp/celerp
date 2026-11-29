@@ -38,7 +38,6 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.connectors.xero import xero_when
 from celerp.events.engine import find_event_by_idempotency
 from celerp.models.company import User
 from celerp.models.ledger import LedgerEntry
@@ -377,6 +376,7 @@ async def _attached_any(session: AsyncSession, run_id: uuid.UUID) -> bool:
 
 def _xero_date(doc: dict) -> str | None:
     """The document's date as YYYY-MM-DD, from DateString or Xero's /Date(ms)/ form."""
+    from celerp.connectors.xero import xero_when
     if isinstance(doc.get("DateString"), str) and len(doc["DateString"]) >= 10:
         return doc["DateString"][:10]
     when = xero_when(doc.get("Date"))
@@ -562,6 +562,7 @@ class _Fetch:
             if isinstance(month, int) and isinstance(day, int) and 1 <= month <= 12 and 1 <= day <= 31:
                 self.progress["year_end"] = [month, day]
         if resource == "Journals":
+            from celerp.connectors.xero import xero_when
             journals = [j for j in rows if isinstance(j, dict)]
             seen = [w.date().isoformat() for w in map(xero_when, (j.get("JournalDate") for j in journals)) if w]
             if self.progress.get("first_journal"):

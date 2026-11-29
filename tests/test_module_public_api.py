@@ -246,7 +246,10 @@ def test_read_resource_refuses_a_standard_library_caller():
 
 
 def test_read_resource_has_no_write_counterpart():
-    assert not [n for n in dir(api) if "write" in n.lower()]
+    """A module reads the files it ships and writes none through the API: the one name that
+    writes is the Express format's, which returns the tables it builds and touches no file."""
+    assert [n for n in dir(api) if "write" in n.lower()] == ["write_tables"]
+    assert isinstance(api.write_tables(api.Book("express")), dict)
 
 
 # ── ai_query ─────────────────────────────────────────────────────────────────

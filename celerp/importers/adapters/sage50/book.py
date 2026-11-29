@@ -99,15 +99,6 @@ def question(suggested: str | None) -> MappingQuestion:
                            t("migration.sage50_currency_question"), currencies.CURRENCIES, suggested)
 
 
-def opening_journal(book: Book) -> GLJournal | None:
-    """The beginning balances, as a journal dated the day before the first period."""
-    opened = min(book.trial_balances, default=None)
-    lines = [GLLine(code, value, None, "") for code, value in book.trial_balances.get(opened, {}).items() if value]
-    if not lines:
-        return None
-    return GLJournal("J:opening", "0", opened, "Beginning balances", "beginning balances", "", "", "", book.base, lines)
-
-
 # ── The zip ──────────────────────────────────────────────────────────────────
 
 def _members(artifact: Artifact) -> dict[str, bytes]:

@@ -41,7 +41,7 @@ class Sage50Adapter(BookSourceAdapter):
         balances as the journal that opens them; before a currency is chosen, in none."""
         currency = decisions.mappings.get(ptb.CURRENCY_QUESTION)
         book = ptb.read_ptb(artifacts[0], currency)
-        if opening := ptb.opening_journal(book):
+        if opening := steps.opening_journal(book):
             book.journals.insert(0, opening)
         if currency:
             steps.check_precision(book)

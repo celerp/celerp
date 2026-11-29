@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal
 
 from celerp.importers.adapters.base import ScanError
-from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book, DocLine, LineTax
+from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book, DocLine, GLJournal, GLLine, LineTax
 from celerp.services.money import allocate_pro_rata, currency_dp, round_money
 from ui.i18n import t
 
@@ -126,6 +126,16 @@ def check_precision(book: Book) -> None:
     for on, owed in book.aged.values():
         for contact, value in owed.items():
             fits(value, book.base, f"{contact}, {show(on)}")
+
+
+def opening_journal(book: Book) -> GLJournal | None:
+    """The balances the first trial balance states, as a journal on its date: what the books held
+    before the first period they keep."""
+    opened = min(book.trial_balances, default=None)
+    lines = [GLLine(code, value, None, "") for code, value in book.trial_balances.get(opened, {}).items() if value]
+    if not lines:
+        return None
+    return GLJournal("J:opening", "0", opened, "Beginning balances", "beginning balances", "", "", "", book.base, lines)
 
 
 def spread_taxes(lines: list[DocLine], taxes: dict[str, Decimal], currency: str) -> None:
