@@ -319,6 +319,12 @@ async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_
     # R4 several: not offered, several mode moves one file per client.
     assert (await real_client.post("/migrations/several/xero-snapshot", headers=company_headers)).status_code in (
         404, 405)
+    # A company-less login stops its own read; a stop by the company owner finds nothing.
+    assert (await real_client.post(f"{BASE}/{fetch_id}/stop", headers=company_headers)).status_code == 404
+    assert (await real_client.post(f"{R2}/{fetch_id}/stop")).status_code == 401
+    stopped = await real_client.post(f"{R2}/{fetch_id}/stop", headers=_basic())
+    assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
+    assert (await _row(real_engine, fetch_id)).status == "stopped"
 
 
 # ── Reading ──────────────────────────────────────────────────────────────────
