@@ -29,4 +29,6 @@ def test_boolean_setting_icon_has_an_accessible_value(required):
 def test_setup_progress_has_server_rendered_state_icons():
     soup = BeautifulSoup(to_xml(_activating_form()), "html.parser")
     for state in ("done", "error", "pending"):
-        assert soup.select_one(f"template#setup-module-{state} svg")
+        # CSS selectors do not reach into <template> content (soupsieve 4), so look inside it directly.
+        template = soup.select_one(f"template#setup-module-{state}")
+        assert template is not None and template.find("svg") is not None, state
