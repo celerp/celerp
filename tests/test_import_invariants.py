@@ -1748,8 +1748,21 @@ async def _run_import_scenario(importer: str, aspect: str) -> tuple[dict, _Impor
         "responses": [(r.status_code, r.headers.get("location"), _claimed_created(r.text, spec["confirm"]),
                        f'hx-post="{spec["confirm"]}"' in r.text) for r in responses],
         "calls": api.calls,
+        "texts": [r.text for r in responses],
     }
     return outcome, api
+
+
+@pytest.mark.asyncio
+async def test_a_contact_file_credit_limit_is_stored_as_typed_or_the_contact_refused_naming_it(stage_dir, monkeypatch):
+    """A credit limit cell is read as typed: one a stored float keeps goes to the API exactly,
+    one it would change (99999999999999.99 kept as ...98) refuses that contact, naming the figure."""
+    monkeypatch.setitem(_IMPORTERS["contacts"], "csv",
+                        "name,credit_limit\nKept Buyer,1234567.89\nShort Buyer,99999999999999.99\n")
+    result, api = await _run_import_scenario("contacts", "typed_cell")
+    [(_, _, records, _)] = api.writes()
+    assert [(r["data"]["name"], r["data"]["credit_limit"]) for r in records] == [("Kept Buyer", 1234567.89)]
+    assert "Short Buyer" in result["texts"][0] and "99999999999999.99" in result["texts"][0]
 
 
 class TestImportAuthorityInvariant:
