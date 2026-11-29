@@ -202,10 +202,13 @@ def test_dbf_reads_types_cnd_lb_cp874():
         {"NAME": "เงินสด", "QTY": Decimal("12.50"), "DAY": date(2026, 1, 15), "OK": True, "AMT": Decimal("0.1")},
         {"NAME": "gone", "QTY": Decimal(1), "DAY": None, "OK": False, "AMT": Decimal(1)},
         {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("-1234.56")},
+        {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": 0.1 + 0.2 - 0.3},
     ], deleted={1})
     assert _read_dbf(data) == [
         {"NAME": "เงินสด", "QTY": Decimal("12.50"), "DAY": date(2026, 1, 15), "OK": True, "AMT": Decimal("0.1")},
         {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("-1234.56")},
+        # Float residue, whose shortest text is an exponent, reads as places: zero cents.
+        {"NAME": "", "QTY": None, "DAY": None, "OK": None, "AMT": Decimal("0")},
     ]
     # dBASE III tables (no backlink area) read the same way.
     plain = build.dbf(build._t("PLAIN", "NAME:C10", [{"NAME": "ok"}], version=0x03, codepage=0))
@@ -221,12 +224,32 @@ def test_dbf_refuses_length_mismatch():
     # 0xDB has no character in cp874: refused, never read as a replacement character.
     bad = _dbf("NAME:C10", records=[{"NAME": "a"}, {"NAME": b"ab\xdb"}])
     assert _refused(_read_dbf, bad) == t("migration.err_express_dbf_text", table="TEST", record=2, field="NAME")
+    one = _dbf("NAME:C10", records=[{"NAME": "a"}])
+    length = t("migration.err_express_dbf_length", table="TEST")
+    # Not a table Express writes, or too short to hold a header.
+    assert _refused(_read_dbf, b"\x8b" + one[1:]) == length
+    assert _refused(_read_dbf, one[:8]) == length
+    # A field descriptor that runs past the header's end.
+    cut = struct.pack("<B3BIHH20x", 0x03, 126, 2, 28, 0, 42, 11) + b"NAME" + b"\0" * 6 + b"\x1a"
+    assert _refused(_read_dbf, cut) == length
+    # A record longer than its fields add up to, the file sized to match.
+    wide = bytearray(one[:-1] + b" \x1a")
+    struct.pack_into("<H", wide, 10, 12)
+    assert _refused(_read_dbf, bytes(wide)) == length
+
+
+def test_dbf_bad_logical_or_double_refused_with_field():
+    for spec, raw in (("OK:L1", b"X"), ("AMT:B8.2", struct.pack("<d", float("inf"))),
+                      ("AMT:B8.2", struct.pack("<d", float("nan")))):
+        data = _dbf("CODE:C2", spec, records=[{"CODE": "a"}, {"CODE": "b", spec.split(":")[0]: raw}])
+        assert _refused(_read_dbf, data) == t("migration.err_express_dbf_text", table="TEST", record=2,
+                                              field=spec.split(":")[0]), raw
 
 
 def test_dbf_bad_date_refused_with_field():
     assert _read_dbf(_dbf("DAY:D8", records=[{"DAY": b"00000000"}, {"DAY": b"        "}])) == [
         {"DAY": None}, {"DAY": None}]
-    for raw in (b"2569AB01", b"25691301", b"25690100", b"25690230"):
+    for raw in (b"2569AB01", b"25691301", b"25690100", b"25690230", b"2569 1 1", b"2569+1+1"):
         data = _dbf("CODE:C2", "DAY:D8", records=[{"CODE": "a", "DAY": date(2026, 1, 1)}, {"CODE": "b", "DAY": raw}])
         assert _refused(_read_dbf, data) == t("migration.err_express_dbf_date", table="TEST", record=2,
                                               field="DAY"), raw
@@ -262,6 +285,12 @@ def test_dbf_write_reads_back_and_refuses_what_it_cannot_hold(tmp_path):
         dbf.encode(fields[0], "x" * 13)
     with pytest.raises(ValueError, match="finite"):
         dbf.encode(fields[4], None)
+    for value in (Decimal("99999999999999.99"), Decimal("1E+15")):
+        with pytest.raises(ValueError, match="double"):
+            dbf.encode(fields[4], value)
+    for field in (dbf.Field("CODE", "Q", 4), dbf.Field("ELEVENCHARS", "C", 4), dbf.Field("", "C", 4)):
+        with pytest.raises(ValueError, match="cannot be written"):
+            dbf.write(path, [field], [], updated=date(2026, 1, 31))
 
 
 def test_express_container_write_walks_back(tmp_path):

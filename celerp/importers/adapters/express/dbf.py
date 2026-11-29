@@ -73,7 +73,13 @@ def _value(kind: str, raw: bytes, where: str):
     number = struct.unpack("<d", raw)[0]
     if not math.isfinite(number):
         raise ValueError(raw)
-    return money(repr(number), where)
+    return _double(number, where)
+
+
+def _double(number: float, where: str) -> Decimal:
+    """A double as money, from its shortest decimal text written as places: 1e-13 left over from
+    a float sum is 0.0000000000001 (then read at money's noise places), never an exponent."""
+    return money(format(Decimal(repr(number)), "f"), where)
 
 
 def read(data: bytes, table: str) -> list[dict]:
@@ -158,7 +164,11 @@ def encode(f: Field, value) -> bytes:
         raise ValueError(f"has more than {f.decimals} decimals")
     if f.type == "B":
         number = float(value)
-        if money(repr(number), f.name) != value:
+        try:
+            back = _double(number, f.name)
+        except ScanError:  # past the digits money reads
+            back = None
+        if back != value:
             raise ValueError("has more digits than a double holds")
         return struct.pack("<d", number)
     text = format(value.quantize(step), "f").encode("ascii")

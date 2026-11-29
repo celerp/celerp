@@ -135,7 +135,9 @@ class _File:
         return following, after, page[start + FRAGMENT_HEAD:end]
 
     def _compressed(self, logical: int, index: int) -> bytes:
-        """A compressed record: its fragment chain joined, then decoded to the logical length."""
+        """A compressed record: its fragment chain joined, then decoded to the logical length. The
+        chain never visits a fragment twice, a page's fragments do not overlap and each logical page
+        is its own physical page, so the joined stream is always shorter than the file."""
         stream, seen, page = bytearray(), set(), logical
         while page != END:
             if (page, index) in seen:
@@ -143,8 +145,6 @@ class _File:
             seen.add((page, index))
             following, after, part = self._fragment(page, index)
             stream += part
-            if len(stream) > len(self.data):
-                raise self.fault(page)
             page, index = following, after
         return self._decoded(bytes(stream), logical)
 

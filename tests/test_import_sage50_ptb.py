@@ -6,6 +6,7 @@ fixture builds (tests/fixtures/sage50_ptb/build.py), never taken from the reader
 
 from __future__ import annotations
 
+import struct
 import zipfile
 from datetime import date
 from decimal import Decimal
@@ -397,6 +398,39 @@ def test_ptb_refuses_a_missing_table_file(tmp_path):
     assert _refusal(tmp_path, data) == t("migration.err_ptb_page", table="Chart", page=0)
 
 
+def _put(data: bytes, pages: tuple[int, ...], offset: int, fmt: str, value) -> bytes:
+    out = bytearray(data)
+    for p in pages:
+        struct.pack_into(fmt, out, p * build.PAGE + offset, value)
+    return bytes(out)
+
+
+def test_ptb_newer_copy_without_its_signature_is_passed_over():
+    """Of a shadow pair, a copy with the higher usage count but no signature is not a copy."""
+    chart = build.company()["Chart"]
+    data = build.dat(chart)
+    expected = _records(data, "Chart")
+    assert expected
+    stale = _put(_put(data, (0,), build.FCR_USAGE, "<I", 9), (0,), 0, "2s", b"XX")
+    assert _records(stale, "Chart") == expected
+
+
+@pytest.mark.timeout(10)
+def test_ptb_refuses_a_fragment_chain_that_loops():
+    """An empty fragment that names itself as the next one is refused, never followed forever."""
+    chart = build.company()["Chart"]
+    data = bytearray(build.dat(chart, compressed=True))
+    first_v = build.FIRST_DATA + build.page_kinds(bytes(data)).index("V")
+    logical, = struct.unpack_from("<I", data, first_v * build.PAGE)
+    at = first_v * build.PAGE + build.PAGE_HEAD
+    start, = struct.unpack_from("<H", data, at)
+    struct.pack_into("<H", data, at + 2, start + build.FRAGMENT_HEAD)
+    struct.pack_into("<IH", data, first_v * build.PAGE + start, logical, 0)
+    with pytest.raises(ScanError) as refused:
+        _records(bytes(data), "Chart")
+    assert str(refused.value) == t("migration.err_ptb_page", table="Chart", page=logical)
+
+
 def _damaged(how):
     tables = build.company()
     name, data = build.table_file(tables, "Chart")
@@ -411,7 +445,14 @@ def _damaged(how):
     (lambda d: build.set_fcr(d, build.FCR_PHYSICAL, "<H", 163), 0),                   # physical != logical + 10
     (lambda d: build.set_fcr(d, build.FCR_PAGE_SIZE, "<H", 1000), 0),                 # not a Btrieve page size
     (lambda d: build.set_fcr(d, build.FCR_COUNT, "<I", 10), 0),                       # more records than the pages hold
-], ids=["slot count", "page past end", "cut", "page type", "physical length", "page size", "record count"])
+    (lambda d: d[:20], 0),                                                            # shorter than a control record
+    (lambda d: d[:3 * build.PAGE + 100], 0),                                          # no room for both PAT copies
+    (lambda d: _put(d, (1,), build.FCR_PAGE_SIZE, "<H", 2048), 0),                    # copies disagree on page size
+    (lambda d: _put(d, build.FCR_PAGES, 0, "2s", b"XX"), 0),                          # no control record at all
+    (lambda d: _put(d, build.PAT_PAGES, 8, "<I", 1), 0),                              # PAT chain into a control page
+    (lambda d: _put(d, build.PAT_PAGES, 8, "<I", 900), 0),                            # PAT chain past the end
+], ids=["slot count", "page past end", "cut", "page type", "physical length", "page size", "record count",
+        "tiny", "no PAT room", "page size copies", "no FCR", "PAT chain back", "PAT chain past end"])
 def test_ptb_refuses_truncated_page(tmp_path, how, page):
     assert _refusal(tmp_path, _damaged(how)) == t("migration.err_ptb_page", table="Chart", page=page)
 
