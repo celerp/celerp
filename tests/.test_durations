@@ -32573,5 +32573,12 @@
     "tests/test_stripe_connector_sync.py::test_unlinked_payment_lands_unmatched": 0.9831426129676402,
     "tests/test_stripe_connector_sync.py::test_unmatched_document_nullable_migration": 0.0928735351189971,
     "tests/test_ui.py::TestPaymentsSettingsPage::test_connected_state_deposit_cells_with_add_bank_link": 0.02647685701958835,
-    "tests/test_browser/test_subscriptions_table_layout.py::test_the_last_column_stays_in_view_at_1440[chromium-_owner_preview]": 0.6455279920483008
+    "tests/test_browser/test_subscriptions_table_layout.py::test_the_last_column_stays_in_view_at_1440[chromium-_owner_preview]": 0.6455279920483008,
+    "default_modules/celerp-accounting/tests/test_stripe_ledger_rebuild.py::test_ledger_rebuild_equals_stored_after_every_stripe_flow": 17.843315000995062,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_opening_balance_refused_while_accounting_off": 1.2404365211259574,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_payout_not_paid_yet_waits": 0.9488560009049252,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_subscription_interval_maps_or_is_listed": 1.0475428410572931,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_next_bill_date_is_celerps_first_period": 1.493384894914925,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-accounting/tests/test_stripe_ledger_rebuild.py]": 0.017645849962718785,
+    "tests/test_stripe_connector_sync.py::test_invoice_payment_not_in_stripe_is_listed_with_its_reason": 1.1857369701610878
 }
