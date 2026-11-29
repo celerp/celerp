@@ -3,16 +3,18 @@
 """QuickBooks Desktop: the company file (.QBW) or a QuickBooks backup of it (.QBB), read
 through openqbw as the company's books.
 
-The backup tests run on synthetic files built from invented bytes (fixtures.qbd.support). The
-tests marked `real_company` read a company file made in QuickBooks Desktop, its backup and its
-Trial Balance report from the folder CELERP_QBD_SAMPLES names; they are skipped when it is not
-set. The report, not the reader, states every expected balance."""
+The tests run on invented data (fixtures.qbd.support): backups built from invented bytes, and
+a company's tables served the way openqbw reads them. The tests marked `real_company` read a
+company file made in QuickBooks Desktop, its backup and its Trial Balance report from the
+folder CELERP_QBD_SAMPLES names; they are skipped when it is not set. There the report, not the
+reader, states every expected balance."""
 
 from __future__ import annotations
 
 import csv
 import os
 import pathlib
+import re
 import types
 from datetime import date
 from decimal import Decimal
@@ -22,8 +24,9 @@ import pytest
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
-from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, backup, company_file
-from migration_support import migration_env, scan_upload  # noqa: F401 - fixtures
+from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
+from migration_support import migration_env, real_engine, scan_upload  # noqa: F401 - fixtures
+from test_migration_e2e import _passing, migrate
 from ui.i18n import refusal_text, t
 
 SAMPLES = pathlib.Path(os.environ.get("CELERP_QBD_SAMPLES") or "/nonexistent")
@@ -40,15 +43,16 @@ RESTORE = ("This backup uses a compression Celerp cannot read. Restore it in Qui
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _report() -> tuple[date, dict[str, Decimal]]:
-    """QuickBooks' own Trial Balance of the fixture company: the date it is as of (in the file
-    name, trial-balance-YYYY-MM-DD.csv) and each account's balance by name, debit positive."""
-    [path] = SAMPLES.glob("trial-balance-*.csv")
-    on = date.fromisoformat(path.stem.removeprefix("trial-balance-"))
-    with path.open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    balances = {r["account"]: Decimal(r["debit"] or 0) - Decimal(r["credit"] or 0) for r in rows}
-    return on, {k: v for k, v in balances.items() if v}
+def _book_module():
+    from celerp.importers.adapters.qbd import book
+
+    return book
+
+
+def _adapter():
+    from celerp.importers.adapters.qbd.adapter import QbdAdapter
+
+    return QbdAdapter()
 
 
 def _copy(tmp_path, source: pathlib.Path, data: bytes | None = None, name: str | None = None):
@@ -59,96 +63,112 @@ def _copy(tmp_path, source: pathlib.Path, data: bytes | None = None, name: str |
     return artifact(path)
 
 
-def _book_module():
-    from celerp.importers.adapters.qbd import book
-
-    return book
+def _serve(monkeypatch, tables: dict | None = None, rejected: dict | None = None) -> RowsBook:
+    """openqbw reads `tables` (by default the invented company's) from any company file."""
+    rows = RowsBook(company_rows() if tables is None else tables, rejected)
+    monkeypatch.setattr(_book_module().openqbw, "open_book", rows.open_book)
+    return rows
 
 
 def _read(tmp_path, source: pathlib.Path = QBW, data: bytes | None = None):
     return _book_module().read_qbd(_copy(tmp_path, source, data), "USD")
 
 
-def _adapter():
-    from celerp.importers.adapters.qbd.adapter import QbdAdapter
+def _synthetic(tmp_path, monkeypatch, tables: dict | None = None):
+    _serve(monkeypatch, tables)
+    return _read(tmp_path, QBW, SYNTHETIC_QBW)
 
-    return QbdAdapter()
+
+def _refusal(tmp_path, monkeypatch, tables: dict) -> str:
+    with pytest.raises(ScanError) as refused:
+        _synthetic(tmp_path, monkeypatch, tables)
+    return str(refused.value)
 
 
-def _coverage(tmp_path, source: pathlib.Path = QBW) -> dict:
-    manifest = _adapter().build_manifest([_copy(tmp_path, source)], USD)
+def _coverage(tmp_path, source: pathlib.Path = QBW, data: bytes | None = None) -> dict:
+    manifest = _adapter().build_manifest([_copy(tmp_path, source, data)], USD)
     return {r.source_type: r for r in manifest.coverage}
 
 
-def _by_name(book, balances: dict[str, Decimal]) -> dict[str, Decimal]:
-    return {book.accounts[code].name: v for code, v in balances.items() if v}
-
-
-def _posted(book) -> dict[str, Decimal]:
-    """Each account's balance as the book's journals post it."""
+def _posted(book, on: date | None = None) -> dict[str, Decimal]:
+    """Each account's balance as the book's journals post it (to `on`, when given), debit positive."""
     out: dict[str, Decimal] = {}
     for j in book.journals:
         for ln in j.lines:
-            out[ln.account] = out.get(ln.account, Decimal(0)) + ln.amount
-    return out
+            if on is None or j.date <= on:
+                out[ln.account] = out.get(ln.account, Decimal(0)) + ln.amount
+    return {k: v for k, v in out.items() if v}
 
 
-class _Wrapped:
-    """openqbw's reader with one table's rows changed the way `change(report)` says."""
-
-    def __init__(self, reader, table: str, change):
-        self._reader, self._table, self._change = reader, table, change
-
-    def __getattr__(self, name):
-        return getattr(self._reader, name)
-
-    def rows(self, table, *args, **kwargs):
-        report = self._reader.rows(table, *args, **kwargs)
-        return self._change(report) if table == self._table else report
-
-
-def _wrap(monkeypatch, table: str, change) -> None:
-    book = _book_module()
-    real_open = book.openqbw.open
-    monkeypatch.setattr(book.openqbw, "open", lambda path, **kw: _Wrapped(real_open(path, **kw), table, change))
-
-
-def _report_of(items, rejected, warnings=()):
-    return types.SimpleNamespace(items=list(items), rejected=list(rejected), warnings=list(warnings))
+def _line(tables: dict, table: str, transaction_id: int, account_id: int | None) -> dict:
+    [row] = [r for r in tables[table] if r["transaction_id"] == transaction_id and r["account_id"] == account_id]
+    return row
 
 
 # ── Reading the books ─────────────────────────────────────────────────────────
 
-@real_company
-def test_qbd_reads_company_file_to_book(tmp_path):
-    """The company file reads into a book whose journals bring every account to QuickBooks'
-    own Trial Balance, which nets to zero, with nothing rejected."""
-    book = _read(tmp_path)
-    on, expected = _report()
+def test_qbd_reads_company_file_to_book(tmp_path, monkeypatch):
+    """The company's chart, customers, vendors and items, and one journal per transaction from
+    every table of transaction lines: an estimate posts nothing and is counted, and the audit
+    trail's copies are not read. Each account's journals come to the balance the file states."""
+    book = _synthetic(tmp_path, monkeypatch)
+    qbd = _book_module()
     assert book.source_system == "qbd"
-    assert book.accounts and book.contacts and book.journals
-    assert sum(expected.values()) == 0
-    assert _by_name(book, _posted(book)) == expected
-    assert _by_name(book, book.trial_balances[on]) == expected
-    assert not [r for r in _coverage(tmp_path).values() if r.coverage_class == BLOCKER]
+    assert {a.code: (a.name, a.account_type, a.control, a.active) for a in book.accounts.values()} == {
+        "Checking": ("Checking", "asset", "bank", True),
+        "1200": ("Accounts Receivable", "asset", "receivable", True),
+        "2000": ("Accounts Payable", "liability", "payable", True),
+        "3900": ("Retained Earnings", "equity", "retained_earnings", True),
+        "3000": ("Opening Balance Equity", "equity", None, True),
+        "4000": ("Sales", "revenue", None, True),
+        "Utilities": ("Utilities", "expense", None, True),
+        "Utilities:Water": ("Utilities:Water", "expense", None, True),
+        "Petty Cash": ("Petty Cash", "asset", "bank", False),
+    }
+    assert {c.name: c.roles for c in book.contacts.values()} == {"Harbor Cafe": {"customer"},
+                                                                 "City Water": {"supplier"}}
+    assert {i.code: (i.name, i.description, i.price) for i in book.items.values()} == {
+        "Consulting": ("Consulting", "Hourly consulting", Decimal("100.00"))}
+    assert [(j.key, j.number, j.date, j.source, [(ln.account, ln.amount, ln.description, ln.contact)
+                                                 for ln in j.lines]) for j in book.journals] == [
+        ("J:104", "104", date(2025, 12, 31), "general_journal",
+         [("Checking", Decimal("1000.00"), "Opening cash", None), ("3000", Decimal("-1000.00"), "", None)]),
+        ("J:100", "1001", date(2026, 1, 10), "invoice",
+         [("1200", Decimal("500.00"), "", "Harbor Cafe"), ("4000", Decimal("-500.00"), "Consulting", None)]),
+        ("J:101", "1001", date(2026, 1, 20), "received_payment",
+         [("Checking", Decimal("500.00"), "", None), ("1200", Decimal("-500.00"), "", None)]),
+        ("J:102", "B-7", date(2026, 2, 5), "bill",
+         [("Utilities:Water", Decimal("120.00"), "Water, January", None),
+          ("2000", Decimal("-120.00"), "", "City Water")]),
+        ("J:103", "301", date(2026, 2, 15), "bill_check",
+         [("2000", Decimal("120.00"), "", None), ("Checking", Decimal("-120.00"), "", None)]),
+    ]
+    balances = {"Checking": Decimal("1380.00"), "3000": Decimal("-1000.00"), "4000": Decimal("-500.00"),
+                "Utilities:Water": Decimal("120.00")}
+    assert _posted(book) == balances
+    assert {on: {k: v for k, v in tb.items() if v} for on, tb in book.trial_balances.items()} == {
+        date(2026, 2, 15): balances}
+    assert book.skipped == {qbd.NON_POSTING: 1}
+    coverage = _coverage(tmp_path, QBW, SYNTHETIC_QBW)
+    assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
+    assert coverage[qbd.NON_POSTING].coverage_class == CoverageClass.UNSUPPORTED_NONFINANCIAL
 
 
-@real_company
-def test_qbb_zlib_reads_same_book_as_qbw(tmp_path):
-    """A QuickBooks backup of the same company (zlib) reads into the same book as its company file."""
-    adapter = _adapter()
-    assert QBB.read_bytes().count(ZLIB) == 1
+def test_qbb_reads_same_book_as_qbw(tmp_path, monkeypatch):
+    """A QuickBooks backup is unpacked to its company file, which openqbw reads (leniently, so a
+    record it cannot decode is reported, not fatal): the same book as from the company file."""
+    rows = _serve(monkeypatch)
+    seen: list[bytes] = []
+    monkeypatch.setattr(_book_module().openqbw, "open_book",
+                        lambda path, **kw: (seen.append(pathlib.Path(path).read_bytes()), rows.open_book(path, **kw))[1])
     for d in ("w", "b"):
         (tmp_path / d).mkdir()
-    from_qbw, from_qbb = _read(tmp_path / "w"), _read(tmp_path / "b", QBB)
-    assert from_qbb.accounts == from_qbw.accounts
-    assert from_qbb.contacts == from_qbw.contacts
-    assert from_qbb.items == from_qbw.items
-    assert from_qbb.documents == from_qbw.documents
-    assert from_qbb.journals == from_qbw.journals
-    assert from_qbb.trial_balances == from_qbw.trial_balances
-    assert adapter.detect([_copy(tmp_path / "b", QBB)]).matched
-    assert adapter.detect([_copy(tmp_path / "w", QBW)]).matched
+    from_qbw = _read(tmp_path / "w", QBW, SYNTHETIC_QBW)
+    from_qbb = _read(tmp_path / "b", QBB, SYNTHETIC_QBB)
+    assert from_qbb == from_qbw
+    assert seen == [SYNTHETIC_QBW, SYNTHETIC_QBW]
+    assert [lenient for _, lenient in rows.opened] == [True, True]
+    assert pathlib.Path(rows.opened[1][0]).suffix == ".QBW"
 
 
 def test_qbd_detected_by_suffix_and_header(tmp_path):
@@ -263,31 +283,22 @@ def test_qbb_non_zlib_refused_with_restore_message(tmp_path):
     assert RESTORE in str(refused.value)
 
 
-@pytest.mark.parametrize("where", ["open", pytest.param("rows", marks=real_company)])
+@pytest.mark.parametrize("where", ["open", "rows"])
 def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
-    """Whatever openqbw raises (a corrupt page, a version it does not know, a file it cannot
-    decrypt) is refused with openqbw's own reason."""
+    """Whatever openqbw raises (a corrupt page, a version it does not know, a table its catalog
+    does not name) is refused with openqbw's own reason."""
     book = _book_module()
     reason = "corrupt page 7: checksum mismatch"
+    rows = _serve(monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise (book.openqbw.FormatError if where == "open" else book.openqbw.ContentError)(reason)
     if where == "open":
-        def broken(path, **kw):
-            raise book.openqbw.FormatError(reason)
-        monkeypatch.setattr(book.openqbw, "open", broken)
+        monkeypatch.setattr(book.openqbw, "open_book", broken)
     else:
-        real_open = book.openqbw.open
-
-        class Broken:
-            def __init__(self, reader):
-                self._reader = reader
-
-            def __getattr__(self, name):
-                return getattr(self._reader, name)
-
-            def rows(self, *args, **kwargs):
-                raise book.openqbw.ContentError(reason)
-        monkeypatch.setattr(book.openqbw, "open", lambda path, **kw: Broken(real_open(path, **kw)))
+        monkeypatch.setattr(rows, "rows", broken)
     with pytest.raises(ScanError) as refused:
-        _read(tmp_path, QBW, None if where == "rows" else SYNTHETIC_QBW)
+        _read(tmp_path, QBW, SYNTHETIC_QBW)
     assert reason in str(refused.value)
 
 
@@ -295,14 +306,12 @@ def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
 async def test_qbd_openqbw_error_leaves_no_scan(client, migration_env, monkeypatch):
     """The refusal reaches the person scanning, and no scan is kept."""
     from celerp.config import settings
-    from celerp.importers.adapters import registry
 
     book = _book_module()
-    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, _adapter()))
 
     def broken(path, **kw):
         raise book.openqbw.FormatError("unsupported file version 41")
-    monkeypatch.setattr(book.openqbw, "open", broken)
+    monkeypatch.setattr(book.openqbw, "open_book", broken)
     r = await scan_upload(client, SYNTHETIC_QBW, name="Company.QBW", source="qbd")
     assert r.status_code == 422, r.text
     assert "unsupported file version 41" in refusal_text(r.json()["detail"])
@@ -310,29 +319,117 @@ async def test_qbd_openqbw_error_leaves_no_scan(client, migration_env, monkeypat
     assert not scans.exists() or not any(scans.iterdir())
 
 
-@real_company
 def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
     """Records openqbw skipped are listed as blockers with their count, per table."""
-    table = _book_module().ACCOUNT_TABLE
+    table = "abmc_customer_user"
     skipped = [types.SimpleNamespace(kind="record", page_number=12, page_offset=n * 40, message="bad row")
                for n in range(3)]
-    _wrap(monkeypatch, table, lambda r: _report_of(r.items, [*r.rejected, *skipped], r.warnings))
-    rows = [r for r in _coverage(tmp_path).values() if r.coverage_class == BLOCKER]
+    _serve(monkeypatch, rejected={table: skipped})
+    rows = [r for r in _coverage(tmp_path, QBW, SYNTHETIC_QBW).values() if r.coverage_class == BLOCKER]
     assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table=table), 3)]
 
 
+# ── The books must tie to the file ────────────────────────────────────────────
+
+def test_qbd_transaction_not_balancing_refused(tmp_path, monkeypatch):
+    """A transaction whose lines do not net to zero (here an invoice missing its income line) is
+    refused naming it, and nothing is read."""
+    tables = company_rows()
+    tables["abmc_invoice_lineitem"].remove(_line(tables, "abmc_invoice_lineitem", 100, 15))
+    tables["abmc_account_internal"][5]["ending_balance_amt"] = Decimal(0)
+    assert _refusal(tmp_path, monkeypatch, tables) == t(
+        "migration.err_qbd_unbalanced", transactions="1001 (2026-01-10, 500.00)")
+
+
+def test_qbd_balance_not_matching_file_refused(tmp_path, monkeypatch):
+    """An account whose read postings do not come to the balance the file itself states is refused
+    naming the account and both balances: a missed or misread record never imports silently."""
+    tables = company_rows()
+    _line(tables, "abmc_bill_lineitem", 102, 17)["account_id"] = 16
+    assert _refusal(tmp_path, monkeypatch, tables) == t(
+        "migration.err_qbd_balance_mismatch",
+        accounts="Utilities (posted 120.00, QuickBooks 0.00); Utilities:Water (posted 0.00, QuickBooks 120.00)")
+
+
+def test_qbd_unknown_account_type_refused(tmp_path, monkeypatch):
+    tables = company_rows()
+    tables["abmc_account_user"][0]["type"] = 99
+    assert _refusal(tmp_path, monkeypatch, tables) == t(
+        "migration.err_export_account_type", account="1000 Checking", type="99")
+
+
+@pytest.mark.parametrize("account_id, named", [(77, "77"), (18, "Estimates")], ids=["not-in-chart", "non-posting"])
+def test_qbd_line_on_account_not_in_chart_refused(tmp_path, monkeypatch, account_id, named):
+    """A posting line on an account the chart does not carry (one the file does not list, or a
+    non-posting account) is refused naming its transaction and the account."""
+    tables = company_rows()
+    for row in tables["abmc_received_payment_lineitem"]:
+        if row["account_id"] == 10:
+            row["account_id"] = account_id
+    assert _refusal(tmp_path, monkeypatch, tables) == t(
+        "migration.err_qbd_unknown_account", transaction="1001 (2026-01-20)", account=named)
+
+
+def test_qbd_asks_currency_before_building(tmp_path, monkeypatch):
+    """The company file names no currency Celerp can rely on: the scan asks for it, and nothing is
+    built until it is answered."""
+    _serve(monkeypatch)
+    adapter = _adapter()
+    upload = _copy(tmp_path, QBW, SYNTHETIC_QBW)
+    assert [q.key for q in adapter.inspect([upload]).questions] == ["currency"]
+    with pytest.raises(ScanError) as refused:
+        adapter.build_manifest([upload], MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    assert str(refused.value) == t("migration.err_answer_missing", question=t("migration.sage50_currency_question"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decisions", [{"mode": "full_history"}, {"mode": "cutover", "cutover_date": "2026-01-31"}])
+async def test_qbd_migrates_and_ties(real_engine, monkeypatch, tmp_path, decisions):
+    """The company file migrates through the real runner with nothing rejected, and the ledger
+    ties out to the file's own balances."""
+    _serve(monkeypatch)
+    run, rejected = await migrate(real_engine, SYNTHETIC_QBW, "Company.QBW",
+                                  {**decisions, "mappings": {"currency": "USD"}}, monkeypatch, tmp_path)
+    assert rejected == []
+    _passing(run)
+
+
+# ── Local acceptance on a real company file ──────────────────────────────────
+
+def _report() -> tuple[date, dict[str, Decimal]]:
+    """QuickBooks' own Trial Balance of the company: the date it is as of (in the file name,
+    trial-balance-YYYY-MM-DD.csv) and each account's balance by name, debit positive. QuickBooks
+    names an account by its number and name ("1000 · Checking") under its parent's; the book names
+    it by name alone."""
+    [path] = SAMPLES.glob("trial-balance-*.csv")
+    on = date.fromisoformat(path.stem.removeprefix("trial-balance-"))
+    with path.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    name = lambda label: ":".join(re.sub(r"^\S+ · ", "", part) for part in label.split(":"))  # noqa: E731
+    balances = {name(r["account"]): Decimal(r["debit"] or 0) - Decimal(r["credit"] or 0) for r in rows}
+    return on, {k: v for k, v in balances.items() if v}
+
+
 @real_company
-def test_qbd_unbalanced_tb_blocks(tmp_path, monkeypatch):
-    """With one transaction line missing, the recomputed trial balance does not net to zero:
-    the scan carries a blocker naming the difference."""
-    table = _book_module().LINE_TABLE
-    for d in ("a", "b"):
+def test_qbd_real_company_ties_to_its_trial_balance(tmp_path):
+    """The company file reads (so every account came to the balance the file states) into books
+    whose balance sheet accounts match QuickBooks' Trial Balance; QuickBooks closes earlier years'
+    income and expenses into retained earnings, so those come to its total together."""
+    book = _read(tmp_path)
+    on, expected = _report()
+    posted = {book.accounts[code].name: v for code, v in _posted(book, on).items()}
+    closing = {a.name for a in book.accounts.values()
+               if a.account_type in ("revenue", "cogs", "expense") or a.control == "retained_earnings"}
+    assert sum(expected.values()) == 0
+    assert {k: v for k, v in posted.items() if k not in closing} == \
+        {k: v for k, v in expected.items() if k not in closing}
+    assert sum(v for k, v in posted.items() if k in closing) == sum(v for k, v in expected.items() if k in closing)
+    assert not [r for r in _coverage(tmp_path).values() if r.coverage_class == BLOCKER]
+
+
+@real_company
+def test_qbd_real_backup_reads_same_book_as_company_file(tmp_path):
+    for d in ("w", "b"):
         (tmp_path / d).mkdir()
-    full = _read(tmp_path / "a")
-    _wrap(monkeypatch, table, lambda r: _report_of(r.items[1:], r.rejected, r.warnings))
-    short = _read(tmp_path / "b")
-    difference = sum(_posted(short).values())
-    assert difference and sum(_posted(full).values()) == 0
-    row = _coverage(tmp_path / "b")[t("migration.qbd_unbalanced_label")]
-    assert (row.count, row.coverage_class) == (1, BLOCKER)
-    assert row.note == t("migration.qbd_unbalanced_note", difference=f"{abs(difference):.2f}")
+    assert QBB.read_bytes().count(ZLIB) == 1
+    assert _read(tmp_path / "b", QBB) == _read(tmp_path / "w")

@@ -6,13 +6,21 @@
 superblock. `backup()` packs any company file the way File > Back Up Company does: a Microsoft
 compound file (version 3, 512-byte sectors) whose stream file_COMPANY_FILE is the company file
 packed by zlib, and whose small stream Compression_Header (kept in the mini stream) names the
-packing."""
+packing.
+
+`company_rows()` is a company's tables as openqbw reads them (one dict per row, column name to
+value), and `RowsBook` serves them the way `openqbw.open_book(...).rows(table)` does, so the
+importer runs on invented books without a decoded company file."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import struct
+import types
 import zlib
+from datetime import date
+from decimal import Decimal
 
 PAGE = 4096
 SUPERBLOCK = (20, (0xDA7ABA5E).to_bytes(4, "little"))  # where a company file names itself
@@ -80,3 +88,99 @@ def backup(company: bytes, header: bytes = ZLIB + b"Compression_Level=6;") -> by
     pad = lambda raw: raw.ljust(_sectors(raw) * SECTOR, b"\0")  # noqa: E731
     return b"".join([bytes(head), struct.pack(f"<{len(fat)}I", *fat), directory,
                      pad(mini), pad(minifat), pad(packed)])
+
+
+# ── A company's tables as openqbw reads them ─────────────────────────────────
+# Amounts are in QuickBooks' own sign: a credit is positive. An account's ending_balance_amt is
+# its balance over all its postings, in the same sign.
+
+def _account(account_id, name, kind, num=None, parent=None, **flags):
+    return {"account_id": account_id, "account_num": num, "name": name, "parent_id": parent, "type": kind,
+            "is_deleted_bool": 0, "is_hidden_bool": 0, "currency_id": None, **flags}
+
+
+def _line(transaction_id, on, account_id, amount, doc=None, memo=None, no_post=0, **parties):
+    return {"transaction_id": transaction_id, "transaction_date": on, "account_id": account_id,
+            "amount_amt": None if amount is None else Decimal(amount), "is_no_post_bool": no_post, "memo": memo,
+            "customer_id": None, "vendor_id": None, "doc_num": doc, **parties}
+
+
+ACCOUNTS = [
+    _account(10, "Checking", 0, "1000"),
+    _account(11, "Accounts Receivable", 1, "1200"),
+    _account(12, "Accounts Payable", 5, "2000"),
+    _account(13, "Retained Earnings", 9, "3900"),
+    _account(14, "Opening Balance Equity", 9, "3000"),
+    _account(15, "Sales", 10, "4000"),
+    _account(16, "Utilities", 12),
+    _account(17, "Water", 12, parent=16),
+    _account(18, "Estimates", 15),
+    _account(19, "Petty Cash", 0, "1000", is_hidden_bool=1),
+]
+ENDING = {10: "-1380.00", 11: "0", 12: "0", 13: "0", 14: "1000.00", 15: "500.00", 16: "0", 17: "-120.00",
+          18: "0", 19: "0"}
+LINES = {
+    "abmc_general_journal_lineitem": [
+        _line(104, date(2025, 12, 31), 10, "-1000.00", memo="Opening cash"),
+        _line(104, date(2025, 12, 31), 14, "1000.00")],
+    "abmc_invoice_lineitem": [
+        _line(100, date(2026, 1, 10), 11, "-500.00", "1001", customer_id=1),
+        _line(100, date(2026, 1, 10), 15, "500.00", "1001", "Consulting", customer_id=1),
+        _line(100, date(2026, 1, 10), None, None, "1001", "Thank you for your business")],
+    "abmc_received_payment_lineitem": [
+        _line(101, date(2026, 1, 20), 10, "-500.00", "1001"),
+        _line(101, date(2026, 1, 20), 11, "500.00", "1001")],
+    "abmc_bill_lineitem": [
+        _line(102, date(2026, 2, 5), 17, "-120.00", "B-7", "Water, January", vendor_id=2),
+        _line(102, date(2026, 2, 5), 12, "120.00", "B-7", vendor_id=2),
+        _line(102, date(2026, 2, 5), 15, "0.00", "B-7")],
+    "abmc_bill_check_lineitem": [
+        _line(103, date(2026, 2, 15), 12, "-120.00", "301"),
+        _line(103, date(2026, 2, 15), 10, "120.00", "301")],
+    "abmc_estimate_lineitem": [
+        _line(105, date(2026, 2, 20), 11, "-300.00", "E-1", no_post=1),
+        _line(105, date(2026, 2, 20), 15, "300.00", "E-1", no_post=1)],
+    "abmc_audit_lineitem": [
+        _line(100, date(2026, 1, 10), 11, "-500.00", "1001"),
+        _line(100, date(2026, 1, 10), 15, "500.00", "1001")],
+}
+
+
+def company_rows() -> dict[str, list[dict]]:
+    """A small company's tables: a chart (a sub-account, an account kept off the books, two
+    accounts numbered alike), a customer, a vendor, an item, and its transactions (an opening
+    journal, an invoice and its payment, a bill and its check, an estimate, and the audit trail's
+    copy of the invoice). A fresh copy each call."""
+    tables = {
+        "abmc_account_user": ACCOUNTS,
+        "abmc_account_internal": [{"account_id": a["account_id"], "special_type": 8 if a["account_id"] == 13 else 0,
+                                   "ending_balance_amt": Decimal(ENDING[a["account_id"]])} for a in ACCOUNTS],
+        "abmc_customer_user": [{"customer_id": 1, "name": "Harbor Cafe", "parent_id": None, "is_deleted_bool": 0}],
+        "abmc_vendor_user": [{"vendor_id": 2, "name": "City Water", "parent_id": None, "is_deleted_bool": 0}],
+        "abmc_item_user": [{"item_id": 3, "name": "Consulting", "parent_id": None, "is_deleted_bool": 0,
+                            "sales_price_amt": Decimal("100.00"), "description": "Hourly consulting"}],
+        **LINES,
+    }
+    return copy.deepcopy(tables)
+
+
+class RowsBook:
+    """`openqbw.open_book(path)` over `tables` instead of a company file: `rows(table)` returns the
+    table's rows with those listed in `rejected` (table -> skipped records) as the lenient read
+    reports them. `opened` holds every path opened, with whether it was opened leniently."""
+
+    def __init__(self, tables: dict[str, list[dict]], rejected: dict[str, list] | None = None):
+        self._tables, self._rejected = tables, rejected or {}
+        self.opened: list[tuple[str, bool]] = []
+
+    def open_book(self, path, *, lenient=False):
+        self.opened.append((str(path), lenient))
+        return self
+
+    @property
+    def tables(self) -> list[str]:
+        return sorted(self._tables)
+
+    def rows(self, table: str):
+        return types.SimpleNamespace(items=list(self._tables.get(table, [])),
+                                     rejected=list(self._rejected.get(table, [])), warnings=[])
