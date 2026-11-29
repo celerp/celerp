@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Impostos do documento",
   "field.document_tag": "Etiqueta do documento",
   "field.donor_authorization": "Autorização do doador",
-  "field.draft_token": "Token do rascunho",
   "field.dry_run": "Simulação sem alterações",
   "field.effective": "Vigente",
   "field.enabled": "Ativado",

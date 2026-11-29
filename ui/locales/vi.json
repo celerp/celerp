@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Thuế trên chứng từ",
   "field.document_tag": "Nhãn chứng từ",
   "field.donor_authorization": "Ủy quyền của nhà tài trợ",
-  "field.draft_token": "Mã thông báo bản nháp",
   "field.dry_run": "Chạy thử không thay đổi dữ liệu",
   "field.effective": "Có hiệu lực",
   "field.enabled": "Đã bật",

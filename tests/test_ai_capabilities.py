@@ -868,7 +868,7 @@ _SECRET_FIELD = re.compile(
     r"|credentials?|refresh_token|access_token|token|claim_token|service_key)$"
 )
 # Short-lived ids the server issued to the same user in the same company; not secrets.
-_SERVER_HANDLES = {"scan_token", "draft_token", "upload_token", "share_token"}
+_SERVER_HANDLES = {"scan_token", "upload_token", "share_token"}
 # The share token inside a link the user pastes; it opens only that one shared document.
 _HANDLE_ROUTES = {("POST", "/docs/import-link"): {"token"}}
 _CHANGE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

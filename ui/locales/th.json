@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "ภาษีในเอกสาร",
   "field.document_tag": "แท็กเอกสาร",
   "field.donor_authorization": "การอนุญาตจากผู้บริจาค",
-  "field.draft_token": "โทเค็นฉบับร่าง",
   "field.dry_run": "ทดลองดำเนินการโดยไม่แก้ไขข้อมูล",
   "field.effective": "มีผลตั้งแต่",
   "field.enabled": "เปิดใช้งานแล้ว",

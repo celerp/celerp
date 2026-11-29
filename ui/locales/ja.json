@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "書類の税金",
   "field.document_tag": "書類タグ",
   "field.donor_authorization": "寄付者の承認",
-  "field.draft_token": "下書きトークン",
   "field.dry_run": "ドライラン",
   "field.effective": "適用開始",
   "field.enabled": "有効",

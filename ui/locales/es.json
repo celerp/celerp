@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Impuestos del documento",
   "field.document_tag": "Etiqueta de documento",
   "field.donor_authorization": "Autorización del donante",
-  "field.draft_token": "Token de borrador",
   "field.dry_run": "Simulación sin aplicar cambios",
   "field.effective": "Vigente",
   "field.enabled": "Activado",
@@ -9292,6 +9291,6 @@
   "enum.scopes.products": "Productos",
   "ai.card_name_unavailable": "Nombre no disponible",
   "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}.",
-  "migration.err_upload_one_file": "Sube el único archivo que tu sistema anterior exportó para esta empresa.",
+  "migration.err_upload_one_file": "Suba el único archivo que su sistema anterior exportó para esta empresa.",
   "migration.err_upload_file_first": "Sube primero el archivo y luego envíalo al equipo de Celerp."
 }

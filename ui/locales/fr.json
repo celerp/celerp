@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Taxes du document",
   "field.document_tag": "Étiquette du document",
   "field.donor_authorization": "Autorisation du donateur",
-  "field.draft_token": "Jeton de brouillon",
   "field.dry_run": "Simulation sans exécution",
   "field.effective": "En vigueur",
   "field.enabled": "Activé",

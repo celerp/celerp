@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Imposte del documento",
   "field.document_tag": "Tag del documento",
   "field.donor_authorization": "Autorizzazione del donatore",
-  "field.draft_token": "Token della bozza",
   "field.dry_run": "Esecuzione di prova",
   "field.effective": "Decorrenza",
   "field.enabled": "Abilitato",

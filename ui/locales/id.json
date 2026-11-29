@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Pajak dokumen",
   "field.document_tag": "Label dokumen",
   "field.donor_authorization": "Otorisasi donatur",
-  "field.draft_token": "Token draf",
   "field.dry_run": "Simulasi tanpa mengubah data",
   "field.effective": "Berlaku efektif",
   "field.enabled": "Diaktifkan",

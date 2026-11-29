@@ -8978,7 +8978,6 @@
   "field.doc_taxes": "Steuerangaben des Dokuments",
   "field.document_tag": "Dokumentschlagwort",
   "field.donor_authorization": "Spenderautorisierung",
-  "field.draft_token": "Entwurfstoken",
   "field.dry_run": "Probelauf",
   "field.effective": "Wirksam",
   "field.enabled": "Aktiviert",

@@ -8979,7 +8979,6 @@
   "field.doc_taxes": "Doc taxes",
   "field.document_tag": "Document tag",
   "field.donor_authorization": "Donor authorization",
-  "field.draft_token": "Draft token",
   "field.dry_run": "Dry run",
   "field.effective": "Effective",
   "field.enabled": "Enabled",
