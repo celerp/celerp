@@ -615,8 +615,6 @@ class _Fetch:
                 body = None
             if not isinstance(body, dict):
                 await self.retry_later()
-            if not await self.still_live():
-                raise _Pause
             reads = int(self.progress.get(resource, 0)) + 1
             await self.store(_part_name(resource, reads), {"params": params, "body": body})
             value = self._next(resource, value, body)

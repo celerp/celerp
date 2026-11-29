@@ -383,13 +383,30 @@ async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, 
     relay.limit_at[("Prepayments", "1")] = httpx.Response(429, headers={"retry-after": "30"})
     now = datetime.now(timezone.utc)
     await _advance(fetch_id, now)
-    assert (await _view(real_client, fetch_id, headers))["status"] == "fetching"
+    # One round read on past the refused part to the pause.
+    assert (await _view(real_client, fetch_id, headers))["status"] == "fetching" and not relay.limit_at
     done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=31))
     assert done["status"] == "done", done
     asked = [path for method, path in relay.calls if method == "GET" and path.endswith("/Overpayments")]
     assert len(asked) == 1
     snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
     assert snapshot["unreadable"] == ["Overpayments"]
+
+
+async def test_xero_page_that_is_not_json_is_read_again_later(real_engine, real_client, relay, data_dir, books):
+    """A page that does not come back as JSON is not stored: the fetch waits and asks for
+    the same page again."""
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.limit_at[("Invoices", "2")] = httpx.Response(200, content=b"<html>Service unavailable</html>")
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "fetching" and view["pages"]["Invoices"] == 1, view
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=fetching.RETRY_S + 1))
+    assert done["status"] == "done", done
+    assert relay.reads == _every_read(books)
 
 
 async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, data_dir, books):
