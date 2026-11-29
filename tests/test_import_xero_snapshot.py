@@ -276,13 +276,15 @@ async def test_xero_snapshot_reserve_failure_refuses_start(real_engine, real_cli
     from celerp.services import migration_scan_store as store
     _, _, headers = await _company_owner(real_engine)
 
-    def unwritable(owner):
-        raise store.ScanStoreError(507, t(store.STORE_FAILED))
-    monkeypatch.setattr(store, "reserve", unwritable)
+    def unwritable(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(store, "_write_json", unwritable)
     refused = await real_client.post(BASE, headers=headers)
-    assert refused.status_code == 507
+    assert refused.status_code == 500
     assert t(store.STORE_FAILED) in refusal_text(refused.json()["detail"])
     assert await count(real_engine, "migration_attachment_fetches") == 0
+    scans = data_dir / "migration_scans"
+    assert not scans.exists() or not any(scans.iterdir())
 
 
 async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, data_dir):
