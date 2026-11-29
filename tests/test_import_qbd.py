@@ -22,7 +22,7 @@ from decimal import Decimal
 
 import pytest
 
-from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.base import MigrationDecisions, ScanError, SourceRevisionError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
 from fixtures.qbd.support import PAGE, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
@@ -154,6 +154,7 @@ def test_qbd_reads_company_file_to_book(tmp_path, monkeypatch):
     coverage = _coverage(tmp_path, QBW, SYNTHETIC_QBW)
     assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
     assert coverage[qbd.NON_POSTING].coverage_class == CoverageClass.UNSUPPORTED_NONFINANCIAL
+    assert coverage[qbd.NON_POSTING].note == t("migration.qbd_non_posting_note")
 
 
 def test_qbb_reads_same_book_as_qbw(tmp_path, monkeypatch):
@@ -283,6 +284,20 @@ def test_qbb_non_zlib_refused_with_restore_message(tmp_path):
     with pytest.raises(ScanError) as refused:
         adapter.inspect([_copy(tmp_path, QBB, other, "Other.QBB")])
     assert RESTORE in str(refused.value)
+
+
+def test_qbd_source_named_in_its_list_entry_and_damage_refusal(tmp_path, monkeypatch):
+    """The source list names QuickBooks Desktop with what it accepts, and a file whose values do not
+    convert is refused as a damaged QuickBooks Desktop file."""
+    adapter = _adapter()
+    assert (adapter.display_name, adapter.accepts) == ("QuickBooks Desktop", t("migration.qbd_accepts"))
+
+    def broken(artifact, currency):
+        raise ValueError("bad amount")
+    monkeypatch.setattr(adapter, "read_in", broken)
+    with pytest.raises(SourceRevisionError) as refused:
+        adapter.build_manifest([_copy(tmp_path, QBW, SYNTHETIC_QBW)], USD)
+    assert str(refused.value) == t("migration.err_export_damaged", source="QuickBooks Desktop")
 
 
 @pytest.mark.parametrize("where", ["open", "rows"])

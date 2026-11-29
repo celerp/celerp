@@ -183,6 +183,25 @@ async def test_migration_rejects_unknown_or_mismatched_source(client, migration_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["detect", "inspect"])
+async def test_upload_unreadable_on_disk_is_refused_by_name(client, migration_env, monkeypatch, stage):
+    """A stored upload that the disk stops serving while it is recognised or read is refused as
+    unreadable, naming the file, and leaves no scan behind."""
+    from celerp.importers.adapters import registry
+
+    def gone(*args, **kwargs):
+        raise OSError("device removed")
+    if stage == "detect":
+        monkeypatch.setattr(registry, "detect_adapter", gone)
+    else:
+        monkeypatch.setattr(migration_env["adapter"], "inspect", gone)
+    r = await scan_upload(client, fake_bytes())
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("migration.err_export_unreadable", name='"books.fake"')
+    assert _scan_dirs(migration_env) == set()
+
+
+@pytest.mark.asyncio
 async def test_scan_token_is_scoped_expiring_and_tamper_safe(client, session, migration_env, code_config, monkeypatch):
     from celerp.models.migration import MigrationRun
     from celerp.services import migration_scan_store as store
