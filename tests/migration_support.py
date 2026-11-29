@@ -237,11 +237,12 @@ async def _chunks(data: bytes, size: int = 1024) -> AsyncIterator[bytes]:
 
 
 def zipped(files: Sequence[tuple[str, bytes]], folder: str = "export") -> bytes:
-    """Several exported files packed as the one zip an upload takes."""
+    """Several exported files packed as the one zip an upload takes, the same bytes on
+    every call (each entry dated 1980-01-01, not the time it was packed)."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         for name, data in files:
-            z.writestr(f"{folder}/{name}", data)
+            z.writestr(zipfile.ZipInfo(f"{folder}/{name}"), data)
     return out.getvalue()
 
 
