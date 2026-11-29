@@ -32971,5 +32971,9 @@
     "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[99999999999999.99]": 0.00241637509316206,
     "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[999999999999999.7]": 0.0024017540272325277,
     "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[Infinity]": 0.002398494863882661,
-    "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[NaN]": 0.0032998420065268874
+    "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[NaN]": 0.0032998420065268874,
+    "tests/test_services/test_money.py::test_to_stored_float_checks_a_computed_value_to_the_finest_currency_unit[-0.33333333333333333333]": 0.03407367714680731,
+    "tests/test_services/test_money.py::test_to_stored_float_checks_a_computed_value_to_the_finest_currency_unit[100.1653665657439446366782007]": 0.004442537087015808,
+    "tests/test_services/test_money.py::test_to_stored_float_checks_a_computed_value_to_the_finest_currency_unit[2.00049999999999999999]": 0.00359990110155195,
+    "tests/test_services/test_money.py::test_to_stored_float_refuses_what_it_cannot_store_naming_it[12345678901234.56789]": 0.007954547996632755
 }
