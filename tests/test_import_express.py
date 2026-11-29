@@ -171,6 +171,8 @@ def test_express_container_refuses_truncated_entry():
     assert _refused(container.walk, data[:-3]) == t("migration.err_express_entry", name=last)
     # The last entry's header runs past the end of the file.
     assert _refused(container.walk, data[:offsets[last] + 100]) == t("migration.err_express_entry", name=last)
+    # ... and stops before its sizes.
+    assert _refused(container.walk, data[:offsets[last] + 60]) == t("migration.err_express_entry", name=last)
     assert _refused(container.walk, build.set_entry(data, "GLACC.DBF", 0x5A, b"Z")) == t(
         "migration.err_express_method", name="GLACC.DBF", method="Z")
     # An entry whose stream decodes short of its declared size.
@@ -181,6 +183,16 @@ def test_express_container_refuses_truncated_entry():
     at = offsets["GLACC.DBF"] + build.ENTRY_HEAD + 3
     damaged = data[:at] + b"\xff\xff" + data[at + 2:]
     assert _refused(container.walk, damaged) == t("migration.err_express_entry", name="GLACC.DBF")
+
+
+def test_express_container_files_past_the_held_limit_refused(monkeypatch):
+    """Files that each pass the ratio check but together unpack past the held limit are refused,
+    naming the file that crosses it."""
+    from celerp.importers.adapters.express import container
+
+    members = build.members()
+    monkeypatch.setattr(container, "MAX_HELD", sum(map(len, members.values())) - 1)
+    assert _refused(container.walk, build.backup()) == t("migration.err_express_entry", name=list(members)[-1])
 
 
 # ── DBF tables ────────────────────────────────────────────────────────────────

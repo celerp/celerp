@@ -129,6 +129,9 @@ def test_ptb_reads_chart_journals_to_book(tmp_path):
     assert set(accounts) == {"10200", "11000", "12000", "20000", "23100", "39005", "40000", "50000", "64000"}
     assert (accounts["10200"].name, accounts["40000"].name) == ("Operating Cash", "Sales")
     assert [code for code, a in accounts.items() if not a.active] == ["64000"]
+    assert {code: a.control for code, a in accounts.items() if a.control} == {
+        "10200": "bank", "11000": "receivable", "12000": "inventory", "20000": "payable", "23100": "tax"}
+    assert {name: tc.account for name, tc in book.tax_codes.items()} == {"Sales tax": "23100"}
     assert set(book.contacts) == {"Abebe Books", "Bole Cafe", "Paper Supply Ltd"}
     assert {code: i.price for code, i in book.items.items()} == {"PAPER-A4": Decimal("5"), "PEN-BLUE": Decimal("1.5")}
 
@@ -277,6 +280,23 @@ def test_ptb_credit_memo_settles_the_invoice_it_applies_to(tmp_path):
     assert (memo.doc_type, memo.total, memo.paid, memo.amount_due) == ("credit_note", Decimal("23.00"), Decimal("23.00"), 0)
     assert book.aged["receivable"][1]["Bole Cafe"] == Decimal("207.00")
     _ties(book)
+
+
+def test_ptb_invoice_numbers_used_twice_are_kept_apart(tmp_path):
+    """Invoice number 1002 entered twice more for Bole Cafe: three invoices, none replacing
+    another, the second told apart by its customer and the third by its transaction too."""
+    tables = build.company()
+    orders = [build.add_journal(tables, dict(TransactionDate=date(2025, 2, 3), JournalEx=build.SALES, Reference="1002",
+                                             CustVendId=2, DateDue=date(2025, 3, 5), Description="Pens"),
+                                [("11000", "11.50", build.PARTY, 0, "0", "Bole Cafe"),
+                                 ("40000", "-10.00", build.LINE, 2, "8", "Blue pen"),
+                                 ("23100", "-1.50", build.TAX, 0, "0", "Sales tax")])
+              for _ in range(2)]
+    docs = _read(tmp_path, build.ptb(tables)).documents
+    assert {k: (d.contact, d.total) for k, d in docs.items() if d.number == "1002"} == {
+        "S:1002": ("Bole Cafe", Decimal("230.00")),
+        "S:1002|Bole Cafe": ("Bole Cafe", Decimal("11.50")),
+        f"S:1002|Bole Cafe|{orders[1]}": ("Bole Cafe", Decimal("11.50"))}
 
 
 def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_customer(tmp_path):

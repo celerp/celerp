@@ -537,6 +537,8 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
     assert book.source_system == "xero" and book.company_name == build.COMPANY and book.base == build.BASE
     assert len(book.accounts) == len(build.CHART)
     assert len(book.contacts) == len(held["Contacts"]) and len(book.items) == len(build.ITEMS)
+    assert {name: c.roles for name, c in book.contacts.items() if c.roles} == {
+        **{name: {"customer"} for name, *_ in build.CUSTOMERS}, **{name: {"supplier"} for name, _ in build.SUPPLIERS}}
     assert len(book.tax_codes) == len(held["TaxRates"])
     deleted = sum(d.status == "Deleted" for d in books.documents)
     assert deleted and book.skipped[xero.DELETED] == deleted

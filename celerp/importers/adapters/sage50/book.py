@@ -265,12 +265,11 @@ class _Reader:
             banks = len(posted) == 2 and all(book.accounts[ln.account].control == "bank" for ln in posted)
             self.journal(h, "General journal entry", "bank transfer" if banks else "general journal", "", posted)
 
-    def journal(self, h: dict, source: str, kind: str, contact: str, lines: list[GLLine], **extra) -> GLJournal:
+    def journal(self, h: dict, source: str, kind: str, contact: str, lines: list[GLLine], **extra) -> None:
         number = str(h["PostOrder"])
-        j = GLJournal(f"J:{number}", number, h["TransactionDate"], source, kind, h["Reference"],
-                      extra.pop("invoice", ""), contact, self.book.base, [ln for ln in lines if ln.amount], **extra)
-        self.book.journals.append(j)
-        return j
+        self.book.journals.append(GLJournal(
+            f"J:{number}", number, h["TransactionDate"], source, kind, h["Reference"], extra.pop("invoice", ""),
+            contact, self.book.base, [ln for ln in lines if ln.amount], **extra))
 
     def document(self, h: dict, rows: list[dict], posted: list[GLLine], contact: str, sales: bool) -> None:
         book, letter, number = self.book, "S" if sales else "P", h["Reference"]
@@ -286,10 +285,9 @@ class _Reader:
             elif r["RowType"] == TAX:
                 agency = ln.description or "--"
                 taxes[agency] += -sign * ln.amount
-                tax = book.tax_codes.setdefault(agency, TaxCode(agency, ZERO, ln.account))
+                book.tax_codes.setdefault(agency, TaxCode(agency, ZERO, ln.account))
                 if book.accounts[ln.account].control is None:
                     book.accounts[ln.account].control = "tax"
-                tax.account = tax.account or ln.account
             else:
                 net = -sign * ln.amount
                 quantity = abs(r["Quantity"]) or Decimal(1)
