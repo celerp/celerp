@@ -191,6 +191,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
+    # Turning Stripe sync off releases the claim; the card payments link stays.
+    ('POST', '/connectors/stripe/connect'): 'tool:DELETE /connectors/{connector_name}/credentials',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
     ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',
     ('POST', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/woocommerce/orders/{order_id}/reconciled',
@@ -509,6 +511,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # An active subscription is paused or cancelled; invoices already issued stay.
     ('POST', '/subscriptions/{entity_id}/activate'): 'tool:POST /subscriptions/{entity_id}/pause',
     ('POST', '/subscriptions/{entity_id}/amend'): 'tool:POST /subscriptions/{entity_id}/amend',
+    # Who bills is chosen again the same way; once Stripe's last period has ended the subscription there cannot restart.
+    ('POST', '/subscriptions/{entity_id}/billing-owner'): 'tool:POST /subscriptions/{entity_id}/billing-owner',
     ('POST', '/subscriptions/{entity_id}/bill-early'): 'reason:counter_document',
     ('POST', '/subscriptions/{entity_id}/cancel'): 'reason:is_undo',
     ('POST', '/subscriptions/{entity_id}/collection/revoke'): 'reason:is_undo',

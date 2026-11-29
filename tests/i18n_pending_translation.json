@@ -86,6 +86,14 @@
         "name"
       ]
     },
+    "field.owner": {
+      "en": "Billed by",
+      "params": []
+    },
+    "field.stripe_payout_bank": {
+      "en": "Stripe payout bank",
+      "params": []
+    },
     "pay.payout_bank_label": {
       "en": "Payouts go to",
       "params": []
@@ -180,6 +188,14 @@
       "params": [
         "tax"
       ]
+    },
+    "tool.billing_owner_subscriptions__entity_id__billing_owner_post": {
+      "en": "Preview or confirm who bills a subscription imported from Stripe: Celerp from Stripe's next period, or Stripe again.",
+      "params": []
+    },
+    "tool.connect_stripe_connectors_stripe_connect_post": {
+      "en": "Turn on Stripe sync for the Stripe account already connected for card payments.",
+      "params": []
     }
   },
   "modules": {
