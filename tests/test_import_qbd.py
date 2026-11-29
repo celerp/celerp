@@ -503,6 +503,17 @@ def test_qbd_balance_not_matching_file_refused(tmp_path, monkeypatch):
         accounts="Utilities (posted 120.00, QuickBooks 0.00); Utilities:Water (posted 0.00, QuickBooks 120.00)")
 
 
+def test_qbd_accounts_named_alike_keep_separate_codes(tmp_path, monkeypatch):
+    """Two unnumbered accounts with one name stay two accounts: the second takes its file id in
+    its code, so neither absorbs the other's postings."""
+    tables = company_rows()
+    tables["abmc_account_user"].append({**tables["abmc_account_user"][6], "account_id": 21})
+    tables["abmc_account_internal"].append({"account_id": 21, "special_type": 0, "ending_balance_amt": Decimal("0")})
+    book = _synthetic(tmp_path, monkeypatch, tables)
+    assert {code: a.name for code, a in book.accounts.items() if a.name == "Utilities"} == {
+        "Utilities": "Utilities", "Utilities (21)": "Utilities"}
+
+
 def test_qbd_unknown_account_type_refused(tmp_path, monkeypatch):
     tables = company_rows()
     tables["abmc_account_user"][0]["type"] = 99

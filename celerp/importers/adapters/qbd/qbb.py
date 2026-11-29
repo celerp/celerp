@@ -26,7 +26,6 @@ SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 COMPANY, HEADER = "file_COMPANY_FILE", "Compression_Header"
 ZLIB = b"Compression_Format=Deflate_ZLIB;"
 HEAD = 512
-HEAD_FAT = 109  # allocation-table sector numbers held in the header itself
 MARKER = 0xFFFFFFFA  # sector numbers from here up mark a chain's end or a sector not in a stream
 ENTRY, STREAM, ROOT = 128, 2, 5
 CHUNK = 1 << 20
