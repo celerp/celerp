@@ -41,6 +41,7 @@ from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
 from ui.components.shell import auth_shell, client_scripts, flash, page_title, sign_in_fields, toast_header, error_flash
 from ui.components.activity import fmt_qty
+from ui.components.currency import currency_label
 from ui.components.files import fmt_size
 from ui.components.table import EMPTY, display_enum, fmt_money, format_value, searchable_select
 from ui.config import (
@@ -1137,12 +1138,18 @@ async def _coverage(request: Request, mode: WizardMode):
 # Step 3: mapping
 # ---------------------------------------------------------------------------
 
+# The scan's question key for the currency the books are kept in.
+_CURRENCY_QUESTION = "currency"
+
+
 def _mapping_control(question: dict, value: str) -> FT:
     name = f"mapping__{question['key']}"
-    options = list(question.get("options") or [])
+    # The currency question names each code, so typing "Baht" finds THB.
+    label = currency_label if question["key"] == _CURRENCY_QUESTION else str
+    options = [(o, label(o)) for o in question.get("options") or []]
     if len(options) > _SEARCHABLE_OVER:
         return searchable_select(name, options, value=value, aria_label=question.get("label", ""))
-    return Select(*[Option(o, value=o, selected=o == value) for o in options], name=name,
+    return Select(*[Option(text, value=o, selected=o == value) for o, text in options], name=name,
                   aria_label=question.get("label", ""), cls="form-input")
 
 
