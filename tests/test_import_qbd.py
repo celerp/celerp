@@ -418,10 +418,32 @@ def test_qbd_superseded_copy_of_an_edited_line_posts_nothing(tmp_path, monkeypat
     assert ("1200", Decimal("-500.00")) in payment(company_rows())
 
 
+def test_qbd_superseded_chain_of_an_edited_payment_posts_nothing(tmp_path, monkeypatch):
+    """An edit can leave the payment's earlier lines in the file still linked to one another: only
+    the lines reached from the source line post, so the copied chain posts nothing."""
+    def payment(tables):
+        [journal] = [j for j in _synthetic(tmp_path, monkeypatch, tables).journals if j.key == "J:101"]
+        return sorted((ln.account, ln.amount) for ln in journal.lines)
+
+    tables = _edited_payment(stale_link=591)
+    copy = tables["abmc_received_payment_lineitem"][-1]
+    tables["abmc_received_payment_lineitem"].append({**copy, "target_id": 591, "next_target_id": 0})
+    assert payment(tables) == payment(company_rows())
+
+
 def test_qbd_line_linking_outside_its_transaction_keeps_every_line(tmp_path, monkeypatch):
     """When a link names a line the file does not hold, the transaction is missing lines: nothing
     is set aside as a superseded copy, and the payment is refused for not netting to zero."""
     assert _refusal(tmp_path, monkeypatch, _edited_payment(stale_link=599)) == t(
+        "migration.err_qbd_unbalanced", transactions="1001 (2026-01-20, 500.00)")
+
+
+def test_qbd_linked_lines_without_a_source_line_keep_every_line(tmp_path, monkeypatch):
+    """A transaction whose lines link but none is marked as its source has nothing to walk from:
+    nothing is set aside, and the payment is refused for not netting to zero."""
+    tables = _edited_payment()
+    _line(tables, "abmc_received_payment_lineitem", 101, 10)["is_source_bool"] = 0
+    assert _refusal(tmp_path, monkeypatch, tables) == t(
         "migration.err_qbd_unbalanced", transactions="1001 (2026-01-20, 500.00)")
 
 

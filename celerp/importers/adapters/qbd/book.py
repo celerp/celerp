@@ -106,19 +106,28 @@ def _named(rows: Rows, key: str) -> dict[int, str]:
 
 def _superseded(lines: list[tuple[str, dict]]) -> set[tuple[int, int]]:
     """The (transaction, target) of each line an edit replaced. A transaction links its lines in
-    order (next_target_id); an edit leaves the earlier copy of a line in the file, and no line
-    links to it. A line other than the transaction's first that nothing links to is such a copy,
-    but only while every link finds its line: otherwise lines are missing, not superseded."""
+    order (next_target_id) from its source line; an edit leaves the earlier lines in the file,
+    still linked to one another but not reached from the source line. Lines are set aside only
+    while the transaction has a source line and every link finds its line: otherwise lines are
+    missing, not superseded."""
     by_transaction: dict[int, list[dict]] = defaultdict(list)
     for _, r in lines:
         if "transaction_id" in r:
             by_transaction[r["transaction_id"]].append(r)
     superseded: set[tuple[int, int]] = set()
     for transaction_id, rows in by_transaction.items():
-        links = {r.get("next_target_id") for r in rows} - {None, 0}
-        if links and links <= {r.get("target_id") for r in rows}:
-            superseded |= {(transaction_id, r["target_id"]) for r in rows
-                           if r.get("is_source_bool") == 0 and r["target_id"] not in links}
+        nxt = {r["target_id"]: r.get("next_target_id") for r in rows if "target_id" in r}
+        links = set(nxt.values()) - {None, 0}
+        reached = {r["target_id"] for r in rows if "target_id" in r and r.get("is_source_bool") == 1}
+        if not links or not reached or not links <= nxt.keys():
+            continue
+        todo = list(reached)
+        while todo:
+            target = nxt[todo.pop()]
+            if target and target not in reached:
+                reached.add(target)
+                todo.append(target)
+        superseded |= {(transaction_id, t) for t in nxt.keys() - reached}
     return superseded
 
 
