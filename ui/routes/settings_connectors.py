@@ -794,6 +794,7 @@ def _connector_detail_body(
     return Div(
         _connect_lapsed_notice(cid, config, lang),
         (c.get("stripe_account") or (Span(),))[0],
+        c.get("stripe_books") or Span(),
         c.get("stripe_opening") or Span(),
         Div(sync_btn, disconnect_btn, cls="connector-action-area"),
         Div(id=f"connector-disconnect-result-{cid}"),
@@ -828,6 +829,53 @@ async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
         P(t("connectors.stripe_switch_hint", lang), cls="settings-hint"),
         cls="connector-stripe-account",
     ), True
+
+
+async def _stripe_views(token: str, lang: str) -> dict:
+    """What the Stripe card shows beside its status, each read at render: the account sync
+    uses, the accounts its money books to and the opening balance check."""
+    return {"stripe_account": await _stripe_account(token, lang),
+            "stripe_books": await _stripe_books(token, lang),
+            "stripe_opening": await _stripe_opening(token, lang)}
+
+
+async def _stripe_books(token: str, lang: str) -> FT:
+    """The three accounts Stripe money books to, read at each render, each linked to where
+    it is chosen: the Stripe balance (the deposit account, blank meaning the default
+    deposit account) and the payout bank on the Payments page, the fees on the posting
+    accounts. "--" when one is unset or cannot be read."""
+    from celerp.accounting_roles import ROLE_LABELS, AccountRole, account_label
+    from ui.api_client import APIError, get_bank_accounts, get_company, get_posting_accounts
+    from ui.components.table import bank_account_labels
+    from ui.i18n import role_label
+    from ui.routes.settings_payments import BOOKS_CELLS
+
+    try:
+        company = await get_company(token)
+        banks = bank_account_labels((await get_bank_accounts(token, include_inactive=True)).get("items"))
+    except APIError:
+        company, banks = None, {}
+    try:
+        roles = (await get_posting_accounts(token)).get("roles", [])
+    except APIError:
+        roles = []
+    fee_role = AccountRole.ONLINE_PAYMENT_FEES
+    fees = next((r for r in roles if r.get("role") == fee_role.value), {})
+
+    def line(label: str, value: str, href: str) -> FT:
+        return P(Span(f"{label}: "), A(value or "--", href=href), cls="settings-hint")
+
+    deposit = (company or {}).get("stripe_deposit_account") or ""
+    payout = (company or {}).get("stripe_payout_bank") or ""
+    blank_deposit = t("pay.deposit_default_option", lang) if company is not None else ""
+    return Div(
+        line(t(BOOKS_CELLS["stripe_deposit_account"], lang),
+             banks.get(deposit, deposit) if deposit else blank_deposit, "/settings/payments"),
+        line(t(BOOKS_CELLS["stripe_payout_bank"], lang), banks.get(payout, payout), "/settings/payments"),
+        line(role_label(fee_role.value, ROLE_LABELS[fee_role]),
+             account_label(fees) if fees.get("code") else "", "/settings/accounting?tab=posting-accounts"),
+        cls="connector-stripe-books",
+    )
 
 
 async def _stripe_opening(token: str, lang: str) -> FT:
@@ -2223,8 +2271,7 @@ def setup_routes(app):
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
         c = next((x for x in catalog if x["id"] == platform), _local_connector_entry(platform))
         if platform == "stripe":
-            c = {**c, "stripe_account": await _stripe_account(token, lang),
-                 "stripe_opening": await _stripe_opening(token, lang)}
+            c = {**c, **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, platform)
         runs = await _entity_runs(company_id, platform)
         deposit = await _deposit_context(token) if platform == "woocommerce" else None
@@ -2382,11 +2429,11 @@ def setup_routes(app):
             return r
         company_id = _request_company_id(request)
         lang = get_lang(request)
-        c = {**_local_connector_entry("stripe"), "stripe_account": await _stripe_account(token, lang)}
         try:
             await connect_stripe(token)
         except APIError as e:
             return _connect_refused("stripe", refusal_text(e.detail))
+        c = {**_local_connector_entry("stripe"), **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, "stripe")
         return Div(
             _connector_detail_body(c, await _entity_runs(company_id, "stripe"), config, lang),

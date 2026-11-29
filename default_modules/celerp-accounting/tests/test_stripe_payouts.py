@@ -453,3 +453,29 @@ async def test_payments_accounts_save_inline(stripe_company, accounting_running,
     assert "permission" in html.unescape(r.text)
     books = (await co.api.get("/companies/me", headers=co.headers)).json()["settings"]
     assert books["stripe_payout_bank"] == operating["chart_account_code"]
+
+
+def _card_line(card: str, label: str) -> tuple[str, str]:
+    """The link target and text of the card line that names ``label``."""
+    found = re.search(rf"{re.escape(label)}: </span><a href=\"([^\"]+)\"[^>]*>([^<]*)</a>", html.unescape(card))
+    assert found, label
+    return found.group(1), found.group(2)
+
+
+async def test_stripe_card_lists_its_accounts(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch, payout_bank=False)
+    payments, posting = "/settings/payments", "/settings/accounting?tab=posting-accounts"
+
+    card = await _card(co)
+    assert _card_line(card, "Deposit online payments to") == (
+        payments, f"{stripe_bank['chart_account_code']} - Stripe balance")
+    assert _card_line(card, "Payouts go to") == (payments, "--")
+    target, fees = _card_line(card, "Online payment fees")
+    assert target == posting and fees != "--" and fees.startswith("6940")
+
+    r = await _books(co, stripe_payout_bank=operating["chart_account_code"], stripe_deposit_account="")
+    assert r.status_code == 200, r.text
+    card = await _card(co)
+    assert _card_line(card, "Payouts go to") == (payments, f"{operating['chart_account_code']} - Operating")
+    assert _card_line(card, "Deposit online payments to") == (payments, DEFAULT_DEPOSIT)
