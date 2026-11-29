@@ -1065,26 +1065,42 @@ async def test_fetched_xero_snapshot_migrates_and_rebuilds_from_the_ledger(real_
     await assert_rebuilds_from_ledger(real_engine, run.company_id)
 
 
-async def test_xero_snapshot_start_replaces_an_ended_fetch_and_yields_to_a_racing_start(
+async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_racing_start(
         real_engine, real_client, relay, data_dir):
     from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.routers.migrations import START_COMPANY
+    from celerp.services import cloud_entitlement
     from celerp.services import migration_scan_store as store
     from celerp.services import migration_xero_attachments as fetching
 
     boss, _, headers = await _company_owner(real_engine)
     owner_key = ("user", boss)
 
-    # A start after a failed fetch takes its place and deletes the pages that fetch left.
-    left = store.reserve(owner_key)
+    # A sign-in started before the login had a company is replaced by a start from the
+    # company: its Xero access is closed and the scan it reserved deleted. The new sign-in
+    # link comes with the start even when the relay cannot be asked for it again.
+    await relay.request("POST", "/xero-attachments")
+    earlier = relay.last
+    left = store.reserve((START_COMPANY, boss))
     async with maker(real_engine)() as s:
-        ended = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
-                                         status="failed", scan_owner=store.owner_json(owner_key), scan_token=left)
-        s.add(ended)
+        open_fetch = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
+                                              status="signing_in", cloud_id=earlier, scan_token=left,
+                                              scan_owner=store.owner_json((START_COMPANY, boss)))
+        s.add(open_fetch)
         await s.commit()
-        fetch_id = str(ended.id)
-    started = await real_client.post(BASE, headers=headers)
+        fetch_id = str(open_fetch.id)
+
+    async def no_status_read(method, path, **kw):
+        if method == "GET":
+            raise httpx.ConnectError("relay unreachable")
+        return await relay.request(method, path, **kw)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cloud_entitlement, "authenticated_request", no_status_read)
+        started = await real_client.post(BASE, headers=headers)
     assert started.status_code in (200, 201), started.text
     assert started.json()["fetch_id"] == fetch_id and started.json()["status"] == "signing_in"
+    assert started.json()["authorize_url"].endswith(f"state={relay.last}")
+    assert relay.fetches[earlier]["status"] == "closed" and relay.fetches[relay.last]["status"] == "signing_in"
     _parts_gone(left)
     stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
     assert stopped.json()["status"] == "stopped", stopped.text
