@@ -141,7 +141,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
     return await opening(company_id)
 
 
-async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str]:
+async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str, int | None]:
     from celerp_accounting.stripe_payouts import record_stripe_balance_move as record
     return await record(company_id, move)
 

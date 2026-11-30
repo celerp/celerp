@@ -4804,7 +4804,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
         bank_account_code=books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
         refund_date=refund_date, base_currency=books.base_currency,
         doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
-        refund_number=refund_number, already_given_back=given_back,
+        refund_number=refund_number, already_given_back=given_back, source_key=idempotency_key,
     )
     return entry
 
@@ -4851,7 +4851,8 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
         memo=f"Auto JE for {entity_id} payment refund reversed (index {index})",
         ts=reversal_date, currency=books.base_currency.upper(),
         entries=[{**e, "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0} for e in lines],
-        metadata_={"trigger": "doc.payment.refund_reversed", "doc_id": entity_id, "payment_index": index},
+        metadata_={"trigger": "doc.payment.refund_reversed", "doc_id": entity_id, "payment_index": index,
+                   "source_key": idempotency_key},
     )
     return entry
 

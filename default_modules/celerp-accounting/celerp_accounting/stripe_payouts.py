@@ -94,64 +94,107 @@ FEE_TYPES = frozenset({"stripe_fee", "stripe_fx_fee", "tax_fee", "application_fe
                        "application_fee_refund"})
 
 # Balance moves another import posts to the Stripe balance bank, by type, and where Celerp
-# keeps the posting of the move's amount: a refund and its failure (receive_refund, applied or
+# keeps the posting of the move's amount: a charge (the payment Celerp Connect delivers or a
+# person records, by its payment intent), a refund and its failure (receive_refund, applied or
 # reversed on its payment; one kept with the unmatched payments is not in the books), a payout
 # and its failure or cancellation (record_stripe_payout, the transfer and its reversal) and a
 # dispute's withdrawal or reinstatement (receive_dispute).
+_CHARGES = frozenset({"charge", "payment"})
 _REFUNDS = {"refund": "applied", "payment_refund": "applied", "refund_failure": "reversed"}
 _PAYOUTS = {"payout": "", "payout_cancel": ":reversed", "payout_failure": ":reversed"}
 _DISPUTE_PREFIX = "dp_"
 
 
-async def _source_in_celerp(session, cid: uuid.UUID, move: dict) -> bool:
-    """Whether the import of a balance move's source has posted the move's amount to Celerp.
-    It posts the amount only, never the fee Stripe takes or gives back in the same move. Any
-    other move, or one whose source has not posted this amount here (a refund of a payment
-    inside the opening figure, the failure of a payout made before the opening date, a dispute
-    step that moves no money), is not."""
+async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | None:
+    """The journal entries in which the import of a balance move's source posted the move's
+    amount: none for a fee (FEE_TYPES), which has no source; None when its source has not
+    posted it here (not delivered yet, a refund of a payment inside the opening figure or kept
+    with the unmatched payments, the failure of a payout made before the opening date, a
+    deleted payment) or the move is of a type no import posts."""
     from sqlalchemy import select
 
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
     from celerp.services.je_keys import je_idempotency_key
-    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.routes import posted_transfer, transfer_journal_id
 
     kind, source = move.get("type"), str(move.get("source") or "")
+    if kind in FEE_TYPES:
+        return []
+    found = None
+    if kind in _CHARGES:
+        reference = str(move.get("payment_intent") or source)
+        for doc_id in (await session.execute(select(LedgerEntry.entity_id).where(
+                LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
+                LedgerEntry.data["reference"].as_string() == reference))).scalars():
+            row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
+            payment = next((p for p in ((row.state or {}) if row else {}).get("payments", [])
+                            if p.get("reference") == reference and p.get("status") == "active"), None)
+            if payment is not None:
+                return [f"je:auto:{doc_id}:pay:{payment['index']}"]
+        return None
     if not source:
-        return False
+        return None
     if kind in _PAYOUTS:
-        return await posted_transfer(session, cid, f"stripe-payout:{source}{_PAYOUTS[kind]}") is not None
+        key = f"stripe-payout:{source}{_PAYOUTS[kind]}"
+        return [transfer_journal_id(cid, key)] if await posted_transfer(session, cid, key) is not None else None
     if kind == "adjustment" and source.startswith(_DISPUTE_PREFIX):
         step = "funds_reinstated" if int(move["amount"]) > 0 else "funds_withdrawn"
-        return await find_event_by_idempotency(
-            session, cid, je_idempotency_key("dispute", f"{source}:{step}", "c")) is not None
-    if kind not in _REFUNDS:
-        return False
-    key = LedgerEntry.idempotency_key
-    matches = key.startswith(f"stripe-refund:{source}:", autoescape=True) & key.endswith(f":{_REFUNDS[kind]}")
-    return await session.scalar(select(LedgerEntry.id).where(
-        LedgerEntry.company_id == cid, matches).limit(1)) is not None
+        found = await find_event_by_idempotency(
+            session, cid, je_idempotency_key("dispute", f"{source}:{step}", "c"))
+    elif kind in _REFUNDS:
+        # The entry apply_payment_refund or reverse_payment_refund posted for the refund's
+        # event, keyed by stripe_refund_key.
+        key = LedgerEntry.metadata_["source_key"].as_string()
+        found = await session.scalar(select(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.event_type == "acc.journal_entry.created",
+            key.startswith(f"stripe-refund:{source}:", autoescape=True),
+            key.endswith(f":{_REFUNDS[kind]}")).order_by(LedgerEntry.id).limit(1))
+    return [found.entity_id] if found is not None else None
 
 
-async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str]:
-    """One Stripe balance transaction as (outcome, day) with day the company's date Stripe
-    created it, posted so that the books move by its net. Created on or before the opening
-    balance date it is inside the Stripe opening figure: ("noop", day). The amount of one whose
-    source import posted it (_source_in_celerp) is carried; the rest of its net (the fee Stripe
-    takes or gives back with it: a dispute fee, an instant payout fee) posts like a fee. A fee
-    (FEE_TYPES) posts its whole net. What posts goes once on that day between the Stripe
-    balance bank (stripe_deposit_account) and Online payment fees, taken from the bank when
-    negative and back when positive ("created", or "noop" when already posted or nothing is
-    left to post; key stripe-balance:{id}). Any other move is never guessed into an account:
-    ("listed", day) for a person to record. Bank not chosen, or a currency the bank does not
-    hold, raise Refused with the reason the sync lists; nothing is written then."""
+async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: str) -> int | None:
+    """What the entries *entry_ids* put on the Stripe balance bank, in Stripe's minor units of
+    *currency* (the bank's), or None when an entry's amount in it is unknown."""
+    from decimal import Decimal
+
+    from celerp.services.payments import to_stripe_amount
+    from celerp_accounting.routes import _je_entries_for_account
+
+    rows = await _je_entries_for_account(session, cid, bank, entry_ids=entry_ids) if entry_ids else []
+    if any(r["amount"] is None for r in rows):
+        return None
+    total = sum((Decimal(str(r["amount"])) for r in rows), Decimal(0))
+    return to_stripe_amount(abs(total), currency) * (-1 if total < 0 else 1)
+
+
+async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str, int | None]:
+    """One Stripe balance transaction as (outcome, day, missing) with day the company's date
+    Stripe created it, judged by what the books already hold for it so that the Stripe balance
+    bank (stripe_deposit_account) moves by its net once. Created on or before the opening
+    balance date it is inside the Stripe opening figure: ("noop", day, None). Otherwise the
+    books hold what its source import posted on the bank (_source_entries) and what Celerp
+    Connect's fee report posted for the transaction (create_for_online_fees) or this posted
+    before (key stripe-balance:{id}), and the rest of its net (the fee Stripe takes or gives
+    back with it: a charge's or refund's fee, a dispute fee, an instant payout fee, a fee move
+    of FEE_TYPES) is what is missing. It posts once on that day between the bank and Online
+    payment fees, taken from the bank when negative and back when positive ("created";
+    "noop" when nothing is missing), when its source posted exactly Stripe's amount or it has
+    no source. When the source has not posted, posted another amount (a payment in another
+    currency settled at Stripe's rate, not the books'), or the books already moved by this
+    move's part, the missing amount is never guessed into an account: ("listed", day, missing
+    in minor units, signed as the bank should move) for a person to record. Bank not chosen,
+    or a currency the bank does not hold, raise Refused with the reason the sync lists;
+    nothing is written then."""
     from celerp.accounting_roles import R, Refused, refusals_as
     from celerp.db import SessionLocal
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.company import Company
     from celerp.services.account_roles import resolve
-    from celerp.services.auto_je import _emit_auto_posted_je
+    from celerp.services.auto_je import _emit_auto_posted_je, online_fees_key
     from celerp.services.business_time import company_timezone
+    from celerp.services.company_lock import lock_company
     from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import from_stripe_amount
     from celerp.services.posting_dates import correction_day
@@ -161,26 +204,35 @@ async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, 
     tid = str(move["id"])
     with refusals_as(Refused):
         async with SessionLocal() as session:
+            # Celerp Connect's fee report for the same transaction posts under this lock.
+            if not await lock_company(session, cid):
+                return "noop", "", None
             settings = (await session.get(Company, cid)).settings or {}
             day = datetime.fromtimestamp(int(move["created"]), await company_timezone(session, cid)).date().isoformat()
             opening = settings.get("opening_balance_date")
             if opening and day <= opening:
-                return "noop", day
-            if await _source_in_celerp(session, cid, move):
-                net = int(move["net"]) - int(move["amount"])
-            elif move.get("type") in FEE_TYPES:
-                net = int(move["net"])
-            else:
-                return "listed", day
-            create_key = je_idempotency_key("stripe-balance", tid, "c")
-            if not net or await find_event_by_idempotency(session, cid, create_key) is not None:
-                return "noop", day
+                return "noop", day, None
             bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
             if bank is None:
                 raise Refused("connectors.stripe_payout_banks")
             currency = str(move.get("currency") or "").upper()
             if bank.currency != currency:
                 raise Refused("connectors.stripe_balance_currency", currency=currency, bank_currency=bank.currency)
+            create_key = je_idempotency_key("stripe-balance", tid, "c")
+            posted = await find_event_by_idempotency(session, cid, create_key) is not None
+            fee_report = await find_event_by_idempotency(session, cid, online_fees_key(tid))
+            sources = await _source_entries(session, cid, move)
+            source = None if sources is None else await _held(session, cid, bank, sources, currency)
+            keyed = await _held(session, cid, bank, [
+                *([fee_report.entity_id] if fee_report is not None else []),
+                *([f"je:auto:stripe-balance:{tid}"] if posted else [])], currency)
+            if keyed is None or (sources is not None and source is None):
+                return "listed", day, int(move["net"])
+            missing = int(move["net"]) - keyed - (source or 0)
+            if not missing:
+                return "noop", day, None
+            if sources is None or posted or source != (int(move["amount"]) if sources else 0):
+                return "listed", day, missing
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
             fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
             await require_destinations(session, cid, {bank.chart_account_code, fields["account"]})
@@ -191,12 +243,12 @@ async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, 
                 session, company_id=cid, user_id=None, je_id=f"je:auto:stripe-balance:{tid}", record_id=None,
                 idem_create=create_key, idem_posted=je_idempotency_key("stripe-balance", tid, "p"),
                 memo=f"Stripe {move['type']} {tid}", ts=when, currency=base,
-                entries=_bank_entries(bank, base, rate, [(fields, from_stripe_amount(abs(net), currency))],
-                                      inflow=net > 0),
+                entries=_bank_entries(bank, base, rate, [(fields, from_stripe_amount(abs(missing), currency))],
+                                      inflow=missing > 0),
                 metadata_={"trigger": "connectors.stripe_balance_move", "transaction_id": tid,
                            "type": move["type"]})
             await session.commit()
-            return "created", day
+            return "created", day, None
 
 
 async def stripe_opening_balance(company_id: str) -> dict:

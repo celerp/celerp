@@ -72,17 +72,12 @@ _PAID_OUTSIDE = "connectors.stripe_paid_outside"
 _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
 _BALANCE_UNPOSTED = "connectors.stripe_balance_unposted"
 
-# Balance moves the orders sync brings to Celerp, so _balance_moves neither posts nor lists
-# them: a charge or payment (the invoice and unlinked-payment adoption). The amount of a
-# refund, payout or dispute step is carried only once its source import posted it, and the
-# rest of its net posts as a fee (record_stripe_balance_move).
-_BALANCE_CARRIED = frozenset({"charge", "payment"})
 # Holds Stripe reports with a net of 0: the reported balance does not move, so there is
 # nothing to post or list (their release is a move and is listed).
 _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
 # What a listed or refused balance move keeps of Stripe's record, so a retry needs no Stripe
 # read (a balance transaction never changes once created).
-_MOVE_FIELDS = ("id", "type", "amount", "net", "currency", "created", "source")
+_MOVE_FIELDS = ("id", "type", "amount", "net", "currency", "created", "source", "payment_intent")
 
 
 def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
@@ -90,10 +85,10 @@ def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
 
 
 def balance_move_skipped(move: dict[str, Any]) -> bool:
-    """Whether a Stripe balance move is carried by the orders sync or does not change the
-    reported balance, so the sync neither posts nor lists it."""
+    """Whether a Stripe balance move does not change the reported balance, so the sync
+    neither posts nor lists it."""
     kind = move.get("type")
-    return kind in _BALANCE_CARRIED or kind in _NO_BALANCE_EFFECT
+    return kind in _NO_BALANCE_EFFECT
 
 
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
@@ -557,21 +552,22 @@ class StripeConnector(ConnectorBase):
                             was: dict[str, Any]) -> tuple[str, None]:
         from celerp.services.payments import from_stripe_amount
 
-        outcome, day = await _upsert.record_stripe_balance_move(ctx.company_id, move)
+        outcome, day, missing = await _upsert.record_stripe_balance_move(ctx.company_id, move)
         if outcome != "listed":
             return outcome, None
-        kind, currency, net = str(move["type"]), str(move["currency"]).upper(), int(move["net"])
-        amount = f"{'-' if net < 0 else ''}{from_stripe_amount(abs(net), currency)}"
+        kind, currency = str(move["type"]), str(move["currency"]).upper()
+        amount = f"{'-' if missing < 0 else ''}{from_stripe_amount(abs(missing), currency)}"
         result.attention.append({
-            **was, "id": move["id"], "signature": move["id"], **_kept_move(move),
+            **was, "id": move["id"], "signature": move["id"], **_kept_move(move), "missing": missing,
             "label": f"{kind} {amount} {currency} {day}",
             "reason": catalog_refusal(_BALANCE_UNPOSTED, kind=kind)})
         return "noop", None
 
     async def _balance_moves(self, ctx: ConnectorContext, since: datetime | None,
                              orders_from: datetime | None, result: SyncResult) -> SyncResult:
-        """Every Stripe balance move since the payouts' watermark that the orders sync does not
-        carry (balance_move_skipped): a fee posts, any other is listed for a person to record
+        """Every Stripe balance move since the payouts' watermark that moves the balance
+        (balance_move_skipped), judged by what the books hold for it: the fee part of one whose
+        source posted it posts, a part the books cannot match is listed for a person to record
         (record_stripe_balance_move). Balance transactions have no change events and never
         change, so they are listed directly. One marked reconciled stays as it was; any other
         listed or failed one is tried again from what its entry kept, so one whose source has

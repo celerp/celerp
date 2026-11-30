@@ -1554,6 +1554,18 @@ async def _split_as_posted(session, company_id, entries: list[dict], follows: st
     return copy_fund_split(entries, posted_fund_shares(posted, codes), base, sources or follows)
 
 
+def online_fees_token(transaction_id: str) -> str:
+    """The name create_for_online_fees gives the entry of one provider transaction's fees."""
+    import hashlib
+    return hashlib.sha256(transaction_id.encode("utf-8")).hexdigest()[:24]
+
+
+def online_fees_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry create_for_online_fees posts for one provider
+    transaction's fees, at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("online-fees", f"online-fees:{online_fees_token(transaction_id)}", stage)
+
+
 async def create_for_online_fees(
     session, *, company_id, user_id, doc_id: str, reference: str,
     payment: dict, fees: dict, occurred_at: datetime,
@@ -1576,9 +1588,8 @@ async def create_for_online_fees(
     # The provider identifies each settled fee adjustment independently. The same
     # transaction may be redelivered, but cannot revise its accounting facts.
     tx = fees["transaction_id"]
-    token = hashlib.sha256(tx.encode("utf-8")).hexdigest()[:24]
-    suffix = f"online-fees:{token}"
-    create_key = je_idempotency_key("online-fees", suffix, "c")
+    token = online_fees_token(tx)
+    create_key = online_fees_key(tx)
     digest = hashlib.sha256(json.dumps(
         {"reference": reference, "fees": fees, "paid_bank": payment["bank_account"],
          "rate": payment["conversion_rate"]},
@@ -1589,6 +1600,10 @@ async def create_for_online_fees(
         if (previous.event_type != "acc.journal_entry.created"
                 or (previous.metadata_ or {}).get("fee_hash") != digest):
             raise ValueError("Online fee transaction was previously posted with other details")
+        return None
+    # The Stripe balance sync posted what this transaction moves beyond its source
+    # (record_stripe_balance_move): the bank already moved by its net.
+    if await find_event_by_idempotency(session, company_id, je_idempotency_key("stripe-balance", tx, "c")) is not None:
         return None
 
     from celerp.services.payments import stripe_amount
@@ -1650,7 +1665,7 @@ async def create_for_online_fees(
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id,
         je_id=f"je:auto:{doc_id}:online-fees:{token}", record_id=doc_id,
-        idem_create=create_key, idem_posted=je_idempotency_key("online-fees", suffix, "p"),
+        idem_create=create_key, idem_posted=online_fees_key(tx, "p"),
         memo=f"Online payment processing fees for {doc_id}",
         ts=day, currency=base,
         entries=await _split_as_posted(session, company_id, entries, f"je:auto:{doc_id}:pay:{payment.get('index')}",
@@ -1808,7 +1823,7 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
                            base_currency, paid_id)
 
 
-async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0) -> None:
+async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, source_key: str | None = None) -> None:
     """Reverse a payment JE, or the refunded share of it, by creating a counter-entry.
 
     The counter-entry posts to the accounts the payment's own entry posted to - its
@@ -1829,6 +1844,8 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     already_given_back: how much of the payment earlier refunds reversed. Each piece
         reverses what the payment's total so far converts to, less what the earlier pieces
         did, so the pieces add up to exactly what the payment posted.
+    source_key: the idempotency key of the refund's event, kept on the entry so a reader
+        finds the entry that event posted.
     """
     if refund_number is None:
         kind, key, trigger = "payvoid", f"void_{payment_index}", "doc.payment.voided"
@@ -1854,7 +1871,8 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         ts=refund_date,
         currency=base_currency.upper(),
         entries=entries,
-        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index},
+        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index,
+                   **({"source_key": source_key} if source_key else {})},
     )
 
 
