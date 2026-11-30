@@ -93,3 +93,18 @@ async def test_a_batch_count_that_is_no_whole_number_is_refused_never_misread(te
         assert await _send("batch count", "3") == 3
     finally:
         del DOORS["batch count"]
+
+
+@pytest.mark.asyncio
+async def test_a_split_pieces_complement_is_sent_as_typed_for_the_server_to_judge():
+    # The item-detail split once sent int(round(2.5)) = 2 pieces; it now sends what was typed, as the
+    # bulk split does, and the server's one pieces reader refuses a count that is not whole.
+    DOORS["split complement"] = ("/api/items/item:1/split-inline", {"child_qty": "1", "child_pieces": "{v}"},
+                                 "split_item", lambda c: c.args[2]["children"][0]["attributes"]["pieces"])
+    _ITEM["sell_by"] = "carat"
+    try:
+        assert await _send("split complement", "2.5") == 2.5
+        assert await _send("split complement", "abc") is None
+    finally:
+        del DOORS["split complement"]
+        _ITEM["sell_by"] = "piece"

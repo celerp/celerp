@@ -83,3 +83,58 @@ def test_a_search_number_is_read_by_the_one_reader(q):
 @pytest.mark.parametrize("q", ["1250", "1000-2000"])
 def test_a_search_number_still_matches_as_written(q):
     assert query_match_reasons({"sku": "X", "quantity": 1250}, q) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pieces", [2.5, "2.5", 0.5])
+async def test_a_split_child_count_that_is_not_whole_is_refused_never_rounded(client, session, pieces):
+    # One boundary (_to_int_pieces) for every split: a part of 2.5 pieces is refused, never stored as
+    # 2.5 while conservation counts 2, so mother + parts can never exceed the parcel.
+    headers = await _headers(client)
+    eid = await _item(client, headers, sell_by="carat", status="available", allow_splitting=True,
+                      attributes={"pieces": 5})
+    r = await client.post(f"/items/{eid}/split", headers=headers,
+                          json={"children": [{"quantity": 2, "attributes": {"pieces": pieces}}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "inventory.split_pieces_not_whole", r.text
+    state = await _state(session, eid)
+    assert state["quantity"] == 10 and state["attributes"]["pieces"] == 5
+
+
+@pytest.mark.asyncio
+async def test_a_whole_split_keeps_every_piece(client, session):
+    headers = await _headers(client)
+    eid = await _item(client, headers, sell_by="carat", status="available", allow_splitting=True,
+                      attributes={"pieces": 5})
+    r = await client.post(f"/items/{eid}/split", headers=headers,
+                          json={"children": [{"quantity": 2, "attributes": {"pieces": "2.0"}}]})
+    assert r.status_code == 200, r.text
+    child = await _state(session, r.json()["children"][0]["id"])
+    mother = await _state(session, eid)
+    assert child["attributes"]["pieces"] == 2 and isinstance(child["attributes"]["pieces"], int)
+    assert mother["attributes"]["pieces"] + child["attributes"]["pieces"] == 5
+
+
+def _count_models():
+    from celerp_docs.routes import RevertLinesRequest
+    from celerp_inventory.routes import SplitChild, TransformBody
+    base = {"child_sku": "S", "child_category": "C", "child_sell_by": "carat", "child_quantity": 1}
+    return [(SplitChild, lambda v: {"quantity": 1, "pieces": v}, lambda m: m.pieces),
+            (TransformBody, lambda v: {**base, "child_pieces": v}, lambda m: m.child_pieces),
+            (RevertLinesRequest, lambda v: {"pieces": {"line-1": v}}, lambda m: m.pieces["line-1"])]
+
+
+@pytest.mark.parametrize("text", ["12_50", "1_0.5", "nan", "inf", "1e3", "abc", "５", "2.5", 2.5, "-1"])
+def test_a_count_field_refuses_text_that_is_no_whole_count(text):
+    # SplitChild.pieces, TransformBody.child_pieces and a revert's pieces are WholeCount: read through
+    # money's one reader, so JSON text "12_50" is refused, never read as 1250 as a plain int reads it.
+    from pydantic import ValidationError
+    for model, body, _pick in _count_models():
+        with pytest.raises(ValidationError):
+            model(**body(text))
+
+
+@pytest.mark.parametrize("text,count", [("12", 12), (" 7 ", 7), ("1,250", 1250), (3, 3), ("3.0", 3)])
+def test_a_count_field_reads_a_whole_count_as_written(text, count):
+    for model, body, pick in _count_models():
+        assert pick(model(**body(text))) == count

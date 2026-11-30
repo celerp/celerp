@@ -3976,11 +3976,6 @@ def _duplicate_sku_groups(rows: list[dict], candidates: list[int]) -> list[dict]
     return groups
 
 
-def _is_plain_number(text: str) -> bool:
-    """Whether money's one reader reads ``text`` as a number with no currency marks."""
-    return money_number(text) is not None
-
-
 def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[list[dict], list[dict]]:
     """Rows with each price cell read as a plain number, and an error for each that cannot be.
 
@@ -3994,7 +3989,7 @@ def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[l
         if n not in skip:
             for key in [k for k in row if k.endswith(("_price", "_price_total"))]:
                 text = str(row.get(key) if row.get(key) is not None else "").strip()
-                if not text or _is_plain_number(text):
+                if not text or money_number(text) is not None:  # a plain number: left as written
                     continue
                 try:
                     amount, code = parse_import_money(text, currency, stated_currency=row.get(key + PRICE_CURRENCY_SUFFIX))

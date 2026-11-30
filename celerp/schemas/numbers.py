@@ -41,3 +41,8 @@ FiniteFloat = Annotated[float, Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False)
 
 # A quantity that must be more than nothing, such as how much of a component a run uses.
 PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
+
+# A count of whole things, such as pieces, sent in a request: text is read by money's one reader
+# ("12_50" is refused, never read as 1250) and a figure that is not whole (2.5) is refused as an
+# int refuses it, never rounded or cut to another count.
+WholeCount = Annotated[int, Field(ge=0, lt=_BOUND), BeforeValidator(_as_typed)]

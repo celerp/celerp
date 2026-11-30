@@ -111,7 +111,7 @@ from celerp.services.units import validate_quantity, build_unit_map, get_company
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
 
@@ -140,13 +140,18 @@ _get_company_units = get_company_units
 
 def _to_int_pieces(val) -> int:
     """A pieces value as an int, tolerating float strings like '25.0'. Text is read by money's one
-    reader, so "12_50" or "1e3" is refused naming the field, never read as another count."""
+    reader, so "12_50" or "1e3" is refused naming the field, never read as another count; a count
+    that is not whole (2.5) is refused, never rounded or cut to another count."""
     from celerp.schemas.numbers import _as_typed
     try:
-        return int(float(_as_typed(val)))
+        number = float(_as_typed(val))
+        whole = int(number)
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "inventory.err_price_not_number", field=_field_name("pieces"))) from None
+    if whole != number:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.split_pieces_not_whole"))
+    return whole
 
 
 def _read_pieces(state: dict) -> float | None:
@@ -368,7 +373,7 @@ class SplitChild(BaseModel):
     sku: str | None = None    # omitted → keeps the parent SKU (resolved in split_item)
     quantity: FiniteFloat
     weight: FiniteFloat | None = None
-    pieces: int | None = None   # complement for weight-unit items (independent of weight)
+    pieces: WholeCount | None = None   # complement for weight-unit items (independent of weight)
     barcode: str | None = None  # auto-assigned from shared sequence if omitted
     attributes: dict = Field(default_factory=dict)
 
@@ -400,7 +405,7 @@ class TransformBody(BaseModel):
     child_name: str | None = None
     child_weight: FiniteFloat | None = None
     child_weight_unit: str | None = None
-    child_pieces: int | None = None
+    child_pieces: WholeCount | None = None
     child_cost_total: FiniteFloat | None = None  # final cost override (needs set_inventory_prices); None preserves parent cost
     expected_version: int | None = None  # the parent's version the cost was typed against; refused if it moved
     idempotency_key: str | None = None
@@ -3385,9 +3390,12 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             detail=t("inventory.err_split_qty_over", total=f"{total_child_qty:g}", available=f"{parent_qty:g}"),
         )
     # Normalise: top-level pieces field → attributes so all downstream reads are uniform
+    # A child's count is stored as the whole count conservation reads (_to_int_pieces).
     for child in children:
         if child.pieces is not None:
             child.attributes = {**child.attributes, "pieces": child.pieces}
+        if child.attributes.get("pieces") is not None:
+            child.attributes = {**child.attributes, "pieces": _to_int_pieces(child.attributes["pieces"])}
 
     # Pieces conservation: if parent has pieces, validate and compute mother
     _pieces_float = _read_pieces(parent.state)
@@ -3822,8 +3830,6 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         raise ValueError("for weight-sold items child_weight must equal child_qty")
     if pieces_type and child_pieces is not None and abs(child_pieces - child_qty) > 1e-9:
         raise ValueError("for piece-sold items child_pieces must equal child_qty")
-    if child_pieces is not None and float(child_pieces) != int(float(child_pieces)):
-        raise Refused("inventory.split_pieces_not_whole")
     ch_pieces = _to_int_pieces(child_pieces) if child_pieces is not None else None
 
     # What the mother keeps of each measure: the difference when both sides are known,

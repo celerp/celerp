@@ -4728,11 +4728,12 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
     def _apply_complement(child: dict, sell_by: str, complement: float, unit_map: dict) -> None:
         """Attach the complement field to a split child dict based on the item's sell_by unit.
 
-        weight-unit items carry pieces as the complement; piece-unit items carry weight.
-        Mutates child in place.
+        weight-unit items carry pieces as the complement, sent as typed in the child's attributes
+        as the bulk split sends them, so the server's one pieces reader refuses a count that is
+        not whole; piece-unit items carry weight. Mutates child in place.
         """
         if is_weight_unit(sell_by, unit_map):
-            child["pieces"] = int(round(complement))
+            child["attributes"] = {"pieces": complement}
         elif is_pieces_unit(sell_by, unit_map):
             child["weight"] = complement
 

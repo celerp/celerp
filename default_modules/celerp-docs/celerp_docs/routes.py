@@ -107,7 +107,7 @@ from celerp.services.list_behavior import (
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, WholeCount
 from ui.i18n import doc_type_label, refusal_text, t
 from ui.components.encode import inert_media_type
 
@@ -723,7 +723,7 @@ class RevertLinesRequest(FulfillLinesRequest):
     weights: dict[str, FiniteFloat] | None = Field(default=None, description=(
         "The returned lot's weight per line, for a parcel whose quantity does not imply it. "
         "Not stated for a part-returned parcel: unknown on both sides, never guessed."))
-    pieces: dict[str, int] | None = Field(default=None, description=(
+    pieces: dict[str, WholeCount] | None = Field(default=None, description=(
         "The returned lot's pieces per line, for a parcel whose quantity does not imply them. "
         "Not stated for a part-returned parcel: unknown on both sides, never guessed."))
 
