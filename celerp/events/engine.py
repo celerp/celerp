@@ -739,6 +739,22 @@ async def _stamp_items_at_sale(session, kwargs: dict) -> None:
                                  "attributes": (state or {}).get("attributes") or {}} for eid, state in rows}
 
 
+def _store_numbers_as_read(raw, read):
+    """Put in place, in the payload ``raw``, each number the schema read from text (``read``, its
+    dump): one reading per number, so every judge after it and the stored event see the figure
+    the schema checked ("1,234.56" as 1234.56), never text a Decimal cannot read. Returns the
+    value for ``raw``'s place."""
+    if isinstance(raw, dict) and isinstance(read, dict):
+        for key, value in raw.items():
+            if key in read:
+                raw[key] = _store_numbers_as_read(value, read[key])
+    elif isinstance(raw, list) and isinstance(read, list) and len(raw) == len(read):
+        raw[:] = [_store_numbers_as_read(a, b) for a, b in zip(raw, read)]
+    elif isinstance(raw, str) and isinstance(read, (int, float)) and not isinstance(read, bool):
+        return read
+    return raw
+
+
 async def emit_event(
     session, *, preserve_external_code_conflicts: bool = False,
     memo_draw: MemoDraw | MemoReturn | None = None, held_lot_carve: HeldLotCarve | None = None,
@@ -784,7 +800,7 @@ async def emit_event(
             stored = proj.state if proj is not None and proj.entity_type == "list" else None
         kwargs["data"] = with_list_totals(stored, kwargs["event_type"], kwargs["data"])
 
-    schema(**kwargs["data"])
+    _store_numbers_as_read(kwargs["data"], schema(**kwargs["data"]).model_dump())
 
     # The schema validates a Pydantic-made copy, so any code canonicalization it applies
     # (rfid_epc -> trimmed upper-case, gtin -> validated form) never reaches the raw dict

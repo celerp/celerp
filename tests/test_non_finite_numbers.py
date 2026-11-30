@@ -185,3 +185,50 @@ def test_a_recipe_overhead_amount_must_be_finite(value):
     with pytest.raises(ValidationError):
         RecipeSpec(overhead=[{"description": "x", "amount": value}])
     assert OverheadLine(description="x", amount=12.5).amount == 12.5
+
+
+async def _je_line(session, company_id, je_id: str) -> list:
+    import uuid as _uuid
+
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    row = await session.get(Projection, (_uuid.UUID(str(company_id)), je_id))
+    return [] if row is None else sorted((e.get("debit"), e.get("credit")) for e in row.state["entries"])
+
+
+@pytest.mark.parametrize("door", ["typed", "batch"])
+@pytest.mark.parametrize("figure, stored", [("1,234.56", 1234.56), (" 7.5 ", 7.5)])
+async def test_a_grouped_journal_amount_is_read_once_and_stored_as_read(client, session, auth, door, figure, stored):
+    """One reading per number: the figure a journal's schema read from text is the one the journal
+    boundary judges and stores, at the direct API and the batch import alike, never a server error."""
+    import uuid as _uuid
+
+    lines = [{"account": "1111", "debit": figure, "credit": 0}, {"account": "4100", "debit": 0, "credit": figure}]
+    if door == "typed":
+        r = await client.post("/accounting/journal-entries", headers=auth["headers"], json={
+            "ts": "2026-03-01", "memo": "grouped", "idempotency_token": _uuid.uuid4().hex, "entries": lines})
+        je = r.json().get("je_id") if r.status_code == 200 else None
+    else:
+        je = f"je:{_uuid.uuid4()}"
+        r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [{
+            "entity_id": je, "event_type": "acc.journal_entry.created", "source": "csv",
+            "idempotency_key": _uuid.uuid4().hex,
+            "data": {"status": "posted", "ts": "2026-03-01", "memo": "grouped", "entries": lines}}]})
+    assert r.status_code == 200, r.text
+    assert await _je_line(session, auth["company_id"], je) == [(0, stored), (stored, 0)], r.text
+
+
+async def test_a_grouped_figure_past_the_ceiling_is_named_by_the_money_refusal(client, auth):
+    """validation_refusal hands the money refusal the figure as typed; grouped text is read by the
+    one money reader, so a batch import names it, never a server error."""
+    import uuid as _uuid
+
+    big = "1,000,000,000,000,000.00"
+    r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [{
+        "entity_id": f"je:{_uuid.uuid4()}", "event_type": "acc.journal_entry.created", "source": "csv",
+        "idempotency_key": _uuid.uuid4().hex, "data": {"status": "posted", "ts": "2026-03-01", "memo": "big",
+        "entries": [{"account": "1111", "debit": big, "credit": 0}, {"account": "4100", "debit": 0, "credit": big}]}}]})
+    assert r.status_code == 200 and r.json()["created"] == 0, r.text
+    assert "1E+15" in str(r.json()["errors"]) or "1000000000000000" in str(r.json()["errors"]), r.text
+    assert "ConversionSyntax" not in r.text and "can't be stored" in r.text, r.text
