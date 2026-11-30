@@ -29,7 +29,7 @@ from celerp.importers.results import keyed_reason, message_text
 from celerp.models.company import Company
 from celerp.models.company_peer import CompanyPeerDelivery, CompanyPeerIdentity
 from celerp.models.projections import Projection
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import FiniteFloat, LineFigure
 from celerp.services import journal_reversals, peer_access, peer_accounts, peer_attention
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
@@ -247,7 +247,8 @@ class _Line(BaseModel):
     fx_debit: FiniteFloat | None = None
     fx_credit: FiniteFloat | None = None
     fx_currency: str | None = Field(default=None, max_length=3)
-    fx_rate: FiniteFloat | None = None
+    # A rate is judged where the line is posted, as every journal rate is (numbers.LineFigure).
+    fx_rate: LineFigure | None = None
 
 
 # The line keys a journal carries between the firm and the client, either way; the fund a

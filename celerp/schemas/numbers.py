@@ -39,11 +39,13 @@ def _as_typed(v):
 # would change is none either, so they are refused as invalid input.
 FiniteFloat = Annotated[float, Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
 
-# A journal line's amount: finite and read as FiniteFloat reads it, with no ceiling here. The
-# journal boundary (journal_accounts.normalize_journal_entry) holds every new line to
-# money.MAX_AMOUNT and keeps a line copying a posted entry as it was posted (posted_copies), so
-# an entry stored under an older ceiling can still be reversed, voided and posted again.
-LineAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_as_typed)]
+# A journal line's amount or exchange rate: finite and read as FiniteFloat reads it, with no
+# ceiling here. The journal boundary (journal_accounts.normalize_journal_entry) judges every new
+# line, its amounts against money.MAX_AMOUNT and its rate, typed or implied by its amounts, by
+# money.checked_exchange_rate, after any rate is derived; a line copying a posted entry is kept
+# as it was posted (posted_copies). So an entry the boundary accepted, or stored under an older
+# rule, can always be reversed, voided and posted again.
+LineFigure = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_as_typed)]
 
 # A quantity that must be more than nothing, such as how much of a component a run uses.
 PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
