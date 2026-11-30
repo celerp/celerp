@@ -32650,6 +32650,10 @@
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_move_marked_reconciled_stays_marked_until_undone": 3.059402799932286,
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_move_not_posted_is_listed_until_marked": 1.1574109639041126,
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_moves_inside_the_opening_figure_post_and_list_nothing": 0.9865938338916749,
-    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_moves_other_imports_carry_are_skipped": 0.9956688531674445,
-    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_card_totals_the_listed_moves_not_yet_recorded_per_currency": 3.040476066991687
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_card_totals_the_listed_moves_not_yet_recorded_per_currency": 3.040476066991687,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_moves_the_orders_sync_carries_are_skipped": 1.872307550162077,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_order": 2.9173398988787085,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_failure_of_a_payout_made_before_the_opening_date_is_listed": 0.8935370869003236,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_refund_of_a_payment_inside_the_opening_figure_is_listed": 0.9038855819962919,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_sync_now_imports_the_agreement_onto_its_earlier_invoice": 1.386095497990027
 }
