@@ -612,3 +612,29 @@ async def test_stripe_card_lists_its_accounts(stripe_company, accounting_running
         card = await _card(co)
     assert _card_line(card, "Online payment fees") == (posting, "--")
     assert _card_line(card, "Payouts go to") == (payments, f"{operating['chart_account_code']} - Operating")
+
+
+async def test_opening_balance_route_takes_the_stripe_figure_for_the_stripe_bank(stripe_company, accounting_running,
+                                                                                monkeypatch):
+    # The bank route an agent can call holds the same rule as the card: the Stripe bank's
+    # opening figure is the one Stripe's balance gives, on the opening date; Undo can still
+    # put back the figure it replaced.
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+
+    async def put(amount: float, day: str = "2026-03-15"):
+        return await co.api.put(f"/accounting/bank-accounts/{stripe_bank['id']}/opening", headers=co.headers,
+                                json={"amount": amount, "date": day, "idempotency_key": uuid.uuid4().hex})
+
+    typed = await put(999.0)
+    assert typed.status_code == 409 and "210.00" in _message(typed), typed.text
+    assert await _balance(co, stripe_bank) == 40.0
+    r = await put(210.0)
+    assert r.status_code == 200, r.text
+    assert await _balance(co, stripe_bank, IMPORT_FROM) == 210.0 and await _balance(co, stripe_bank) == 250.0
+    undone = await put(float(r.json()["previous_opening"]))
+    assert undone.status_code == 200, undone.text
+    assert await _balance(co, stripe_bank, IMPORT_FROM) == 0 and await _balance(co, stripe_bank) == 40.0
+    co.relay.balance = None
+    down = await put(210.0)
+    assert down.status_code == 409 and await _balance(co, stripe_bank) == 40.0

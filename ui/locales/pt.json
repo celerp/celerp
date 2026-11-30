@@ -104,6 +104,8 @@
   "acct.err_amounts_numeric": "Informe os valores de débito e crédito como números, por exemplo 120.50.",
   "acct.err_currency_unknown": "{currency} não é uma moeda reconhecida pelo Celerp. Use um código de moeda de três letras, como USD, EUR ou THB.",
   "acct.err_rate_positive": "Informe uma taxa de câmbio maior que zero.",
+  "acct.err_stripe_opening_figure": "The opening balance of the Stripe bank comes from Stripe: {figure} makes the books match Stripe from the opening balance date. Use Set as opening balance on the Stripe card.",
+  "acct.err_stripe_opening_unknown": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
   "acct.error_loading_data": "O Celerp não conseguiu carregar estes dados. Selecione Tentar novamente; se continuar acontecendo, reinicie o Celerp.",
   "acct.filter_clear": "Limpar filtros",
   "acct.filtered_totals": "Filtrado",

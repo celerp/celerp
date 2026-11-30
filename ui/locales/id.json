@@ -104,6 +104,8 @@
   "acct.err_amounts_numeric": "Masukkan jumlah debit dan kredit sebagai angka, misalnya 120.50.",
   "acct.err_currency_unknown": "{currency} bukan mata uang yang dikenali Celerp. Gunakan kode mata uang tiga huruf seperti USD, EUR, atau THB.",
   "acct.err_rate_positive": "Masukkan kurs yang lebih dari nol.",
+  "acct.err_stripe_opening_figure": "The opening balance of the Stripe bank comes from Stripe: {figure} makes the books match Stripe from the opening balance date. Use Set as opening balance on the Stripe card.",
+  "acct.err_stripe_opening_unknown": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
   "acct.error_loading_data": "Celerp tidak bisa memuat data ini. Pilih Coba lagi; jika terus terjadi, mulai ulang Celerp.",
   "acct.filter_clear": "Hapus filter",
   "acct.filtered_totals": "Difilter",

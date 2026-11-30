@@ -104,6 +104,8 @@
   "acct.err_amounts_numeric": "أدخل مبالغ المدين والدائن أرقامًا، مثل 120.50.",
   "acct.err_currency_unknown": "{currency} ليست عملة يعرفها Celerp. استخدم رمز عملة من ثلاثة أحرف مثل USD أو EUR أو THB.",
   "acct.err_rate_positive": "أدخل سعر صرف أكبر من صفر.",
+  "acct.err_stripe_opening_figure": "The opening balance of the Stripe bank comes from Stripe: {figure} makes the books match Stripe from the opening balance date. Use Set as opening balance on the Stripe card.",
+  "acct.err_stripe_opening_unknown": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
   "acct.error_loading_data": "تعذّر على Celerp تحميل هذه البيانات. اختر إعادة المحاولة؛ وإذا تكرر ذلك فأعد تشغيل Celerp.",
   "acct.filter_clear": "مسح عوامل التصفية",
   "acct.filtered_totals": "مُصفّى",

@@ -104,6 +104,8 @@
   "acct.err_amounts_numeric": "ใส่จำนวนเดบิตและเครดิตเป็นตัวเลข เช่น 120.50",
   "acct.err_currency_unknown": "Celerp ไม่รู้จักสกุลเงิน {currency} ใช้รหัสสกุลเงินสามตัวอักษร เช่น USD, EUR หรือ THB",
   "acct.err_rate_positive": "ใส่อัตราแลกเปลี่ยนที่มากกว่าศูนย์",
+  "acct.err_stripe_opening_figure": "The opening balance of the Stripe bank comes from Stripe: {figure} makes the books match Stripe from the opening balance date. Use Set as opening balance on the Stripe card.",
+  "acct.err_stripe_opening_unknown": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
   "acct.error_loading_data": "Celerp โหลดข้อมูลนี้ไม่ได้ เลือก ลองอีกครั้ง หากยังเกิดขึ้นอีก ให้รีสตาร์ต Celerp",
   "acct.filter_clear": "ล้างตัวกรอง",
   "acct.filtered_totals": "กรองแล้ว",

@@ -136,6 +136,16 @@
     "connectors.stripe_unmappable": {
       "en": "Can't import this subscription's billing interval",
       "params": []
+    },
+    "acct.err_stripe_opening_figure": {
+      "en": "The opening balance of the Stripe bank comes from Stripe: {figure} makes the books match Stripe from the opening balance date. Use Set as opening balance on the Stripe card.",
+      "params": [
+        "figure"
+      ]
+    },
+    "acct.err_stripe_opening_unknown": {
+      "en": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
+      "params": []
     }
   },
   "modules": {

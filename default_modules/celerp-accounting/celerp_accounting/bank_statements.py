@@ -1851,10 +1851,17 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
     request = _request(payload, bank_id=bank_id)
     if (first := await _replayed(db, company_id, key, request, "opening")) is not None:
         return first
+    stripe = await _stripe_opening(db, company_id, bank_id)
     await hold_fund_ledger(db, company_id)
     bank = await _bank(db, company_id, bank_id)
     amount = SL.money_value(payload.amount, bank.currency, zero_ok=True)
     current = round_money(to_decimal(bank.opening_balance or 0), bank.currency)
+    day = payload.date.isoformat()
+    if stripe is not None:
+        figure, day = stripe
+        if amount != figure and amount != await _replaced_opening(db, company_id, bank):
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "acct.err_stripe_opening_figure", figure=str(figure)))
     states = await _states(db, company_id, [_opening_je_id(bank.id)])
     posted = bool(states)
     change = amount - current if posted else amount
@@ -1864,13 +1871,45 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
             else _opening_je_id(bank.id)
         fx = _bank_rate(bank, await _base_currency(db, company_id), payload.rate)
         memo = t("acct.recon_opening_adjusted" if posted else "acct.recon_opening_memo", bank=bank.bank_name)
-        await post_opening(db, company_id, user.id, bank, je_id, change, payload.date.isoformat(), fx, str(memo))
+        await post_opening(db, company_id, user.id, bank, je_id, change, day, fx, str(memo))
     bank.opening_balance = float(amount)
     result = await _recorded(db, company_id, user.id, key, request, "opening", bank.id,
                              {"bank_id": str(bank.id), "opening_balance": str(amount),
                               "previous_opening": str(current), "je_id": je_id})
     await db.commit()
     return result
+
+
+async def _stripe_opening(db: AsyncSession, company_id: uuid.UUID, bank_id: uuid.UUID) -> tuple[Decimal, str] | None:
+    """For the Stripe balance bank, the opening figure and date that make its books equal what
+    Stripe reports from the opening balance date on, read from Stripe now; None for any other
+    bank, or with no opening balance date to hold them equal from. When Stripe cannot say,
+    the figure is refused rather than taken from the request."""
+    from celerp.models.company import Company
+    from celerp_accounting.stripe_payouts import _bank as stripe_bank, stripe_opening_balance
+
+    company = await db.get(Company, company_id)
+    settings = (company.settings if company is not None else None) or {}
+    held = await stripe_bank(db, company_id, settings.get("stripe_deposit_account"))
+    if held is None or held.id != bank_id or not settings.get("opening_balance_date"):
+        return None
+    answer = await stripe_opening_balance(str(company_id))
+    row = next((b for b in answer.get("balances") or [] if b.get("bank_id") == str(bank_id)), None)
+    if row is None or row.get("amount") is None:
+        raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_stripe_opening_unknown"))
+    return Decimal(row["amount"]), answer["date"]
+
+
+async def _replaced_opening(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount) -> Decimal | None:
+    """The opening figure the bank's latest opening change replaced, which Undo puts back."""
+    from celerp.models.ledger import LedgerEntry
+
+    meta = await db.scalar(select(LedgerEntry.metadata_).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "bank_operation",
+        LedgerEntry.data["operation"].as_string() == "opening",
+        LedgerEntry.data["bank_account_id"].as_string() == str(bank.id)).order_by(LedgerEntry.id.desc()).limit(1))
+    previous = ((meta or {}).get("result") or {}).get("previous_opening")
+    return None if previous is None else round_money(to_decimal(previous), bank.currency)
 
 
 class Reclassify(BaseModel):
