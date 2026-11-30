@@ -3284,6 +3284,7 @@
   "subscriptions.custom_interval_title": "Intervallo personalizzato (giorni)",
   "subscriptions.activate_title": "Imposta la frequenza e la prima data di fatturazione, poi attiva",
   "subscriptions.docs_generated": "Generato: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Abbonamento alle vendite",
   "subscriptions.type_purchasing": "Abbonamento acquisti",
   "subscriptions.search_sales": "Cerca abbonamenti di vendita",

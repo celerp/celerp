@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "Interval khusus (hari)",
   "subscriptions.activate_title": "Atur frekuensi dan tanggal tagihan pertama, lalu aktifkan",
   "subscriptions.docs_generated": "Dihasilkan: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Langganan Penjualan",
   "subscriptions.type_purchasing": "Langganan Pembelian",
   "subscriptions.search_sales": "Cari langganan penjualan",

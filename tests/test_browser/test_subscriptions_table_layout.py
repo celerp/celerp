@@ -83,9 +83,9 @@ def _drawn() -> dict:
             {"member_name": "Member", "contact_name": "Payer", "standing": "lapsed", "due_date": "2026-07-01",
              "entity_id": eid, "ref": _REF}]),
         "_owner_preview": lambda: Div(*page._owner_preview(
-            {"owner": "celerp", "stop_date": "2026-07-01", "currency": "USD", "tax": big,
+            {"owner": "celerp", "stop_date": "2026-07-01", "currency": "USD", "tax": big, "total": big,
              "first_period": {"start": "2026-07-01", "end": "2027-06-30"},
-             "lines": [{"description": long, "quantity": 1234}]})),
+             "lines": [{"description": long, "quantity": 1234, "unit_price": big, "amount": big}]})),
         "_plans_table": lambda: page._plans_table(
             [{"id": "item:plan", "name": "Annual membership", "retail_price": big}], {"item:plan": 1234}, "Retail", "USD"),
     }

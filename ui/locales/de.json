@@ -3284,6 +3284,7 @@
   "subscriptions.custom_interval_title": "Benutzerdefiniertes Intervall (Tage)",
   "subscriptions.activate_title": "Häufigkeit und ersten Abrechnungstermin festlegen und anschließend aktivieren",
   "subscriptions.docs_generated": "Generiert: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Vertriebsabonnement",
   "subscriptions.type_purchasing": "Einkaufsabonnement",
   "subscriptions.search_sales": "Verkaufsabonnements durchsuchen",

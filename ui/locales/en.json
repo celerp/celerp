@@ -3620,6 +3620,7 @@
   "subscriptions.custom_interval_title": "Custom interval (days)",
   "subscriptions.activate_title": "Set the frequency and first bill date, then activate",
   "subscriptions.docs_generated": "Generated: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Sales Subscription",
   "subscriptions.type_purchasing": "Purchasing Subscription",
   "subscriptions.search_sales": "Search sales subscriptions",

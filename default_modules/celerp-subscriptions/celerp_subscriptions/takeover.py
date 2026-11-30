@@ -19,6 +19,7 @@ from celerp.events.engine import find_event_by_idempotency
 from celerp.models.projections import Projection
 from celerp.services.business_time import company_timezone, company_today
 from celerp.services.company_lock import locked_company
+from celerp.services.money import document_line_amount, to_stored_float
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import BILLED, Schedule, term_error
@@ -110,12 +111,13 @@ async def _refuse(session, company, proj: Projection, owner: str, mode: str | No
 
 
 async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None) -> dict:
-    """What the confirm writes: the day Celerp bills from and the lines and tax of the first
-    period it bills in the agreement's currency (none when handing back), bound with the shared preview digest."""
+    """What the confirm writes: the day Celerp bills from and the lines (each with its amount),
+    tax and total of the first period it bills in the agreement's currency (none when handing
+    back), bound with the shared preview digest."""
     from celerp_docs import routes as docs_routes
 
     shown = {"owner": owner, "mode": mode, "stop_date": stop_date.isoformat() if stop_date else None,
-             "first_period": None, "lines": [], "tax": None, "currency": None}
+             "first_period": None, "lines": [], "tax": None, "total": None, "currency": None}
     if stop_date is not None:
         state = proj.state
         schedule = Schedule.from_state(state)
@@ -127,7 +129,8 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
         money = document_money({**money_inputs, "currency": currency}, lines, currency, keep_unrated_tax=True)
         shown |= {"first_period": {"period_index": k, "start": schedule.start(k).isoformat(),
                                    "end": schedule.service_end(k).isoformat()},
-                  "lines": lines, "tax": money["tax"], "currency": currency}
+                  "lines": [{**li, "amount": to_stored_float(document_line_amount(li, currency) or 0)} for li in lines],
+                  "tax": money["tax"], "total": money["total"], "currency": currency}
     shown["binding"] = docs_routes.preview_binding([proj], Bound(owner=owner, mode=mode, stop_date=shown["stop_date"]))
     return shown
 

@@ -1012,17 +1012,25 @@ def _owner_section(entity_id: str, sub: dict) -> FT | str:
 
 def _owner_preview(preview: dict) -> list:
     """What confirming the change writes: handing back, or the day Celerp bills from with the
-    period, lines and tax of the first bill it makes; then the preview's binding."""
+    period, lines with their prices and amounts, tax and total of the first bill it makes; then
+    the preview's binding."""
     if preview["owner"] == "stripe":
         shown = [P(t("subscriptions.hand_back_preview"))]
     else:
-        first, tax = preview["first_period"], preview.get("tax")
+        first, currency = preview["first_period"], preview["currency"]
+
+        def money(value) -> str:
+            return fmt_money(float(value), currency) if value is not None else EMPTY
+
         shown = [P(sentence("subscriptions.takeover_preview", date=preview["stop_date"])),
                  P(sentence("subscriptions.takeover_first_period", start=first["start"], end=first["end"])),
-                 _data_table(Thead(Tr(Th(t("th.description")), Th(t("th.quantity"), cls="cell--number"))),
-                             Tbody(*[Tr(_sentence_cell(li.get("description") or EMPTY), Td(_quantity_text(li.get("quantity")), cls="cell--number"))
+                 _data_table(Thead(Tr(Th(t("th.description")), Th(t("th.quantity"), cls="cell--number"),
+                                      Th(t("th.unit_price"), cls="cell--number"), Th(t("th.total"), cls="cell--number"))),
+                             Tbody(*[Tr(_sentence_cell(li.get("description") or EMPTY), Td(_quantity_text(li.get("quantity")), cls="cell--number"),
+                                        Td(money(li.get("unit_price")), cls="cell--number"), Td(money(li.get("amount")), cls="cell--number"))
                                      for li in preview["lines"]])),
-                 P(sentence("subscriptions.takeover_tax", tax=fmt_money(float(tax), preview["currency"]) if tax is not None else EMPTY))]
+                 P(sentence("subscriptions.takeover_tax", tax=money(preview.get("tax")))),
+                 P(sentence("subscriptions.takeover_total", total=money(preview.get("total"))))]
     return [*shown, *binding_input(preview)]
 
 

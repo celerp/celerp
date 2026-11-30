@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "Khoảng thời gian tùy chỉnh (ngày)",
   "subscriptions.activate_title": "Đặt tần suất và ngày lập hóa đơn đầu tiên, rồi kích hoạt",
   "subscriptions.docs_generated": "Đã tạo: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Đăng ký bán hàng",
   "subscriptions.type_purchasing": "Đăng ký mua hàng",
   "subscriptions.search_sales": "Tìm kiếm đăng ký bán hàng",

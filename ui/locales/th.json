@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "ช่วงเวลาแบบกำหนดเอง (วัน)",
   "subscriptions.activate_title": "กำหนดความถี่และวันออกใบแจ้งหนี้ครั้งแรก แล้วเปิดใช้งาน",
   "subscriptions.docs_generated": "สร้างแล้ว: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "การสมัครสมาชิกการขาย",
   "subscriptions.type_purchasing": "การสมัครสมาชิกการจัดซื้อ",
   "subscriptions.search_sales": "ค้นหาการสมัครสมาชิกการขาย",

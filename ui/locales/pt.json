@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "Intervalo personalizado (dias)",
   "subscriptions.activate_title": "Defina a frequência e a primeira data de faturação e, em seguida, ative",
   "subscriptions.docs_generated": "Gerado: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Assinatura de vendas",
   "subscriptions.type_purchasing": "Assinatura de compras",
   "subscriptions.search_sales": "Pesquisar assinaturas de vendas",

@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "Intervalo personalizado (días)",
   "subscriptions.activate_title": "Establezca la frecuencia y la primera fecha de facturación y, después, active la suscripción",
   "subscriptions.docs_generated": "Generado: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "Suscripción de ventas",
   "subscriptions.type_purchasing": "Suscripción de compras",
   "subscriptions.search_sales": "Buscar suscripciones de ventas",

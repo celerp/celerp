@@ -3521,6 +3521,7 @@
   "subscriptions.custom_interval_title": "ብጁ የጊዜ ክፍተት (ቀናት)",
   "subscriptions.activate_title": "ድግግሞሹን እና የመጀመሪያ ደረሰኝ ቀንን ያቀናብሩ፣ ከዚያ ያግብሩ",
   "subscriptions.docs_generated": "የተፈጠረ: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "የሽያጭ ምዝገባ",
   "subscriptions.type_purchasing": "የግዢ ምዝገባ",
   "subscriptions.search_sales": "የሽያጭ ምዝገባዎችን ፈልግ",

@@ -13,7 +13,9 @@ The relay and the Stripe account behind it are stand-ins (stripe_connector_suppo
 agreement, its periods and its bills run for real on the database."""
 from __future__ import annotations
 
+import html
 import json
+import re
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -410,7 +412,6 @@ async def test_takeover_next_bill_date_is_celerps_first_period(stripe_company, s
 
 
 async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(stripe_company, subscriptions_running, monkeypatch):
-    import re
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
@@ -435,10 +436,25 @@ async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(s
     assert [c["cancel"] for c in co.relay.writes()] == [True]
 
 
+async def test_takeover_preview_shows_what_the_first_bill_charges(stripe_company, subscriptions_running, monkeypatch):
+    """Before confirming, a person sees each line's price and amount and the bill's total."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription()
+    sub["items"]["data"][0] |= {"quantity": 2}
+    sub["items"]["data"][0]["price"]["unit_amount"] = 2500
+    eid = (await _imported(co, sub, invoice("in_mar", subscription="sub_1", period=MARCH,
+                                            finalized="2026-03-01T01:00:00")))["entity_id"]
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    assert panel.status_code == 200, panel.text
+    text = html.unescape(panel.text)
+    assert "Unit Price" in text and "25.00" in text
+    assert re.search(r"Total of that bill: [^<]*50\.00", text), text
+
+
 async def test_billing_owner_page_routes_answer_every_case(stripe_company, subscriptions_running, monkeypatch):
     # The panel, its preview and the confirm each show a refusal in place, take a hand back
     # through to the agreement; a signed-out person is sent to sign in.
-    import re
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]

@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "الفاصل الزمني المخصص (أيام)",
   "subscriptions.activate_title": "حدد وتيرة الفوترة وتاريخ أول فاتورة، ثم فعّل الاشتراك",
   "subscriptions.docs_generated": "تم الإنشاء: {n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "اشتراك المبيعات",
   "subscriptions.type_purchasing": "اشتراك المشتريات",
   "subscriptions.search_sales": "البحث في اشتراكات المبيعات",

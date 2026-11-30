@@ -146,6 +146,12 @@
     "acct.err_stripe_opening_unknown": {
       "en": "Stripe cannot report its balance on the opening balance date right now, so the opening balance of the Stripe bank stays as it is. Try again shortly.",
       "params": []
+    },
+    "subscriptions.takeover_total": {
+      "en": "Total of that bill: {total}",
+      "params": [
+        "total"
+      ]
     }
   },
   "modules": {

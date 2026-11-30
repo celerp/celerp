@@ -3283,6 +3283,7 @@
   "subscriptions.custom_interval_title": "カスタム間隔 (日)",
   "subscriptions.activate_title": "請求頻度と初回請求日を設定してから有効化してください",
   "subscriptions.docs_generated": "生成日：{n}",
+  "subscriptions.takeover_total": "Total of that bill: {total}",
   "subscriptions.type_sales": "販売サブスクリプション",
   "subscriptions.type_purchasing": "購買サブスクリプション",
   "subscriptions.search_sales": "販売サブスクリプションを検索",
