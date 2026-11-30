@@ -444,7 +444,7 @@ async def test_recipe_output_quantity_that_is_no_number_is_refused_as_no_number(
 
 # A count of whole things typed in a form: int would read "12_50" as 1250, "0_2" as 2 and a
 # full-width digit as a digit; each is refused as no whole number (api.typed_count).
-_NO_WHOLE = ["12_50", "0_2", "\uff12", "abc", "2.5", "nan", "inf", "1e3", "-1"]
+_NO_WHOLE = ["12_50", "0_2", "1_0", "\uff12", "abc", "2.5", "nan", "inf", "1e3", "-1"]
 
 
 @pytest.mark.parametrize("typed", _NO_WHOLE)
@@ -478,6 +478,21 @@ async def test_unit_decimals_whole_number_is_sent_as_typed(typed, sent):
          patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])):
         await _ui("patch", "/settings/units/box/decimals", data={"value": typed})
     assert send.await_args.args[1][0]["decimals"] == sent
+
+
+@pytest.mark.parametrize("path, reader, sender", [
+    ("/settings/schema/0/position", "get_item_schema", "patch_item_schema"),
+    ("/settings/cat-schema/gem/0/position", "get_category_schema", "patch_category_schema")])
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_schema_position_that_is_no_whole_number_is_refused(path, reader, sender, typed):
+    """A schema field's position that is no whole number is refused and nothing is saved; int read
+    "1_0" as position 10."""
+    send = AsyncMock(return_value={})
+    with patch(f"ui.api_client.{sender}", new=send), \
+         patch(f"ui.api_client.{reader}", new=AsyncMock(return_value=[{"key": "a", "label": "A", "position": 0}])):
+        r = await _ui("patch", path, data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("settings.position_must_be_a_whole_number"), quote=False) in r.text
 
 
 @pytest.mark.parametrize("field, key", [("custom_interval_days", "subscriptions.err_custom_days"),
@@ -528,3 +543,37 @@ async def test_expiring_report_days_that_are_no_whole_number_are_refused(typed):
         r = await _ui("get", "/reports/expiring", params={"days": typed})
     assert read.await_count == 0
     assert r.status_code == 400 and t("error.days_must_be_number") in r.text
+
+
+async def test_bank_opening_balance_no_float_keeps_is_refused_naming_it():
+    """An opening balance past what a stored figure keeps is refused naming it; no bank account is
+    created."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.create_bank_account", new=send):
+        r = await _ui("post", "/settings/accounting/bank-accounts/new",
+                      data={"bank_name": "B", "account_number": "1", "currency": "USD",
+                            "opening_balance": "9999999999999.999"})
+    assert send.await_count == 0
+    assert "error-banner" in r.text and "9999999999999.999" in r.text
+
+
+async def test_bank_currency_corrected_together_sends_together():
+    """Ticking "change every bank account on this ledger account" sends the correction as one for
+    them all."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_bank_account", new=send):
+        r = await _ui("patch", "/settings/accounting/bank-accounts/b1", data={"currency": "USD", "together": "1"})
+    assert r.status_code == 204
+    assert send.await_args.args[2] == {"currency": "USD", "together": True}
+
+
+async def test_bank_currency_corrected_alone_shows_the_refusal_naming_the_way_out():
+    """Correcting one bank of a shared ledger account alone sends it alone; the books' refusal,
+    naming the way out, is shown on the form."""
+    refusal = t("acct.err_bank_code_change_together", account="1010", banks="A, B", currency="USD",
+                together=t("settings_accounting.bank_currency_together"))
+    send = AsyncMock(side_effect=APIError(422, refusal))
+    with patch("ui.api_client.patch_bank_account", new=send):
+        r = await _ui("patch", "/settings/accounting/bank-accounts/b1", data={"currency": "USD"})
+    assert send.await_args.args[2] == {"currency": "USD"}
+    assert html.escape(refusal, quote=False) in r.text and "error-banner" in r.text

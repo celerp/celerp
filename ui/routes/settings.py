@@ -1460,8 +1460,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             schema = await api.get_item_schema(token)
@@ -1470,7 +1470,7 @@ def setup_routes(app):
                 if field in ("required", "editable"):
                     sorted_schema[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_schema[idx][field] = int(value)
+                    sorted_schema[idx][field] = position
                 elif field == "options":
                     sorted_schema[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
@@ -1581,8 +1581,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             fields = await api.get_category_schema(token, category)
@@ -1591,7 +1591,7 @@ def setup_routes(app):
                 if field in ("required", "editable", "show_in_table"):
                     sorted_fields[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_fields[idx][field] = int(value)
+                    sorted_fields[idx][field] = position
                 elif field == "options":
                     sorted_fields[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
