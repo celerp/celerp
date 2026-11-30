@@ -25,7 +25,6 @@ import math
 import os
 import random
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -1113,16 +1112,23 @@ def _empty_state_shown(target) -> list[str]:
 _TAKEN: dict[Path, bytes] = {}
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _pinned_fonts_installed():
-    """Every pinned font is installed (fontconfig, which Chromium draws with), else the run stops
-    naming the missing ones: without one, its glyphs fall back to another font and every picture
-    reads as stale, which would send a person to retake pictures that are right."""
-    listed = subprocess.run(["fc-list", ":", "family"], capture_output=True, text=True).stdout
-    installed = {name.strip() for line in listed.splitlines() for name in line.split(",")}
-    if missing := sorted(_PINNED_FONTS - installed):
-        pytest.fail(f"pinned fonts not installed: {missing} (CI installs fonts-liberation fonts-dejavu-core "
-                    "fonts-freefont-ttf fonts-noto-color-emoji)")
+@pytest.fixture(scope="session")
+def _pinned_fonts_installed(browser):
+    """Chromium draws every pinned font, else the run stops naming the ones it cannot: without one,
+    its glyphs fall back to another font and every picture reads as stale, which would send a person
+    to retake pictures that are right. Chromium is asked, not fc-list: it can read another font
+    cache, and a stale one hid an installed font from Chromium while fc-list listed it."""
+    page = browser.new_page()
+    try:
+        names = sorted(_PINNED_FONTS)
+        page.set_content("".join(f'<p style="font-family: \'{name}\'">Ag\U0001F600</p>' for name in names))
+        missing = [name for name, line in zip(names, page.locator("p").all()) if name not in _drawn_fonts(page, line)]
+    finally:
+        page.close()
+    if missing:
+        pytest.fail(f"pinned fonts Chromium cannot draw: {missing} (CI installs fonts-liberation fonts-dejavu-core "
+                    "fonts-freefont-ttf fonts-noto-color-emoji; a font fc-list lists but Chromium cannot draw "
+                    "is read from a stale font cache: rebuild it)")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -1166,9 +1172,9 @@ def _same_pixels(old, new) -> bool:
     return max(high for _, high in ImageChops.difference(old, new).getextrema()) <= _RENDER_NOISE
 
 
-def _unpinned_fonts(page, target) -> list[str]:
-    """The fonts outside _PINNED_FONTS that draw any text inside ``target``, as Chromium reports
-    the platform fonts it rendered each element's text with."""
+def _drawn_fonts(page, target) -> set[str]:
+    """The fonts that draw any text inside ``target``, as Chromium reports the platform fonts it
+    rendered each element's text with."""
     target.evaluate("el => el.setAttribute('data-capture-target', '')")
     cdp = page.context.new_cdp_session(page)
     try:
@@ -1177,12 +1183,16 @@ def _unpinned_fonts(page, target) -> list[str]:
         root = cdp.send("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
         node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "[data-capture-target]"})["nodeId"]
         nodes = [node, *cdp.send("DOM.querySelectorAll", {"nodeId": node, "selector": "*"})["nodeIds"]]
-        used = {font["familyName"] for n in nodes
+        return {font["familyName"] for n in nodes
                 for font in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": n})["fonts"]}
     finally:
         cdp.detach()
         target.evaluate("el => el.removeAttribute('data-capture-target')")
-    return sorted(used - _PINNED_FONTS)
+
+
+def _unpinned_fonts(page, target) -> list[str]:
+    """The fonts outside _PINNED_FONTS that draw any text inside ``target``."""
+    return sorted(_drawn_fonts(page, target) - _PINNED_FONTS)
 
 
 def _picture(target, marker: str) -> bytes:
@@ -1249,7 +1259,7 @@ def _capture_step(demo_page, help_page, step: dict, step_id: str, foreign: set[s
 
 @pytest.mark.parametrize("help_page", _PAGES, ids=[p.data.get("id", p.path.name) for p in _PAGES])
 def test_help_capture_every_page(page, browser_context, api_server, api, demo_company, suite_owner, help_page,
-                                 tools_open_when_called):
+                                 tools_open_when_called, _pinned_fonts_installed):
     page_id = help_page.data["id"]
     # A page that adds records is taken on a company of its own, so no other page's picture
     # depends on which pages ran before it.
