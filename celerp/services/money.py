@@ -122,17 +122,18 @@ def _float_keeps(d: Decimal) -> bool:
     return Decimal(repr(float(d))) == d
 
 
-# A typed money figure once its currency marks are removed: digits with optional comma grouping
-# in threes and a point decimal, optionally negative. A decimal comma ("12,50", "1.234,56") or
-# any other grouping is not this shape, so it is never read as another number.
-MONEY_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+# A typed money figure once its currency marks are removed: digits grouped in threes by commas or
+# by spaces (one separator throughout), or not grouped, with a point decimal ("7." and ".5" too),
+# optionally negative. A decimal comma ("12,50", "1.234,56") or any other grouping ("12 50") is
+# not this shape, so it is never read as another number.
+MONEY_NUMBER = re.compile(r"-?\s*(?:(?:\d{1,3}([,\s])\d{3}(?:\1\d{3})*|\d+)(?:\.\d*)?|\.\d+)")
 
 
 def money_number(text: str) -> Decimal | None:
-    """The figure a money text states (whitespace and comma grouping dropped), or None when it is
-    not a MONEY_NUMBER: the caller refuses it naming its cell or field."""
-    s = re.sub(r"\s+", "", text)
-    return Decimal(s.replace(",", "")) if MONEY_NUMBER.fullmatch(s) else None
+    """The figure a money text states (its grouping dropped), or None when it is not a
+    MONEY_NUMBER: the caller refuses it naming its cell or field."""
+    s = text.strip()
+    return Decimal(re.sub(r"[,\s]", "", s)) if MONEY_NUMBER.fullmatch(s) else None
 
 
 def typed_float(text: str) -> float:

@@ -251,9 +251,9 @@ def test_placeholders_unknown_costs_empty_lots_and_stale_editors_at_every_door(d
 _PARSED = [("12.30", Decimal("12.30")), (" 12.30 ", Decimal("12.30")), ("$1,234.56", Decimal("1234.56")),
            ("1,234,567.5", Decimal("1234567.5")), ("\u0e3f 99", Decimal("99")), ("\u20ac12.5", Decimal("12.5")),
            (".5", Decimal(".5")), ("\u0661\u0662", Decimal("12")), ("7.", Decimal("7")), ("0", Decimal("0")),
-           ("", None), ("   ", None), ("--", None)]
+           ("1 000", Decimal("1000")), ("1\u00a0234.5", Decimal("1234.5")), ("", None), ("   ", None), ("--", None)]
 _REFUSED = ["12,35", "1,23", "1,2345.6", "1e3", "1E-2", "nan", "NaN", "inf", "-inf", "-5", "- 5", "12.3.4",
-            "abc", "$", "1 000", "0x10", "12..3"]
+            "abc", "$", "12 50", "1 2345", "0x10", "12..3"]
 
 
 @pytest.mark.parametrize("text,value", _PARSED)

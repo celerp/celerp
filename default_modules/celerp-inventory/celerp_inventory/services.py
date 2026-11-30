@@ -294,25 +294,24 @@ class CostVersionStale(CostRefused):
                          "This item changed since you opened it, so the cost was not saved. Open it again to see it as it is now.")
 
 
-_COST_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+")
 COST_PLACEHOLDER = "--"
 
 
 def parse_cost(text: str) -> Decimal | None:
-    """The one reading of a cost typed or shown at any door: digits with one dot, thousands
-    grouped by commas (1,234.56), after an optional currency symbol and around spaces. Empty
-    text and the "--" an empty cell shows read as no cost (None). A comma that does not group
-    thousands ("12,35"), an exponent, nan or inf, and a negative are refused (CostTextInvalid),
-    never read as some other number."""
+    """A cost typed or shown at any door, read as money text (money.money_number) after an
+    optional currency symbol. Empty text and the "--" an empty cell shows read as no cost (None).
+    Text that is no money number ("12,35", an exponent, nan or inf) and a negative are refused
+    (CostTextInvalid), never read as some other number."""
     if not isinstance(text, str):
         raise TypeError("a cost is read from the text the door shows or the user typed")
     s = text.strip()
     if s in ("", COST_PLACEHOLDER):
         return None
     s = s.lstrip("".join(c for c in s if unicodedata.category(c) == "Sc")).strip()
-    if not _COST_NUMBER.fullmatch(s):
+    number = None if s.startswith("-") else money_number(s)
+    if number is None:
         raise CostTextInvalid()
-    return Decimal(s.replace(",", ""))
+    return number
 
 
 def cost_written_back(state: dict, typed: str, *, opened: str, now: str, per_unit: bool = False) -> dict | None:
