@@ -588,6 +588,32 @@ async def test_stripe_invoice_without_customer_imported_without_contact(stripe_c
     assert (await doc_of(co, "in_w"))["contact_id"] is None
 
 
+async def test_stripe_invoice_naming_its_customer_by_id(stripe_company):
+    """Stripe may name an invoice's customer by id only: the invoice goes to the contact
+    imported for that customer, which keeps its name and email."""
+    co = stripe_company
+    await turned_on(co)
+    first = await _imported(co, invoice("in_i1", number="EX-1001", cust=customer("cus_i", name="Id Buyer")))
+    later = invoice("in_i2", number="EX-1002", cust=customer("cus_i", name="Id Buyer"))
+    later["customer"] = "cus_i"
+    co.relay.change("invoice.finalized", later)
+    result = await sync(co)
+    assert (result.created, reasons(result)) == (1, []), (result.created, reasons(result))
+    assert (await doc_of(co, "in_i2"))["contact_id"] == first["contact_id"]
+    contact = (await co.api.get(f"/crm/contacts/{first['contact_id']}", headers=co.headers)).json()
+    assert (contact["name"], contact["email"]) == ("Id Buyer", "buyer@example.com")
+
+
+async def test_stripe_unchanged_invoice_read_again_changes_nothing(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    before = await _imported(co, invoice("in_u1", number="EX-1101"))
+    co.relay.change("invoice.updated", invoice("in_u1", number="EX-1101"))
+    result = await sync(co)
+    assert (result.created, result.updated, reasons(result)) == (0, 0, []), (result.updated, reasons(result))
+    assert await doc_of(co, "in_u1") == before
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""

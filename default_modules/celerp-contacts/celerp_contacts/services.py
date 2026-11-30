@@ -316,7 +316,8 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
     """The contact of a Stripe invoice's customer, as (outcome, entity_id): the one imported
     for it before (updated from Stripe), else a contact of the company that is the same
     customer (``contact_matches``: email, else name; left as the company keeps it), else a
-    new one. A customer deleted in Stripe is the name and email the invoice kept.
+    new one. A customer deleted in Stripe, or named by id only, is the name and email the
+    invoice kept; an imported contact keeps what Stripe does not give.
     With no invoice it is a change to the customer in Stripe: only a contact imported for it
     follows it; anything else is ("skipped", None).
     Idempotency: stripe:customer:{id}."""
@@ -325,7 +326,7 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
     from celerp.db import SessionLocal
 
     idem_key = f"stripe:customer:{customer['id']}"
-    if customer.get("deleted"):
+    if customer.get("deleted") or customer.get("object") != "customer":
         name, email, phone = (invoice or {}).get("customer_name"), (invoice or {}).get("customer_email"), None
     else:
         name, email, phone = customer.get("name"), customer.get("email"), customer.get("phone")
@@ -343,7 +344,7 @@ async def upsert_contact_from_stripe(company_id: str, customer: dict,
                 if _live(row.state or {}) and contact_matches(row.state or {}, remote):
                     return "noop", row.entity_id
     data = {
-        "name": name or email or f"stripe:{customer['id']}",
+        "name": name or email or (f"stripe:{customer['id']}" if imported is None else None),
         "email": email,
         "phone": phone,
         "contact_type": "customer" if imported is None else None,
