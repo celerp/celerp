@@ -616,14 +616,17 @@ async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client,
     assert relay.reads[-1][0] == "Reports/TrialBalance"
 
 
-@pytest.mark.parametrize(("start", "year_ends"), [
-    (None, ["2023-12-31", "2024-12-31", "2025-12-31"]),
-    ("07-01", ["2023-06-30", "2024-06-30", "2025-06-30"]),
+@pytest.mark.parametrize(("xero_end", "start", "year_ends"), [
+    (None, None, ["2023-12-31", "2024-12-31", "2025-12-31"]),
+    (None, "07-01", ["2023-06-30", "2024-06-30", "2025-06-30"]),
+    ((6, 30), None, ["2023-06-30", "2024-06-30", "2025-06-30"]),
 ])
-async def test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year(
-        real_engine, real_client, relay, data_dir, books, start, year_ends):
-    """Without a financial year end from Xero the fetch still reads the trial balances, at
-    each year end of the company's fiscal year, and the scan says which year was used."""
+async def test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_company_year(
+        real_engine, real_client, relay, data_dir, books, xero_end, start, year_ends):
+    """The fetch reads the trial balances at each year end the organisation gives in Xero,
+    even when the company's fiscal year starts in January. Without a financial year end from
+    Xero it reads them at each year end of the company's fiscal year, and the scan says which
+    year was used."""
     from celerp.importers.adapters.exports import xero
     from celerp.services import migration_scan_store as store
     boss, co, headers = await _company_owner(real_engine)
@@ -634,10 +637,13 @@ async def test_xero_organisation_without_a_year_end_reads_trial_balances_under_t
             row.settings = {**(row.settings or {}), "fiscal_year_start": start}
             await s.commit()
 
-    def no_year_end(body):
-        body["Organisations"][0].pop("FinancialYearEndMonth", None)
+    def year_end(body):
+        if xero_end:
+            body["Organisations"][0].update(FinancialYearEndMonth=xero_end[0], FinancialYearEndDay=xero_end[1])
+        else:
+            body["Organisations"][0].pop("FinancialYearEndMonth", None)
         return body
-    relay.body_for["Organisation"] = no_year_end
+    relay.body_for["Organisation"] = year_end
     fetch_id = await _confirmed(real_client, relay, headers)
     view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
     assert view["status"] == "done" and view["pages"].get("Reports/TrialBalance"), view
@@ -645,7 +651,10 @@ async def test_xero_organisation_without_a_year_end_reads_trial_balances_under_t
     assert [d for d in read if d[5:] in ("06-30", "12-31") and d[:4] <= "2025"][:3] == year_ends, read
     rows = [r for r in store.load_scan(view["scan_token"], owner=("user", boss)).scan.coverage
             if r.source_type == xero.YEAR_END]
-    assert len(rows) == 1 and ("July 1" if start else "January 1") in rows[0].note, rows
+    if xero_end:
+        assert rows == [], rows
+    else:
+        assert len(rows) == 1 and ("July 1" if start else "January 1") in rows[0].note, rows
 
 
 async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, relay, data_dir, books, scanned):
