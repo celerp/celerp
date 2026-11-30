@@ -505,9 +505,10 @@ async def test_stripe_invoice_listed_when_the_company_has_no_owner(stripe_compan
     assert await doc_of(co, "in_o") is None
 
 
-async def test_stripe_free_line_imported_and_unusable_amount_listed(stripe_company):
+async def test_stripe_free_line_imported_and_unusable_lines_listed(stripe_company):
     """A line Stripe charges nothing for is imported at zero; an amount Stripe gives as
-    anything but whole units lists the invoice with that reason."""
+    anything but whole units, or lines Stripe gives only in part, list the invoice with
+    that reason."""
     co = stripe_company
     await turned_on(co)
     free = invoice("in_f", number="EX-0601")
@@ -515,10 +516,13 @@ async def test_stripe_free_line_imported_and_unusable_amount_listed(stripe_compa
                                   "amount": 0, "pricing": {"unit_amount_decimal": "0"}})
     odd = invoice("in_u", number="EX-0602")
     odd["lines"]["data"][0]["amount"] = 100.5
-    co.relay.add(free, odd)
+    part = invoice("in_p", number="EX-0603")
+    part["lines"]["has_more"] = True
+    co.relay.add(free, odd, part)
     result = await sync(co)
-    assert reasons(result) == ["Stripe gives no usable amount"], reasons(result)
-    assert await doc_of(co, "in_u") is None
+    assert sorted(reasons(result)) == ["Stripe gives no usable amount",
+                                       "Stripe gives the invoice lines only in part"], reasons(result)
+    assert await doc_of(co, "in_u") is None and await doc_of(co, "in_p") is None
     doc = await doc_of(co, "in_f")
     assert [(li["description"], li["line_total"]) for li in doc["line_items"]] == [("Consulting", 100.0), ("Setup", 0.0)]
 
