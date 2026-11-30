@@ -291,6 +291,23 @@ async def test_a_figure_no_float_keeps_refuses_its_document_naming_it_as_typed(c
     assert (await _doc(client, auth, good)).get("total") == 100
 
 
+async def test_a_paid_figure_no_float_keeps_refuses_its_document_naming_it(client, session, auth, monkeypatch):
+    """The paid figure of a part-paid document is worked out (total less outstanding), so it is
+    stored only as it is: 99999999999999.9 less 0.05 is 99999999999999.85, which no float keeps,
+    so its document is refused naming the paid figure, never stored as 99999999999999.84. An
+    ordinary part-paid invoice of the same file stores its paid figure exactly."""
+    routes = _screen(monkeypatch, client, auth)
+    bad, good = f"P-{uuid.uuid4().hex[:6]}", f"P-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _HEAD + _row("invoice", bad, "partial", "0.05", total="99999999999999.9")
+                          + _row("invoice", good, "partial", "234.56", total="1234.56"),
+                          **{f"treatment:invoice:{bad}": "opening_balances",
+                             f"treatment:invoice:{good}": "opening_balances"})
+    assert bad in html and "99999999999999.85" in html and t("label.paid") in html, html
+    assert await _doc(client, auth, bad) == {}
+    doc = await _doc(client, auth, good)
+    assert (doc["amount_paid"], doc["amount_outstanding"]) == (1000.0, 234.56), doc
+
+
 async def test_a_file_line_carries_every_column_it_names():
     """Each line column of a row reaches its line, read as typed; a row naming only a line total
     gets quantity 1 and nothing it did not name."""

@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
-from celerp.services.money import document_line_amount
+from celerp.services.money import document_line_amount, to_stored_float
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
@@ -43,7 +43,7 @@ from ui.routes.csv_import import (
     validate_column_mapping,
     validation_result,
 )
-from ui.i18n import t, get_lang
+from ui.i18n import get_lang, refusal_text, t
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
 from ui.components.encode import safe_url
 from ui.components.funds import fund_options
@@ -179,8 +179,11 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
                  outstanding=given if given is not None else "--", total=data["total"])
     if status in ("paid", "partial") and (treatment or ("" if doc_type == "bill" else "record_now")) == "record_now":
         return t("doc_import.settled_record_now", number=number, status=status)
+    try:  # the paid figure is worked out, so it is stored only as it is (money.to_stored_float)
+        data["amount_paid"] = to_stored_float(total - outstanding, what="label.paid")
+    except HTTPException as e:
+        return t("import.record_refused", entity_id=number, refusal=refusal_text(e.detail))
     data["amount_outstanding"] = float(outstanding)
-    data["amount_paid"] = float(total - outstanding)
     return None
 
 
