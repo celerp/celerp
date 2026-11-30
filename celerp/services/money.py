@@ -14,7 +14,7 @@ Usage pattern:
 from __future__ import annotations
 
 import re
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Context, Decimal, ROUND_HALF_UP, getcontext
 from typing import Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
@@ -96,6 +96,21 @@ def figure_text(d: Decimal) -> str:
     return f"{'-' if sign else ''}{lead[0]}{point}{lead[1:]}{cut}E{d.adjusted():+d}"
 
 
+def _quantized(d: Decimal, places: int) -> Decimal:
+    """``d`` rounded HALF_UP to ``places`` decimals, exactly at any size: the decimal context
+    holds 28 digits, so the product of two amounts near MAX_AMOUNT (about 1e30) could not be
+    quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
+    needs; a figure past 4 * _SHOWN digits, which no product of amounts the books take reaches,
+    is refused as unstorable (named in exponent form) instead of being written out."""
+    if not d.is_finite():
+        return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP)
+    digits = d.adjusted() + 1 + places
+    if digits > 4 * _SHOWN:
+        raise unstorable_refusal(d)
+    return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP,
+                      context=Context(prec=max(getcontext().prec, digits + 1)))
+
+
 def currency_dp(currency: str) -> int:
     """Return ISO 4217 decimal places for a currency code. Unknown codes default to 2."""
     return CURRENCY_DP.get(currency.upper(), DEFAULT_DP) if isinstance(currency, str) else DEFAULT_DP
@@ -128,7 +143,7 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
     d = to_decimal(v)
     if not d.is_finite():
         raise unstorable_refusal(v)
-    return d.quantize(Decimal(10) ** -currency_dp(currency), rounding=ROUND_HALF_UP)
+    return _quantized(d, currency_dp(currency))
 
 
 def money_text(v: _MoneyInput, currency: str) -> str:
@@ -213,8 +228,7 @@ def rate_dp(currency: str) -> int:
 def round_rate(v: _MoneyInput, currency: str) -> Decimal:
     """Round a unit price/rate to the rate ceiling. Use for storing any directly entered or derived
     unit price. Amounts (totals, tax) must use round_money instead."""
-    quant = Decimal(10) ** -rate_dp(currency)
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    return _quantized(to_decimal(v), rate_dp(currency))
 
 
 # ---------------------------------------------------------------------------
@@ -236,8 +250,7 @@ def round_exchange_rate(v: _MoneyInput) -> Decimal:
     Use for storing any entered or derived exchange rate. Amounts converted with it
     still go through round_money at the currency they land in.
     """
-    quant = Decimal(10) ** -EXCHANGE_RATE_DP
-    return to_decimal(v).quantize(quant, rounding=ROUND_HALF_UP)
+    return _quantized(to_decimal(v), EXCHANGE_RATE_DP)
 
 
 def checked_exchange_rate(v: _MoneyInput) -> Decimal:
@@ -477,7 +490,7 @@ def unit_price_from_total(total: _MoneyInput, qty: _MoneyInput, currency: str) -
     exact = to_decimal(total) / q
     lo, hi = currency_dp(currency), rate_dp(currency)
     for d in range(lo, hi + 1):
-        cand = exact.quantize(Decimal(10) ** -d, rounding=ROUND_HALF_UP)
+        cand = _quantized(exact, d)
         if round_money(cand * q, currency) == target:
             return cand
-    return exact.quantize(Decimal(10) ** -hi, rounding=ROUND_HALF_UP)
+    return _quantized(exact, hi)

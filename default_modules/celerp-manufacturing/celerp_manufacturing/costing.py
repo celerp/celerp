@@ -138,8 +138,8 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         line = qty * child_cost
         # Annotate the line in-place so the UI can show each component's catalog unit cost (a rate)
         # and extended cost (an amount) without re-deriving any cost logic (single source = this module).
-        comp["unit_cost"] = float(round_rate(child_cost, currency))
-        comp["line_cost"] = to_stored_float(round_money(line, currency))
+        comp["unit_cost"] = to_stored_float(round_rate(child_cost, currency), what="field.unit_cost")
+        comp["line_cost"] = to_stored_float(round_money(line, currency), what="field.cost_total")
         if materials is not None:
             materials += line
 
@@ -152,13 +152,15 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
     for line in recipe.get("also_produces") or []:
         share = to_decimal(line.get("cost_share") or 0)
         main_share -= share
-        line["unit_cost"] = None if total is None else float(round_rate(
-            total * share / 100 / to_decimal(line["quantity"]), currency))
+        line["unit_cost"] = None if total is None else to_stored_float(round_rate(
+            total * share / 100 / to_decimal(line["quantity"]), currency), what="field.unit_cost")
     return {
-        "materials_cost": None if materials is None else to_stored_float(round_money(materials, currency)),
-        "labor_cost": to_stored_float(round_money(labor, currency)),
-        "overhead_cost": to_stored_float(round_money(overhead, currency)),
-        "unit_cost": None if total is None else float(round_rate(total * main_share / 100 / to_decimal(output_qty), currency)),
+        "materials_cost": None if materials is None else to_stored_float(round_money(materials, currency),
+                                                                          what="field.materials_cost"),
+        "labor_cost": to_stored_float(round_money(labor, currency), what="field.labor_cost"),
+        "overhead_cost": to_stored_float(round_money(overhead, currency), what="field.overhead_cost"),
+        "unit_cost": None if total is None else to_stored_float(
+            round_rate(total * main_share / 100 / to_decimal(output_qty), currency), what="field.unit_cost"),
     }
 
 
