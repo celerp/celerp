@@ -5,12 +5,16 @@ moves and Celerp Connect's reports come in. A seeded run of random steps drives 
 imports: payments, refunds and their fee reports, dispute steps and fee reports delivered by
 the relay, payouts and every other balance move read by the journals sync, cross-currency
 payments refunded or disputed at another rate, re-syncs, a ledger rebuild, and a person who
-records a listed move by hand and marks it reconciled.
+records a listed move by hand and marks it reconciled. Between every two steps one journals
+sync fails: the Stripe balance bank setting is cleared, Accounting is off, or recording a move
+raises.
 
 After every step that ends in a journals sync (deliveries that arrived before it included),
 Stripe's balance less what the books hold on the Stripe balance bank is exactly the sum of
 what the sync lists as missing, over the moves no one marked reconciled. A move fully in the
-books is not listed, and a listed move posts nothing of what it lists."""
+books is not listed, and a listed move posts nothing of what it lists. A failed sync keeps
+what each listed move's entry holds of its watch (recorded, the reconciled mark, the missing
+amount and its signature), so the next sync judges it as if the failure never happened."""
 
 from __future__ import annotations
 
@@ -25,7 +29,7 @@ from connector_test_support import connected
 from migration_support import auth, code_config, maker, real_client, real_engine  # noqa: F401
 from stripe_connector_support import IMPORT_FROM, StripeRelay, sync
 from test_company_reset_payments import BOOKS, _add_account, _company_settings, _harbor, _invoice, _paid
-from test_helpers import mark_running
+from test_helpers import mark_not_running, mark_running
 from test_payment_disputes import BANK, _at, _DisputeCloud
 from test_stripe_balance_carried import PAYOUT_BANK, _balance, _fees
 from test_system_recovery_exact import _migration_history  # noqa: F401
@@ -33,15 +37,25 @@ from test_system_recovery_exact import _migration_history  # noqa: F401
 pytestmark = pytest.mark.asyncio
 
 EUR_BOOKS = {**BOOKS, "rate": "1.1"}
+# How a journals sync can fail for a balance move.
+FAILURES = ("bank_cleared", "accounting_off", "raises")
+# What a balance move's entry keeps of its watch through any sync.
+WATCH = ("recorded", "reconciled", "missing", "signature")
+
+
+def _watch(attention) -> dict[str, tuple]:
+    return {e["id"]: tuple(e.get(k) for k in WATCH)
+            for e in attention or [] if str(e.get("id", "")).startswith("txn_")}
 
 
 class World:
     """One company with a Stripe balance bank, the Stripe account behind the relay fake, and
     Celerp Connect's reports, some held back to arrive later."""
 
-    def __init__(self, rng, client, engine, boss, a, headers, cloud, relay):
+    def __init__(self, rng, client, engine, boss, a, headers, cloud, relay, monkeypatch):
         self.rng, self.client, self.engine, self.boss, self.a = rng, client, engine, boss, a
-        self.headers, self.cloud, self.relay = headers, cloud, relay
+        self.headers, self.cloud, self.relay, self.mp = headers, cloud, relay, monkeypatch
+        self.listed: list[dict] = []  # every balance move entry of the last journals sync
         self.n = 0
         self.day = 1
         self.held: list[dict] = []  # reports Celerp Connect has not delivered yet
@@ -202,6 +216,7 @@ class World:
         result = await sync(self, "journals")
         assert result.ok, (result.errors, self.log)
         listed = [e for e in result.attention or [] if str(e.get("id", "")).startswith("txn_")]
+        self.listed = listed
         open_ = [e for e in listed if not e.get("reconciled")]
         books = await _balance(self.client, self.headers, BANK)
         missing = sum(int(e["missing"]) for e in open_)
@@ -210,6 +225,30 @@ class World:
             *(f"listed {e['id']} missing={e.get('missing')} reason={e.get('reason')} move={e['move']}"
               for e in open_), *self.log])
         return open_
+
+    async def fail(self, kind: str) -> None:
+        """One journals sync fails for every balance move, then the failure clears. Each move
+        listed before keeps its watch through it."""
+        from celerp.connectors import upsert
+        from test_company_reset_payments import _company_settings
+
+        before = _watch(self.listed)
+        with self.mp.context() as mp:
+            if kind == "bank_cleared":
+                await _company_settings(self.engine, self.a, stripe_deposit_account="")
+            elif kind == "accounting_off":
+                mark_not_running(mp, "celerp-accounting")
+            else:
+                async def raises(*_a, **_k):
+                    raise RuntimeError("injected")
+                mp.setattr(upsert, "record_stripe_balance_move", raises)
+            result = await sync(self, "journals")
+            if kind == "bank_cleared":
+                await _company_settings(self.engine, self.a, stripe_deposit_account=BANK)
+        assert result.ok, (result.errors, self.log)
+        after = _watch(result.attention)
+        self.log.append(f"failed sync {kind}")
+        assert {k: after.get(k) for k in before} == before, "\n".join([f"before {before}", f"after {after}", *self.log])
 
     @property
     def cid(self) -> str:
@@ -238,7 +277,7 @@ async def _world(seed, client, engine, monkeypatch) -> World:
     relay = StripeRelay().__enter__()
     relay.company_id = str(a)
     w = World(random.Random(seed), client, engine, boss, a, auth(await token(engine, boss, a)),
-              _DisputeCloud(monkeypatch, engine), relay)
+              _DisputeCloud(monkeypatch, engine), relay, monkeypatch)
     inv = await _invoice(client, engine, boss, a)
     w.cloud.pay(a, inv, "pi_1", paid_at=_at(0), books=BOOKS)
     await w.cloud.deliver()
@@ -303,7 +342,9 @@ async def test_the_stripe_bank_follows_stripe_through_random_steps(seed, real_en
     w = await _world(seed, real_client, real_engine, monkeypatch)
     try:
         open_ = await w.check()
+        failures = random.Random(-seed)  # apart from the steps' own draws, so a seed keeps its steps
         for _ in range(12):
+            await w.fail(failures.choice(FAILURES))
             await _step(w, open_)
             open_ = await w.check()
         await w.arrive()
@@ -324,6 +365,26 @@ async def test_a_refund_whose_fee_the_relay_reports_moves_the_bank_by_its_net_on
         await w.check()
         await w.refund(w.paid[0], minor=20000, fee=150)
         assert await w.check() == []
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+async def test_a_marked_move_stays_watched_through_a_failed_sync(failure, real_engine, real_client, monkeypatch):
+    # Listed, recorded by hand and marked; then one journals sync fails for it. When the
+    # refund then arrives the books hold it twice, and the sync still says so.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.refund(w.paid[0], minor=20000, fee=0, later=True)
+        open_ = await w.check()
+        await w.mark(open_[0])
+        assert await w.check() == []
+        await w.fail(failure)
+        assert await w.check() == []
+        await w.arrive()
+        again = await w.check()
+        assert [int(e["missing"]) for e in again] == [20000]
     finally:
         w.relay.__exit__(None, None, None)
 
