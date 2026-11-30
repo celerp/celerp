@@ -192,6 +192,9 @@ def _status_without_receipts(state: dict) -> str:
     goods came in before it was issued, otherwise what its payments make it. An unpaid bill
     the receipt found awaiting payment is awaiting payment again."""
     before = state.get("pre_receipt_status")
+    if state.get("doc_type") == "purchase_order":
+        # An order owes nothing: it goes back to where the receipt found it.
+        return before or "draft"
     if before == "draft" and not state.get("finalized"):
         return "draft"
     status = payment_status(state, *_payment_balances(state, to_decimal(state.get("amount_paid", 0))))

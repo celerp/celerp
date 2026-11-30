@@ -13624,9 +13624,9 @@ async def undo_receive(
 
 async def undo_receive_record(entity_id: str, company_id: str, user, session: AsyncSession, *,
                               commit: bool = True) -> dict:
-    """Undo everything received on a bill.
+    """Undo everything received on a bill or a purchase order.
 
-    A receipt exists when the bill has received anything, expense and asset lines
+    A receipt exists when the document has received anything, expense and asset lines
     included. Archives the parcels the receipts created, takes back off each lot already
     on hand what the receipts added to it, and returns the landed cost they capitalised.
     The bill still stands, so what it booked stays booked; goods its purchase order's receipts
@@ -13641,7 +13641,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
 
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     state = row.state
-    if state.get("doc_type") != "bill":
+    if state.get("doc_type") not in ("bill", "purchase_order"):
         raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
     if not state.get("received_items"):
         if await _receipt_already_undone(session, company_id, entity_id):
@@ -13799,14 +13799,19 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
         held_by_account=_landed_held(entity_id, (item_rows.get(iid) or {} for iid in [*received_item_ids, *topped_up])),
         trigger="doc.receive_undone", reason="Goods received undone", sent_back=None,
     )
-    # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
     lines = state.get("line_items") or []
-    await auto_je.create_for_receipt_undone(
-        session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
-        lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], float(x["lot_cost_added"] or 0))
-              for x in state.get("received_items") or []
-              if "lot_quantity_added" in x and 0 <= x.get("po_line_index", -1) < len(lines)],
-    )
+    if state.get("doc_type") == "purchase_order":
+        # An order books only its receipts, so undoing them voids those entries.
+        await auto_je.void_po_receipts(session, company_id=company_id, user_id=user.id,
+                                       doc_id=entity_id, undo_key=undo_suffix)
+    else:
+        # Goods the purchase order's receipts booked onto the lots leave the lots' accounts with them.
+        await auto_je.create_for_receipt_undone(
+            session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
+            lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], float(x["lot_cost_added"] or 0))
+                  for x in state.get("received_items") or []
+                  if "lot_quantity_added" in x and 0 <= x.get("po_line_index", -1) < len(lines)],
+        )
 
     if commit:
         await session.commit()

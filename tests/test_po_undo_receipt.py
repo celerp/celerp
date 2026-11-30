@@ -1,0 +1,148 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Goods received on a purchase order can be undone, the same way as on a bill.
+
+A receipt made by mistake on the order (one of four received) is taken back whole: the
+parcel it made is archived, a lot it topped up gives the units back, the books it moved go
+back, and the order reads as it did before the receipt. Goods that already left stock keep
+the receipt in place: they go back by a return to the supplier.
+"""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from fasthtml.common import to_xml
+
+from test_cost_restatement import _item, _state
+from test_receipt_accounting import _OPENING, _books, _doc, _finalize, _receive
+from test_undo_receipt_moved_on import _sell_one
+
+
+
+
+async def _sent_po(client, auth, lines: list[dict]) -> str:
+    po = await _doc(client, auth, "purchase_order", lines)
+    r = await client.post(f"/docs/{po}/send", headers=auth["headers"], json={"sent_via": "manual"})
+    assert r.status_code == 200, r.text
+    return po
+
+
+@pytest.mark.asyncio
+async def test_undo_a_partial_po_receipt_into_a_new_parcel(client, session, auth):
+    sku = f"POU-{uuid.uuid4().hex[:6]}"
+    po = await _sent_po(client, auth, [{"sku": sku, "name": "Beads", "quantity": 4, "unit_price": 10.0}])
+    assert (await _state(session, auth, po))["status"] == "sent"
+    r = await _receive(client, auth, po, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 1})
+    assert r.status_code == 200, r.text
+    doc = await _state(session, auth, po)
+    assert doc["status"] == "partially_received"
+    [parcel] = doc["received_item_ids"]
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 10.0, "2110": -10.0}
+
+    r = await client.delete(f"/docs/{po}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, parcel))["status"] == "archived"
+    doc = await _state(session, auth, po)
+    assert (doc["doc_type"], doc["status"]) == ("purchase_order", "sent")
+    assert doc["received_items"] == [] and doc["received_item_ids"] == []
+    assert doc["line_items"][0]["quantity_received"] == 0
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 0.0, "2110": 0.0}
+
+    # The order can be received again, as if the mistake never happened.
+    r = await _receive(client, auth, po, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": 4})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, po))["status"] == "received"
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 40.0, "2110": -40.0}
+
+
+@pytest.mark.asyncio
+async def test_undo_a_po_receipt_onto_a_lot_on_hand(client, session, auth):
+    lot = await _item(client, auth, _OPENING, qty=10)
+    po = await _doc(client, auth, "purchase_order", [{"item_id": lot, "name": "Lot", "quantity": 4, "unit_price": 14.0}])
+    r = await _receive(client, auth, po, {"po_line_index": 0, "item_id": lot, "quantity_received": 1})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, po))["status"] == "partially_received"
+    assert await _books(session, auth, "1130-OB", "2110") == {"1130-OB": _OPENING + 14.0, "2110": -14.0}
+
+    r = await client.delete(f"/docs/{po}/receive", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, lot)
+    assert (state["quantity"], state["cost_base"]) == (10, _OPENING)
+    assert (await _state(session, auth, po))["status"] == "draft"
+    assert await _books(session, auth, "1130-OB", "2110") == {"1130-OB": _OPENING, "2110": 0.0}
+
+
+@pytest.mark.asyncio
+async def test_undo_a_po_receipt_is_refused_once_its_goods_left_stock(client, session, auth):
+    po = await _sent_po(client, auth, [{"sku": "UNDO-G", "name": "Goods", "quantity": 4, "unit_price": 10.0}])
+    r = await _receive(client, auth, po, {"po_line_index": 0, "sku": "UNDO-G", "name": "Goods", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    [parcel] = (await _state(session, auth, po))["received_item_ids"]
+    await _sell_one(client, auth, parcel)
+
+    r = await client.delete(f"/docs/{po}/receive", headers=auth["headers"])
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "docs.undo_receipt_units_sold"
+    doc = await _state(session, auth, po)
+    assert (doc["status"], doc["received_item_ids"]) == ("partially_received", [parcel])
+
+
+@pytest.mark.asyncio
+async def test_po_finalized_after_an_undone_receipt_books_only_what_was_not_received(client, session, auth):
+    sku = f"POF-{uuid.uuid4().hex[:6]}"
+    po = await _sent_po(client, auth, [{"sku": sku, "name": "Beads", "quantity": 4, "unit_price": 10.0}])
+
+    async def receive(qty):
+        r = await _receive(client, auth, po, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": qty})
+        assert r.status_code == 200, r.text
+
+    await receive(1)
+    assert (await client.delete(f"/docs/{po}/receive", headers=auth["headers"])).status_code == 200
+    await receive(3)
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 30.0, "2110": -30.0}
+    await _finalize(client, auth, po)
+    doc = await _state(session, auth, po)
+    assert doc["doc_type"] == "bill"
+    # The bill books the one unit still to come; the three received are booked once.
+    assert await _books(session, auth, "1130-P", "2110") == {"1130-P": 40.0, "2110": -40.0}
+    assert doc["amount_outstanding"] == pytest.approx(40.0)
+
+
+def _po_page(**state) -> str:
+    from ui.routes.documents import _doc_detail
+
+    return to_xml(_doc_detail({
+        "entity_id": "doc:PO-1", "doc_type": "purchase_order", "ref_id": "PO-1",
+        "line_items": [{"quantity": 4, "quantity_received": 1, "name": "Beads", "line_id": "l1", "sku": "B"}],
+        **state,
+    }, role="owner"))
+
+
+def test_po_page_offers_undo_receipt_after_a_partial_receive():
+    html = _po_page(status="partially_received", received_items=[{"quantity_received": 1, "sku": "B"}])
+    assert 'hx-delete="/docs/doc:PO-1/receive"' in html
+    assert "Undo receipt" in html
+
+
+def test_po_page_has_no_undo_receipt_when_nothing_was_received():
+    html = _po_page(status="sent", received_items=[], line_items=[{"quantity": 4, "name": "Beads", "line_id": "l1"}])
+    assert 'hx-delete="/docs/doc:PO-1/receive"' not in html
+
+
+def test_po_page_has_no_undo_receipt_once_the_goods_left_stock():
+    # A receipt the API would refuse (goods returned to the supplier) offers no undo control.
+    html = _po_page(status="partial_returned", received_items=[{"quantity_received": 1, "sku": "B"}],
+                    returned_items=[{"quantity_returned": 1, "sku": "B"}])
+    assert 'hx-delete="/docs/doc:PO-1/receive"' not in html
+
+
+def test_po_page_has_no_undo_receipt_without_permission():
+    from ui.routes.documents import _doc_detail
+
+    html = to_xml(_doc_detail({
+        "entity_id": "doc:PO-1", "doc_type": "purchase_order", "ref_id": "PO-1", "status": "partially_received",
+        "line_items": [{"quantity": 4, "quantity_received": 1, "name": "Beads"}],
+        "received_items": [{"quantity_received": 1}],
+    }, role="viewer"))
+    assert 'hx-delete="/docs/doc:PO-1/receive"' not in html

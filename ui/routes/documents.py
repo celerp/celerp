@@ -1464,9 +1464,11 @@ def _list_line_pager(entity_id: str, offset: int, limit: int, total: int, save_f
 
 
 def _render_undo_receipt_section(doc: dict, can_undo: bool):
-    """Undo receipt on a bill that has received anything. The API decides whether the
-    receipt can still be undone and explains when it cannot."""
-    if not can_undo or doc.get("doc_type") != "bill" or not doc.get("received_items"):
+    """Undo receipt on a bill or a purchase order that has received anything. Goods already
+    returned to the supplier keep the receipt (the API refuses it), so no control is offered;
+    the API decides any other case and explains when it cannot."""
+    if (not can_undo or doc.get("doc_type") not in ("bill", "purchase_order")
+            or not doc.get("received_items") or doc.get("returned_items")):
         return ""
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     return Form(
