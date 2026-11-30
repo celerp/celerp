@@ -491,6 +491,27 @@ async def test_takeover_refused_before_stripe_without_mode_permission(stripe_com
     assert len(co.relay.cancels) == asked
 
 
+async def test_takeover_refused_before_stripe_when_its_first_bill_is_refused(stripe_company, subscriptions_running,
+                                                                              monkeypatch):
+    # An agreement whose line tax is unset: Celerp could not make its first bill, so the
+    # takeover is refused with that reason and Stripe is not asked to stop billing.
+    from celerp_subscriptions.billing import write_agreement
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    lines = [{**line, "taxes": None} for line in (await agreement_of(co, "sub_1"))["line_items"]]
+    async with maker(co.engine)() as s:
+        await write_agreement(s, uuid.UUID(co.cid), eid, {"line_items": lines}, None)
+        await s.commit()
+    asked = len(co.relay.cancels)
+
+    r = await _owner(co, eid, owner="celerp", mode="auto_invoice", dry_run=True)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_bill_refused", r.text
+    assert r.json()["detail"]["params"]["reason"]["message_key"] == "documents.err_line_tax_unset"
+    assert len(co.relay.cancels) == asked
+    assert not (await agreement_of(co, "sub_1")).get("stripe_until")
+
+
 async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscriptions_running, monkeypatch):
     from celerp_subscriptions import billing
     co = stripe_company

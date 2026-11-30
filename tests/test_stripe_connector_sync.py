@@ -289,17 +289,21 @@ async def test_stripe_attention_record_retried_next_sync(stripe_company):
     assert (await sync(co)).created == 0
 
 
+def _credit_note(invoice_id: str) -> dict:
+    """A credit note of 40.00 on ``invoice_id``, refunded in full to the card."""
+    return {"id": "cn_1", "object": "credit_note", "invoice": invoice_id, "amount": 4000, "total": 4000,
+            "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"),
+            "number": "EX-0001-CN-01", "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
+            "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
+
+
 async def test_stripe_credit_note_no_double_refund(stripe_company):
     co = stripe_company
     await turned_on(co)
     co.relay.add(invoice("in_cn", amount=10000))
     assert (await sync(co)).ok
     await co.relay.deliver()
-    note = {"id": "cn_1", "object": "credit_note", "invoice": "in_cn", "amount": 4000, "total": 4000,
-            "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"), "number": "EX-0001-CN-01",
-            "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
-            "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
-    co.relay.change("credit_note.created", note)
+    co.relay.change("credit_note.created", _credit_note("in_cn"))
     assert (await sync(co)).ok
     assert (await sync(co)).ok
     notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
@@ -312,6 +316,17 @@ async def test_stripe_credit_note_no_double_refund(stripe_company):
     await receive_refund(refund)
     doc = await doc_of(co, "in_cn")
     assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) <= 1
+
+
+async def test_stripe_first_sync_imports_credit_notes(stripe_company):
+    # A credit note Stripe issued before the first sync is read with its invoice.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_cn0", amount=10000), _credit_note("in_cn0"))
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
 
 
 # -- Change detection after the watermark -------------------------------------
@@ -479,6 +494,19 @@ async def test_unlinked_payment_lands_unmatched(stripe_company):
     r = await co.api.post("/payments/unmatched/record", headers=co.headers,
                           json={"reference": row["reference"], "entity_id": eid})
     assert r.status_code == 200, r.text
+
+
+async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
+    # A payment with no invoice in a currency Celerp cannot keep is listed with its reason;
+    # the run goes on and nothing is recorded for it.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.unlinked = [{"id": "pi_zzz", "object": "payment_intent", "amount_received": 2500,
+                          "currency": "zzz", "created": epoch("2026-03-10T10:00:00")}]
+    result = await sync(co)
+    assert result.ok
+    assert [a["id"] for a in result.attention] == ["pi_zzz"] and reasons(result)[0]
+    assert not co.relay.adopted
 
 
 async def test_unmatched_document_nullable_migration(real_engine):
