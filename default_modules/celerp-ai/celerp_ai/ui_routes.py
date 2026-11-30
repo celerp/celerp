@@ -1273,6 +1273,7 @@ def _outcome_text(outcome: dict, lang: str = "en") -> tuple[bool, str]:
 # reads as ``field.<key>``.
 _LABEL_KEYS = {
     "doc_type": "label.document_type", "contact_type": "label.contact_type", "line_items": "th.items",
+    "together": "settings_accounting.bank_currency_together",
     "unit_price": "th.unit_price", "line_total": "th.total", "subtotal": "label.subtotal",
     "tax": "label.tax", "notes": "label.notes", "note": "label.notes", "file_ids": "label.files",
     "account_code": "label.account", "kind": "th.type", "amount": "label.amount", "date": "th.date",
