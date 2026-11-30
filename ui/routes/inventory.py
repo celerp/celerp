@@ -4747,10 +4747,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             batch_qty = api.typed_amount(raw_qty)
         except (ValueError, TypeError):
             return Span(t("inv.invalid_split_quantity"), cls="flash flash--error", id="item-action-error")
-        try:
-            batch_count = int(raw_count)
-        except (ValueError, TypeError):
+        if not raw_count.isdigit():
             return Span(t("inventory.count_whole_number"), cls="flash flash--error", id="item-action-error")
+        batch_count = int(raw_count)
         if batch_qty <= 0:
             return Span(t("inv.split_quantity_must_be_greater_than_0"), cls="flash flash--error", id="item-action-error")
         if batch_count < 2:

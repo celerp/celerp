@@ -81,3 +81,15 @@ def test_an_extra_on_complete_that_is_no_number_is_named_never_sent():
     for text in HOSTILE + [""]:
         assert _extras_entered(FormData([("also:item:9", text)])) == ([], ("item:9", False))
     assert _extras_entered(FormData([("also:item:9", "1,250")]))[0] == [{"item_id": "item:9", "quantity": 1250}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", HOSTILE + ["2.5", "-3"])
+async def test_a_batch_count_that_is_no_whole_number_is_refused_never_misread(text):
+    DOORS["batch count"] = ("/api/items/item:1/batch-split", {"batch_qty": "1", "batch_count": "{v}"},
+                            "split_item", lambda c: len(c.args[2]["children"]))
+    try:
+        assert await _send("batch count", text) is None
+        assert await _send("batch count", "3") == 3
+    finally:
+        del DOORS["batch count"]
