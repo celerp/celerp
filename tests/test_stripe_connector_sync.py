@@ -329,6 +329,22 @@ async def test_stripe_first_sync_imports_credit_notes(stripe_company):
     assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
 
 
+async def test_stripe_credit_note_on_open_invoice_applied_once(stripe_company):
+    # A credit note on an unpaid invoice takes its amount off what the invoice owes, once.
+    co = stripe_company
+    await turned_on(co)
+    note = {**_credit_note("in_cn_open"), "refunds": [], "pre_payment_amount": 4000, "type": "pre_payment"}
+    co.relay.add(invoice("in_cn_open", status="open", amount=10000), note)
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    assert reasons(await sync(co)) == []
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    assert len(notes) == 1 and float(notes[0]["amount_outstanding"]) == 0
+    doc = await doc_of(co, "in_cn_open")
+    assert float(doc["amount_outstanding"]) == 60.0 and float(doc["credited"]) == 40.0
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 0
+
+
 # -- Change detection after the watermark -------------------------------------
 
 async def _imported(co, inv: dict) -> dict:

@@ -1633,8 +1633,8 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     """Import one issued Stripe credit note as a finalized Celerp credit note on the invoice
     it credits (credit_note_original), under Stripe's number, date (in the company's timezone)
     and lines, with nothing refunded: Stripe's refunds land on the invoice's payment once, from
-    its refund events. What the note took off the invoice before payment (Stripe's
-    ``pre_payment_amount``) is applied to the invoice, as far as the invoice still owes.
+    its refund events. Finalizing settles the note against the invoice as far as the invoice
+    still owes, which is Stripe's ``pre_payment_amount``, once.
     Voided in Stripe voids an imported note; anything else on an imported note is left as it is.
     A note on an invoice Celerp has not imported is listed, as is anything a person must
     resolve (StripeListed), and nothing of it is written.
@@ -1646,8 +1646,8 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     from celerp.events.engine import connector_upsert
     from celerp.models.projections import Projection
     from celerp.services.business_time import company_timezone
-    from celerp.services.money import round_money, to_decimal, to_stored_float
-    from celerp_docs.routes import apply_credit_note, finalize_document
+    from celerp.services.money import round_money, to_stored_float
+    from celerp_docs.routes import finalize_document
 
     note_id = str(note["id"])
     idem_key = f"stripe:credit_note:{note_id}"
@@ -1689,16 +1689,6 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                 metadata_=first_sync_metadata(operation), origin=None)
             actor = await _owner_actor(session, cid, "the Stripe credit note")
             await finalize_document(entity_id, cid, actor, session, commit=False)
-            before = (_stripe_money(note["pre_payment_amount"], code)
-                      if note.get("pre_payment_amount") is not None else 0)
-            invoice = await session.get(Projection, {"company_id": cid, "entity_id": invoice_id},
-                                        populate_existing=True)
-            applied = min(before, to_decimal(total),
-                          round_money(to_decimal(invoice.state.get("amount_outstanding") or 0), code))
-            if applied > 0:
-                await apply_credit_note(session, cid, entity_id, invoice_id, to_stored_float(applied),
-                                        payment_date=issue, actor_id=actor.id, source="api",
-                                        idempotency_key=f"{idem_key}:apply")
             await session.commit()
             return outcome
 
