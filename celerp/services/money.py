@@ -167,17 +167,20 @@ def typed_float(text: str | Decimal) -> float:
     return float(d)
 
 
-def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str, dict] = "label.amount") -> float:
+def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str, dict] = "label.amount", *,
+                    posted: bool = False) -> float:
     """Convert an amount to float for JSON storage: the one storage check.
 
     Call it on a typed amount as typed or on a computed amount rounded by round_money(). The
     explicit wrapper makes every storage boundary searchable in code. A value that is not finite,
     not below MAX_AMOUNT, or that the float would not read back as exactly is refused: a typed
     amount naming ``shown`` (the figure as entered, when ``v`` was converted from it), a computed
-    one naming ``v`` with ``what`` it is (unstorable_refusal).
+    one naming ``v`` with ``what`` it is (unstorable_refusal). The ceiling judges new amounts:
+    a *posted* one (a line copying a posted entry, journal_accounts.posted_copies) is kept as it
+    was stored, whatever the ceiling was then.
     """
     d = to_decimal(v)
-    if not d.is_finite() or d.copy_abs() >= MAX_AMOUNT or not _float_keeps(d):
+    if not d.is_finite() or (not posted and d.copy_abs() >= MAX_AMOUNT) or not _float_keeps(d):
         raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
     return float(d)
 

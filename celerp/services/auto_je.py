@@ -281,7 +281,7 @@ async def _emit_auto_posted_je(
 
     def kept(e: dict, side: str, copy: bool) -> float:
         amount = e.get(side) or 0
-        return to_stored_float(to_decimal(amount) if copy else round_money(amount, currency))
+        return to_stored_float(to_decimal(amount) if copy else round_money(amount, currency), posted=copy)
 
     rounded = [({**e, "debit": kept(e, "debit", copy), "credit": kept(e, "credit", copy)}, copy)
                for e, copy in zip(entries, copies)]

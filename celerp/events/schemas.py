@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from celerp.schemas.numbers import FiniteFloat, PositiveFloat
+from celerp.schemas.numbers import FiniteFloat, LineAmount, PositiveFloat
 
 # The SKU/barcode write-time predicates live in celerp.inventory_codes so the event
 # boundary, the interactive routes, the allocation service, and the scanner share one
@@ -1243,14 +1243,14 @@ class JELine(BaseModel):
     # numerics), and every reader already skips empty accounts and coerces
     # null amounts with `or 0`.
     account: str | None = ""
-    debit: FiniteFloat | None = 0
-    credit: FiniteFloat | None = 0
+    debit: LineAmount | None = 0
+    credit: LineAmount | None = 0
     # The foreign amounts the author actually typed, when the line carries a
     # rate. Stored rather than derived so the journal shows the document's own
     # figure: dividing the local amount back out can read 99.99 against a
     # 100.00 invoice, which is exactly what an auditor is tying back.
-    fx_debit: FiniteFloat | None = None
-    fx_credit: FiniteFloat | None = None
+    fx_debit: LineAmount | None = None
+    fx_credit: LineAmount | None = None
     # What currency those figures are in and what one unit of it was worth in
     # base currency. Absent on an ordinary base-currency line, which is why the
     # posted amounts are the only ones such a line carries.

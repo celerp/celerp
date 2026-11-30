@@ -298,3 +298,80 @@ async def test_a_line_pairing_amounts_of_its_source_that_no_line_held_together_i
         {"account": "4100", "debit": 0.0, "credit": 11.0, "posted_from": source}])
     line = next(e for e in (await _state(session, co, je_id))["entries"] if e["account"] == "6200")
     assert line["fx_debit"] == 10.0, line
+
+
+# An entry an older release stored past today's ceiling (money.MAX_AMOUNT): a copy of its lines
+# (a void's reversal, the unvoid's repost) is the posted entry and posts; a new amount past the
+# ceiling is still refused.
+_HISTORICAL = 2e15
+
+
+async def _doc_entries(session, auth, doc: str) -> list:
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.like("je:%")))).scalars().all()
+    return [p for p in rows if doc in p.entity_id or (p.state or {}).get("source_doc_id") == doc
+            or doc in str((p.state or {}).get("source") or "")]
+
+
+async def test_an_entry_stored_past_the_ceiling_is_voided_and_unvoided_as_posted(client, session, auth):
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
+    from test_credit_note_settlement_owned import _post, _svc_invoice
+
+    doc = await _svc_invoice(client, auth, 100.0)
+    rows = await _doc_entries(session, auth, doc)
+    assert rows, "the invoice posted no entry"
+    for row in rows:  # as an older release stored it: no ceiling on the amount
+        row.state = {**row.state, "entries": [
+            {**e, **{side: _HISTORICAL for side in ("debit", "credit") if e.get(side)}} for e in row.state["entries"]]}
+        flag_modified(row, "state")
+    await session.commit()
+    voided = await _post(client, auth, f"/docs/{doc}/void")
+    assert voided.status_code == 200, voided.text
+    unvoided = await _post(client, auth, f"/docs/{doc}/unvoid")
+    assert unvoided.status_code == 200, unvoided.text
+    moved = sorted(e.get("debit") or e.get("credit") for p in await _doc_entries(session, auth, doc)
+                   for e in p.state["entries"])
+    assert moved and set(moved) == {_HISTORICAL}, moved
+
+
+async def test_an_entry_stored_past_the_ceiling_is_reversed_as_posted(client, session):
+    co = await B.company(client)
+    h = co["h"]
+    ids = await _fund_bank(client, h, "1111")
+    await _given(client, h, "1111", 10.55, ids["U1"])
+    moved = await _transfer(client, h, ids, "1111", 10.55)
+    await _stored_before(session, co, moved, lambda e: {
+        **e, **{side: _HISTORICAL for side in ("debit", "credit") if e.get(side)}})
+    reversal = await _state(session, co, await _reverse(client, h, moved))
+    assert sorted((e["debit"], e["credit"]) for e in reversal["entries"]) == \
+        [(0.0, _HISTORICAL)] * 2 + [(_HISTORICAL, 0.0)] * 2
+
+
+@pytest.mark.parametrize("named", ["copy", "none"])
+async def test_a_new_amount_past_the_ceiling_is_refused(client, session, named):
+    co = await B.company(client)
+    h = co["h"]
+    ids = await _fund_bank(client, h, "1111")
+    await _given(client, h, "1111", 10.55, ids["U1"])
+    moved = await _transfer(client, h, ids, "1111", 10.55)
+    from celerp.events.engine import emit_event
+
+    claim = {"posted_from": moved} if named == "copy" else {}
+    with pytest.raises(Exception) as refused:
+        await emit_event(session, company_id=uuid.UUID(co["company_id"]), entity_id=f"je:{uuid.uuid4().hex}",
+                         entity_type="journal_entry", event_type="acc.journal_entry.created", data={
+                             "ts": DAY, "memo": "Big", "entries": [
+                                 {"account": "1111", "debit": _HISTORICAL, "credit": 0.0, **claim},
+                                 {"account": "4100", "debit": 0.0, "credit": _HISTORICAL, **claim}]},
+                         actor_id=uuid.UUID(co["user_id"]), location_id=None, source="manual",
+                         idempotency_key=uuid.uuid4().hex, metadata_={})
+    assert getattr(refused.value, "status_code", None) == 422, refused.value
+    await session.rollback()

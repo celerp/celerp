@@ -244,7 +244,8 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     # A line copying a posted entry of these books (``posted_from``) is one when that entry
     # holds a line moving the same amounts, in the books' currency and its own, either way
     # round: it keeps them as posted (the entry was kept at the books it was posted on, which
-    # may have had a finer unit), and one that moves nothing is kept as posted. A line that
+    # may have had a finer unit, and under the ceiling of its day: money.to_stored_float), and
+    # one that moves nothing is kept as posted. A line that
     # names an entry it does not copy is judged as any other.
     copies = await posted_copies(session, company_id, entries)
     # A person's entry (typed, imported, an agent's or a peer's) has two lines at least. Code
@@ -290,7 +291,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         for (prefix, side), amount in amounts.items():
             currency = (entry.get("fx_currency") or "").upper() if prefix else ""
             rounded = amount if copy else round_money(amount, currency or base)
-            entry[prefix + side] = to_stored_float(rounded, amount)
+            entry[prefix + side] = to_stored_float(rounded, amount, posted=copy)
             if not prefix:
                 given[side] += amount
                 kept[side] += rounded  # what is stored: to_stored_float above refused what a float would not keep
