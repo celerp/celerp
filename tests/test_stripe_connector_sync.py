@@ -440,12 +440,29 @@ async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_compa
     a draft is not an invoice yet and is left out."""
     co = stripe_company
     await connected(co.cid, "stripe", {"invoices": "inbound"}, first_sync="pending")
-    co.relay.add(invoice("in_paid", number="EX-0401"), invoice("in_open", number="EX-0402", status="open"),
+    co.relay.add(invoice("in_paid", number="EX-0401"),
+                 invoice("in_open", number="EX-0402", status="open", amount=5000, currency="jpy"),
                  invoice("in_draft", number=None, status="draft"))
     r = await co.api.get("/connectors/stripe/first-sync/preview", headers=co.headers,
                          params={"orders_from": IMPORT_FROM.isoformat()})
     assert r.status_code == 200, r.text
-    assert sorted(o["id"] for o in r.json()["orders"]) == ["in_open", "in_paid"]
+    shown = {o["id"]: (o["total"], o["currency"]) for o in r.json()["orders"]}
+    assert shown == {"in_paid": (100.0, "USD"), "in_open": (5000.0, "JPY")}
+
+
+async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
+    """The order sync imports invoices, credit notes and customer changes only; any other
+    Stripe object handed to it records nothing and lists nothing."""
+    from celerp.connectors.base import ConnectorContext, SyncEntity, SyncResult
+    from celerp.connectors.stripe import StripeConnector
+
+    co = stripe_company
+    await turned_on(co)
+    result = SyncResult(SyncEntity.ORDERS, attention=[])
+    ctx = ConnectorContext(company_id=co.cid, access_token="")
+    await StripeConnector()._import(ctx, invoice("sub_1", number=None) | {"object": "subscription"},
+                                    None, result)
+    assert (result.created, result.updated, result.attention) == (0, 0, [])
 
 
 # -- Payments that pay no Celerp invoice, and the migration --------------------
