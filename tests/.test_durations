@@ -34060,5 +34060,11 @@
     "tests/test_create_door_refusals.py::test_subscription_day_count_that_is_no_whole_number_is_refused_naming_it[1_0-custom_interval_days-subscriptions.err_custom_days]": 0.005578674376010895,
     "tests/test_create_door_refusals.py::test_subscription_day_count_that_is_no_whole_number_is_refused_naming_it[1_0-grace_days-subscriptions.err_grace_days]": 0.006985206855461001,
     "tests/test_create_door_refusals.py::test_unit_decimals_cell_that_is_no_whole_number_is_refused_naming_it[1_0]": 0.008032615995034575,
-    "tests/test_create_door_refusals.py::test_unit_decimals_that_are_no_whole_number_are_refused_naming_them[1_0]": 0.005847794935107231
+    "tests/test_create_door_refusals.py::test_unit_decimals_that_are_no_whole_number_are_refused_naming_them[1_0]": 0.005847794935107231,
+    "tests/test_create_door_refusals.py::test_payment_term_days_no_float_keeps_are_refused_naming_them_in_the_users_language": 0.03913316084071994,
+    "tests/test_create_door_refusals.py::test_payment_term_whole_days_are_saved_as_typed": 0.007807904854416847,
+    "tests/test_create_door_refusals.py::test_schema_position_whole_number_is_saved_as_typed[/settings/cat-schema/gem/1/position-get_category_schema-patch_category_schema]": 0.005773948738351464,
+    "tests/test_create_door_refusals.py::test_schema_position_whole_number_is_saved_as_typed[/settings/schema/1/position-get_item_schema-patch_item_schema]": 0.006654625758528709,
+    "tests/test_reconciliation_forms.py::test_a_bank_with_nothing_to_relabel_shows_no_relabel_notice": 0.0027750679291784763,
+    "tests/test_reconciliation_forms.py::test_the_review_note_shows_only_when_a_reconciliation_asks_and_names_entries_only_when_some_contradict": 0.0028447499498724937
 }
