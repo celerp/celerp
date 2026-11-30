@@ -30,7 +30,9 @@ def test_an_unnumbered_issued_document_reads_as_unnumbered():
 
 
 def test_nothing_known_still_reads_as_a_document():
-    assert doc_ref_label(None) == f"{t('contacts.doc_ref_fallback')} ({t('status.draft')})"
+    # A stored document that says nothing of itself is still a draft document.
+    assert doc_ref_label({}) == f"{t('contacts.doc_ref_fallback')} ({t('status.draft')})"
+    assert doc_ref_label(None) == t("contacts.doc_ref_fallback")
 
 
 def test_the_contact_documents_tab_links_an_unnumbered_draft_by_a_readable_label():
@@ -44,3 +46,17 @@ def test_the_contact_documents_tab_links_an_unnumbered_draft_by_a_readable_label
 def test_the_contact_documents_tab_still_shows_a_number():
     html = to_xml(_documents_tab([{"entity_id": ID, "doc_type": "invoice", "status": "final", "ref_id": "INV-9"}]))
     assert ">INV-9</a>" in html
+
+
+def test_missing_document_is_named_by_its_id():
+    assert doc_ref_label(None, "doc:gone-1") == "doc:gone-1"
+
+
+def test_missing_document_without_an_id_reads_no_draft_state():
+    label = doc_ref_label(None)
+    assert "Draft" not in label and "(" not in label
+
+
+def test_found_documents_read_as_before():
+    assert doc_ref_label({"doc_number": "INV-7"}, "doc:x") == "INV-7"
+    assert doc_ref_label({"doc_type": "invoice", "status": "draft"}, "doc:x").endswith("(Draft)")

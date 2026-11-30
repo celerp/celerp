@@ -105,7 +105,7 @@ async def send_answer(session: AsyncSession, company_id, entity_id: str, k: int)
     status, _since = billing.send_status(state, k, await company_today(session, company_id), doc)
     kind = _send_kind(status, send)
     return {"ok": True, "period_index": k, "send": status,
-            "message": _message(kind, doc_ref_label(doc) if doc_id else None, send.get("error_key")) if kind else None}
+            "message": _message(kind, doc_ref_label(doc, doc_id) if doc_id else None, send.get("error_key")) if kind else None}
 
 
 async def _member_name(session, user_id) -> str:
@@ -182,7 +182,7 @@ async def _rows(session: AsyncSession, company_id, settings: dict) -> list[dict]
         lasts = r.pop("lasts", False)
         if not lasts and (at := billing.stamp_time(r["at"])) is not None and at < since:
             continue
-        ref = doc_ref_label(named.get(r["doc_id"])) if r["doc_id"] else None
+        ref = doc_ref_label(named.get(r["doc_id"]), r["doc_id"]) if r["doc_id"] else None
         reason = refusal_text(r.pop("reason", None))
         message = (t("subscriptions.summary_generation_failed_because", ref=ref, error=reason) if reason
                    else _message(r["kind"], ref, r.get("error_key")))

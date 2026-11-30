@@ -370,10 +370,13 @@ def doc_type_label(dt: str) -> str:
     return t(key) if key else dt.replace("_", " ").title()
 
 
-def doc_ref_label(doc: dict | None) -> str:
+def doc_ref_label(doc: dict | None, doc_id: str | None = None) -> str:
     """What a document is called to a reader: its number, or, while it has none, its type and
-    whether it is a draft ("Invoice (Draft)"); never its internal id."""
-    doc = doc or {}
+    whether it is a draft ("Invoice (Draft)"); never its internal id while it exists. A document
+    that cannot be found (``doc`` None) has no state to show, so it reads as its id ``doc_id``,
+    or plainly as a document."""
+    if doc is None:
+        return str(doc_id) if doc_id else t("contacts.doc_ref_fallback")
     if number := doc.get("doc_number") or doc.get("ref_id"):
         return str(number)
     kind = doc_type_label(doc["doc_type"]) if doc.get("doc_type") else t("contacts.doc_ref_fallback")

@@ -498,7 +498,7 @@ async def doc_state(session, company_id, doc_id: str) -> dict | None:
 
 
 async def doc_ref(session, company_id, doc_id: str) -> str:
-    return doc_ref_label(await doc_state(session, company_id, doc_id)) if doc_id else doc_id
+    return doc_ref_label(await doc_state(session, company_id, doc_id), doc_id) if doc_id else doc_id
 
 
 # The one rule for "is this period billed": its claimed document bills it only while the
