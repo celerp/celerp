@@ -160,7 +160,7 @@ async def balance_at(instant: datetime) -> dict[str, int]:
     units: the balance now (available plus pending) less the net of every balance movement
     made since. Raises httpx.HTTPError when the relay or Stripe cannot say."""
     held: dict[str, int] = {}
-    async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
+    async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
         resp = await client.get(f"{_api_base()}/balance", headers=_headers())
     resp.raise_for_status()
     balance = resp.json()

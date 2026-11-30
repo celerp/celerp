@@ -145,17 +145,27 @@ async def test_every_connector_store_client_requires_an_execution():
     import ast
     from pathlib import Path
 
-    exempt = {"celerp_key.py": "verifies a peer key with a GET at connect"}
+    exempt = {
+        "celerp_key.py": "verifies a peer key with a GET at connect",
+        "stripe.py:set_cancel_at_period_end": (
+            "the one Stripe write, a person confirming who bills one agreement: it runs under that "
+            "agreement's row lock (no sync writes Stripe), Stripe applies its request key once, and "
+            "a refused commit undoes it in Stripe (celerp_subscriptions.takeover)"),
+    }
     root = Path(__file__).resolve().parents[1] / "celerp" / "connectors"
     missing = []
     for path in sorted(root.glob("*.py")):
         if path.name in exempt or path.name == "http.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text())):
+        tree = ast.parse(path.read_text())
+        within = {child: fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  for child in ast.walk(fn)}
+        for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "RateLimitedClient":
                 kw = {k.arg: k.value for k in node.keywords}
                 if not (isinstance(kw.get("require_execution"), ast.Constant)
-                        and kw["require_execution"].value is True):
+                        and kw["require_execution"].value is True) \
+                        and f"{path.name}:{within.get(node)}" not in exempt:
                     missing.append(f"{path.name}:{node.lineno}")
     assert missing == []
 

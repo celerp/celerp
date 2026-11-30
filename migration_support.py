@@ -427,7 +427,7 @@ def smoke_records():
     import importlib.util
     from pathlib import Path
 
-    path = Path(__file__).resolve().parent.parent / "scripts" / "smoke_records.py"
+    path = Path(__file__).resolve().parent / "scripts" / "smoke_records.py"
     spec = importlib.util.spec_from_file_location("smoke_records", path)
     smoke = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(smoke)

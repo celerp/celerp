@@ -387,12 +387,11 @@ def setup_routes(app):
         value = str((await request.form()).get("value", "")).strip()
         try:
             banks = await _books_banks(token)
+        except APIError as e:
+            return P(error_message(e), cls="cell-error")
+        try:
             await api.patch_company(token, {key: value})
         except APIError as e:
-            try:
-                banks = await _books_banks(token)
-            except APIError:
-                banks = []
             return _books_editor(key, value, banks)(P(error_message(e), cls="cell-error"))
         return _books_cell(key, value, banks)
 

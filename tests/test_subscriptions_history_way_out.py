@@ -267,6 +267,7 @@ NAMED_DOORS = {
     "subscriptions.err_agreement_status_lifecycle": ("status actions", "test_consent_doors"),
     "subscriptions.err_bill_refused": ("cancel, new subscription", "test_bill_refusal_doors"),
     "subscriptions.err_bill_refused_draft": ("+ Add item, activate", "test_bill_refusal_doors"),
+    "subscriptions.err_billed_by_stripe": ("Bill from Celerp instead", "test_takeover_bills_from_next_period"),
 }
 
 

@@ -97,7 +97,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp_accounting.recognition:run_recognition": "LD",
     "celerp_accounting.routes:_void_one": "X",
     "celerp_accounting.routes:create_manual_journal_entry": "M",
-    "celerp_accounting.routes:create_transfer": "B",
+    "celerp_accounting.routes:post_transfer": "B",
     "celerp_accounting.routes:post_opening": "M",
     "celerp_accounting.routes:write_off_difference": "M/B",
     "celerp_accounting.statement_lines:post_entry": "M/B",

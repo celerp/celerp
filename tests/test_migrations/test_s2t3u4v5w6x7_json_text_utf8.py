@@ -280,6 +280,7 @@ _ASCII_DUMPS = {
     ("default_modules/celerp-ai/celerp_ai/ui_routes.py", "_showcase_view"): _PAGE,
     ("default_modules/celerp-backup/celerp_backup/routes.py", "_confirm_without_safety"): _PAGE,
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_woocommerce_commercial_fingerprint"): _DIGEST,
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "stripe_invoice_fingerprint"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "woocommerce_reconciliation_signature"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/import_service.py", "_upsert_doc"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/received.py", "document_digest"): _DIGEST,

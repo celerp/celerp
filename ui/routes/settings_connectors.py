@@ -863,18 +863,18 @@ async def _stripe_books(token: str, lang: str) -> FT:
     fee_role = AccountRole.ONLINE_PAYMENT_FEES
     fees = next((r for r in roles if r.get("role") == fee_role.value), {})
 
-    def line(label: str, value: str, href: str) -> FT:
-        return P(Span(f"{label}: "), A(value or "--", href=href), cls="settings-hint")
+    def line(label: str, link: FT) -> FT:
+        return P(Span(f"{label}: "), link, cls="settings-hint")
 
     deposit = (company or {}).get("stripe_deposit_account") or ""
     payout = (company or {}).get("stripe_payout_bank") or ""
     blank_deposit = t("pay.deposit_default_option", lang) if company is not None else ""
     return Div(
         line(t(BOOKS_CELLS["stripe_deposit_account"], lang),
-             banks.get(deposit, deposit) if deposit else blank_deposit, "/settings/payments"),
-        line(t(BOOKS_CELLS["stripe_payout_bank"], lang), banks.get(payout, payout), "/settings/payments"),
+             A((banks.get(deposit, deposit) if deposit else blank_deposit) or "--", href="/settings/payments")),
+        line(t(BOOKS_CELLS["stripe_payout_bank"], lang), A(banks.get(payout, payout) or "--", href="/settings/payments")),
         line(role_label(fee_role.value, ROLE_LABELS[fee_role]),
-             account_label(fees) if fees.get("code") else "", "/settings/accounting?tab=posting-accounts"),
+             A(account_label(fees) if fees.get("code") else "--", href="/settings/accounting?tab=posting-accounts")),
         cls="connector-stripe-books",
     )
 

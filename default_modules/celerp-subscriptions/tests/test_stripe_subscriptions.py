@@ -375,6 +375,11 @@ async def test_takeover_bills_from_next_period(stripe_company, subscriptions_run
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
+    # The refusal names Bill from Celerp instead, the agreement's page offers it, and it accepts.
+    refused = await co.api.post(f"/subscriptions/{eid}/periods/1/skip", headers=co.headers, json={"reason": "x"})
+    assert _code(refused) == "subscriptions.err_billed_by_stripe", refused.text
+    from ui.i18n import t
+    assert t("subscriptions.btn_bill_from_celerp") in (await co.ui.get(f"/subscriptions/{eid}")).text
 
     r = await _take_over(co, eid)
     assert r.status_code == 200, r.text
