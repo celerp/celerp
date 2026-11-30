@@ -6,7 +6,7 @@
   "routes": ["/settings/accounting", "/settings/accounting/bank-accounts/new", "/settings/accounting/bank-accounts/{bank_id}/edit", "/settings/accounting/chart/new", "/settings/accounting/chart/{code}/edit"],
   "permission": "manage_module_settings",
   "order": 4,
-  "checked": "522362479358a96bd5df1dc37f82d5c244c043a5b400481ee81be3b26384b1e0",
+  "checked": "a6aff205d51c70e9882b729c3ae79ee395f739b375307083d50ca49d2f942a96",
   "steps": [
     {
       "text": "On {title}, the tabs cover {bank}, {chart}, {rules}, {lock}, {posting}, {older}, {funds} and {recognition}.",
