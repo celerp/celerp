@@ -585,6 +585,36 @@ async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscript
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
 
+async def test_takeover_failing_undo_keeps_the_first_error(stripe_company, subscriptions_running, monkeypatch):
+    # The takeover's write fails and Stripe then refuses the undo too: the answer is still the
+    # write's own refusal, and the agreement is unchanged (the next sync lists the Stripe change).
+    import httpx
+    from celerp_subscriptions import billing
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    write = billing.write_agreement
+
+    async def refused(session, company_id, entity_id, changes, *a, **k):
+        if "stripe_until" not in changes:
+            return await write(session, company_id, entity_id, changes, *a, **k)
+        from fastapi import HTTPException
+        from ui.i18n import t
+        co.relay.cancel_answer = httpx.Response(503, json={"detail": "stripe_unavailable"})
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_ended_cancelled"))
+    monkeypatch.setattr(billing, "write_agreement", refused)
+    key = str(uuid.uuid4())
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_ended_cancelled", r.text
+    assert [w["request_key"] for w in co.relay.writes()] == [key, key + ":undo"]
+    monkeypatch.undo()
+    co.relay.cancel_answer = None
+    assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
 async def test_takeover_period_end_differs_undone(stripe_company, subscriptions_running, monkeypatch):
     """BC3: Stripe answering a period end other than the previewed one undoes the write, 409."""
     co = stripe_company

@@ -375,6 +375,18 @@ async def test_stripe_void_voids_unpaid_import(stripe_company):
     assert doc["status"] == "void" and "Voided in Stripe" in str(doc.get("void_reason") or doc.get("reason"))
 
 
+async def test_stripe_void_never_imported_is_skipped(stripe_company):
+    # An invoice voided (or still a draft) in Stripe before Celerp ever imported it is left
+    # out: no document and nothing listed.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_void", status="void", cust=customer("cus_void", name="Void Buyer")),
+                 invoice("in_draft", status="draft"))
+    result = await sync(co)
+    assert result.ok and result.created == 0 and reasons(result) == []
+    assert await doc_of(co, "in_void") is None and await doc_of(co, "in_draft") is None
+
+
 async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
     co = stripe_company
     await turned_on(co)
