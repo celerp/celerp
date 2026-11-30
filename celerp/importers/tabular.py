@@ -1014,11 +1014,7 @@ def detect_header_row(lines: list[list[str]], known: Collection[str]) -> int | N
     more cells, or in the only column), which is read as one as before.
     """
     def _numeric(cell: str) -> bool:
-        try:
-            float(cell.replace(",", ""))
-            return True
-        except ValueError:
-            return False
+        return money_number(cell) is not None
 
     scores: dict[int, int] = {}
     for index, line in enumerate(lines):

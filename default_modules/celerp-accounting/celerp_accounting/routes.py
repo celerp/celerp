@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, require_line_amount, round_money,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, require_line_amount, round_money,
     split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -935,16 +935,13 @@ def _parse_amount(term: str) -> Decimal | None:
     """A search term as a positive, finite figure, or None if it is not one.
 
     Quiet by design: a term that is not a number is simply not tried as one, it
-    is still tried as text. `nan` and `inf` parse as decimals but are not figures
-    (one raises on every comparison, the other matches nothing while claiming to),
-    and a negative reads as nothing, since journal figures are posted positive on
-    one side, so all three fall back to a text-only term.
+    is still tried as text. The term is read through money's one reader
+    (money.money_number), so "12_50", "1e3", `nan` and `inf` are no figure, and a
+    negative reads as nothing, since journal figures are posted positive on one
+    side; all of them fall back to a text-only term.
     """
-    try:
-        figure = to_decimal(term)
-    except (ArithmeticError, TypeError, ValueError):
-        return None
-    if figure is None or not figure.is_finite() or figure < 0:
+    figure = money_number(term)
+    if figure is None or figure < 0:
         return None
     return figure
 

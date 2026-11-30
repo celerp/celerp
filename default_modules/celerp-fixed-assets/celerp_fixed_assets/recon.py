@@ -40,7 +40,7 @@ from decimal import Decimal
 
 from celerp.accounting_roles import refusal, refused
 from celerp.services.business_time import company_today
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_number, money_text, to_decimal
 
 from celerp_fixed_assets import fixaccount, runs, setup, sources
 from celerp_fixed_assets.operations import MODULE
@@ -360,7 +360,7 @@ async def acknowledge(session, company_id, user_id, body: dict) -> dict:
     found = await find(session, company_id, key)
     if found["rule"] == 4:
         raise refused(409, "fixed_assets.err_line_was_noted_when_was_kept")
-    if to_decimal(body.get("amount")) != to_decimal(found["amount"]):
+    if money_number(str(body.get("amount") or 0)) != to_decimal(found["amount"]):
         raise refused(409, "fixed_assets.err_difference_now_amount_review_again", amount=found['amount'])
     data = {"key": key, "state": state, "amount": found["amount"], "reason": reason or None,
             "effect": effect or None, "by": str(user_id), "at": (await company_today(session, company_id)).isoformat()}

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import round_rate
+from celerp.services.money import money_number, round_rate
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -53,12 +53,13 @@ def coerce_price(value) -> float | None:
     """A stored or submitted price-like value as a finite float, else None.
 
     Booleans are not prices (json ``true`` would otherwise coerce to 1.0), and neither are
-    NaN/Infinity, integers too large for a float or unparseable strings.
+    NaN/Infinity, integers too large for a float or text that is no money number: text is read
+    through money's one reader (money.money_number), so "12_50" or "1e3" is no price.
     """
     if value is None or isinstance(value, bool):
         return None
     try:
-        f = float(value)
+        f = float(money_number(value) if isinstance(value, str) else value)
     except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None

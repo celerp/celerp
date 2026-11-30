@@ -25,7 +25,7 @@ from celerp.db import get_session
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import lock_projections
-from celerp.services.money import books_currency
+from celerp.services.money import books_currency, money_number
 from celerp.services.permissions import get_current_company_settings, require_permission, role_has_permission
 
 from celerp_fixed_assets import files, setup
@@ -70,10 +70,10 @@ def _text(value) -> str | None:
 
 
 def _whole(value, low: int, high: int, refusal: str) -> int:
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        raise setup.refuse(refusal) from None
+    figure = money_number(str(value))  # money's one reader: "1_2" or "1e1" is no number
+    if figure is None or figure != figure.to_integral_value():
+        raise setup.refuse(refusal)
+    number = int(figure)
     if not low <= number <= high:
         raise setup.refuse(refusal)
     return number

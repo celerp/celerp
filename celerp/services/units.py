@@ -14,6 +14,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 
 from celerp.accounting_roles import catalog_refusal, refusal
+from celerp.services.money import money_number
 from celerp.services.record_quantities import (
     TEMPLATE_DOC_TYPES, doc_still_moving, run_name, run_still_moving, sent_out_by, template_label,
 )
@@ -174,9 +175,15 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
         raise HTTPException(status_code=422, detail=detail)
 
 
+def _typed(value) -> float:
+    """A quantity as a float; text is read through money's one reader (money.money_number), so
+    text that is no number ("12_50", "1e3") raises TypeError like any other non-number."""
+    return float(money_number(value) if isinstance(value, str) else value)
+
+
 def _finer_than(value, decimals: int) -> bool:
     try:
-        qty = float(value)
+        qty = _typed(value)
     except (TypeError, ValueError):
         return False
     return math.isfinite(qty) and exceeds_precision(qty, decimals)
@@ -184,7 +191,7 @@ def _finer_than(value, decimals: int) -> bool:
 
 def _positive(value) -> bool:
     try:
-        return float(value) > 0
+        return _typed(value) > 0
     except (TypeError, ValueError):
         return False
 

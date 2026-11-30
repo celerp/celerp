@@ -22,6 +22,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
+from celerp.services.money import money_number
 from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
 from ui.i18n import t
 
@@ -42,16 +43,16 @@ FULL = "full"
 
 def stored_sell_qty(value) -> Decimal | str | None:
     """A stored Default Sell Qty read as FULL, a positive finite Decimal, or None (unset).
-    Anything else (a stray string, zero, a negative, a boolean) reads as unset."""
+    Anything else (text that is no money number, zero, a negative, a boolean) reads as unset."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str) and value.strip().lower() == FULL:
         return FULL
     try:
-        qty = Decimal(str(value).strip())
+        qty = money_number(value) if isinstance(value, str) else Decimal(str(value))
     except (InvalidOperation, ValueError):
         return None
-    return qty if qty.is_finite() and qty > 0 else None
+    return qty if qty is not None and qty.is_finite() and qty > 0 else None
 
 
 def floor_to_unit(qty: Decimal, unit_name: str | None, unit_map: dict) -> Decimal:
