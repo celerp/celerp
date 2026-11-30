@@ -39,6 +39,7 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
+from celerp.json_text import dump_json
 from celerp.models.company import User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
@@ -644,7 +645,7 @@ class _Fetch:
         """Write one part of the snapshot. A store that cannot write ends the fetch; a stop
         that came first wins."""
         try:
-            store.write_part(self.scan_token, name, json.dumps(payload).encode("utf-8"), owner=self.scan_owner)
+            store.write_part(self.scan_token, name, dump_json(payload).encode("utf-8"), owner=self.scan_owner)
         except store.ScanStoreError as exc:
             if not await self.still_live():
                 raise _Pause from exc

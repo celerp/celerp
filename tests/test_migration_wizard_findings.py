@@ -31,6 +31,7 @@ from migration_support import (  # noqa: F401 - fixtures
     real_client,
     real_engine,
 )
+from shipped_sources import shipped_sources, ui_sources
 from test_migration_e2e import migrate
 from test_migration_preflight import (  # noqa: F401 - fixtures
     _bootstrap_start,
@@ -367,7 +368,7 @@ async def test_backup_restart_under_supervisor(sigterms, monkeypatch):
 
 def test_supervisor_read_in_one_place():
     """`CELERP_SUPERVISED` is read only by `is_supervised`; `celerp start` sets it."""
-    readers = [str(p.relative_to(ROOT)) for p in (ROOT / "celerp").rglob("*.py")
+    readers = [rel for rel, p in shipped_sources()
                if 'environ.get("CELERP_SUPERVISED")' in p.read_text(encoding="utf-8")]
     assert readers == ["celerp/config.py"]
     source = (ROOT / "celerp" / "config.py").read_text(encoding="utf-8")
@@ -401,10 +402,9 @@ def test_check_no_export_set_keys():
                   for p in _LOCALES}
     assert {k: v for k, v in in_locales.items() if v} == {}
     named = []
-    for root in ("celerp", "ui", "default_modules"):
-        for path in (ROOT / root).rglob("*.py"):
-            text = path.read_text(encoding="utf-8")
-            named += [f"{path.relative_to(ROOT)}: {n}" for n in (*DELETED_KEYS, *DELETED_NAMES) if n in text]
+    for path in [p for _, p in shipped_sources()] + ui_sources():
+        text = path.read_text(encoding="utf-8")
+        named += [f"{path.relative_to(ROOT)}: {n}" for n in (*DELETED_KEYS, *DELETED_NAMES) if n in text]
     assert named == []
 
 

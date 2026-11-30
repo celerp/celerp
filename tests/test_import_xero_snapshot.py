@@ -31,6 +31,7 @@ from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
 from migration_support import FakeAdapter, assert_rebuilds_from_ledger, auth, count, maker, multipart, real_client, real_engine  # noqa: F401
+from shipped_sources import shipped_sources, ui_sources
 from test_company_reset_migration import _basic, _companyless
 from ui.i18n import refusal_text, t
 
@@ -1161,7 +1162,6 @@ async def test_files_accepted_for_an_upload_leave_out_the_xero_snapshot(real_cli
 
 
 async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir, monkeypatch, scanned):
-    import pathlib
     import re
 
     from celerp.models.migration import MigrationAttachmentFetch
@@ -1169,8 +1169,7 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     from celerp.services import migration_xero_attachments as fetching
     from migration_support import staged_run
 
-    root = pathlib.Path(fetching.__file__).resolve().parents[2]
-    sources = [p for d in ("celerp", "ui") for p in (root / d).rglob("*.py")]
+    sources = [p for _, p in shipped_sources()] + ui_sources()
     loops = [p for p in sources if re.search(r"create_task\([^)]*fetch_loop", p.read_text())]
     assert len(loops) == 1, loops
     callers = [p.name for p in sources if re.search(r"""["']/xero-attachments""", p.read_text())]

@@ -1997,7 +1997,7 @@ class _XeroFetch:
     """What differs between the two Xero fetches, the files attached after Finish and the
     books read into a scan before it: the panel's id and the words on it. Everything else
     is the one panel below."""
-    panel_id: str
+    part: str  # the panel's id is xero-<part>
     title: str
     hint: str
     start: str
@@ -2008,11 +2008,11 @@ class _XeroFetch:
     stopped: str
 
 
-_ATTACHMENTS = _XeroFetch("xero-attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
+_ATTACHMENTS = _XeroFetch("attachments", "migration.xero_attachments_title", "migration.xero_attachments_hint",
                           "migration.xero_attachments_fetch", "migration.xero_attachments_retry",
                           "migration.xero_attachments_again", "migration.xero_attachments_confirm_hint",
                           "migration.xero_attachments_confirm", "migration.xero_attachments_stopped")
-_SNAPSHOT = _XeroFetch("xero-snapshot", "migration.xero_snapshot_title", "migration.xero_snapshot_hint",
+_SNAPSHOT = _XeroFetch("snapshot", "migration.xero_snapshot_title", "migration.xero_snapshot_hint",
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_connect",
                        "migration.xero_snapshot_connect", "migration.xero_snapshot_confirm_hint",
                        "migration.xero_snapshot_confirm", "migration.xero_snapshot_stopped")
@@ -2025,7 +2025,8 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
     takes /confirm and /stop; ``include`` names inputs every request carries (the sign-in of
     a login with no company)."""
     status = fetch.get("status") or "none"
-    swap = {"hx_target": f"#{kind.panel_id}", "hx_swap": "outerHTML", **({"hx_include": include} if include else {})}
+    panel_id = f"xero-{kind.part}"
+    swap = {"hx_target": f"#{panel_id}", "hx_swap": "outerHTML", **({"hx_include": include} if include else {})}
     organisation = fetch.get("organisation") or "Xero"
     counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0), "organisation": organisation}
     stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{view_url}/stop",
@@ -2033,7 +2034,7 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
 
     def start(label: str) -> FT:
         return Form(Button(t(label), type="submit", cls="btn btn--secondary btn--full"),
-                    id=f"{kind.panel_id}-form", hx_post=start_url, method="post", action=start_url, **swap)
+                    id=f"{panel_id}-form", hx_post=start_url, method="post", action=safe_url(start_url), **swap)
 
     if status == "signing_in":
         url = fetch.get("authorize_url") or ""
@@ -2061,13 +2062,13 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
         body = [flash(fetch.get("error") or t("migration.xero_att_ended")), start(kind.retry)]
     else:
         body = [start(kind.start)]
-    message = account_panel(get_lang(request), next_action=kind.panel_id) if account \
+    message = account_panel(get_lang(request), next_action=panel_id) if account \
         else (flash(error) if error else "")
     # A poll carrying a sign-in is a POST: a query string would leak the password.
     poll = {"hx_post": view_url, "hx_include": include} if include else {"hx_get": view_url}
     polling = {**poll, "hx_trigger": "every 5s", "hx_swap": "outerHTML"} if status in _XERO_LIVE else {}
     return Div(H3(t(kind.title)), P(t(kind.hint), cls="form-hint"), message, *body,
-               id=kind.panel_id, cls="export-requests mt-md", **polling)
+               id=panel_id, cls="export-requests mt-md", **polling)
 
 
 def _xero_attachments_panel(request: Request, run_id: str, fetch: dict, *, error: str | None = None,
