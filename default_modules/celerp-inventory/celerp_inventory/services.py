@@ -55,7 +55,7 @@ from celerp.services.lot_origin import (
     recorded_value,
     self_booked,
 )
-from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float
+from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float, unread_number_code
 from celerp.services.item_erasure import erased_from_connector
 from celerp.services.field_schema import AMOUNT_ITEM_KEYS, reject_system_item_fields
 from celerp.services.money import money_number, to_stored_float, unit_price_from_total, unstorable_refusal
@@ -2949,7 +2949,7 @@ def parse_import_money(value, currency: str, *, stated_currency: str | None = No
     ``invalid_value``. Nothing is converted. A figure no float keeps exactly or past the
     books' bound raises money's refusal naming it (``import_price``).
     """
-    text = unicodedata.normalize("NFKC", str(value if value is not None else "")).strip()
+    text = str(value if value is not None else "").strip()
     if not text:
         return None, None
     try:
@@ -4004,6 +4004,10 @@ def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[l
                     continue
                 if code is None:
                     row[key] = repr(amount)
+                    continue
+                if code == "invalid_value" and unread_number_code(text) == "not_finite":
+                    errors.append({"row": n, "field": key, "code": "not_finite",
+                                   "message": _CELL_ERROR_MESSAGES["not_finite"].format(col=key)})
                     continue
                 message = {
                     "price_currency_mismatch": f"{key} '{text}' is not in the company currency {currency}",

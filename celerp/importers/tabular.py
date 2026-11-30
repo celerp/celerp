@@ -200,11 +200,18 @@ def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
         except HTTPException:
             return "amount_unstorable"
         except (ValueError, TypeError):
-            try:
-                return "invalid_value" if math.isfinite(float(value)) else "not_finite"
-            except ValueError:
-                return "invalid_value"
+            return unread_number_code(value)
     return None
+
+
+def unread_number_code(value: str) -> str:
+    """The code for a cell no number reader takes: ``not_finite`` for a NaN or infinite
+    word, ``invalid_value`` for anything else. float() only names the refusal here; the
+    figure itself is never read from it."""
+    try:
+        return "invalid_value" if math.isfinite(float(value)) else "not_finite"
+    except ValueError:
+        return "invalid_value"
 
 
 def validate_cell(spec: CsvImportSpec, col: str, value: str, row: dict | None = None) -> bool:
