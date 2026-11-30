@@ -7,9 +7,10 @@ the Stripe balance on the opening balance date as that bank's opening figure."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 CHOOSE_BANKS = "Choose bank accounts for Stripe payouts"
+_TAKEN = ("pending", "in_transit", "paid")
 _REVERSED = ("failed", "canceled")
 
 
@@ -27,16 +28,21 @@ async def _bank(session, company_id: uuid.UUID, code: str | None):
 
 
 async def record_stripe_payout(company_id: str, payout: dict) -> str:
-    """Post one Stripe payout once ("created", or "noop" when already posted or not paid yet):
-    a paid payout moves its amount from the Stripe balance bank to the payout bank on the UTC
-    day it arrives (key stripe-payout:{id}); one that fails or is canceled after it posted is
-    moved back on the company's business day (key stripe-payout:{id}:reversed). Banks not
+    """Post one Stripe payout once ("created", or "noop" when already posted or nothing to
+    post): Stripe takes a payout off its balance when it creates it, so a pending, in-transit
+    or paid payout moves its amount from the Stripe balance bank to the payout bank on the
+    company's day it was created (key stripe-payout:{id}), which keeps the Stripe bank's books
+    equal to Stripe's balance on every date. A payout created on or before the opening balance
+    date is already outside the Stripe opening figure and posts nothing. One that fails or is
+    canceled after it posted is moved back on the company's business day (key
+    stripe-payout:{id}:reversed). The bank statement shows the deposit on its arrival date,
+    which the reconciliation matcher pairs with the transfer within its date window. Banks not
     chosen, a payout currency a bank does not hold, or a refusal of the transfer raise ValueError with
     the reason the sync lists; nothing is written then."""
     from celerp.accounting_roles import refusals_as
     from celerp.db import SessionLocal
     from celerp.models.company import Company
-    from celerp.services.business_time import company_today
+    from celerp.services.business_time import company_timezone, company_today
     from celerp.services.payments import from_stripe_amount
     from celerp_accounting.models import BankAccount
     from celerp_accounting.routes import TransferCreate, post_transfer, posted_transfer
@@ -50,13 +56,16 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             if await posted_transfer(session, cid, reversed_key) is not None:
                 return "noop"
             paid = await posted_transfer(session, cid, paid_key)
-            if status == "paid" and paid is None:
-                # The banks chosen in the books when the payout arrives.
+            if status in _TAKEN and paid is None:
+                # The banks chosen in the books when the payout is posted.
                 settings = (await session.get(Company, cid)).settings or {}
+                day = datetime.fromtimestamp(int(payout["created"]), await company_timezone(session, cid)).date()
+                opening = settings.get("opening_balance_date")
+                if opening and day.isoformat() <= opening:
+                    return "noop"
                 source = await _bank(session, cid, settings.get("stripe_deposit_account"))
                 target = await _bank(session, cid, settings.get("stripe_payout_bank"))
                 key = paid_key
-                day = datetime.fromtimestamp(int(payout["arrival_date"]), timezone.utc).date()
             elif status in _REVERSED and paid is not None:
                 # Moved back between the banks the payout was posted between.
                 source = await session.get(BankAccount, uuid.UUID(paid.data["to_bank_account_id"]))

@@ -1,8 +1,10 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
-"""Stripe payouts and the Stripe balance in the books. Each paid payout posts one transfer
-from the Stripe balance bank to the bank payouts go to, on its arrival date, keyed on the
-payout so a re-sync never posts it twice; a payout that fails after posting is reversed once.
+"""Stripe payouts and the Stripe balance in the books. Each payout Stripe has taken off its
+balance (pending, in transit or paid) posts one transfer from the Stripe balance bank to the
+bank payouts go to, on the company's day Stripe created it, keyed on the payout so a re-sync
+never posts it twice; one created on or before the opening balance date posts nothing; a
+payout that fails after posting is reversed once.
 Payouts wait, listed, while accounting is off, a bank is missing or neither bank holds the
 payout's currency; a foreign currency with no rate refuses with the books' FX reason.
 
@@ -116,16 +118,73 @@ async def _balance(co, bank: dict, on: str = TODAY) -> float:
 # ── Payouts ──────────────────────────────────────────────────────────────────
 
 async def test_payout_posts_transfer(stripe_company, accounting_running, monkeypatch):
+    # Created at 20:00 UTC on 03-10, the company's 03-11 (UTC+7); arriving 03-13. Stripe's
+    # balance drops at creation, so the Stripe bank's books drop on 03-11.
     co = stripe_company
     stripe_bank, operating = await _setup(co, monkeypatch)
-    co.relay.add(payout("po_1", amount=5000, arrival="2026-03-12T00:00:00"))
+    co.relay.add(payout("po_1", amount=5000, created="2026-03-10T20:00:00", arrival="2026-03-13T00:00:00"))
 
     result = await sync(co, "journals")
 
     assert result.ok, reasons(result)
-    assert await _balance(co, operating, "2026-03-11") == 0
-    assert await _balance(co, operating, "2026-03-12") == 50.0
-    assert await _balance(co, stripe_bank, "2026-03-12") == -50.0
+    assert await _balance(co, stripe_bank, "2026-03-10") == 0
+    assert await _balance(co, stripe_bank, "2026-03-11") == -50.0
+    assert await _balance(co, operating, "2026-03-11") == 50.0
+    assert await _balance(co, stripe_bank, "2026-03-13") == -50.0
+
+
+async def test_payout_deposit_on_arrival_matches_the_transfer(stripe_company, accounting_running, monkeypatch):
+    # The bank statement shows the deposit days after Stripe created the payout; the
+    # reconciliation matcher still pairs it with the payout's transfer.
+    from celerp_accounting import matcher
+    from celerp_accounting.models import BankAccount
+    from celerp_accounting.routes import _je_entries_for_account
+
+    co = stripe_company
+    _stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_1", amount=5000, created="2026-03-05T03:00:00", arrival="2026-03-12T00:00:00"))
+    assert (await sync(co, "journals")).ok
+    async with maker(co.engine)() as s:
+        bank = await s.get(BankAccount, uuid.UUID(operating["id"]))
+        entries = await _je_entries_for_account(s, uuid.UUID(co.cid), bank)
+    assert len(entries) == 1 and str(entries[0]["ts"])[:10] == "2026-03-05"
+    line = {"id": "l1", "line_date": "2026-03-12", "description": "STRIPE PAYOUT", "amount": 50.0}
+    assert [(m[0], m[1]) for m in matcher.auto_match([line], entries)] == [("l1", entries[0]["je_id"])]
+
+
+async def test_payout_in_transit_crossing_the_opening_date_keeps_books_equal_to_stripe(
+        stripe_company, accounting_running, monkeypatch):
+    # Stripe holds 250.00 from the opening date (03-01) on. A 50.00 payout created 02-28 (off
+    # the balance then, so outside the opening figure) arrives 03-03 and posts nothing.
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.balance = {"object": "balance", "available": [{"amount": 25000, "currency": "usd"}], "pending": []}
+    co.relay.balance_transactions = []
+    co.relay.add(payout("po_t", amount=5000, created="2026-02-28T10:00:00", arrival="2026-03-03T00:00:00"))
+    result = await sync(co, "journals")
+    assert result.ok, reasons(result)
+
+    url, vals = _action(await _card(co), SET_OPENING)
+    answer = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert answer.status_code == 200, answer.text
+    for day in ("2026-03-01", "2026-03-02", "2026-03-03", "2026-03-05"):
+        assert await _balance(co, stripe_bank, day) == 250.0, day
+    assert await _balance(co, operating) == 0
+
+
+async def test_payout_created_after_the_opening_date_drops_books_that_day(
+        stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance = {"object": "balance", "available": [{"amount": 20000, "currency": "usd"}], "pending": []}
+    co.relay.balance_transactions = [balance_txn("txn_po", -5000, "2026-03-04T03:00:00", kind="payout")]
+    co.relay.add(payout("po_a", amount=5000, created="2026-03-04T03:00:00", arrival="2026-03-07T00:00:00"))
+    assert (await sync(co, "journals")).ok
+    url, vals = _action(await _card(co), SET_OPENING)
+    assert (await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).status_code == 200
+    assert await _balance(co, stripe_bank, "2026-03-03") == 250.0
+    assert await _balance(co, stripe_bank, "2026-03-04") == 200.0
+    assert await _balance(co, stripe_bank, "2026-03-07") == 200.0
 
 
 async def test_payout_resync_posts_once(stripe_company, accounting_running, monkeypatch):
@@ -162,16 +221,20 @@ async def test_payout_failed_after_post_reverses(stripe_company, accounting_runn
     assert await _balance(co, operating) == 0
 
 
-async def test_payout_not_paid_yet_waits(stripe_company, accounting_running, monkeypatch):
+async def test_payout_in_transit_posts(stripe_company, accounting_running, monkeypatch):
+    # Stripe took it off the balance when it created it; it is not paid out yet.
     co = stripe_company
     stripe_bank, operating = await _setup(co, monkeypatch)
     co.relay.add(payout("po_1", amount=5000, status="in_transit"))
 
     result = await sync(co, "journals")
 
-    assert result.ok and (result.created, result.skipped, result.attention) == (0, 1, [])
-    assert await _balance(co, operating) == 0
-    assert await _balance(co, stripe_bank) == 0
+    assert result.ok and (result.created, result.attention) == (1, [])
+    assert await _balance(co, operating) == 50.0
+    assert await _balance(co, stripe_bank) == -50.0
+    co.relay.change("payout.paid", payout("po_1", amount=5000))
+    assert (await sync(co, "journals")).ok
+    assert await _balance(co, operating) == 50.0
 
 
 async def _turn_accounting(co, on: bool) -> None:
@@ -273,7 +336,10 @@ async def _held_balance(co, monkeypatch, *, currency: str = "USD"):
     cur = currency.lower()
     co.relay.balance = {"object": "balance", "available": [{"amount": 20000, "currency": cur}],
                         "pending": [{"amount": 5000, "currency": cur}]}
-    co.relay.balance_transactions = [balance_txn("txn_1", 4000, "2026-03-10T03:00:00", currency=cur)]
+    # Stripe lists only movements made on or after created[gte]: the one before import-from
+    # is part of the 210.00 and is not taken off again.
+    co.relay.balance_transactions = [balance_txn("txn_0", 9900, "2026-02-20T03:00:00", currency=cur),
+                                     balance_txn("txn_1", 4000, "2026-03-10T03:00:00", currency=cur)]
     if currency == "USD":
         r = await co.api.post("/accounting/journal-entries", headers=co.headers, json={
             "ts": "2026-03-10", "memo": "Card payment", "idempotency_token": uuid.uuid4().hex,

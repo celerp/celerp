@@ -198,7 +198,7 @@ class StripeRelay:
         elif resource == "unlinked_payments":
             data = [p for p in self.unlinked if p["created"] >= since]
         elif resource == "balance_transactions":
-            data = list(self.balance_transactions)
+            data = [t for t in self.balance_transactions if t["created"] >= since]
         else:
             prefix = _PREFIX[resource]
             data = [o for o in self.objects.values()

@@ -54,7 +54,7 @@ _EVENTS: dict[str, tuple[str, ...]] = {
                  "invoice.marked_uncollectible", "invoice_payment.paid",
                  "credit_note.created", "credit_note.voided", "customer.updated"),
     "subscriptions": ("customer.subscription.updated", "customer.subscription.deleted"),
-    "payouts": ("payout.paid", "payout.failed", "payout.canceled", "payout.updated"),
+    "payouts": ("payout.created", "payout.paid", "payout.failed", "payout.canceled", "payout.updated"),
 }
 _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer": "customers",
                 "subscription": "subscriptions", "payout": "payouts"}

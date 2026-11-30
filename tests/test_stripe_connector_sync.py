@@ -960,7 +960,9 @@ async def test_stripe_balance_at_keeps_each_currency_apart(stripe_relay):
                                                                {"amount": 5000, "currency": "eur"}],
                             "pending": [{"amount": 1000, "currency": "eur"}]}
     stripe_relay.balance_transactions = [balance_txn("txn_1", 3000, "2026-02-01T00:00:00", currency="usd"),
-                                         balance_txn("txn_2", 2000, "2026-02-02T00:00:00", currency="eur")]
+                                         balance_txn("txn_2", 2000, "2026-02-02T00:00:00", currency="eur"),
+                                         balance_txn("txn_0", 700, "2025-12-31T00:00:00", currency="usd")]
+    # Only the movements since the instant are taken off (Stripe's created[gte]).
     assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000, "EUR": 4000}
 
 
