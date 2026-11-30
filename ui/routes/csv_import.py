@@ -1457,12 +1457,12 @@ def _review_decisions(plan: dict) -> FT | str:
 
 
 def _review_amount(value: str, currency: str | None) -> str:
-    """An amount as the books show it; a value that is not a number stays as typed."""
-    try:
-        float(value)
-    except ValueError:
-        return value or "--"
-    return fmt_money(value, currency)
+    """An amount as the books show it, read by the one money reader; a value that is not a
+    money number stays as typed."""
+    from celerp.services.money import money_number
+
+    number = money_number(str(value or ""))
+    return fmt_money(number, currency) if number is not None else (value or "--")
 
 
 def plan_review_panel(

@@ -1,0 +1,81 @@
+"""A quantity or measure typed into a document or list form is read by the one money reader
+(api.typed_amount): text that is no number is refused with the form's own message and nothing is
+sent; it is never read as another number, dropped, cleared or replaced by zero."""
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from starlette.datastructures import FormData
+
+from test_helpers import make_test_token
+
+HOSTILE = ["12_50", "nan", "inf", "-Infinity", "1e3", "12 50", "abc"]
+
+# door: (method, url, form with {v} for the typed text, the write, read the figure from its call)
+DOORS = {
+    "set available": ("post", "/docs/doc:1/set-available",
+                      {"line_id": "L1", "qty[L1]": "{v}", "idempotency_key": "k-1", "binding": "b-1"},
+                      "set_lines_available", lambda c: c.kwargs["quantities"]["L1"]),
+    "receive return": ("post", "/docs/doc:1/receive-return",
+                       {"items[0][sku]": "S1", "items[0][quantity]": "{v}"},
+                       "receive_return", lambda c: c.args[2][0]["quantity"]),
+    "audit count": ("post", "/lists/list:1/line/item:1", {"counted_qty": "{v}"},
+                    "set_audit_count", lambda c: c.args[3]),
+    "write-off quantity": ("patch", "/lists/list:1/writeoff-line/ln-1/qty_out", {"value": "{v}"},
+                           "set_writeoff_line", lambda c: c.kwargs["qty_out"]),
+}
+
+
+async def _send(door: str, text: str):
+    """The figure the door's write received, or None when the door refused the text."""
+    from ui.app import app as ui_app
+    method, url, form, write_name, pick = DOORS[door]
+    write = AsyncMock(return_value={"count": 1, "entity_id": "doc:1"})
+    with patch(f"ui.api_client.{write_name}", new=write):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await getattr(c, method)(url, data={k: v.format(v=text) for k, v in form.items()})
+    assert r.status_code < 500, r.text
+    return pick(write.call_args) if write.await_count else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", list(DOORS))
+@pytest.mark.parametrize("text", HOSTILE)
+async def test_a_typed_quantity_that_is_no_number_is_refused_and_nothing_is_sent(door, text):
+    assert await _send(door, text) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", list(DOORS))
+async def test_a_typed_quantity_is_read_as_written(door):
+    assert await _send(door, "1,250.5") == 1250.5
+
+
+@pytest.mark.parametrize("text", HOSTILE + ["", "0", "-2"])
+def test_a_picked_line_or_lot_quantity_that_is_no_positive_number_is_refused(text):
+    from ui.routes.documents import _picked_quantity, _selected_line_quantities, _selected_lot_quantities
+
+    assert _picked_quantity(text) is None
+    assert _selected_line_quantities(FormData([("qty_0", text)])) == [(0, None)]
+    assert _selected_lot_quantities(FormData([("lot_0_1", "x"), ("lot_qty_0_1", text)])) == [(0, "lot_0_1", None)]
+    assert _picked_quantity("1,250") == 1250
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_a_returned_weight_or_pieces_that_is_no_number_is_refused(text):
+    from ui.routes.documents import _return_measures
+
+    assert _return_measures(FormData([("weight_0", text)]), "0") == "Weight must be greater than 0."
+    assert _return_measures(FormData([("weight_0", "1,250"), ("pieces_0", "3")]), "0") == {
+        "weight": 1250, "pieces": 3}
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_a_reviewed_import_amount_that_is_no_number_stays_as_typed(text):
+    from ui.routes.csv_import import _review_amount
+
+    assert _review_amount(text, "USD") == text
+    assert _review_amount("1,250", "USD") == "$1,250.00"

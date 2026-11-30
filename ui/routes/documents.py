@@ -4654,8 +4654,8 @@ def setup_routes(app):
             if not m or not str(value).strip():
                 continue
             try:
-                quantities[m.group(1)] = float(value)
-            except (TypeError, ValueError):
+                quantities[m.group(1)] = api.typed_amount(value)
+            except ValueError:
                 raise ValueError(t("documents.invalid_returned_quantity", id=m.group(1)))
         return {"_send": api.set_lines_available, "entity_id": entity_id, "_done": "documents.lines_available",
                 "_confirm": "documents.confirm_set_available", **_line_action_form(form, "set-available"),
@@ -4704,10 +4704,13 @@ def setup_routes(app):
         items = []
         for idx in sorted(items_raw):
             row = items_raw[idx]
+            raw = str(row.get("quantity") or "").strip()
+            if not raw:
+                continue
             try:
-                qty = float(row.get("quantity") or 0)
-            except (ValueError, TypeError):
-                qty = 0.0
+                qty = api.typed_amount(raw)
+            except ValueError:
+                return _action_error(t("documents.invalid_returned_quantity", id=row.get("sku", "")))
             if qty <= 0:
                 continue
             items.append({"sku": row.get("sku", ""), "quantity": qty})
@@ -5730,9 +5733,9 @@ def setup_routes(app):
         form = await request.form()
         raw = str(form.get("counted_qty", "")).strip()
         try:
-            cq = float(raw) if raw else None
+            cq = api.typed_amount(raw) if raw else None
         except ValueError:
-            cq = None
+            return _action_error(t("documents.enter_a_number"))
         try:
             await api.set_audit_count(token, entity_id, item_id, cq)
         except APIError as e:
@@ -5854,10 +5857,8 @@ def setup_routes(app):
         if field == "qty_out":
             if raw != "":
                 try:
-                    qty = float(raw)
+                    qty = api.typed_amount(raw)
                 except ValueError:
-                    qty = math.nan
-                if not math.isfinite(qty):
                     return _writeoff_editable_cell(entity_id, line_id, field, raw, opts, labels)(
                         _cell_save_refusal(t("documents.enter_a_number")))
                 kwargs["qty_out"] = qty
@@ -7021,16 +7022,22 @@ def _receive_summary(line_counts: dict | None) -> str:
     return " ".join(parts)
 
 
+def _picked_quantity(text) -> float | None:
+    """A quantity typed against a picked line or lot, read by the one money reader, or None
+    unless it is a positive number (the caller refuses the pick)."""
+    try:
+        qty = api.typed_amount(str(text).strip())
+    except ValueError:
+        return None
+    return qty if qty > 0 else None
+
+
 def _selected_line_quantities(form) -> list[tuple[int, float | None]]:
     """(line index, quantity) for each ``qty_<i>`` a line form submitted, in line order; the
     quantity is None unless it is a positive number."""
     out = []
     for key in sorted((k for k in form.keys() if re.fullmatch(r"qty_\d+", k)), key=lambda k: int(k[4:])):
-        try:
-            qty = float(str(form.get(key, "")).strip())
-        except ValueError:
-            qty = 0.0
-        out.append((int(key[4:]), qty if math.isfinite(qty) and qty > 0 else None))
+        out.append((int(key[4:]), _picked_quantity(form.get(key, ""))))
     return out
 
 
@@ -7041,11 +7048,7 @@ def _selected_lot_quantities(form) -> list[tuple[int, str, float | None]]:
     out = []
     keys = (k for k in form.keys() if re.fullmatch(r"lot_\d+_\d+", k))
     for key in sorted(keys, key=lambda k: tuple(int(x) for x in k[4:].split("_"))):
-        try:
-            qty = float(str(form.get(f"lot_qty_{key[4:]}", "")).strip())
-        except ValueError:
-            qty = 0.0
-        out.append((int(key[4:].split("_")[0]), key, qty if math.isfinite(qty) and qty > 0 else None))
+        out.append((int(key[4:].split("_")[0]), key, _picked_quantity(form.get(f"lot_qty_{key[4:]}", ""))))
     return out
 
 
@@ -7058,12 +7061,9 @@ def _return_measures(form, key: str) -> dict | str:
         if not raw:
             continue
         try:
-            value = float(raw)
+            measures[measure] = api.typed_amount(raw)
         except ValueError:
-            value = math.nan
-        if not math.isfinite(value):
             return t(f"lines.{measure}_invalid")
-        measures[measure] = value
     return measures
 
 
