@@ -64,17 +64,36 @@ def unstorable_refusal(shown: _MoneyInput, what: str | tuple[str, dict] | None =
     all is invalid input."""
     from celerp.accounting_roles import catalog_refusal, refused  # imports ui.i18n, which reads prices
 
-    d = to_decimal(shown)
-    if not d.is_finite():
+    d = money_number(shown) if isinstance(shown, str) else to_decimal(shown)
+    if d is None or not d.is_finite():
         return refused(422, "error.invalid_input")
-    past = abs(d) >= MAX_AMOUNT
+    past = d.copy_abs() >= MAX_AMOUNT
     reason = {"bound": format(MAX_AMOUNT, "f")} if past else {"digits": MONEY_DIGITS}
     if what is None:
         return refused(422, "money.err_amount_too_large" if past else "money.err_amount_unstorable",
-                       amount=format(d, "f"), **reason)
+                       amount=figure_text(d), **reason)
     key, params = (what, {}) if isinstance(what, str) else what
     return refused(422, "money.err_total_too_large" if past else "money.err_total_unstorable",
-                   what=catalog_refusal(key, **params), amount=format(d, "f"), **reason)
+                   what=catalog_refusal(key, **params), amount=figure_text(d), **reason)
+
+
+# How long a refused figure is written out. Written in plain digits, a short exponent text
+# (1e999999999) is a billion characters, so a figure past this many places either side of the
+# point, or with more digits than this, is written in exponent form instead.
+_SHOWN = 2 * MONEY_DIGITS
+
+
+def figure_text(d: Decimal) -> str:
+    """A figure as a refusal names it: in plain digits when it is within _SHOWN places of the
+    point and digits, else in exponent form with its first MONEY_DIGITS digits ("..." when any
+    digit after them is not zero), never spelled out."""
+    sign, digits, _ = d.as_tuple()
+    if not d.is_finite() or (-_SHOWN <= d.adjusted() < _SHOWN and len(digits) <= _SHOWN):
+        return format(d, "f")
+    lead = "".join(str(digit) for digit in digits[:MONEY_DIGITS]).rstrip("0") or "0"
+    cut = "..." if any(digits[MONEY_DIGITS:]) else ""
+    point = "." if len(lead) > 1 else ""
+    return f"{'-' if sign else ''}{lead[0]}{point}{lead[1:]}{cut}E{d.adjusted():+d}"
 
 
 def currency_dp(currency: str) -> int:
@@ -158,7 +177,7 @@ def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str
     one naming ``v`` with ``what`` it is (unstorable_refusal).
     """
     d = to_decimal(v)
-    if not d.is_finite() or abs(d) >= MAX_AMOUNT or not _float_keeps(d):
+    if not d.is_finite() or d.copy_abs() >= MAX_AMOUNT or not _float_keeps(d):
         raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
     return float(d)
 

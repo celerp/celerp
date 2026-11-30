@@ -42,6 +42,35 @@ async def test_a_request_body_non_finite_token_is_refused_before_any_route(clien
         "migration.err_export_number", where="lines.0.total", value=token)
 
 
+_SHORT_EXPONENTS = ["1e999999999", "-1e-999999999", "9e99999", "1" + "0" * 2000 + ".5"]
+
+
+@pytest.mark.parametrize("figure", _SHORT_EXPONENTS, ids=["1e999999999", "-1e-999999999", "9e99999", "2001-digits"])
+async def test_a_short_exponent_number_is_refused_in_bounded_time_and_size(client, figure):
+    """A short exponent text names a figure of a billion digits: every reader refuses it at once,
+    and the refusal names it in at most a few dozen characters, never spelled out."""
+    import time
+
+    from celerp.importers.tabular import finite_float
+    from celerp.services.money import figure_text, unstorable_refusal
+    from decimal import Decimal
+
+    started = time.monotonic()
+    r = await client.post("/docs", content=('{"doc_type": "invoice", "lines": [{"total": %s}]}' % figure).encode(),
+                          headers={"content-type": "application/json"})
+    assert r.status_code == 422 and len(r.content) < 2000
+    # The refusal primitive itself: the figure it names is bounded, for a figure past the bound
+    # and for one too small for any float alike.
+    shown = unstorable_refusal(Decimal(figure)).detail["message"]
+    assert len(shown) < 300 and len(figure_text(Decimal(figure))) <= 33
+    # A form field and an import cell read through money's one reader, which takes no exponent.
+    if "e" in figure:
+        for reader in (api.typed_amount, finite_float):
+            with pytest.raises(ValueError):
+                reader(figure)
+    assert time.monotonic() - started < 5
+
+
 @pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "Infinity", "1e309"])
 def test_label_numbers_refuse_non_finite(raw):
     from celerp_labels.service import LabelNumberError, label_number

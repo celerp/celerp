@@ -312,13 +312,14 @@ def test_a_form_amount_is_read_as_typed():
     assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)
 
 
-@pytest.mark.parametrize("value, past", [(str(MAX_AMOUNT), True), ("-1000000000000000", True), ("1e100", True),
+@pytest.mark.parametrize("value, past", [(str(MAX_AMOUNT), True), ("-1000000000000000", True), ("1" + "0" * 100, True),
                                          ("99999999999999.99", False), ("999999999999999.7", False),
                                          ("12345678901234.56789", False)])
 def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value, past):
     """The one storage check: at or past the bound, or a figure its float would not keep. A figure
-    entered (``shown``) is named as entered; a computed one by what it is. The reason given is the
-    one that holds: past the bound names the bound, never the 15 digits a shorter figure has."""
+    entered (``shown``, typed text read as every typed figure is) is named as entered; a computed
+    one by what it is. The reason given is the one that holds: past the bound names the bound,
+    never the 15 digits a shorter figure has."""
     typed = _unstorable(lambda: to_stored_float(Decimal(value), value),
                         "money.err_amount_too_large" if past else "money.err_amount_unstorable")
     computed = _unstorable(lambda: to_stored_float(Decimal(value), what="label.total"),

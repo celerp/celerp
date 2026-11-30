@@ -438,7 +438,8 @@ def test_a_peer_attention_reason_reads_in_the_readers_language_and_an_older_one_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("amount, key, param", [
     (10**15, "money.err_amount_too_large", ("amount", "1000000000000000")),
-    ("1" + "0" * 100, "money.err_amount_too_large", ("amount", "1" + "0" * 100)),
+    # A figure longer than a refusal writes out is named in exponent form (money.figure_text).
+    ("1" + "0" * 100, "money.err_amount_too_large", ("amount", "1E+100")),
     ("ten", "error.invalid_input_fields", ("fields", "debit, credit")),
 ])
 async def test_a_journal_row_a_schema_refuses_reads_as_the_doors_refusal(client, auth, amount, key, param):
