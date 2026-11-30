@@ -62,7 +62,7 @@ async def test_stripe_connect_refuses_without_connect(stripe_company, real_engin
     assert "Turn on Stripe sync" in page.text
     r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
     assert r.status_code == 200, r.text
-    assert await config_of(co) is not None
+    assert (await config_of(co)).first_sync_state == "pending"  # nothing imports before the review
 
     # Another company of the installation cannot claim the same Stripe sync.
     from company_backup_support import company, token
