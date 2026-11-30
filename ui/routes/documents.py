@@ -2989,9 +2989,11 @@ def setup_routes(app):
         and after that stays until closed."""
         from starlette.responses import Response as _R
         try:
-            rate = float(value)
+            rate = api.typed_amount(value)
         except ValueError:
             return P(t("documents.enter_a_number"), cls="cell-error")
+        except APIError as e:
+            return P(error_message(e), cls="cell-error")
         try:
             result = await api.set_memo_tax_rate(
                 token, entity_id, rate, confirmed_binding(form, t("documents.memo_rate_wait_for_preview")),
@@ -3019,7 +3021,7 @@ def setup_routes(app):
         form = await request.form()
         currency = str(form.get("currency") or "") or "USD"
         try:
-            result = await api.memo_tax_rate_preview(token, entity_id, float(str(form.get("value") or "")))
+            result = await api.memo_tax_rate_preview(token, entity_id, api.typed_amount(str(form.get("value") or "")))
         except ValueError:
             return Span("")
         except APIError as e:
@@ -3896,7 +3898,10 @@ def setup_routes(app):
             reference = str(form.get("reference", "")).strip() or None
             bank_account = str(form.get("bank_account", "")).strip() or None
             conversion_rate_str = str(form.get("conversion_rate", "")).strip()
-            conversion_rate = float(conversion_rate_str) if conversion_rate_str else None
+            try:
+                conversion_rate = api.typed_amount(conversion_rate_str) if conversion_rate_str else None
+            except ValueError:
+                return _action_error(t("acct.err_bank_rate_invalid", raw=conversion_rate_str))
             await api.record_payment(token, entity_id, {
                 "amount": amount,
                 "method": method,

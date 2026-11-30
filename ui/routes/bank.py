@@ -370,7 +370,7 @@ def setup_routes(app):
                 raw = str(form.get("rate", "")).strip()
                 if raw:
                     try:
-                        data["rate"] = float(raw)
+                        data["rate"] = api.typed_amount(raw)
                     except ValueError:
                         return await _body(token, bank, view, q, outcome=t("acct.err_bank_rate_invalid", raw=raw))
                 await api.write_off_recon(token, session_id, data)

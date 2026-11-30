@@ -34,7 +34,7 @@ from celerp.services.auth import get_current_company_id, get_current_user, requi
 from celerp.services.business_time import business_date_at, business_timezone
 from celerp.services.doc_balance import is_awaiting_payment, outstanding_balance
 from celerp.services.journal_accounts import require_settlement_account
-from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money
+from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -120,7 +120,7 @@ async def payment_books(session: AsyncSession, company_id, state: dict) -> dict:
     base = books_currency(settings)
     return {"deposit_account": await deposit_account(session, company_id),
             "timezone": business_timezone(settings.get("timezone")).key,
-            "base_currency": base, "rate": str(require_doc_rate(state, base))}
+            "base_currency": base, "rate": format(require_doc_rate(state, base), "f")}
 
 
 async def _checked_books(session: AsyncSession, company_id, books) -> tuple[str, str, str, Decimal]:
@@ -226,7 +226,7 @@ async def recorded_payment_books(session, company_id, row: Projection, reference
     return {"deposit_account": payment.get("bank_account"),
             "timezone": business_timezone(settings.get("timezone")).key,
             "base_currency": (payment.get("books") or {}).get("base_currency") or books_currency(settings),
-            "rate": str(payment.get("conversion_rate"))}
+            "rate": format(to_decimal(payment.get("conversion_rate")), "f")}
 
 
 def unmatched_refusal(state: dict, amount: Decimal, currency: str) -> str | None:

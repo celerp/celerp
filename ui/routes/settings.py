@@ -322,14 +322,16 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
                 return P(t("error.invalid_tax_type", value=repr(value)), cls="cell-error")
             if field == "rate":
                 try:
-                    float(value)
-                except (ValueError, TypeError):
+                    rate = api.typed_amount(value)
+                except ValueError:
                     return P(t("settings.rate_must_be_a_number"), cls="cell-error")
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
             try:
                 taxes = await getattr(api, gname)(token)
                 if idx < len(taxes):
                     if field == "rate":
-                        taxes[idx][field] = float(value)
+                        taxes[idx][field] = rate
                     elif field in _TAX_BOOL_FIELDS:
                         taxes[idx][field] = _YES_NO[value.strip().lower()]
                     else:
@@ -546,7 +548,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                                 price_lists[idx].pop("rounding", None)
                         else:
                             try:
-                                price_lists[idx][field] = float(value)
+                                price_lists[idx][field] = api.typed_amount(value)
                             except ValueError:
                                 return _pl_cell_error(idx, field, price_lists[idx], pfx,
                                                       t("settings.enter_a_number_greater_than_0"))
