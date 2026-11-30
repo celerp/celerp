@@ -601,6 +601,31 @@ async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscript
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
 
+async def test_takeover_undoes_stripe_when_the_commit_fails(stripe_company, subscriptions_running, monkeypatch):
+    """The agreement is written but the database refuses the commit: Stripe is put back too."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    real_commit = AsyncSession.commit
+
+    async def refused(self):
+        if co.relay.writes():
+            monkeypatch.setattr(AsyncSession, "commit", real_commit)
+            raise RuntimeError("the database refused the commit")
+        return await real_commit(self)
+    monkeypatch.setattr(AsyncSession, "commit", refused)
+    key = str(uuid.uuid4())
+    with pytest.raises(RuntimeError):
+        await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    monkeypatch.setattr(AsyncSession, "commit", real_commit)
+    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
 async def test_takeover_failing_undo_keeps_the_first_error(stripe_company, subscriptions_running, monkeypatch):
     # The takeover's write fails and Stripe then refuses the undo too: the answer is still the
     # write's own refusal, and the agreement is unchanged (the next sync lists the Stripe change).

@@ -816,12 +816,11 @@ def _build_router() -> APIRouter:
         session: AsyncSession = Depends(get_session),
     ) -> dict:
         """Bill from Celerp instead, or hand billing back to Stripe before that day
-        (takeover.change_billing_owner): ``dry_run`` previews, the confirm sends its ``binding``."""
-        result = await takeover.change_billing_owner(
+        (takeover.change_billing_owner, which commits the confirm): ``dry_run`` previews, the
+        confirm sends its ``binding``."""
+        return await takeover.change_billing_owner(
             session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
             dry_run=body.dry_run, binding=body.binding, actor=user)
-        await session.commit()
-        return result
 
     @router.post("/{entity_id}/pause", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions", "x-celerp-agent-result-permissions": "*"}, summary="Pause billing of a subscription agreement.")
     async def pause_subscription(

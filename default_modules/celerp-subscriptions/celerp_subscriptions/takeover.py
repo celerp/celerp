@@ -141,8 +141,8 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     sets ``stripe_until`` to the end of Stripe's current period and the chosen mode; handing back
     drops it and leaves billing by hand. The confirm needs the preview's ``binding`` (422 without
     one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
-    write refused after Stripe changed is undone in Stripe under ``request_key`` + ":undo". The
-    same ``request_key`` repeats the first answer. Caller commits."""
+    write or commit refused after Stripe changed is undone in Stripe under ``request_key`` +
+    ":undo", so the confirm commits here. The same ``request_key`` repeats the first answer."""
     company = await locked_company(session, company_id)
     key = f"billing-owner:{entity_id}:{request_key}"
     if not dry_run and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
@@ -177,6 +177,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         else:
             await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
                                           actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
+        await session.commit()
     except Exception:
         try:
             await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
