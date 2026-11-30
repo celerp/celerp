@@ -110,7 +110,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import round_basis, round_money, round_rate, to_decimal
+from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal
 from celerp.schemas.numbers import FiniteFloat
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -139,8 +139,14 @@ _get_company_units = get_company_units
 
 
 def _to_int_pieces(val) -> int:
-    """Convert a pieces value to int, tolerating float strings like '25.0'."""
-    return int(float(val))
+    """A pieces value as an int, tolerating float strings like '25.0'. Text is read by money's one
+    reader, so "12_50" or "1e3" is refused naming the field, never read as another count."""
+    from celerp.schemas.numbers import _as_typed
+    try:
+        return int(float(_as_typed(val)))
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "inventory.err_price_not_number", field=_field_name("pieces"))) from None
 
 
 def _read_pieces(state: dict) -> float | None:
@@ -729,7 +735,7 @@ _NUMERIC_FIELDS = ("quantity", "weight", "pieces")
 # (a `number`-typed attribute like `length`) is NOT a measure and keeps its funnel.
 _NUMERIC_MEASURE_KEYS = frozenset(_NUMERIC_FIELDS) | {"qty_each"}
 # A range is PURE number-dash-number only, so a hyphenated SKU (SHOT274-005) stays literal.
-_RANGE_RE = re.compile(r"^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$")
+_RANGE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)$")
 # A field-scoped term starts with an identifier and a colon: `stone_type: demantoid`,
 # `qty: 1-2`. A digit-led token (12:30) or a hyphenated SKU has no leading identifier,
 # so scoping never captures it and the unscoped path stays unchanged.
@@ -840,7 +846,11 @@ def _text_match(record: dict, term: str) -> str | None:
 
 def _as_number(v: object) -> float | None:
     """Coerce a value to float, or None if it is not numeric. Shared by the scoped
-    numeric-equality check so a query and a stored value compare as numbers."""
+    numeric-equality check so a query and a stored value compare as numbers. Text is read by
+    money's one reader, so "12_50", "1e3" or "nan" is no number, never another figure."""
+    if isinstance(v, str):
+        number = money_number(v)
+        return None if number is None else float(number)
     try:
         return float(v)  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -965,7 +975,7 @@ def _term_match_reason(
         numeric_ok = field not in text_fields
         rng = _RANGE_RE.match(value)
         if numeric_ok and rng:
-            lo, hi = float(rng.group(1)), float(rng.group(2))
+            lo, hi = _as_number(rng.group(1)), _as_number(rng.group(2))
             if lo <= hi:
                 try:
                     n = float(stored)
@@ -986,7 +996,7 @@ def _term_match_reason(
         return None
     m = _RANGE_RE.match(value)
     if m:
-        lo, hi = float(m.group(1)), float(m.group(2))
+        lo, hi = _as_number(m.group(1)), _as_number(m.group(2))
         if lo <= hi:
             for f, n in _numeric_values(record):
                 if lo <= n <= hi:
@@ -999,9 +1009,8 @@ def _term_match_reason(
     field = _text_match(record, value)
     if field is not None:
         return field, value
-    try:
-        num = float(value)
-    except (TypeError, ValueError):
+    num = _as_number(value)
+    if num is None:
         return None
     for f, n in _numeric_values(record):
         if n == num:
@@ -2679,12 +2688,20 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         if _f not in _CLEAR_PROTECTED and isinstance(_fc, dict) and _fc.get("new") == "":
             _fc["new"] = None
 
-    # Price values must be finite numbers: a non-numeric value stored on a base list would
-    # make every derived read treat that item as unpriced, and NaN/Infinity break the
-    # Decimal arithmetic downstream.
+    # Prices, amounts and numeric fields must be numbers: a non-numeric value stored on a base
+    # list would make every derived read treat that item as unpriced, and NaN/Infinity break the
+    # Decimal arithmetic downstream. A number sent as text is read by money's one reader (so
+    # "12_50" or "1e3" is refused, never read as another figure) and kept as the float it states.
+    from celerp.schemas.numbers import _as_typed
+    _numeric_fields = AMOUNT_ITEM_KEYS | {f["key"] for f in field_schema if f.get("type") in NUMERIC_SCHEMA_TYPES}
     for _f, _fc in payload.fields_changed.items():
-        if is_price_item_key(_f, _price_lists) and isinstance(_fc, dict):
+        if (_f in _numeric_fields or is_price_item_key(_f, _price_lists)) and isinstance(_fc, dict):
             _new = _fc.get("new")
+            if isinstance(_new, str):
+                try:
+                    _new = _fc["new"] = _as_typed(_new)
+                except ValueError:
+                    _new = ""
             if _new is not None and coerce_price(_new) is None:
                 raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number",
                                                               field=_field_name(_f, _price_lists)))

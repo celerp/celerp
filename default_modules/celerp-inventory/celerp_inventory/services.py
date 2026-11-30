@@ -3977,12 +3977,8 @@ def _duplicate_sku_groups(rows: list[dict], candidates: list[int]) -> list[dict]
 
 
 def _is_plain_number(text: str) -> bool:
-    """Whether float() reads ``text``; non-finite values are left to the cell checks."""
-    try:
-        float(text)
-    except ValueError:
-        return False
-    return True
+    """Whether money's one reader reads ``text`` as a number with no currency marks."""
+    return money_number(text) is not None
 
 
 def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[list[dict], list[dict]]:
@@ -4584,15 +4580,10 @@ async def write_import_batch(
 
         negative_amount = None
         for key in AMOUNT_ITEM_KEYS & set(data):
-            value = data.get(key)
-            if value in (None, ""):
-                continue
-            try:
-                if float(value) < 0:
-                    negative_amount = key
-                    break
-            except (TypeError, ValueError):
-                pass
+            number = _to_float(data.get(key))
+            if number is not None and number < 0:
+                negative_amount = key
+                break
         if negative_amount is not None:
             outcome.add(entity_id, "rejected", _row_refused(named, refusal(
                 "import.row.negative", f"{negative_amount} cannot be negative", field=negative_amount)))

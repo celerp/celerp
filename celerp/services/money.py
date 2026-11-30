@@ -125,8 +125,9 @@ def _float_keeps(d: Decimal) -> bool:
 # A typed money figure once its currency marks are removed: digits grouped in threes by commas or
 # by spaces (one separator throughout), or not grouped, with a point decimal ("7." and ".5" too),
 # optionally negative. A decimal comma ("12,50", "1.234,56") or any other grouping ("12 50") is
-# not this shape, so it is never read as another number.
-MONEY_NUMBER = re.compile(r"-?\s*(?:(?:\d{1,3}([,\s])\d{3}(?:\1\d{3})*|\d+)(?:\.\d*)?|\.\d+)")
+# not this shape, so it is never read as another number. Digits are ASCII only: a full-width,
+# Thai or Arabic-Indic digit is refused, never read as the figure it resembles.
+MONEY_NUMBER = re.compile(r"-?\s*(?:(?:[0-9]{1,3}([,\s])[0-9]{3}(?:\1[0-9]{3})*|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)")
 
 
 def money_number(text: str) -> Decimal | None:
