@@ -24,7 +24,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.permissions import require_permission
-from celerp_docs.doc_constants import NO_SEND_DOC_TYPES
+from celerp_docs.doc_constants import NO_AUTO_SEND_DOC_TYPES
 from celerp_subscriptions import billing, collect, members, metrics, migration, summary
 from celerp_subscriptions.periods import (
     AUTO_MODES, BILLED, CLAIMED_STATES, KINDS, RELEASED, SKIPPED, Schedule, ScheduleError, UNRESOLVED, shown,
@@ -644,8 +644,7 @@ def _build_router() -> APIRouter:
             f in changes and shown(f, changes[f]) != shown(f, state.get(f)) for f in PLACING_FIELDS
         ):
             raise HTTPException(status_code=409, detail=t("subscriptions.err_schedule_claimed"))
-        if sent.get("auto_send") and (billing.doc_kind(state) in NO_SEND_DOC_TYPES
-                                       or billing.doc_kind(state) == "purchase_order"):
+        if sent.get("auto_send") and billing.doc_kind(state) in NO_AUTO_SEND_DOC_TYPES:
             raise HTTPException(status_code=422, detail=t("subscriptions.err_send_purchase"))
         if changes.get("cancel_at_period_end"):
             # Stored as the last period kept: the current one, or a later one already billed or

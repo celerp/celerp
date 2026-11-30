@@ -192,3 +192,18 @@ async def test_unmark_sent_uses_revert_to_draft_endpoint(client):
     assert r.status_code == 200
     doc = (await client.get(f"/docs/{doc_id}", headers=headers)).json()
     assert doc["status"] == "draft", f"Expected draft after unmark, got {doc['status']}"
+
+
+def test_auto_send_excludes_purchase_orders_and_every_unsendable_type():
+    """Subscriptions never auto-send a purchase order (a manual send to the vendor is fine)
+    nor any type that is never sent; one constant holds that rule for every caller."""
+    from pathlib import Path
+
+    from celerp_docs.doc_constants import NO_AUTO_SEND_DOC_TYPES
+
+    assert NO_AUTO_SEND_DOC_TYPES == NO_SEND_DOC_TYPES | {"purchase_order"}
+    subs = Path(__file__).resolve().parents[2] / "celerp-subscriptions" / "celerp_subscriptions"
+    for name in ("billing.py", "routes.py"):
+        source = (subs / name).read_text(encoding="utf-8")
+        assert "NO_AUTO_SEND_DOC_TYPES" in source, name
+        assert '== "purchase_order"' not in source, name

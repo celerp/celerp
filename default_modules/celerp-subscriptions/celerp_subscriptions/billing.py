@@ -1438,7 +1438,7 @@ async def deliver(factory, company_id, template_id: str, k: int, *, retry_by=Non
     nothing. A document already emailed (emailed) settles the period's email instead of
     sending it twice."""
     from celerp.modules.registry import uses_module
-    from celerp_docs.doc_constants import NO_SEND_DOC_TYPES
+    from celerp_docs.doc_constants import NO_AUTO_SEND_DOC_TYPES
     from celerp_docs.routes import DocSendBody, doc_email, mark_doc_sent
 
     relay = email.relay_identity()
@@ -1502,8 +1502,7 @@ async def deliver(factory, company_id, template_id: str, k: int, *, retry_by=Non
                        if contact_id else None)
             to = ((contact.state or {}).get("email") if contact is not None else None) or ""
             if (doc is None or (doc.state or {}).get("status") == "void" or
-                    ((doc.state or {}).get("doc_type") in NO_SEND_DOC_TYPES
-                     or (doc.state or {}).get("doc_type") == "purchase_order") or not to):
+                    (doc.state or {}).get("doc_type") in NO_AUTO_SEND_DOC_TYPES or not to):
                 send = record_send(periods, k, retry_by, state="failed", n=n,
                                    error_key="subscriptions.err_send_no_email" if doc is not None and not to
                                    else "subscriptions.err_send_void")
