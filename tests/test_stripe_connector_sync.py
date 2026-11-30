@@ -505,6 +505,24 @@ async def test_stripe_invoice_listed_when_the_company_has_no_owner(stripe_compan
     assert await doc_of(co, "in_o") is None
 
 
+async def test_stripe_free_line_imported_and_unusable_amount_listed(stripe_company):
+    """A line Stripe charges nothing for is imported at zero; an amount Stripe gives as
+    anything but whole units lists the invoice with that reason."""
+    co = stripe_company
+    await turned_on(co)
+    free = invoice("in_f", number="EX-0601")
+    free["lines"]["data"].append({**free["lines"]["data"][0], "id": "il_f2", "description": "Setup",
+                                  "amount": 0, "pricing": {"unit_amount_decimal": "0"}})
+    odd = invoice("in_u", number="EX-0602")
+    odd["lines"]["data"][0]["amount"] = 100.5
+    co.relay.add(free, odd)
+    result = await sync(co)
+    assert reasons(result) == ["Stripe gives no usable amount"], reasons(result)
+    assert await doc_of(co, "in_u") is None
+    doc = await doc_of(co, "in_f")
+    assert [(li["description"], li["line_total"]) for li in doc["line_items"]] == [("Consulting", 100.0), ("Setup", 0.0)]
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""
