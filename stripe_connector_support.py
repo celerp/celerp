@@ -253,7 +253,7 @@ class StripeRelay:
                  if obj["object"] == "invoice"
                  else [(obj["id"], obj.get("amount_received") or obj.get("amount_captured"),
                         obj["currency"], obj["created"])])
-        if obj["object"] == "invoice" and not parts and obj["amount_paid"]:
+        if obj["object"] == "invoice" and not parts and (obj.get("paid_out_of_band") or obj["amount_paid"]):
             return httpx.Response(200, json={"adopted": [], "status": "paid_outside_stripe"})
         delivered = {d["reference"] for d in self.pending} | {a.get("reference") for a in self.adopted}
         for ref, amount, currency, at in parts:
