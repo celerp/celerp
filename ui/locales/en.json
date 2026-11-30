@@ -4297,6 +4297,7 @@
   "migration.err_export_doc_total": "In {file}, the lines of {number} do not add up to its total. Export it again.",
   "migration.err_export_account_missing": "The ledger posts to accounts the chart of accounts does not list: {accounts}. Export the chart of accounts again with archived accounts included.",
   "migration.err_export_precision": "{where}: {value} carries more decimal places than {currency} keeps ({places}). Check that these books are kept in {currency}.",
+  "migration.err_export_foreign_only": "On {date}, {account} would hold {amount} with no {base} value. Celerp keeps every foreign amount together with its {base} value, so this balance cannot be brought in. Correct it in the source books, or choose another cutover date.",
   "migration.err_export_reference_ambiguous": "{contact} holds more than one document numbered {number}, so a payment, credit or report naming {number} could mean either. Give each its own number in the source and export the set again.",
   "migration.err_export_no_base": "The ledger states no journal in the base currency, so the base currency cannot be found.",
   "migration.err_export_tb_missing": "No {label} covers {years}. Add the trial balance for each financial year, with a column for every month end.",

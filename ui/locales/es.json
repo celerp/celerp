@@ -4228,6 +4228,7 @@
   "migration.err_export_doc_total": "En {file}, las líneas de {number} no suman su total. Expórtelo de nuevo.",
   "migration.err_export_account_missing": "El libro mayor registra en cuentas que el plan de cuentas no incluye: {accounts}. Exporte de nuevo el plan incluyendo las cuentas archivadas (archived).",
   "migration.err_export_precision": "{where}: {value} tiene más decimales de los admitidos por {currency} ({places}). Compruebe que estos libros se llevan en {currency}.",
+  "migration.err_export_foreign_only": "El {date}, {account} tendría {amount} sin valor en {base}. Celerp guarda cada importe en moneda extranjera junto con su valor en {base}, así que este saldo no se puede traer. Corríjalo en los libros de origen o elija otra fecha de corte.",
   "migration.err_export_reference_ambiguous": "{contact} tiene varios documentos con el número {number}, de modo que un pago, abono o informe que indique {number} podría referirse a cualquiera de ellos. Asigne a cada documento un número único en el sistema de origen y vuelva a exportar el conjunto.",
   "migration.err_export_no_base": "El libro mayor no tiene asientos en la moneda base, así que no se puede determinar.",
   "migration.err_export_tb_missing": "Ningún {label} cubre {years}. Añada el balance de comprobación de cada ejercicio, con una columna por fin de mes.",

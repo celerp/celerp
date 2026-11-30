@@ -4228,6 +4228,7 @@
   "migration.err_export_doc_total": "Em {file}, as linhas de {number} não somam o total. Exporte novamente.",
   "migration.err_export_account_missing": "O razão lança em contas que o plano de contas não lista: {accounts}. Exporte o plano novamente incluindo as contas arquivadas (archived).",
   "migration.err_export_precision": "{where}: {value} tem mais casas decimais do que {currency} permite ({places}). Confirme se a contabilidade é mantida em {currency}.",
+  "migration.err_export_foreign_only": "Em {date}, {account} teria {amount} sem valor em {base}. O Celerp guarda cada valor em moeda estrangeira junto com o seu valor em {base}, por isso este saldo não pode ser importado. Corrija-o nos livros de origem ou escolha outra data de transição.",
   "migration.err_export_reference_ambiguous": "{contact} tem mais de um documento com o número {number}, então um pagamento, crédito ou relatório que mencione {number} pode se referir a documentos diferentes. Dê um número exclusivo a cada um no sistema de origem e exporte o conjunto novamente.",
   "migration.err_export_no_base": "O razão não tem lançamentos na moeda base, então ela não pode ser determinada.",
   "migration.err_export_tb_missing": "Nenhum {label} cobre {years}. Adicione o balancete de cada exercício, com uma coluna por fim de mês.",

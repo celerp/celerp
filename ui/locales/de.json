@@ -4228,6 +4228,7 @@
   "migration.err_export_doc_total": "In {file} ergeben die Positionen von {number} nicht die Summe. Exportieren Sie erneut.",
   "migration.err_export_account_missing": "Das Hauptbuch bucht auf Konten, die im Kontenplan fehlen: {accounts}. Exportieren Sie den Kontenplan erneut einschließlich archivierter Konten (archived).",
   "migration.err_export_precision": "{where}: {value} hat mehr Nachkommastellen, als für {currency} zulässig sind ({places}). Prüfen Sie, ob die Buchhaltung tatsächlich in {currency} geführt wird.",
+  "migration.err_export_foreign_only": "Am {date} hätte {account} einen Bestand von {amount} ohne Wert in {base}. Celerp führt jeden Fremdwährungsbetrag zusammen mit seinem Wert in {base}, daher kann dieser Saldo nicht übernommen werden. Korrigieren Sie ihn in der Quellbuchhaltung oder wählen Sie ein anderes Umstellungsdatum.",
   "migration.err_export_reference_ambiguous": "Bei {contact} gibt es mehrere Dokumente mit der Nummer {number}. Eine Zahlung, Gutschrift oder ein Bericht mit der Nummer {number} könnte sich daher auf unterschiedliche Dokumente beziehen. Geben Sie ihnen im Quellsystem eindeutige Nummern und exportieren Sie die Dateien erneut.",
   "migration.err_export_no_base": "Das Hauptbuch enthält keine Buchung in der Basiswährung; die Basiswährung lässt sich nicht bestimmen.",
   "migration.err_export_tb_missing": "Keine {label} deckt {years} ab. Fügen Sie die Saldenliste jedes Geschäftsjahres mit einer Spalte pro Monatsende hinzu.",

@@ -152,16 +152,17 @@ def _transfers(ledger: Ledger, src: Source) -> list[CIFBankTransfer]:
 def _lines(postings: list[Posting], currency=lambda p: None) -> list[CIFJournalLine]:
     """Base currency lines; `currency` names a posting's foreign currency when it was booked
     in one, so the foreign amount and the rate it implies travel with the line, when the posting
-    states its amount in that currency."""
+    states its amount in that currency. A foreign amount whose books' amount is zero implies no
+    rate: its line carries none, and the journal boundary refuses it by name."""
     out = []
     for p in postings:
-        if not p.amount:
-            continue
         foreign = currency(p)
         native = {}
         if foreign and p.currency == foreign and p.native:
             native = {"fx_debit": max(p.native, ZERO) or None, "fx_credit": max(-p.native, ZERO) or None,
-                      "fx_currency": foreign, "fx_rate": implied_rate(p.amount, p.native)}
+                      "fx_currency": foreign, "fx_rate": implied_rate(p.amount, p.native) if p.amount else None}
+        elif not p.amount:
+            continue
         out.append(CIFJournalLine(account_external_id=p.account, debit=max(p.amount, ZERO),
                                   credit=max(-p.amount, ZERO), description=p.description,
                                   contact_external_id=p.contact, **native))
@@ -191,7 +192,7 @@ def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
             lines = _lines(postings, _held(book, kept))
             ref = None
             narration = FALLBACK_NARRATION
-        if len(lines) < 2:
+        if not lines:
             continue
         out.append(CIFJournalEntry(**src(source_type, record + JOURNAL_PARTS[part], ref), entry_date=postings[0].date,
                                    narration=narration or None, currency=book.base, fallback=part == "fallback",

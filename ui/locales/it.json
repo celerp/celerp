@@ -4228,6 +4228,7 @@
   "migration.err_export_doc_total": "In {file}, le righe di {number} non danno il totale. Esporta di nuovo.",
   "migration.err_export_account_missing": "Il libro mastro registra su conti assenti dal piano dei conti: {accounts}. Esporta di nuovo il piano includendo i conti archiviati (archived).",
   "migration.err_export_precision": "{where}: {value} ha più cifre decimali di quelle previste per {currency} ({places}). Verifica che la contabilità sia tenuta in {currency}.",
+  "migration.err_export_foreign_only": "Il {date}, {account} avrebbe {amount} senza valore in {base}. Celerp registra ogni importo in valuta estera insieme al suo valore in {base}, quindi questo saldo non può essere importato. Correggilo nella contabilità di origine o scegli un'altra data di passaggio.",
   "migration.err_export_reference_ambiguous": "{contact} ha più documenti con numero {number}, quindi un pagamento, una nota di credito o un report che cita {number} potrebbe riferirsi a documenti diversi. Assegna numeri distinti nell'origine ed esporta nuovamente tutto.",
   "migration.err_export_no_base": "Il libro mastro non contiene registrazioni nella valuta base, quindi non è possibile determinarla.",
   "migration.err_export_tb_missing": "Nessun {label} copre {years}. Aggiungi il bilancio di verifica di ogni esercizio, con una colonna per fine mese.",

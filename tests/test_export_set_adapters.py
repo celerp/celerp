@@ -487,26 +487,50 @@ def _eur_receipt_book(bank_eur: Decimal | None):
     return book
 
 
-@pytest.mark.parametrize("bank_eur, fx", [(Decimal(99), {"fx_currency": "EUR", "fx_debit": None,
-                                                         "fx_credit": Decimal(1), "fx_rate": Decimal("1.1")}),
-                                          (None, {"fx_currency": None, "fx_debit": None, "fx_credit": None,
-                                                  "fx_rate": None})])
-def test_a_foreign_line_carries_the_amount_the_source_states_in_its_currency_and_never_a_made_up_one(bank_eur, fx):
+def test_a_foreign_line_carries_the_amount_the_source_states_in_its_currency_and_never_a_made_up_one():
     """A receipt's remainder on a EUR bank (a fee the source took from it) carries its EUR amount, so the
-    journal boundary posts it. Where the source states no EUR amount on that bank line, none is made up:
-    the remainder carries none, and the boundary refuses that record by name. A EUR journal's line that
-    states no EUR amount is carried in the books' currency alone, never at a rate of 1."""
+    journal boundary posts it. A EUR journal's line that states no EUR amount is carried in the books'
+    currency alone, never at a rate of 1."""
     from celerp.importers.adapters.exports.bundle import Source, _journals
     from celerp.importers.adapters.exports.ledger import build_ledger
 
-    ledger = build_ledger(_eur_receipt_book(bank_eur), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    ledger = build_ledger(_eur_receipt_book(Decimal(99)), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
     entries = _journals(ledger, Source("xero"))
     [bank] = [ln for e in entries if e.fallback for ln in e.lines if ln.account_external_id == "090"]
-    assert (bank.debit, bank.credit) == (Decimal(0), Decimal("1.10"))
-    assert {k: getattr(bank, k) for k in fx} == fx
-    [manual] = [e for e in entries if not e.fallback]
+    assert (bank.debit, bank.credit, bank.fx_currency, bank.fx_debit, bank.fx_credit, bank.fx_rate) == (
+        Decimal(0), Decimal("1.10"), "EUR", None, Decimal(1), Decimal("1.1"))
+    [manual] = [e for e in entries if not e.fallback and e.lines[0].account_external_id == "404"]
     assert [(ln.account_external_id, ln.fx_currency, ln.fx_rate) for ln in manual.lines] == [
         ("404", None, None), ("200", "EUR", Decimal("1.1"))]
+
+
+@pytest.mark.parametrize("bank_base, fee, journal_currency", [
+    (Decimal("108.90"), True, "EUR"),    # a fee left on the bank: the remainder would show
+    (Decimal("110.00"), False, "EUR"),   # the rebuilt base posting matches the source: nothing would show
+    (Decimal("110.00"), False, "USD"),   # a journal kept in USD: its foreign column is not in EUR
+])
+def test_a_settlement_never_derives_a_foreign_bank_amount_the_source_does_not_state(bank_base, fee, journal_currency):
+    """A receipt on a EUR bank whose bank line states no EUR amount is never carried as a settlement
+    moving the bank by EUR derived from the invoice allocation and the base amount, even when the base
+    posting it rebuilds matches the source. Nor is a journal's foreign column read as EUR unless the
+    journal is kept in EUR. The receipt is carried as the journal it is: its bank line states no EUR,
+    so the journal boundary refuses it by name and no unknown EUR becomes money."""
+    from celerp.importers.adapters.exports.bundle import Source, _journals
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    book = _eur_receipt_book(None if journal_currency == "EUR" else Decimal(100))
+    receipt = book.journals[1]
+    receipt.currency = journal_currency
+    receipt.lines[0].amount = bank_base
+    if not fee:
+        del receipt.lines[1]
+    ledger = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    assert "J:2" not in ledger.settlements and "J:2" in ledger.journals
+    [entry] = [e for e in _journals(ledger, Source("xero")) if any(
+        ln.account_external_id == "610" and ln.credit for ln in e.lines)]
+    assert not entry.fallback
+    [bank] = [ln for ln in entry.lines if ln.account_external_id == "090"]
+    assert (bank.debit, bank.fx_currency, bank.fx_debit) == (bank_base, None, None)
 
 
 def _eur_bank_book(stated: bool):
@@ -575,6 +599,45 @@ def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_curren
         assert transfers == {}
         assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), None, 0),
                        ("J:C", Decimal(50), None, 0), ("J:T", Decimal(-110), None, 0), after]
+
+
+def test_an_opening_keeps_a_foreign_bank_balance_whose_books_amount_nets_to_zero():
+    """USD books, a EUR bank: a deposit of EUR 100 / USD 110 and a withdrawal of EUR 110 / USD 110 before
+    the cutover leave EUR -10 at USD 0. The opening keeps that EUR balance, never drops the bank because its
+    books' amount is zero. Celerp keeps a foreign amount only beside its books' amount, so the scan refuses
+    by name rather than migrate the bank at EUR 0; full history carries both journals as they are."""
+    from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+    from celerp.importers.adapters.exports.bundle import Source, _journals
+    from celerp.importers.adapters.exports.ledger import build_ledger
+
+    book = Book("xero", base="USD")
+    for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("300", "Capital", "equity")):
+        book.accounts[a.code] = a
+    D = Decimal
+    book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
+                               [GLLine("090", D(b), D(f), ""), GLLine("300", -D(b), -D(f), "")])
+                     for n, on, b, f in (("A", date(2025, 1, 5), "110", "100"), ("W", date(2025, 1, 6), "-110", "-110"))]
+    from celerp.importers.adapters.exports.ledger import _net
+
+    full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    [bank] = [p for p in _net("open", "opening", date(2025, 1, 31), full.postings, []) if p.account == "090"]
+    assert (bank.amount, bank.native, bank.currency) == (D(0), D(-10), "EUR")
+    assert len(_journals(full, Source("xero"))) == 2
+    with pytest.raises(ScanError) as refused:
+        build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=date(2025, 1, 31)))
+    assert "090 EUR bank" in str(refused.value) and "10.00" in str(refused.value)
+
+
+def test_identical_carried_postings_cancel_before_the_net_judges_its_currency():
+    """A carried posting that states no currency cancels against itself before the net is judged, so it
+    never takes the EUR amount away from a balance every other posting states."""
+    from celerp.importers.adapters.exports.ledger import Posting, _net
+
+    on = date(2025, 1, 5)
+    stated = Posting("J:A", "journal", on, "090", Decimal(110), native=Decimal(100), currency="EUR")
+    unstated = Posting("J:B", "journal", on, "090", Decimal(50))
+    [net] = _net("open", "opening", on, [stated, unstated], [unstated])
+    assert (net.amount, net.native, net.currency) == (Decimal(110), Decimal(100), "EUR")
 
 
 def test_a_document_number_is_found_only_on_its_own_contacts_document():
