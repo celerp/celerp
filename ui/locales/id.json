@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "Lampiran hanya dapat diambil untuk migrasi dari Xero.",
   "migration.xero_att_not_imported": "Ambil lampiran setelah impor selesai.",
   "migration.xero_att_daily_limit": "Batas harian Xero tercapai. Pengambilan berlanjut saat batas direset.",
+  "migration.xero_read_refused": "Xero tidak membagikan {part} kepada pengguna Xero yang masuk. Minta admin organisasi di Xero memberi pengguna itu akses. Celerp mencoba lagi setiap 5 menit dan menyimpan yang sudah dibaca sampai Anda menghentikan pembacaan atau akses Xero berakhir.",
+  "migration.xero_read_blocked": "Celerp tidak dapat membaca {part} dari Xero ({detail}). Celerp mencoba lagi setiap 5 menit dan menyimpan yang sudah dibaca sampai Anda menghentikan pembacaan atau akses Xero berakhir. Jika ini terus terjadi, perbarui Celerp.",
   "migration.xero_att_ended": "Sesi masuk Xero berakhir. Ambil lagi untuk mendapatkan tautan masuk baru.",
   "migration.xero_att_not_imported_doc": "Dokumen ini tidak diimpor ke Celerp.",
   "migration.xero_att_doc_gone": "{file}: dokumen tidak lagi ada di Celerp.",

@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "Los adjuntos solo se pueden obtener en una migración desde Xero.",
   "migration.xero_att_not_imported": "Obtén los adjuntos cuando termine la importación.",
   "migration.xero_att_daily_limit": "Se alcanzó el límite diario de Xero. La obtención continúa cuando se restablezca.",
+  "migration.xero_read_refused": "Xero no comparte {part} con el usuario de Xero que inició sesión. Pida a un administrador de la organización en Xero que le dé acceso a ese usuario. Celerp vuelve a preguntar cada 5 minutos y conserva lo que ya leyó hasta que detenga la lectura o termine el acceso a Xero.",
+  "migration.xero_read_blocked": "Celerp no pudo leer {part} de Xero ({detail}). Celerp vuelve a preguntar cada 5 minutos y conserva lo que ya leyó hasta que detenga la lectura o termine el acceso a Xero. Si sigue ocurriendo, actualice Celerp.",
   "migration.xero_att_ended": "El inicio de sesión en Xero terminó. Vuelve a obtener para recibir un nuevo enlace de inicio de sesión.",
   "migration.xero_att_not_imported_doc": "Este documento no se importó a Celerp.",
   "migration.xero_att_doc_gone": "{file}: el documento ya no existe en Celerp.",

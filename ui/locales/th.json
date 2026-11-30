@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "ดึงไฟล์แนบได้เฉพาะการย้ายข้อมูลจาก Xero เท่านั้น",
   "migration.xero_att_not_imported": "ดึงไฟล์แนบเมื่อการนำเข้าเสร็จสิ้นแล้ว",
   "migration.xero_att_daily_limit": "ถึงขีดจำกัดรายวันของ Xero แล้ว การดึงจะดำเนินต่อเมื่อรีเซ็ต",
+  "migration.xero_read_refused": "Xero ไม่แชร์ {part} กับผู้ใช้ Xero ที่ลงชื่อเข้าใช้ โปรดขอให้ผู้ดูแลขององค์กรใน Xero ให้สิทธิ์เข้าถึงแก่ผู้ใช้นั้น Celerp จะถามใหม่ทุก 5 นาทีและเก็บข้อมูลที่อ่านแล้วไว้จนกว่าคุณจะหยุดการอ่านหรือสิทธิ์เข้าถึง Xero สิ้นสุด",
+  "migration.xero_read_blocked": "Celerp อ่าน {part} จาก Xero ไม่ได้ ({detail}) Celerp จะถามใหม่ทุก 5 นาทีและเก็บข้อมูลที่อ่านแล้วไว้จนกว่าคุณจะหยุดการอ่านหรือสิทธิ์เข้าถึง Xero สิ้นสุด หากยังเกิดขึ้นอีก โปรดอัปเดต Celerp",
   "migration.xero_att_ended": "การลงชื่อเข้าใช้ Xero สิ้นสุดแล้ว ดึงอีกครั้งเพื่อรับลิงก์ลงชื่อเข้าใช้ใหม่",
   "migration.xero_att_not_imported_doc": "เอกสารนี้ไม่ได้ถูกนำเข้าสู่ Celerp",
   "migration.xero_att_doc_gone": "{file}: เอกสารนี้ไม่มีอยู่ใน Celerp แล้ว",

@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "Chỉ có thể lấy tệp đính kèm cho lần chuyển đổi từ Xero.",
   "migration.xero_att_not_imported": "Lấy tệp đính kèm sau khi quá trình nhập hoàn tất.",
   "migration.xero_att_daily_limit": "Đã đạt giới hạn hằng ngày của Xero. Việc lấy sẽ tiếp tục khi giới hạn được đặt lại.",
+  "migration.xero_read_refused": "Xero không chia sẻ {part} với người dùng Xero đã đăng nhập. Hãy nhờ quản trị viên của tổ chức trong Xero cấp quyền truy cập cho người dùng đó. Celerp hỏi lại sau mỗi 5 phút và giữ những gì đã đọc cho đến khi bạn dừng việc đọc hoặc quyền truy cập Xero hết hạn.",
+  "migration.xero_read_blocked": "Celerp không đọc được {part} từ Xero ({detail}). Celerp hỏi lại sau mỗi 5 phút và giữ những gì đã đọc cho đến khi bạn dừng việc đọc hoặc quyền truy cập Xero hết hạn. Nếu lỗi này tiếp diễn, hãy cập nhật Celerp.",
   "migration.xero_att_ended": "Phiên đăng nhập Xero đã kết thúc. Lấy lại để nhận liên kết đăng nhập mới.",
   "migration.xero_att_not_imported_doc": "Tài liệu này chưa được nhập vào Celerp.",
   "migration.xero_att_doc_gone": "{file}: tài liệu không còn tồn tại trong Celerp.",

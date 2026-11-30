@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "添付ファイルはXeroからの移行でのみ取得できます。",
   "migration.xero_att_not_imported": "インポートが完了してから添付ファイルを取得してください。",
   "migration.xero_att_daily_limit": "Xeroの1日の上限に達しました。リセット後に取得を再開します。",
+  "migration.xero_read_refused": "Xero はサインインした Xero ユーザーに {part} を共有しません。Xero の組織の管理者に、そのユーザーへのアクセス権を付与するよう依頼してください。Celerp は 5 分ごとに再度問い合わせ、読み取りを停止するか Xero へのアクセスが終了するまで、読み取った内容を保持します。",
+  "migration.xero_read_blocked": "Celerp は Xero から {part} を読み取れませんでした（{detail}）。Celerp は 5 分ごとに再度問い合わせ、読み取りを停止するか Xero へのアクセスが終了するまで、読み取った内容を保持します。繰り返し発生する場合は Celerp を更新してください。",
   "migration.xero_att_ended": "Xeroのサインインが終了しました。新しいサインインリンクを取得するには、もう一度取得してください。",
   "migration.xero_att_not_imported_doc": "このドキュメントはCelerpにインポートされていません。",
   "migration.xero_att_doc_gone": "{file}: このドキュメントはCelerpにもう存在しません。",

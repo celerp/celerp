@@ -367,12 +367,50 @@ async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_cli
     snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
     assert snapshot["unreadable"] == ["Prepayments"] and snapshot["pages"]["Prepayments"] == []
 
-    # Any other resource refused is not skipped: the fetch waits and reads it again.
-    _, _, other = await _company_owner(real_engine, "other@example.com")
-    relay.status_for = {"Payments": 403}
-    second = await _confirmed(real_client, relay, other)
-    await _advance(second, datetime.now(timezone.utc))
-    assert (await _view(real_client, second, other))["status"] == "fetching"
+
+_UNSUPPORTED = "Unsupported query parameter for this Xero operation."
+
+
+@pytest.mark.parametrize("door, refusal, shown", [
+    ("Xero 403", ("Payments", 403), t("migration.xero_read_refused", part="Payments")),
+    ("Xero 403 on a report", ("Reports/TrialBalance", 403),
+     t("migration.xero_read_refused", part="Reports/TrialBalance")),
+    ("relay 400", ("Payments", httpx.Response(400, json={"detail": _UNSUPPORTED})),
+     t("migration.xero_read_blocked", part="Payments", detail=_UNSUPPORTED)),
+    ("Xero 500", ("Payments", 500), ""),
+    ("relay busy 503", ("Payments", httpx.Response(503, json={"detail": "busy"})), ""),
+    ("no answer", ("down", True), ""),
+])
+async def test_xero_refusal_shown_and_read_kept_until_lifted(real_engine, real_client, relay, data_dir, books, door,
+                                                             refusal, shown):
+    """A refusal asking again will not lift (any 403 outside Overpayments/Prepayments, a
+    relay 4xx) waits with what to do on the page; a failure that may pass (no answer, 5xx)
+    retries quietly. Either way the read keeps its pages and carries on once it is lifted."""
+    from celerp.services import migration_scan_store as store
+    boss, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    resource, answer = refusal
+    if resource == "down":
+        relay.down = True
+    elif isinstance(answer, int):
+        relay.status_for[resource] = answer
+    else:
+        relay.body_for, relay.status_for = {}, {}
+        relay.limit_at[(resource, "1")] = answer
+    now = datetime.now(timezone.utc)
+    for day in (0, 3, 30):  # rounds after the refusal stay as they are, nothing deleted
+        await _advance(fetch_id, now + timedelta(days=day, minutes=10))
+        view = await _view(real_client, fetch_id, headers)
+        assert (view["status"], view["error"]) == (("waiting", shown) if shown else ("fetching", "")), (door, view)
+        if resource != "down":
+            assert store._scans_root().joinpath((await _row(real_engine, fetch_id)).scan_token).exists()
+        if not isinstance(answer, int) or resource == "down":
+            break
+    relay.status_for, relay.down = {}, False
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(days=31))
+    assert done["status"] == "done" and not done["error"], done
+    assert relay.reads == _every_read(books, (now + timedelta(days=31)).date())
+
 
 
 async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, real_client, relay, data_dir):

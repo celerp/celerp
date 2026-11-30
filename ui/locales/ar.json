@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "لا يمكن جلب المرفقات إلا لعملية ترحيل من Xero.",
   "migration.xero_att_not_imported": "اجلب المرفقات بعد انتهاء الاستيراد.",
   "migration.xero_att_daily_limit": "تم بلوغ الحد اليومي لـ Xero. يستمر الجلب عند إعادة تعيينه.",
+  "migration.xero_read_refused": "لا يشارك Xero {part} مع مستخدم Xero الذي سجّل الدخول. اطلب من مسؤول المؤسسة في Xero منح هذا المستخدم حق الوصول. يعيد Celerp الطلب كل 5 دقائق ويحتفظ بما قرأه حتى توقف القراءة أو ينتهي الوصول إلى Xero.",
+  "migration.xero_read_blocked": "تعذّر على Celerp قراءة {part} من Xero ({detail}). يعيد Celerp الطلب كل 5 دقائق ويحتفظ بما قرأه حتى توقف القراءة أو ينتهي الوصول إلى Xero. إذا استمر ذلك، فحدّث Celerp.",
   "migration.xero_att_ended": "انتهى تسجيل الدخول إلى Xero. اجلب مرة أخرى للحصول على رابط تسجيل دخول جديد.",
   "migration.xero_att_not_imported_doc": "لم يتم استيراد هذا المستند إلى Celerp.",
   "migration.xero_att_doc_gone": "{file}: لم يعد المستند موجودًا في Celerp.",

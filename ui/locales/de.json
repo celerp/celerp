@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "Anhänge können nur für eine Migration aus Xero abgerufen werden.",
   "migration.xero_att_not_imported": "Rufen Sie Anhänge ab, sobald der Import abgeschlossen ist.",
   "migration.xero_att_daily_limit": "Das Tageslimit von Xero wurde erreicht. Der Abruf wird fortgesetzt, sobald es zurückgesetzt wird.",
+  "migration.xero_read_refused": "Xero gibt {part} für den angemeldeten Xero-Benutzer nicht frei. Bitten Sie einen Administrator der Organisation in Xero, diesem Benutzer Zugriff darauf zu geben. Celerp fragt alle 5 Minuten erneut und behält das bereits Gelesene, bis Sie das Lesen beenden oder der Xero-Zugriff endet.",
+  "migration.xero_read_blocked": "Celerp konnte {part} nicht aus Xero lesen ({detail}). Celerp fragt alle 5 Minuten erneut und behält das bereits Gelesene, bis Sie das Lesen beenden oder der Xero-Zugriff endet. Wenn das weiter passiert, aktualisieren Sie Celerp.",
   "migration.xero_att_ended": "Die Xero-Anmeldung ist abgelaufen. Rufen Sie erneut ab, um einen neuen Anmeldelink zu erhalten.",
   "migration.xero_att_not_imported_doc": "Dieses Dokument wurde nicht in Celerp importiert.",
   "migration.xero_att_doc_gone": "{file}: Das Dokument existiert in Celerp nicht mehr.",

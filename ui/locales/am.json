@@ -6465,6 +6465,8 @@
   "migration.xero_att_only_xero": "አባሪዎች ሊመጡ የሚችሉት ከXero ለሚደረግ ፍልሰት ብቻ ነው።",
   "migration.xero_att_not_imported": "ማስመጣቱ ካለቀ በኋላ አባሪዎችን ያምጡ።",
   "migration.xero_att_daily_limit": "የXero ዕለታዊ ገደብ ደርሷል። ገደቡ ሲታደስ ማምጣቱ ይቀጥላል።",
+  "migration.xero_read_refused": "Xero {part}ን ለገባው የXero ተጠቃሚ አያጋራም። በXero ውስጥ ያለውን የድርጅቱን አስተዳዳሪ ለዚያ ተጠቃሚ መዳረሻ እንዲሰጥ ይጠይቁ። Celerp በየ5 ደቂቃው እንደገና ይጠይቃል፣ ንባቡን እስኪያቆሙ ወይም የXero መዳረሻ እስኪያበቃ ድረስ ያነበበውን ይይዛል።",
+  "migration.xero_read_blocked": "Celerp {part}ን ከXero ማንበብ አልቻለም ({detail})። Celerp በየ5 ደቂቃው እንደገና ይጠይቃል፣ ንባቡን እስኪያቆሙ ወይም የXero መዳረሻ እስኪያበቃ ድረስ ያነበበውን ይይዛል። ይህ መከሰቱን ከቀጠለ Celerpን ያዘምኑ።",
   "migration.xero_att_ended": "የXero መግቢያ አብቅቷል። ለአዲስ የመግቢያ አገናኝ እንደገና ያምጡ።",
   "migration.xero_att_not_imported_doc": "ይህ ሰነድ ወደ Celerp አልገባም።",
   "migration.xero_att_doc_gone": "{file}: ሰነዱ ከእንግዲህ በCelerp ውስጥ የለም።",

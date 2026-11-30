@@ -462,7 +462,8 @@ class _Fetch:
                     refusable: bool = False) -> httpx.Response:
         """One read through the relay. A Xero limit pauses the fetch until it resets; a
         refusal the relay explains ends it with that reason; a 403 is returned when
-        *refusable*; anything else retries later."""
+        *refusable*; a failure that may pass (no answer, 5xx) retries later; any other
+        refusal waits with the reason shown (refused)."""
         try:
             response = await cloud_entitlement.authenticated_request("GET", path, params=params, total_s=total_s)
         except (httpx.HTTPError, TimeoutError):
@@ -482,9 +483,23 @@ class _Fetch:
                             else _detail(response) or t("migration.xero_att_ended"))
         if response.status_code == 403 and refusable:
             return response
-        if response.status_code != 200:
+        if response.status_code >= 500:
             await self.retry_later()
+        if response.status_code != 200:
+            await self.refused(path, response)
         return response
+
+    async def refused(self, path: str, response: httpx.Response) -> None:
+        """A refusal that asking again will not lift by itself (Xero 403: the signed-in
+        user may not see that part; a relay 4xx): the page shows it with what to do, and
+        the fetch keeps what it read and asks again later, until the owner stops it or
+        the Xero access ends."""
+        segments = path.partition("/api/")[2].split("/")
+        part = "/".join(segments[:2] if segments[0] == "Reports" else segments[:1]) or "Xero"
+        error = t("migration.xero_read_refused", part=part) if response.status_code == 403 \
+            else t("migration.xero_read_blocked", part=part, detail=_detail(response) or response.status_code)
+        await self.save(status="waiting", error=error, next_attempt_at=self.now + timedelta(seconds=RETRY_S))
+        raise _Pause
 
     async def retry_later(self) -> None:
         await self.save(next_attempt_at=self.now + timedelta(seconds=RETRY_S))
