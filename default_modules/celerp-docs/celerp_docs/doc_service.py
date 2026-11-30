@@ -1434,6 +1434,12 @@ def _stripe_day(epoch, tz, what: str) -> str:
     return datetime.fromtimestamp(_stripe_int(epoch, what), tz).date().isoformat()
 
 
+def _stripe_issue_day(obj: dict, issued, tz, what: str) -> str:
+    """The date of issue of a Stripe invoice or credit note: its ``effective_at`` when set
+    (Stripe prints it as the date of issue in place of its own), else ``issued``."""
+    return _stripe_day(obj.get("effective_at") or issued, tz, what)
+
+
 def stripe_invoice_fingerprint(invoice: dict) -> str:
     """The commercial identity of a finalized Stripe invoice: its number, currency, total and
     lines. Stripe keeps these fixed once an invoice is finalized, so a change is listed."""
@@ -1616,7 +1622,8 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
 
             code = _stripe_currency(invoice, "invoice")
             tz = await company_timezone(session, cid)
-            issue = _stripe_day((invoice.get("status_transitions") or {}).get("finalized_at"), tz, "finalize_date")
+            issue = _stripe_issue_day(invoice, (invoice.get("status_transitions") or {}).get("finalized_at"), tz,
+                                     "finalize_date")
             due = (_stripe_day(invoice["due_date"], tz, "due_date")
                    if invoice.get("due_date") is not None else None)
             lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz)
@@ -1708,7 +1715,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             inv = invoice.state
             code = _stripe_currency(note, "credit_note")
             tz = await company_timezone(session, cid)
-            issue = _stripe_day(note.get("created"), tz, "credit_note_date")
+            issue = _stripe_issue_day(note, note.get("created"), tz, "credit_note_date")
             lines, subtotal, tax = _stripe_invoice_lines(note, code, tz)
             ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit_note")
             total = to_stored_float(round_money(subtotal + tax, code))

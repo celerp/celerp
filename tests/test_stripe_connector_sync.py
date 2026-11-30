@@ -1071,3 +1071,36 @@ async def test_refused_unlinked_payment_stays_listed(stripe_company):
     assert second.ok and [a["id"] for a in second.attention] == ["pi_else"], second.attention
     assert [a["object_id"] for a in co.relay.adopted] == ["pi_else"]
 
+
+
+async def test_stripe_change_to_an_invoice_from_before_import_from_imports_nothing(stripe_company):
+    # Import-from bounds what Stripe sync brings in: an invoice created before it stays out
+    # when Stripe later pays or edits it, and one created after it still follows its changes.
+    co = stripe_company
+    await turned_on(co)
+    old = invoice("in_old", number="EX-0001", status="open", finalized="2025-12-20T10:00:00")
+    new = invoice("in_new", number="EX-0002", status="open")
+    co.relay.add(old, new)
+    assert reasons(await sync(co)) == []
+    assert await doc_of(co, "in_old") is None and await doc_of(co, "in_new") is not None
+    co.relay.change("invoice.paid", invoice("in_old", number="EX-0001", finalized="2025-12-20T10:00:00"))
+    co.relay.change("invoice.paid", invoice("in_new", number="EX-0002"))
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert await doc_of(co, "in_old") is None
+    assert (await doc_of(co, "in_new"))["status"] == "paid"
+
+
+async def test_stripe_effective_date_is_the_date_of_issue(stripe_company):
+    # Stripe prints effective_at, when set, as the date of issue of an invoice or credit note,
+    # so the imported document carries that date, not the day Stripe finalized or created it.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add({**invoice("in_eff", amount=10000), "effective_at": epoch("2026-02-15T10:00:00")})
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert (await doc_of(co, "in_eff"))["issue_date"] == "2026-02-15"
+    co.relay.change("credit_note.created", {**_credit_note("in_eff"), "effective_at": epoch("2026-03-10T10:00:00")})
+    assert reasons(await sync(co)) == []
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    assert [n["issue_date"] for n in notes] == ["2026-03-10"]

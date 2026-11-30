@@ -101,6 +101,15 @@ def _watermark(since: datetime | None) -> datetime | None:
     return since - _EVENT_OVERLAP
 
 
+def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
+    """Whether a changed object is one Stripe sync brings in: created on or after import-from,
+    as the lists read them. A customer change follows the contact imported for it, so it is
+    never bounded by date."""
+    if obj.get("object") == "customer" or orders_from is None:
+        return True
+    return int(obj.get("created") or 0) >= orders_from.timestamp()
+
+
 def _failed(result: SyncResult, exc: httpx.HTTPError) -> SyncResult:
     """A relay or Stripe failure fails the run. It produced no attention list (None), so the
     last run's list stands and is retried by the next run that reads Stripe."""
@@ -232,7 +241,8 @@ class StripeConnector(ConnectorBase):
     async def _pull(self, entity: SyncEntity, resource: str, since: datetime | None,
                     orders_from: datetime | None) -> tuple[SyncResult, list[dict[str, Any]]]:
         """What changed in one Stripe resource since the watermark ``since``: objects created
-        since then from the resource's list, changes to older ones from Stripe's event list.
+        since then from the resource's list, changes to older ones created since ``orders_from``
+        from Stripe's event list.
         Stripe keeps events for 30 days, so with no watermark, or one too old for the events
         to cover, every object created since ``orders_from`` is read again. A relay or Stripe
         failure fails the run, which keeps the watermark. Returns the run's result and the
@@ -247,7 +257,8 @@ class StripeConnector(ConnectorBase):
                         catalog_refusal(_RELISTED, date=orders_from.date()) if orders_from
                         else catalog_refusal(_RELISTED_ALL))})
             else:
-                objects = await self._list(resource, start) + await self._changed(resource, start, result)
+                objects = await self._list(resource, start) + [
+                    o for o in await self._changed(resource, start, result) if _imports_from(o, orders_from)]
         except httpx.HTTPError as exc:
             return _failed(result, exc), []
         return result, list({o["id"]: o for o in objects}.values())
