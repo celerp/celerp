@@ -2742,10 +2742,14 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                     validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"])
                     new_qty = float(new_qty_raw)
                     if is_weight_unit(current_sell_by, unit_map):
+                        # Sold by weight: the quantity is the net weight, in the sell unit.
                         payload.fields_changed["weight"] = {
                             "old": row.state.get("weight"),
                             "new": new_qty,
                         }
+                        if row.state.get("weight_unit") != current_sell_by:
+                            payload.fields_changed["weight_unit"] = {
+                                "old": row.state.get("weight_unit"), "new": current_sell_by}
                     elif is_pieces_unit(current_sell_by, unit_map):
                         old_pieces = (row.state.get("attributes") or {}).get("pieces")
                         payload.fields_changed["pieces"] = {
@@ -2810,6 +2814,9 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 if is_weight_unit(new_sell_by, _sync_unit_map):
                     new_qty = _sync_row.state.get("weight")   # may be None — quantity is unknown until user sets it
                     payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
+                    # The weight now reads in the sell unit; no conversion, the user sets the quantity.
+                    payload.fields_changed["weight_unit"] = {
+                        "old": _sync_row.state.get("weight_unit"), "new": new_sell_by}
                 elif is_pieces_unit(new_sell_by, _sync_unit_map):
                     raw_pieces = (_sync_row.state.get("attributes") or {}).get("pieces")
                     new_qty = int(raw_pieces) if raw_pieces is not None else None
@@ -4078,6 +4085,11 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         child_data["weight_unit"] = payload.child_weight_unit
     if payload.child_pieces is not None:
         child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}
+    if is_weight_unit(payload.child_sell_by, _transform_unit_map):
+        # Sold by weight, the child's net weight is its quantity in its sell unit, never the
+        # parent's unit carried over.
+        child_data["weight"] = payload.child_quantity
+        child_data["weight_unit"] = payload.child_sell_by
     # A Default Sell Qty the child's unit cannot hold is not carried over (never rounded):
     # the child scans its unit's default, and the result says which setting was left behind.
     notices = []
@@ -4494,8 +4506,12 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
             status_code=422,
             detail=t("inventory.err_merge_units", units=", ".join(display_unit(u) for u in sorted(sell_units))),
         )
+    # An item sold by weight reads its net weight in its sell unit, as the UI shows it, so a
+    # stale stored weight_unit from an earlier release cannot block the merge.
+    _merge_unit_map = {u["name"]: u for u in await _get_company_units(session, company_id)}
     weight_units = {
-        str(p.state.get("weight_unit") or "").strip()
+        str((p.state.get("sell_by") if is_weight_unit(p.state.get("sell_by"), _merge_unit_map)
+             else p.state.get("weight_unit")) or "").strip()
         for p in source_projections if p.state.get("weight") not in (None, "")
     }
     weight_units.discard("")
