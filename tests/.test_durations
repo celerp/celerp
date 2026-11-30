@@ -32655,5 +32655,15 @@
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_order": 2.9173398988787085,
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_failure_of_a_payout_made_before_the_opening_date_is_listed": 0.8935370869003236,
     "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_refund_of_a_payment_inside_the_opening_figure_is_listed": 0.9038855819962919,
-    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_sync_now_imports_the_agreement_onto_its_earlier_invoice": 1.386095497990027
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_sync_now_imports_the_agreement_onto_its_earlier_invoice": 1.386095497990027,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[adjustment]": 2.6763303698971868,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[adjustment_reinstated]": 1.4824590340722352,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[payment_refund]": 1.3810874843038619,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[payout]": 1.5529027706943452,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[payout_cancel]": 1.3639893557410687,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[payout_failure]": 1.247643142938614,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[refund]": 1.5273583489470184,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[refund_failure]": 1.5519177322275937,
+    "tests/test_stripe_balance_carried.py::test_a_carried_move_without_a_fee_neither_posts_nor_lists": 0.9332264030817896,
+    "tests/test_stripe_balance_carried.py::test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount": 1.1540491408668458
 }
