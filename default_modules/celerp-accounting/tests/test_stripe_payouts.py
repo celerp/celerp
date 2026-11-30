@@ -692,10 +692,14 @@ async def test_balance_moves_inside_the_opening_figure_post_and_list_nothing(
 
 async def test_charges_whose_payment_is_not_in_celerp_are_listed_and_holds_skipped(
         stripe_company, accounting_running, monkeypatch):
+    # A hold moves nothing, whatever its currency: one in a currency the Stripe bank does not
+    # hold is skipped too, not listed as a currency the bank cannot take.
     co = stripe_company
     stripe_bank, _operating = await _setup(co, monkeypatch)
+    holds = ("payout_minimum_balance_hold", "payment_network_reserve_hold")
     co.relay.balance_transactions = [balance_txn(f"txn_{kind}", net, FEE, kind=kind) for kind, net in (
-        ("charge", 5000), ("payment", 2500), ("payout_minimum_balance_hold", 0), ("payment_network_reserve_hold", 0))]
+        ("charge", 5000), ("payment", 2500), *((kind, 0) for kind in holds))] + [
+        balance_txn(f"txn_eur_{kind}", 0, FEE, currency="eur", kind=kind) for kind in holds]
     assert await _listed(co) == ["charge 50.00 USD 2026-03-05", "payment 25.00 USD 2026-03-05"]
     assert await _balance(co, stripe_bank) == 0
 
