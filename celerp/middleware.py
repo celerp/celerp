@@ -335,13 +335,29 @@ class DrainMiddleware:
         await self.app(scope, receive, send)
 
 
+class _Token(str):
+    """A NaN or Infinity token of a JSON body, kept as written until its field is known."""
+
+
+def _non_finite(value, where: str = "") -> tuple[str, str] | None:
+    """The field and token of the first NaN or Infinity token in a parsed JSON body, or None."""
+    if isinstance(value, _Token):
+        return where, value
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, item in items:
+        if found := _non_finite(item, f"{where}.{key}" if where else str(key)):
+            return found
+    return None
+
+
 class OlderStockMiddleware:
     """Read a write request's body once: refuse a number in it that a float would change, then
     run the request, once more after placing older stock it was refused for.
 
     A JSON body's numbers are read from their text (money.typed_float) before any route reads
     them as floats, so a figure no float keeps exactly (99999999999999.99) is refused naming it
-    as typed, never stored as a neighbouring figure. A body that is not JSON is the route's to
+    as typed, never stored as a neighbouring figure, and a NaN or Infinity token is refused
+    naming its field. A body that is not JSON is the route's to
     answer.
 
     A request refused only because a lot it needs records no inventory account yet
@@ -374,7 +390,9 @@ class OlderStockMiddleware:
             more = message.get("more_body", False)
         body = b"".join(body)
         try:
-            json.loads(body, parse_float=typed_float, parse_constant=typed_float)
+            if found := _non_finite(json.loads(body, parse_float=typed_float, parse_constant=_Token)):
+                from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+                raise refused(422, "migration.err_export_number", where=found[0] or "body", value=found[1])
         except HTTPException as refusal:
             await error_response(Request(scope), refusal.status_code, refusal.detail)(scope, receive, send)
             return

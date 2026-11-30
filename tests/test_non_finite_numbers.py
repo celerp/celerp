@@ -35,10 +35,11 @@ async def test_local_client_refuses_non_finite_numbers(value):
 
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
 async def test_a_request_body_non_finite_token_is_refused_before_any_route(client, token):
-    """JSON allows NaN and Infinity tokens; the body reader refuses them as invalid input."""
-    r = await client.post("/docs", content=('{"doc_type": "invoice", "total": %s}' % token).encode(),
+    """JSON allows NaN and Infinity tokens; the body reader refuses them naming the field."""
+    r = await client.post("/docs", content=('{"doc_type": "invoice", "lines": [{"total": %s}]}' % token).encode(),
                           headers={"content-type": "application/json"})
-    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "error.invalid_input"
+    assert r.status_code == 422 and r.json()["detail"]["message"] == t(
+        "migration.err_export_number", where="lines.0.total", value=token)
 
 
 @pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "Infinity", "1e309"])
