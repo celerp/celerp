@@ -2209,8 +2209,8 @@ def _year_end_books(books: list[dict]) -> FT:
 
 
 def _fair_value(value: str) -> str | None:
-    """A fair value as written in a file, read as money text (money.money_number: spaces and
-    thousands commas allowed, a decimal comma never read as another number); None if it is not
+    """A fair value as written in a file, read as money text (money.money_number: thousands
+    grouped in threes by commas or spaces, a decimal comma never read as another number); None if it is not
     an amount of zero or more."""
     amount = money_number(str(value))
     return str(amount) if amount is not None and amount >= 0 else None
