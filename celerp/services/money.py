@@ -268,7 +268,8 @@ def checked_exchange_rate(v: _MoneyInput) -> Decimal:
     the mirror image of the document. ValueError rather than HTTPException so the
     free-form doors (a patch envelope, a form field) can phrase the 422 in the
     caller's own words, and so an unparseable value comes back as one failure
-    rather than as an ArithmeticError nobody expected. A rate sent as text is read by
+    rather than as an ArithmeticError nobody expected (rounding one too large to write out
+    is that failure too). A rate sent as text is read by
     money_number, as every typed figure is: "12_50", "1e3" or "nan" is no rate. A writer
     that passes a rate on as text writes it out in plain digits (format(rate, "f")).
     """
@@ -281,7 +282,10 @@ def checked_exchange_rate(v: _MoneyInput) -> Decimal:
         raise ValueError(f"must be a number, not {v!r}") from exc
     if not rate.is_finite() or rate <= 0:
         raise ValueError(f"must be greater than zero, not {v}")
-    stored = round_exchange_rate(rate)
+    try:
+        stored = round_exchange_rate(rate)
+    except ArithmeticError as exc:  # finite, but past the digits rounding writes out (1e300)
+        raise ValueError(f"must be a number rounding can write out, not {v}") from exc
     if stored <= 0:
         raise ValueError(
             f"must be greater than zero at {EXCHANGE_RATE_DP} decimal places, not {v}"

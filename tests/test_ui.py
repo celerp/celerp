@@ -14986,7 +14986,7 @@ class TestDocumentsOverhaul:
             r = await ui_client.get("/lists/list:L-001/print?layout=commercial_invoice")
         assert r.status_code == 422
         content = r.content.decode()
-        assert "layout is only valid for shipping documents" in content
+        assert "This print layout is for delivery notes only." in content
         assert "Error:" not in content
 
     @pytest.mark.asyncio

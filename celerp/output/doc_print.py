@@ -31,6 +31,7 @@ from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
 from ui.components.encode import safe_url, to_markup
+from ui.i18n import t
 
 EMPTY = "--"
 
@@ -307,10 +308,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     list_type = (doc.get("list_type") or DEFAULT_LIST_TYPE) if doc_type == "list" else ""
     list_type = "quotation" if list_type == "quote" else list_type
     is_shipping = doc_type == "list" and doc.get("list_type") == SHIPPING_LIST_TYPE
-    if layout is not None and not is_shipping:
-        raise ValueError("layout is only valid for shipping documents")
-    if layout is not None and layout not in ("delivery_note", "commercial_invoice"):
-        raise ValueError(f"Unknown shipping layout: {layout}")
+    if layout is not None and (not is_shipping or layout not in ("delivery_note", "commercial_invoice")):
+        raise ValueError(t("documents.err_print_layout"))
     ship_layout = (layout or "delivery_note") if is_shipping else None
     doc_number = doc.get("doc_number") or doc.get("ref_id") or entity_id
     source_doc_refs = [s.split(":", 1)[1] if ":" in s else s

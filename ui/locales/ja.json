@@ -2608,6 +2608,7 @@
   "documents.tip_convert_quote_memo": "この見積書をメモに変換し、請求書発行前に商品を試供品として出荷します。",
   "documents.tip_create_credit_note": "この請求書からクレジットメモを作成します。請求書の明細が自動入力されます。",
   "documents.tip_create_shipping_doc": "この文書の明細から納品書を作成します。納品書（価格なし）または通関用のコマーシャルインボイスとして印刷できます。",
+  "documents.err_print_layout": "この印刷レイアウトは納品書専用です。納品書は納品書またはコマーシャルインボイスとして印刷できます。",
   "documents.tip_duplicate_list": "この文書の取引先と明細を利用して、新しい下書きを作成します。注記や取引条件などは別途入力してください。",
   "documents.tip_eye_customs": "この項目をカタログで開く（HSコードと原産地はカタログに記載されています）。",
   "documents.tip_finalize_list": "この{word}を確定し、その内容をロックして、送信、変換、または処理ができるようにする。",

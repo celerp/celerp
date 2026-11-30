@@ -2609,6 +2609,7 @@
   "documents.tip_convert_quote_memo": "Transformer ce devis en note de service afin que les marchandises soient expédiées pour validation avant facturation.",
   "documents.tip_create_credit_note": "Créez un avoir à partir de cette facture. Ses lignes seront préremplies avec celles de la facture.",
   "documents.tip_create_shipping_doc": "Créez un bon de livraison à partir des lignes de ce document. Imprimez-le comme bon de livraison (sans prix) ou comme facture commerciale pour la douane.",
+  "documents.err_print_layout": "Cette mise en page d'impression est réservée aux bons de livraison. Un bon de livraison s'imprime comme bon de livraison ou comme facture commerciale.",
   "documents.tip_duplicate_list": "Créez un nouveau brouillon avec le contact et les lignes de ce document. Vous devrez renseigner les notes, les conditions et les autres détails.",
   "documents.tip_eye_customs": "Ouvrir cet article dans le catalogue (le code SH et l’origine s’y trouvent)",
   "documents.tip_finalize_list": "Finaliser ce {word} et verrouiller son contenu afin qu’il puisse être envoyé, converti ou traité.",

@@ -2608,6 +2608,7 @@
   "documents.tip_convert_quote_memo": "Ubah penawaran ini menjadi memo agar barang dapat dikirim setelah mendapat persetujuan sebelum difaktur.",
   "documents.tip_create_credit_note": "Buat nota kredit dari faktur ini. Baris nota kredit akan otomatis diisi dengan item dari faktur.",
   "documents.tip_create_shipping_doc": "Buat surat jalan dari baris dokumen ini. Cetak sebagai Surat Jalan (tanpa harga) atau Faktur Komersial untuk bea cukai.",
+  "documents.err_print_layout": "Tata letak cetak ini hanya untuk surat jalan. Surat jalan dicetak sebagai Surat Jalan atau Faktur Komersial.",
   "documents.tip_duplicate_list": "Buat draf baru dengan kontak dan baris dari dokumen ini. Catatan, ketentuan, dan detail lain perlu Anda isi.",
   "documents.tip_eye_customs": "Buka item ini di katalog (kode HS dan asal tercantum di sana)",
   "documents.tip_finalize_list": "Selesaikan {word} ini dan kunci isinya agar dapat dikirim, dikonversi, atau ditindaklanjuti.",

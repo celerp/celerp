@@ -21,10 +21,12 @@ import bank_statement_helpers as B
 
 _CURRENCIES = {"KWD": 3, "JPY": 0, "EUR": 2}
 _BOOKS = (0.01, 1.0, 123.45, 900000000000000.0, 999999999999999.0, 1e14)
+# Typed rates: an ordinary one, and finite ones too large to round to a stored rate.
+_TYPED = (1.0, 1.0, 1e108, 1e120, 1e300)
 
 
-def _cases(seed: int, count: int) -> list[tuple[float, str, float, str]]:
-    """(books amount, currency, foreign amount, rate kind) near the bounds, seeded."""
+def _cases(seed: int, count: int) -> list[tuple[float, str, float, str, float]]:
+    """(books amount, currency, foreign amount, rate kind, typed rate) near the bounds, seeded."""
     rng = random.Random(seed)
     out = []
     for _ in range(count):
@@ -32,7 +34,7 @@ def _cases(seed: int, count: int) -> list[tuple[float, str, float, str]]:
         unit = 10.0 ** -dp
         books = rng.choice(_BOOKS + (round(rng.uniform(0.01, 1e6), 2),))
         foreign = rng.choice((unit, 1.0, 1e14, 999999999999999.0, round(rng.uniform(unit, 1e6), dp)))
-        out.append((books, currency, foreign, rng.choice(("none", "implied", "typed"))))
+        out.append((books, currency, foreign, rng.choice(("none", "implied", "typed")), rng.choice(_TYPED)))
     return out
 
 
@@ -57,12 +59,13 @@ async def _emit(session, co, lines: list[dict]) -> str:
 
 async def _accepted(session, co, lines: list[dict]) -> str | None:
     """The entry id when the boundary accepts ``lines``, None when it refuses them as a person's
-    error would be refused (a 422 or the event schema's refusal)."""
+    error would be refused (a keyed 422 or the event schema's refusal)."""
     try:
         return await _emit(session, co, lines)
     except (HTTPException, ValidationError) as exc:
         await session.rollback()
-        assert getattr(exc, "status_code", 422) == 422, exc
+        if isinstance(exc, HTTPException):
+            assert exc.status_code == 422 and isinstance(exc.detail, dict) and exc.detail.get("message_key"), exc
         return None
 
 
@@ -78,8 +81,8 @@ async def test_an_accepted_entry_reverses_and_copies_with_the_rate_it_stored(cli
 
     co = await B.company(client)
     accepted = 0
-    for books, currency, foreign, kind in _cases(20261130, 60):
-        rate = {"none": None, "typed": 1.0,
+    for books, currency, foreign, kind, typed_rate in _cases(20261130, 60):
+        rate = {"none": None, "typed": typed_rate,
                 "implied": float(Decimal(str(books)) / Decimal(str(foreign)))}[kind]
         je = await _accepted(session, co, _lines(books, currency, foreign, rate))
         if je is None:

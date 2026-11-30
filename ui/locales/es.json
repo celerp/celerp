@@ -2608,6 +2608,7 @@
   "documents.tip_convert_quote_memo": "Convierte este presupuesto en una nota para que la mercancía se envíe a prueba antes de facturarla.",
   "documents.tip_create_credit_note": "Cree una nota de crédito desde esta factura. Sus líneas se rellenarán con las de la factura.",
   "documents.tip_create_shipping_doc": "Cree un albarán a partir de las líneas de este documento. Imprímalo como albarán (sin precios) o como factura comercial para aduanas.",
+  "documents.err_print_layout": "Este diseño de impresión es solo para albaranes de entrega. Un albarán se imprime como albarán de entrega o como factura comercial.",
   "documents.tip_duplicate_list": "Cree un nuevo borrador con el contacto y las líneas de este documento. Tendrá que introducir las notas, condiciones y demás datos.",
   "documents.tip_eye_customs": "Abrir este artículo en el catálogo (allí figuran el código HS y el origen)",
   "documents.tip_finalize_list": "Finalizar este {word} y bloquear su contenido para que pueda enviarse, convertirse o procesarse.",

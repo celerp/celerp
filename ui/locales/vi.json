@@ -2608,6 +2608,7 @@
   "documents.tip_convert_quote_memo": "Chuyển báo giá này thành bản ghi nhớ để hàng hóa được xuất ra để phê duyệt trước khi lập hóa đơn.",
   "documents.tip_create_credit_note": "Tạo phiếu ghi có từ hóa đơn này. Các dòng sẽ được điền sẵn theo các dòng trên hóa đơn.",
   "documents.tip_create_shipping_doc": "Tạo phiếu giao hàng từ các dòng của chứng từ này. In dưới dạng Phiếu giao hàng (không có giá) hoặc Hóa đơn thương mại để làm thủ tục hải quan.",
+  "documents.err_print_layout": "Bố cục in này chỉ dành cho phiếu giao hàng. Phiếu giao hàng được in dưới dạng Phiếu giao hàng hoặc Hóa đơn thương mại.",
   "documents.tip_duplicate_list": "Tạo bản nháp mới với liên hệ và các dòng của chứng từ này. Bạn cần tự điền ghi chú, điều khoản và các chi tiết khác.",
   "documents.tip_eye_customs": "Mở mặt hàng này trong danh mục (mã HS và nguồn gốc được lưu tại đó)",
   "documents.tip_finalize_list": "Hoàn tất {word} này và khóa nội dung của nó để có thể gửi, chuyển đổi hoặc thực hiện các thao tác tiếp theo.",

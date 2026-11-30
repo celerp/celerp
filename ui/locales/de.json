@@ -2609,6 +2609,7 @@
   "documents.tip_convert_quote_memo": "Wandeln Sie dieses Angebot in ein Memo um, damit die Ware vor der Rechnungsstellung zur Freigabe versandt wird.",
   "documents.tip_create_credit_note": "Erstellen Sie aus dieser Rechnung eine Gutschrift. Ihre Positionen werden automatisch mit den Rechnungspositionen gefüllt.",
   "documents.tip_create_shipping_doc": "Erstellen Sie einen Lieferschein aus den Positionen dieses Dokuments. Drucken Sie ihn als Lieferschein (ohne Preise) oder als Handelsrechnung für den Zoll.",
+  "documents.err_print_layout": "Dieses Drucklayout gilt nur für Lieferscheine. Ein Lieferschein wird als Lieferschein oder als Handelsrechnung gedruckt.",
   "documents.tip_duplicate_list": "Erstellen Sie einen neuen Entwurf mit Kontakt und Positionen dieses Dokuments. Notizen, Bedingungen und weitere Angaben müssen Sie ergänzen.",
   "documents.tip_eye_customs": "Öffnen Sie diesen Artikel im Katalog (HS-Code und Herkunft sind dort hinterlegt).",
   "documents.tip_finalize_list": "Schließen Sie dieses {word} ab und sperren Sie dessen Inhalt, damit es versendet, konvertiert oder bearbeitet werden kann.",
