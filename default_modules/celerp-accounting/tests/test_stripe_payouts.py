@@ -690,18 +690,87 @@ async def test_balance_moves_inside_the_opening_figure_post_and_list_nothing(
     assert await _balance(co, stripe_bank) == 0
 
 
-async def test_balance_moves_other_imports_carry_are_skipped(stripe_company, accounting_running, monkeypatch):
+async def test_balance_moves_the_orders_sync_carries_are_skipped(stripe_company, accounting_running, monkeypatch):
     co = stripe_company
     stripe_bank, _operating = await _setup(co, monkeypatch)
-    moves = [balance_txn(f"txn_{kind}", net, FEE, kind=kind) for kind, net in (
-        ("charge", 5000), ("payment", 2500), ("refund", -1000), ("payment_refund", -500), ("payout", -4000),
-        ("payout_cancel", 4000), ("payout_failure", 4000), ("payout_minimum_balance_hold", 0),
-        ("payment_network_reserve_hold", 0))]
-    moves.append({**balance_txn("txn_dispute", -2000, FEE, kind="adjustment"), "source": "dp_1"})
-    co.relay.balance_transactions = moves
+    co.relay.balance_transactions = [balance_txn(f"txn_{kind}", net, FEE, kind=kind) for kind, net in (
+        ("charge", 5000), ("payment", 2500), ("payout_minimum_balance_hold", 0), ("payment_network_reserve_hold", 0))]
     result = await sync(co, "journals")
     assert result.ok and not result.attention and result.created == 0, reasons(result)
     assert await _balance(co, stripe_bank) == 0
+
+
+def _move(tid: str, net: int, kind: str, source: str, at: str = FEE) -> dict:
+    return {**balance_txn(tid, net, at, kind=kind), "source": source}
+
+
+async def _listed(co) -> list[str]:
+    result = await sync(co, "journals")
+    assert result.ok, reasons(result)
+    return sorted(e["label"] for e in result.attention if not e.get("reconciled"))
+
+
+async def test_refund_of_a_payment_inside_the_opening_figure_is_listed(stripe_company, accounting_running,
+                                                                      monkeypatch):
+    # A payment of 02-20 is inside the opening figure; its 03-05 refund leaves Stripe and is
+    # in no import, so the books would hold 10.00 more than Stripe unless a person records it.
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [_move("txn_rf", -1000, "refund", "re_old"),
+                                     _move("txn_pr", -500, "payment_refund", "pyr_old"),
+                                     _move("txn_dp", -2000, "adjustment", "dp_old")]
+    assert await _listed(co) == ["adjustment -20.00 USD 2026-03-05", "payment_refund -5.00 USD 2026-03-05",
+                                 "refund -10.00 USD 2026-03-05"]
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_failure_of_a_payout_made_before_the_opening_date_is_listed(stripe_company, accounting_running,
+                                                                         monkeypatch):
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.add(payout("po_old", amount=5000, created="2026-02-27T03:00:00", arrival="2026-03-02T00:00:00",
+                        status="failed"))
+    co.relay.balance_transactions = [_move("txn_pf", 5000, "payout_failure", "po_old", "2026-03-04T03:00:00")]
+    assert await _listed(co) == ["payout_failure 50.00 USD 2026-03-04"]
+    assert (await _balance(co, stripe_bank), await _balance(co, operating)) == (0, 0)
+
+
+async def test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_order(
+        stripe_company, accounting_running, monkeypatch):
+    # The moves are listed while their sources are not in Celerp, and drop off once the
+    # payout posts, the refund and its failure post and the dispute step is recorded, never
+    # posting twice.
+    from celerp.events.engine import emit_event
+    from celerp.services.payments import receive_refund
+    from celerp.db import SessionLocal
+
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [_move("txn_po", -5000, "payout", "po_1"),
+                                     _move("txn_pf", 5000, "payout_failure", "po_1"),
+                                     _move("txn_rf", -1000, "refund", "re_1"),
+                                     _move("txn_rff", 1000, "refund_failure", "re_1"),
+                                     _move("txn_dp", -2000, "adjustment", "dp_1")]
+    assert len(await _listed(co)) == 5
+
+    co.relay.change("payout.created", payout("po_1", amount=5000, created=FEE))
+    assert (await sync(co, "journals")).ok
+    co.relay.change("payout.failed", payout("po_1", amount=5000, created=FEE, status="failed"))
+    # A refund kept with the unmatched payments is not in the books: still listed.
+    assert await receive_refund({"company_id": str(co.cid), "entity_id": "doc:missing", "reference": "pi_1",
+                                 "refund_id": "re_1", "transition": "applied", "cycle": 1, "amount_minor": 1000,
+                                 "currency": "usd", "occurred_at": "2026-03-05T03:00:00+00:00"})
+    assert await _listed(co) == ["adjustment -20.00 USD 2026-03-05", "refund -10.00 USD 2026-03-05",
+                                 "refund_failure 10.00 USD 2026-03-05"]
+    async with SessionLocal() as session:
+        for key in ("stripe-refund:re_1:1:applied", "stripe-refund:re_1:1:reversed",
+                    "stripe-dispute:dp_1:needs_response"):
+            await emit_event(session, company_id=co.cid, entity_id="doc:missing", entity_type="doc",
+                             event_type="doc.updated", data={"fields_changed": {}}, actor_id=None,
+                             location_id=None, source="payment", idempotency_key=key)
+        await session.commit()
+    assert await _listed(co) == []
+    assert (await _balance(co, stripe_bank), await _balance(co, operating)) == (0, 0)
 
 
 async def test_balance_move_not_posted_is_listed_until_marked(stripe_company, accounting_running, monkeypatch):

@@ -71,13 +71,10 @@ _PAID_OUTSIDE = "connectors.stripe_paid_outside"
 _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
 _BALANCE_UNPOSTED = "connectors.stripe_balance_unposted"
 
-# Balance moves another import already brings to Celerp, so _balance_moves neither posts nor
-# lists them: a charge, payment or refund (the invoice and unlinked-payment adoption, whose
-# refunds the relay delivers), a payout and its reversal (record_stripe_payout), and an
-# adjustment whose source is a dispute (post_dispute_adjustment, step by step).
-_BALANCE_CARRIED = frozenset({"charge", "payment", "refund", "payment_refund",
-                              "payout", "payout_cancel", "payout_failure"})
-_DISPUTE_PREFIX = "dp_"
+# Balance moves the orders sync brings to Celerp, so _balance_moves neither posts nor lists
+# them: a charge or payment (the invoice and unlinked-payment adoption). A refund, payout or
+# dispute step is carried only once its source is in Celerp (record_stripe_balance_move).
+_BALANCE_CARRIED = frozenset({"charge", "payment"})
 # Holds Stripe reports with a net of 0: the reported balance does not move, so there is
 # nothing to post or list (their release is a move and is listed).
 _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
@@ -91,11 +88,9 @@ def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
 
 
 def balance_move_skipped(move: dict[str, Any]) -> bool:
-    """Whether a Stripe balance move is carried by another import or does not change the
+    """Whether a Stripe balance move is carried by the orders sync or does not change the
     reported balance, so the sync neither posts nor lists it."""
     kind = move.get("type")
-    if kind == "adjustment":
-        return str(move.get("source") or "").startswith(_DISPUTE_PREFIX)
     return kind in _BALANCE_CARRIED or kind in _NO_BALANCE_EFFECT
 
 
@@ -555,8 +550,8 @@ class StripeConnector(ConnectorBase):
         return await _upsert.record_stripe_payout(ctx.company_id, payout), None
 
     @needs_modules("celerp-accounting")
-    async def _balance_move(self, ctx: ConnectorContext, move: dict[str, Any],
-                            result: SyncResult) -> tuple[str, None]:
+    async def _balance_move(self, ctx: ConnectorContext, move: dict[str, Any], result: SyncResult,
+                            was: dict[str, Any]) -> tuple[str, None]:
         from celerp.services.payments import from_stripe_amount
 
         outcome, day = await _upsert.record_stripe_balance_move(ctx.company_id, move)
@@ -565,29 +560,31 @@ class StripeConnector(ConnectorBase):
         kind, currency, net = str(move["type"]), str(move["currency"]).upper(), int(move["net"])
         amount = f"{'-' if net < 0 else ''}{from_stripe_amount(abs(net), currency)}"
         result.attention.append({
-            "id": move["id"], "signature": move["id"], **_kept_move(move),
+            **was, "id": move["id"], "signature": move["id"], **_kept_move(move),
             "label": f"{kind} {amount} {currency} {day}",
             "reason": catalog_refusal(_BALANCE_UNPOSTED, kind=kind)})
         return "noop", None
 
     async def _balance_moves(self, ctx: ConnectorContext, since: datetime | None,
                              orders_from: datetime | None, result: SyncResult) -> SyncResult:
-        """Every Stripe balance move since the payouts' watermark that no other import carries
-        (balance_move_skipped): a fee posts, any other is listed for a person to record
+        """Every Stripe balance move since the payouts' watermark that the orders sync does not
+        carry (balance_move_skipped): a fee posts, any other is listed for a person to record
         (record_stripe_balance_move). Balance transactions have no change events and never
-        change, so they are listed directly; a listed one stays as it was carried (Mark
-        reconciled kept), and one that failed is retried from what its entry kept."""
+        change, so they are listed directly. One marked reconciled stays as it was; any other
+        listed or failed one is tried again from what its entry kept, so one whose source has
+        come into Celerp since drops off."""
         start = _watermark(since)
         try:
             moves = await self._list("balance_transactions", start if start is not None else orders_from)
         except httpx.HTTPError as exc:
             return _failed(result, exc)
         carried = [e for e in result.attention if str(e.get("id") or "").startswith("txn_")]
-        listed = {e["id"] for e in carried if e.get("signature")}
-        retried = [e for e in carried if not e.get("signature")]
+        marked = {e["id"] for e in carried if e.get("reconciled")}
+        retried = [e for e in carried if not e.get("reconciled")]
         result.attention = [e for e in result.attention if e not in retried]
+        was = {e["id"]: e for e in retried}
         moves = [m for m in [*(e["move"] for e in retried if e.get("move")), *moves]
-                 if m["id"] not in listed and not balance_move_skipped(m)]
-        await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result), _ACCOUNTING_OFF,
-                          "balance_transactions", kept=_kept_move)
+                 if m["id"] not in marked and not balance_move_skipped(m)]
+        await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {})),
+                          _ACCOUNTING_OFF, "balance_transactions", kept=_kept_move)
         return result

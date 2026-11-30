@@ -93,11 +93,47 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
 FEE_TYPES = frozenset({"stripe_fee", "stripe_fx_fee", "tax_fee", "application_fee",
                        "application_fee_refund"})
 
+# Balance moves another import posts to the Stripe balance bank, by type: where Celerp keeps
+# the record of the move's source once that import has posted it. A refund and its failure
+# (receive_refund, applied or reversed on its payment; one kept with the unmatched payments
+# is not in the books), a payout and its reversal (record_stripe_payout) and a dispute step
+# (receive_dispute).
+_REFUNDS = {"refund": "applied", "payment_refund": "applied", "refund_failure": "reversed"}
+_PAYOUTS = frozenset({"payout", "payout_cancel", "payout_failure"})
+_DISPUTE_PREFIX = "dp_"
+
+
+async def _source_in_celerp(session, cid: uuid.UUID, move: dict) -> bool:
+    """Whether the record another import posts a balance move from is in Celerp, so the move
+    is carried by it. Any other move, or one whose source is not posted here (a refund of a
+    payment inside the opening figure, the failure of a payout made before the opening date),
+    is not."""
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
+    from celerp_accounting.routes import posted_transfer
+
+    kind, source = move.get("type"), str(move.get("source") or "")
+    if not source:
+        return False
+    if kind in _PAYOUTS:
+        return await posted_transfer(session, cid, f"stripe-payout:{source}") is not None
+    key = LedgerEntry.idempotency_key
+    if kind in _REFUNDS:
+        matches = key.startswith(f"stripe-refund:{source}:", autoescape=True) & key.endswith(f":{_REFUNDS[kind]}")
+    elif kind == "adjustment" and source.startswith(_DISPUTE_PREFIX):
+        matches = key.startswith(f"stripe-dispute:{source}:", autoescape=True)
+    else:
+        return False
+    return await session.scalar(select(LedgerEntry.id).where(
+        LedgerEntry.company_id == cid, matches).limit(1)) is not None
+
 
 async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str]:
     """One Stripe balance transaction the payout and payment imports do not carry, as
     (outcome, day) with day the company's date Stripe created it. Created on or before the
-    opening balance date it is inside the Stripe opening figure: ("noop", day). A fee
+    opening balance date it is inside the Stripe opening figure: ("noop", day). One whose
+    source another import holds in Celerp (_source_in_celerp) is carried: ("noop", day). A fee
     (FEE_TYPES) posts once on that day between the Stripe balance bank (stripe_deposit_account)
     and Online payment fees, taken from the bank when its net is negative and back when
     positive ("created", or "noop" when already posted; key stripe-balance:{id}). Any other
@@ -124,6 +160,8 @@ async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, 
             day = datetime.fromtimestamp(int(move["created"]), await company_timezone(session, cid)).date().isoformat()
             opening = settings.get("opening_balance_date")
             if opening and day <= opening:
+                return "noop", day
+            if await _source_in_celerp(session, cid, move):
                 return "noop", day
             if move.get("type") not in FEE_TYPES:
                 return "listed", day
