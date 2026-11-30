@@ -738,9 +738,10 @@ async def test_failure_of_a_payout_made_before_the_opening_date_is_listed(stripe
 async def test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_order(
         stripe_company, accounting_running, monkeypatch):
     # The moves are listed while their sources are not in Celerp, and drop off once the
-    # payout posts, the refund and its failure post and the dispute step is recorded, never
+    # payout posts, the refund and its failure post and the dispute's withdrawal posts, never
     # posting twice.
     from celerp.events.engine import emit_event
+    from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import receive_refund
     from celerp.db import SessionLocal
 
@@ -764,7 +765,7 @@ async def test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_
                                  "refund_failure 10.00 USD 2026-03-05"]
     async with SessionLocal() as session:
         for key in ("stripe-refund:re_1:1:applied", "stripe-refund:re_1:1:reversed",
-                    "stripe-dispute:dp_1:needs_response"):
+                    je_idempotency_key("dispute", "dp_1:funds_withdrawn", "c")):
             await emit_event(session, company_id=co.cid, entity_id="doc:missing", entity_type="doc",
                              event_type="doc.updated", data={"fields_changed": {}}, actor_id=None,
                              location_id=None, source="payment", idempotency_key=key)

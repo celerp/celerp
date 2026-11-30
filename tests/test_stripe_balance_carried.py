@@ -1,0 +1,166 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""A Stripe balance move whose source another import posts (a refund and its failure, a
+payout and its failure or cancellation, a dispute's withdrawal or reinstatement) moves the
+Stripe balance by its net: the source posts the move's amount, and the fee Stripe takes or
+gives back in the same move (a dispute fee, an instant payout fee) posts through the balance
+sync against Online payment fees. Either way the Stripe balance bank moves exactly as Stripe's
+balance did, and a move whose amount its source has not posted is listed."""
+
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+
+import pytest
+
+from company_backup_support import token
+from migration_support import auth, code_config, maker, real_client, real_engine  # noqa: F401
+from test_company_reset_payments import BOOKS, _add_account, _company_settings, _harbor, _invoice, _paid
+from test_payment_disputes import BANK, PAID_AT, _at, _DisputeCloud
+from test_system_recovery_exact import _migration_history  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+PAYOUT_BANK = "1115"
+
+
+async def _stripe_books(engine, client, monkeypatch):
+    """An invoice of 1,070.00 USD paid online into the Stripe balance bank (BANK), with a bank
+    payouts arrive in."""
+    from celerp_accounting.models import BankAccount
+    boss, a, _b = await _harbor(engine)
+    invoice = await _invoice(client, engine, boss, a)
+    cloud = _DisputeCloud(monkeypatch, engine)
+    cloud.pay(a, invoice, "pi_1", paid_at=PAID_AT, books=BOOKS)
+    await cloud.deliver()
+    assert await _paid(engine, invoice) == [("pi_1", 1070.0)]
+    async with maker(engine)() as s:
+        s.add(BankAccount(id=uuid.uuid4(), company_id=a, chart_account_code=BANK, bank_name="Stripe balance",
+                          account_number="", bank_type="checking", currency="USD", opening_balance=0.0))
+        await s.commit()
+    await _add_account(engine, a, PAYOUT_BANK)
+    await _company_settings(engine, a, stripe_deposit_account=BANK, stripe_payout_bank=PAYOUT_BANK)
+    return auth(await token(engine, boss, a)), a, invoice, cloud
+
+
+async def _balance(client, headers, code: str) -> Decimal:
+    r = await client.get(f"/accounting/ledger/{code}", headers=headers)
+    assert r.status_code == 200, r.text
+    return Decimal(str(r.json()["closing_balance"]))
+
+
+async def _fees(engine, company_id) -> str:
+    from celerp.accounting_roles import R
+    from celerp.services.account_roles import resolve
+    async with maker(engine)() as s:
+        return await resolve(s, company_id, R.ONLINE_PAYMENT_FEES)
+
+
+def _move(tid: str, kind: str, source: str, amount: int, fee: int, days: int) -> dict:
+    return {"id": tid, "object": "balance_transaction", "type": kind, "source": source, "amount": amount,
+            "fee": fee, "net": amount - fee, "currency": "usd", "created": int(_at(days).timestamp())}
+
+
+def _payout(status: str) -> dict:
+    return {"id": "po_1", "object": "payout", "amount": 50000, "currency": "usd", "status": status,
+            "created": int(_at(5).timestamp())}
+
+
+async def _pay_out(company_id, cloud, invoice, *, status: str) -> None:
+    from celerp_accounting.stripe_payouts import record_stripe_payout
+    assert await record_stripe_payout(str(company_id), _payout("paid")) == "created"
+    if status != "paid":
+        assert await record_stripe_payout(str(company_id), _payout(status)) == "created"
+
+
+async def _refund(company_id, cloud, invoice, *, refund_id: str, reversed_: bool = False) -> None:
+    cloud.refund(company_id, invoice, refund_id, 20000, _at(5))
+    if reversed_:
+        cloud.refund(company_id, invoice, refund_id, 20000, _at(6), transition="reversed")
+    await cloud.deliver()
+
+
+async def _dispute(company_id, cloud, invoice, *, reinstated: bool = False) -> None:
+    cloud.dispute(company_id, invoice, "funds_withdrawn", _at(4))
+    if reinstated:
+        cloud.dispute(company_id, invoice, "funds_reinstated", _at(9))
+    await cloud.deliver()
+
+
+# Every type whose amount another import posts: (type, source, the move's amount in cents,
+# what posts its source). The fee is Stripe's: taken when the money leaves, given back when it
+# returns.
+CARRIED = {
+    "refund": ("re_1", -20000, lambda a, c, i: _refund(a, c, i, refund_id="re_1")),
+    "payment_refund": ("pyr_1", -20000, lambda a, c, i: _refund(a, c, i, refund_id="pyr_1")),
+    "refund_failure": ("re_1", 20000, lambda a, c, i: _refund(a, c, i, refund_id="re_1", reversed_=True)),
+    "payout": ("po_1", -50000, lambda a, c, i: _pay_out(a, c, i, status="paid")),
+    "payout_failure": ("po_1", 50000, lambda a, c, i: _pay_out(a, c, i, status="failed")),
+    "payout_cancel": ("po_1", 50000, lambda a, c, i: _pay_out(a, c, i, status="canceled")),
+    "adjustment": ("dp_1", -107000, lambda a, c, i: _dispute(a, c, i)),
+    "adjustment_reinstated": ("dp_1", 107000, lambda a, c, i: _dispute(a, c, i, reinstated=True)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CARRIED))
+async def test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net(case, real_engine, real_client,
+                                                                         monkeypatch):
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    source, amount, post_source = CARRIED[case]
+    fee = 150 if amount < 0 else -150
+    move = _move("txn_1", case.split("_reinstated")[0], source, amount, fee, 10)
+    before = await _balance(real_client, headers, BANK)
+    fees_before = await _balance(real_client, headers, await _fees(real_engine, a))
+
+    await post_source(a, cloud, invoice)
+    sourced = await _balance(real_client, headers, BANK)
+    if case in ("payout_failure", "payout_cancel"):
+        before -= Decimal("500")  # the payout's own move took this out first
+    elif case == "refund_failure":
+        before -= Decimal("200")  # and the refund's
+    elif case == "adjustment_reinstated":
+        before -= Decimal("1070")  # and the withdrawal's
+    assert sourced - before == Decimal(amount) / 100
+
+    assert await record_stripe_balance_move(str(a), move) == ("created", "2026-09-11")
+    assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11")
+    assert await _balance(real_client, headers, BANK) - before == Decimal(move["net"]) / 100
+    assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal(fee) / 100
+
+
+async def test_a_carried_move_without_a_fee_neither_posts_nor_lists(real_engine, real_client, monkeypatch):
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    move = _move("txn_1", "refund", "re_1", -20000, 0, 10)
+    await _refund(a, cloud, invoice, refund_id="re_1")
+    refunded = await _balance(real_client, headers, BANK)
+    for _ in range(2):
+        assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11")
+    assert await _balance(real_client, headers, BANK) == refunded
+
+
+async def test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount(real_engine, real_client,
+                                                                              monkeypatch):
+    # The dispute opened and took the money; its reinstatement is still to come, so the move
+    # that gives the money back (with its fee) is listed, not carried by the earlier steps.
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    withdrawn = _move("txn_w", "adjustment", "dp_1", -107000, 1500, 4)
+    reinstated = _move("txn_r", "adjustment", "dp_1", 107000, -1500, 9)
+    before = await _balance(real_client, headers, BANK)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05")
+
+    cloud.dispute(a, invoice, "created", _at(3))
+    await cloud.deliver()
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05")
+    await _dispute(a, cloud, invoice)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("created", "2026-09-05")
+    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10")
+    assert await _balance(real_client, headers, BANK) - before == Decimal("-1085")
+
+    cloud.dispute(a, invoice, "funds_reinstated", _at(9))
+    await cloud.deliver()
+    assert await record_stripe_balance_move(str(a), reinstated) == ("created", "2026-09-10")
+    assert await _balance(real_client, headers, BANK) == before

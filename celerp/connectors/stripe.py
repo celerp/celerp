@@ -73,15 +73,16 @@ _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
 _BALANCE_UNPOSTED = "connectors.stripe_balance_unposted"
 
 # Balance moves the orders sync brings to Celerp, so _balance_moves neither posts nor lists
-# them: a charge or payment (the invoice and unlinked-payment adoption). A refund, payout or
-# dispute step is carried only once its source is in Celerp (record_stripe_balance_move).
+# them: a charge or payment (the invoice and unlinked-payment adoption). The amount of a
+# refund, payout or dispute step is carried only once its source import posted it, and the
+# rest of its net posts as a fee (record_stripe_balance_move).
 _BALANCE_CARRIED = frozenset({"charge", "payment"})
 # Holds Stripe reports with a net of 0: the reported balance does not move, so there is
 # nothing to post or list (their release is a move and is listed).
 _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
 # What a listed or refused balance move keeps of Stripe's record, so a retry needs no Stripe
 # read (a balance transaction never changes once created).
-_MOVE_FIELDS = ("id", "type", "net", "currency", "created", "source")
+_MOVE_FIELDS = ("id", "type", "amount", "net", "currency", "created", "source")
 
 
 def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
