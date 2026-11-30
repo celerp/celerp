@@ -50,6 +50,18 @@ def test_a_figure_no_bounded_amounts_can_reach_reads_as_not_a_number_never_spell
     assert document_line_amount({"line_total": "1e200"}, "USD") is None
 
 
+def test_a_figure_that_is_not_finite_is_never_rounded_into_a_number():
+    # Rounding keeps the decimal rule for a stored rate or price that is not a number: NaN
+    # comes back as NaN, which readers count as not a number, and an infinity is refused.
+    assert round_rate(Decimal("NaN"), "USD").is_nan()
+    assert round_exchange_rate(Decimal("NaN")).is_nan()
+    for figure in ("Infinity", "-Infinity", "sNaN"):
+        with pytest.raises(InvalidOperation):
+            round_rate(Decimal(figure), "USD")
+        with pytest.raises(InvalidOperation):
+            round_exchange_rate(Decimal(figure))
+
+
 def test_fx_conversion_of_two_bounded_operands_is_refused_naming_the_converted_amount():
     detail = _refusal(lambda: to_base(M, M, "USD"))
     assert detail["message_key"] == "money.err_total_too_large", detail

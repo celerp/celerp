@@ -102,9 +102,8 @@ def _quantized(d: Decimal, places: int) -> Decimal:
     quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
     needs. A figure past 4 * _SHOWN digits, which no product of amounts the books take reaches
     (only a stored or configured figure that is not an amount), raises InvalidOperation as it
-    always has: readers count it as not a number, and is never written out."""
-    if not d.is_finite():
-        return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP)
+    always has: readers count it as not a number, and is never written out. A figure that is not
+    finite keeps the decimal rule: NaN stays NaN, an infinity raises InvalidOperation."""
     digits = d.adjusted() + 1 + places
     if digits > 4 * _SHOWN:
         raise InvalidOperation(f"{figure_text(d)} has more digits than rounding writes out")
