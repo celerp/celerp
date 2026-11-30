@@ -1455,11 +1455,12 @@ def stripe_invoice_fingerprint(invoice: dict) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict], object, object]:
-    """(line items, subtotal, tax) of a Stripe invoice or credit note. A line's total is its
-    amount less its discounts and any tax included in it; tax is every tax Stripe charged. A
-    line's service period is kept when it spans days. Listed when the lines do not come to
-    the Stripe total."""
+def _stripe_invoice_lines(invoice: dict, currency: str, tz, sign: int = 1) -> tuple[list[dict], object, object]:
+    """(line items, subtotal, tax) of a Stripe invoice or credit note, every Stripe amount
+    taken times *sign* (-1 for an invoice below zero, kept as a credit note). A line's total
+    is its amount less its discounts and any tax included in it; tax is every tax Stripe
+    charged. A line's service period is kept when it spans days. Listed when the lines do
+    not come to the Stripe total."""
     from datetime import date, timedelta
     from decimal import Decimal
 
@@ -1473,9 +1474,11 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict],
         qty = li.get("quantity") if li.get("quantity") is not None else 1
         if type(qty) is not int or qty <= 0:
             raise StripeListed("connectors.stripe_line_quantity")
-        taxes = [(_stripe_money(x.get("amount"), currency), x.get("tax_behavior")) for x in li.get("taxes") or []]
-        net = (_stripe_money(li.get("amount"), currency)
-               - sum((_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or []), Decimal(0))
+        taxes = [(sign * _stripe_money(x.get("amount"), currency), x.get("tax_behavior"))
+                 for x in li.get("taxes") or []]
+        net = (sign * _stripe_money(li.get("amount"), currency)
+               - sign * sum((_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or []),
+                            Decimal(0))
                - sum((a for a, behavior in taxes if behavior == "inclusive"), Decimal(0)))
         subtotal += net
         tax += sum((a for a, _ in taxes), Decimal(0))
@@ -1490,7 +1493,7 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict],
             line["service_start"] = start
             line["service_end"] = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
         lines.append(line)
-    if subtotal + tax != _stripe_money(invoice.get("total"), currency):
+    if subtotal + tax != sign * _stripe_money(invoice.get("total"), currency):
         raise StripeListed("connectors.stripe_total_mismatch")
     return lines, subtotal, tax
 
@@ -1626,7 +1629,10 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                                      "finalize_date")
             due = (_stripe_day(invoice["due_date"], tz, "due_date")
                    if invoice.get("due_date") is not None else None)
-            lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz)
+            # Below zero, Stripe moves the excess to the customer's credit balance: the customer's
+            # credit note, which a later invoice paid from that balance uses up.
+            doc_type = "credit_note" if _stripe_money(invoice.get("total"), code) < 0 else "invoice"
+            lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz, -1 if doc_type == "credit_note" else 1)
             ref_id = await _stripe_number(session, cid, invoice.get("number"), entity_id, "invoice")
 
             contact_name, contact_email = None, invoice.get("customer_email")
@@ -1635,12 +1641,6 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 contact_state = (contact.state or {}) if contact is not None else {}
                 contact_name = contact_state.get("name")
                 contact_email = contact_state.get("email") or contact_email
-            # Below zero, Stripe moves the excess to the customer's credit balance: the customer's
-            # credit note, which a later invoice paid from that balance uses up.
-            doc_type = "invoice"
-            if subtotal + tax < 0:
-                doc_type, subtotal, tax = "credit_note", -subtotal, -tax
-                lines = [li | {"unit_price": -li["unit_price"], "line_total": -li["line_total"]} for li in lines]
             total = to_stored_float(round_money(subtotal + tax, code))
             subscription = ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
             balance = ({"stripe_balance_credit": total} if doc_type == "credit_note" else
