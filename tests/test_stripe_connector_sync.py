@@ -539,9 +539,11 @@ async def test_stripe_change_to_a_customer_never_imported_is_left_alone(stripe_c
     await turned_on(co)
     await co.api.post("/crm/contacts", headers=co.headers,
                       json={"name": "Known Buyer", "email": "known@example.com", "contact_type": "customer"})
+    assert (await sync(co)).ok  # later runs read changes from Stripe's events
     co.relay.change("customer.updated", customer("cus_s", name="Stranger", email="stranger@example.com"))
     co.relay.change("customer.updated", customer("cus_k", name="Known Buyer", email="known@example.com"))
     result = await sync(co)
+    assert co.relay.event_since(), "the run read the customer changes"
     assert result.ok and (result.created, result.updated) == (0, 0), (result.created, result.updated)
     contacts = (await co.api.get("/crm/contacts", headers=co.headers, params={"limit": 100})).json()
     assert [c["email"] for c in contacts["items"]] == ["known@example.com"]
