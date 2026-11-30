@@ -347,7 +347,10 @@ async def receive_fees(payload: dict) -> bool:
     never be recorded is acknowledged: with a notice to record it by hand when its
     document or payment was deleted, its payment is among the unmatched payments, or the
     payment's recorded books cannot take it, and silently when its company no longer
-    exists (nobody is left to tell).
+    exists (nobody is left to tell). A fee in a currency the payment's books cannot take is
+    acknowledged silently when the company's Stripe balance sync runs: that sync posts the
+    fee on the Stripe balance bank or lists its exact missing amount, so a notice asking for
+    a journal entry as well would have it recorded twice.
     """
     from datetime import timezone
     from celerp.events.engine import find_event_by_idempotency
@@ -412,6 +415,8 @@ async def receive_fees(payload: dict) -> bool:
         elif payment is None:
             problem = "deleted"
         elif currency.lower() not in (settled_currency, base_currency):
+            if await _balance_sync_owns_fees(session, cid):
+                return True
             problem = "currency"
         elif not (isinstance(books, dict) and books.get("base_currency")
                   and payment.get("bank_account") and payment.get("conversion_rate")):
@@ -447,6 +452,18 @@ async def receive_fees(payload: dict) -> bool:
     told = await _fee_not_recorded(cid, target_doc if row is not None else None, document, fees, problem,
                                    reference=reference)
     return problem in _FEE_UNRECORDABLE and told
+
+
+async def _balance_sync_owns_fees(session, cid) -> bool:
+    """Whether the company's Stripe connection runs the balance sync (record_stripe_balance_move),
+    which accounts for every fee Stripe takes from its balance."""
+    from celerp.connectors.base import entity_allowed
+    from celerp.connectors.registry import get
+    from celerp.models.connector_config import ConnectorConfig
+
+    directions = await session.scalar(select(ConnectorConfig.entity_directions).where(
+        ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == "stripe"))
+    return entity_allowed(get("stripe"), "journals", directions)
 
 
 # Causes no later fix can reach: the document or payment is gone, or the payment's own
