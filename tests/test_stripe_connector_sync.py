@@ -329,6 +329,26 @@ async def test_stripe_first_sync_imports_credit_notes(stripe_company):
     assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
 
 
+async def test_stripe_credit_note_left_out_or_listed_until_its_invoice_is_in(stripe_company):
+    # A credit note voided in Stripe before import is left out; one on an invoice Celerp does
+    # not hold is listed; one naming its invoice as an expanded object is imported on it.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_cn_x", amount=10000))
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    co.relay.change("credit_note.voided", {**_credit_note("in_cn_x"), "id": "cn_void", "status": "void"})
+    co.relay.change("credit_note.created", {**_credit_note("in_elsewhere"), "id": "cn_away"})
+    result = await sync(co)
+    assert reasons(result) == ["Its invoice is not in Celerp"], reasons(result)
+    assert [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")] == []
+    co.relay.change("credit_note.created", {**_credit_note({"id": "in_cn_x", "object": "invoice"}), "id": "cn_obj"})
+    assert (await sync(co)).ok
+    notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
+    doc = await doc_of(co, "in_cn_x")
+    assert [(n["original_doc_id"], float(n["total"])) for n in notes] == [(doc["entity_id"], 40.0)]
+
+
 async def test_stripe_credit_note_on_open_invoice_applied_once(stripe_company):
     # A credit note on an unpaid invoice takes its amount off what the invoice owes, once.
     co = stripe_company
@@ -598,6 +618,15 @@ async def test_stripe_invoice_without_customer_imported_without_contact(stripe_c
     result = await sync(co)
     assert result.ok and result.created == 1 and not reasons(result), reasons(result)
     assert (await doc_of(co, "in_w"))["contact_id"] is None
+
+
+async def test_stripe_invoice_takes_its_contacts_email(stripe_company):
+    # An invoice that kept no customer email shows the email of the contact it goes to.
+    co = stripe_company
+    await turned_on(co)
+    inv = invoice("in_e1", number="EX-1201", cust=customer("cus_e", email="billing@buyer.test"))
+    inv["customer_email"] = None
+    assert (await _imported(co, inv))["contact_email"] == "billing@buyer.test"
 
 
 async def test_stripe_invoice_naming_its_customer_by_id(stripe_company):
