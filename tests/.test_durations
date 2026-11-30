@@ -32580,5 +32580,17 @@
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_subscription_interval_maps_or_is_listed": 1.0475428410572931,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_next_bill_date_is_celerps_first_period": 1.493384894914925,
     "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-accounting/tests/test_stripe_ledger_rebuild.py]": 0.017645849962718785,
-    "tests/test_stripe_connector_sync.py::test_invoice_payment_not_in_stripe_is_listed_with_its_reason": 1.1857369701610878
+    "tests/test_stripe_connector_sync.py::test_invoice_payment_not_in_stripe_is_listed_with_its_reason": 1.1857369701610878,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_payments_accounts_session_ended_or_api_down": 1.8633573190309107,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_placing_leaves_celerp_invoices_and_agreements_alone": 1.1362782570067793,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_stripe_cancel_date_inside_a_period_keeps_that_period": 1.609294333960861,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_subscription_contact_from_a_customer_id_or_none": 1.3567610679892823,
+    "tests/test_stripe_connector_sync.py::test_stripe_account_change_is_not_refused_as_another_store": 1.1324527229880914,
+    "tests/test_stripe_connector_sync.py::test_stripe_balance_at_keeps_each_currency_apart": 0.034716309048235416,
+    "tests/test_stripe_connector_sync.py::test_stripe_first_sync_preview_shows_issued_invoices_only": 0.3683796931290999,
+    "tests/test_stripe_connector_sync.py::test_stripe_invoice_not_offered_to_an_accounting_push": 0.7375946240499616,
+    "tests/test_stripe_connector_sync.py::test_stripe_list_read_page_by_page": 0.9723205590853468,
+    "tests/test_stripe_connector_sync.py::test_stripe_object_read_without_relay_answer_fails_the_run": 1.4891815381124616,
+    "tests/test_stripe_connector_sync.py::test_stripe_relay_calls_carry_the_connect_session": 0.7848894819617271,
+    "tests/test_stripe_connector_sync.py::test_stripe_sync_relists_from_the_start_without_an_import_date": 1.3340432979166508
 }
