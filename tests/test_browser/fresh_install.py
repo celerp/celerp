@@ -145,6 +145,7 @@ class FreshInstall:
         """Empty the install again when an earlier test finished setup on it. That setup may
         have restarted the install (a business type's modules load on restart), so it is
         asked only once it serves again."""
+        self.servers.wait_out_restart()
         wait_until_started(self.api)
         if httpx.get(f"{self.api}/auth/bootstrap-status", timeout=10).json().get("bootstrapped"):
             self.reset()

@@ -112,6 +112,24 @@ def test_a_new_test_waits_for_the_restart_the_last_one_started(install):
     assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False
 
 
+def test_a_new_test_waits_for_a_restart_the_api_has_not_reached_yet(install):
+    """POST /system/restart writes its request and keeps serving a moment before it stops: the
+    next test waits for the API that starts after it, never asking the one about to stop."""
+    import threading
+
+    install.restart_requested.touch()
+    api = install.servers.procs[0]
+    stopping = threading.Timer(1.0, api.terminate)
+    stopping.start()
+    try:
+        install.ensure_new()
+    finally:
+        stopping.join()
+
+    assert install.servers.procs[0] is not api
+    assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_first_run_one_form_to_dashboard(playwright, fresh, width):
     """INV-1, INV-12: one form, one submit, then the dashboard; nothing scrolls sideways."""

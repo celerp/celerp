@@ -32665,5 +32665,6 @@
     "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[refund]": 1.5273583489470184,
     "tests/test_stripe_balance_carried.py::test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net[refund_failure]": 1.5519177322275937,
     "tests/test_stripe_balance_carried.py::test_a_carried_move_without_a_fee_neither_posts_nor_lists": 0.9332264030817896,
-    "tests/test_stripe_balance_carried.py::test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount": 1.1540491408668458
+    "tests/test_stripe_balance_carried.py::test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount": 1.1540491408668458,
+    "tests/test_browser/test_first_run.py::test_a_new_test_waits_for_a_restart_the_api_has_not_reached_yet": 14.560640367912129
 }
