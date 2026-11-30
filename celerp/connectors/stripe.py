@@ -62,8 +62,9 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
 # The reasons a sync lists a record for are catalog keys, stored as keyed refusals
 # (catalog_refusal) so the card reads each in its reader's language.
 _GONE = "connectors.stripe_gone"
-_SUBSCRIPTIONS_OFF = "connectors.stripe_subscriptions_off"
-_ACCOUNTING_OFF = "connectors.stripe_accounting_off"
+# What a step lists with while the module it needs is off, by that module.
+_MODULE_OFF = {"celerp-subscriptions": "connectors.stripe_subscriptions_off",
+               "celerp-accounting": "connectors.stripe_accounting_off"}
 # The resource a listed Stripe object is read again from, by its id's prefix.
 _RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions", "po_": "payouts"}
 _UNCOLLECTIBLE = "connectors.stripe_uncollectible"
@@ -343,7 +344,8 @@ class StripeConnector(ConnectorBase):
         """Pull one Stripe resource and hand each object to ``step``, which answers (outcome,
         notice): a notice is a line a person should read. One that cannot be imported is
         listed with its reason and retried on the next run; with the module ``step`` needs off
-        each is listed with ``off`` until it is on. A Stripe failure fails the run."""
+        each is listed with the refusal _MODULE_OFF names for ``off`` until it is on. A Stripe
+        failure fails the run."""
         result, objects = await self._pull(entity, resource, since, orders_from)
         if not result.ok:
             return result
@@ -363,7 +365,7 @@ class StripeConnector(ConnectorBase):
         """Hand each object to ``step``, which answers (outcome, notice): a notice is a line a
         person should read. One that cannot be imported is listed with its reason, plus what
         ``kept`` keeps of it, and retried on the next run; with the module ``step`` needs off
-        each is listed with ``off`` until it is on."""
+        each is listed with the refusal _MODULE_OFF names for ``off`` until it is on."""
         for obj in {o["id"]: o for o in objects}.values():
             object_id = str(obj["id"])
             entry = {"id": object_id, "label": object_id, **kept(obj)}
@@ -371,7 +373,7 @@ class StripeConnector(ConnectorBase):
                 outcome, notice = await step(obj)
             except ModuleOff:
                 result.skipped += 1
-                result.attention.append({**entry, "reason": catalog_refusal(off)})
+                result.attention.append({**entry, "reason": catalog_refusal(_MODULE_OFF[off])})
                 continue
             except Exception as exc:
                 log.warning("stripe.sync %s %s needs attention: %s", resource, object_id, exc)
@@ -388,7 +390,7 @@ class StripeConnector(ConnectorBase):
         (``upsert_agreement_from_stripe``), each placing the invoices imported for it, with
         Subscriptions on (_sync_each)."""
         return await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
-                                     attention, lambda sub: self._agreement(ctx, sub), _SUBSCRIPTIONS_OFF)
+                                     attention, lambda sub: self._agreement(ctx, sub), "celerp-subscriptions")
 
     @needs_modules("celerp-docs", "celerp-subscriptions")
     async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:
@@ -540,7 +542,7 @@ class StripeConnector(ConnectorBase):
         move since the same watermark (_balance_moves): a fee posts, one the connector does
         not post is listed."""
         result = await self._sync_each(SyncEntity.JOURNALS, "payouts", "po_", since, orders_from,
-                                       attention, lambda po: self._payout(ctx, po), _ACCOUNTING_OFF)
+                                       attention, lambda po: self._payout(ctx, po), "celerp-accounting")
         if not result.ok:
             return result
         return await self._balance_moves(ctx, since, orders_from, result)
@@ -586,5 +588,5 @@ class StripeConnector(ConnectorBase):
         moves = [m for m in [*(e["move"] for e in retried if e.get("move")), *moves]
                  if m["id"] not in marked and not balance_move_skipped(m)]
         await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {})),
-                          _ACCOUNTING_OFF, "balance_transactions", kept=_kept_move)
+                          "celerp-accounting", "balance_transactions", kept=_kept_move)
         return result
