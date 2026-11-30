@@ -1172,6 +1172,8 @@ def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, c
         assert where == f"Invoices {_first_invoice(payload)['InvoiceNumber']}"
     if _first_contact(payload).get("DefaultCurrency") == "ZZZ":
         assert where == _first_contact(payload)["Name"]
+    if code == "SLL":
+        assert where == t("migration.base_currency"), "the base currency is the cause, not the first record in it"
 
 
 def _first_contact(payload: dict) -> dict:

@@ -489,3 +489,15 @@ def test_a_contact_in_an_unknown_currency_is_refused_by_name():
         check_precision(book, "migration.err_export_currency")
     assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")
     assert "export it again" in str(refused.value) and "https://github.com/celerp/celerp/issues" in str(refused.value), "a real code the source exports gets a way out besides a new export"
+
+
+def test_a_base_currency_celerp_does_not_know_is_named_as_the_base():
+    """When the base currency is the unknown code, the refusal names the base currency, not the
+    first record that happens to be in it."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.book import Book, Contact
+    from celerp.importers.adapters.exports.steps import check_precision
+    book = Book("Xero", base="ZZZ", contacts={"Acme": Contact("Acme", {"customer"}, currency="ZZZ")})
+    with pytest.raises(ScanError) as refused:
+        check_precision(book, "migration.err_export_currency")
+    assert str(refused.value) == t("migration.err_export_currency", where=t("migration.base_currency"), currency="ZZZ")
