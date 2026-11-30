@@ -441,6 +441,12 @@ async def test_takeover_reverse_before_date(stripe_company, subscriptions_runnin
     eid = (await _imported(co))["entity_id"]
     assert (await _take_over(co, eid, "auto_invoice")).status_code == 200
 
+    # The page offers the way back, and its panel says what handing back keeps.
+    page = await co.ui.get(f"/subscriptions/{eid}")
+    assert "Keep billing in Stripe" in page.text and "billing-owner/panel?owner=stripe" in page.text
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=stripe")
+    assert panel.status_code == 200 and "Stripe keeps billing this subscription" in panel.text, panel.text
+
     r = await _hand_back(co, eid)
     assert r.status_code == 200, r.text
     ag = await agreement_of(co, "sub_1")

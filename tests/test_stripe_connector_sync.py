@@ -423,7 +423,9 @@ async def test_stripe_customer_change_updates_contact(stripe_company):
     await turned_on(co)
     doc = await _imported(co, invoice("in_c", cust=customer("cus_c", email="old@example.com")))
     co.relay.change("customer.updated", customer("cus_c", email="new@example.com"))
-    assert (await sync(co)).ok
+    result = await sync(co)
+    # The run counts the contact it changed.
+    assert result.ok and (result.created, result.updated) == (0, 1), (result.created, result.updated)
     contact = (await co.api.get(f"/crm/contacts/{doc['contact_id']}", headers=co.headers)).json()
     assert contact["email"] == "new@example.com"
 
@@ -464,6 +466,9 @@ async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_compa
     assert r.status_code == 200, r.text
     shown = {o["id"]: (o["total"], o["currency"]) for o in r.json()["orders"]}
     assert shown == {"in_paid": (100.0, "USD"), "in_open": (5000.0, "JPY")}
+    # Each row carries the day Stripe created the invoice.
+    when = {o["id"]: datetime.fromisoformat(o["created"]).timestamp() for o in r.json()["orders"]}
+    assert when["in_paid"] == epoch("2026-03-01T10:00:00")
 
 
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
@@ -508,7 +513,10 @@ async def test_unlinked_payment_lands_unmatched(stripe_company):
                           "currency": "usd", "created": epoch("2026-03-10T10:00:00")}]
     co.relay.add(co.relay.unlinked[0])
     assert (await sync(co)).ok
-    assert any(a["object_id"] == "pi_link" and a["entity_id"] is None for a in co.relay.adopted)
+    adopted = next(a for a in co.relay.adopted if a["object_id"] == "pi_link")
+    # It is kept on the company's books, fixed when it is adopted, as a payment page fixes them.
+    assert adopted["entity_id"] is None and adopted["context"]["base_currency"] == "USD", adopted
+    assert set(adopted["context"]) == {"deposit_account", "timezone", "base_currency", "rate"}
     await co.relay.deliver()
     rows = (await co.api.get("/payments/unmatched", headers=co.headers)).json()
     row = next(r for r in rows.get("items", rows) if r["reference"] == "pi_link")
