@@ -9316,5 +9316,6 @@
   "migration.qbd_unread_pages_note": "CelerpはQuickBooks会社ファイルのこれらのページを読み取れませんでした。そのページに保存されていた顧客、仕入先、商品、および帳簿に仕訳を計上しない伝票のレコードが欠落している可能性があります。ただし、各勘定科目の残高はファイルに記載された残高と照合済みです。このファイルには顧客別・仕入先別の残高が記載されていないため、それらの残高は検証できませんでした。",
   "migration.qbd_non_posting_note": "見積書、発注書、受注書など、QuickBooksで会計仕訳を計上しない取引はインポートされません。",
   "migration.coverage_xero_adjustment_note": "Xeroは、為替再評価額、過入金や前払金、移行時の残高、システム仕訳など、一部の金額をAPI経由で提供していません。Celerpは各年度末の日付で調整仕訳を1件作成し、各勘定科目の残高をその年度末のXeroの試算表に合わせます：{lines}。",
-  "migration.coverage_xero_transfer_note": "Xeroは銀行口座間の振替をそれぞれの口座側で個別に表示し、相手口座を示しません。Celerpは各年度末の調整仕訳にこれらの振替を含めます。"
+  "migration.coverage_xero_transfer_note": "Xeroは銀行口座間の振替をそれぞれの口座側で個別に表示し、相手口座を示しません。Celerpは各年度末の調整仕訳にこれらの振替を含めます。",
+  "migration.coverage_xero_year_end_note": "Xero から会計年度末が提供されなかったため、試算表は会社の会計年度開始日（{start}）で読み込まれました。別の日付を使うには、設定で会計年度開始日を変更してから、Xero から帳簿をもう一度読み込んでください。"
 }

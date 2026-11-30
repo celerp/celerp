@@ -35,6 +35,7 @@ from celerp.importers.adapters.exports.book import (
 )
 from celerp.importers.adapters.exports.files import money
 from celerp.services.money import round_money
+from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
 
 SOURCE_SYSTEM = "xero"
@@ -73,6 +74,8 @@ BANK_SOURCES = {"RECEIVE": "Receive Money", "SPEND": "Spend Money", "RECEIVE-OVE
 TRANSFERS = frozenset({"RECEIVE-TRANSFER", "SPEND-TRANSFER"})
 TRANSFER = "Bank transfer"
 ADJUSTMENT = "Xero balance adjustment"
+YEAR_END = "Financial year end"
+YEAR_END_NOTE = "migration.coverage_xero_year_end_note"
 _CODE = re.compile(r"\(([^()]*)\)\s*$")
 
 
@@ -452,15 +455,27 @@ def _check_accounts(book: Book) -> None:
         raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(c or "?" for c in missing)))
 
 
+def year_end(organisation: dict, fiscal_year_start) -> tuple[tuple[int, int], int | None]:
+    """The financial year end (month, day) a Xero read groups its trial balances by, and the start
+    month it was taken from when Xero gave none. Xero's FinancialYearEndMonth and FinancialYearEndDay
+    win when valid; otherwise the year ends on the last day of the month before *fiscal_year_start*,
+    the company's setting (January when unset). A day past the month's end means its last day."""
+    month, day = organisation.get("FinancialYearEndMonth"), organisation.get("FinancialYearEndDay")
+    if type(month) is int and type(day) is int and 1 <= month <= 12 and 1 <= day <= 31:
+        return (month, day), None
+    start = fiscal_year_start_month(fiscal_year_start)
+    return ((start - 2) % 12 + 1, 31), start
+
+
 def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> None:
     """One trial balance at each financial year end, at the read's date and at the latest
     record's date: profit and loss for the financial year so far (the organisation's year
-    end sets which year a date falls in), earlier years' profit carried in retained earnings."""
+    end sets which year a date falls in, else the company's fiscal year start the read used),
+    earlier years' profit carried in retained earnings."""
     pages = snapshot["pages"].get("Reports/TrialBalance", [])
-    year_end = tuple(organisation.get(f) for f in ("FinancialYearEndMonth", "FinancialYearEndDay"))
-    for field, value, top in zip(("FinancialYearEndMonth", "FinancialYearEndDay"), year_end, (12, 31)):
-        if pages and (not isinstance(value, int) or not 1 <= value <= top):
-            raise organisation.fail(field)
+    ends, assumed = year_end(organisation.row, snapshot.get("fiscal_year_start"))
+    if pages:
+        book.year_start_assumed = assumed
     years: dict[int, dict[date, dict[str, Decimal]]] = defaultdict(dict)
     missing: dict[str, str] = {}
     for index, page in enumerate(pages, 1):
@@ -485,7 +500,7 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
                         continue
                     debit, credit = (money(c.text("Value"), label) for c in cells[3:5])
                     balances[code] = balances.get(code, ZERO) + debit - credit
-        years[on.year + ((on.month, on.day) > year_end)][on] = balances
+        years[on.year + ((on.month, on.day) > ends)][on] = balances
     if missing:
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t("migration.err_export_account_missing", accounts=listed))

@@ -20,7 +20,7 @@ from ui.components.shell import base_shell, page_header, flash, toast_header, pa
 from ui.components.table import EMPTY, editable_cell, searchable_select, unwrap_address
 from celerp.tax_regimes import TAX_TYPES, country_name, missing_pack_refusal, pack_missing, tax_country
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
-from celerp.services.periods import FISCAL_YEAR_STARTS
+from celerp.services.periods import FISCAL_YEAR_START_LABELS, FISCAL_YEAR_STARTS
 from celerp.services.units import plain_number
 from celerp.services.field_schema import SYSTEM_ITEM_KEYS
 from ui.components.currency import currency_combobox_td, currency_label
@@ -199,11 +199,7 @@ def _tz_offset_str(tz_name: str) -> str:
 _TZ_SEARCH: dict[str, str] = {tz: f"{tz} {_tz_offset_str(tz)}" for tz in _TIMEZONES}
 
 # (raw fiscal-year-start value -> translation key); labels resolved at render (R1)
-_FISCAL_MONTHS: list[tuple[str, str]] = [
-    (v, f"settings.fiscal_month_{m}")
-    for v, m in zip(FISCAL_YEAR_STARTS, ("jan", "feb", "mar", "apr", "may", "jun",
-                                         "jul", "aug", "sep", "oct", "nov", "dec"))
-]
+_FISCAL_MONTHS: list[tuple[str, str]] = list(FISCAL_YEAR_START_LABELS.items())
 
 # Fields that use constrained selects/comboboxes instead of free-text input
 _COMPANY_SELECT_FIELDS = frozenset({"currency", "timezone", "fiscal_year_start"})

@@ -40,7 +40,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
-from celerp.models.company import User
+from celerp.importers.adapters.exports.xero import year_end
+from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
     MigrationAttachmentFetch,
@@ -335,7 +336,10 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
         previous = (row.scan_token, row.cloud_id if row.status in OPEN else None)
     row.operation_id, row.status, row.cloud_id = operation, "signing_in", cloud_id
     row.scan_owner, row.scan_token = store.owner_json(owner), token
-    row.progress = {"company_id": str(company_id)} if company_id else {}
+    # The company's fiscal year start is kept for an organisation that gives Xero no year end.
+    settings = await session.scalar(select(Company.settings).where(Company.id == company_id)) if company_id else None
+    row.progress = {"company_id": str(company_id),
+                    "fiscal_year_start": (settings or {}).get("fiscal_year_start")} if company_id else {}
     row.organisation, row.error, row.tenant_id, row.next_attempt_at = "", "", None, None
     row.bound_tenant_id, row.bound_organisation = None, ""
     await session.commit()
@@ -575,14 +579,14 @@ class _Fetch:
 
     def _next(self, resource: str, value, body: dict):
         """The cursor after a read of *body*, or None when it was the resource's last read:
-        a paged list ends at the first read short of PAGE_SIZE. The earliest and latest record
-        dates seen set the first and last trial balance dates."""
+        a paged list ends at the first read short of PAGE_SIZE. The organisation sets the
+        financial year end (xero.year_end), and the earliest and latest record dates seen set
+        the first and last trial balance dates."""
         rows = body.get("Organisations" if resource == "Organisation" else resource)
         rows = rows if isinstance(rows, list) else []
-        if resource == "Organisation" and rows and isinstance(rows[0], dict):
-            month, day = rows[0].get("FinancialYearEndMonth"), rows[0].get("FinancialYearEndDay")
-            if isinstance(month, int) and isinstance(day, int) and 1 <= month <= 12 and 1 <= day <= 31:
-                self.progress["year_end"] = [month, day]
+        if resource == "Organisation":
+            organisation = rows[0] if rows and isinstance(rows[0], dict) else {}
+            self.progress["year_end"] = list(year_end(organisation, self.progress.get("fiscal_year_start"))[0])
         if resource in PAGED:
             from celerp.connectors.xero import xero_when
             seen = [w.date().isoformat() for w in map(xero_when, (r.get("Date") for r in rows if isinstance(r, dict)))
@@ -679,6 +683,7 @@ class _Fetch:
             "kind": "xero-snapshot", "organisation_id": self.tenant_id,
             "fetched_at": datetime.now(timezone.utc).isoformat(),
             "progress": {r: len(p) for r, p in pages.items()}, "pages": pages,
+            "fiscal_year_start": self.progress.get("fiscal_year_start"),
             "unreadable": self.progress.get("unreadable", [])})
         try:
             await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)

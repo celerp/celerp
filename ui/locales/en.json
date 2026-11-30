@@ -9316,5 +9316,6 @@
   "migration.xero_snapshot_pages": "Pages of {resource} read: {pages}",
   "migration.xero_snapshot_stopped": "Reading stopped and the pages read were deleted. Connect to Xero to start over.",
   "migration.xero_snapshot_bootstrap": "Xero needs a Celerp login: finish setup, then choose New company from import, then Xero.",
-  "account.gate_xero_snapshot_benefit": "Sign in with your Celerp account to read the books from Xero."
+  "account.gate_xero_snapshot_benefit": "Sign in with your Celerp account to read the books from Xero.",
+  "migration.coverage_xero_year_end_note": "Xero did not give a financial year end, so the trial balances were read with the company's fiscal year start, {start}. To use a different one, change Fiscal year start in Settings, then read the books from Xero again."
 }

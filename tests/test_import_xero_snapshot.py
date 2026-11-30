@@ -521,15 +521,54 @@ def test_xero_read_mid_year_equals_xero_at_the_read_and_the_latest_record(tmp_pa
         assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
 
 
-def test_xero_trial_balances_without_a_year_end_refused_by_name(tmp_path, books):
-    """Trial balances say which financial year they belong to only through the organisation's
-    year end: a snapshot holding them without it is refused, naming the field."""
-    from celerp.importers.adapters.base import ScanError
+@pytest.mark.parametrize("org_year_end", [None, (13, 31), (True, 31)])
+def test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year(tmp_path, books, org_year_end):
+    """An organisation that gives Xero no valid financial year end still imports: the trial
+    balances are grouped by the company's fiscal year start the read used, every one ties to
+    Xero, and the scan says which start was used and how to change it."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
     from celerp.importers.adapters.exports.xero import read_xero
     payload = build.snapshot(books)
-    payload["pages"]["Organisation"][0]["body"]["Organisations"][0].pop("FinancialYearEndMonth")
-    with pytest.raises(ScanError, match="FinancialYearEndMonth"):
-        read_xero(_artifacts(tmp_path, payload))
+    organisation = payload["pages"]["Organisation"][0]["body"]["Organisations"][0]
+    for field, value in zip(("FinancialYearEndMonth", "FinancialYearEndDay"), org_year_end or (None, None)):
+        organisation[field] = value
+    payload["fiscal_year_start"] = "01-01"
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.year_start_assumed == 1
+    for page in payload["pages"]["Reports/TrialBalance"]:
+        on = date.fromisoformat(page["params"]["date"])
+        assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
+    rows = [r for r in XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage if r.source_type == xero.YEAR_END]
+    assert len(rows) == 1 and "January 1" in rows[0].note and "Settings" in rows[0].note, rows
+
+
+def test_xero_year_end_wins_over_the_company_fiscal_year(tmp_path, books):
+    """Xero's own financial year end always groups the trial balances; the company setting the
+    read carried is not used and the scan carries no year end notice."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = {**build.snapshot(books), "fiscal_year_start": "07-01"}
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.year_start_assumed is None
+    for page in payload["pages"]["Reports/TrialBalance"]:
+        on = date.fromisoformat(page["params"]["date"])
+        assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
+    assert xero.YEAR_END not in {r.source_type for r in XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage}
+
+
+@pytest.mark.parametrize(("organisation", "start", "ends"), [
+    ({"FinancialYearEndMonth": 6, "FinancialYearEndDay": 30}, "01-01", ((6, 30), None)),
+    ({}, None, ((12, 31), 1)),
+    ({}, "07-01", ((6, 31), 7)),
+    ({}, "03-01", ((2, 31), 3)),
+    ({"FinancialYearEndMonth": 0, "FinancialYearEndDay": 31}, "01-01", ((12, 31), 1)),
+    ({"FinancialYearEndMonth": 6, "FinancialYearEndDay": "30"}, "04-01", ((3, 31), 4)),
+])
+def test_xero_year_end_resolves_from_xero_else_the_company_setting(organisation, start, ends):
+    from celerp.importers.adapters.exports.xero import year_end
+    assert year_end(organisation, start) == ends
 
 
 @pytest.mark.parametrize(("last", "dates"), [
@@ -577,11 +616,23 @@ async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client,
     assert relay.reads[-1][0] == "Reports/TrialBalance"
 
 
-async def test_xero_organisation_without_a_year_end_reads_no_trial_balance(real_engine, real_client, relay,
-                                                                          data_dir, books):
-    """Without a financial year end from Xero there is no trial balance date to ask for:
-    the fetch reads every other part and ends without one."""
-    _, _, headers = await _company_owner(real_engine)
+@pytest.mark.parametrize(("start", "year_ends"), [
+    (None, ["2023-12-31", "2024-12-31", "2025-12-31"]),
+    ("07-01", ["2023-06-30", "2024-06-30", "2025-06-30"]),
+])
+async def test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year(
+        real_engine, real_client, relay, data_dir, books, start, year_ends):
+    """Without a financial year end from Xero the fetch still reads the trial balances, at
+    each year end of the company's fiscal year, and the scan says which year was used."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine)
+    if start:
+        from celerp.services.company_lock import locked_company
+        async with maker(real_engine)() as s:
+            row = await locked_company(s, co)
+            row.settings = {**(row.settings or {}), "fiscal_year_start": start}
+            await s.commit()
 
     def no_year_end(body):
         body["Organisations"][0].pop("FinancialYearEndMonth", None)
@@ -589,8 +640,12 @@ async def test_xero_organisation_without_a_year_end_reads_no_trial_balance(real_
     relay.body_for["Organisation"] = no_year_end
     fetch_id = await _confirmed(real_client, relay, headers)
     view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
-    assert view["status"] == "done" and "Reports/TrialBalance" not in view["pages"], view
-    assert relay.reads == [read for read in _every_read(books) if read[0] != "Reports/TrialBalance"]
+    assert view["status"] == "done" and view["pages"].get("Reports/TrialBalance"), view
+    read = [p["date"] for r, p in relay.reads if r == "Reports/TrialBalance"]
+    assert [d for d in read if d[5:] in ("06-30", "12-31") and d[:4] <= "2025"][:3] == year_ends, read
+    rows = [r for r in store.load_scan(view["scan_token"], owner=("user", boss)).scan.coverage
+            if r.source_type == xero.YEAR_END]
+    assert len(rows) == 1 and ("July 1" if start else "January 1") in rows[0].note, rows
 
 
 async def test_xero_partial_snapshot_never_scanned(real_engine, real_client, relay, data_dir, books, scanned):

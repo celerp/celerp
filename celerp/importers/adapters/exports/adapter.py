@@ -39,6 +39,7 @@ from celerp.importers.schema import (
     ReconciliationExpectations,
 )
 from celerp.services import currencies
+from celerp.services.periods import FISCAL_YEAR_START_LABELS, FISCAL_YEAR_STARTS
 from ui.i18n import t
 
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
@@ -173,19 +174,28 @@ class XeroAdapter(BookSourceAdapter):
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
     skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS}
+
     notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note"}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
     artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), files.LIMITS.file_bytes),)
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
-        """The adjustment row names every account it brings to Xero's trial balance, by date and amount."""
+        """The adjustment row names every account it brings to Xero's trial balance, by date and
+        amount. When Xero gave no financial year end, a row says which fiscal year start the trial
+        balances were read under and how to change it."""
         accounts = ledger.book.accounts
         lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
                           for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
-        return [row.model_copy(update={"coverage_class": CoverageClass.MAPPED_WITH_LOSS,
+        rows = [row.model_copy(update={"coverage_class": CoverageClass.MAPPED_WITH_LOSS,
                                        "note": t("migration.coverage_xero_adjustment_note", lines=lines)})
                 if row.source_type == xero.ADJUSTMENT else row for row in super()._coverage(ledger)]
+        if start := ledger.book.year_start_assumed:
+            label = t(FISCAL_YEAR_START_LABELS[FISCAL_YEAR_STARTS[start - 1]])
+            rows.append(CIFCoverageEntry(source_type=xero.YEAR_END, count=1,
+                                         coverage_class=CoverageClass.MAPPED_WITH_LOSS,
+                                         note=t(xero.YEAR_END_NOTE, start=label)))
+        return sorted(rows, key=lambda r: r.source_type)
 
 
 class QuickBooksOnlineAdapter(BookSourceAdapter):

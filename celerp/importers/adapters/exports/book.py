@@ -201,6 +201,7 @@ class Book:
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
     tracking: set[str] = field(default_factory=set)          # tracking category names
+    year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
     # stock), as the source states it. An item's figures include those of its holdings.
     stock: dict[str, tuple[Decimal, Decimal | None]] = field(default_factory=dict)
