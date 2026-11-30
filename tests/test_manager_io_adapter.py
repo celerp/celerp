@@ -761,3 +761,30 @@ def test_every_item_line_of_an_imported_bill_has_its_stock_carried_by_an_adjustm
             else:
                 assert carried == moved, bill.source_external_id
         assert received == lines, bill.source_external_id
+
+
+def test_cutover_refuses_a_foreign_bank_balance_whose_books_amount_nets_to_zero(tmp_path, monkeypatch):
+    """A Euro bank that took EUR 100 at USD 110 and paid EUR 90 at USD 110 before the cutover holds EUR 10
+    at USD 0. The opening never drops it as zero: the scan refuses naming the bank."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.manager_io import ledger as manager_ledger
+    from celerp.importers.adapters.manager_io.book import read_book
+    from celerp.importers.adapters.manager_io.sqlite_reader import ManagerReader
+
+    with ManagerReader(specs.build_fx(tmp_path / "fx.manager")) as reader:
+        book = read_book(reader)
+    bank = next(k for k, a in book.accounts.items() if k in manager_ledger.foreign_holders(book))
+    first, _ = min(book.dated_records())
+    moves = [manager_ledger.Posting("X", "journal", first, account, amount, native=native)
+             for account, amount, native in ((bank, Decimal(110), Decimal(100)), (bank, Decimal(-110), Decimal(-90)))]
+    real = manager_ledger.record_postings
+    monkeypatch.setattr(manager_ledger, "record_postings", lambda b, keys: real(b, keys) + moves)
+    with pytest.raises(ScanError) as refused:
+        manager_ledger.build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=first))
+    assert book.accounts[bank].name in str(refused.value) and "10.00" in str(refused.value)
+    # A line after the cutover whose books' amount rounds to zero is refused the same way, never dropped.
+    later = max(book.dated_records())[0]
+    moves[:] = [manager_ledger.Posting("X", "journal", later, bank, Decimal(0), native=Decimal("0.01"))]
+    with pytest.raises(ScanError) as refused:
+        manager_ledger.build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=first))
+    assert book.accounts[bank].name in str(refused.value) and "0.01" in str(refused.value)

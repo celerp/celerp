@@ -4232,6 +4232,7 @@
   "migration.err_export_account_missing": "Sổ cái ghi vào các tài khoản không có trong hệ thống tài khoản: {accounts}. Hãy xuất lại hệ thống tài khoản kèm các tài khoản đã lưu trữ (archived).",
   "migration.err_export_precision": "{where}: {value} có nhiều chữ số thập phân hơn mức {currency} cho phép ({places}). Hãy kiểm tra sổ sách có được ghi bằng {currency} hay không.",
   "migration.err_export_foreign_only": "Vào ngày {date}, {account} sẽ có {amount} mà không có giá trị bằng {base}. Celerp lưu mỗi số tiền ngoại tệ cùng với giá trị bằng {base}, nên không thể chuyển số dư này vào. Hãy sửa nó trong sổ sách nguồn, hoặc chọn một ngày chuyển đổi khác.",
+  "migration.err_export_foreign_unstated": "Sổ sách nguồn không ghi số dư bằng {currency} của {account} vào ngày {date}. Celerp lưu mỗi số dư ngoại tệ bằng chính loại tiền đó, nên không thể chuyển số dư này vào dưới dạng bằng không. Hãy ghi các số tiền bằng {currency} trong sổ sách nguồn, hoặc chọn một ngày chuyển đổi khác.",
   "migration.err_export_reference_ambiguous": "{contact} có nhiều chứng từ cùng số {number}, nên khoản thanh toán, ghi có hoặc báo cáo nhắc đến {number} có thể chỉ một trong số đó. Hãy đặt số riêng cho từng chứng từ trong hệ thống nguồn rồi xuất lại bộ tệp.",
   "migration.err_export_no_base": "Sổ cái không có bút toán nào bằng tiền tệ gốc nên không xác định được tiền tệ gốc.",
   "migration.err_export_tb_missing": "Không có {label} nào cho {years}. Hãy thêm bảng cân đối thử của từng năm tài chính, mỗi cuối tháng một cột.",

@@ -568,15 +568,19 @@ def _eur_bank_book(stated: bool):
 def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_currency(mode, stated):
     """Every migrated line on a EUR bank carries the EUR amount the source states for it and no
     other: never a base amount labelled EUR, never a sum over lines whose EUR is unknown. A cutover
-    opening states the bank's EUR balance only when every line before the cutover states one; else it
-    carries none, and the journal boundary refuses that record by name into the correction report.
-    The books' currency reconciles either way: the opening and the records after it hold what full
-    history holds."""
+    opening states the bank's EUR balance only when every line before the cutover states one; else the
+    scan refuses by naming the bank, never migrating a balance it does not know. The books' currency
+    reconciles: the opening and the records after it hold what full history holds."""
     from celerp.importers.adapters.exports.bundle import Source, _journals, _transfers
     from celerp.importers.adapters.exports.ledger import build_ledger
 
     book = _eur_bank_book(stated)
     decisions = MigrationDecisions(mode=mode, cutover_date=date(2025, 1, 31) if mode == CIFMode.CUTOVER else None)
+    if mode == CIFMode.CUTOVER and not stated:
+        with pytest.raises(ScanError) as refused:
+            build_ledger(book, decisions)
+        assert "090 EUR bank" in str(refused.value) and "EUR balance" in str(refused.value)
+        return
     ledger = build_ledger(book, decisions)
     entries = _journals(ledger, Source("xero"))
     eur = [(e.source_external_id, ln.debit - ln.credit, ln.fx_currency, (ln.fx_debit or 0) - (ln.fx_credit or 0))
@@ -586,8 +590,7 @@ def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_curren
     if mode == CIFMode.CUTOVER:
         opening = ledger.opening_key
         assert transfers == {}
-        assert eur == [(opening, Decimal(220), "EUR", Decimal(200)) if stated
-                       else (opening, Decimal(270), None, 0), after]
+        assert eur == [(opening, Decimal(220), "EUR", Decimal(200)), after]
         full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
         assert {a: v for a, v in ledger.balances(ledger.opening + ledger.imported_postings()).items() if v} == {
             a: v for a, v in full.balances().items() if v}

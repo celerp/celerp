@@ -562,7 +562,7 @@ def journal_csv_rows(data: dict, *, items: bool, currency: str = "") -> list[lis
                 debit, credit, fx_currency, fx_debit, fx_credit, row.get("status") or "",
             ])
         else:
-            rate = (row.get("fx_rate") or 0) if has_amount else ""
+            rate = (row.get("fx_rate") or "") if has_amount else ""
             out.append([
                 row["ts"], row.get("je_id", ""), row["source_csv"], row.get("memo", ""),
                 row.get("account", ""), row.get("name", ""), debit, credit, currency,

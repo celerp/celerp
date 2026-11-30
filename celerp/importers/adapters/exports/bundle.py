@@ -172,10 +172,9 @@ def _lines(postings: list[Posting], currency=lambda p: None) -> list[CIFJournalL
 def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
     book = ledger.book
     out = []
-    if ledger.opening:
+    if lines := _lines(ledger.opening, _held(book)):
         out.append(CIFJournalEntry(**src("Opening balances", ledger.opening_key), entry_date=ledger.cutover,
-                                   narration=OPENING_NARRATION, currency=book.base,
-                                   lines=_lines(ledger.opening, _held(book))))
+                                   narration=OPENING_NARRATION, currency=book.base, lines=lines))
     groups: dict[tuple[str, str], list[Posting]] = defaultdict(list)
     for p in ledger.imported_postings():
         if p.part in JOURNAL_PARTS:

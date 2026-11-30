@@ -175,8 +175,9 @@ def _net(record: str, part: str, on: date, plus: list[Posting], minus: list[Post
          document: str | None = None) -> list[Posting]:
     """`plus` less `minus`, per account and contact. Identical postings on both sides cancel first, so
     a cancelled posting never judges the rest. The amount in a record's currency carries over only when
-    every netted posting states it in one and the same currency; else none is stated. A balance is kept
-    while either amount is nonzero: a foreign balance whose books' amount nets to zero is never dropped."""
+    every netted posting states it in one and the same currency; else none is stated, and the balance in
+    it is unknown. A balance is dropped only when both amounts are known to be zero: an unknown amount is
+    never read as zero."""
     def same(p: Posting) -> tuple:
         return p.account, p.contact, p.amount, p.native, p.currency
 
@@ -204,7 +205,7 @@ def _net(record: str, part: str, on: date, plus: list[Posting], minus: list[Post
     for (account, contact), amount in sorted(net.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
         stated = currencies[(account, contact)]
         currency = next(iter(stated)) if len(stated) == 1 else None
-        if amount or (currency and native[(account, contact)]):
+        if amount or currency is None or native[(account, contact)]:
             out.append(Posting(record, part, on, account, amount, contact, document=document,
                                native=native[(account, contact)] if currency else ZERO, currency=currency))
     return out
@@ -527,9 +528,14 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
 
 def _check_representable(book: Book, postings: list[Posting]) -> None:
     """Celerp keeps a foreign amount only beside its books' amount: a posting on a foreign account
-    stating an amount in that currency with none in the books' is refused, never migrated at zero."""
+    stating an amount in that currency with none in the books' is refused, never migrated at zero.
+    An opening balance on a foreign account whose amount in that currency the source does not state
+    is refused by name, never migrated as zero."""
     for p in postings:
         currency = book.accounts[p.account].currency
+        if p.part == "opening" and book.is_foreign(currency) and p.currency != currency:
+            raise ScanError(t("migration.err_export_foreign_unstated", date=p.date.isoformat(),
+                              account=f"{p.account} {book.accounts[p.account].name}", currency=currency))
         if not p.amount and p.native and book.is_foreign(currency) and p.currency == currency:
             raise ScanError(t("migration.err_export_foreign_only", date=p.date.isoformat(),
                               account=f"{p.account} {book.accounts[p.account].name}",

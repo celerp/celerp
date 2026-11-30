@@ -4232,6 +4232,7 @@
   "migration.err_export_account_missing": "መዝገቡ በሂሳብ ሰንጠረዡ ውስጥ በሌሉ መለያዎች ላይ ይመዘግባል: {accounts}። የተቀመጡ (archived) መለያዎችን ጨምሮ ሰንጠረዡን እንደገና ወጪ ያድርጉ።",
   "migration.err_export_precision": "{where}፦ {value} ለ{currency} ከተፈቀዱት ({places}) የበለጠ የአስርዮሽ ቦታዎች አሉት። ሂሳቡ በ{currency} መያዙን ያረጋግጡ።",
   "migration.err_export_foreign_only": "በ{date}፣ {account} በ{base} ዋጋ የሌለው {amount} ይይዛል። Celerp እያንዳንዱን የውጭ ምንዛሪ መጠን ከ{base} ዋጋው ጋር ያስቀምጣል፣ ስለዚህ ይህ ቀሪ ሂሳብ ሊገባ አይችልም። በምንጩ መዝገቦች ውስጥ ያስተካክሉት፣ ወይም ሌላ የሽግግር ቀን ይምረጡ።",
+  "migration.err_export_foreign_unstated": "የምንጩ መዝገቦች የ{account}ን የ{currency} ቀሪ ሂሳብ በ{date} አይገልጹም። Celerp እያንዳንዱን የውጭ ምንዛሪ ቀሪ ሂሳብ በራሱ ምንዛሪ ያስቀምጣል፣ ስለዚህ ይህ ቀሪ ሂሳብ እንደ ዜሮ ሊገባ አይችልም። የ{currency} መጠኖቹን በምንጩ መዝገቦች ውስጥ ይግለጹ፣ ወይም ሌላ የሽግግር ቀን ይምረጡ።",
   "migration.err_export_reference_ambiguous": "{contact} በ{number} ቁጥር ከአንድ በላይ ሰነዶች አሉት፤ ስለዚህ የ{number} ቁጥርን የሚጠቅስ ክፍያ፣ ብድር ወይም ሪፖርት የትኛውን ሰነድ እንደሚመለከት አይታወቅም። በምንጭ ስርዓቱ ለእያንዳንዱ የተለየ ቁጥር ይስጡ እና እንደገና ያውጡ።",
   "migration.err_export_no_base": "ዋናው መዝገብ በመሠረት ምንዛሪ ምንም መዝገብ ስለሌለው መሠረት ምንዛሪውን ማግኘት አይቻልም።",
   "migration.err_export_tb_missing": "{years}ን የሚሸፍን {label} የለም። ለእያንዳንዱ የሂሳብ ዓመት በየወሩ መጨረሻ አምድ ያለው የሙከራ ሚዛን ያክሉ።",

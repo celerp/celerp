@@ -44,7 +44,7 @@ from celerp.importers.adapters.manager_io.book import (
     Movement, Settlement, line_account,
 )
 from celerp.importers.schema import CIFMode
-from celerp.services.money import round_money
+from celerp.services.money import money_text, round_money
 from ui.i18n import t
 
 ZERO = Decimal(0)
@@ -338,6 +338,17 @@ def _install_starting(book: Book, cutover: date | None) -> None:
     book.names[STARTING] = "StartingBalances"
 
 
+def _check_representable(book: Book, postings: list[Posting], holders: dict[str, str]) -> None:
+    """Celerp keeps a foreign amount only beside its books' amount: a foreign balance or line whose
+    books' amount is zero is refused by name, never migrated at zero."""
+    for p in postings:
+        holder = posting_holder(p, holders)
+        if holder and not p.amount:
+            named = book.accounts.get(holder) or book.contacts[holder]
+            raise ScanError(t("migration.err_export_foreign_only", date=p.date.isoformat(), account=named.name,
+                              amount=money_text(p.native, book.currency_code(holders[holder])), base=book.base_code))
+
+
 def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
     """The postings and imported records for one migration. The book must carry no blockers."""
     book.journals.pop(STARTING, None)                              # installed per migration, for its mode
@@ -378,12 +389,13 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         ledger.opening = [Posting(ledger.opening_key, "opening", cutover, account, amount, contact=contact,
                                   native=native[(account, contact)] if (contact or account) in holders else amount)
                           for (account, contact), amount in sorted(balance.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))
-                          if amount]
+                          if amount or ((contact or account) in holders and native[(account, contact)])]
         before = stock(book, [m for m in book.moves if m.date <= cutover])
         ledger.opening_stock = {item: held for item, held in sorted(before.items()) if held[0] or held[1]}
         ledger.moves = [m for m in book.moves if m.date > cutover]
     else:
         ledger.moves = list(book.moves)
         ledger.starting_stock = {item: held for item, held in sorted(book.starting_stock().items())}
+    _check_representable(book, ledger.opening + ledger.imported_postings(), foreign_holders(book))
     ledger.unrealized = _unrealized(book, ledger.postings)
     return ledger
