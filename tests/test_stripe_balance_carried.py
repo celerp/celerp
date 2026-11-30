@@ -200,3 +200,26 @@ async def test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand
     assert await record_stripe_balance_move(str(a), charge) == ("noop", "2026-09-01", None)
     assert await _balance(real_client, headers, BANK) - before == Decimal("-31.33")
     assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal("31.33")
+
+
+async def test_a_fee_report_after_the_balance_sync_posted_the_fee_posts_nothing(real_engine, real_client,
+                                                                                monkeypatch):
+    # The balance sync reads the charge before Celerp Connect reports its fee: the sync posts
+    # the fee. The report, delivered afterwards (and again), finds the bank already moved by
+    # the charge's net and posts nothing.
+    from celerp.services.payments import receive_fees
+    from celerp_accounting.stripe_payouts import record_stripe_balance_move
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    before = await _balance(real_client, headers, BANK)
+    fees_before = await _balance(real_client, headers, await _fees(real_engine, a))
+    charge = {**_move("txn_1", "charge", "ch_1", 107000, 3133, 0), "payment_intent": "pi_1"}
+    assert await record_stripe_balance_move(str(a), charge) == ("created", "2026-09-01", None)
+
+    report = {"reference": "pi_1", "entity_id": invoice, "company_id": str(a), "occurred_at": _at(0).isoformat(),
+              "fees": {"version": 1, "transaction_id": "txn_1", "currency": "usd", "processor_minor": 3133,
+                       "platform_minor": 0, "other_minor": 0, "total_minor": 3133}}
+    for _ in range(2):
+        assert await receive_fees(report) is True
+    assert await record_stripe_balance_move(str(a), charge) == ("noop", "2026-09-01", None)
+    assert await _balance(real_client, headers, BANK) - before == Decimal("-31.33")
+    assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal("31.33")
