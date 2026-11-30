@@ -1048,7 +1048,8 @@ def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, b
 @pytest.mark.parametrize("damage", [
     lambda p: _first_invoice(p).update(CurrencyCode="ZZZ"),
     lambda p: p["pages"]["Organisation"][0]["body"]["Organisations"][0].update(BaseCurrency="ZZZ"),
-], ids=["invoice", "base"])
+    lambda p: _first_contact(p).update(DefaultCurrency="ZZZ"),
+], ids=["invoice", "base", "contact"])
 def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, damage):
     """A currency code Celerp does not know is refused naming the record that carries it, never
     carried into the import."""
@@ -1064,6 +1065,12 @@ def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, d
     assert str(refused.value).endswith(tail) and where
     if _first_invoice(payload)["CurrencyCode"] == "ZZZ":
         assert where == f"Invoices {_first_invoice(payload)['InvoiceNumber']}"
+    if _first_contact(payload).get("DefaultCurrency") == "ZZZ":
+        assert where == _first_contact(payload)["Name"]
+
+
+def _first_contact(payload: dict) -> dict:
+    return payload["pages"]["Contacts"][0]["body"]["Contacts"][0]
 
 
 def _refused(tmp_path, payload) -> str:

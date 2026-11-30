@@ -474,3 +474,17 @@ def test_books_whose_first_trial_balance_states_nothing_open_with_no_journal():
     journal = opening_journal(Book("Sage 50", base="GBP", trial_balances={date(2024, 1, 1): zero, date(2023, 1, 1): stated}))
     assert (journal.date, journal.currency) == (date(2023, 1, 1), "GBP")
     assert {(ln.account, ln.amount) for ln in journal.lines} == {("1200", Decimal("150.00")), ("3000", Decimal("-150.00"))}
+
+
+def test_a_contact_in_an_unknown_currency_is_refused_by_name():
+    """No record of any kind reaches a manifest in a currency Celerp does not know, a contact
+    included, though no amount posts in it."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.book import Book, Contact
+    from celerp.importers.adapters.exports.steps import check_precision
+    book = Book("Xero", base="GBP", contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
+    check_precision(book)
+    book.contacts["Zed"] = Contact("Zed", {"supplier"}, currency="ZZZ")
+    with pytest.raises(ScanError) as refused:
+        check_precision(book)
+    assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")

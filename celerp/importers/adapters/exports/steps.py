@@ -126,6 +126,8 @@ def check_precision(book: Book) -> None:
             fits(ln.foreign, j.currency, where)
     for a in book.accounts.values():
         fits(None, a.currency, a.label)
+    for c in book.contacts.values():
+        fits(None, c.currency, c.name)
     for on, balances in book.trial_balances.items():
         for code, value in balances.items():
             fits(value, book.base, f"{book.accounts[code].label}, {show(on)}")
