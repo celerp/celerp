@@ -407,6 +407,22 @@ async def test_stripe_void_never_imported_is_skipped(stripe_company):
     assert await doc_of(co, "in_void") is None and await doc_of(co, "in_draft") is None
 
 
+async def test_stripe_payment_asked_for_only_while_one_is_waiting(stripe_company):
+    # The relay is asked to record an invoice's payments only while Stripe holds a payment
+    # Celerp does not: never for an unpaid invoice, never again once the payment is on it.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_unpaid", number="EX-1301", status="open"), invoice("in_paid", number="EX-1302"))
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    assert [a["object_id"] for a in co.relay.adopted] == ["in_paid"]
+    assert (await doc_of(co, "in_paid"))["status"] == "paid"
+    co.relay.change("invoice.updated", invoice("in_paid", number="EX-1302"))
+    co.relay.change("invoice.updated", invoice("in_unpaid", number="EX-1301", status="open"))
+    assert (await sync(co)).ok
+    assert [a["object_id"] for a in co.relay.adopted] == ["in_paid"]
+
+
 async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
     co = stripe_company
     await turned_on(co)
