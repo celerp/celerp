@@ -65,7 +65,7 @@ async def banks_on(session: AsyncSession, company_id: uuid.UUID, code: str, *, l
     rows locked for update, taken in id order and read again."""
     query = select(BankAccount).where(BankAccount.company_id == company_id, BankAccount.chart_account_code == code)
     if lock:
-        query = query.order_by(BankAccount.id).with_for_update().execution_options(populate_existing=True)
+        query = query.order_by(BankAccount.id).with_for_update(key_share=True).execution_options(populate_existing=True)
     else:
         query = query.order_by(BankAccount.bank_name, BankAccount.id)
     return list((await session.execute(query)).scalars())
