@@ -142,6 +142,31 @@ async def test_unplaceable_stripe_invoice_goes_to_review(stripe_company, subscri
     assert not (await doc_of(co, "in_pro")).get("source_agreement")
 
 
+async def test_placing_leaves_celerp_invoices_and_agreements_alone(stripe_company, subscriptions_running,
+                                                                  monkeypatch):
+    """Placing an invoice with no Stripe subscription, or placing Stripe invoices on agreements
+    Celerp bills itself, writes nothing: an invoice Celerp issued is never pulled onto an
+    agreement, however many agreements the company has."""
+    from agreement_kit import LINE, agreement
+    from celerp_subscriptions.stripe_link import place_stripe_invoice, place_stripe_invoices
+    from migration_support import count
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    manual = [await agreement(co.api, co.headers, start="2026-03-01") for _ in range(2)]
+    r = await co.api.post("/docs", headers=co.headers, json={
+        "doc_type": "invoice", "contact_id": "contact:test-001", "line_items": [dict(LINE)]})
+    assert r.status_code in (200, 201), r.text
+    plain = r.json()["id"]
+    where = "company_id = :c AND entity_id = :i"
+    before = {e: await count(co.engine, "ledger", where, c=co.cid, i=e) for e in (*manual, plain)}
+    async with maker(co.engine)() as s:
+        await place_stripe_invoice(s, uuid.UUID(co.cid), plain)
+        for eid in manual:
+            await place_stripe_invoices(s, uuid.UUID(co.cid), eid)
+        await s.commit()
+    assert {e: await count(co.engine, "ledger", where, c=co.cid, i=e) for e in before} == before
+
+
 async def test_subscription_unmappable_interval_listed(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
