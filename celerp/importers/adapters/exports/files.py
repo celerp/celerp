@@ -441,7 +441,7 @@ def amount(value: str, where: str = "") -> Decimal:
     # ever group thousands, so "12,50" or "12_50" is no number, never 1250.
     if not sign and text[:1] in ("-", "+"):  # a sign printed after the currency: "Br -5,000.00"
         sign, text = text[0], text[1:].strip()
-    number = None if text[:1] in ("-", "+") else money_number(text)
+    number = None if text.startswith("-") else money_number(text)  # a second sign is no number ("+" never is)
     if number is None:
         raise ScanError(t("migration.err_export_number", value=value, where=where))
     if sign == "-":

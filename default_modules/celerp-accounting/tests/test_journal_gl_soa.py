@@ -1246,7 +1246,7 @@ async def test_manual_je_rejects_non_finite_amounts(client):
     assert r.status_code == 422
     errors = r.json()["detail"]
     assert {e["loc"][-1] for e in errors} == {"debit", "credit"}
-    assert all("finite number" in e["msg"] for e in errors)
+    assert all("valid number" in e["msg"] for e in errors)
     assert (await _journal(client, tok))["entries"] == start["entries"]
 
 
