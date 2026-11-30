@@ -32584,7 +32584,6 @@
     "tests/test_import_qbd.py::test_qbd_source_named_in_its_list_entry_and_damage_refusal": 0.002636645920574665,
     "tests/test_import_xero_snapshot.py::test_fetch_loop_advances_every_due_fetch_past_one_that_fails": 0.09311505011282861,
     "tests/test_import_xero_snapshot.py::test_snapshot_refused_part_not_asked_again_after_a_pause": 1.2069170040776953,
-    "tests/test_import_xero_snapshot.py::test_xero_organisation_without_a_year_end_reads_no_trial_balance": 0.8473555598175153,
     "tests/test_import_xero_snapshot.py::test_xero_page_that_is_not_json_is_read_again_later": 0.9774836648721248,
     "tests/test_import_xero_snapshot.py::test_xero_page_without_a_list_ends_that_part": 0.9382556059863418,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_racing_start": 0.38596754998434335,
@@ -32641,5 +32640,16 @@
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-20-dates2]": 0.0048859259113669395,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-31-dates3]": 0.00484894891269505,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2026-01-10-dates4]": 0.004839561996050179,
-    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_refused_by_name": 0.22495161602273583
+    "tests/test_import_xero_snapshot.py::test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year[07-01-year_ends1]": 1.3608335081953555,
+    "tests/test_import_xero_snapshot.py::test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year[None-year_ends0]": 1.1737677740165964,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[None]": 0.26812869193963706,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[org_year_end1]": 0.17899414210114628,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[org_year_end2]": 0.2602281089639291,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation0-01-01-ends0]": 0.002638287958689034,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation1-None-ends1]": 0.0022926880046725273,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation2-07-01-ends2]": 0.002217325149103999,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation3-03-01-ends3]": 0.0022435239516198635,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation4-01-01-ends4]": 0.002202836098149419,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation5-04-01-ends5]": 0.002300869906321168,
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_wins_over_the_company_fiscal_year": 0.18031859991606325
 }
