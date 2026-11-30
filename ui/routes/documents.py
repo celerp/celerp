@@ -517,6 +517,7 @@ def _doc_files_section(entity_type: str, entity_id: str, files: list[dict], **kw
 from ui.components.files import _safe_id
 from ui.config import get_token as _token, get_role as _get_role
 from ui.i18n import category_label, doc_type_label, get_lang, refusal_text, sentence, t
+from ui.routes.csv_import import cell_number
 from ui.routes.reports import _company_today, _date_presets, _get_company, _parse_dates, _resolve_preset
 
 logger = logging.getLogger(__name__)
@@ -2310,7 +2311,7 @@ def setup_routes(app):
         # Parse rows
         new_lines: list[dict] = []
         price_list = form.get("price_list") or DEFAULT_PRICE_LIST_NAME
-        for row in rows:
+        for n, row in enumerate(rows, 1):
             mapped_row: dict[str, str] = {}
             for csv_col, canon in col_map.items():
                 mapped_row[canon] = row.get(csv_col, "").strip()
@@ -2322,10 +2323,8 @@ def setup_routes(app):
             desc = mapped_row.get("description", "")
             qty_str = mapped_row.get("quantity", "1")
             price_str = mapped_row.get("unit_price", "")
-            disc_str = mapped_row.get("discount_pct", "0")
             unit = mapped_row.get("unit", "")
             tax_code = mapped_row.get("tax_code", "")
-            tax_rate_str = mapped_row.get("tax_rate", "0")
             hs_code = mapped_row.get("hs_code", "")
             account_code = mapped_row.get("account_code", "")
 
@@ -2339,14 +2338,13 @@ def setup_routes(app):
                 unit_price = None
             except APIError as e:
                 return _J({"error": error_message(e)}, status_code=e.status)
+            # A discount or tax rate that is no number refuses the paste naming its row and column;
+            # a blank one is none (0).
             try:
-                discount_pct = float(disc_str) if disc_str else 0
-            except ValueError:
-                discount_pct = 0
-            try:
-                tax_rate = float(tax_rate_str) if tax_rate_str else 0
-            except ValueError:
-                tax_rate = 0
+                discount_pct = cell_number(mapped_row, "discount_pct") or 0
+                tax_rate = cell_number(mapped_row, "tax_rate") or 0
+            except APIError as e:
+                return _J({"error": f"{t('import.row_n', n=n)}: {error_message(e)}"}, status_code=e.status)
 
             # Resolve against the catalog: barcode (unique) binds directly; an exact
             # SKU matching multiple physical lots is flagged for attention rather than

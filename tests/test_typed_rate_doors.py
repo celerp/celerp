@@ -87,3 +87,36 @@ def test_an_exchange_rate_text_reads_grouped_and_tiny_rates_as_written():
     assert checked_exchange_rate("1,234.5") == round_exchange_rate(Decimal("1234.5"))
     tiny = round_exchange_rate(Decimal("0.0000001"))  # str() of it is exponent text; its writers use format "f"
     assert checked_exchange_rate(format(tiny, "f")) == tiny == checked_exchange_rate(tiny)
+
+
+async def _paste(col: str, text: str):
+    """(status, body, the line the paste wrote or None) for a one-row line paste whose ``col`` is ``text``."""
+    from ui.app import app as ui_app
+    mocks = {"get_doc": AsyncMock(return_value={"entity_id": "doc:1", "doc_type": "invoice", "line_items": [],
+                                                "version": 1}),
+             "list_items": AsyncMock(return_value={"items": []}), "get_document_taxes": AsyncMock(return_value=[]),
+             "patch_doc": AsyncMock(return_value={"event_id": "e"})}
+    csv = f'description,{col}\nFirst,\nSecond,"{text}"\n'.encode()
+    with patch.multiple("ui.api_client", **mocks):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await c.post("/docs/doc:1/items/csv", files={"file": ("lines.csv", csv)})
+    write = mocks["patch_doc"]
+    return r.status_code, r.json(), (write.call_args.args[2]["line_items"] if write.await_count else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("col", ["discount_pct", "tax_rate"])
+@pytest.mark.parametrize("text", HOSTILE + ["abc", "12,50"])
+async def test_a_pasted_line_rate_that_is_no_number_refuses_the_paste_naming_its_row_and_column(col, text):
+    status, body, lines = await _paste(col, text)
+    assert lines is None and status == 422
+    assert "Row 2" in body["error"] and col in body["error"] and text in body["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("col", ["discount_pct", "tax_rate"])
+@pytest.mark.parametrize("text,figure", [("7.5", 7.5), ("1,234.56", 1234.56), ("", 0)])
+async def test_a_pasted_line_rate_is_read_as_written_and_a_blank_one_is_none(col, text, figure):
+    status, _, lines = await _paste(col, text)
+    assert status == 200 and lines[0][col] == 0 and lines[1][col] == figure
