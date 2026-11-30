@@ -3329,11 +3329,11 @@ def load_error(message: str, lang: str = "en", *, href: str | None = None,
     return Div(P(message, cls="load-error__text"), retry, cls="load-error")
 
 
-def page_header(title: str, *children: FT, actions: list[FT] | tuple[FT, ...] = (),
+def page_header(title: str, *, actions: list[FT] | tuple[FT, ...] = (),
                 summary: str | FT = "") -> FT:
     """Title and actions; a summary (str or FT) adds a muted line under the title. Without one
     the markup is exactly what it always was (the report goldens hold it)."""
-    action_slot = Div(*children, *actions, cls="page-actions")
+    action_slot = Div(*actions, cls="page-actions")
     if not summary:
         return Div(
             H1(title, cls="page-title"),
