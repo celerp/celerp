@@ -1375,10 +1375,6 @@ class StripeListed(ValueError):
     """A Stripe invoice, credit note or subscription the import leaves for a person, with the
     reason the sync lists; nothing of it was written."""
 
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
 
 STRIPE_VOIDED = "Voided in Stripe"
 

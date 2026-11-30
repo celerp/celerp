@@ -471,6 +471,40 @@ async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_compa
     assert when["in_paid"] == epoch("2026-03-01T10:00:00")
 
 
+async def test_stripe_change_to_a_customer_never_imported_is_left_alone(stripe_company):
+    """A change to a Stripe customer no imported invoice names creates no contact, even
+    when the company keeps a contact with the same email."""
+    co = stripe_company
+    await turned_on(co)
+    await co.api.post("/crm/contacts", headers=co.headers,
+                      json={"name": "Known Buyer", "email": "known@example.com", "contact_type": "customer"})
+    co.relay.change("customer.updated", customer("cus_s", name="Stranger", email="stranger@example.com"))
+    co.relay.change("customer.updated", customer("cus_k", name="Known Buyer", email="known@example.com"))
+    result = await sync(co)
+    assert result.ok and (result.created, result.updated) == (0, 0), (result.created, result.updated)
+    contacts = (await co.api.get("/crm/contacts", headers=co.headers, params={"limit": 100})).json()
+    assert [c["email"] for c in contacts["items"]] == ["known@example.com"]
+
+
+async def test_stripe_invoice_listed_when_the_company_has_no_owner(stripe_company):
+    """Imported documents are posted as the company's owner; with none, the invoice is
+    listed with that reason and nothing of it is written."""
+    import sqlalchemy as sa
+    from celerp.models.accounting import UserCompany
+    from migration_support import maker
+
+    co = stripe_company
+    await turned_on(co)
+    async with maker(co.engine)() as s:
+        await s.execute(sa.update(UserCompany).where(UserCompany.company_id == uuid.UUID(co.cid))
+                        .values(role="admin"))
+        await s.commit()
+    co.relay.add(invoice("in_o", number="EX-0501"))
+    result = await sync(co)
+    assert reasons(result) == ["Company has no owner available to post the Stripe invoice"], reasons(result)
+    assert await doc_of(co, "in_o") is None
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""
