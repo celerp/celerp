@@ -1730,6 +1730,12 @@
   "GET /accounting/reconciliation/statement-preview/{job_id}": {
     "path:job_id": "Identifier of the statement reading job."
   },
+  "GET /migrations/start-company/xero-snapshot/{fetch_id}": {
+    "path:fetch_id": "Identifier of the read of the books from Xero whose progress is requested."
+  },
+  "GET /migrations/xero-snapshot/{fetch_id}": {
+    "path:fetch_id": "Identifier of the read of the books from Xero whose progress is requested."
+  },
   "POST /accounting/reconciliation/statement-preview/{job_id}": {
     "path:job_id": "Identifier of the statement reading job."
   },
@@ -1759,5 +1765,17 @@
   },
   "POST /accounting/reconciliation/bank/{bank_id}/withdraw-question": {
     "path:bank_id": "Identifier of the bank or card account."
+  },
+  "POST /migrations/start-company/xero-snapshot/{fetch_id}/confirm": {
+    "path:fetch_id": "Identifier of the read of the books from Xero whose organisation is confirmed."
+  },
+  "POST /migrations/start-company/xero-snapshot/{fetch_id}/stop": {
+    "path:fetch_id": "Identifier of the read of the books from Xero that will stop."
+  },
+  "POST /migrations/xero-snapshot/{fetch_id}/confirm": {
+    "path:fetch_id": "Identifier of the read of the books from Xero whose organisation is confirmed."
+  },
+  "POST /migrations/xero-snapshot/{fetch_id}/stop": {
+    "path:fetch_id": "Identifier of the read of the books from Xero that will stop."
   }
 }
