@@ -118,6 +118,20 @@ def _statement_actions(bank: dict, statement: dict, view: str, q: str) -> tuple:
             action(t("bank.remove_statement"), "remove", t("bank.remove_statement_confirm")))
 
 
+def review_note(session: dict, currency: str | None) -> FT | None:
+    """The warning on a reconciliation that asks to be checked, naming each entry whose stated
+    amount contradicts its books' amount with both figures; None when nothing asks."""
+    if not session.get("needs_review"):
+        return None
+    stated = session.get("stated_entries") or []
+    if not stated:
+        return P(t("recon.needs_review"), cls="flash flash--warning")
+    entries = "; ".join(t("recon.stated_entry", date=(e.get("ts") or "")[:10], memo=e.get("memo") or EMPTY,
+                          stated=money(e["stated_amount"], currency), books=money(e["amount"], currency))
+                        for e in stated)
+    return P(t("recon.needs_review_stated", entries=entries), cls="flash flash--warning")
+
+
 def statements_strip(statements: list[dict], bank: dict, view: str = "open", q: str = "") -> FT | None:
     if not statements:
         return None
@@ -127,7 +141,7 @@ def statements_strip(statements: list[dict], bank: dict, view: str = "open", q: 
               Span(money(s["closing_balance"], currency), cls="bank-strip__closing"),
               Span(display_enum(s["status"], "recon_session_status"), cls=f"badge badge--recon-{s['status']}"),
               Span(*_statement_actions(bank, s, view, q), cls="bank-strip__actions screen-only"),
-              P(t("recon.needs_review"), cls="flash flash--warning") if s.get("needs_review") else None,
+              review_note(s, currency),
               cls="bank-strip__item", data_statement=s["id"])
           for s in statements],
         cls="bank-strip", aria_label=t("bank.statements_heading"))

@@ -3588,6 +3588,8 @@
   "recon.relabel_button": "Imposta la valuta di questo conto su {base}",
   "recon.relabel_done": "Questo conto è ora tenuto in {base}. Per annullare la modifica, apri le impostazioni del conto e ripristina la valuta {currency}.",
   "recon.needs_review": "Da verificare: questa riconciliazione include un movimento che non è più presente nella contabilità del conto oppure non quadra più con l'estratto conto. Aprila per controllare.",
+  "recon.needs_review_stated": "Da verificare: {entries}. Queste registrazioni indicano un secondo importo nella valuta di questo conto diverso dal loro importo contabile, e una versione precedente ha contato quel secondo importo. Questa riconciliazione mantiene il saldo con cui è stata completata. Riaprila per abbinare di nuovo, o correggi le registrazioni.",
+  "recon.stated_entry": "{date} {memo} (indicato {stated}, contabile {books})",
   "recon.view_completed": "Visualizza riconciliazione",
   "page.no_inventory_sub": "Gli articoli che aggiungi verranno raggruppati per categoria qui.",
   "page.no_inventory_title": "Nessun inventario ancora",

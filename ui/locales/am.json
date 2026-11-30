@@ -3282,6 +3282,8 @@
   "recon.relabel_button": "የዚህን ሂሳብ ምንዛሬ ወደ {base} ቀይር",
   "recon.relabel_done": "ይህ ሂሳብ አሁን በ{base} ይተዳደራል። ለመቀልበስ ሂሳቡን ያርትዑና ምንዛሬውን ወደ {currency} መልሰው ያዋቅሩ።",
   "recon.needs_review": "ምርመራ ያስፈልጋል፦ ይህ ማስታረቅ ከዚህ ሂሳብ መዝገቦች የጠፋ ግቤት ያካትታል ወይም ከባንክ መግለጫው ጋር ቀሪ ሂሳቡ አይዛመድም። ለመፈተሽ ይክፈቱት።",
+  "recon.needs_review_stated": "ግምገማ ያስፈልገዋል፦ {entries}። እነዚህ ግቤቶች በዚህ ሂሳብ ምንዛሪ ከመዝገብ መጠናቸው የተለየ ሁለተኛ መጠን ይገልጻሉ፣ እና የቀድሞ ስሪት ያንን ሁለተኛ መጠን ቆጥሯል። ይህ ማስታረቅ የተጠናቀቀበትን ቀሪ ሂሳብ ይይዛል። እንደገና ለማዛመድ እንደገና ይክፈቱት፣ ወይም ግቤቶቹን ያስተካክሉ።",
+  "recon.stated_entry": "{date} {memo} (የተገለጸ {stated}፣ መዝገብ {books})",
   "recon.view_completed": "ማስታረቁን ይመልከቱ",
   "settings_accounting.tab_bank_accounts": "የባንክ ሂሳቦች",
   "settings_accounting.chart_of_accounts": "የመለያዎች ሰንጠረዥ",

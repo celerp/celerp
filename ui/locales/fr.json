@@ -3588,6 +3588,8 @@
   "recon.relabel_button": "Définir la devise de ce compte sur {base}",
   "recon.relabel_done": "Ce compte est désormais tenu en {base}. Pour annuler ce changement, modifiez le compte et rétablissez sa devise sur {currency}.",
   "recon.needs_review": "Vérification nécessaire : ce rapprochement comprend une écriture qui ne figure plus dans la comptabilité de ce compte, ou son solde ne correspond plus au relevé. Ouvrez-le pour vérifier.",
+  "recon.needs_review_stated": "À vérifier : {entries}. Ces écritures indiquent un second montant dans la devise de ce compte, différent de leur montant comptable, et une version antérieure a compté ce second montant. Ce rapprochement garde le solde avec lequel il a été terminé. Rouvrez-le pour rapprocher à nouveau, ou corrigez les écritures.",
+  "recon.stated_entry": "{date} {memo} (indiqué {stated}, comptabilisé {books})",
   "recon.view_completed": "Voir le rapprochement",
   "page.no_inventory_sub": "Les articles que vous ajoutez seront regroupés par catégorie ici.",
   "page.no_inventory_title": "Pas encore de stock",

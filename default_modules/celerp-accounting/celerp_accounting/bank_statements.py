@@ -712,7 +712,7 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
     """Groups by counterparty and direction, the largest total first (it clears the
     difference fastest); the lines of a group newest first. The statements strip, the
     summary counts and the first open statement's difference come with them."""
-    from celerp_accounting.routes import _je_entries_for_account, _needs_review, _recon_balance
+    from celerp_accounting.routes import _je_entries_for_account, _recon_balance, _review_fields
 
     bank = await _bank(db, company_id, bank_id)
     sessions = await _sessions(db, company_id, bank)
@@ -745,7 +745,7 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
             "statements": [{"id": str(s.id), "period_start": s.period_start, "statement_date": s.statement_date,
                             "opening_balance": money_text(s.opening_balance or 0, bank.currency),
                             "closing_balance": money_text(s.statement_balance, bank.currency),
-                            "status": s.status, "needs_review": _needs_review(s, bank, entries)}
+                            "status": s.status, **_review_fields(s, bank, entries)}
                            for s in reversed(sessions)],
             "summary": {"lines": len(rows), "open": len(waiting),
                         "questions": sum(1 for l in waiting if SL.asked(l)),

@@ -3587,6 +3587,8 @@
   "recon.relabel_button": "Cambiar la moneda de esta cuenta a {base}",
   "recon.relabel_done": "Esta cuenta ahora está denominada en {base}. Para deshacer el cambio, edite la cuenta y vuelva a establecer su moneda en {currency}.",
   "recon.needs_review": "Requiere revisión: esta conciliación incluye un movimiento que ya no figura en los libros de esta cuenta, o ha dejado de cuadrar con su extracto. Ábrala para comprobarlo.",
+  "recon.needs_review_stated": "Requiere revisión: {entries}. Estos asientos indican un segundo importe en la moneda de esta cuenta que difiere de su importe contable, y una versión anterior contó ese segundo importe. Esta conciliación conserva el saldo con el que se completó. Reábrala para conciliar de nuevo, o corrija los asientos.",
+  "recon.stated_entry": "{date} {memo} (indicado {stated}, contable {books})",
   "recon.view_completed": "Ver conciliación",
   "page.no_inventory_sub": "Los artículos que añadas se agruparán aquí por categoría.",
   "page.no_inventory_title": "Aún no hay inventario",

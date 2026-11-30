@@ -3588,6 +3588,8 @@
   "recon.relabel_button": "Dieses Konto auf {base} umstellen",
   "recon.relabel_done": "Dieses Konto wird jetzt in {base} geführt. Um die Änderung rückgängig zu machen, bearbeiten Sie das Konto und stellen die Währung wieder auf {currency}.",
   "recon.needs_review": "Prüfung erforderlich: Diese Abstimmung enthält einen Eintrag, der nicht mehr in der Buchführung dieses Kontos vorhanden ist, oder stimmt nicht mehr mit dem Kontoauszug überein. Öffnen Sie sie zur Prüfung.",
+  "recon.needs_review_stated": "Prüfung erforderlich: {entries}. Diese Einträge nennen einen zweiten Betrag in der Währung dieses Kontos, der von ihrem Buchungsbetrag abweicht, und eine ältere Version hat diesen zweiten Betrag gezählt. Diese Abstimmung behält den Saldo, mit dem sie abgeschlossen wurde. Öffnen Sie sie erneut, um neu abzugleichen, oder korrigieren Sie die Einträge.",
+  "recon.stated_entry": "{date} {memo} (angegeben {stated}, gebucht {books})",
   "recon.view_completed": "Abgleich anzeigen",
   "page.no_inventory_sub": "Artikel, die Sie hinzufügen, werden hier nach Kategorien gruppiert.",
   "page.no_inventory_title": "Noch kein Lagerbestand",

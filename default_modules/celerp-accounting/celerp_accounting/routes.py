@@ -2822,7 +2822,7 @@ async def list_bank_reconciliations(
         .order_by(ReconciliationSession.statement_date.desc(), ReconciliationSession.created_at.desc())
     )).scalars().all()
     all_entries = await _je_entries_for_account(session, company_id, bank)
-    items = [{**_recon_to_dict(r), "needs_review": _needs_review(r, bank, all_entries)} for r in rows]
+    items = [{**_recon_to_dict(r), **_review_fields(r, bank, all_entries)} for r in rows]
     return {"items": items, "total": len(items)}
 
 
@@ -3338,12 +3338,26 @@ def _recon_balance(
     """(matched balance, remaining difference) for a session in the account's currency,
     rounded to its minor unit. None when an entry the session counts has no amount in
     that currency: the balance is then unknown, never guessed."""
-    amounts = [e["amount"] for e in all_entries if e["je_id"] in _cleared_je_ids(recon, bank)]
-    if None in amounts:
+    cleared = [e for e in all_entries if e["je_id"] in _cleared_je_ids(recon, bank)]
+    if any(e["amount"] is None for e in cleared):
         return None
-    matched = sum((to_decimal(a) for a in amounts), Decimal(0))
-    return (round_money(matched, bank.currency),
-            round_money(to_decimal(recon.statement_balance) - matched, bank.currency))
+    matched = round_money(sum((to_decimal(e["amount"]) for e in cleared), Decimal(0)), bank.currency)
+    if recon.status == "completed" and _stated_entries(recon, bank, all_entries):
+        # Completed while an older release counted a contradicting line at its stated
+        # amount: the session keeps the balance it was completed with (``_review_fields``
+        # names those entries).
+        stated = round_money(sum((to_decimal(e.get("stated_amount", e["amount"])) for e in cleared), Decimal(0)),
+                             bank.currency)
+        if stated == round_money(recon.statement_balance, bank.currency):
+            matched = stated
+    return matched, round_money(to_decimal(recon.statement_balance) - matched, bank.currency)
+
+
+def _stated_entries(recon: ReconciliationSession, bank: BankAccount, all_entries: list[dict]) -> list[str]:
+    """The entries a session counts whose stated amount contradicts their books' amount
+    (``_stated_bank_amounts``), oldest first."""
+    cleared = _cleared_je_ids(recon, bank)
+    return [e["je_id"] for e in all_entries if e["je_id"] in cleared and "stated_amount" in e]
 
 
 async def _settled_difference(
@@ -3367,15 +3381,19 @@ def _difference_fields(balance: tuple[Decimal, Decimal] | None) -> dict:
             "balanced": balance is not None and balance[1] == 0}
 
 
-def _needs_review(recon: ReconciliationSession, bank: BankAccount, all_entries: list[dict]) -> bool:
+def _review_fields(recon: ReconciliationSession, bank: BankAccount, all_entries: list[dict]) -> dict:
     """Whether a session asks to be checked: it counts an entry that is no longer one of the
-    account's posted entries, or it is completed and no longer balances with its statement.
-    Computed on read and stored nowhere; nothing the session holds is ever corrected."""
+    account's posted entries, it is completed and no longer balances with its statement, or
+    it counts entries whose stated amount contradicts their books' amount (``stated_entries``,
+    each with both amounts). Computed on read and stored nowhere; nothing the session holds
+    is ever corrected, and reopening it is the way to match again."""
     posted = {e["je_id"] for e in all_entries}
-    if set(recon.reconciled_je_ids or []) - posted:
-        return True
+    stated = set(_stated_entries(recon, bank, all_entries))
     balance = _recon_balance(recon, bank, all_entries)
-    return recon.status == "completed" and (balance is None or balance[1] != 0)
+    return {"needs_review": bool(set(recon.reconciled_je_ids or []) - posted or stated) or (
+                recon.status == "completed" and (balance is None or balance[1] != 0)),
+            "stated_entries": [{k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")}
+                               for e in all_entries if e["je_id"] in stated]}
 
 
 def _money_text(value: Decimal, currency: str) -> str:
@@ -3458,6 +3476,19 @@ def _bank_amounts(line: dict, bank_currency: str, base: str) -> tuple[Decimal, D
             line.get("fx_debit") or line.get("fx_credit")):
         return to_decimal(line.get("fx_debit") or 0), to_decimal(line.get("fx_credit") or 0)
     return _line_amounts(line) if bank_currency == base else None
+
+
+def _stated_bank_amounts(line: dict, bank_currency: str, base: str) -> tuple[Decimal, Decimal] | None:
+    """The (debit, credit) an older release read for a line on a books-currency bank that
+    states a foreign amount in that same currency which contradicts its books' amount (an
+    older journal boundary stored such lines unjudged): that stated amount, which
+    reconciliations completed then counted. None for every other line, whose one reading is
+    ``_bank_amounts``."""
+    if bank_currency != base or (line.get("fx_currency") or "").upper() != base or not (
+            line.get("fx_debit") or line.get("fx_credit")):
+        return None
+    stated = (to_decimal(line.get("fx_debit") or 0), to_decimal(line.get("fx_credit") or 0))
+    return None if stated == _line_amounts(line) else stated
 
 
 def _bank_line_amounts(bank: BankAccount, base: str, je_id: str, line: dict) -> tuple[Decimal, Decimal] | None:
@@ -3570,21 +3601,28 @@ async def _je_entries_for_account(
     for je_id, entry in _bank_lines(posted, bank, base, await bank_peers(session, company_id)):
         state = states[je_id]
         amounts = _bank_line_amounts(bank, base, je_id, entry)
+        stated = _stated_bank_amounts(entry, bank.currency, base)
         inflow = None if amounts is None else amounts[0] > amounts[1]
         row = rows.setdefault((je_id, inflow), {
             "je_id": je_id,
             "ts": state.get("ts") or state.get("created_at") or "",
             "memo": state.get("memo", ""),
             "amounts": (Decimal(0), Decimal(0)),
+            "stated": None,
         })
         row["amounts"] = None if amounts is None or row["amounts"] is None else (
             row["amounts"][0] + amounts[0], row["amounts"][1] + amounts[1])
+        if stated is not None:
+            row["stated"] = (row["stated"] or Decimal(0)) + stated[0] - stated[1] - (
+                (amounts[0] - amounts[1]) if amounts else Decimal(0))
     result = []
     for row in rows.values():
-        amounts = row.pop("amounts")
+        amounts, stated = row.pop("amounts"), row.pop("stated")
         debit, credit = (float(round_money(a, bank.currency)) for a in amounts) if amounts else (None, None)
-        result.append({**row, "debit": debit, "credit": credit, "amount": None if amounts is None else
-                       float(round_money(amounts[0] - amounts[1], bank.currency))})
+        amount = None if amounts is None else round_money(amounts[0] - amounts[1], bank.currency)
+        result.append({**row, "debit": debit, "credit": credit, "amount": None if amount is None else float(amount),
+                       **({"stated_amount": float(round_money(amount + stated, bank.currency))}
+                          if stated and amount is not None else {})})
     refs = await _je_doc_refs(session, company_id, sorted({r["je_id"] for r in result}))
     for r in result:
         r["memo"] = _je_memo(r["memo"], refs.get(r["je_id"]))
@@ -3717,7 +3755,7 @@ async def get_reconciliation(
             round_money(sum((to_decimal(a) for a in book), Decimal(0)), bank.currency)),
         "matched_balance": None if balance is None else float(balance[0]),
         **_difference_fields(balance),
-        "needs_review": _needs_review(recon, bank, all_entries),
+        **_review_fields(recon, bank, all_entries),
     })
     return d
 

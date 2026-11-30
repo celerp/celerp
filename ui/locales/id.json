@@ -3587,6 +3587,8 @@
   "recon.relabel_button": "Ubah mata uang rekening ini menjadi {base}",
   "recon.relabel_done": "Rekening ini sekarang dicatat dalam {base}. Untuk membatalkan perubahan, edit rekening dan kembalikan mata uangnya ke {currency}.",
   "recon.needs_review": "Perlu ditinjau: rekonsiliasi ini mencakup transaksi yang tidak lagi tercatat dalam pembukuan rekening atau saldonya tidak lagi sesuai dengan rekening koran. Buka untuk memeriksa.",
+  "recon.needs_review_stated": "Perlu ditinjau: {entries}. Entri ini mencantumkan jumlah kedua dalam mata uang akun ini yang berbeda dari jumlah pembukuannya, dan versi lama menghitung jumlah kedua itu. Rekonsiliasi ini mempertahankan saldo saat diselesaikan. Buka kembali untuk mencocokkan ulang, atau perbaiki entrinya.",
+  "recon.stated_entry": "{date} {memo} (tercantum {stated}, pembukuan {books})",
   "recon.view_completed": "Lihat rekonsiliasi",
   "page.no_inventory_sub": "Barang yang Anda tambahkan akan dikelompokkan berdasarkan kategori di sini.",
   "page.no_inventory_title": "Belum ada persediaan",

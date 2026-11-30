@@ -3587,6 +3587,8 @@
   "recon.relabel_button": "Đổi loại tiền tệ của tài khoản này sang {base}",
   "recon.relabel_done": "Tài khoản này hiện được theo dõi bằng {base}. Để hoàn tác, hãy chỉnh sửa tài khoản và đặt lại loại tiền tệ thành {currency}.",
   "recon.needs_review": "Cần kiểm tra: kỳ đối chiếu này có một bút toán không còn trong sổ sách của tài khoản hoặc số liệu không còn khớp với sao kê. Hãy mở để kiểm tra.",
+  "recon.needs_review_stated": "Cần xem lại: {entries}. Các bút toán này ghi một số tiền thứ hai bằng loại tiền của tài khoản này, khác với số tiền trên sổ sách, và một phiên bản cũ đã tính số tiền thứ hai đó. Đối chiếu này giữ số dư lúc hoàn tất. Hãy mở lại để đối chiếu lại, hoặc sửa các bút toán.",
+  "recon.stated_entry": "{date} {memo} (ghi {stated}, sổ sách {books})",
   "recon.view_completed": "Xem đối chiếu",
   "page.no_inventory_sub": "Các mặt hàng bạn thêm vào sẽ được nhóm theo danh mục tại đây.",
   "page.no_inventory_title": "Chưa có hàng tồn kho",

@@ -3587,6 +3587,8 @@
   "recon.relabel_button": "この口座の通貨を{base}に変更",
   "recon.relabel_done": "この口座の通貨を{base}に変更しました。元に戻すには口座を編集し、通貨を{currency}に再設定してください。",
   "recon.needs_review": "要確認：この照合には、現在の口座帳簿に存在しない取引が含まれているか、銀行明細との残高が一致しなくなっています。開いて確認してください。",
+  "recon.needs_review_stated": "要確認：{entries}。これらの仕訳には、この口座の通貨で帳簿金額と異なる二つ目の金額が記載されており、旧バージョンはその二つ目の金額を計上していました。この照合は完了時の残高を維持します。もう一度照合するには再度開くか、仕訳を修正してください。",
+  "recon.stated_entry": "{date} {memo}（記載 {stated}、帳簿 {books}）",
   "recon.view_completed": "照合を表示",
   "page.no_inventory_sub": "追加した商品は、ここでカテゴリ別にグループ化されます。",
   "page.no_inventory_title": "在庫はまだありません",

@@ -154,6 +154,7 @@ async def test_the_bank_guard_is_handed_the_lines_as_they_will_be_stored(client,
 BOOKS_CURRENCY_READERS = {
     ("routes.py", "_line_amounts"): "the books-currency reading itself, under the one empty-line rule",
     ("routes.py", "_bank_amounts"): "the bank-currency reading itself",
+    ("routes.py", "_stated_bank_amounts"): "an older release's stated reading of a contradicting line on a books-currency bank, kept only for completed reconciliations and named on them",
     ("routes.py", "_build_balances"): "trial balance and balance sheet, books currency, every account",
     ("routes.py", "_journal_payload"): "the journal, books currency with each line's own currency beside it",
     ("routes.py", "journal_by_doc"): "one document's entries from the journal payload, totalled in books currency",

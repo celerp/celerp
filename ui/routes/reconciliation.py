@@ -13,7 +13,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.bank_groups import bank_url, page_flashes, relabel_notice
+from ui.components.bank_groups import bank_url, page_flashes, relabel_notice, review_note
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import EMPTY, display_enum, fmt_money, status_cards
 from ui.config import get_token as _token
@@ -39,11 +39,11 @@ def _history_table(items: list[dict], bank_id: str, currency: str) -> FT:
             Td(display_enum(i["status"], "recon_session_status")),
             Td((i.get("completed_at") or "")[:10] or EMPTY),
         )
-        if not i.get("needs_review"):
+        note = review_note(i, currency)
+        if note is None:
             return (row,)
         # The note spans the row below so it wraps instead of widening a column.
-        return row, Tr(Td(P(t("recon.needs_review"), cls="flash flash--warning"),
-                          colspan=str(len(headers)), cls="cell--note"))
+        return row, Tr(Td(note, colspan=str(len(headers)), cls="cell--note"))
     return Table(
         Thead(Tr(*headers)),
         Tbody(*[r for i in items for r in _rows(i)]),

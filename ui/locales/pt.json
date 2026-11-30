@@ -3587,6 +3587,8 @@
   "recon.relabel_button": "Definir a moeda desta conta como {base}",
   "recon.relabel_done": "Esta conta passou a ser mantida em {base}. Para anular a alteração, edite a conta e volte a definir a moeda como {currency}.",
   "recon.needs_review": "Revisão necessária: esta reconciliação inclui um movimento que já não consta dos registos desta conta ou deixou de coincidir com o extrato. Abra-a para verificar.",
+  "recon.needs_review_stated": "Precisa de revisão: {entries}. Estes lançamentos indicam um segundo valor na moeda desta conta que difere do seu valor contabilístico, e uma versão anterior contou esse segundo valor. Esta reconciliação mantém o saldo com que foi concluída. Reabra-a para conciliar de novo, ou corrija os lançamentos.",
+  "recon.stated_entry": "{date} {memo} (indicado {stated}, contabilizado {books})",
   "recon.view_completed": "Ver conciliação",
   "page.no_inventory_sub": "Os itens que você adicionar serão agrupados por categoria aqui.",
   "page.no_inventory_title": "Ainda não há estoque",
