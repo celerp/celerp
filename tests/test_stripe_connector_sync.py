@@ -550,6 +550,18 @@ async def test_stripe_invoice_tax_imported_and_unusable_quantity_listed(stripe_c
     assert [li["line_total"] for li in doc["line_items"]] == [100.0, 50.0]
 
 
+async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    nocode = invoice("in_nc", number="EX-0801")
+    nocode["currency"] = None
+    co.relay.add(nocode, invoice("in_nn", number=None))
+    result = await sync(co)
+    assert sorted(reasons(result)) == ["Stripe gives the invoice no currency",
+                                       "Stripe gives the invoice no number"], reasons(result)
+    assert await doc_of(co, "in_nc") is None and await doc_of(co, "in_nn") is None
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""
