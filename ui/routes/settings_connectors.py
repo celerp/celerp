@@ -879,16 +879,18 @@ async def _stripe_books(token: str, lang: str) -> FT:
     )
 
 
-async def _stripe_opening(token: str, lang: str) -> FT:
+async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT:
     """The Stripe balance on the opening balance date beside the Stripe bank's books, read at
     each render, with a button that sets the opening figure that makes them agree. The
-    figure and date the button carries are checked against a fresh read when it is pressed."""
+    figure and date the button carries are checked against a fresh read when it is pressed.
+    Setting it or undoing it redraws this block with ``result``, the answer, under the
+    figures, so the books figure shown is the one after the change."""
     from ui.api_client import APIError, stripe_opening_balance
 
     try:
         answer = await stripe_opening_balance(token)
     except APIError:
-        return Span()
+        return Div(result, id="stripe-opening") if result is not None else Span()
     day, balances = answer.get("date"), answer.get("balances")
     if balances is None:
         rows = [P(t("connectors.stripe_balance_unavailable", lang, date=day))]
@@ -901,13 +903,16 @@ async def _stripe_opening(token: str, lang: str) -> FT:
             if row.get("amount") is not None and books != row["figure"]:
                 parts.append(Button(
                     t("connectors.stripe_set_opening", lang), cls="btn btn--sm btn--outline",
-                    hx_post="/settings/connectors/stripe/opening-balance", hx_target="#stripe-opening-result",
+                    hx_post="/settings/connectors/stripe/opening-balance", **_OPENING_TARGET,
                     hx_vals=hx_vals({"bank_id": row["bank_id"], "amount": row["amount"], "date": day,
                                      "key": uuid.uuid4().hex})))
             rows.append(P(*parts))
-    if not rows:
+    if not rows and result is None:
         return Span()
-    return Div(*rows, Div(id="stripe-opening-result"), cls="connector-stripe-opening")
+    return Div(*rows, Div(result, id="stripe-opening-result"), id="stripe-opening", cls="connector-stripe-opening")
+
+
+_OPENING_TARGET = {"hx_target": "#stripe-opening", "hx_swap": "outerHTML"}
 
 
 def _opening_form(form) -> tuple[str, "Decimal", str] | None:
@@ -2365,11 +2370,16 @@ def setup_routes(app):
         try:
             answer = await stripe_opening_balance(token)
         except APIError as e:
-            return None, P(refusal_text(e.detail), cls="flash flash--warning")
+            return None, await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
         row = next((b for b in answer.get("balances") or [] if b.get("bank_id") == press[0]), None)
         if row is None:
-            return None, P(t("acct.err_bank_account_not_found"), cls="flash flash--warning")
+            return None, await _opening_answer(
+                request, P(t("acct.err_bank_account_not_found"), cls="flash flash--warning"))
         return (token, press, row, answer["date"]), None
+
+    async def _opening_answer(request: Request, message: FT) -> FT:
+        """The card's opening balance block redrawn from a fresh read, with ``message``."""
+        return await _stripe_opening(_token(request), get_lang(request), message)
 
     @app.post("/settings/connectors/stripe/opening-balance")
     async def connector_stripe_set_opening(request: Request):
@@ -2385,19 +2395,19 @@ def setup_routes(app):
             return refused
         token, (bank_id, amount, key), row, day = pressed
         if row.get("amount") is None or amount != Decimal(row["amount"]):
-            return P(t("connectors.stripe_balance_moved"), cls="flash flash--warning")
+            return await _opening_answer(request, P(t("connectors.stripe_balance_moved"), cls="flash flash--warning"))
         try:
             result = await set_bank_opening(token, bank_id, float(row["amount"]), day, key)
         except APIError as e:
-            return P(refusal_text(e.detail), cls="flash flash--warning")
+            return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
         previous = result.get("previous_opening")
-        return P(
+        return await _opening_answer(request, P(
             Span(t("connectors.stripe_opening_set", bank=row["bank_name"], amount=row["amount"], previous=previous)),
             Button(t("btn.undo"), cls="btn btn--sm btn--outline",
-                   hx_post="/settings/connectors/stripe/opening-balance/undo", hx_target="#stripe-opening-result",
+                   hx_post="/settings/connectors/stripe/opening-balance/undo", **_OPENING_TARGET,
                    hx_vals=hx_vals({"bank_id": bank_id, "amount": previous, "key": uuid.uuid4().hex})),
             cls="flash flash--success",
-        )
+        ))
 
     @app.post("/settings/connectors/stripe/opening-balance/undo")
     async def connector_stripe_undo_opening(request: Request):
@@ -2413,9 +2423,10 @@ def setup_routes(app):
         try:
             await set_bank_opening(token, bank_id, float(amount), day, key)
         except APIError as e:
-            return P(refusal_text(e.detail), cls="flash flash--warning")
-        return P(t("connectors.stripe_opening_undone", bank=row["bank_name"], amount=str(amount)),
-                 cls="flash flash--success")
+            return await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
+        return await _opening_answer(request, P(
+            t("connectors.stripe_opening_undone", bank=row["bank_name"], amount=str(amount)),
+            cls="flash flash--success"))
 
     @app.post("/settings/connectors/stripe/connect")
     async def connector_connect_stripe(request: Request):

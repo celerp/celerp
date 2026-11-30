@@ -369,6 +369,8 @@ async def test_stripe_opening_balance_offered_not_posted(stripe_company, account
     answer = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
     assert answer.status_code == 200, answer.text
     assert "210.00" in answer.text and "0.00" in answer.text
+    # The answer redraws the card's figures: the books now agree, so nothing is offered.
+    assert "In the books: 210.00." in html.unescape(answer.text) and SET_OPENING not in answer.text
     # The invariant: from the opening date on, the books equal what Stripe reports.
     assert await _balance(co, stripe_bank, IMPORT_FROM) == 210.0
     assert await _balance(co, stripe_bank) == 250.0
@@ -382,6 +384,7 @@ async def test_stripe_opening_balance_offered_not_posted(stripe_company, account
     assert undo_vals["key"] != vals["key"]
     undone = await co.ui.post(undo_url, data=undo_vals, headers={"HX-Request": "true"})
     assert undone.status_code == 200, undone.text
+    assert "In the books: 0.00." in html.unescape(undone.text) and SET_OPENING in undone.text
     assert await _balance(co, stripe_bank) == 40.0
     assert await _balance(co, stripe_bank, IMPORT_FROM) == 0
 
