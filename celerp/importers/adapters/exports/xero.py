@@ -453,7 +453,7 @@ def _check_accounts(book: Book) -> None:
 
 
 def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
-    """One trial balance at each financial year end and at the date of the read: profit and
+    """One trial balance at each financial year end and at the read's last date: profit and
     loss for the year so far, earlier years' profit carried in retained earnings."""
     years = []
     missing: dict[str, str] = {}

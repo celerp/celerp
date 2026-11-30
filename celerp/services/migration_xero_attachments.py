@@ -575,8 +575,8 @@ class _Fetch:
 
     def _next(self, resource: str, value, body: dict):
         """The cursor after a read of *body*, or None when it was the resource's last read:
-        a paged list ends at the first read short of PAGE_SIZE. The earliest record date
-        seen sets the first trial balance date."""
+        a paged list ends at the first read short of PAGE_SIZE. The earliest and latest record
+        dates seen set the first and last trial balance dates."""
         rows = body.get("Organisations" if resource == "Organisation" else resource)
         rows = rows if isinstance(rows, list) else []
         if resource == "Organisation" and rows and isinstance(rows[0], dict):
@@ -587,22 +587,24 @@ class _Fetch:
             from celerp.connectors.xero import xero_when
             seen = [w.date().isoformat() for w in map(xero_when, (r.get("Date") for r in rows if isinstance(r, dict)))
                     if w]
-            if self.progress.get("first_date"):
-                seen.append(self.progress["first_date"])
+            seen += [self.progress[k] for k in ("first_date", "last_date") if self.progress.get(k)]
             if seen:
-                self.progress["first_date"] = min(seen)
+                self.progress.update(first_date=min(seen), last_date=max(seen))
             return int(value or 1) + 1 if len(rows) >= PAGE_SIZE else None
         return int(value or 0) + 1 if resource == TRIAL_BALANCE else None
 
     def _balance_dates(self) -> list[date]:
         """The trial balance dates: each financial year end from the earliest record through
-        today, and today, so activity the records do not carry is corrected up to the read."""
+        the last date, and the last date, so activity the records do not carry is corrected up
+        to it. The last date is the read's, or the latest record's when a record is dated after
+        the read (Xero's trial balance at a date counts only records up to it)."""
         year_end, first = self.progress.get("year_end"), self.progress.get("first_date")
         if not year_end or not first:
             return []
-        (month, day), first, today = year_end, date.fromisoformat(first), self.now.date()
-        ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, today.year + 1))
-        return sorted({on for on in (*ends, today) if first <= on <= today})
+        (month, day), first = year_end, date.fromisoformat(first)
+        last = max(self.now.date(), date.fromisoformat(self.progress.get("last_date") or first))
+        ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, last.year + 1))
+        return sorted({on for on in (*ends, last) if first <= on <= last})
 
     async def read_snapshot(self) -> None:
         """Read each resource page by page into the reserved scan, saving the cursor after
