@@ -32651,5 +32651,14 @@
     "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation3-03-01-ends3]": 0.0022435239516198635,
     "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation4-01-01-ends4]": 0.002202836098149419,
     "tests/test_import_xero_snapshot.py::test_xero_year_end_resolves_from_xero_else_the_company_setting[organisation5-04-01-ends5]": 0.002300869906321168,
-    "tests/test_import_xero_snapshot.py::test_xero_year_end_wins_over_the_company_fiscal_year": 0.18031859991606325
+    "tests/test_import_xero_snapshot.py::test_xero_year_end_wins_over_the_company_fiscal_year": 0.18031859991606325,
+    "tests/test_export_set_adapters.py::test_a_base_currency_celerp_does_not_know_is_named_as_the_base": 0.029675348894670606,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_export_currency]": 0.005520876031368971,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_express_dbf_date]": 0.004801230737939477,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_express_dbf_text]": 0.004869710886850953,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_express_dbf_type]": 0.0054285109508782625,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_ptb_member_too_large]": 0.004815862979739904,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_qbd_unknown_account]": 0.005007685860618949,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_xero_currency]": 0.004977912874892354,
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_xero_snapshot_total]": 0.004994064103811979
 }
