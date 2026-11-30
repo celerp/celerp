@@ -32676,5 +32676,16 @@
     "tests/test_stripe_balance_oracle.py::test_the_stripe_bank_follows_stripe_through_random_steps[31]": 8.421,
     "tests/test_stripe_balance_oracle.py::test_the_stripe_bank_follows_stripe_through_random_steps[6]": 10.774,
     "tests/test_stripe_balance_oracle.py::test_a_refund_whose_fee_the_relay_reports_moves_the_bank_by_its_net_once": 1.393,
-    "tests/test_stripe_balance_oracle.py::test_a_marked_move_whose_source_posts_afterwards_is_listed_again": 1.968
+    "tests/test_stripe_balance_oracle.py::test_a_marked_move_whose_source_posts_afterwards_is_listed_again": 1.968,
+    "tests/test_stripe_balance_carried.py::test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand[None]": 1.3491487898863852,
+    "tests/test_stripe_balance_carried.py::test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand[inbound]": 0.8124518347904086,
+    "tests/test_stripe_balance_carried.py::test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand[off]": 0.6611036118119955,
+    "tests/test_stripe_balance_carried.py::test_a_fee_report_after_the_balance_sync_posted_the_fee_posts_nothing": 0.7612848300486803,
+    "tests/test_stripe_balance_oracle.py::test_a_marked_move_stays_watched_through_a_failed_sync[accounting_off]": 2.4468533559702337,
+    "tests/test_stripe_balance_oracle.py::test_a_marked_move_stays_watched_through_a_failed_sync[bank_cleared]": 2.4708685108926147,
+    "tests/test_stripe_balance_oracle.py::test_a_marked_move_stays_watched_through_a_failed_sync[raises]": 2.509967338293791,
+    "tests/test_stripe_connector_sync.py::test_an_unkeyed_refusal_met_by_a_sync_is_listed_as_written[dict_without_key]": 0.0035722411703318357,
+    "tests/test_stripe_connector_sync.py::test_an_unkeyed_refusal_met_by_a_sync_is_listed_as_written[text]": 0.003733775345608592,
+    "tests/test_stripe_connector_sync.py::test_stripe_customer_change_reaches_celerp_whatever_its_age[customer_older_than_import_from]": 0.8841635887511075,
+    "tests/test_stripe_connector_sync.py::test_stripe_customer_change_reaches_celerp_whatever_its_age[no_import_from]": 0.9877818170934916
 }
