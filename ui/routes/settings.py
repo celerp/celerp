@@ -406,15 +406,19 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             value = str(form.get("value", ""))
             if field == "days":
                 try:
-                    days_int = int(value)
-                except (ValueError, TypeError):
+                    days = api.typed_amount(value)
+                except ValueError:
                     return P(t("error.days_must_be_number"), cls="cell-error")
-                if days_int < 0:
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
+                if days < 0:
                     return P(t("error.days_negative"), cls="cell-error")
+                if not days.is_integer():
+                    return P(t("error.days_must_be_number"), cls="cell-error")
             try:
                 terms = await getattr(api, gname)(token)
                 if idx < len(terms):
-                    terms[idx][field] = int(value) if field == "days" else value
+                    terms[idx][field] = int(days) if field == "days" else value
                 await getattr(api, pname)(token, terms)
                 terms = await getattr(api, gname)(token)
             except APIError as e:

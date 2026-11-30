@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, quote_plus
 from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import PlainTextResponse, RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
@@ -203,7 +203,10 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        days = int(request.query_params.get("days", 30))
+        try:
+            days = api.typed_count(request.query_params.get("days") or "30")
+        except ValueError:
+            return PlainTextResponse(t("error.days_must_be_number"), status_code=400)
         try:
             data = await api.get_expiring(token, days)
         except APIError as e:

@@ -80,12 +80,13 @@ _STATUS_CSS = {
 
 # Billing actions carry the operation key as the request key, so a repeated click bills once.
 _BILLING_ACTIONS = ("generate-due", "bill-early")
-# The schedule fields the detail page edits, each with how its submitted text is read.
-_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": int, "billing_timing": str,
+# The schedule fields the detail page edits, each with how its submitted text is read (a count of
+# days or periods as a whole count, api.typed_count).
+_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": api.typed_count, "billing_timing": str,
                    "term_start": str, "term_end": str, "cancel_at_period_end": lambda v: v == "true",
-                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": int,
+                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": api.typed_count,
                    RECOGNIZE_FIELD: lambda v: v == "true", "kind": str, "beneficiary_contact_id": str,
-                   "grace_days": int}
+                   "grace_days": api.typed_count}
 # What a schedule value that does not read as its type is told.
 _FIELD_ERRORS = {"custom_interval_days": "subscriptions.err_custom_days",
                  "catchup_periods": "subscriptions.err_catchup_window",

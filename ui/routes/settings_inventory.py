@@ -597,7 +597,7 @@ def setup_routes(app):
         label = (str(form.get("label") or "")).strip() or name.capitalize()
         decimals_text = str(form.get("decimals") or "0")
         try:
-            decimals = int(decimals_text)
+            decimals = api.typed_count(decimals_text)
         except ValueError:
             return P(t("migration.err_export_number", where=t("th.decimals"), value=decimals_text), cls="cell-error")
         current = await api.get_units(token)
@@ -674,9 +674,10 @@ def setup_routes(app):
                 u = dict(u)
                 if field == "decimals":
                     try:
-                        u["decimals"] = int(raw)
-                    except (ValueError, TypeError):
-                        pass
+                        u["decimals"] = api.typed_count(raw)
+                    except ValueError:
+                        return _unit_display_cell(name, field, u.get(field, ""))(
+                            P(t("migration.err_export_number", where=t("th.decimals"), value=raw), cls="cell-error"))
                 else:
                     u[field] = raw
             updated.append(u)

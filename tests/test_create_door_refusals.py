@@ -442,7 +442,12 @@ async def test_recipe_output_quantity_that_is_no_number_is_refused_as_no_number(
                        quote=False) in r.text
 
 
-@pytest.mark.parametrize("typed", ["2.5", "nan", "inf", "1e3", "abc"])
+# A count of whole things typed in a form: int would read "12_50" as 1250, "0_2" as 2 and a
+# full-width digit as a digit; each is refused as no whole number (api.typed_count).
+_NO_WHOLE = ["12_50", "0_2", "\uff12", "abc", "2.5", "nan", "inf", "1e3", "-1"]
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
 async def test_unit_decimals_that_are_no_whole_number_are_refused_naming_them(typed):
     """A new unit's decimals that are no whole number are refused naming them; the unit is not
     created with 0 decimals."""
@@ -452,3 +457,74 @@ async def test_unit_decimals_that_are_no_whole_number_are_refused_naming_them(ty
         r = await _ui("post", "/settings/units/add", data={"name": "box", "decimals": typed})
     assert send.await_count == 0
     assert html.escape(t("migration.err_export_number", where=t("th.decimals"), value=typed), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_unit_decimals_cell_that_is_no_whole_number_is_refused_naming_it(typed):
+    """An existing unit's decimals cell that is no whole number is refused naming it and nothing
+    is saved; before, the typed text was dropped and the unit saved unchanged without a word."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])):
+        r = await _ui("patch", "/settings/units/box/decimals", data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("th.decimals"), value=typed), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed, sent", [("3", 3), (" 4 ", 4), ("2.0", 2), ("0", 0)])
+async def test_unit_decimals_whole_number_is_sent_as_typed(typed, sent):
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])):
+        await _ui("patch", "/settings/units/box/decimals", data={"value": typed})
+    assert send.await_args.args[1][0]["decimals"] == sent
+
+
+@pytest.mark.parametrize("field, key", [("custom_interval_days", "subscriptions.err_custom_days"),
+                                        ("catchup_periods", "subscriptions.err_catchup_window"),
+                                        ("grace_days", "subscriptions.err_grace_days")])
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_subscription_day_count_that_is_no_whole_number_is_refused_naming_it(field, key, typed):
+    """A schedule's day or period count that is no whole number gets the field's refusal; nothing
+    is read or saved (int read "12_50" as 1250 days)."""
+    get_doc = AsyncMock(return_value={})
+    with patch("ui.api_client.get_doc", new=get_doc):
+        r = await _ui("patch", f"/subscriptions/sub:1/schedule/{field}", data={"value": typed})
+    assert get_doc.await_count == 0
+    assert json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"] == t(key)
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_payment_term_days_that_are_no_whole_number_are_refused(typed):
+    """A payment term's days that are no whole number are refused; nothing is saved."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        r = await _ui("patch", "/settings/terms/0/days", data={"value": typed})
+    assert send.await_count == 0
+    key = "error.days_negative" if typed == "-1" else "error.days_must_be_number"
+    assert html.escape(t(key), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_numbering_next_that_is_no_whole_number_is_refused(typed):
+    """A document sequence's next number that is no whole number is refused; nothing is saved."""
+    send = AsyncMock(return_value={})
+    seq = [{"doc_type": "invoice", "prefix": "INV", "next": 1, "pattern": ""}]
+    with patch("ui.api_client.patch_doc_sequence", new=send), \
+         patch("ui.api_client.get_company", new=AsyncMock(return_value={**_COMPANY, "current_role": "owner"})), \
+         patch("ui.api_client.get_doc_sequences", new=AsyncMock(return_value=seq)):
+        r = await _ui("patch", "/settings/numbering/invoice/next", data={"value": typed})
+    assert send.await_count == 0
+    assert html.escape(t("settings.must_be_a_number"), quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_WHOLE)
+async def test_expiring_report_days_that_are_no_whole_number_are_refused(typed):
+    """The expiring report's day window that is no whole number is refused, never read as
+    another window."""
+    read = AsyncMock(return_value={"count": 0, "days_threshold": 30, "lines": []})
+    with patch("ui.api_client.get_expiring", new=read):
+        r = await _ui("get", "/reports/expiring", params={"days": typed})
+    assert read.await_count == 0
+    assert r.status_code == 400 and t("error.days_must_be_number") in r.text

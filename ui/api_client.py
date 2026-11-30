@@ -485,6 +485,19 @@ def typed_amount(text) -> float:
         raise _api_error(refusal.status_code, {"detail": refusal.detail}, "") from None
 
 
+def typed_count(text) -> int:
+    """A count of whole things typed in a form (a unit's decimal places, a schedule's days, a port),
+    read as the API reads one (schemas.numbers.WholeCount: money's one reader, then whole and not
+    below zero): text that is no number ("12_50", a full-width digit, "abc"), a figure that is not
+    whole (2.5) or one below zero raises ValueError (pydantic's ValidationError is one), as the
+    form's own refusal answers it; never read as another count."""
+    from pydantic import TypeAdapter
+
+    from celerp.schemas.numbers import WholeCount
+
+    return TypeAdapter(WholeCount).validate_python(text.strip() if isinstance(text, str) else text)
+
+
 def _raise(r: httpx.Response) -> httpx.Response:
     if r.is_redirect:
         raise APIError(r.status_code, t("error.unexpected_redirect"))
