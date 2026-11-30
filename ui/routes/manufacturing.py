@@ -1028,10 +1028,11 @@ def setup_routes(app):
         raw = str(form.get("value", "")).strip()
         try:
             if field in ("labor_rate", "capacity", "hours_per_day"):
-                try:  # the labor rate is money, read as typed (api.typed_amount)
-                    value = (api.typed_amount if field == "labor_rate" else float)(raw) if raw else None
+                try:  # every figure is read as typed (api.typed_amount); no number is refused, nothing sent
+                    value = api.typed_amount(raw) if raw else None
                 except ValueError:
-                    value = None
+                    return await _wc_error_response(
+                        token, t("migration.err_export_number", where=t(f"field.{field}"), value=raw))
                 # A working day of zero or less is not a day: store it unset so the
                 # board falls back to its default rather than estimating on nonsense.
                 if field == "hours_per_day" and value is not None and value <= 0:
