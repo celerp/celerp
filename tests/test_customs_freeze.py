@@ -104,7 +104,8 @@ async def test_print_view_of_issued_shipping_doc_does_not_take_later_item_edits(
               "line_items": [{"name": "Teak bowl", "quantity": 1, "item_id": "item:bowl"}]}
     ui_client.cookies.update(_authed())
     with patch("ui.api_client.get_list", new=AsyncMock(return_value=stored)), \
-         patch("ui.api_client.get_item", new=AsyncMock(return_value={"entity_id": "item:bowl", "hs_code": "9999"})):
+         patch("ui.api_client.get_items_metadata",
+               new=AsyncMock(return_value={"item:bowl": {"entity_id": "item:bowl", "hs_code": "9999"}})):
         r = await ui_client.get("/lists/list:SHIP-1/print?layout=commercial_invoice")
     assert r.status_code == 200, r.text
     assert ("9999" in r.text) is shown
@@ -491,7 +492,7 @@ async def test_print_view_of_issued_shipping_doc_keeps_the_gross_weight_it_was_i
 
     ui_client.cookies.update(_authed())
     with patch("ui.api_client.get_list", new=AsyncMock(return_value=stored)), \
-         patch("ui.api_client.get_item", new=AsyncMock(return_value=live)):
+         patch("ui.api_client.get_items_metadata", new=AsyncMock(return_value={item_id: live})):
         r = await ui_client.get(f"/lists/{ship}/print?layout=commercial_invoice")
     assert r.status_code == 200, r.text
     assert "37.5" not in r.text   # 5 x the item's new 7.5 kg

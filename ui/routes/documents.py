@@ -2429,7 +2429,6 @@ def setup_routes(app):
         _invoice_layout = doc.get("doc_type") in _INVOICE_LAYOUT_DOC_TYPES
         if not _invoice_layout and not _needs_ident:
             return
-        import asyncio as _aio
         from celerp.services.line_measures import resolve_line_measures
         from celerp.services.shipping import (
             SHIPPING_LIST_TYPE, backfill_item_customs, issued_item, line_gross_weight)
@@ -2439,15 +2438,24 @@ def setup_routes(app):
         except Exception:
             _umap = {}
 
-        async def _enrich(li: dict) -> None:
+        lines = doc.get("line_items", [])
+        # One bulk read for every item no issued snapshot covers, each id once, so a long
+        # list never sends a request per line (#436). A failed read keeps the stored lines.
+        wanted = list(dict.fromkeys(eid for li in lines if (eid := li.get("entity_id") or li.get("item_id"))
+                                    and issued_item(li, doc) is None))
+        try:
+            fetched = await api.get_items_metadata(token, wanted) if wanted else {}
+        except Exception:
+            fetched = {}
+
+        def _enrich(li: dict) -> None:
             eid = li.get("entity_id") or li.get("item_id")
             if not eid:
                 return
             item = issued_item(li, doc)
             if item is None:
-                try:
-                    item = await api.get_item(token, eid)
-                except Exception:
+                item = fetched.get(eid)
+                if item is None:
                     return
             if _needs_ident:
                 identifier_backfill(li, item)
@@ -2460,7 +2468,8 @@ def setup_routes(app):
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
                 li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
                     li, item, bool(meta.get("qty_is_weight")))
-        await _aio.gather(*(_enrich(li) for li in doc.get("line_items", [])))
+        for li in lines:
+            _enrich(li)
 
     async def _print_import_url(token: str, entity_id: str) -> str | None:
         """Import link for the printout footer. The API gives one only while the
