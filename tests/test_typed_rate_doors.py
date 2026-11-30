@@ -119,4 +119,5 @@ async def test_a_pasted_line_rate_that_is_no_number_refuses_the_paste_naming_its
 @pytest.mark.parametrize("text,figure", [("7.5", 7.5), ("1,234.56", 1234.56), ("", 0)])
 async def test_a_pasted_line_rate_is_read_as_written_and_a_blank_one_is_none(col, text, figure):
     status, _, lines = await _paste(col, text)
-    assert status == 200 and lines[0][col] == 0 and lines[1][col] == figure
+    # A line with no tax rate written takes the document's default taxes and carries no tax_rate key.
+    assert status == 200 and lines[0].get(col, 0) == 0 and lines[1].get(col, 0) == figure
