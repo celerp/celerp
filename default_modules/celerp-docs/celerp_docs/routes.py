@@ -945,8 +945,9 @@ def _check_line_quantity(
     """
     if qty_raw is None or isinstance(qty_raw, bool):
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_qty_required", label=label))
+    from celerp.schemas.numbers import _as_typed
     try:
-        qty = float(qty_raw)
+        qty = float(_as_typed(qty_raw))
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_qty_not_number", label=label, qty=qty_raw))
     if not math.isfinite(qty):
