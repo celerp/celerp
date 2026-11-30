@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "Halaman {resource} yang telah dibaca: {pages}",
   "migration.xero_snapshot_stopped": "Pembacaan dihentikan dan halaman yang telah dibaca dihapus. Hubungkan kembali ke Xero untuk memulai dari awal.",
   "migration.xero_snapshot_bootstrap": "Xero memerlukan login Celerp: selesaikan penyiapan, pilih Perusahaan baru dari impor, lalu pilih Xero.",
-  "account.gate_xero_snapshot_benefit": "Masuk dengan akun Celerp Anda untuk membaca pembukuan dari Xero."
+  "account.gate_xero_snapshot_benefit": "Masuk dengan akun Celerp Anda untuk membaca pembukuan dari Xero.",
+  "migration.err_qbb_not_backup": "File ini bukan cadangan QuickBooks. Di QuickBooks, pilih File > Back Up Company > Create Local Backup lalu unggah file .QBB yang dihasilkan, atau unggah file .QBW dari folder perusahaan.",
+  "migration.err_qbb_damaged": "Cadangan QuickBooks rusak dan tidak dapat dibaca. Buat cadangan baru di QuickBooks (File > Back Up Company > Create Local Backup) lalu unggah, atau unggah file .QBW dari folder perusahaan.",
+  "migration.qbd_restore_backup": "Cadangan ini menggunakan metode kompresi yang tidak dapat dibaca Celerp. Pulihkan cadangan di QuickBooks, lalu unggah file .QBW dari folder perusahaan.",
+  "migration.qbd_accepts": "Dari QuickBooks Desktop, unggah file perusahaan: file .QBW dari folder perusahaan atau cadangan yang dibuat melalui File > Back Up Company > Create Local Backup (.QBB).",
+  "migration.err_qbd_unknown_account": "Transaksi {transaction} dibukukan ke akun {account}, yang tidak terdapat dalam bagan akun file perusahaan QuickBooks ini. Tidak ada data yang diimpor.",
+  "migration.err_qbd_unbalanced": "Transaksi QuickBooks ini tidak seimbang (jumlah setelah setiap tanggal adalah selisihnya): {transactions}. Tidak ada data yang diimpor. Di QuickBooks, pilih File > Utilities > Verify Data, perbaiki masalah yang dilaporkan, lalu unggah ulang file tersebut.",
+  "migration.err_qbd_balance_mismatch": "Sebagian catatan dalam file perusahaan QuickBooks ini tidak dapat dibaca, sehingga saldo akun berikut tidak sesuai dengan saldo yang disimpan QuickBooks: {accounts}. Tidak ada data yang diimpor. Di QuickBooks, pilih File > Utilities > Verify Data, perbaiki masalah yang dilaporkan, lalu unggah ulang file tersebut.",
+  "migration.qbd_rejected_label": "Catatan yang tidak dapat dibaca dalam {table}",
+  "migration.qbd_rejected_note": "Celerp tidak dapat membaca catatan ini dari file perusahaan QuickBooks sehingga catatan tersebut tidak diimpor.",
+  "migration.qbd_unread_pages_label": "Halaman file perusahaan yang tidak dapat dibaca",
+  "migration.qbd_unread_pages_note": "Celerp tidak dapat membaca halaman-halaman ini dari file perusahaan QuickBooks. Catatan pelanggan, pemasok, barang, dan dokumen yang tidak menghasilkan jurnal akuntansi yang tersimpan di halaman tersebut mungkin hilang. Saldo setiap akun tetap diperiksa terhadap saldo yang tercantum dalam file. File tidak mencantumkan saldo setiap pelanggan atau pemasok sehingga saldo tersebut tidak dapat diperiksa.",
+  "migration.qbd_non_posting_note": "Penawaran harga, pesanan pembelian, pesanan penjualan, dan transaksi lain yang tidak menghasilkan jurnal akuntansi di QuickBooks tidak diimpor.",
+  "migration.coverage_xero_adjustment_note": "Xero menyimpan beberapa jumlah yang tidak dibagikan melalui API-nya: penilaian ulang valuta asing, kelebihan pembayaran dan pembayaran di muka, saldo konversi, serta jurnal sistem. Celerp menyesuaikan setiap akun dengan neraca saldo Xero pada setiap akhir tahun melalui satu jurnal penyesuaian bertanggal hari tersebut: {lines}.",
+  "migration.coverage_xero_transfer_note": "Xero menampilkan masing-masing sisi transfer antar rekening bank secara terpisah tanpa menunjukkan rekening lawannya. Celerp menyertakan transfer tersebut dalam jurnal penyesuaian pada setiap akhir tahun."
 }

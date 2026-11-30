@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "ለ{resource} የተነበቡ ገጾች፦ {pages}",
   "migration.xero_snapshot_stopped": "ንባቡ ተቋርጧል፣ የተነበቡትም ገጾች ተሰርዘዋል። እንደገና ለመጀመር ከXero ጋር ይገናኙ።",
   "migration.xero_snapshot_bootstrap": "ለXero የCelerp መግቢያ ያስፈልጋል፤ ማዋቀሩን ያጠናቅቁ፣ ከዚያ «ከማስገባት አዲስ ኩባንያ» እና Xeroን ይምረጡ።",
-  "account.gate_xero_snapshot_benefit": "ከXero የሂሳብ መዝገቦችን ለማንበብ በCelerp መለያዎ ይግቡ።"
+  "account.gate_xero_snapshot_benefit": "ከXero የሂሳብ መዝገቦችን ለማንበብ በCelerp መለያዎ ይግቡ።",
+  "migration.err_qbb_not_backup": "ይህ ፋይል የQuickBooks ምትኬ አይደለም። በQuickBooks ውስጥ File > Back Up Company > Create Local Backup የሚለውን ይምረጡና የሚፈጠረውን .QBB ፋይል ይስቀሉ፤ ወይም ከኩባንያው አቃፊ ውስጥ ያለውን .QBW ፋይል ይስቀሉ።",
+  "migration.err_qbb_damaged": "የQuickBooks ምትኬው ተበላሽቷል፣ ሊነበብም አይችልም። በQuickBooks ውስጥ አዲስ ምትኬ ይፍጠሩ (File > Back Up Company > Create Local Backup) እና ይስቀሉት፤ ወይም ከኩባንያው አቃፊ ያለውን .QBW ፋይል ይስቀሉ።",
+  "migration.qbd_restore_backup": "ይህ ምትኬ Celerp ሊያነበው የማይችለውን የመጭመቂያ ዘዴ ይጠቀማል። በQuickBooks ውስጥ ምትኬውን ወደ ነበረበት መልሰው ከኩባንያው አቃፊ ውስጥ ያለውን .QBW ፋይል ይስቀሉ።",
+  "migration.qbd_accepts": "ከQuickBooks Desktop የኩባንያውን ፋይል ይስቀሉ፤ ከኩባንያው አቃፊ ውስጥ ያለውን .QBW ፋይል ወይም በ File > Back Up Company > Create Local Backup የተፈጠረ ምትኬ (.QBB) መጠቀም ይችላሉ።",
+  "migration.err_qbd_unknown_account": "ግብይት {transaction} ወደ ሂሳብ {account} ተመዝግቧል፣ ነገር ግን ይህ ሂሳብ በዚህ የQuickBooks ኩባንያ ፋይል የሂሳብ ዝርዝር ውስጥ የለም። ምንም ውሂብ አልገባም።",
+  "migration.err_qbd_unbalanced": "እነዚህ የQuickBooks ግብይቶች የዴቢትና ክሬዲት ድምር አይመጣጠንም (ከእያንዳንዱ ቀን በኋላ ያለው መጠን ልዩነቱ ነው)፦ {transactions}። ምንም ውሂብ አልገባም። በQuickBooks ውስጥ File > Utilities > Verify Data ይምረጡ፣ የተጠቆሙትን ችግኞች ያስተካክሉና ፋይሉን እንደገና ይስቀሉ።",
+  "migration.err_qbd_balance_mismatch": "በዚህ የQuickBooks ኩባንያ ፋይል ውስጥ ያሉ አንዳንድ መዝገቦች ሊነበቡ አልቻሉም፤ ስለዚህ የእነዚህ ሂሳቦች ቀሪ ሂሳብ በQuickBooks ከተመዘገበው ጋር አይዛመድም፦ {accounts}። ምንም ውሂብ አልገባም። በQuickBooks ውስጥ File > Utilities > Verify Data ይምረጡ፣ የተጠቆሙትን ችግኞች ያስተካክሉና ፋይሉን እንደገና ይስቀሉ።",
+  "migration.qbd_rejected_label": "በ{table} ውስጥ ሊነበቡ የማይችሉ መዝገቦች",
+  "migration.qbd_rejected_note": "Celerp እነዚህን መዝገቦች ከQuickBooks ኩባንያ ፋይል ማንበብ አልቻለም፤ ስለዚህ አይገቡም።",
+  "migration.qbd_unread_pages_label": "ሊነበቡ የማይችሉ የኩባንያ ፋይል ገጾች",
+  "migration.qbd_unread_pages_note": "Celerp በQuickBooks ኩባንያ ፋይል ውስጥ ያሉትን እነዚህን ገጾች ማንበብ አልቻለም። በእነዚያ ገጾች ላይ የነበሩ የደንበኞች፣ የአቅራቢዎች፣ የዕቃዎች እና የሂሳብ መዝገብ ግቤት የማይፈጥሩ ሰነዶች መዝገቦች ሊጎድሉ ይችላሉ። ሆኖም የእያንዳንዱ ሂሳብ ቀሪ ሂሳብ በፋይሉ ከተጠቀሰው ጋር ተፈትሿል። ፋይሉ የእያንዳንዱን ደንበኛ ወይም አቅራቢ ቀሪ ሂሳብ ስለማይገልጽ እነዚያን ቀሪ ሂሳቦች ማረጋገጥ አልተቻለም።",
+  "migration.qbd_non_posting_note": "የዋጋ ግምቶች፣ የግዢ ትዕዛዞች፣ የሽያጭ ትዕዛዞች እና በQuickBooks ውስጥ የሂሳብ መዝገብ ግቤት የማይፈጥሩ ሌሎች ግብይቶች አይገቡም።",
+  "migration.coverage_xero_adjustment_note": "Xero በAPI በኩል የማያቀርባቸው አንዳንድ መጠኖችን ይይዛል፤ እነሱም የውጭ ምንዛሬ እንደገና ግምገማ፣ ከመጠን በላይ ክፍያዎችና ቅድመ ክፍያዎች፣ የስርዓት ሽግግር ቀሪ ሂሳቦች እና የስርዓት ጆርናል ግቤቶች ናቸው። Celerp በእያንዳንዱ የሂሳብ ዓመት መጨረሻ በዚያው ቀን የተመዘገበ አንድ የማስተካከያ ጆርናል በመፍጠር የእያንዳንዱን ሂሳብ ቀሪ ሂሳብ ከXero የሙከራ ሚዛን ጋር ያዛምዳል፦ {lines}።",
+  "migration.coverage_xero_transfer_note": "Xero በባንክ ሂሳቦች መካከል የሚደረግ ዝውውር እያንዳንዱን ወገን የሌላውን ሂሳብ ሳያሳይ ለየብቻ ይዘረዝራል። Celerp እነዚህን ዝውውሮች በእያንዳንዱ የሂሳብ ዓመት መጨረሻ የማስተካከያ ጆርናል ውስጥ ያካትታል።"
 }

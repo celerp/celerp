@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "Pagine lette per {resource}: {pages}",
   "migration.xero_snapshot_stopped": "La lettura è stata interrotta e le pagine già lette sono state eliminate. Connettiti nuovamente a Xero per ricominciare.",
   "migration.xero_snapshot_bootstrap": "Per utilizzare Xero serve un accesso Celerp: completa la configurazione, poi scegli «Nuova azienda da importazione» e quindi Xero.",
-  "account.gate_xero_snapshot_benefit": "Accedi con il tuo account Celerp per leggere la contabilità da Xero."
+  "account.gate_xero_snapshot_benefit": "Accedi con il tuo account Celerp per leggere la contabilità da Xero.",
+  "migration.err_qbb_not_backup": "Questo file non è un backup di QuickBooks. In QuickBooks, seleziona File > Back Up Company > Create Local Backup e carica il file .QBB creato, oppure carica il file .QBW dalla cartella dell'azienda.",
+  "migration.err_qbb_damaged": "Il backup di QuickBooks è danneggiato e non può essere letto. Crea un nuovo backup in QuickBooks (File > Back Up Company > Create Local Backup) e caricalo, oppure carica il file .QBW dalla cartella dell'azienda.",
+  "migration.qbd_restore_backup": "Questo backup usa un metodo di compressione che Celerp non può leggere. Ripristinalo in QuickBooks, quindi carica il file .QBW dalla cartella dell'azienda.",
+  "migration.qbd_accepts": "Da QuickBooks Desktop, carica il file dell'azienda: il file .QBW dalla cartella dell'azienda oppure un backup creato con File > Back Up Company > Create Local Backup (.QBB).",
+  "migration.err_qbd_unknown_account": "La transazione {transaction} viene contabilizzata sul conto {account}, che non è presente nel piano dei conti di questo file aziendale QuickBooks. Non è stato importato alcun dato.",
+  "migration.err_qbd_unbalanced": "Queste registrazioni QuickBooks non quadrano (l'importo dopo ogni data indica la differenza): {transactions}. Non è stato importato alcun dato. In QuickBooks, seleziona File > Utilities > Verify Data, correggi i problemi segnalati e carica nuovamente il file.",
+  "migration.err_qbd_balance_mismatch": "Alcuni record di questo file aziendale QuickBooks non sono leggibili, quindi i saldi di questi conti non corrispondono a quelli registrati in QuickBooks: {accounts}. Non è stato importato alcun dato. In QuickBooks, seleziona File > Utilities > Verify Data, correggi i problemi segnalati e carica nuovamente il file.",
+  "migration.qbd_rejected_label": "Record illeggibili in {table}",
+  "migration.qbd_rejected_note": "Celerp non è riuscito a leggere questi record dal file aziendale QuickBooks, quindi non verranno importati.",
+  "migration.qbd_unread_pages_label": "Pagine illeggibili del file aziendale",
+  "migration.qbd_unread_pages_note": "Celerp non è riuscito a leggere queste pagine del file aziendale QuickBooks. Potrebbero mancare record di clienti, fornitori, articoli e documenti che non generano registrazioni contabili e che erano contenuti in tali pagine. Il saldo di ogni conto è stato comunque confrontato con quello dichiarato nel file. Il file non indica il saldo di ciascun cliente o fornitore, quindi questi saldi non hanno potuto essere verificati.",
+  "migration.qbd_non_posting_note": "Preventivi, ordini di acquisto, ordini di vendita e altre operazioni che non generano scritture contabili in QuickBooks non vengono importati.",
+  "migration.coverage_xero_adjustment_note": "Xero conserva alcuni importi che non rende disponibili tramite la propria API: rivalutazioni valutarie, pagamenti eccedenti e anticipi, saldi di conversione e registrazioni di sistema. Celerp allinea ogni conto al bilancio di verifica di Xero alla fine di ciascun esercizio mediante una scrittura di rettifica datata in quel giorno: {lines}.",
+  "migration.coverage_xero_transfer_note": "Xero mostra separatamente ciascun lato di un trasferimento tra conti bancari, senza indicare l'altro conto. Celerp include tali trasferimenti nella scrittura di rettifica alla fine di ciascun esercizio."
 }

@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "الصفحات المقروءة من {resource}: {pages}",
   "migration.xero_snapshot_stopped": "توقفت القراءة وحُذفت الصفحات التي سبق قراءتها. اتصل بـ Xero مجددًا للبدء من جديد.",
   "migration.xero_snapshot_bootstrap": "يتطلب الاتصال بـ Xero تسجيل الدخول إلى Celerp: أكمل الإعداد، ثم اختر «شركة جديدة من الاستيراد»، وبعدها Xero.",
-  "account.gate_xero_snapshot_benefit": "سجل الدخول باستخدام حساب Celerp لقراءة الدفاتر من Xero."
+  "account.gate_xero_snapshot_benefit": "سجل الدخول باستخدام حساب Celerp لقراءة الدفاتر من Xero.",
+  "migration.err_qbb_not_backup": "هذا الملف ليس نسخة احتياطية من QuickBooks. في QuickBooks، اختر File > Back Up Company > Create Local Backup ثم ارفع ملف .QBB الناتج، أو ارفع ملف .QBW من مجلد الشركة.",
+  "migration.err_qbb_damaged": "نسخة QuickBooks الاحتياطية تالفة ولا يمكن قراءتها. أنشئ نسخة احتياطية جديدة في QuickBooks عبر (File > Back Up Company > Create Local Backup) وارفعها، أو ارفع ملف .QBW من مجلد الشركة.",
+  "migration.qbd_restore_backup": "تستخدم هذه النسخة الاحتياطية طريقة ضغط لا يستطيع Celerp قراءتها. استعد النسخة في QuickBooks ثم ارفع ملف .QBW من مجلد الشركة.",
+  "migration.qbd_accepts": "من QuickBooks Desktop، ارفع ملف الشركة: ملف .QBW من مجلد الشركة، أو نسخة احتياطية أُنشئت عبر File > Back Up Company > Create Local Backup (.QBB).",
+  "migration.err_qbd_unknown_account": "تُرحَّل المعاملة {transaction} إلى الحساب {account}، وهو غير موجود في دليل الحسابات الخاص بملف شركة QuickBooks هذا. لم تُستورد أي بيانات.",
+  "migration.err_qbd_unbalanced": "قيود معاملات QuickBooks هذه غير متوازنة (المبلغ الذي يلي كل تاريخ هو الفرق): {transactions}. لم تُستورد أي بيانات. في QuickBooks، اختر File > Utilities > Verify Data، وأصلح المشكلات التي يبلغ عنها، ثم أعد رفع الملف.",
+  "migration.err_qbd_balance_mismatch": "تعذرت قراءة بعض السجلات في ملف شركة QuickBooks هذا، ولذلك لا تتطابق أرصدة الحسابات التالية مع الأرصدة المسجلة في QuickBooks: {accounts}. لم تُستورد أي بيانات. في QuickBooks، اختر File > Utilities > Verify Data، وأصلح المشكلات التي يبلغ عنها، ثم أعد رفع الملف.",
+  "migration.qbd_rejected_label": "سجلات غير قابلة للقراءة في {table}",
+  "migration.qbd_rejected_note": "تعذر على Celerp قراءة هذه السجلات من ملف شركة QuickBooks، لذا لن تُستورد.",
+  "migration.qbd_unread_pages_label": "صفحات غير قابلة للقراءة من ملف الشركة",
+  "migration.qbd_unread_pages_note": "تعذر على Celerp قراءة هذه الصفحات من ملف شركة QuickBooks. وقد تكون سجلات العملاء والموردين والأصناف والمستندات التي لا تنشئ قيودًا محاسبية والمحفوظة في تلك الصفحات مفقودة. ومع ذلك، جرت مطابقة رصيد كل حساب مع الرصيد المذكور في الملف. لا يذكر الملف رصيد كل عميل أو مورد على حدة، ولذلك تعذر التحقق من هذه الأرصدة.",
+  "migration.qbd_non_posting_note": "لا تُستورد عروض الأسعار وأوامر الشراء وأوامر البيع والمعاملات الأخرى التي لا تنشئ قيودًا محاسبية في QuickBooks.",
+  "migration.coverage_xero_adjustment_note": "يحتفظ Xero ببعض المبالغ التي لا يتيحها عبر واجهة API، مثل إعادة تقييم العملات الأجنبية والمبالغ المدفوعة بالزيادة والمدفوعات المقدمة وأرصدة التحويل والقيود التي ينشئها النظام. يُطابق Celerp رصيد كل حساب مع ميزان المراجعة في Xero عند نهاية كل سنة مالية من خلال قيد تسوية واحد مؤرخ في ذلك اليوم: {lines}.",
+  "migration.coverage_xero_transfer_note": "يعرض Xero كل طرف من التحويل بين الحسابات المصرفية على حدة، من دون إظهار الحساب المقابل. ويُدرج Celerp هذه التحويلات ضمن قيد التسوية في نهاية كل سنة مالية."
 }

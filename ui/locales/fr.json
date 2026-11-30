@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "Pages de {resource} lues : {pages}",
   "migration.xero_snapshot_stopped": "La lecture a été arrêtée et les pages déjà lues ont été supprimées. Reconnectez-vous à Xero pour recommencer.",
   "migration.xero_snapshot_bootstrap": "Une connexion à Celerp est nécessaire pour Xero : terminez la configuration, puis choisissez « Nouvelle entreprise depuis un import », puis Xero.",
-  "account.gate_xero_snapshot_benefit": "Connectez-vous à votre compte Celerp pour lire la comptabilité depuis Xero."
+  "account.gate_xero_snapshot_benefit": "Connectez-vous à votre compte Celerp pour lire la comptabilité depuis Xero.",
+  "migration.err_qbb_not_backup": "Ce fichier n'est pas une sauvegarde QuickBooks. Dans QuickBooks, sélectionnez File > Back Up Company > Create Local Backup et importez le fichier .QBB créé, ou importez le fichier .QBW du dossier de l'entreprise.",
+  "migration.err_qbb_damaged": "La sauvegarde QuickBooks est endommagée et illisible. Créez une nouvelle sauvegarde dans QuickBooks (File > Back Up Company > Create Local Backup) et importez-la, ou importez le fichier .QBW du dossier de l'entreprise.",
+  "migration.qbd_restore_backup": "Cette sauvegarde utilise une méthode de compression que Celerp ne peut pas lire. Restaurez-la dans QuickBooks, puis importez le fichier .QBW du dossier de l'entreprise.",
+  "migration.qbd_accepts": "Depuis QuickBooks Desktop, importez le fichier de l'entreprise : le fichier .QBW du dossier de l'entreprise ou une sauvegarde créée avec File > Back Up Company > Create Local Backup (.QBB).",
+  "migration.err_qbd_unknown_account": "L'opération {transaction} est comptabilisée sur le compte {account}, qui ne figure pas dans le plan comptable de ce fichier d'entreprise QuickBooks. Aucune donnée n'a été importée.",
+  "migration.err_qbd_unbalanced": "Ces écritures QuickBooks ne sont pas équilibrées (le montant après chaque date correspond à l'écart) : {transactions}. Aucune donnée n'a été importée. Dans QuickBooks, choisissez File > Utilities > Verify Data, corrigez les problèmes signalés, puis réimportez le fichier.",
+  "migration.err_qbd_balance_mismatch": "Certains enregistrements de ce fichier d'entreprise QuickBooks n'ont pas pu être lus ; les soldes de ces comptes ne correspondent donc pas à ceux enregistrés dans QuickBooks : {accounts}. Aucune donnée n'a été importée. Dans QuickBooks, choisissez File > Utilities > Verify Data, corrigez les problèmes signalés, puis réimportez le fichier.",
+  "migration.qbd_rejected_label": "Enregistrements illisibles dans {table}",
+  "migration.qbd_rejected_note": "Celerp n'a pas pu lire ces enregistrements du fichier d'entreprise QuickBooks. Ils ne seront donc pas importés.",
+  "migration.qbd_unread_pages_label": "Pages illisibles du fichier d'entreprise",
+  "migration.qbd_unread_pages_note": "Celerp n'a pas pu lire ces pages du fichier d'entreprise QuickBooks. Des enregistrements de clients, de fournisseurs, d'articles et de documents sans incidence comptable qui y figuraient peuvent donc manquer. Le solde de chaque compte a néanmoins été comparé à celui indiqué dans le fichier. Celui-ci n'indique pas le solde de chaque client ou fournisseur ; ces soldes n'ont donc pas pu être vérifiés.",
+  "migration.qbd_non_posting_note": "Les devis, commandes fournisseurs, commandes clients et autres opérations qui ne génèrent aucune écriture dans QuickBooks ne sont pas importés.",
+  "migration.coverage_xero_adjustment_note": "Xero conserve certains montants qu'il ne transmet pas via son API : réévaluations de change, trop-perçus et acomptes, soldes de conversion et écritures système. Celerp rapproche chaque compte de la balance générale de Xero à chaque clôture annuelle au moyen d'une écriture d'ajustement datée de ce jour : {lines}.",
+  "migration.coverage_xero_transfer_note": "Xero présente séparément les deux côtés d'un virement entre comptes bancaires, sans indiquer l'autre compte. Celerp prend en compte ces virements dans l'écriture d'ajustement de chaque clôture annuelle."
 }

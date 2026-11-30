@@ -9302,5 +9302,19 @@
   "migration.xero_snapshot_pages": "{resource}の読み取り済みページ数: {pages}",
   "migration.xero_snapshot_stopped": "読み取りを停止し、すでに読み取ったページのデータを削除しました。最初からやり直すには、Xeroに再接続してください。",
   "migration.xero_snapshot_bootstrap": "Xeroの利用にはCelerpへのサインインが必要です。初期設定を完了したら、「インポートから新しい会社を作成」を選び、続いてXeroを選択してください。",
-  "account.gate_xero_snapshot_benefit": "Xeroから帳簿を読み取るには、Celerpアカウントでサインインしてください。"
+  "account.gate_xero_snapshot_benefit": "Xeroから帳簿を読み取るには、Celerpアカウントでサインインしてください。",
+  "migration.err_qbb_not_backup": "このファイルはQuickBooksのバックアップではありません。QuickBooksで File > Back Up Company > Create Local Backup を選択して作成された.QBBファイルをアップロードするか、会社フォルダー内の.QBWファイルをアップロードしてください。",
+  "migration.err_qbb_damaged": "QuickBooksのバックアップが破損しており、読み取れません。QuickBooksで新しいバックアップを作成し（File > Back Up Company > Create Local Backup）、アップロードするか、会社フォルダー内の.QBWファイルをアップロードしてください。",
+  "migration.qbd_restore_backup": "このバックアップには、Celerpが読み取れない圧縮方式が使用されています。QuickBooksで復元してから、会社フォルダー内の.QBWファイルをアップロードしてください。",
+  "migration.qbd_accepts": "QuickBooks Desktopから会社ファイルをアップロードしてください。会社フォルダー内の.QBWファイル、または File > Back Up Company > Create Local Backup で作成したバックアップ（.QBB）を使用できます。",
+  "migration.err_qbd_unknown_account": "取引{transaction}は勘定科目{account}に仕訳されていますが、この科目はQuickBooks会社ファイルの勘定科目表に存在しません。データは一切インポートされていません。",
+  "migration.err_qbd_unbalanced": "これらのQuickBooks取引は貸借が一致していません（各日付の後に表示される金額が差額です）：{transactions}。データは一切インポートされていません。QuickBooksで File > Utilities > Verify Data を選択し、報告された問題を修正してからファイルを再度アップロードしてください。",
+  "migration.err_qbd_balance_mismatch": "このQuickBooks会社ファイルの一部のレコードを読み取れなかったため、次の勘定科目の残高がQuickBooksに記録されている残高と一致しません：{accounts}。データは一切インポートされていません。QuickBooksで File > Utilities > Verify Data を選択し、報告された問題を修正してからファイルを再度アップロードしてください。",
+  "migration.qbd_rejected_label": "{table}内の読み取り不能なレコード",
+  "migration.qbd_rejected_note": "CelerpはQuickBooks会社ファイルからこれらのレコードを読み取れなかったため、インポートしません。",
+  "migration.qbd_unread_pages_label": "会社ファイルの読み取り不能なページ",
+  "migration.qbd_unread_pages_note": "CelerpはQuickBooks会社ファイルのこれらのページを読み取れませんでした。そのページに保存されていた顧客、仕入先、商品、および帳簿に仕訳を計上しない伝票のレコードが欠落している可能性があります。ただし、各勘定科目の残高はファイルに記載された残高と照合済みです。このファイルには顧客別・仕入先別の残高が記載されていないため、それらの残高は検証できませんでした。",
+  "migration.qbd_non_posting_note": "見積書、発注書、受注書など、QuickBooksで会計仕訳を計上しない取引はインポートされません。",
+  "migration.coverage_xero_adjustment_note": "Xeroは、為替再評価額、過入金や前払金、移行時の残高、システム仕訳など、一部の金額をAPI経由で提供していません。Celerpは各年度末の日付で調整仕訳を1件作成し、各勘定科目の残高をその年度末のXeroの試算表に合わせます：{lines}。",
+  "migration.coverage_xero_transfer_note": "Xeroは銀行口座間の振替をそれぞれの口座側で個別に表示し、相手口座を示しません。Celerpは各年度末の調整仕訳にこれらの振替を含めます。"
 }
