@@ -470,18 +470,21 @@ def refusal_detail(exc: Exception):
 
 
 @contextmanager
-def refusals_as(listed: type[Exception]):
-    """A refusal raised inside becomes ``listed`` with its English text, so a sync lists
-    it as a line a person reads instead of failing."""
+def refusals_as(listed: type[KeyedRefusal]):
+    """A refusal raised inside becomes ``listed`` with its key (an unkeyed one under the
+    generic key, as written), so a sync lists it as a line each reader reads in their own
+    language instead of failing."""
     from fastapi import HTTPException
 
-    from ui.i18n import english, refusal_text
+    from celerp.error_body import as_refusal, as_written
 
     try:
         yield
     except (HTTPException, Refused) as exc:
-        with english():
-            raise listed(refusal_text(refusal_detail(exc)) or str(exc)) from exc
+        detail = as_refusal(refusal_detail(exc))
+        if not (isinstance(detail, dict) and detail.get("message_key")):
+            detail = as_written(detail)
+        raise listed.of(detail) from exc
 
 
 def field_refusal(field: str, text) -> dict:

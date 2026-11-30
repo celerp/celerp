@@ -1,6 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
+from celerp.accounting_roles import Refused, catalog_refusal
+
 
 def _f(v, default: float = 0.0) -> float:
     """Null-safe float. Missing/null/empty -> default; a real 0 stays 0.0."""
@@ -320,7 +322,6 @@ async def _woocommerce_order_number(session, cid, order: dict, entity_id: str, e
     under. A new one takes WOO- plus the store's number; while another record holds it, the
     order is refused (WooCommerceNumberHeld) unless a person asked for it to take the next free
     WOO-<n>-<k>, k from 2."""
-    from celerp.accounting_roles import catalog_refusal
     from celerp.models.projections import strip_number
     from celerp_docs.sequences import number_holder
 
@@ -455,7 +456,6 @@ async def set_woocommerce_order_reconciled(
         with_for_update=True, populate_existing=True,
     )
     if doc is None or doc.entity_type != "doc":
-        from celerp.accounting_roles import Refused
         raise Refused("documents.err_woo_order_missing", order_id=order_id)
     state = doc.state or {}
     if state.get("woocommerce_reconciliation_signature") != signature:
@@ -1371,18 +1371,20 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
         )
 
 
-class StripeListed(ValueError):
+class StripeListed(Refused):
     """A Stripe invoice, credit note or subscription the import leaves for a person, with the
-    reason the sync lists; nothing of it was written."""
+    reason the sync lists as a keyed refusal; nothing of it was written."""
 
 
 STRIPE_VOIDED = "Voided in Stripe"
 
 
 def _stripe_int(value, what: str) -> int:
-    """An integer Stripe reports, or the invoice is listed: ``what`` is not one."""
+    """An integer Stripe reports, or the invoice is listed: ``what`` (the stripe_field_ key
+    suffix naming the field) is not one."""
     if type(value) is not int:
-        raise StripeListed(f"Stripe gives no usable {what}")
+        raise StripeListed("connectors.stripe_no_usable",
+                           field=catalog_refusal(f"connectors.stripe_field_{what}"))
     return value
 
 
@@ -1459,12 +1461,12 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict],
 
     page = invoice.get("lines") or {}
     if page.get("has_more") or not page.get("data"):
-        raise StripeListed("Stripe gives the invoice lines only in part")
+        raise StripeListed("connectors.stripe_lines_in_part")
     lines, subtotal, tax = [], Decimal(0), Decimal(0)
     for li in page["data"]:
         qty = li.get("quantity") if li.get("quantity") is not None else 1
         if type(qty) is not int or qty <= 0:
-            raise StripeListed("Stripe gives a line no usable quantity")
+            raise StripeListed("connectors.stripe_line_quantity")
         taxes = [(_stripe_money(x.get("amount"), currency), x.get("tax_behavior")) for x in li.get("taxes") or []]
         net = (_stripe_money(li.get("amount"), currency)
                - sum((_stripe_money(d.get("amount"), currency) for d in li.get("discount_amounts") or []), Decimal(0))
@@ -1476,29 +1478,29 @@ def _stripe_invoice_lines(invoice: dict, currency: str, tz) -> tuple[list[dict],
                 "line_total": to_stored_float(round_money(net, currency))}
         # Stripe's period ends where the next begins; the line's service ends the day before.
         period = li.get("period")
-        start, end = ((_stripe_day(period.get(k), tz, "service period") for k in ("start", "end"))
+        start, end = ((_stripe_day(period.get(k), tz, "service_period") for k in ("start", "end"))
                       if period is not None else (None, None))
         if start is not None and end > start:
             line["service_start"] = start
             line["service_end"] = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
         lines.append(line)
     if subtotal + tax != _stripe_money(invoice.get("total"), currency):
-        raise StripeListed("Does not match the Stripe total")
+        raise StripeListed("connectors.stripe_total_mismatch")
     return lines, subtotal, tax
 
 
-def _stripe_currency(obj: dict, what: str) -> str:
+def _stripe_currency(obj: dict, doc_type: str) -> str:
     """The ISO code of a Stripe object's currency, or it is listed."""
     from celerp.services.currencies import require_currency_code
 
     code = obj.get("currency")
     if not isinstance(code, str) or not code:
-        raise StripeListed(f"Stripe gives the {what} no currency")
+        raise StripeListed("connectors.stripe_no_currency", doc_type=doc_type)
     require_currency_code(code.upper())
     return code.upper()
 
 
-async def _stripe_number(session, cid, number, entity_id: str, what: str) -> str:
+async def _stripe_number(session, cid, number, entity_id: str, doc_type: str) -> str:
     """Stripe's number for a document Celerp imports under it, once it is storable and no
     other document of the company holds it; listed otherwise."""
     from fastapi import HTTPException
@@ -1507,7 +1509,7 @@ async def _stripe_number(session, cid, number, entity_id: str, what: str) -> str
     from celerp_docs.sequences import number_holder, require_number_free, require_storable_number
 
     if not isinstance(number, str) or not strip_number(number):
-        raise StripeListed(f"Stripe gives the {what} no number")
+        raise StripeListed("connectors.stripe_no_number", doc_type=doc_type)
     require_storable_number(strip_number(number))
     try:
         return await require_number_free(session, cid, number, exclude_entity_id=entity_id)
@@ -1515,13 +1517,14 @@ async def _stripe_number(session, cid, number, entity_id: str, what: str) -> str
         holder = exc.status_code == 409 and await number_holder(
             session, cid, strip_number(number), exclude_entity_id=entity_id)
         if holder:
-            raise StripeListed(f"Number {strip_number(number)} is already used by {holder.shown}") from exc
+            raise StripeListed("connectors.stripe_number_held", number=strip_number(number),
+                                  holder=holder.shown) from exc
         raise
 
 
 def _stripe_refusals_listed():
     """A refusal raised while importing a Stripe document becomes StripeListed with its
-    English text, so the sync lists it instead of failing."""
+    key, so the sync lists it instead of failing."""
     from celerp.accounting_roles import refusals_as
 
     return refusals_as(StripeListed)
@@ -1606,15 +1609,15 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 if status == "void":
                     return await _void_from_stripe(session, cid, existing, idem_key)
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
-                    raise StripeListed("Changed in Stripe after import")
+                    raise StripeListed("connectors.stripe_changed")
                 return "noop"
             if status not in ("open", "paid", "uncollectible"):
                 return "skipped"
 
             code = _stripe_currency(invoice, "invoice")
             tz = await company_timezone(session, cid)
-            issue = _stripe_day((invoice.get("status_transitions") or {}).get("finalized_at"), tz, "finalize date")
-            due = (_stripe_day(invoice["due_date"], tz, "due date")
+            issue = _stripe_day((invoice.get("status_transitions") or {}).get("finalized_at"), tz, "finalize_date")
+            due = (_stripe_day(invoice["due_date"], tz, "due_date")
                    if invoice.get("due_date") is not None else None)
             lines, subtotal, tax = _stripe_invoice_lines(invoice, code, tz)
             ref_id = await _stripe_number(session, cid, invoice.get("number"), entity_id, "invoice")
@@ -1701,13 +1704,13 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             invoice_id = f"doc:stripe:invoice:{invoice_ref}"
             invoice = await session.get(Projection, {"company_id": cid, "entity_id": invoice_id})
             if not isinstance(invoice_ref, str) or invoice is None or not invoice.state.get("finalized"):
-                raise StripeListed("Its invoice is not in Celerp")
+                raise StripeListed("connectors.stripe_invoice_missing")
             inv = invoice.state
-            code = _stripe_currency(note, "credit note")
+            code = _stripe_currency(note, "credit_note")
             tz = await company_timezone(session, cid)
-            issue = _stripe_day(note.get("created"), tz, "credit note date")
+            issue = _stripe_day(note.get("created"), tz, "credit_note_date")
             lines, subtotal, tax = _stripe_invoice_lines(note, code, tz)
-            ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit note")
+            ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit_note")
             total = to_stored_float(round_money(subtotal + tax, code))
             settles, balance = _stripe_note_parts(note, code)
             data = {

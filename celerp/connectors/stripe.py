@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 import celerp.connectors.upsert as _upsert
-from celerp.accounting_roles import refusal_detail
+from celerp.accounting_roles import catalog_refusal, refusal_detail
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -59,23 +59,24 @@ _EVENTS: dict[str, tuple[str, ...]] = {
 _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer": "customers",
                 "subscription": "subscriptions", "payout": "payouts"}
 
-_GONE = "No longer in Stripe"
-_SUBSCRIPTIONS_OFF = "Subscriptions is off; turn it on to import subscriptions"
-_ACCOUNTING_OFF = "Accounting is off; turn it on to post Stripe payouts"
+# The reasons a sync lists a record for are catalog keys, stored as keyed refusals
+# (catalog_refusal) so the card reads each in its reader's language.
+_GONE = "connectors.stripe_gone"
+_SUBSCRIPTIONS_OFF = "connectors.stripe_subscriptions_off"
+_ACCOUNTING_OFF = "connectors.stripe_accounting_off"
 # The resource a listed Stripe object is read again from, by its id's prefix.
 _RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions", "po_": "payouts"}
-_UNCOLLECTIBLE = "Marked uncollectible in Stripe"
-_PAID_OUTSIDE = "Paid outside Stripe: record the payment in Celerp"
-_BALANCE_UNHELD = ("Paid in part from the customer's Stripe credit balance, which no credit note in Celerp "
-                   "holds: apply a credit note to it or record the payment")
+_UNCOLLECTIBLE = "connectors.stripe_uncollectible"
+_PAID_OUTSIDE = "connectors.stripe_paid_outside"
+_BALANCE_UNHELD = "connectors.stripe_balance_unheld"
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
-_ADOPT_REFUSED = {"adopted_elsewhere": "Imported by another Celerp installation"}
+_ADOPT_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere"}
 _ADOPT_DONE = frozenset({"celerp_payment"})
 # Invoice states that import as a Celerp invoice (a draft is not one yet).
 _ISSUED = frozenset({"open", "paid", "uncollectible"})
-_RELISTED = "Re-read everything since {date}: the last sync was over 29 days ago"
-_EVERYTHING = "the start"
+_RELISTED = "connectors.stripe_relisted"
+_RELISTED_ALL = "connectors.stripe_relisted_all"
 
 
 def _event_object(event: dict[str, Any]) -> tuple[str, str] | None:
@@ -223,7 +224,7 @@ class StripeConnector(ConnectorBase):
             for kind, object_id in refs:
                 obj = await self._get(client, kind, object_id)
                 if obj is None:
-                    result.attention.append({"id": object_id, "label": object_id, "reason": _GONE})
+                    result.attention.append({"id": object_id, "label": object_id, "reason": catalog_refusal(_GONE)})
                 else:
                     objects.append(obj)
         return objects
@@ -242,8 +243,9 @@ class StripeConnector(ConnectorBase):
             if start is None:
                 objects = await self._list(resource, orders_from)
                 if since is not None:
-                    result.attention.append({"id": "relisted", "label": resource, "reason": _RELISTED.format(
-                        date=orders_from.date().isoformat() if orders_from else _EVERYTHING)})
+                    result.attention.append({"id": "relisted", "label": resource, "reason": (
+                        catalog_refusal(_RELISTED, date=orders_from.date()) if orders_from
+                        else catalog_refusal(_RELISTED_ALL))})
             else:
                 objects = await self._list(resource, start) + await self._changed(resource, start, result)
         except httpx.HTTPError as exc:
@@ -262,12 +264,13 @@ class StripeConnector(ConnectorBase):
             detail = _detail(resp)
             code = detail.get("code")
             if code not in _ADOPT_DONE:
-                result.attention.append({"id": object_id, "label": label, "reason": _ADOPT_REFUSED.get(
-                    code, detail.get("message") or f"Stripe payment not recorded: {code}")})
+                result.attention.append({"id": object_id, "label": label, "reason": (
+                    catalog_refusal(_ADOPT_REFUSED[code]) if code in _ADOPT_REFUSED
+                    else detail.get("message") or catalog_refusal("connectors.stripe_not_recorded", code=code))})
             return
         resp.raise_for_status()
         if resp.json().get("status") == "paid_outside_stripe":
-            result.attention.append({"id": object_id, "label": label, "reason": _PAID_OUTSIDE})
+            result.attention.append({"id": object_id, "label": label, "reason": catalog_refusal(_PAID_OUTSIDE)})
 
     # -- Syncs -----------------------------------------------------------------
 
@@ -288,7 +291,7 @@ class StripeConnector(ConnectorBase):
             obj = await self._get(client, _RESOURCE_BY_PREFIX[next(p for p in prefixes if object_id.startswith(p))],
                                   object_id)
             if obj is None:
-                result.attention.append({**entry, "reason": _GONE})
+                result.attention.append({**entry, "reason": catalog_refusal(_GONE)})
             else:
                 objects.append(obj)
         return objects
@@ -320,7 +323,7 @@ class StripeConnector(ConnectorBase):
                 outcome, notice = await step(obj)
             except ModuleOff:
                 result.skipped += 1
-                result.attention.append({"id": object_id, "label": object_id, "reason": off})
+                result.attention.append({"id": object_id, "label": object_id, "reason": catalog_refusal(off)})
                 continue
             except Exception as exc:
                 log.warning("stripe.sync %s %s needs attention: %s", resource, object_id, exc)
@@ -413,7 +416,7 @@ class StripeConnector(ConnectorBase):
             return
         if short > 0 and not any(e.get("id") == object_id for e in result.attention):
             result.attention.append({"id": object_id, "label": str(obj.get("number") or object_id),
-                                     "reason": _BALANCE_UNHELD})
+                                     "reason": catalog_refusal(_BALANCE_UNHELD)})
 
     @needs_modules("celerp-docs")
     async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],
@@ -453,7 +456,7 @@ class StripeConnector(ConnectorBase):
                 return
             result.record(await self._invoice(ctx, obj, first_sync))
             if obj.get("status") == "uncollectible":
-                result.attention.append({"id": object_id, "label": label, "reason": _UNCOLLECTIBLE})
+                result.attention.append({"id": object_id, "label": label, "reason": catalog_refusal(_UNCOLLECTIBLE)})
             adoption = await _upsert.stripe_invoice_adoption(company_id, obj)
         except Exception as exc:
             log.warning("stripe.sync_orders %s %s needs attention: %s", kind, object_id, exc)

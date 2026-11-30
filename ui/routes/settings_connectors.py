@@ -478,6 +478,7 @@ _HOW_IT_WORKS: dict[str, list[str]] = {
 _ENTITY_LABELS: dict[str, str] = {
     "products": "connectors.entity_products",
     "subscriptions": "connectors.flow_subscriptions",
+    "payouts": "connectors.flow_payouts",
     "orders": "dashboard.orders",
     "contacts": "dashboard.contacts",
     "inventory": "nav.inventory",

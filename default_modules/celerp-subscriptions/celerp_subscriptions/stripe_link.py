@@ -17,7 +17,7 @@ from celerp.models.projections import Projection
 from celerp_subscriptions.billing import doc_state, periods_of, write_agreement
 from celerp_subscriptions.periods import BILLED, Schedule
 
-UNMAPPABLE = "Can't import this subscription's billing interval"
+UNMAPPABLE = "connectors.stripe_unmappable"
 
 # Stripe's (interval, interval_count) as an agreement's frequency; a day count is custom.
 _FREQUENCIES = {("month", 1): "monthly", ("month", 3): "quarterly", ("month", 12): "annually",

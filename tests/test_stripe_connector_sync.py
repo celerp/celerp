@@ -21,7 +21,7 @@ from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import (  # noqa: F401  (fixtures)
     ACCOUNT, ACCOUNT_NAME, IMPORT_FROM, balance_txn, config_of, connected, customer, doc_of, docs_of, epoch,
     invoice,
-    ledger_count, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
+    ledger_count, reason_text, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -241,6 +241,37 @@ async def test_stripe_invoice_total_mismatch_listed(stripe_company):
     assert co.relay.adopted == []
 
 
+async def test_stripe_reason_reads_in_the_readers_language(stripe_company, monkeypatch):
+    """A listed reason is stored with its catalog key, so the card shows it in the reader's
+    language, not the language the sync ran in."""
+    from fasthtml.common import to_xml
+
+    from ui.i18n import _cached_load, _current_lang
+    from ui.routes.settings_connectors import _attention_item
+
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_bad", amount=10000, total=10500))
+    result = await sync(co)
+    entry = next(e for e in result.attention if e.get("id") == "in_bad")
+    assert entry["reason"]["message_key"] == "connectors.stripe_total_mismatch"
+    monkeypatch.setitem(_cached_load("th"), "connectors.stripe_total_mismatch", "ยอดไม่ตรงกับ Stripe")
+    token = _current_lang.set("th")  # as the request middleware sets it for a Thai reader
+    try:
+        html_th = to_xml(_attention_item("stripe", entry, "th"))
+    finally:
+        _current_lang.reset(token)
+    assert "ยอดไม่ตรงกับ Stripe" in html_th and "Does not match the Stripe total" not in html_th
+
+
+async def test_every_connector_record_kind_has_a_label():
+    from celerp.connectors.registry import all_connectors
+    from ui.routes.settings_connectors import _ENTITY_LABELS, _entity_label
+
+    assert not sorted({(c.name, k) for c in all_connectors() for k in c.entity_flows if k not in _ENTITY_LABELS})
+    assert _entity_label("payouts", "en") == "Payouts"
+
+
 async def test_stripe_invoice_bad_currency_listed(stripe_company):
     co = stripe_company
     await turned_on(co)
@@ -420,7 +451,7 @@ async def test_stripe_customer_balance_celerp_does_not_hold_is_listed_until_it_i
     first = await sync(co)
     await co.relay.deliver()
     listed = [a for a in first.attention if a["id"] == "in_use"]
-    assert len(listed) == 1 and "credit balance" in listed[0]["reason"]
+    assert len(listed) == 1 and "credit balance" in reason_text(listed[0])
     assert float((await doc_of(co, "in_use"))["amount_outstanding"]) == 40.0
     co.relay.change("invoice.paid", invoice("in_src", amount=10000))
     co.relay.change("credit_note.created", _balance_note("in_src"))
@@ -644,7 +675,7 @@ async def test_stripe_sync_relists_from_the_start_without_an_import_date(stripe_
     await _imported(co, invoice("in_old", status="open"))
     await runs_earlier(co, timedelta(days=30))
     result = await sync(co)
-    assert "Re-read everything since the start: the last sync was over 29 days ago" in reasons(result), reasons(result)
+    assert "Re-read everything: the last sync was over 29 days ago" in reasons(result), reasons(result)
 
 
 async def test_stripe_first_sync_preview_shows_issued_invoices_only(stripe_company):
@@ -779,8 +810,8 @@ async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):
     nocode["currency"] = None
     co.relay.add(nocode, invoice("in_nn", number=None))
     result = await sync(co)
-    assert sorted(reasons(result)) == ["Stripe gives the invoice no currency",
-                                       "Stripe gives the invoice no number"], reasons(result)
+    assert sorted(reasons(result)) == ["Invoice has no currency in Stripe",
+                                       "Invoice has no number in Stripe"], reasons(result)
     assert await doc_of(co, "in_nc") is None and await doc_of(co, "in_nn") is None
 
 
@@ -874,8 +905,8 @@ async def test_invoice_payment_not_in_stripe_is_listed_with_its_reason(stripe_co
         409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
     result = await sync(co)
     assert result.ok, reasons(result)
-    why = {a["id"]: a["reason"] for a in result.attention}
-    assert why == {"in_outside": "Paid outside Stripe: record the payment in Celerp",
+    why = {a["id"]: reason_text(a) for a in result.attention}
+    assert why == {"in_outside": "Paid outside Stripe. Record the payment in Celerp.",
                    "in_else": "Imported by another Celerp installation"}, result.attention
     assert await doc_of(co, "in_outside") is not None and await doc_of(co, "in_else") is not None
 
@@ -1030,7 +1061,7 @@ async def test_refused_unlinked_payment_stays_listed(stripe_company):
     co.relay.adopt_answer["pi_else"] = httpx.Response(
         409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
     first = await sync(co)
-    assert first.ok and {a["id"]: a["reason"] for a in first.attention} == {
+    assert first.ok and {a["id"]: reason_text(a) for a in first.attention} == {
         "pi_else": "Imported by another Celerp installation"}, first.attention
     co.relay.answer = {"/api/unlinked_payments": httpx.Response(503)}
     failed = await sync(co)

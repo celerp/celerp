@@ -382,8 +382,16 @@ async def runs_earlier(co, delta) -> None:
         await s.commit()
 
 
+def reason_text(entry: dict) -> str:
+    """The reason a sync lists ``entry`` for, as an English reader reads it."""
+    from ui.i18n import english, refusal_text
+
+    with english():
+        return refusal_text(entry["reason"])
+
+
 def reasons(result) -> list[str]:
-    return [a["reason"] for a in (result.attention or [])]
+    return [reason_text(a) for a in (result.attention or [])]
 
 
 async def doc_of(co, stripe_id: str) -> dict | None:

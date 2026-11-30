@@ -9,7 +9,6 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-CHOOSE_BANKS = "Choose bank accounts for Stripe payouts"
 _TAKEN = ("pending", "in_transit", "paid")
 _REVERSED = ("failed", "canceled")
 
@@ -37,9 +36,9 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     canceled after it posted is moved back on the company's business day (key
     stripe-payout:{id}:reversed). The bank statement shows the deposit on its arrival date,
     which the reconciliation matcher pairs with the transfer within its date window. Banks not
-    chosen, a payout currency a bank does not hold, or a refusal of the transfer raise ValueError with
+    chosen, a payout currency a bank does not hold, or a refusal of the transfer raise Refused with
     the reason the sync lists; nothing is written then."""
-    from celerp.accounting_roles import refusals_as
+    from celerp.accounting_roles import Refused, refusals_as
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone, company_today
@@ -51,7 +50,7 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     po = str(payout["id"])
     status = payout.get("status")
     paid_key, reversed_key = f"stripe-payout:{po}", f"stripe-payout:{po}:reversed"
-    with refusals_as(ValueError):
+    with refusals_as(Refused):
         async with SessionLocal() as session:
             if await posted_transfer(session, cid, reversed_key) is not None:
                 return "noop"
@@ -75,11 +74,11 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             else:
                 return "noop"
             if source is None or target is None:
-                raise ValueError(CHOOSE_BANKS)
+                raise Refused("connectors.stripe_payout_banks")
             currency = str(payout.get("currency") or "").upper()
             for bank in (source, target):
                 if bank.currency != currency:
-                    raise ValueError(f"Payout in {currency}, bank holds {bank.currency}")
+                    raise Refused("connectors.stripe_payout_currency", currency=currency, bank_currency=bank.currency)
             amount = from_stripe_amount(int(payout["amount"]), currency)
             await post_transfer(session, cid, None, TransferCreate(
                 from_bank_id=source.id, to_bank_id=target.id, amount=float(amount), date=day,

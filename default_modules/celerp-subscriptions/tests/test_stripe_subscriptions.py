@@ -27,7 +27,7 @@ from agreement_kit import bill_early, freeze_instant, generate_due, revoke, sche
 
 from migration_support import maker, real_client, real_engine  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    agreement_of, doc_of, epoch, invoice, reasons, stripe_company, stripe_relay, subscription, sync, turned_on,
+    agreement_of, doc_of, epoch, invoice, reason_text, reasons, stripe_company, stripe_relay, subscription, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -195,7 +195,7 @@ async def test_subscription_interval_maps_or_is_listed(stripe_company, subscript
                  subscription("sub_days", interval="day", count=10))
     result = await sync(co, "subscriptions")
     listed = {a["id"] for a in result.attention
-              if a["reason"] == "Can't import this subscription's billing interval"}
+              if reason_text(a) == "Can't import this subscription's billing interval"}
     assert listed == {"sub_metered", "sub_weeks"}, result.attention
     assert await agreement_of(co, "sub_metered") is None and await agreement_of(co, "sub_weeks") is None
     days = await agreement_of(co, "sub_days")
@@ -253,7 +253,7 @@ async def test_subscriptions_off_keeps_stripe_links(stripe_company, subscription
     sub = subscription()
     co.relay.add(sub, invoice("in_mar", subscription=sub["id"], period=MARCH, finalized="2026-03-01T01:00:00"))
     result = await sync(co, "subscriptions")
-    assert "Subscriptions is off; turn it on to import subscriptions" in reasons(result)
+    assert "Subscriptions is off. Turn it on to import subscriptions." in reasons(result)
     assert result.skipped == 1
     assert (await sync(co, "orders")).ok
     bill = await doc_of(co, "in_mar")
