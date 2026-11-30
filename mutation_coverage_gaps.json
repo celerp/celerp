@@ -901,8 +901,8 @@
  },
  {
   "route": "ui PATCH /settings/price-lists/{idx}/{field}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/sales/line-identifier",

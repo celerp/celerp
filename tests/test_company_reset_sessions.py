@@ -205,7 +205,9 @@ async def test_two_logins_without_a_company_cannot_both_start_one_without_the_re
                                                                                     monkeypatch):
     from celerp.routers import auth as auth_router
     await _orphans(real_engine)
-    _meet_after(monkeypatch, auth_router, "provision_additional_company")
+    # The second start waits on the sign-in place, so it never reaches the meeting point; a short
+    # hold keeps the first's transaction well inside the second's lock timeout on a loaded machine.
+    _meet_after(monkeypatch, auth_router, "provision_additional_company", wait=0.1)
     with _direct_mode():
         results = await asyncio.gather(*(
             real_client.post("/auth/start-company", json={

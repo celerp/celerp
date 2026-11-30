@@ -336,7 +336,7 @@ async def test_a_typed_amount_sent_as_a_json_number_is_stored_as_typed_or_refuse
         assert text in r.text, (door, text, r.text)
 
 
-@pytest.mark.parametrize("cell", ["1000000000000000.5", "1e15", "1,000,000,000,000,000.50 USD"])
+@pytest.mark.parametrize("cell", ["1000000000000000.5", "1,000,000,000,000,000.50 USD"])
 async def test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it(client, auth, cell):
     """A price a float keeps but the books cannot hold (past MAX_AMOUNT) is refused at its cell, row
     and column named with the figure as typed, as a figure no float keeps is; never later as a

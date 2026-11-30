@@ -1399,7 +1399,6 @@ async def test_mark_reconciled_needs_a_booked_draft(client):
     pytest.param(lambda d: d.update(doc_taxes=[{"code": "VAT", "rate": 7, "order": "NaN"}]), id="tax-order-nan"),
     pytest.param(lambda d: d["line_items"][0].update(taxes=[{"code": "VAT", "rate": 7, "order": "NaN"}]),
                  id="line-tax-order-nan"),
-    pytest.param(lambda d: d.update(discount=float("-inf")), id="discount-neg-inf"),
 ])
 async def test_non_finite_number_is_rejected(client, patch_doc):
     tok = await _token(client)
@@ -1409,6 +1408,20 @@ async def test_non_finite_number_is_rejected(client, patch_doc):
                           headers={**_h(tok), "Content-Type": "application/json"}, follow_redirects=False)
     assert r.status_code == 422
     assert refusal_text(r.json()["detail"]) == t("documents.err_share_bad_number", "en")
+
+
+@pytest.mark.asyncio
+async def test_a_non_finite_json_token_in_a_bundle_is_refused_naming_its_field(client):
+    """A JSON -Infinity token (not text) is refused by the request body reader before the route,
+    naming the field, as every request's is."""
+    tok = await _token(client)
+    doc = _doc()
+    doc["discount"] = float("-inf")
+    r = await client.post("/docs/import-bundle", content=json.dumps(_bundle(doc)),
+                          headers={**_h(tok), "Content-Type": "application/json"}, follow_redirects=False)
+    assert r.status_code == 422
+    assert r.json()["detail"]["message_key"] == "migration.err_export_number"
+    assert r.json()["detail"]["params"]["where"].endswith("discount"), r.text
 
 
 @pytest.mark.asyncio
