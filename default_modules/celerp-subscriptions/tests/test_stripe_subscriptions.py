@@ -435,6 +435,46 @@ async def test_takeover_from_the_page_shows_a_moved_preview_before_it_confirms(s
     assert [c["cancel"] for c in co.relay.writes()] == [True]
 
 
+async def test_billing_owner_page_routes_answer_every_case(stripe_company, subscriptions_running, monkeypatch):
+    # The panel, its preview and the confirm each show a refusal in place, take a hand back
+    # through to the agreement; a signed-out person is sent to sign in.
+    import re
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    base = f"/subscriptions/{eid}/billing-owner"
+
+    def binding_of(html: str) -> str:
+        return re.search(r'name="binding" value="([^"]+)"', html).group(1)
+
+    def said(r) -> str:
+        return r.text + r.headers.get("HX-Trigger", "")
+
+    shown = await co.ui.get(f"{base}/preview?owner=celerp&mode=manual_due")
+    assert shown.status_code == 200 and "1 Apr 2026" in shown.text and 'name="binding"' in shown.text
+    for path in ("panel", "preview"):
+        refused = await co.ui.get(f"{base}/{path}?owner=celerp&mode=whenever")
+        assert "HX-Trigger" in refused.headers, (path, refused.text)
+    form = {"owner": "celerp", "mode": "manual_due", "idempotency_key": str(uuid.uuid4())}
+    unopened = await co.ui.post(base, data=form)
+    assert MISSING in said(unopened), said(unopened)
+    wrong = await co.ui.post(base, data={**form, "mode": "whenever", "binding": binding_of(shown.text)})
+    assert "HX-Trigger" in wrong.headers and "HX-Redirect" not in wrong.headers, wrong.text
+    assert co.relay.writes() == []
+
+    assert (await _take_over(co, eid, "manual_due")).status_code == 200
+    panel = await co.ui.get(f"{base}/panel?owner=stripe")
+    back = await co.ui.post(base, data={"owner": "stripe", "idempotency_key": str(uuid.uuid4()),
+                                        "binding": binding_of(panel.text)})
+    assert back.status_code == 204 and back.headers["HX-Redirect"] == f"/subscriptions/{eid}", back.text
+    assert not (await agreement_of(co, "sub_1")).get("stripe_until")
+
+    co.ui.cookies.clear()
+    for r in (await co.ui.get(f"{base}/panel"), await co.ui.get(f"{base}/preview"),
+              await co.ui.post(base, data=form)):
+        assert r.status_code == 302 and "/login" in r.headers["location"], r.text
+
+
 async def test_takeover_reverse_before_date(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
