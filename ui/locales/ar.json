@@ -4179,7 +4179,7 @@
   "migration.err_export_account_missing": "يرحّل دفتر الأستاذ إلى حسابات لا يتضمنها دليل الحسابات: {accounts}. صدّر الدليل مجددًا مع تضمين الحسابات المؤرشفة (archived).",
   "migration.err_export_precision": "{where}: تحتوي القيمة {value} على منازل عشرية أكثر مما تسمح به {currency} ({places}). تحقق من أن الدفاتر ممسوكة بعملة {currency}.",
   "migration.err_export_currency": "{where} بعملة {currency}، وهي عملة لا يتعرّف عليها Celerp، لذا لا يمكن استيراد هذه الدفاتر. تحقّق من أن الملف لم يُعدَّل منذ تصديره.",
-  "migration.err_xero_currency": "{where} بعملة {currency}، وهي عملة لا يتعرف عليها Celerp، لذا لا يمكن استيراد هذه الدفاتر. غيّر عملته في Xero، ثم اقرأ الدفاتر من Xero مرة أخرى.",
+  "migration.err_xero_currency": "{where} بعملة {currency}، وهو رمز عملة لا يتعرّف عليه Celerp بعد، لذا لا يمكن استيراد هذه الدفاتر. اطلب إضافة الرمز في GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_export_no_base": "لا يتضمن دفتر الأستاذ العام أي قيد بالعملة الأساسية، فلا يمكن تحديدها.",
   "migration.err_export_tb_year_end": "لا يوجد {label} بتاريخ {dates}. أضف ميزان مراجعة في آخر يوم من كل سنة مالية وفي آخر تاريخ في الدفتر، يبدأ كل منها من أول يوم في سنته المالية.",
   "migration.err_export_aged_stale": "{label} بتاريخ {as_at}، قبل آخر تاريخ في الدفتر {last}. أعد إنشاءه بتاريخ {last}.",

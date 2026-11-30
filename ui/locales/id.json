@@ -4179,7 +4179,7 @@
   "migration.err_export_account_missing": "Buku besar memakai akun yang tidak ada di bagan akun: {accounts}. Ekspor ulang bagan akun termasuk akun yang diarsipkan (archived).",
   "migration.err_export_precision": "{where}: {value} memiliki lebih banyak angka di belakang koma daripada yang didukung {currency} ({places}). Pastikan pembukuan ini menggunakan {currency}.",
   "migration.err_export_currency": "{where} menggunakan {currency}, mata uang yang tidak dikenali Celerp, sehingga pembukuan ini tidak dapat diimpor. Pastikan file tidak diubah sejak diekspor.",
-  "migration.err_xero_currency": "{where} menggunakan {currency}, mata uang yang tidak dikenali Celerp, sehingga pembukuan ini tidak dapat diimpor. Ubah mata uangnya di Xero, lalu baca kembali pembukuan dari Xero.",
+  "migration.err_xero_currency": "{where} dalam {currency}, kode mata uang yang belum dikenali Celerp, jadi pembukuan ini tidak dapat diimpor. Minta kode itu ditambahkan di GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_export_no_base": "Buku besar tidak memuat jurnal dalam mata uang dasar, jadi mata uang dasar tidak dapat ditentukan.",
   "migration.err_export_tb_year_end": "Tidak ada {label} bertanggal {dates}. Tambahkan neraca saldo per hari terakhir tiap tahun buku dan per tanggal terakhir buku besar, masing-masing dijalankan dari hari pertama tahun bukunya.",
   "migration.err_export_aged_stale": "{label} per {as_at}, sebelum tanggal buku besar terakhir, {last}. Jalankan ulang per {last}.",

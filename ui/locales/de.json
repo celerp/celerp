@@ -4179,7 +4179,7 @@
   "migration.err_export_account_missing": "Das Hauptbuch bucht auf Konten, die im Kontenplan fehlen: {accounts}. Exportieren Sie den Kontenplan erneut einschließlich archivierter Konten (archived).",
   "migration.err_export_precision": "{where}: {value} hat mehr Nachkommastellen, als für {currency} zulässig sind ({places}). Prüfen Sie, ob die Buchhaltung tatsächlich in {currency} geführt wird.",
   "migration.err_export_currency": "{where} ist in {currency}, einer Währung, die Celerp nicht kennt. Diese Bücher können daher nicht importiert werden. Prüfen Sie, ob die Datei seit dem Export verändert wurde.",
-  "migration.err_xero_currency": "{where} ist in {currency}, einer Währung, die Celerp nicht kennt, daher können diese Bücher nicht importiert werden. Ändern Sie die Währung in Xero und lesen Sie die Bücher dann erneut aus Xero ein.",
+  "migration.err_xero_currency": "{where} ist in {currency}, einem Währungscode, den Celerp noch nicht kennt, daher können diese Bücher nicht importiert werden. Bitten Sie in GitHub Issues (https://github.com/celerp/celerp/issues) darum, den Code aufzunehmen.",
   "migration.err_export_no_base": "Das Hauptbuch enthält keine Buchung in der Basiswährung; die Basiswährung lässt sich nicht bestimmen.",
   "migration.err_export_tb_year_end": "Keine {label} zum {dates}. Fügen Sie eine Saldenliste zum letzten Tag jedes Geschäftsjahres und zum letzten Buchungsdatum hinzu, jeweils ab dem ersten Tag des Geschäftsjahres erstellt.",
   "migration.err_export_aged_stale": "{label} ist zum {as_at} erstellt, vor dem letzten Buchungsdatum {last}. Erstellen Sie ihn erneut zum {last}.",

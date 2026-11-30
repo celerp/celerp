@@ -4179,7 +4179,7 @@
   "migration.err_export_account_missing": "Le grand livre utilise des comptes absents du plan comptable : {accounts}. Exportez à nouveau le plan en incluant les comptes archivés (archived).",
   "migration.err_export_precision": "{where} : {value} possède plus de décimales que n'en accepte {currency} ({places}). Vérifiez que la comptabilité est bien tenue en {currency}.",
   "migration.err_export_currency": "{where} est en {currency}, une devise que Celerp ne reconnaît pas : ces livres ne peuvent donc pas être importés. Vérifiez que le fichier n'a pas été modifié depuis son export.",
-  "migration.err_xero_currency": "{where} est en {currency}, une devise que Celerp ne reconnaît pas, ces livres ne peuvent donc pas être importés. Modifiez sa devise dans Xero, puis relisez les livres depuis Xero.",
+  "migration.err_xero_currency": "{where} est en {currency}, un code de devise que Celerp ne reconnaît pas encore : ces livres ne peuvent donc pas être importés. Demandez sur GitHub Issues (https://github.com/celerp/celerp/issues) que le code soit ajouté.",
   "migration.err_export_no_base": "Le grand livre ne contient aucune écriture en devise de base ; impossible de la déterminer.",
   "migration.err_export_tb_year_end": "Aucune {label} n'est datée du {dates}. Ajoutez une balance au dernier jour de chaque exercice et à la dernière date du grand livre, chacune établie depuis le premier jour de son exercice.",
   "migration.err_export_aged_stale": "{label} est arrêté au {as_at}, avant la dernière date du grand livre, {last}. Relancez-le au {last}.",

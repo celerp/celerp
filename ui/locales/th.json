@@ -4179,7 +4179,7 @@
   "migration.err_export_account_missing": "บัญชีแยกประเภทบันทึกลงบัญชีที่ไม่มีในผังบัญชี: {accounts} ส่งออกผังบัญชีใหม่โดยรวมบัญชีที่เก็บถาวร (archived)",
   "migration.err_export_precision": "{where}: ค่า {value} มีทศนิยมมากกว่าที่สกุลเงิน {currency} รองรับ ({places} ตำแหน่ง) โปรดตรวจสอบว่าบัญชีนี้ใช้สกุลเงิน {currency}",
   "migration.err_export_currency": "{where} ใช้สกุลเงิน {currency} ซึ่ง Celerp ไม่รู้จัก จึงนำเข้าบัญชีชุดนี้ไม่ได้ ตรวจสอบว่าไฟล์ไม่ได้ถูกแก้ไขหลังจากส่งออก",
-  "migration.err_xero_currency": "{where} ใช้สกุลเงิน {currency} ซึ่ง Celerp ไม่รู้จัก จึงนำเข้าข้อมูลบัญชีนี้ไม่ได้ ให้เปลี่ยนสกุลเงินของรายการนี้ใน Xero แล้วอ่านข้อมูลบัญชีจาก Xero อีกครั้ง",
+  "migration.err_xero_currency": "{where} ใช้สกุลเงิน {currency} ซึ่งเป็นรหัสสกุลเงินที่ Celerp ยังไม่รู้จัก จึงนำเข้าสมุดบัญชีนี้ไม่ได้ ขอให้เพิ่มรหัสนี้ได้ที่ GitHub Issues (https://github.com/celerp/celerp/issues)",
   "migration.err_export_no_base": "บัญชีแยกประเภททั่วไปไม่มีรายการในสกุลเงินหลัก จึงหาสกุลเงินหลักไม่ได้",
   "migration.err_export_tb_year_end": "ไม่มี {label} ณ วันที่ {dates} เพิ่มงบทดลอง ณ วันสุดท้ายของแต่ละปีบัญชีและวันสุดท้ายของบัญชีแยกประเภท โดยออกรายงานแต่ละฉบับตั้งแต่วันแรกของปีบัญชีนั้น",
   "migration.err_export_aged_stale": "{label} ณ วันที่ {as_at} ก่อนวันที่สุดท้ายในบัญชีแยกประเภท {last} สร้างใหม่ ณ วันที่ {last}",

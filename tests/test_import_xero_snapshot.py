@@ -1146,23 +1146,25 @@ def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, b
     assert journal.lines[-1].amount == sign * Decimal(str(row["Total"]))
 
 
-@pytest.mark.parametrize("damage", [
-    lambda p: _first_invoice(p).update(CurrencyCode="ZZZ"),
-    lambda p: p["pages"]["Organisation"][0]["body"]["Organisations"][0].update(BaseCurrency="ZZZ"),
-    lambda p: _first_contact(p).update(DefaultCurrency="ZZZ"),
+@pytest.mark.parametrize("code, damage", [
+    ("ZZZ", lambda p, c: _first_invoice(p).update(CurrencyCode=c)),
+    ("SLL", lambda p, c: p["pages"]["Organisation"][0]["body"]["Organisations"][0].update(BaseCurrency=c)),
+    ("ZZZ", lambda p, c: _first_contact(p).update(DefaultCurrency=c)),
 ], ids=["invoice", "base", "contact"])
-def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, damage):
+def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, code, damage):
     """A currency code Celerp does not know is refused naming the record that carries it, never
-    carried into the import, and the refusal says to change it in Xero: there is no file."""
+    carried into the import. Xero never lets an organisation change its base currency and locks the
+    currency of approved records, so the refusal sends no one back to Xero: it points to where the
+    code can be asked for."""
     from celerp.importers.adapters.base import MigrationDecisions, ScanError
     from celerp.importers.adapters.exports.adapter import XeroAdapter
     from celerp.importers.schema import CIFMode
     payload = build.snapshot(books)
-    damage(payload)
+    damage(payload, code)
     with pytest.raises(ScanError) as refused:
         XeroAdapter().build_manifest(_artifacts(tmp_path, payload), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-    tail = t("migration.err_xero_currency", where="", currency="ZZZ").strip()
-    assert "Xero" in tail and "file" not in tail
+    tail = t("migration.err_xero_currency", where="", currency=code).strip()
+    assert "github.com/celerp/celerp/issues" in tail and "in Xero" not in tail and "file" not in tail
     where = str(refused.value).removesuffix(tail).strip()
     assert str(refused.value).endswith(tail) and where
     if _first_invoice(payload)["CurrencyCode"] == "ZZZ":
