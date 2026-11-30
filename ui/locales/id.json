@@ -9327,6 +9327,6 @@
   "ai.card_name_unavailable": "Nama tidak tersedia",
   "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
   "doc.ordered": "Ordered",
-  "documents.converted_from": "Converted from {ref}",
+  "documents.converted_from": "Dikonversi dari {ref}",
   "documents.unnumbered": "Tanpa nomor"
 }

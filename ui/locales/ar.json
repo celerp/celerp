@@ -9327,6 +9327,6 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "doc.ordered": "Ordered",
-  "documents.converted_from": "Converted from {ref}",
+  "documents.converted_from": "تم التحويل من {ref}",
   "documents.unnumbered": "بلا رقم"
 }

@@ -16,12 +16,6 @@
     "doc.ordered": {
       "en": "Ordered",
       "params": []
-    },
-    "documents.converted_from": {
-      "en": "Converted from {ref}",
-      "params": [
-        "ref"
-      ]
     }
   },
   "modules": {
