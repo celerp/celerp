@@ -32640,8 +32640,6 @@
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-20-dates2]": 0.0048859259113669395,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-31-dates3]": 0.00484894891269505,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2026-01-10-dates4]": 0.004839561996050179,
-    "tests/test_import_xero_snapshot.py::test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year[07-01-year_ends1]": 1.3608335081953555,
-    "tests/test_import_xero_snapshot.py::test_xero_organisation_without_a_year_end_reads_trial_balances_under_the_company_year[None-year_ends0]": 1.1737677740165964,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[None]": 0.26812869193963706,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[org_year_end1]": 0.17899414210114628,
     "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year[org_year_end2]": 0.2602281089639291,
@@ -32660,5 +32658,8 @@
     "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_ptb_member_too_large]": 0.004815862979739904,
     "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_qbd_unknown_account]": 0.005007685860618949,
     "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_xero_currency]": 0.004977912874892354,
-    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_xero_snapshot_total]": 0.004994064103811979
+    "tests/test_i18n.py::test_import_refusal_gives_a_step_and_the_issues_route[migration.err_xero_snapshot_total]": 0.004994064103811979,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_company_year[None-07-01-year_ends1]": 0.9478908230084926,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_company_year[None-None-year_ends0]": 0.6788813590537757,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_company_year[xero_end2-None-year_ends2]": 0.7639358909800649
 }
