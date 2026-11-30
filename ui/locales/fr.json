@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "La facture correspondante n'existe pas dans Celerp",
   "connectors.stripe_payout_banks": "Choisissez les comptes bancaires destinataires des virements Stripe",
   "connectors.stripe_payout_currency": "Virement Stripe en {currency}, compte bancaire libellé en {bank_currency}",
+  "connectors.stripe_balance_currency": "Frais en {currency}, la banque est en {bank_currency}",
+  "connectors.stripe_balance_unposted": "Enregistrez ce mouvement Stripe ({kind}) dans la comptabilité, puis marquez-le comme rapproché",
   "connectors.stripe_unmappable": "Impossible d'importer la périodicité de facturation de cet abonnement",
   "connectors.stripe_set_opening": "Définir comme solde d'ouverture",
   "connectors.stripe_balance_moved": "Le solde Stripe a changé depuis l'ouverture de cette page. Vérifiez le nouveau montant, puis réessayez.",

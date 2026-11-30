@@ -102,6 +102,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp_accounting.routes:write_off_difference": "M/B",
     "celerp_accounting.statement_lines:post_entry": "M/B",
     "celerp_accounting.statement_lines:unmatch_line": "X",
+    "celerp_accounting.stripe_payouts:record_stripe_balance_move": "P",
     "celerp_admin.routes:_check_uncaused_recognition_jes": "X",
     "celerp_admin.routes:_check_zero_amount_jes": "X",
     "celerp_docs.routes:delete_doc_payment": "X",

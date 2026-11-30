@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "該当する請求書がCelerpにありません",
   "connectors.stripe_payout_banks": "Stripeからの入金先銀行口座を選択してください",
   "connectors.stripe_payout_currency": "送金通貨は{currency}ですが、銀行口座の通貨は{bank_currency}です",
+  "connectors.stripe_balance_currency": "手数料は{currency}、銀行口座は{bank_currency}",
+  "connectors.stripe_balance_unposted": "このStripeの取引（{kind}）を帳簿に記録してから、照合済みにしてください",
   "connectors.stripe_unmappable": "このサブスクリプションの請求間隔はインポートできません",
   "connectors.stripe_set_opening": "期首残高として設定",
   "connectors.stripe_balance_moved": "このページを開いた後にStripe残高が変更されました。最新の金額を確認してから、もう一度お試しください。",

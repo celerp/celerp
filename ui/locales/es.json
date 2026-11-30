@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "Su factura no está en Celerp",
   "connectors.stripe_payout_banks": "Elija las cuentas bancarias para los pagos de Stripe",
   "connectors.stripe_payout_currency": "Transferencia de Stripe en {currency}; la cuenta bancaria está denominada en {bank_currency}",
+  "connectors.stripe_balance_currency": "Comisión en {currency}, el banco opera en {bank_currency}",
+  "connectors.stripe_balance_unposted": "Registra este movimiento de Stripe ({kind}) en la contabilidad y luego márcalo como conciliado",
   "connectors.stripe_unmappable": "No se puede importar el intervalo de facturación de esta suscripción",
   "connectors.stripe_set_opening": "Establecer como saldo inicial",
   "connectors.stripe_balance_moved": "El saldo de Stripe ha cambiado desde que se abrió esta página. Compruebe el nuevo importe e inténtelo de nuevo.",

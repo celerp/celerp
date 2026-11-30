@@ -176,6 +176,8 @@ _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("default_modules/celerp-accounting/celerp_accounting/projections.py", "apply_accounting_event"):
         "applies stored events to projections; posts nothing",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "write_off_difference"): "_bank_entries",
+    ("default_modules/celerp-accounting/celerp_accounting/stripe_payouts.py", "record_stripe_balance_move"):
+        "_bank_entries",
     ("default_modules/celerp-accounting/celerp_accounting/routes.py", "create_manual_journal_entry"):
         "the author enters the line in the account's currency; refused otherwise (acct.err_je_bank_currency)",
     ("celerp/services/auto_je.py", "create_for_doc_payment"): "payment_bank_fx",

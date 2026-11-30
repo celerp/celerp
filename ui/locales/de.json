@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "Die zugehörige Rechnung ist nicht in Celerp vorhanden",
   "connectors.stripe_payout_banks": "Bankkonten für Stripe-Auszahlungen auswählen",
   "connectors.stripe_payout_currency": "Auszahlung in {currency}, Bankkonto wird in {bank_currency} geführt",
+  "connectors.stripe_balance_currency": "Gebühr in {currency}, Bankkonto wird in {bank_currency} geführt",
+  "connectors.stripe_balance_unposted": "Diese Stripe-Buchung ({kind}) in den Büchern erfassen und dann als abgeglichen markieren",
   "connectors.stripe_unmappable": "Das Abrechnungsintervall dieses Abonnements kann nicht importiert werden",
   "connectors.stripe_set_opening": "Als Eröffnungssaldo festlegen",
   "connectors.stripe_balance_moved": "Der Stripe-Saldo hat sich geändert, seit diese Seite geöffnet wurde. Prüfen Sie den neuen Betrag und versuchen Sie es erneut.",

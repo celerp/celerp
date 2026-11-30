@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "Faktur terkait tidak ada di Celerp",
   "connectors.stripe_payout_banks": "Pilih rekening bank tujuan pencairan dana Stripe",
   "connectors.stripe_payout_currency": "Pencairan dana dalam {currency}, rekening bank menggunakan {bank_currency}",
+  "connectors.stripe_balance_currency": "Biaya dalam {currency}, bank memegang {bank_currency}",
+  "connectors.stripe_balance_unposted": "Catat transaksi Stripe ini ({kind}) di pembukuan, lalu tandai sebagai sudah direkonsiliasi",
   "connectors.stripe_unmappable": "Interval penagihan langganan ini tidak dapat diimpor",
   "connectors.stripe_set_opening": "Tetapkan sebagai saldo awal",
   "connectors.stripe_balance_moved": "Saldo Stripe berubah sejak halaman ini dibuka. Periksa jumlah terbaru, lalu coba lagi.",

@@ -87,6 +87,76 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
             return "created"
 
 
+# Stripe balance_transaction types that are Stripe's own charges to the account (processing,
+# Billing, Radar and Connect fees, currency conversion, tax on fees) or Connect application
+# fees and their refunds: record_stripe_balance_move posts them against Online payment fees.
+FEE_TYPES = frozenset({"stripe_fee", "stripe_fx_fee", "tax_fee", "application_fee",
+                       "application_fee_refund"})
+
+
+async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str]:
+    """One Stripe balance transaction the payout and payment imports do not carry, as
+    (outcome, day) with day the company's date Stripe created it. Created on or before the
+    opening balance date it is inside the Stripe opening figure: ("noop", day). A fee
+    (FEE_TYPES) posts once on that day between the Stripe balance bank (stripe_deposit_account)
+    and Online payment fees, taken from the bank when its net is negative and back when
+    positive ("created", or "noop" when already posted; key stripe-balance:{id}). Any other
+    type is never guessed into an account: ("listed", day) for a person to record. Bank not
+    chosen, or a currency the bank does not hold, raise Refused with the reason the sync
+    lists; nothing is written then."""
+    from celerp.accounting_roles import R, Refused, refusals_as
+    from celerp.db import SessionLocal
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.models.company import Company
+    from celerp.services.account_roles import resolve
+    from celerp.services.auto_je import _emit_auto_posted_je
+    from celerp.services.business_time import company_timezone
+    from celerp.services.je_keys import je_idempotency_key
+    from celerp.services.payments import from_stripe_amount
+    from celerp.services.posting_dates import correction_day
+    from celerp_accounting.routes import _bank_entries, _bank_rate, _base_currency, require_destinations
+
+    cid = uuid.UUID(str(company_id))
+    tid = str(move["id"])
+    with refusals_as(Refused):
+        async with SessionLocal() as session:
+            settings = (await session.get(Company, cid)).settings or {}
+            day = datetime.fromtimestamp(int(move["created"]), await company_timezone(session, cid)).date().isoformat()
+            opening = settings.get("opening_balance_date")
+            if opening and day <= opening:
+                return "noop", day
+            if move.get("type") not in FEE_TYPES:
+                return "listed", day
+            create_key = je_idempotency_key("stripe-balance", tid, "c")
+            if await find_event_by_idempotency(session, cid, create_key) is not None:
+                return "noop", day
+            bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
+            if bank is None:
+                raise Refused("connectors.stripe_payout_banks")
+            currency = str(move.get("currency") or "").upper()
+            if bank.currency != currency:
+                raise Refused("connectors.stripe_balance_currency", currency=currency, bank_currency=bank.currency)
+            net = int(move["net"])
+            if not net:
+                return "noop", day
+            expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
+            fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
+            await require_destinations(session, cid, {bank.chart_account_code, fields["account"]})
+            base = await _base_currency(session, cid)
+            rate = _bank_rate(bank, base, None)
+            when = await correction_day(session, cid, day) or day
+            await _emit_auto_posted_je(
+                session, company_id=cid, user_id=None, je_id=f"je:auto:stripe-balance:{tid}", record_id=None,
+                idem_create=create_key, idem_posted=je_idempotency_key("stripe-balance", tid, "p"),
+                memo=f"Stripe {move['type']} {tid}", ts=when, currency=base,
+                entries=_bank_entries(bank, base, rate, [(fields, from_stripe_amount(abs(net), currency))],
+                                      inflow=net > 0),
+                metadata_={"trigger": "connectors.stripe_balance_move", "transaction_id": tid,
+                           "type": move["type"]})
+            await session.commit()
+            return "created", day
+
+
 async def stripe_opening_balance(company_id: str) -> dict:
     """The Stripe balance on the company's opening balance date beside the books, per
     currency Stripe holds: {date, balances} with each balance {currency, figure} and, for the

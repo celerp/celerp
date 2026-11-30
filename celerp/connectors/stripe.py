@@ -69,6 +69,36 @@ _RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscr
 _UNCOLLECTIBLE = "connectors.stripe_uncollectible"
 _PAID_OUTSIDE = "connectors.stripe_paid_outside"
 _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
+_BALANCE_UNPOSTED = "connectors.stripe_balance_unposted"
+
+# Balance moves another import already brings to Celerp, so _balance_moves neither posts nor
+# lists them: a charge, payment or refund (the invoice and unlinked-payment adoption, whose
+# refunds the relay delivers), a payout and its reversal (record_stripe_payout), and an
+# adjustment whose source is a dispute (post_dispute_adjustment, step by step).
+_BALANCE_CARRIED = frozenset({"charge", "payment", "refund", "payment_refund",
+                              "payout", "payout_cancel", "payout_failure"})
+_DISPUTE_PREFIX = "dp_"
+# Holds Stripe reports with a net of 0: the reported balance does not move, so there is
+# nothing to post or list (their release is a move and is listed).
+_NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
+# What a listed or refused balance move keeps of Stripe's record, so a retry needs no Stripe
+# read (a balance transaction never changes once created).
+_MOVE_FIELDS = ("id", "type", "net", "currency", "created", "source")
+
+
+def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
+    return {"move": {k: move.get(k) for k in _MOVE_FIELDS}}
+
+
+def balance_move_skipped(move: dict[str, Any]) -> bool:
+    """Whether a Stripe balance move is carried by another import or does not change the
+    reported balance, so the sync neither posts nor lists it."""
+    kind = move.get("type")
+    if kind == "adjustment":
+        return str(move.get("source") or "").startswith(_DISPUTE_PREFIX)
+    return kind in _BALANCE_CARRIED or kind in _NO_BALANCE_EFFECT
+
+
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
 _ADOPT_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere"}
@@ -328,23 +358,33 @@ class StripeConnector(ConnectorBase):
                 objects += await self._reread(client, attention, (prefix,), seen, result)
         except httpx.HTTPError as exc:
             return _failed(result, exc)
+        await self._apply(result, objects, step, off, resource)
+        self._carried(result, attention, seen)
+        return result
+
+    @staticmethod
+    async def _apply(result: SyncResult, objects: list[dict[str, Any]], step, off: str, resource: str,
+                     kept=lambda obj: {}) -> None:
+        """Hand each object to ``step``, which answers (outcome, notice): a notice is a line a
+        person should read. One that cannot be imported is listed with its reason, plus what
+        ``kept`` keeps of it, and retried on the next run; with the module ``step`` needs off
+        each is listed with ``off`` until it is on."""
         for obj in {o["id"]: o for o in objects}.values():
             object_id = str(obj["id"])
+            entry = {"id": object_id, "label": object_id, **kept(obj)}
             try:
                 outcome, notice = await step(obj)
             except ModuleOff:
                 result.skipped += 1
-                result.attention.append({"id": object_id, "label": object_id, "reason": catalog_refusal(off)})
+                result.attention.append({**entry, "reason": catalog_refusal(off)})
                 continue
             except Exception as exc:
                 log.warning("stripe.sync %s %s needs attention: %s", resource, object_id, exc)
-                result.attention.append({"id": object_id, "label": object_id, "reason": refusal_detail(exc)})
+                result.attention.append({**entry, "reason": refusal_detail(exc)})
                 continue
             result.record(outcome)
             if notice:
-                result.attention.append({"id": object_id, "label": object_id, "reason": notice})
-        self._carried(result, attention, seen)
-        return result
+                result.attention.append({**entry, "reason": notice})
 
     async def sync_subscriptions(self, ctx: ConnectorContext, since: datetime | None = None,
                                  orders_from: datetime | None = None,
@@ -501,10 +541,53 @@ class StripeConnector(ConnectorBase):
                             orders_from: datetime | None = None,
                             attention: list[dict] | None = None) -> SyncResult:
         """Pull Stripe payouts -> transfers from the Stripe balance bank to the payout bank
-        (``record_stripe_payout``), with Accounting on (_sync_each)."""
-        return await self._sync_each(SyncEntity.JOURNALS, "payouts", "po_", since, orders_from,
-                                     attention, lambda po: self._payout(ctx, po), _ACCOUNTING_OFF)
+        (``record_stripe_payout``), with Accounting on (_sync_each), then every other balance
+        move since the same watermark (_balance_moves): a fee posts, one the connector does
+        not post is listed."""
+        result = await self._sync_each(SyncEntity.JOURNALS, "payouts", "po_", since, orders_from,
+                                       attention, lambda po: self._payout(ctx, po), _ACCOUNTING_OFF)
+        if not result.ok:
+            return result
+        return await self._balance_moves(ctx, since, orders_from, result)
 
     @needs_modules("celerp-accounting")
     async def _payout(self, ctx: ConnectorContext, payout: dict[str, Any]) -> tuple[str, None]:
         return await _upsert.record_stripe_payout(ctx.company_id, payout), None
+
+    @needs_modules("celerp-accounting")
+    async def _balance_move(self, ctx: ConnectorContext, move: dict[str, Any],
+                            result: SyncResult) -> tuple[str, None]:
+        from celerp.services.payments import from_stripe_amount
+
+        outcome, day = await _upsert.record_stripe_balance_move(ctx.company_id, move)
+        if outcome != "listed":
+            return outcome, None
+        kind, currency, net = str(move["type"]), str(move["currency"]).upper(), int(move["net"])
+        amount = f"{'-' if net < 0 else ''}{from_stripe_amount(abs(net), currency)}"
+        result.attention.append({
+            "id": move["id"], "signature": move["id"], **_kept_move(move),
+            "label": f"{kind} {amount} {currency} {day}",
+            "reason": catalog_refusal(_BALANCE_UNPOSTED, kind=kind)})
+        return "noop", None
+
+    async def _balance_moves(self, ctx: ConnectorContext, since: datetime | None,
+                             orders_from: datetime | None, result: SyncResult) -> SyncResult:
+        """Every Stripe balance move since the payouts' watermark that no other import carries
+        (balance_move_skipped): a fee posts, any other is listed for a person to record
+        (record_stripe_balance_move). Balance transactions have no change events and never
+        change, so they are listed directly; a listed one stays as it was carried (Mark
+        reconciled kept), and one that failed is retried from what its entry kept."""
+        start = _watermark(since)
+        try:
+            moves = await self._list("balance_transactions", start if start is not None else orders_from)
+        except httpx.HTTPError as exc:
+            return _failed(result, exc)
+        carried = [e for e in result.attention if str(e.get("id") or "").startswith("txn_")]
+        listed = {e["id"] for e in carried if e.get("signature")}
+        retried = [e for e in carried if not e.get("signature")]
+        result.attention = [e for e in result.attention if e not in retried]
+        moves = [m for m in [*(e["move"] for e in retried if e.get("move")), *moves]
+                 if m["id"] not in listed and not balance_move_skipped(m)]
+        await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result), _ACCOUNTING_OFF,
+                          "balance_transactions", kept=_kept_move)
+        return result

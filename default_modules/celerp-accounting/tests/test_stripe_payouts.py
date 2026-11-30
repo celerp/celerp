@@ -5,6 +5,10 @@ balance (pending, in transit or paid) posts one transfer from the Stripe balance
 bank payouts go to, on the company's day Stripe created it, keyed on the payout so a re-sync
 never posts it twice; one created on or before the opening balance date posts nothing; a
 payout that fails after posting is reversed once.
+Every other Stripe balance move after the opening date: a fee posts once against Online payment
+fees on its day; one another import carries (payments, refunds, payouts, dispute steps) or a
+hold that leaves the balance as it is is neither posted nor listed; any other is listed with
+its type, amount and day for a person to record, and stays listed until they mark it reconciled.
 Payouts wait, listed, while accounting is off, a bank is missing or neither bank holds the
 payout's currency; a foreign currency with no rate refuses with the books' FX reason.
 
@@ -34,7 +38,7 @@ from agreement_kit import freeze_instant  # noqa: E402
 
 from migration_support import maker, real_client, real_engine  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    balance_txn, payout, reasons, stripe_company, stripe_relay, sync, turned_on,
+    balance_txn, payout, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -641,3 +645,112 @@ async def test_opening_balance_route_takes_the_stripe_figure_for_the_stripe_bank
     co.relay.balance = None
     down = await put(210.0)
     assert down.status_code == 409 and await _balance(co, stripe_bank) == 40.0
+
+
+# ── Other balance moves ──────────────────────────────────────────────────────
+
+FEE = "2026-03-05T03:00:00"
+
+
+async def _fees_account(co) -> dict:
+    from celerp.accounting_roles import R
+    from celerp.services.account_roles import resolve
+    async with maker(co.engine)() as s:
+        return {"chart_account_code": await resolve(s, uuid.UUID(co.cid), R.ONLINE_PAYMENT_FEES)}
+
+
+@pytest.mark.parametrize("kind", ["stripe_fee", "stripe_fx_fee", "tax_fee", "application_fee",
+                                  "application_fee_refund"])
+@pytest.mark.parametrize("net", [-300, 120])
+async def test_balance_fee_posts_once_on_its_day(stripe_company, accounting_running, monkeypatch, kind, net):
+    from datetime import timedelta
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [balance_txn("txn_f", net, FEE, kind=kind)]
+
+    first = await sync(co, "journals")
+    await runs_earlier(co, timedelta(days=20))
+    again = await sync(co, "journals")
+
+    assert first.ok and first.created == 1 and not first.attention, reasons(first)
+    assert again.ok and again.created == 0 and not again.attention, reasons(again)
+    assert await _balance(co, stripe_bank, "2026-03-04") == 0
+    assert await _balance(co, stripe_bank, "2026-03-05") == net / 100
+    assert await _balance(co, await _fees_account(co)) == -net / 100
+
+
+async def test_balance_moves_inside_the_opening_figure_post_and_list_nothing(
+        stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [balance_txn("txn_f", -300, "2026-02-28T03:00:00", kind="stripe_fee"),
+                                     balance_txn("txn_t", 9000, "2026-03-01T03:00:00", kind="topup")]
+    result = await sync(co, "journals")
+    assert result.ok and not result.attention and result.created == 0, reasons(result)
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_balance_moves_other_imports_carry_are_skipped(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    moves = [balance_txn(f"txn_{kind}", net, FEE, kind=kind) for kind, net in (
+        ("charge", 5000), ("payment", 2500), ("refund", -1000), ("payment_refund", -500), ("payout", -4000),
+        ("payout_cancel", 4000), ("payout_failure", 4000), ("payout_minimum_balance_hold", 0),
+        ("payment_network_reserve_hold", 0))]
+    moves.append({**balance_txn("txn_dispute", -2000, FEE, kind="adjustment"), "source": "dp_1"})
+    co.relay.balance_transactions = moves
+    result = await sync(co, "journals")
+    assert result.ok and not result.attention and result.created == 0, reasons(result)
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_balance_move_not_posted_is_listed_until_marked(stripe_company, accounting_running, monkeypatch):
+    from datetime import timedelta
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [balance_txn("txn_t", 9000, FEE, kind="topup"),
+                                     {**balance_txn("txn_a", -700, FEE, kind="adjustment"), "source": "ch_1"}]
+
+    first = await sync(co, "journals")
+    await runs_earlier(co, timedelta(days=20))
+    again = await sync(co, "journals")
+
+    for result in (first, again):
+        assert result.ok, reasons(result)
+        assert sorted(e["label"] for e in result.attention) == [
+            "adjustment -7.00 USD 2026-03-05", "topup 90.00 USD 2026-03-05"], result.attention
+        assert all(e["signature"] == e["id"] and e["move"]["id"] == e["id"] for e in result.attention)
+    assert reasons(first)[0] in {_text("connectors.stripe_balance_unposted", kind=k) for k in ("topup", "adjustment")}
+    assert await _balance(co, stripe_bank) == 0
+
+
+async def test_balance_fee_refused_is_retried_from_what_was_kept(stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    assert (await _books(co, stripe_deposit_account=None)).status_code == 200
+    co.relay.balance_transactions = [balance_txn("txn_f", -300, FEE, kind="stripe_fee"),
+                                     balance_txn("txn_e", -200, FEE, currency="eur", kind="stripe_fee")]
+
+    refused = await sync(co, "journals")
+    assert refused.ok and reasons(refused) == [CHOOSE_BANKS, CHOOSE_BANKS], reasons(refused)
+    assert all("signature" not in e and e["move"]["id"] == e["id"] for e in refused.attention)
+
+    assert (await _books(co, stripe_deposit_account=stripe_bank["chart_account_code"])).status_code == 200
+    co.relay.balance_transactions = []
+    retried = await sync(co, "journals")
+    assert retried.ok and retried.created == 1, reasons(retried)
+    assert reasons(retried) == ["Fee in EUR, bank holds USD"]
+    assert await _balance(co, stripe_bank) == -3.0
+
+
+async def test_balance_fee_keeps_books_equal_to_stripe(stripe_company, accounting_running, monkeypatch):
+    # Stripe holds 250.00 today after a 3.00 fee on 03-05, so 253.00 on the opening date.
+    co = stripe_company
+    stripe_bank, _operating = await _setup(co, monkeypatch)
+    co.relay.balance = {"object": "balance", "available": [{"amount": 25000, "currency": "usd"}], "pending": []}
+    co.relay.balance_transactions = [balance_txn("txn_f", -300, FEE, kind="stripe_fee")]
+    assert (await sync(co, "journals")).ok
+    url, vals = _action(await _card(co), SET_OPENING)
+    assert (await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).status_code == 200
+    for day, stripe in (("2026-03-01", 253.0), ("2026-03-04", 253.0), ("2026-03-05", 250.0), (TODAY, 250.0)):
+        assert await _balance(co, stripe_bank, day) == stripe, day

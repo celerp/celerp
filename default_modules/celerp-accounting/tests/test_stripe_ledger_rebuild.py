@@ -26,7 +26,7 @@ from agreement_kit import generate_due  # noqa: E402
 
 from migration_support import real_client, real_engine  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    agreement_of, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
+    agreement_of, balance_txn, doc_of, epoch, invoice, payout, reasons, stripe_company, stripe_relay, subscription, sync,
 )
 from test_stripe_payouts import SET_OPENING, _action, _card, _held_balance, _on_day, accounting_running  # noqa: E402,F401
 from test_stripe_subscriptions import MARCH, _take_over  # noqa: E402
@@ -131,8 +131,9 @@ async def test_ledger_rebuild_equals_stored_after_every_stripe_flow(stripe_compa
     await _unmatched_payment_recorded(co)
     await _opening_balance_set(co)
     co.relay.add(payout("po_1", amount=5000, arrival="2026-03-12T00:00:00"))
+    co.relay.balance_transactions.append(balance_txn("txn_radar", -150, "2026-03-06T03:00:00", kind="stripe_fee"))
     result = await sync(co, "journals")
-    assert result.ok and result.created == 1, reasons(result)
+    assert result.ok and result.created == 2, reasons(result)
     await _subscription_taken_over_and_billed(co, monkeypatch)
 
     stored, trial = await _stored(co), await _trial_balance(co)

@@ -6772,6 +6772,8 @@
   "connectors.stripe_invoice_missing": "Its invoice is not in Celerp",
   "connectors.stripe_payout_banks": "Choose bank accounts for Stripe payouts",
   "connectors.stripe_payout_currency": "Payout in {currency}, bank holds {bank_currency}",
+  "connectors.stripe_balance_currency": "Fee in {currency}, bank holds {bank_currency}",
+  "connectors.stripe_balance_unposted": "Record this Stripe {kind} in the books, then mark it reconciled",
   "connectors.stripe_unmappable": "Can't import this subscription's billing interval",
   "connectors.stripe_set_opening": "Set as opening balance",
   "connectors.stripe_balance_moved": "The Stripe balance changed since this page opened. Check the new figure, then try again.",

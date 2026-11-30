@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "ไม่พบใบแจ้งหนี้ที่เกี่ยวข้องใน Celerp",
   "connectors.stripe_payout_banks": "เลือกบัญชีธนาคารสำหรับรับเงินโอนจ่ายจาก Stripe",
   "connectors.stripe_payout_currency": "เงินโอนจ่ายเป็นสกุล {currency} แต่บัญชีธนาคารใช้สกุล {bank_currency}",
+  "connectors.stripe_balance_currency": "ค่าธรรมเนียมเป็นสกุล {currency} แต่บัญชีธนาคารใช้สกุล {bank_currency}",
+  "connectors.stripe_balance_unposted": "บันทึกรายการ Stripe นี้ ({kind}) ลงในบัญชี แล้วทำเครื่องหมายว่ากระทบยอดแล้ว",
   "connectors.stripe_unmappable": "ไม่สามารถนำเข้ารอบการเรียกเก็บเงินของการสมัครสมาชิกนี้ได้",
   "connectors.stripe_set_opening": "กำหนดเป็นยอดยกมา",
   "connectors.stripe_balance_moved": "ยอดคงเหลือ Stripe เปลี่ยนไปตั้งแต่เปิดหน้านี้ โปรดตรวจสอบยอดใหม่แล้วลองอีกครั้ง",

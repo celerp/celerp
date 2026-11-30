@@ -6682,6 +6682,8 @@
   "connectors.stripe_invoice_missing": "የሚመለከተው የክፍያ መጠየቂያ በCelerp ውስጥ የለም",
   "connectors.stripe_payout_banks": "የStripe ገንዘብ ዝውውሮች የሚገቡባቸውን የባንክ ሂሳቦች ይምረጡ",
   "connectors.stripe_payout_currency": "ዝውውሩ በ{currency} ነው፤ የባንክ ሂሳቡ ግን በ{bank_currency} ነው",
+  "connectors.stripe_balance_currency": "ክፍያ በ{currency}፣ ባንኩ የሚይዘው {bank_currency}",
+  "connectors.stripe_balance_unposted": "ይህን የStripe {kind} በመዝገቦች ውስጥ ይመዝግቡ፣ ከዚያ እንደተስማማ ምልክት ያድርጉበት",
   "connectors.stripe_unmappable": "የዚህን ደንበኝነት ምዝገባ የክፍያ መጠየቂያ የጊዜ ልዩነት ማስመጣት አይቻልም",
   "connectors.stripe_set_opening": "እንደ መክፈቻ ቀሪ ሂሳብ ይመዝግቡ",
   "connectors.stripe_balance_moved": "ይህ ገጽ ከተከፈተ በኋላ የStripe ቀሪ ሂሳብ ተቀይሯል። አዲሱን መጠን ያረጋግጡና እንደገና ይሞክሩ።",
