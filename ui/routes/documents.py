@@ -2238,14 +2238,15 @@ def setup_routes(app):
             return h
         return _CSV_ALIASES.get(h)
 
-    async def _export_line_items_csv(request: Request, entity_id: str):
-        """Shared: export a doc/list's line items as CSV."""
+    async def _export_line_items_csv(request: Request, entity_id: str, get_record):
+        """Shared: export a doc/list's line items as CSV, the record read by ``get_record``
+        (api.get_doc or api.get_list), so each route reads only its own kind of record."""
         from starlette.responses import Response as _Resp
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await get_record(token, entity_id)
         except APIError as e:
             return api.refusal_response(e)
         line_items = doc.get("line_items") or []
@@ -2277,7 +2278,7 @@ def setup_routes(app):
     @app.get("/docs/{entity_id}/items/csv")
     async def doc_items_export_csv(request: Request, entity_id: str):
         """Export a document's line items as CSV."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_doc)
 
     @app.post("/docs/{entity_id}/items/csv")
     async def doc_items_import_csv(request: Request, entity_id: str):
@@ -2510,7 +2511,7 @@ def setup_routes(app):
     @app.get("/lists/{entity_id}/items/csv")
     async def list_items_export_csv(request: Request, entity_id: str):
         """Export a list's line items as CSV - delegates to shared handler."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_list)
 
     @app.post("/lists/{entity_id}/items/csv")
     async def list_items_import_csv(request: Request, entity_id: str):
