@@ -655,6 +655,42 @@ async def test_stripe_customer_change_updates_contact(stripe_company):
     assert contact["email"] == "new@example.com"
 
 
+
+@pytest.mark.parametrize("import_from", [True, False], ids=["customer_older_than_import_from", "no_import_from"])
+async def test_stripe_customer_change_reaches_celerp_whatever_its_age(stripe_company, import_from):
+    """A customer change follows the contact imported for it, so a customer Stripe created
+    before import-from still updates its contact; with no import-from date, every change
+    is brought in."""
+    co = stripe_company
+    if import_from:
+        await turned_on(co)
+    else:
+        await connected(co.cid, "stripe", {"invoices": "inbound"}, first_sync="completed")
+    old = customer("cus_o", email="old@example.com", created=epoch("2025-06-01T00:00:00"))
+    doc = await _imported(co, invoice("in_o", cust=old))
+    co.relay.change("customer.updated", customer("cus_o", email="new@example.com", created=old["created"]))
+    result = await sync(co)
+    assert result.ok and (result.created, result.updated) == (0, 1), (result.created, result.updated)
+    contact = (await co.api.get(f"/crm/contacts/{doc['contact_id']}", headers=co.headers)).json()
+    assert contact["email"] == "new@example.com"
+
+
+@pytest.mark.parametrize("raised", ["Plain words", {"message": "Plain words", "field": "amount"}],
+                         ids=["text", "dict_without_key"])
+async def test_an_unkeyed_refusal_met_by_a_sync_is_listed_as_written(raised):
+    """An HTTPException with no catalog key, met inside a sync's refusal boundary, is listed
+    under the generic key with its own words, never a crash while listing it."""
+    from fastapi import HTTPException
+
+    from celerp.accounting_roles import Refused, refusals_as
+
+    with pytest.raises(Refused) as caught:
+        with refusals_as(Refused):
+            raise HTTPException(409, raised)
+    detail = caught.value.detail
+    assert detail["message_key"] == "error.refusal_as_written", detail
+    assert detail["message"] == "Plain words" and str(caught.value) == "Plain words", detail
+
 async def test_stripe_sync_relists_after_event_retention(stripe_company):
     co = stripe_company
     await turned_on(co)
