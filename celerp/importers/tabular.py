@@ -67,6 +67,7 @@ ZIP_PASSWORD = 0x1  # the zip flag of a file packed with a password
 # Books pack about ten to one; a far higher ratio is a file made to unpack large, not a book.
 MAX_RATIO = 100
 MAX_HELD = 1024 ** 3  # bytes held in memory from one file
+MAX_UNPACKED = 20 * 1024 ** 3  # bytes written to disk from one file: ten times the largest upload
 
 
 class ZipMemberRefused(zipfile.BadZipFile):

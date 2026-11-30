@@ -21,9 +21,9 @@ from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.express import build
 from fixtures.manager_io.support import artifact
-from migration_support import assert_rebuilds_from_ledger, real_engine  # noqa: F401 - fixture
+from migration_support import assert_rebuilds_from_ledger, maker, posting_choices_from, real_engine  # noqa: F401 - fixture
 from test_migration_e2e import _passing, migrate
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 JAN, FEB = build.PERIOD_ENDS
@@ -422,6 +422,34 @@ async def test_express_backup_to_book_and_reconciles(real_engine, monkeypatch, t
     keys = {r["key"] for r in run.reconciliation["rows"] if r["check"] == "trial_balance_at"}
     assert {"1120@2026-02-28", "4100@2026-02-28", "5100@2026-02-28"} <= keys
     await assert_rebuilds_from_ledger(real_engine, run.company_id)
+
+
+async def test_express_finishes_once_retained_earnings_is_chosen(real_engine, monkeypatch, tmp_path):
+    """Express names no account as retained earnings (its account names are typed by the user), so
+    finishing asks for it as for any source that does not say: nothing is chosen for it, finishing
+    without it is refused naming it, and finishing with it activates the company."""
+    from celerp.models.company import Company
+    from celerp.models.migration import MigrationRun
+    from celerp.services import migrations
+    from celerp.services.posting_readiness import readiness
+
+    run, _ = await migrate(real_engine, build.backup(), BACKUP, {"mode": "full_history"}, monkeypatch, tmp_path)
+    _passing(run)
+    async with maker(real_engine)() as s:
+        roles = {row["role"]: row for row in await readiness(s, run.company_id)}
+        retained = roles["retained_earnings"]
+        assert (retained["required"], retained["current"], retained["controls"], retained["preselect"]) == (
+            True, None, [], None)
+        choices = posting_choices_from(list(roles.values()))
+        without = {"roles": {r: c for r, c in choices["roles"].items() if r != "retained_earnings"},
+                   "add_accounts": [a for a in choices["add_accounts"] if a["role"] != "retained_earnings"]}
+        with pytest.raises(migrations.MigrationError) as refused:
+            await migrations.finalize(s, await s.get(MigrationRun, run.id), without)
+        assert refusal_text(refused.value.detail) == t("posting.choose_accounts_for", roles="Retained earnings")
+    async with maker(real_engine)() as s:
+        await migrations.finalize(s, await s.get(MigrationRun, run.id), choices)
+    async with maker(real_engine)() as s:
+        assert (await s.get(Company, run.company_id)).is_active
 
 
 def test_express_zip_folder_same_book_as_backup(tmp_path):

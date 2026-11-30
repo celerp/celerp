@@ -21,6 +21,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
+import openqbw
 import pytest
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError, SourceRevisionError
@@ -344,14 +345,24 @@ def test_qbb_damage_refused(tmp_path, damage):
     assert str(refused.value) == t("migration.err_qbb_damaged")
 
 
-def test_qbb_unpack_past_ratio_refused(tmp_path, monkeypatch):
-    """A company file that unpacks past MAX_RATIO times its packed size is refused, not written out."""
+@pytest.mark.parametrize("ratio_bound", [True, False], ids=["past-ratio", "past-disk-cap"])
+def test_qbb_unpack_past_limit_refused_naming_it(tmp_path, monkeypatch, ratio_bound):
+    """A company file that unpacks past the lower of MAX_RATIO times its packed size and the disk
+    cap every packed-file reader shares is refused naming that limit; one exactly at it unpacks."""
     from celerp.importers.adapters.qbd import qbb
 
-    monkeypatch.setattr(qbb, "MAX_RATIO", 1)
+    size = len(SYNTHETIC_QBW)
+    if ratio_bound:
+        packed = len(qbb._Compound(SYNTHETIC_QBB).read(qbb.COMPANY))
+        monkeypatch.setattr(qbb, "MAX_RATIO", ratio := (size - 1) // packed)
+        limit = ratio * packed
+    else:
+        monkeypatch.setattr(qbb, "MAX_UNPACKED", size)
+        assert _unpack(tmp_path) == SYNTHETIC_QBW
+        monkeypatch.setattr(qbb, "MAX_UNPACKED", limit := size - 1)
     with pytest.raises(ScanError) as refused:
         _unpack(tmp_path)
-    assert str(refused.value) == t("migration.err_qbb_damaged")
+    assert str(refused.value) == t("migration.err_ptb_member_too_large", name="Company.QBW", limit=limit)
 
 
 # ── What openqbw could not read ──────────────────────────────────────────────
@@ -384,23 +395,49 @@ def test_qbd_source_named_in_its_list_entry_and_damage_refusal(tmp_path, monkeyp
     assert str(refused.value) == t("migration.err_export_damaged", source="QuickBooks Desktop")
 
 
-@pytest.mark.parametrize("where", ["open", "rows"])
-def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where):
-    """Whatever openqbw raises (a corrupt page, a version it does not know, a table its catalog
-    does not name) is refused with openqbw's own reason."""
+class PanicException(BaseException):
+    """What pyo3 raises when openqbw's Rust code panics: a BaseException, named so."""
+
+
+@pytest.mark.parametrize("where", ["open", "tables", "rows"])
+@pytest.mark.parametrize("raised, shown", [
+    pytest.param(lambda r: openqbw.FormatError(r), "reason", id="openqbw-refusal"),
+    pytest.param(lambda r: openqbw.ContentError(r), "reason", id="openqbw-content"),
+    pytest.param(lambda r: IndexError(r), "damaged", id="other-exception"),
+    pytest.param(lambda r: OSError(r), "damaged", id="os-error"),
+    pytest.param(lambda r: PanicException(r), "damaged", id="rust-panic"),
+])
+def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where, raised, shown):
+    """Whatever openqbw raises at any call (opening the file, listing its tables, reading rows) is
+    refused: its own error with its reason, anything else, a Rust panic included, as a damaged
+    QuickBooks Desktop file."""
     book = _book_module()
     reason = "corrupt page 7: checksum mismatch"
     rows = _serve(monkeypatch)
 
     def broken(*args, **kwargs):
-        raise (book.openqbw.FormatError if where == "open" else book.openqbw.ContentError)(reason)
+        raise raised(reason)
     if where == "open":
         monkeypatch.setattr(book.openqbw, "open_book", broken)
+    elif where == "tables":
+        monkeypatch.setattr(type(rows), "tables", property(broken))
     else:
         monkeypatch.setattr(rows, "rows", broken)
     with pytest.raises(ScanError) as refused:
         _read(tmp_path, QBW, SYNTHETIC_QBW)
-    assert reason in str(refused.value)
+    expected = reason if shown == "reason" else t("migration.err_export_damaged", source="QuickBooks Desktop")
+    assert str(refused.value) == expected
+
+
+def test_qbd_interrupt_during_read_is_not_a_refusal(tmp_path, monkeypatch):
+    """Only a panic among BaseExceptions is a refusal: stopping the server mid-read still stops it."""
+    rows = _serve(monkeypatch)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(rows, "rows", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _read(tmp_path, QBW, SYNTHETIC_QBW)
 
 
 @pytest.mark.asyncio

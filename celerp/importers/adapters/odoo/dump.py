@@ -31,6 +31,7 @@ from celerp.importers.adapters.base import ScanError, SourceRevisionError
 from celerp.importers.tabular import (
     MAX_HELD,
     MAX_RATIO,
+    MAX_UNPACKED,
     ZIP_ERRORS,
     ZipMemberRefused,
     open_zip_member,
@@ -50,10 +51,9 @@ ENCRYPTED = "migration.err_odoo_backup_encrypted"
 DAMAGED = "migration.err_odoo_dump_damaged"
 TOO_LARGE = "migration.err_file_too_large"
 HELD_TOO_LARGE = "migration.err_odoo_backup_too_large"
-# What one backup may make the server unpack and hold (MAX_RATIO and MAX_HELD are shared by every
-# zip reader, in tabular). The most text one row keeps is an attachment stored in it: up to 25 MB
-# as hex, twice the characters, and the rest of its row.
-MAX_DUMP_BYTES = 20 * 1024 ** 3  # ten times the largest upload
+# What one backup may make the server unpack and hold is shared by every reader of a packed file
+# (MAX_RATIO, MAX_HELD, MAX_UNPACKED in tabular). The most text one row keeps is an attachment
+# stored in it: up to 25 MB as hex, twice the characters, and the rest of its row.
 MAX_LINE = 64_000_000  # characters of the columns kept from one row
 MAX_MANIFEST = 1024 ** 2  # Odoo's is a few kilobytes
 ID_DIGITS = 19  # the most a PostgreSQL bigint id writes
@@ -388,7 +388,7 @@ def _manifest(archive: zipfile.ZipFile, root: str) -> dict | None:
         info = archive.getinfo(root + DUMP)
     except KeyError as exc:
         raise SourceRevisionError(t(UNREADABLE)) from exc
-    if info.file_size > min(MAX_DUMP_BYTES, MAX_RATIO * info.compress_size):
+    if info.file_size > min(MAX_UNPACKED, MAX_RATIO * info.compress_size):
         raise SourceRevisionError(t(TOO_LARGE))
     with _open(archive, info.filename) as dump:
         head = dump.read(256).decode("utf-8", "replace")

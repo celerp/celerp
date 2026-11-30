@@ -948,9 +948,9 @@ def test_a_dump_larger_than_the_budget_is_refused_and_one_within_it_is_read(tmp_
 
     data = _backup(17)
     size = zipfile.ZipFile(io.BytesIO(data)).getinfo("dump.sql").file_size
-    monkeypatch.setattr(dump, "MAX_DUMP_BYTES", size)
+    monkeypatch.setattr(dump, "MAX_UNPACKED", size)
     assert _adapter().build_manifest(_file(tmp_path, data), FULL).bundle.documents
-    monkeypatch.setattr(dump, "MAX_DUMP_BYTES", size - 1)
+    monkeypatch.setattr(dump, "MAX_UNPACKED", size - 1)
     with pytest.raises(SourceRevisionError, match="too large"):
         _adapter().inspect(_file(tmp_path, data, "again.zip"))
 

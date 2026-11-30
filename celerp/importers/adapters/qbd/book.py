@@ -15,6 +15,8 @@ from __future__ import annotations
 import tempfile
 import warnings
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +24,7 @@ from pathlib import Path
 import openqbw
 
 from celerp.importers.adapters.base import Artifact, ScanError
+from celerp.importers.adapters.exports.adapter import DAMAGED
 from celerp.importers.adapters.exports.book import ZERO, Account, Book, Contact, GLJournal, GLLine, Item
 from celerp.importers.adapters.exports.files import money
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
@@ -100,11 +103,26 @@ def read_qbd(artifact: Artifact, currency: str | None) -> QbdBook:
             company = Path(scratch) / "Company.QBW"
             qbb.unpack(path, company)
             path = company
-        try:
+        with _refusing():
             reader = openqbw.open_book(str(path), lenient=True)
-            return _Reader(reader, Path(artifact.original_name).stem, currency or "").read()
-        except openqbw.OpenQBWError as exc:
-            raise ScanError(str(exc)) from exc
+        return _Reader(reader, Path(artifact.original_name).stem, currency or "").read()
+
+
+@contextmanager
+def _refusing() -> Iterator[None]:
+    """Every call into openqbw passes here: its own refusal is shown with its reason, and anything
+    else it raises, a Rust panic included (pyo3's PanicException, a BaseException matched by its
+    name), refuses the file as a damaged QuickBooks Desktop file."""
+    try:
+        yield
+    except openqbw.OpenQBWError as exc:
+        raise ScanError(str(exc)) from exc
+    except Exception as exc:
+        raise ScanError(t(DAMAGED, source=SOURCE_NAME)) from exc
+    except BaseException as exc:
+        if type(exc).__name__ != "PanicException":
+            raise
+        raise ScanError(t(DAMAGED, source=SOURCE_NAME)) from exc
 
 
 def _named(rows: Rows, key: str) -> dict[int, str]:
@@ -153,8 +171,9 @@ def _superseded(lines: list[tuple[str, dict]]) -> set[tuple[int, int]]:
 class _Reader:
     def __init__(self, reader, company: str, currency: str) -> None:
         self.reader = reader
-        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency,
-                            unread_pages=len(reader.unresolved_pages))
+        with _refusing():
+            self.tables, unread = reader.tables, len(reader.unresolved_pages)
+        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency, unread_pages=unread)
         self.codes: dict[int, str] = {}          # account id -> code, for the accounts the books carry
         self.labels: dict[int, str] = {}         # account id -> how a refusal names it
         self.listed: dict[int, str] = {}         # account id -> name, for every account the chart lists
@@ -165,7 +184,8 @@ class _Reader:
         with warnings.catch_warnings():
             # openqbw also warns of what a lenient read skipped; the report carries the same facts.
             warnings.simplefilter("ignore", openqbw.OpenQBWWarning)
-            report = self.reader.rows(table)
+            with _refusing():
+                report = self.reader.rows(table)
         if report.rejected:
             self.book.rejected[table] = len(report.rejected)
         # QuickBooks deletes only a record nothing posts to, and keeps its row (with no name, and an
@@ -237,12 +257,12 @@ class _Reader:
         receivable, payable = book.controlled("receivable"), book.controlled("payable")
         journals: dict[int, GLJournal] = {}
         non_posting: set[int] = set()
-        lines = [(table, r) for table in self.reader.tables if table.endswith(LINES) and table != AUDIT
+        lines = [(table, r) for table in self.tables if table.endswith(LINES) and table != AUDIT
                  for r in self.rows(table)]
         superseded = _superseded(lines)
         # A memorized transaction is a saved template; only its header says so.
         posting = {table.removesuffix(LINES) + HEADERS for table, _ in lines}
-        memorized = {r["transaction_id"] for table in sorted(posting & set(self.reader.tables))
+        memorized = {r["transaction_id"] for table in sorted(posting & set(self.tables))
                      for r in self.rows(table) if r.get("is_memorized_transaction_bool")}
         lines = [(table, r) for table, r in lines if (r.get("transaction_id"), r.get("target_id")) not in superseded]
         # An inventory posting names only the line it values (its target); that line gives its transaction.
