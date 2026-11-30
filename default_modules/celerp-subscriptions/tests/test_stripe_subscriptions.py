@@ -126,6 +126,26 @@ async def test_subscription_imports_as_stripe_agreement(stripe_company, subscrip
     assert "Billed by Stripe" in page.text and "Bill from Celerp instead" in page.text
 
 
+async def test_sync_now_imports_the_agreement_onto_its_earlier_invoice(stripe_company, subscriptions_running,
+                                                                     monkeypatch):
+    """A person presses Sync now for subscriptions after the invoices came in: the request
+    imports the agreement and places the invoice imported before it on its period."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    co.relay.add(subscription(), invoice("in_mar", subscription="sub_1", period=MARCH, finalized="2026-03-01T01:00:00"))
+    assert (await sync(co, "orders")).ok
+    assert not (await doc_of(co, "in_mar")).get("source_agreement")
+
+    r = await co.api.post("/connectors/stripe/sync", headers=co.headers, json={"entity": "subscriptions"})
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["created"] == 1, r.text
+    ag = await agreement_of(co, "sub_1")
+    bill = await doc_of(co, "in_mar")
+    k = str(bill["period_index"])
+    assert bill["source_agreement"] == ag["entity_id"] and ag["periods"][k]["doc_id"] == bill["entity_id"]
+    assert (bill["service_start"], bill["service_end"]) == ("2026-03-01", "2026-03-31")
+
+
 async def test_unplaceable_stripe_invoice_goes_to_review(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-20")
