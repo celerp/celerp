@@ -527,6 +527,29 @@ async def test_stripe_free_line_imported_and_unusable_lines_listed(stripe_compan
     assert [(li["description"], li["line_total"]) for li in doc["line_items"]] == [("Consulting", 100.0), ("Setup", 0.0)]
 
 
+async def test_stripe_invoice_tax_imported_and_unusable_quantity_listed(stripe_company):
+    """Every tax Stripe charged is the invoice's tax; tax included in a line's amount comes
+    off that line. A line of no usable quantity lists the invoice."""
+    co = stripe_company
+    await turned_on(co)
+    taxed = invoice("in_t", number="EX-0701", amount=10000, total=16050)
+    base = taxed["lines"]["data"][0]
+    taxed["lines"]["data"] = [
+        {**base, "taxes": [{"amount": 700, "tax_behavior": "exclusive"}]},
+        {**base, "id": "il_t2", "description": "Hosting", "amount": 5350,
+         "taxes": [{"amount": 350, "tax_behavior": "inclusive"}]},
+    ]
+    zero = invoice("in_z", number="EX-0702")
+    zero["lines"]["data"][0]["quantity"] = 0
+    co.relay.add(taxed, zero)
+    result = await sync(co)
+    assert reasons(result) == ["Stripe gives a line no usable quantity"], reasons(result)
+    assert await doc_of(co, "in_z") is None
+    doc = await doc_of(co, "in_t")
+    assert (doc["subtotal"], doc["tax"], doc["total"]) == (150.0, 10.5, 160.5)
+    assert [li["line_total"] for li in doc["line_items"]] == [100.0, 50.0]
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""
