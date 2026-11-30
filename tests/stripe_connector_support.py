@@ -367,7 +367,7 @@ def reasons(result) -> list[str]:
 
 
 async def doc_of(co, stripe_id: str) -> dict | None:
-    """The imported document of a Stripe invoice, or None."""
+    """The imported document of a Stripe invoice or credit note, or None."""
     import sqlalchemy as sa
     from celerp.models.projections import Projection
     from migration_support import maker
@@ -375,7 +375,7 @@ async def doc_of(co, stripe_id: str) -> dict | None:
         rows = (await s.execute(sa.select(Projection).where(
             Projection.company_id == uuid.UUID(co.cid), Projection.entity_type == "doc"))).scalars().all()
     found = [dict(r.state, entity_id=r.entity_id) for r in rows
-             if (r.state or {}).get("stripe_invoice_id") == stripe_id]
+             if stripe_id in ((r.state or {}).get("stripe_invoice_id"), (r.state or {}).get("stripe_credit_note_id"))]
     assert len(found) <= 1, found
     return found[0] if found else None
 

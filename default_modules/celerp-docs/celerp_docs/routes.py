@@ -3296,9 +3296,9 @@ async def _settle_moved_cost(session, company_id, user_id, doc_id: str, state: d
 async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: dict, invoice: Projection,
                             tag: str, trigger: str) -> None:
     """Only an issued credit note reduces what its invoice is owed: issued (or restored
-    from void to an issued status) it settles what the invoice still owes, up to what the
-    credit note is worth, and that amount is ``credited`` on both: owed by neither, so a
-    later payment or refund recomputes around it and the credit note cannot spend it
+    from void to an issued status) it settles what the invoice still owes (or what its
+    source says it settled, ``settles_invoice``), up to what the credit note is worth,
+    and that amount is ``credited`` on both: owed by neither, so a later payment or refund recomputes around it and the credit note cannot spend it
     again. What is left of the credit note stays its balance, to apply or refund. Voided
     or sent back to draft it puts back what it settled. A draft has no accounting effect.
     Each effect is a doc.updated on the invoice naming the credit note, and the last one
@@ -3323,8 +3323,13 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
     inv = invoice.state or {}
     currency = str(inv.get("currency") or "USD").upper()
     if taking:
-        amount = min(_payable_balance(inv), _payable_balance(cn_now),
-                     round_money(cn_now.get("total") or 0, currency))
+        # A note whose source says how much of it went to its invoice (``settles_invoice``: a
+        # Stripe credit note's pre-payment part plus what it refunded) settles that much,
+        # even where a refund it made has not reached the invoice yet; any other settles as
+        # far as the invoice still owes.
+        settles = cn_now.get("settles_invoice")
+        amount = min(_payable_balance(inv) if settles is None else round_money(to_decimal(settles), currency),
+                     _payable_balance(cn_now), round_money(cn_now.get("total") or 0, currency))
     elif "credit_amount" in (last.metadata_ or {}):
         amount = round_money(to_decimal(last.metadata_["credit_amount"]), currency)
     else:

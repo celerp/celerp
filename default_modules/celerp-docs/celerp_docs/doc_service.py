@@ -1399,6 +1399,33 @@ def _stripe_money(api_amount, currency: str):
     return value if amount > 0 else -value
 
 
+def _stripe_note_parts(note: dict, currency: str) -> tuple:
+    """(what a Stripe credit note settled on its invoice, what it put on the customer's credit
+    balance). Settled: its pre-payment part plus what it refunded, None when Stripe gives no
+    pre-payment amount. Credit balance: its post-payment part less what it refunded and what
+    was credited outside Stripe."""
+    from decimal import Decimal
+
+    if note.get("pre_payment_amount") is None:
+        return None, Decimal(0)
+    refunded = sum((_stripe_money(r.get("amount_refunded"), currency) for r in note.get("refunds") or []),
+                   Decimal(0))
+    balance = (_stripe_money(note.get("post_payment_amount") or 0, currency)
+               - _stripe_money(note.get("out_of_band_amount") or 0, currency) - refunded)
+    return _stripe_money(note["pre_payment_amount"], currency) + refunded, max(balance, Decimal(0))
+
+
+def _stripe_balance_applied(invoice: dict, currency: str):
+    """What a Stripe invoice took from the customer's credit balance (its ending balance less
+    its starting balance, both negative while the customer is in credit), or 0."""
+    from decimal import Decimal
+
+    start, end = invoice.get("starting_balance"), invoice.get("ending_balance")
+    if type(start) is not int or type(end) is not int:
+        return Decimal(0)
+    return max(_stripe_money(end - start, currency), Decimal(0))
+
+
 def _stripe_day(epoch, tz, what: str) -> str:
     from datetime import datetime
 
@@ -1598,10 +1625,18 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 contact_state = (contact.state or {}) if contact is not None else {}
                 contact_name = contact_state.get("name")
                 contact_email = contact_state.get("email") or contact_email
+            # Below zero, Stripe moves the excess to the customer's credit balance: the customer's
+            # credit note, which a later invoice paid from that balance uses up.
+            doc_type = "invoice"
+            if subtotal + tax < 0:
+                doc_type, subtotal, tax = "credit_note", -subtotal, -tax
+                lines = [li | {"unit_price": -li["unit_price"], "line_total": -li["line_total"]} for li in lines]
             total = to_stored_float(round_money(subtotal + tax, code))
             subscription = ((invoice.get("parent") or {}).get("subscription_details") or {}).get("subscription")
+            balance = ({"stripe_balance_credit": total} if doc_type == "credit_note" else
+                       {"stripe_balance_applied": to_stored_float(_stripe_balance_applied(invoice, code))})
             data = {
-                "doc_type": "invoice", "ref_id": ref_id, "status": "draft", "line_items": lines,
+                "doc_type": doc_type, "ref_id": ref_id, "status": "draft", "line_items": lines,
                 "subtotal": to_stored_float(round_money(subtotal, code)),
                 "tax": to_stored_float(round_money(tax, code)), "discount": 0.0, "total": total,
                 "amount_paid": 0.0, "amount_outstanding": total, "currency": code,
@@ -1610,13 +1645,13 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
                 "contact_name": contact_name or invoice.get("customer_name") or contact_email or ref_id,
                 "contact_email": contact_email,
                 "stripe_invoice_id": invoice_id, "stripe_subscription_id": subscription,
-                "stripe_fingerprint": stripe_invoice_fingerprint(invoice),
+                "stripe_fingerprint": stripe_invoice_fingerprint(invoice), **balance,
             }
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc", event_type="doc.created", idem_key=idem_key,
                 data=data, external_identity=("stripe_invoice_id", invoice_id),
                 metadata_=first_sync_metadata(operation), origin=None)
-            if place is not None and subscription:
+            if place is not None and subscription and doc_type == "invoice":
                 await session.flush()
                 await place(session, cid, entity_id)
             actor = await _owner_actor(session, cid, "the Stripe invoice")
@@ -1629,8 +1664,12 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     """Import one issued Stripe credit note as a finalized Celerp credit note on the invoice
     it credits (credit_note_original), under Stripe's number, date (in the company's timezone)
     and lines, with nothing refunded: Stripe's refunds land on the invoice's payment once, from
-    its refund events. Finalizing settles the note against the invoice as far as the invoice
-    still owes, which is Stripe's ``pre_payment_amount``, once.
+    its refund events. Finalizing settles on the invoice what Stripe settled with the note
+    (``settles_invoice``: its pre-payment part plus what it refunded), once, so the invoice
+    owes nothing more whether the note or its refund comes first. What Stripe put on the
+    customer's credit balance stays open on the note (``stripe_balance_credit``) for
+    settle_stripe_customer_credit; what was credited outside Stripe stays open for a person
+    to record as refunded.
     Voided in Stripe voids an imported note; anything else on an imported note is left as it is.
     A note on an invoice Celerp has not imported is listed, as is anything a person must
     resolve (StripeListed), and nothing of it is written.
@@ -1670,6 +1709,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             lines, subtotal, tax = _stripe_invoice_lines(note, code, tz)
             ref_id = await _stripe_number(session, cid, note.get("number"), entity_id, "credit note")
             total = to_stored_float(round_money(subtotal + tax, code))
+            settles, balance = _stripe_note_parts(note, code)
             data = {
                 "doc_type": "credit_note", "original_doc_id": invoice_id, "ref_id": ref_id, "status": "draft",
                 "line_items": lines, "subtotal": to_stored_float(round_money(subtotal, code)),
@@ -1678,6 +1718,8 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                 "conversion_rate": inv.get("conversion_rate"), "issue_date": issue, "due_date": issue,
                 "contact_id": inv.get("contact_id"), "contact_name": inv.get("contact_name"),
                 "contact_email": inv.get("contact_email"), "stripe_credit_note_id": note_id,
+                "settles_invoice": None if settles is None else to_stored_float(round_money(settles, code)),
+                "stripe_balance_credit": to_stored_float(round_money(balance, code)),
             }
             outcome = await connector_upsert(
                 session, company_id=cid, entity_type="doc", event_type="doc.created", idem_key=idem_key,
@@ -1703,7 +1745,7 @@ def _stripe_payment_refs(invoice: dict) -> list[str]:
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
     imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
-    it, it is not a live imported invoice, or every payment of it is already on it or recorded
+    it (credit settled it), it is not a live imported invoice, or every payment of it is already on it or recorded
     on an invoice by a person. The books are the invoice's own (payment_books); a refusal
     raises StripeListed."""
     import uuid
@@ -1715,6 +1757,10 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
 
     status = invoice.get("status")
     if not (status == "paid" or (status == "open" and (invoice.get("amount_paid") or 0) > 0)):
+        return None
+    # Paid with nothing paid and not outside Stripe: credit (the customer's balance, a credit
+    # note) settled it, which settle_stripe_customer_credit follows.
+    if invoice.get("amount_paid") == 0 and not invoice.get("paid_out_of_band"):
         return None
     cid = uuid.UUID(str(company_id))
     entity_id = f"doc:stripe:invoice:{invoice['id']}"
@@ -1730,6 +1776,68 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             if refs and not waiting:
                 return None
             return entity_id, await payment_books(session, cid, state)
+
+
+async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
+    """Settle what an imported Stripe invoice took from the customer's Stripe credit balance
+    (``stripe_balance_applied``) from that customer's Stripe credit notes holding balance
+    credit (``stripe_balance_credit``), oldest first, through apply_credit_note. Returns what
+    is still unsettled because no credit note in Celerp holds it (0 once settled, or once
+    the invoice owes nothing). Re-running applies nothing twice: each application counts
+    against both sides. A refusal raises StripeListed."""
+    import uuid
+    from decimal import Decimal
+
+    from sqlalchemy import select
+
+    from celerp.db import SessionLocal
+    from celerp.models.projections import Projection
+    from celerp.services.money import round_money, to_decimal
+    from celerp_docs.routes import _payable_balance, apply_credit_note
+
+    def stripe_applied(state: dict, side: str) -> Decimal:
+        return sum((to_decimal(p.get("amount") or 0) for p in state.get("payments") or []
+                    if p.get("status") != "voided" and str(p.get(side) or "").startswith("doc:stripe:")),
+                   Decimal(0))
+
+    cid = uuid.UUID(str(company_id))
+    entity_id = f"doc:stripe:invoice:{invoice_id}"
+    with _stripe_refusals_listed():
+        async with SessionLocal() as session:
+            row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
+            inv = (row.state if row is not None else None) or {}
+            applied = to_decimal(inv.get("stripe_balance_applied") or 0)
+            if applied <= 0 or not inv.get("finalized") or inv.get("status") == "void":
+                return Decimal(0)
+            currency = str(inv.get("currency") or "USD").upper()
+            need = min(applied - stripe_applied(inv, "source_doc_id"), _payable_balance(inv))
+            if need <= 0:
+                return Decimal(0)
+            notes = (await session.execute(select(Projection).where(
+                Projection.company_id == cid, Projection.entity_type == "doc",
+                Projection.entity_id.like("doc:stripe:%")))).scalars().all()
+            sources = sorted((n for n in notes if (n.state or {}).get("doc_type") == "credit_note"
+                              and n.state.get("contact_id") == inv.get("contact_id")
+                              and str(n.state.get("currency") or "USD").upper() == currency
+                              and n.state.get("finalized") and n.state.get("status") not in ("draft", "void")
+                              and to_decimal(n.state.get("stripe_balance_credit") or 0) > 0),
+                             key=lambda n: (str(n.state.get("issue_date") or ""), n.entity_id))
+            actor = await _owner_actor(session, cid, "the Stripe invoice")
+            for note in sources:
+                left = min(_payable_balance(note.state), to_decimal(note.state["stripe_balance_credit"])
+                           - stripe_applied(note.state, "target_doc_id"))
+                take = round_money(min(left, need), currency)
+                if take <= 0:
+                    continue
+                await apply_credit_note(
+                    session, cid, note.entity_id, entity_id, float(take), payment_date=inv.get("issue_date"),
+                    actor_id=actor.id, source="stripe",
+                    idempotency_key=f"stripe-balance:{note.entity_id}:{entity_id}:{applied - need}")
+                need -= take
+                if need <= 0:
+                    break
+            await session.commit()
+            return max(need, Decimal(0))
 
 
 async def stripe_payment_books(company_id: str, currency: str) -> dict:

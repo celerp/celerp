@@ -146,6 +146,11 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, first_sync
     return await docs_svc.upsert_credit_note_from_stripe(company_id, note, operation=_operation(first_sync))
 
 
+async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.settle_stripe_customer_credit(company_id, invoice_id)
+
+
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.stripe_invoice_adoption(company_id, invoice)

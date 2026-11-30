@@ -66,6 +66,8 @@ _ACCOUNTING_OFF = "Accounting is off; turn it on to post Stripe payouts"
 _RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions", "po_": "payouts"}
 _UNCOLLECTIBLE = "Marked uncollectible in Stripe"
 _PAID_OUTSIDE = "Paid outside Stripe: record the payment in Celerp"
+_BALANCE_UNHELD = ("Paid in part from the customer's Stripe credit balance, which no credit note in Celerp "
+                   "holds: apply a credit note to it or record the payment")
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
 _ADOPT_REFUSED = {"adopted_elsewhere": "Imported by another Celerp installation"}
@@ -381,9 +383,13 @@ class StripeConnector(ConnectorBase):
             async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
                 objects += await self._reread(client, attention, ("in_", "cn_"), seen, result)
             kinds = {"customer": 0, "invoice": 1, "credit_note": 2}
-            for obj in sorted({o["id"]: o for o in objects}.values(),
-                              key=lambda o: kinds.get(o.get("object"), len(kinds))):
+            ordered = sorted({o["id"]: o for o in objects}.values(),
+                             key=lambda o: kinds.get(o.get("object"), len(kinds)))
+            for obj in ordered:
                 await self._import(ctx, obj, first_sync, result)
+            for obj in ordered:
+                if obj.get("object") == "invoice" and (obj.get("starting_balance") or 0) < 0:
+                    await self._settle_credit(ctx, obj, result)
             for payment in await self._list("unlinked_payments", start or orders_from):
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, result)
@@ -391,6 +397,23 @@ class StripeConnector(ConnectorBase):
             return _failed(result, exc)
         self._carried(result, attention, seen)
         return result
+
+    @needs_modules("celerp-docs")
+    async def _settle_credit(self, ctx: ConnectorContext, obj: dict[str, Any], result: SyncResult) -> None:
+        """Settle what a Stripe invoice took from the customer's credit balance from the credit
+        notes that hold it, once every credit note of the run is in; what no credit note in
+        Celerp holds is listed, and the listed invoice is settled again on the next run."""
+        object_id = str(obj["id"])
+        try:
+            short = await _upsert.settle_stripe_customer_credit(ctx.company_id, object_id)
+        except Exception as exc:
+            log.warning("stripe.sync_orders invoice %s needs attention: %s", object_id, exc)
+            result.attention.append({"id": object_id, "label": str(obj.get("number") or object_id),
+                                     "reason": refusal_detail(exc)})
+            return
+        if short > 0 and not any(e.get("id") == object_id for e in result.attention):
+            result.attention.append({"id": object_id, "label": str(obj.get("number") or object_id),
+                                     "reason": _BALANCE_UNHELD})
 
     @needs_modules("celerp-docs")
     async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],

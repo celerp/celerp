@@ -290,32 +290,165 @@ async def test_stripe_attention_record_retried_next_sync(stripe_company):
 
 
 def _credit_note(invoice_id: str) -> dict:
-    """A credit note of 40.00 on ``invoice_id``, refunded in full to the card."""
+    """A post-payment credit note of 40.00 on ``invoice_id``, refunded in full to the card."""
     return {"id": "cn_1", "object": "credit_note", "invoice": invoice_id, "amount": 4000, "total": 4000,
             "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"),
-            "number": "EX-0001-CN-01", "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
+            "number": "EX-0001-CN-01", "type": "post_payment", "pre_payment_amount": 0,
+            "post_payment_amount": 4000, "out_of_band_amount": 0,
+            "refunds": [{"refund": "re_1", "amount_refunded": 4000}],
             "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
 
 
-async def test_stripe_credit_note_no_double_refund(stripe_company):
+def _balance_note(invoice_id: str, note_id: str = "cn_bal", amount: int = 4000) -> dict:
+    """A post-payment credit note Stripe puts on the customer's credit balance."""
+    return {**_credit_note(invoice_id), "id": note_id, "number": f"EX-{note_id}", "amount": amount,
+            "total": amount, "post_payment_amount": amount, "refunds": [],
+            "lines": {"object": "list", "data": [{"description": "Credit", "quantity": 1, "amount": amount}]}}
+
+
+def _paid_from_balance(iid: str, number: str, total: int, from_balance: int,
+                       finalized: str = "2026-03-06T10:00:00") -> dict:
+    """A paid Stripe invoice of ``total`` that took ``from_balance`` from the customer's
+    credit balance (starting_balance) and the rest by card."""
+    by_card = total - from_balance
+    inv = invoice(iid, number=number, amount=total, status="open", finalized=finalized,
+                  paid_parts=[(f"pi_{iid[3:]}", by_card, finalized)] if by_card > 0 else [])
+    inv.update({"status": "paid", "amount_due": max(by_card, 0), "amount_paid": max(by_card, 0),
+                "amount_remaining": 0, "starting_balance": -from_balance,
+                "ending_balance": min(by_card, 0), "paid_out_of_band": False})
+    inv["status_transitions"]["paid_at"] = inv["status_transitions"]["finalized_at"]
+    return inv
+
+
+async def _card_refund(co, stripe_id: str, refund_id: str, minor: int) -> bool:
+    """The relay delivering one Stripe refund of the card payment of ``stripe_id``."""
+    from celerp.connectors.upsert import stripe_payment_books
+    from celerp.services.payments import receive_refund
+
+    doc = await doc_of(co, stripe_id)
+    return await receive_refund({
+        "company_id": co.cid, "entity_id": doc["entity_id"], "reference": f"pi_{stripe_id[3:]}",
+        "refund_id": refund_id, "amount_minor": minor, "transition": "applied", "cycle": 1,
+        "currency": "USD", "occurred_at": "2026-03-05T10:00:00+00:00",
+        "context": await stripe_payment_books(co.cid, "usd")})
+
+
+@pytest.mark.parametrize("refund_first", [False, True])
+async def test_stripe_credit_note_refunded_to_card_leaves_nothing_owed(stripe_company, refund_first):
+    # Stripe's usual refund on a paid invoice: a post-payment credit note refunded to the card.
+    # Whichever reaches Celerp first, the invoice owes nothing, the note holds nothing and the
+    # refund is recorded once.
     co = stripe_company
     await turned_on(co)
     co.relay.add(invoice("in_cn", amount=10000))
     assert (await sync(co)).ok
     await co.relay.deliver()
+    if refund_first:
+        assert await _card_refund(co, "in_cn", "re_1", 4000)
     co.relay.change("credit_note.created", _credit_note("in_cn"))
-    assert (await sync(co)).ok
-    assert (await sync(co)).ok
+    assert reasons(await sync(co)) == []
+    assert reasons(await sync(co)) == []
+    if not refund_first:
+        assert await _card_refund(co, "in_cn", "re_1", 4000)
+    await _card_refund(co, "in_cn", "re_1", 4000)
     notes = [d for d in await docs_of(co, "credit_note") if d.get("original_doc_id")]
     assert len(notes) == 1 and float(notes[0]["total"]) == 40.0
-    assert float(notes[0].get("refunded") or 0) == 0
-    from celerp.services.payments import receive_refund
-    refund = {"company_id": co.cid, "reference": "pi_cn", "refund_id": "re_1", "amount_minor": 4000,
-              "currency": "USD", "refunded_at": "2026-03-05T10:00:00+00:00"}
-    await receive_refund(refund)
-    await receive_refund(refund)
+    assert float(notes[0]["amount_outstanding"]) == 0
     doc = await doc_of(co, "in_cn")
-    assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) <= 1
+    assert float(doc["amount_paid"]) == 60.0 and float(doc["amount_outstanding"]) == 0
+    assert doc["status"] == "paid"
+    assert await ledger_count(co, "doc.payment.refunded", doc["entity_id"]) == 1
+
+
+async def test_stripe_credit_note_to_customer_balance_stays_the_customers_credit(stripe_company):
+    # A credit note Stripe puts on the customer's balance leaves the paid invoice paid and
+    # the note open for its whole amount: the customer's credit, counted once.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_src", amount=10000), _balance_note("in_src"))
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    note = await doc_of(co, "cn_bal")
+    assert float(note["amount_outstanding"]) == 40.0
+    doc = await doc_of(co, "in_src")
+    assert float(doc["amount_outstanding"]) == 0 and doc["status"] == "paid"
+
+
+@pytest.mark.parametrize("same_run", [False, True])
+async def test_stripe_invoice_paid_partly_from_customer_balance_owes_nothing(stripe_company, same_run):
+    # Stripe applies the customer's credit balance (40.00 from a credit note) to the next
+    # invoice and takes the other 60.00 by card. In Celerp the credit note pays that 40.00
+    # of the invoice, whichever of the two is read first.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_src", amount=10000), _balance_note("in_src"))
+    if not same_run:
+        assert reasons(await sync(co)) == []
+    co.relay.change("invoice.paid", _paid_from_balance("in_use", "EX-0002", 10000, 4000))
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert reasons(await sync(co)) == []
+    doc = await doc_of(co, "in_use")
+    assert float(doc["amount_paid"]) == 100.0 and float(doc["amount_outstanding"]) == 0
+    assert doc["status"] == "paid"
+    assert float((await doc_of(co, "cn_bal"))["amount_outstanding"]) == 0
+    assert float((await doc_of(co, "in_src"))["amount_outstanding"]) == 0
+
+
+async def test_stripe_invoice_paid_wholly_from_customer_balance_is_not_paid_outside(stripe_company):
+    # Nothing due after the credit balance: Stripe marks it paid with no payment. That is not
+    # a payment outside Stripe, and Celerp settles it from the customer's credit note.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_src", amount=10000), _balance_note("in_src", amount=10000))
+    co.relay.add(_paid_from_balance("in_free", "EX-0003", 10000, 10000))
+    result = await sync(co)
+    await co.relay.deliver()
+    assert reasons(result) == []
+    doc = await doc_of(co, "in_free")
+    assert float(doc["amount_outstanding"]) == 0 and doc["status"] == "paid"
+    assert float((await doc_of(co, "cn_bal"))["amount_outstanding"]) == 0
+
+
+async def test_stripe_customer_balance_celerp_does_not_hold_is_listed_until_it_is(stripe_company):
+    # Credit Stripe applied that no Celerp document holds (given before the import date, or
+    # set by hand in Stripe) leaves the invoice owing it, listed with what to do; once the
+    # credit note is in Celerp the next run settles it and the listing drops.
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(_paid_from_balance("in_use", "EX-0002", 10000, 4000))
+    first = await sync(co)
+    await co.relay.deliver()
+    listed = [a for a in first.attention if a["id"] == "in_use"]
+    assert len(listed) == 1 and "credit balance" in listed[0]["reason"]
+    assert float((await doc_of(co, "in_use"))["amount_outstanding"]) == 40.0
+    co.relay.change("invoice.paid", invoice("in_src", amount=10000))
+    co.relay.change("credit_note.created", _balance_note("in_src"))
+    later = await sync(co)
+    assert reasons(later) == []
+    assert float((await doc_of(co, "in_use"))["amount_outstanding"]) == 0
+
+
+async def test_stripe_negative_invoice_is_the_customers_credit(stripe_company):
+    # An invoice whose total is below zero (a downgrade's unused time) moves the excess to
+    # the customer's balance in Stripe: in Celerp it is a credit note for the customer, which
+    # a later invoice paid from that balance uses up.
+    co = stripe_company
+    await turned_on(co)
+    neg = invoice("in_neg", number="EX-N", amount=-500, status="open")
+    neg.update({"status": "paid", "amount_due": 0, "amount_paid": 0, "amount_remaining": 0,
+                "starting_balance": 0, "ending_balance": -500, "paid_out_of_band": False})
+    neg["status_transitions"]["paid_at"] = neg["status_transitions"]["finalized_at"]
+    co.relay.add(neg)
+    assert reasons(await sync(co)) == []
+    note = await doc_of(co, "in_neg")
+    assert note["doc_type"] == "credit_note" and not note.get("original_doc_id")
+    assert float(note["total"]) == 5.0 and float(note["amount_outstanding"]) == 5.0
+    co.relay.change("invoice.paid", _paid_from_balance("in_use", "EX-0002", 1000, 500))
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert float((await doc_of(co, "in_use"))["amount_outstanding"]) == 0
+    assert float((await doc_of(co, "in_neg"))["amount_outstanding"]) == 0
 
 
 async def test_stripe_first_sync_imports_credit_notes(stripe_company):
