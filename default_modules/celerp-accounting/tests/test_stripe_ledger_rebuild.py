@@ -59,6 +59,7 @@ async def _demo_records(co) -> None:
 
 
 async def _paid_invoice_with_fees_and_refund(co) -> None:
+    from celerp.connectors.upsert import stripe_payment_books
     from celerp.services.payments import receive_fees, receive_refund
 
     co.relay.add(invoice("in_paid", number="EX-0100", amount=10000))
@@ -75,8 +76,10 @@ async def _paid_invoice_with_fees_and_refund(co) -> None:
             "lines": {"object": "list", "data": [{"description": "Refund", "quantity": 1, "amount": 4000}]}}
     co.relay.change("credit_note.created", note)
     assert (await sync(co)).ok
-    await receive_refund({"company_id": co.cid, "reference": "pi_paid", "refund_id": "re_paid",
-                          "amount_minor": 4000, "currency": "USD", "refunded_at": "2026-03-05T10:00:00+00:00"})
+    assert await receive_refund({
+        "company_id": co.cid, "entity_id": doc["entity_id"], "reference": "pi_paid", "refund_id": "re_paid",
+        "amount_minor": 4000, "transition": "applied", "cycle": 1, "currency": "USD",
+        "occurred_at": "2026-03-05T10:00:00+00:00", "context": await stripe_payment_books(co.cid, "usd")})
 
 
 async def _unmatched_payment_recorded(co) -> None:
