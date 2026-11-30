@@ -10,12 +10,14 @@ bound, named by its label; reading it (valuation) shows it."""
 from __future__ import annotations
 
 import uuid
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import pytest
 from fastapi import HTTPException
 
-from celerp.services.money import (EXCHANGE_RATE_DP, round_exchange_rate, round_money, round_rate, to_base)
+from celerp.services.money import (EXCHANGE_RATE_DP, document_line_amount, round_exchange_rate, round_money, round_rate,
+                                   to_base)
+from celerp.services.pricing import inject_derived_prices
 
 M = Decimal("999999999999999")   # the largest whole amount below MAX_AMOUNT
 PRODUCT = M * M
@@ -36,10 +38,16 @@ def test_rounding_a_product_of_two_amounts_at_the_bound_is_exact():
     assert round_exchange_rate(PRODUCT) == PRODUCT and round_exchange_rate(PRODUCT).as_tuple().exponent == -EXCHANGE_RATE_DP
 
 
-def test_a_figure_no_bounded_amounts_can_reach_is_refused_never_spelled_out():
-    detail = _refusal(lambda: round_money(Decimal("1e200"), "USD"))
-    assert detail["message_key"] == "money.err_amount_too_large", detail
-    assert len(detail["params"]["amount"]) <= 40, detail
+def test_a_figure_no_bounded_amounts_can_reach_reads_as_not_a_number_never_spelled_out():
+    # Only a stored or configured figure that is not an amount reaches this size; the readers
+    # that round it (a line amount, a derived price) count InvalidOperation as not a number.
+    with pytest.raises(InvalidOperation) as unread:
+        round_money(Decimal("1e200"), "USD")
+    assert len(str(unread.value)) <= 80, unread.value
+    flat = {"retail_price": 10}
+    inject_derived_prices(flat, [{"name": "Retail"}, {"name": "VIP", "multiplier": 1e300}], "Retail", "USD")
+    assert "vip_price" not in flat
+    assert document_line_amount({"line_total": "1e200"}, "USD") is None
 
 
 def test_fx_conversion_of_two_bounded_operands_is_refused_naming_the_converted_amount():

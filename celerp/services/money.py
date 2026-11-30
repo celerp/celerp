@@ -14,7 +14,7 @@ Usage pattern:
 from __future__ import annotations
 
 import re
-from decimal import Context, Decimal, ROUND_HALF_UP, getcontext
+from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
 from typing import Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
@@ -100,13 +100,14 @@ def _quantized(d: Decimal, places: int) -> Decimal:
     """``d`` rounded HALF_UP to ``places`` decimals, exactly at any size: the decimal context
     holds 28 digits, so the product of two amounts near MAX_AMOUNT (about 1e30) could not be
     quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
-    needs; a figure past 4 * _SHOWN digits, which no product of amounts the books take reaches,
-    is refused as unstorable (named in exponent form) instead of being written out."""
+    needs. A figure past 4 * _SHOWN digits, which no product of amounts the books take reaches
+    (only a stored or configured figure that is not an amount), raises InvalidOperation as it
+    always has: readers count it as not a number, and is never written out."""
     if not d.is_finite():
         return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP)
     digits = d.adjusted() + 1 + places
     if digits > 4 * _SHOWN:
-        raise unstorable_refusal(d)
+        raise InvalidOperation(f"{figure_text(d)} has more digits than rounding writes out")
     return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP,
                       context=Context(prec=max(getcontext().prec, digits + 1)))
 
