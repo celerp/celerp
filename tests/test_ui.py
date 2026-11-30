@@ -6507,7 +6507,7 @@ class TestItemReturnToVendor:
             data={"quantity": "notanumber"},
         )
         assert r.status_code == 200
-        assert b"greater than 0" in r.content.lower() or b"quantity" in r.content.lower()
+        assert b"enter a number" in r.content.lower()
 
     @pytest.mark.asyncio
     async def test_rtv_api_error_shown(self, ui_client):

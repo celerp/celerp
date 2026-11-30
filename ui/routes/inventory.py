@@ -9,7 +9,6 @@ import io
 import hashlib
 import json
 import logging
-import math
 import re
 import uuid
 from urllib.parse import quote, urlencode, urlsplit
@@ -470,15 +469,10 @@ function transformPreviewInit(formId) {
 
 
 def _opt_float_field(form, key: str):
-    """Parse an optional float form field: None on empty or non-numeric, so an absent or
-    malformed override is omitted from the payload rather than forwarded as 0."""
+    """An optional figure typed in a form, read as typed (api.typed_amount): None when blank;
+    text that is no number raises ValueError, so the caller refuses it rather than dropping it."""
     raw = str(form.get(key, "") or "").strip()
-    if not raw:
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
+    return api.typed_amount(raw) if raw else None
 
 
 def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
@@ -2314,9 +2308,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         try:
-            output_qty = float(str(form.get("output_qty", "")))
+            output_qty = api.typed_amount(str(form.get("output_qty", "")))
         except ValueError:
-            output_qty = 0.0
+            output_qty = 0.0  # no number: refused below as not a positive quantity
         if not output_qty > 0:
             return _recipe_saved_status(t("inventory.not_saved_quantity_positive"), "error")
         try:
@@ -2751,7 +2745,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return P(t("inventory.unknown_workflow_field"), cls="cell-error")
             if cell_type == "number":
                 try:
-                    value = float(str(value) or 0)
+                    value = api.typed_amount(str(value or "0"))
                 except (ValueError, TypeError):
                     edit_td = editable_cell(entity_id=entity_id, field=field, value=str(form.get("value", "")),
                                             cell_type="number", restore_url=restore_url)
@@ -3770,7 +3764,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
         child_qty_raw = str(form.get("child_qty", "")).strip()
         try:
-            child_qty = float(child_qty_raw)
+            child_qty = api.typed_amount(child_qty_raw)
         except (ValueError, TypeError):
             return Div(P(t("inv.invalid_split_quantity"), cls="flash flash--warning"), id="bulk-action-result")
         if child_qty <= 0:
@@ -3793,13 +3787,16 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         child_sku = child_sku_input or orig_sku   # display value for the message / filter below
 
         # Optional weight/pieces overrides from preview form
-        child_weight = _opt_float_field(form, "child_weight")
-        child_pieces = _opt_float_field(form, "child_pieces")
         # mother_qty/mother_weight: present when user manually edited the mother parcel in the preview.
         # Pass through to API so the server uses the user's value directly rather than computing
         # parent_qty - child_qty (which would ignore the user's explicit override).
-        mother_qty_override = _opt_float_field(form, "mother_qty")
-        mother_weight_override = _opt_float_field(form, "mother_weight")
+        try:
+            child_weight = _opt_float_field(form, "child_weight")
+            child_pieces = _opt_float_field(form, "child_pieces")
+            mother_qty_override = _opt_float_field(form, "mother_qty")
+            mother_weight_override = _opt_float_field(form, "mother_weight")
+        except ValueError:
+            return Div(P(t("inventory.invalid_numeric_input"), cls="flash flash--warning"), id="bulk-action-result")
 
         if child_pieces is not None:
             parent_pieces_raw = item.get("pieces") or (item.get("attributes") or {}).get("pieces")
@@ -4031,8 +4028,12 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
         cost_raw = str(form.get("child_cost_total") or "")
         try:
-            child_qty = float(str(form.get("child_qty", "0")).strip())
+            child_qty = api.typed_amount(str(form.get("child_qty", "0")).strip())
+            child_weight = _opt_float_field(form, "child_weight")
+            child_pieces = _opt_float_field(form, "child_pieces")
         except ValueError:
+            return Div(P(t("inventory.invalid_numeric_input"), cls="flash flash--warning"), id="bulk-action-result")
+        if child_pieces is not None and not child_pieces.is_integer():
             return Div(P(t("inventory.invalid_numeric_input"), cls="flash flash--warning"), id="bulk-action-result")
         child_cost_total = None  # left blank or sent back as it opened: the parent's cost and freight carry
         if cost_raw.strip():
@@ -4051,8 +4052,6 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             except APIError as e:
                 return Div(P(error_message(e), cls="flash flash--warning"), id="bulk-action-result")
 
-        child_weight_raw = str(form.get("child_weight", "")).strip()
-        child_pieces_raw = str(form.get("child_pieces", "")).strip()
 
         payload = {
             "child_sku": str(form.get("child_sku", "")).strip(),
@@ -4060,8 +4059,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             "child_category": str(form.get("child_category", "")).strip(),
             "child_sell_by": str(form.get("child_sell_by", "")).strip(),
             "child_quantity": child_qty,
-            "child_weight": float(child_weight_raw) if child_weight_raw else None,
-            "child_pieces": int(child_pieces_raw) if child_pieces_raw else None,
+            "child_weight": child_weight,
+            "child_pieces": None if child_pieces is None else int(child_pieces),
             "child_cost_total": child_cost_total,
             # A typed cost is refused once the parent has moved since the page opened.
             "expected_version": (None if child_cost_total is None
@@ -4334,9 +4333,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            qty = float(str(form.get("quantity", "0")))
+            qty = api.typed_amount(str(form.get("quantity", "0")))
         except ValueError:
-            qty = 0.0
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         reference = str(form.get("reference", "")).strip() or None
         try:
             await api.reserve_item(token, entity_id, qty, reference)
@@ -4351,9 +4350,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            qty = float(str(form.get("quantity", "0")))
+            qty = api.typed_amount(str(form.get("quantity", "0")))
         except ValueError:
-            qty = 0.0
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         try:
             await api.unreserve_item(token, entity_id, qty)
         except APIError as e:
@@ -4559,9 +4558,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            qty = float(str(form.get("quantity", "0")))
+            qty = api.typed_amount(str(form.get("quantity", "0")))
         except ValueError:
-            qty = 0.0
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         reason = str(form.get("reason", "")).strip() or None
         if qty <= 0:
             return Div(Span(t("inv.quantity_must_be_greater_than_0"), cls="flash flash--error"), id="item-action-error")
@@ -4585,9 +4584,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            qty = float(str(form.get("quantity", "0")))
+            qty = api.typed_amount(str(form.get("quantity", "0")))
         except ValueError:
-            qty = 0.0
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         if qty <= 0:
             return Div(Span(t("inv.quantity_must_be_greater_than_0"), cls="flash flash--error"), id="item-action-error")
         try:
@@ -4628,7 +4627,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             parts_raw = str(form.get("parts", "")).strip()
             if parts_raw:
                 try:
-                    quantities = [float(p.strip()) for p in parts_raw.split(",") if p.strip()]
+                    quantities = [api.typed_amount(p) for p in parts_raw.split(",") if p.strip()]
                 except ValueError:
                     return Div(Span(t("inv.invalid_quantities_use_commaseparated_numbers"), cls="flash flash--error"), id="item-action-error")
                 if len(quantities) < 1:
@@ -4661,7 +4660,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         children_qtys: list[float] = []
         for raw in qty_raws:
             try:
-                q = float(raw)
+                q = api.typed_amount(raw)
             except (ValueError, TypeError):
                 return Span(t("inv.invalid_split_quantity"), cls="flash flash--error", id="item-action-error")
             if q <= 0:
@@ -4688,22 +4687,25 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 raw_w = (comp_weights[idx] or "").strip()
                 if raw_w:
                     try:
-                        _apply_complement(child, sell_by, float(raw_w), _default_umap)
-                    except (ValueError, TypeError):
-                        pass
+                        _apply_complement(child, sell_by, api.typed_amount(raw_w), _default_umap)
+                    except ValueError:
+                        return Span(t("inventory.invalid_numeric_input"), cls="flash flash--error", id="item-action-error")
             elif is_weight_unit(sell_by, _default_umap) and idx < len(comp_pieces_l):
                 raw_p = (comp_pieces_l[idx] or "").strip()
                 if raw_p:
                     try:
-                        _apply_complement(child, sell_by, float(raw_p), _default_umap)
-                    except (ValueError, TypeError):
-                        pass
+                        _apply_complement(child, sell_by, api.typed_amount(raw_p), _default_umap)
+                    except ValueError:
+                        return Span(t("inventory.invalid_numeric_input"), cls="flash flash--error", id="item-action-error")
             children.append(child)
         # mother_qty/mother_weight: present when the user edited the mother parcel directly.
         # Forward so the server uses the explicit value rather than deriving parent - children.
         split_payload: dict = {"children": children}
-        mother_qty_override = _opt_float_field(form, "mother_qty")
-        mother_weight_override = _opt_float_field(form, "mother_weight")
+        try:
+            mother_qty_override = _opt_float_field(form, "mother_qty")
+            mother_weight_override = _opt_float_field(form, "mother_weight")
+        except ValueError:
+            return Span(t("inventory.invalid_numeric_input"), cls="flash flash--error", id="item-action-error")
         if mother_qty_override is not None:
             split_payload["mother_qty"] = mother_qty_override
         if mother_weight_override is not None:
@@ -4742,7 +4744,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         raw_qty   = str(form.get("batch_qty",   "")).strip()
         raw_count = str(form.get("batch_count", "")).strip()
         try:
-            batch_qty = float(raw_qty)
+            batch_qty = api.typed_amount(raw_qty)
         except (ValueError, TypeError):
             return Span(t("inv.invalid_split_quantity"), cls="flash flash--error", id="item-action-error")
         try:
@@ -4769,9 +4771,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         complement: float | None = None
         if raw_comp:
             try:
-                complement = float(raw_comp)
-            except (ValueError, TypeError):
-                pass
+                complement = api.typed_amount(raw_comp)
+            except ValueError:
+                return Span(t("inventory.invalid_numeric_input"), cls="flash flash--error", id="item-action-error")
         children: list[dict] = []
         sell_by = item.get("sell_by") or "piece"
         from celerp.services.units import DEFAULT_UNITS
@@ -6560,10 +6562,8 @@ def _extras_entered(form) -> tuple[list[dict], tuple[str, bool] | None]:
             continue
         item_id = name[len(_EXTRA_FIELD):]
         try:
-            qty = float(str(raw).strip())
+            qty = api.typed_amount(str(raw).strip())
         except ValueError:
-            return [], (item_id, False)
-        if not math.isfinite(qty):
             return [], (item_id, False)
         if qty < 0:
             return [], (item_id, True)
