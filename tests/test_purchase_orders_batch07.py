@@ -153,3 +153,39 @@ async def test_po_status_cards_count_the_same_records_as_each_filter(client, ses
         listing = await client.get("/docs", params=params, headers=auth)
         assert listing.status_code == 200, listing.text
         assert [row["id"] for row in listing.json()["items"]] == [f"doc:QA-{i}"]
+
+
+@pytest.mark.asyncio
+async def test_po_status_filter_and_conversion_render(client):
+    """The PO list's status filter and cards, and Converted from on the bill, as the server
+    renders them (moved from the browser shard: nothing here needs JS)."""
+    import re
+
+    from test_helpers import ui_get
+
+    auth = {"Authorization": f"Bearer {await register_admin(client)}"}
+    order = await _doc(client, auth, "purchase_order")
+    old = (await client.get(f"/docs/{order}", headers=auth)).json()["ref_id"]
+    listing = f"/docs?type=purchase_order&preset=all&q={old}"
+
+    def card_count(html, label):
+        card = re.search(rf'class="status-card[^"]*".*?{label}.*?status-card-count[^>]*>(\d+)<', html, re.S)
+        return card.group(1)
+
+    html = (await ui_get(auth, listing)).text
+    select = re.search(r'<select[^>]*name="status".*?</select>', html, re.S).group(0)
+    assert re.findall(r"<option[^>]*>([^<]+)</option>", select) == [
+        "All Issued", "All", "Draft", "Sent", "Partially Received", "Received", "Partially Returned", "Returned", "Void"]
+    assert card_count(html, "Draft") == "1"
+    assert f">{old}</a>" in (await ui_get(auth, listing + "&status=draft")).text
+
+    assert (await client.post(f"/docs/{order}/send", headers=auth, json={"sent_via": "manual"})).status_code == 200
+    assert card_count((await ui_get(auth, listing)).text, "Sent") == "1"
+    converted = await client.post(f"/docs/{order}/finalize", headers=auth)
+    assert converted.status_code == 200, converted.text
+    assert card_count((await ui_get(auth, listing)).text, "Sent") == "0"
+    assert f"Converted from {old}" in (await ui_get(auth, f"/docs/{order}")).text
+    current = (await client.get(f"/docs/{order}", headers=auth)).json()["ref_id"]
+    assert f">{current}</a>" in (await ui_get(auth, f"/docs?type=bill&preset=all&q={old}")).text
+    assert (await client.post(f"/docs/{order}/revert-to-draft", headers=auth, json={})).status_code == 200
+    assert "Converted from" not in (await ui_get(auth, f"/docs/{order}")).text

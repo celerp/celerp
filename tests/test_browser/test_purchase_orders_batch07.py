@@ -95,38 +95,19 @@ def test_ai_upload_feedback_is_visible_at_the_drop_zone(page, ui_server, api):
     assert [file["filename"] for file in api.get(f"/docs/{bill}").json()["files"]] == ["receipt.pdf"]
 
 
-def test_po_status_filter_and_conversion(page, ui_server, api):
+def test_converted_po_is_found_by_its_old_number(page, ui_server, api):
+    """Global search finds the bill by the number its purchase order had. The filter, cards
+    and Converted from line are server-rendered (test_purchase_orders_batch07.py)."""
     order = _create(api)
     old = api.get(f"/docs/{order}").json()["ref_id"]
-    listing = f"{ui_server}/docs?type=purchase_order&preset=all&q={old}"
-    page.goto(listing)
-    select = page.locator("#doc-filters select[name=status]")
-    expect(select.locator("option")).to_have_text([
-        "All Issued", "All", "Draft", "Sent", "Partially Received", "Received", "Partially Returned", "Returned", "Void",
-    ])
-    draft = page.locator(".status-card", has_text="Draft")
-    expect(draft.locator(".status-card-count")).to_have_text("1")
-    select.select_option("draft")
-    expect(page.get_by_role("link", name=old, exact=True)).to_be_visible()
-    assert api.post(f"/docs/{order}/send", json={"sent_via": "manual"}).status_code == 200
-    page.goto(listing)
-    expect(page.locator(".status-card", has_text="Sent").locator(".status-card-count")).to_have_text("1")
     converted = api.post(f"/docs/{order}/finalize")
     assert converted.status_code == 200, converted.text
-    page.reload()
-    expect(page.locator(".status-card", has_text="Sent").locator(".status-card-count")).to_have_text("0")
-    page.goto(f"{ui_server}/docs/{order}")
-    expect(page.get_by_text(f"Converted from {old}", exact=True)).to_be_visible()
-    page.goto(f"{ui_server}/docs?type=bill&preset=all&q={old}")
     current = api.get(f"/docs/{order}").json()["ref_id"]
-    expect(page.get_by_role("link", name=current, exact=True)).to_be_visible()
+    page.goto(f"{ui_server}/docs?type=bill&preset=all&q={old}")
     search = page.locator(".global-search-input")
     search.fill(old)
     search.press("End")
     expect(page.locator("#global-search-results")).to_contain_text(current)
-    assert api.post(f"/docs/{order}/revert-to-draft", json={}).status_code == 200
-    page.goto(f"{ui_server}/docs/{order}")
-    expect(page.get_by_text(f"Converted from {old}", exact=True)).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [390, 1440])
