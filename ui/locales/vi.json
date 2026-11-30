@@ -4178,6 +4178,7 @@
   "migration.err_export_account_type": "Tài khoản {account} có loại \"{type}\" mà Celerp không biết.",
   "migration.err_export_account_missing": "Sổ cái ghi vào các tài khoản không có trong hệ thống tài khoản: {accounts}. Hãy xuất lại hệ thống tài khoản kèm các tài khoản đã lưu trữ (archived).",
   "migration.err_export_precision": "{where}: {value} có nhiều chữ số thập phân hơn mức {currency} cho phép ({places}). Hãy kiểm tra sổ sách có được ghi bằng {currency} hay không.",
+  "migration.err_export_currency": "{where} dùng {currency}, một loại tiền tệ Celerp không nhận diện được, nên không thể nhập sổ sách này. Hãy kiểm tra xem tệp có bị thay đổi kể từ khi xuất hay không.",
   "migration.err_export_no_base": "Sổ cái không có bút toán nào bằng tiền tệ gốc nên không xác định được tiền tệ gốc.",
   "migration.err_export_tb_year_end": "Không có {label} nào ngày {dates}. Hãy thêm bảng cân đối thử tại ngày cuối của mỗi năm tài chính và ngày cuối của sổ cái, mỗi bảng chạy từ ngày đầu năm tài chính của nó.",
   "migration.err_export_aged_stale": "{label} tính đến {as_at}, trước ngày cuối của sổ cái là {last}. Hãy chạy lại tính đến {last}.",

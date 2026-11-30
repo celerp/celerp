@@ -4178,6 +4178,7 @@
   "migration.err_export_account_type": "La cuenta {account} tiene el tipo \"{type}\", que Celerp no conoce.",
   "migration.err_export_account_missing": "El libro mayor registra en cuentas que el plan de cuentas no incluye: {accounts}. Exporte de nuevo el plan incluyendo las cuentas archivadas (archived).",
   "migration.err_export_precision": "{where}: {value} tiene más decimales de los admitidos por {currency} ({places}). Compruebe que estos libros se llevan en {currency}.",
+  "migration.err_export_currency": "{where} está en {currency}, una moneda que Celerp no reconoce, así que estos libros no se pueden importar. Compruebe que el archivo no se haya modificado desde que se exportó.",
   "migration.err_export_no_base": "El libro mayor no tiene asientos en la moneda base, así que no se puede determinar.",
   "migration.err_export_tb_year_end": "Ningún {label} tiene fecha {dates}. Añada un balance de comprobación al último día de cada ejercicio y al último día del libro, cada uno desde el primer día de su ejercicio.",
   "migration.err_export_aged_stale": "{label} es a fecha {as_at}, anterior a la última fecha del libro, {last}. Genérelo de nuevo a {last}.",

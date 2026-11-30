@@ -39,6 +39,18 @@ NON_POSTING = "Non-posting transaction"
 ACCOUNTS, BALANCES = "abmc_account_user", "abmc_account_internal"
 CUSTOMERS, VENDORS, ITEMS = "abmc_customer_user", "abmc_vendor_user", "abmc_item_user"
 LINES, HEADERS, AUDIT = "_lineitem", "_header", "abmc_audit_lineitem"
+# A transaction table's stem -> the name QuickBooks gives that kind of transaction; its inventory
+# lines share it. Any other table is named by its stem.
+RECORD_TYPES = {
+    "bill": "Bill", "bill_ccard": "Bill Pmt -CCard", "bill_check": "Bill Pmt -Check", "check": "Check",
+    "credit_cardcharge": "Credit Card Charge", "credit_memo": "Credit Memo", "customer_refund": "Refund",
+    "deposit": "Deposit", "estimate": "Estimate", "general_journal": "General Journal",
+    "inventory_adjust": "Inventory Adjust", "inventory_transfer": "Inventory Transfer", "invoice": "Invoice",
+    "item_assembly": "Build Assembly", "purchase_order": "Purchase Order", "received_payment": "Payment",
+    "sale_receipt": "Sales Receipt", "sales_receipt": "Sales Receipt", "sales_order": "Sales Order",
+    "statement_charge": "Statement Charge", "transfer": "Transfer", "es_liability_adjust": "Liability Adjustment",
+    "es_liability_payment": "Liability Check", "es_paycheck": "Paycheck",
+}
 RETAINED_EARNINGS = 8  # abmc_account_internal.special_type
 NOT_POSTING = 15       # abmc_account_user.type of a non-posting account, which the books do not carry
 # abmc_account_user.type -> (account type, control)
@@ -50,6 +62,13 @@ ACCOUNT_TYPES = {
 }
 
 Rows = list[dict]
+
+
+def record_type(table: str) -> str:
+    """The kind of record a table holds, as QuickBooks names it."""
+    stem = table.removeprefix("abmc_").removesuffix(LINES).removesuffix(HEADERS).removesuffix("_user")
+    stem = stem.removesuffix("_inventory")
+    return RECORD_TYPES.get(stem) or stem.replace("_", " ").capitalize()
 
 
 @dataclass
@@ -237,7 +256,7 @@ class _Reader:
                 table, line = targets[r["target_id"]]
                 r = {**r, "transaction_id": line["transaction_id"], "doc_num": line.get("doc_num"),
                      "transaction_date": line["transaction_date"]}
-            source = table.removeprefix("abmc_").removesuffix(LINES)
+            source = record_type(table)
             transaction_id, number = r["transaction_id"], r.get("doc_num") or str(r["transaction_id"])
             if r.get("is_no_post_bool") or transaction_id in memorized:
                 non_posting.add(transaction_id)

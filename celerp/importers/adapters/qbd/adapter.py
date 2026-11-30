@@ -32,7 +32,7 @@ class QbdAdapter(ChosenCurrencyAdapter):
         pages it could not decode as a note: their records may belong to any table, but every
         account's balance tied to the file's, so nothing they held posts to the books unseen."""
         book = ledger.book
-        rows = [CIFCoverageEntry(source_type=t("migration.qbd_rejected_label", table=table), count=count,
+        rows = [CIFCoverageEntry(source_type=t("migration.qbd_rejected_label", table=qbd.record_type(table)), count=count,
                                  note=t("migration.qbd_rejected_note"),
                                  coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER)
                 for table, count in book.rejected.items()]

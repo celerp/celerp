@@ -820,7 +820,9 @@ def test_archived_account_with_a_balance_imports_active_and_is_named(tmp_path, b
     row = next(r for r in XeroAdapter().inspect(artifacts).coverage
                if r.source_type == "Inactive account with a balance")
     assert row.coverage_class == CoverageClass.MAPPED_WITH_LOSS and row.count == 1
-    assert row.note == t("migration.coverage_inactive_balance_note", accounts=f"{kept} {names[kept]}")
+    balance = books.balances(date.max)[kept]
+    assert row.note == t("migration.coverage_inactive_balance_note",
+                         accounts=f"{kept} {names[kept]} ({'-' if balance < 0 else ''}£{abs(balance):,.2f})")
     bundle = XeroAdapter().build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY)).bundle
     active = {a.code: a.is_active for a in bundle.accounts}
     assert active[kept] is True and active[idle] is False
@@ -1006,6 +1008,27 @@ def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, b
     tax_account = book.tax_account_for(name)
     assert tax_account and (tax_account, Decimal(-sign * 10)) in {(ln.account, ln.amount) for ln in journal.lines}
     assert journal.lines[-1].amount == sign * Decimal(str(row["Total"]))
+
+
+@pytest.mark.parametrize("damage", [
+    lambda p: _first_invoice(p).update(CurrencyCode="ZZZ"),
+    lambda p: p["pages"]["Organisation"][0]["body"]["Organisations"][0].update(BaseCurrency="ZZZ"),
+], ids=["invoice", "base"])
+def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, damage):
+    """A currency code Celerp does not know is refused naming the record that carries it, never
+    carried into the import."""
+    from celerp.importers.adapters.base import MigrationDecisions, ScanError
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.schema import CIFMode
+    payload = build.snapshot(books)
+    damage(payload)
+    with pytest.raises(ScanError) as refused:
+        XeroAdapter().build_manifest(_artifacts(tmp_path, payload), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    tail = t("migration.err_export_currency", where="", currency="ZZZ").strip()
+    where = str(refused.value).removesuffix(tail).strip()
+    assert str(refused.value).endswith(tail) and where
+    if _first_invoice(payload)["CurrencyCode"] == "ZZZ":
+        assert where == f"Invoices {_first_invoice(payload)['InvoiceNumber']}"
 
 
 def _refused(tmp_path, payload) -> str:

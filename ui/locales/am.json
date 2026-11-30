@@ -4178,6 +4178,7 @@
   "migration.err_export_account_type": "መለያ {account} Celerp የማያውቀው \"{type}\" ዓይነት አለው።",
   "migration.err_export_account_missing": "መዝገቡ በሂሳብ ሰንጠረዡ ውስጥ በሌሉ መለያዎች ላይ ይመዘግባል: {accounts}። የተቀመጡ (archived) መለያዎችን ጨምሮ ሰንጠረዡን እንደገና ወጪ ያድርጉ።",
   "migration.err_export_precision": "{where}፦ {value} ለ{currency} ከተፈቀዱት ({places}) የበለጠ የአስርዮሽ ቦታዎች አሉት። ሂሳቡ በ{currency} መያዙን ያረጋግጡ።",
+  "migration.err_export_currency": "{where} በ{currency} ነው፤ ይህ Celerp የማያውቀው ገንዘብ ስለሆነ እነዚህን መዝገቦች ማስገባት አይቻልም። ፋይሉ ከተላከ በኋላ እንዳልተቀየረ ያረጋግጡ።",
   "migration.err_export_no_base": "ዋናው መዝገብ በመሠረት ምንዛሪ ምንም መዝገብ ስለሌለው መሠረት ምንዛሪውን ማግኘት አይቻልም።",
   "migration.err_export_tb_year_end": "{dates} ቀን ያለው {label} የለም። ለእያንዳንዱ የሂሳብ ዓመት የመጨረሻ ቀን እና ለመዝገቡ የመጨረሻ ቀን የሙከራ ሚዛን ያክሉ፤ እያንዳንዱን ከሂሳብ ዓመቱ የመጀመሪያ ቀን ጀምሮ ያውጡ።",
   "migration.err_export_aged_stale": "{label} እስከ {as_at} ነው፣ ከመዝገቡ የመጨረሻ ቀን {last} በፊት። እስከ {last} እንደገና ያውጡት።",

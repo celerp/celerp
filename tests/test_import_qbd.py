@@ -134,16 +134,16 @@ def test_qbd_reads_company_file_to_book(tmp_path, monkeypatch):
         "Consulting": ("Consulting", "Hourly consulting", Decimal("100.00"))}
     assert [(j.key, j.number, j.date, j.source, [(ln.account, ln.amount, ln.description, ln.contact)
                                                  for ln in j.lines]) for j in book.journals] == [
-        ("J:104", "104", date(2025, 12, 31), "general_journal",
+        ("J:104", "104", date(2025, 12, 31), "General Journal",
          [("Checking", Decimal("1000.00"), "Opening cash", None), ("3000", Decimal("-1000.00"), "", None)]),
-        ("J:100", "1001", date(2026, 1, 10), "invoice",
+        ("J:100", "1001", date(2026, 1, 10), "Invoice",
          [("1200", Decimal("500.00"), "", "Harbor Cafe"), ("4000", Decimal("-500.00"), "Consulting", None)]),
-        ("J:101", "1001", date(2026, 1, 20), "received_payment",
+        ("J:101", "1001", date(2026, 1, 20), "Payment",
          [("Checking", Decimal("500.00"), "", None), ("1200", Decimal("-500.00"), "", "Harbor Cafe")]),
-        ("J:102", "B-7", date(2026, 2, 5), "bill",
+        ("J:102", "B-7", date(2026, 2, 5), "Bill",
          [("Utilities:Water", Decimal("120.00"), "Water, January", None),
           ("2000", Decimal("-120.00"), "", "City Water")]),
-        ("J:103", "301", date(2026, 2, 15), "bill_check",
+        ("J:103", "301", date(2026, 2, 15), "Bill Pmt -Check",
          [("2000", Decimal("120.00"), "", "City Water"), ("Checking", Decimal("-120.00"), "", None)]),
     ]
     balances = {"Checking": Decimal("1380.00"), "3000": Decimal("-1000.00"), "4000": Decimal("-500.00"),
@@ -156,6 +156,18 @@ def test_qbd_reads_company_file_to_book(tmp_path, monkeypatch):
     assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
     assert coverage[qbd.NON_POSTING].coverage_class == CoverageClass.UNSUPPORTED_NONFINANCIAL
     assert coverage[qbd.NON_POSTING].note == t("migration.qbd_non_posting_note")
+    assert {r: coverage[r].count for r in ("General Journal", "Invoice", "Payment", "Bill", "Bill Pmt -Check")} == {
+        "General Journal": 1, "Invoice": 1, "Payment": 1, "Bill": 1, "Bill Pmt -Check": 1}
+
+
+@pytest.mark.parametrize(("table", "name"), [
+    ("abmc_invoice_lineitem", "Invoice"), ("abmc_invoice_inventory_lineitem", "Invoice"),
+    ("abmc_check_header", "Check"), ("abmc_customer_user", "Customer"), ("es_paycheck_lineitem", "Paycheck"),
+    ("abmc_tax_exception_lineitem", "Tax exception"),
+])
+def test_qbd_record_types_named_as_quickbooks_names_them(table, name):
+    """Coverage names each kind of record as QuickBooks does; a table it has no name for reads as words."""
+    assert _book_module().record_type(table) == name
 
 
 def test_qbb_reads_same_book_as_qbw(tmp_path, monkeypatch):
@@ -417,7 +429,7 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
                for n in range(3)]
     _serve(monkeypatch, rejected={table: skipped})
     rows = [r for r in _coverage(tmp_path, QBW, SYNTHETIC_QBW).values() if r.coverage_class == BLOCKER]
-    assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table=table), 3)]
+    assert [(r.source_type, r.count) for r in rows] == [(t("migration.qbd_rejected_label", table="Customer"), 3)]
 
 
 def test_qbd_undecoded_pages_in_coverage(tmp_path, monkeypatch):
@@ -455,7 +467,7 @@ def test_qbd_inventory_posts_into_the_line_it_values(tmp_path, monkeypatch):
     stock it moves, and posts into that invoice's journal on its date."""
     book = _synthetic(tmp_path, monkeypatch, _with_inventory(500, "200.00"))
     [invoice] = [j for j in book.journals if j.key == "J:100"]
-    assert (invoice.number, invoice.date, invoice.source) == ("1001", date(2026, 1, 10), "invoice")
+    assert (invoice.number, invoice.date, invoice.source) == ("1001", date(2026, 1, 10), "Invoice")
     assert sorted((ln.account, ln.amount) for ln in invoice.lines) == [
         ("1200", Decimal("500.00")), ("1300", Decimal("-200.00")),
         ("4000", Decimal("-500.00")), ("5000", Decimal("200.00"))]

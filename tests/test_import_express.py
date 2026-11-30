@@ -539,6 +539,25 @@ def test_express_unmapped_tables_in_coverage(tmp_path):
     assert "GLACC" not in rows and "GLJNLIT" not in rows
 
 
+def test_inactive_accounts_with_a_balance_import_active_named_with_their_balance(tmp_path):
+    """An account the source marks inactive that still holds a balance imports active, and the
+    coverage row names it with its balance; an inactive account holding nothing stays inactive."""
+    from celerp.importers.adapters.exports.bundle import INACTIVE, INACTIVE_NOTE
+
+    tables = build.company()
+    for r in tables["GLACC"].records:
+        if r["ACCNUM"] in ("1110", "2120"):
+            r["STATUS"] = "I"
+    names = {r["ACCNUM"]: r["ACCNAM"] for r in tables["GLACC"].records}
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup(tables))], FULL)
+    row = next(r for r in manifest.coverage if r.source_type == INACTIVE)
+    assert (row.count, row.coverage_class) == (2, CoverageClass.MAPPED_WITH_LOSS)
+    assert row.note == t(INACTIVE_NOTE, accounts=f"1110 {names['1110']} (฿15,000.00), 2120 {names['2120']} (-฿840.00)")
+    active = {a.code: a.is_active for a in manifest.bundle.accounts}
+    assert {code: active[code] for code in ("1110", "2120", "5200", "1120")} == {
+        "1110": True, "2120": True, "5200": False, "1120": True}
+
+
 def test_express_records_the_book_does_not_carry_counted(tmp_path):
     """The two files that are not tables, a VAT register entry of no document and stock of an
     item not in the stock list each show in the coverage with their count."""

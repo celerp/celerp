@@ -36,6 +36,7 @@ from celerp.importers.schema import (
     DEBIT_NOTE_NOTE,
     CoverageClass,
 )
+from celerp.output.doc_print import fmt_money
 from celerp.services.money import checked_exchange_rate
 from ui.i18n import t
 
@@ -270,7 +271,9 @@ def coverage(ledger: Ledger, skipped: dict[str, CoverageClass],
                               note=t(notes[label]) if label in notes else None)
              for label, count in book.skipped.items() if count]
     if revived := _inactive_with_balance(ledger):
-        names = ", ".join(f"{code} {book.accounts[code].name}" for code in revived)
+        balances = ledger.balances()
+        names = ", ".join(f"{code} {book.accounts[code].name} ({fmt_money(balances[code], book.base)})"
+                          for code in revived)
         rows.append(CIFCoverageEntry(source_type=INACTIVE, count=len(revived),
                                      coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                      note=t(INACTIVE_NOTE, accounts=names)))

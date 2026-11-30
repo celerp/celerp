@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book, DocLine, GLJournal, GLLine, LineTax
+from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.services.money import allocate_pro_rata, currency_dp, round_money
 from ui.i18n import t
 
@@ -103,9 +104,12 @@ def refuse_stale_aged(book: Book, label: str, as_at: date) -> None:
 
 def check_precision(book: Book) -> None:
     """Every amount the set states fits the minor units of its currency: each is imported as the
-    source printed it, never rounded to fit. One that does not refuses the set by name."""
+    source printed it, never rounded to fit, in a currency Celerp knows. One that does not
+    refuses the set by name."""
     def fits(value: Decimal | None, currency: str, where: str) -> None:
         currency = currency or book.base
+        if currency not in KNOWN_CURRENCY_CODES:
+            raise ScanError(t("migration.err_export_currency", where=where, currency=currency))
         if value is not None and value != round_money(value, currency):
             raise ScanError(t("migration.err_export_precision", where=where, value=f"{value:,f}", currency=currency,
                               places=currency_dp(currency)))
@@ -120,6 +124,8 @@ def check_precision(book: Book) -> None:
         for ln in j.lines:
             fits(ln.amount, book.base, where)
             fits(ln.foreign, j.currency, where)
+    for a in book.accounts.values():
+        fits(None, a.currency, a.label)
     for on, balances in book.trial_balances.items():
         for code, value in balances.items():
             fits(value, book.base, f"{book.accounts[code].label}, {show(on)}")
