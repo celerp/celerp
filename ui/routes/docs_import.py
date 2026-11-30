@@ -23,6 +23,7 @@ from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    finite_float,
     CsvImportSpec,
     cell_number,
     discard_import_csv,
@@ -57,8 +58,8 @@ _DOC_IMPORT_SPEC = CsvImportSpec(
         "line_weight_ct", "line_qty", "line_unit_price", "line_total_price", "line_cost_basis",
     ],
     required={"doc_type", "doc_number"},
-    type_map={"total": float, "amount_outstanding": float, "line_total_price": float,
-               "line_unit_price": float, "line_weight_ct": float, "line_qty": float},
+    type_map={"total": finite_float, "amount_outstanding": finite_float, "line_total_price": finite_float,
+               "line_unit_price": finite_float, "line_weight_ct": finite_float, "line_qty": finite_float},
 )
 # The translated name of each document import target.
 _DOC_IMPORT_LABEL_KEYS = {

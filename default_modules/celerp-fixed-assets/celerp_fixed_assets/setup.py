@@ -17,6 +17,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.business_time import business_today, company_today
+from celerp.services.money import money_number
 from celerp_fixed_assets.calc import rules
 from ui.i18n import t
 
@@ -71,12 +72,17 @@ def refuse(key: str, /, **params) -> HTTPException:
 
 
 def number(value, field: str) -> Decimal:
-    """``value`` as a finite number, refused with an explanation otherwise."""
-    try:
-        out = Decimal(str(value))
-    except InvalidOperation:
-        raise refuse("fixed_assets.err_not_number", field=field) from None
-    if not out.is_finite():
+    """``value`` as a finite number, refused with an explanation otherwise. Typed text is read
+    through money's one reader (money.money_number), so "12_50", "nan" or "1e3" is no number; a
+    number already parsed (a JSON body's value) is read from its text."""
+    if isinstance(value, str):
+        out = money_number(value)
+    else:
+        try:
+            out = Decimal(str(value))
+        except InvalidOperation:
+            out = None
+    if out is None or not out.is_finite():
         raise refuse("fixed_assets.err_not_number", field=field)
     return out
 

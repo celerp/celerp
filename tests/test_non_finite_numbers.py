@@ -33,6 +33,14 @@ async def test_local_client_refuses_non_finite_numbers(value):
     assert caught.value.status == 422
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+async def test_a_request_body_non_finite_token_is_refused_before_any_route(client, token):
+    """JSON allows NaN and Infinity tokens; the body reader refuses them as invalid input."""
+    r = await client.post("/docs", content=('{"doc_type": "invoice", "total": %s}' % token).encode(),
+                          headers={"content-type": "application/json"})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "error.invalid_input"
+
+
 @pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "Infinity", "1e309"])
 def test_label_numbers_refuse_non_finite(raw):
     from celerp_labels.service import LabelNumberError, label_number

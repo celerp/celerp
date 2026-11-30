@@ -2191,6 +2191,7 @@ def setup_routes(app):
     # ── CSV import (kept at original URL for backward compat) ─────────────
 
     from ui.routes.csv_import import (
+        finite_float,
         CsvImportSpec, discard_import_csv, resolve_import_csv, _rows_to_csv, stash_import_csv,
         upload_form as _csv_upload_form, validate_cell as _csv_validate_cell,
         stage_tabular_upload, validation_result as _csv_validation_result,
@@ -2206,7 +2207,7 @@ def setup_routes(app):
     _CONTACT_IMPORT_SPEC = CsvImportSpec(
         cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type", "payment_terms"],
         required={"name"},
-        type_map={"credit_limit": float},
+        type_map={"credit_limit": finite_float},
     )
 
     @app.get("/crm/import/contacts")

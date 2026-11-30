@@ -54,7 +54,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from celerp.importers.adapters.base import ArtifactSet, MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports import steps
@@ -67,7 +67,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata
+from celerp.services.money import allocate_pro_rata, money_number
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -296,13 +296,8 @@ def _tax_type(tb: Table, row: dict[str, str], where: str) -> int:
 
 def _ordinary(value: str) -> bool:
     """Whether a field holds nothing a transaction is told apart by: blank, FALSE or zero."""
-    text = normalize(value).replace(",", "")
-    if text in ("", "false", "no"):
-        return True
-    try:
-        return Decimal(text) == 0
-    except InvalidOperation:
-        return False
+    text = normalize(value)
+    return text in ("", "false", "no") or money_number(text) == 0  # money's one reader
 
 
 def _row_type(tb: Table, row: dict[str, str], where: str) -> str:

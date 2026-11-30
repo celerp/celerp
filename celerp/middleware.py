@@ -374,7 +374,7 @@ class OlderStockMiddleware:
             more = message.get("more_body", False)
         body = b"".join(body)
         try:
-            json.loads(body, parse_float=typed_float)
+            json.loads(body, parse_float=typed_float, parse_constant=typed_float)
         except HTTPException as refusal:
             await error_response(Request(scope), refusal.status_code, refusal.detail)(scope, receive, send)
             return

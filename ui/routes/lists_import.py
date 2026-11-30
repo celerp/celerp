@@ -17,6 +17,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    finite_float,
     cell_number,
     CsvImportSpec,
     discard_import_csv,
@@ -43,7 +44,7 @@ from celerp.services.list_behavior import LIST_STATUSES
 _LIST_IMPORT_SPEC = CsvImportSpec(
     cols=["ref_id", "status", "total", "total_weight", "notes"],
     required={"ref_id"},
-    type_map={"total": float, "total_weight": float},
+    type_map={"total": finite_float, "total_weight": finite_float},
 )
 
 

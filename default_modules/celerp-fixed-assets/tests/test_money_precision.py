@@ -218,3 +218,17 @@ async def test_a_reissued_sale_price_the_books_cannot_store_is_refused_naming_it
     await fa.session.commit()
     got = await fa.post(f"/assets/{car}/sale/reissue", {"preview": True, "op_key": "re-p"})
     assert got.status_code == 422 and UNKEPT in refusal_text(got.json()["detail"]), got.text[:300]
+
+
+@pytest.mark.parametrize("text", ["12_50", "1_234.56", "nan", "-Infinity", "1e3", "12 50", "12,50"])
+def test_a_typed_figure_that_is_no_money_number_is_refused_naming_its_field(text):
+    """setup.number reads typed text through money's one reader: it never reads another number."""
+    from fastapi import HTTPException
+
+    from celerp_fixed_assets.setup import number
+
+    with pytest.raises(HTTPException) as refused:
+        number(text, "Price")
+    assert refused.value.detail["message_key"] == "fixed_assets.err_not_number"
+    assert refused.value.detail["params"]["field"] == "Price"
+    assert number("1,234.56", "Price") == Decimal("1234.56") and number(12.5, "Price") == Decimal("12.5")

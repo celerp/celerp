@@ -7,31 +7,28 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import HTTPException
-from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
+from pydantic import BeforeValidator, Field
 from pydantic_core import PydanticCustomError
 
-from celerp.services.money import MAX_AMOUNT, typed_float
+from celerp.services.money import MAX_AMOUNT, money_number, typed_float
 
 _BOUND = float(MAX_AMOUNT)
 # The error a figure no float keeps exactly reads as (error_body.validation_refusal names it).
 UNKEPT = "amount_unkept"
 
 
-_FLOAT = TypeAdapter(float)
-
-
 def _as_typed(v):
-    """A number sent as text, read as typed (money.typed_float) once the float's own syntax takes
-    it; a JSON number's text is read so before the body reaches the schema. Text the float
-    refuses, such as a full-width digit, stays the float's to refuse."""
+    """A number sent as text, read through money's one reader (money.money_number) and kept as
+    typed (money.typed_float); a JSON number's text is read so before the body reaches the schema.
+    Text that is no money number ("12_50", "nan", "1e3", a full-width digit) is refused as the
+    float refuses unparsable text."""
     if not isinstance(v, str):
         return v
+    number = money_number(v)
+    if number is None:
+        raise PydanticCustomError("float_parsing", "Input should be a valid number, unable to parse string as a number")
     try:
-        _FLOAT.validate_python(v)
-    except ValidationError:
-        return v
-    try:
-        return typed_float(v.strip())
+        return typed_float(number)
     except HTTPException:  # money's refusal, read as this field's error
         raise PydanticCustomError(UNKEPT, "a float cannot keep this figure exactly") from None
 

@@ -554,7 +554,7 @@ def _parse_call(call: dict, capabilities: dict, opened: set[str]) -> tuple[str, 
     else:
         try:
             # A figure the model wrote is read as written (money.typed_float), as a request's is.
-            arguments = json.loads(raw_args, parse_float=typed_float)
+            arguments = json.loads(raw_args, parse_float=typed_float, parse_constant=typed_float)
         except HTTPException as exc:
             refused = exc.detail
             error = _agent_error("invalid_arguments", refused["message_key"], refused["message"],

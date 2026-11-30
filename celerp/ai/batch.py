@@ -130,7 +130,7 @@ def parse_extraction(answer: str) -> dict | None:
                     break
     for text in candidates:
         try:
-            parsed = json.loads(text, parse_float=typed_float)  # a figure read as the model wrote it
+            parsed = json.loads(text, parse_float=typed_float, parse_constant=typed_float)  # a figure read as the model wrote it
         except (ValueError, TypeError):
             continue
         if isinstance(parsed, dict):

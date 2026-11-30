@@ -467,17 +467,20 @@ def error_text(r: httpx.Response, fallback: str) -> str:
 
 
 def typed_amount(text) -> float:
-    """An amount typed in a form, read from its text as the API reads a request's
-    (money.typed_float): a figure no float keeps exactly raises the API's refusal naming it
-    (APIError), text that is no number ValueError, as float() would (its syntax judges first)."""
+    """An amount typed in a form, read through money's one reader (money.money_number) and kept
+    as typed (money.typed_float): a figure no float keeps exactly raises the API's refusal naming
+    it (APIError); text that is no money number ("12_50", "nan", "1e3", "12,50") raises
+    ValueError, as the form's own not-a-number refusal answers it. A number already parsed (a
+    JSON body's value, a default 0) is read from its text."""
     from fastapi import HTTPException
 
-    from celerp.services.money import typed_float
+    from celerp.services.money import money_number, typed_float
 
-    typed = str(text).strip()
-    float(typed)
+    number = money_number(text) if isinstance(text, str) else str(text)
+    if number is None:
+        raise ValueError(f"not a money number: {text!r}")
     try:
-        return typed_float(typed)
+        return typed_float(number)
     except HTTPException as refusal:
         raise _api_error(refusal.status_code, {"detail": refusal.detail}, "") from None
 

@@ -17,6 +17,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    finite_float,
     cell_number,
     CsvImportSpec,
     discard_import_csv,
@@ -52,7 +53,7 @@ _SUB_IMPORT_SPEC = CsvImportSpec(
         "tax",
     ],
     required={"name", "frequency", "start_date"},
-    type_map={"shipping": float, "discount": float, "tax": float},
+    type_map={"shipping": finite_float, "discount": finite_float, "tax": finite_float},
 )
 
 

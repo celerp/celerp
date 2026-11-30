@@ -606,7 +606,7 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
 @pytest.mark.parametrize("text, expected", [
     ("1,234.50", Decimal("1234.50")), ("$1,234.50", Decimal("1234.50")), ("-$5.00", Decimal("-5.00")),
     ("Br 1,234.50", Decimal("1234.50")), ("1,234.50 Br", Decimal("1234.50")), ("ETB 10", Decimal("10")),
-    ("(Br 2.00)", Decimal("-2.00")), ("ብር 3.25", Decimal("3.25")), ("1e-05", Decimal("0.00001")), ("", Decimal(0)),
+    ("(Br 2.00)", Decimal("-2.00")), ("ብር 3.25", Decimal("3.25")), ("1 234.50", Decimal("1234.50")), ("", Decimal(0)),
 ])
 def test_an_amount_is_read_with_its_currency_sign_and_separators(text, expected):
     from celerp.importers.adapters.exports.files import amount
@@ -615,7 +615,8 @@ def test_an_amount_is_read_with_its_currency_sign_and_separators(text, expected)
 
 
 @pytest.mark.parametrize("text", ["NaN", "Infinity", "-inf", "1e999999", "9" * 40, "=1+1", "12..5", "Br", "1 2",
-                                  "12,50", "-12,50", "1.234,56", "Br 12,5", "1,23,456.00"])
+                                  "12,50", "-12,50", "1.234,56", "Br 12,5", "1,23,456.00",
+                                  "12_50", "1_234.56", "1e3", "1e-05", "--5", "12 50"])
 def test_an_amount_that_is_not_a_plain_number_in_range_is_refused_by_name(text):
     from celerp.importers.adapters.exports.files import amount, money
 
@@ -766,7 +767,7 @@ def test_an_amount_is_read_exactly_as_printed_and_a_workbooks_binary_fraction_as
     assert money("1.234") == Decimal("1.234") and str(money("1.234")) == "1.234"
     assert money("1,234.5") == Decimal("1234.5")
     assert money("0.30000000000000004") == Decimal("0.3")
-    assert money("1e3") == Decimal(1000) and str(money("1e3")) == "1000"
+    assert str(money("999.9999999999")) == "1000"  # cut to NOISE places, written as places
 
 
 def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):

@@ -266,6 +266,18 @@ def test_typed_float_keeps_a_figure_its_float_reads_back_as(text):
     assert Decimal(repr(typed_float(text))) == Decimal(text)
 
 
+# Typed text that is no money number (money.money_number): an underscore, a non-finite word, an
+# exponent, a grouping other than threes or a decimal comma is never read as another number.
+_NOT_MONEY_TEXT = ("12_50", "1_234.56", "nan", "NaN", "inf", "-Infinity", "1e3", "12 50", "12,50")
+_MONEY_TEXT_READ = {"1,234.56": 1234.56, "1 234.56": 1234.56, "-12.5": -12.5}
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_typed_float_refuses_a_non_finite_json_token(token):
+    """A JSON body's NaN or Infinity token (json.loads parse_constant) is refused as invalid input."""
+    _unstorable(lambda: typed_float(token), "error.invalid_input")
+
+
 def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
     """FiniteFloat reads a string from its text (money.typed_float) and its refusal names the figure."""
     from pydantic import TypeAdapter, ValidationError
@@ -278,9 +290,11 @@ def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
     with pytest.raises(ValidationError) as refused:
         field.validate_python("99999999999999.99")
     assert validation_refusal(refused.value.errors())["params"]["amount"] == "99999999999999.99"
-    for not_a_float in ("５", "1__0", "_1"):  # text the float's own syntax refuses stays refused
+    for not_a_number in ("1__0", "_1", *_NOT_MONEY_TEXT):  # money's one reader judges the text
         with pytest.raises(ValidationError):
-            field.validate_python(not_a_float)
+            field.validate_python(not_a_number)
+    for text, figure in _MONEY_TEXT_READ.items():
+        assert field.validate_python(text) == figure
 
 
 def test_a_form_amount_is_read_as_typed():
@@ -288,9 +302,11 @@ def test_a_form_amount_is_read_as_typed():
     from ui.api_client import APIError, error_message, typed_amount
 
     assert typed_amount("99999999999999.98") == 99999999999999.98
-    for not_a_number in ("abc", "1__0", "_1"):
+    for not_a_number in ("abc", "1__0", "_1", *_NOT_MONEY_TEXT):
         with pytest.raises(ValueError):
             typed_amount(not_a_number)
+    for text, figure in _MONEY_TEXT_READ.items():
+        assert typed_amount(text) == figure
     with pytest.raises(APIError) as refused:
         typed_amount("99999999999999.99")
     assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)

@@ -136,11 +136,13 @@ def money_number(text: str) -> Decimal | None:
     return Decimal(re.sub(r"[,\s]", "", s)) if MONEY_NUMBER.fullmatch(s) else None
 
 
-def typed_float(text: str) -> float:
-    """A number as typed (its text, as a request carries it) as the float that keeps it; a figure
-    no float reads back as exactly is refused naming it, never changed on the way in."""
+def typed_float(text: str | Decimal) -> float:
+    """A number as the float that keeps it: a JSON number token (the JSON grammar judged its text)
+    or the figure money_number read from typed text, never raw typed text itself. A figure no
+    float reads back as exactly, or one that is not finite (a NaN or Infinity token), is refused
+    naming it, never changed on the way in."""
     d = Decimal(text)
-    if d.is_finite() and not _float_keeps(d):
+    if not d.is_finite() or not _float_keeps(d):
         raise unstorable_refusal(d)
     return float(d)
 

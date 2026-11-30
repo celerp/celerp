@@ -22,6 +22,7 @@ import unicodedata
 import zipfile
 import zlib
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import IO, Any, Callable, Collection, Iterator, Mapping
 
@@ -30,7 +31,7 @@ from fastapi import HTTPException
 from openpyxl.utils.exceptions import InvalidFileException
 
 from celerp.accounting_roles import catalog_refusal
-from celerp.services.money import typed_float
+from celerp.services.money import money_number, typed_float
 from ui.i18n import refusal_text, t
 
 
@@ -172,13 +173,14 @@ class CsvImportSpec:
 
 
 def finite_float(value: str) -> float:
-    """The number a cell holds, read as typed (money.typed_float). NaN and infinities are
-    refused like any non-number; a figure no float keeps exactly raises money's refusal
-    naming it (HTTPException), never stored short."""
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"{value!r} is not a finite number")
-    return typed_float(value.strip())
+    """The number a cell holds, read through money's one reader (money.money_number) and kept as
+    typed (money.typed_float). Text that is no money number (NaN, infinities, "12_50", "1e3") is
+    refused like any non-number (ValueError); a figure no float keeps exactly raises money's
+    refusal naming it (HTTPException), never stored short."""
+    number = money_number(value)
+    if number is None:
+        raise ValueError(f"{value!r} is not a number")
+    return typed_float(number)
 
 
 def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
@@ -822,7 +824,9 @@ def _grid(header: list[str], lines: list[list[str]]) -> tuple[list[str], list[di
 
 def _stringify(value: Any) -> str:
     """Render an xlsx cell value the way the CSV path sees it: integral numbers
-    without a trailing ``.0``, dates as ISO, everything else as its string."""
+    without a trailing ``.0``, a fraction as its shortest exact digits written out (0.00001,
+    never the float's 1e-05, which money's reader refuses as typed text), dates as ISO,
+    everything else as its string."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -830,7 +834,7 @@ def _stringify(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
-        return str(int(value)) if value.is_integer() else repr(value)
+        return str(int(value)) if value.is_integer() else format(Decimal(repr(value)), "f")
     if isinstance(value, datetime.datetime):
         if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
             return value.date().isoformat()

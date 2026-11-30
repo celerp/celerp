@@ -431,3 +431,16 @@ async def test_no_importer_stores_a_line_amount_under_a_key_no_reader_takes():
                  for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
                  if written.search(line)]
     assert offenders == []
+
+
+@pytest.mark.parametrize("figure", ["12_50", "nan", "1e3", "12,50"])
+async def test_a_figure_in_the_file_that_is_no_number_refuses_its_document_naming_it(figure):
+    """A non-blank figure that is no money number refuses its document naming it, never read as
+    blank (a total of 0, or the whole total owed)."""
+    from ui.routes import docs_import
+
+    doc = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-1", "total": "100",
+                                         "amount_outstanding": figure}])[("invoice", "N-1")]
+    assert f'"{figure}"' in doc["refusal"]
+    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}])
+    assert kept[("invoice", "N-2")]["total"] == 1234.56

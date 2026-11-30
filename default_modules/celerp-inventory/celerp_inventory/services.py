@@ -2927,11 +2927,14 @@ def _to_float(val) -> float | None:
 
 
 def import_price(text: str) -> float:
-    """A price cell's figure as typed (finite_float), held to money's storage check
-    (to_stored_float): a figure past the books' bound is refused naming it at its cell, as one no
-    float keeps exactly is, never later as a worked-out amount without its row."""
-    finite_float(text)
-    return to_stored_float(Decimal(text.strip()), shown=text.strip())
+    """A price cell's figure read through money's one reader (money.money_number; text that is no
+    money number raises ValueError), held to money's storage check (to_stored_float): a figure
+    past the books' bound is refused naming it at its cell, as one no float keeps exactly is,
+    never later as a worked-out amount without its row."""
+    number = money_number(text)
+    if number is None:
+        raise ValueError(f"{text!r} is not a number")
+    return to_stored_float(number, shown=text.strip())
 
 
 def parse_import_money(value, currency: str, *, stated_currency: str | None = None) -> tuple[float | None, str | None]:
