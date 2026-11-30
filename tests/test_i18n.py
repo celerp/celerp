@@ -755,7 +755,7 @@ def test_no_punctuation_only_translations():
 # URLs, the backup-file name) are code, not prose, and must survive verbatim in
 # every locale.
 _LITERAL_PATTERNS = [
-    re.compile(r"https?://[^\s]+"),                          # URLs
+    re.compile(r"https?://[^\s()]*[^\s().,;:!?]"),           # URLs, without the sentence punctuation after them
     re.compile(r"/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-{}]+)+"),  # multi-segment routes
     re.compile(r"--[a-z][a-z0-9-]+"),                        # long CLI flags
     re.compile(r"\b[a-z_]+\.[a-z_]+:[a-z_]+\b"),             # module:app targets

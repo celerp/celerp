@@ -540,7 +540,7 @@ def test_xero_trial_balances_without_a_year_end_use_the_company_fiscal_year(tmp_
         on = date.fromisoformat(page["params"]["date"])
         assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
     rows = [r for r in XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage if r.source_type == xero.YEAR_END]
-    assert len(rows) == 1 and "January 1" in rows[0].note and "Settings" in rows[0].note, rows
+    assert len(rows) == 1 and "January 1" in rows[0].note and "Settings after the import" in rows[0].note, rows
 
 
 def test_xero_year_end_wins_over_the_company_fiscal_year(tmp_path, books):
@@ -1005,6 +1005,7 @@ def test_xero_snapshot_of_another_kind_or_without_its_organisation_refused(tmp_p
         read_xero(_artifacts(tmp_path, payload))
     assert str(refused.value) == t("migration.err_xero_snapshot_field", resource="Organisation", index=1,
                                    field="Organisations")
+    assert "https://github.com/celerp/celerp/issues" in str(refused.value), "Xero returns the same record on a fresh read"
 
 
 def test_xero_snapshot_amount_past_the_money_limit_refused(tmp_path, books):

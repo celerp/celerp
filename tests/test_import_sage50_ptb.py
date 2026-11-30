@@ -245,8 +245,9 @@ def test_ptb_trial_balance_reconciles(tmp_path):
     tables = build.company()
     [first] = [r for r in tables["JrnlRow"].records if r["PostOrder"] == 6 and r["RowNumber"] == 1]
     first["Amount"] = Decimal("251.00")
-    assert _refusal(tmp_path, build.ptb(tables)) == t(
-        "migration.err_ptb_unbalanced", reference="GJ1", date="2025-02-10", difference="1.00")
+    refusal = _refusal(tmp_path, build.ptb(tables))
+    assert refusal == t("migration.err_ptb_unbalanced", reference="GJ1", date="2025-02-10", difference="1.00")
+    assert "https://github.com/celerp/celerp/issues" in refusal, "a transaction Sage 50 shows balanced was misread, not wrong in Sage 50"
 
 
 @pytest.mark.asyncio

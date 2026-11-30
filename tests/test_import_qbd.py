@@ -610,8 +610,9 @@ def test_qbd_transaction_not_balancing_refused(tmp_path, monkeypatch):
     tables = company_rows()
     tables["abmc_invoice_lineitem"].remove(_line(tables, "abmc_invoice_lineitem", 100, 15))
     tables["abmc_account_internal"][5]["ending_balance_amt"] = Decimal(0)
-    assert _refusal(tmp_path, monkeypatch, tables) == t(
-        "migration.err_qbd_unbalanced", transactions="1001 (2026-01-10, 500.00)")
+    refusal = _refusal(tmp_path, monkeypatch, tables)
+    assert refusal == t("migration.err_qbd_unbalanced", transactions="1001 (2026-01-10, 500.00)")
+    assert "https://github.com/celerp/celerp/issues" in refusal, "QuickBooks keeps transactions balanced, so Verify Data may find nothing"
 
 
 def test_qbd_balance_not_matching_file_refused(tmp_path, monkeypatch):
@@ -619,9 +620,10 @@ def test_qbd_balance_not_matching_file_refused(tmp_path, monkeypatch):
     naming the account and both balances: a missed or misread record never imports silently."""
     tables = company_rows()
     _line(tables, "abmc_bill_lineitem", 102, 17)["account_id"] = 16
-    assert _refusal(tmp_path, monkeypatch, tables) == t(
-        "migration.err_qbd_balance_mismatch",
-        accounts="Utilities (posted 120.00, QuickBooks 0.00); Utilities:Water (posted 0.00, QuickBooks 120.00)")
+    refusal = _refusal(tmp_path, monkeypatch, tables)
+    assert refusal == t("migration.err_qbd_balance_mismatch",
+                        accounts="Utilities (posted 120.00, QuickBooks 0.00); Utilities:Water (posted 0.00, QuickBooks 120.00)")
+    assert "https://github.com/celerp/celerp/issues" in refusal, "a misread record is not something Verify Data can fix"
 
 
 def test_qbd_accounts_named_alike_keep_separate_codes(tmp_path, monkeypatch):

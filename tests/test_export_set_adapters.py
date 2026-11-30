@@ -488,3 +488,4 @@ def test_a_contact_in_an_unknown_currency_is_refused_by_name():
     with pytest.raises(ScanError) as refused:
         check_precision(book, "migration.err_export_currency")
     assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")
+    assert "export it again" in str(refused.value) and "https://github.com/celerp/celerp/issues" in str(refused.value), "a real code the source exports gets a way out besides a new export"
