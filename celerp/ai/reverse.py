@@ -191,6 +191,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
+    ('DELETE', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:POST /connectors/stripe/balance-moves/{txn_id}/reconciled',
+    ('POST', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled',
     # Turning Stripe sync off releases the claim; the card payments link stays.
     ('POST', '/connectors/stripe/connect'): 'tool:DELETE /connectors/{connector_name}/credentials',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',

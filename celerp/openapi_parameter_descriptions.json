@@ -30,6 +30,9 @@
     "path:connector_name": "Connector name identifying the external integration.",
     "query:force": "Disconnect even when the store's webhooks cannot be confirmed removed."
   },
+  "DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
   "DELETE /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."
   },
@@ -994,6 +997,9 @@
   },
   "POST /connectors/woocommerce/orders/{order_id}/import-next": {
     "path:order_id": "WooCommerce order ID."
+  },
+  "POST /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
   },
   "POST /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."

@@ -724,6 +724,63 @@ async def test_balance_move_not_posted_is_listed_until_marked(stripe_company, ac
     assert await _balance(co, stripe_bank) == 0
 
 
+async def test_balance_move_marked_reconciled_stays_marked_until_undone(
+        stripe_company, accounting_running, monkeypatch):
+    from datetime import timedelta
+    co = stripe_company
+    await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [balance_txn("txn_t", 9000, FEE, kind="topup")]
+    assert (await sync(co, "journals")).ok
+
+    url, vals = _action(await _card(co), _text("connectors.attention_mark_reconciled"))
+    assert url == "/settings/connectors/stripe/attention/txn_t/reconciled"
+    marked = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert marked.status_code == 200 and _text("connectors.stripe_balance_reconciled") in marked.text, marked.text
+
+    await runs_earlier(co, timedelta(days=20))
+    again = await sync(co, "journals")
+    assert again.ok and [(e["id"], e.get("reconciled")) for e in again.attention] == [("txn_t", True)]
+
+    undone = await co.ui.delete(url, headers={"HX-Request": "true"})
+    assert undone.status_code == 200 and _text("connectors.attention_mark_reconciled") in undone.text
+    after = await sync(co, "journals")
+    assert [(e["id"], e.get("reconciled")) for e in after.attention] == [("txn_t", False)]
+
+
+async def test_card_totals_the_listed_moves_not_yet_recorded_per_currency(
+        stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [balance_txn("txn_t", 9000, FEE, kind="topup"),
+                                     {**balance_txn("txn_a", -700, FEE, kind="adjustment"), "source": "ch_1"}]
+    assert (await sync(co, "journals")).ok
+
+    def total(n, amount):
+        return _text("connectors.stripe_balance_unrecorded_total", n=n, total=amount, currency="USD")
+
+    card = html.unescape(await _card(co))
+    assert total(2, "83.00") in card, card
+    url, vals = _action(await _card(co), _text("connectors.attention_mark_reconciled"))
+    marked = html.unescape((await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).text)
+    left = total(1, "-7.00") if url.endswith("txn_t/reconciled") else total(1, "90.00")
+    assert 'hx-swap-oob="true"' in marked and left in marked, marked
+    assert left in html.unescape(await _card(co))
+
+
+async def test_balance_move_mark_refused_for_a_move_not_waiting_on_a_person(
+        stripe_company, accounting_running, monkeypatch):
+    co = stripe_company
+    await _setup(co, monkeypatch)
+    assert (await _books(co, stripe_deposit_account=None)).status_code == 200
+    co.relay.balance_transactions = [balance_txn("txn_f", -300, FEE, kind="stripe_fee")]
+    assert (await sync(co, "journals")).ok
+    not_listed = _text("connectors.stripe_balance_not_listed")
+    for txn_id, status in (("txn_f", 409), ("txn_none", 404)):
+        r = await co.api.post(f"/connectors/stripe/balance-moves/{txn_id}/reconciled",
+                              headers=co.headers, json={"signature": txn_id})
+        assert r.status_code == status and _message(r) == not_listed, r.text
+
+
 async def test_balance_fee_refused_is_retried_from_what_was_kept(stripe_company, accounting_running, monkeypatch):
     co = stripe_company
     stripe_bank, _operating = await _setup(co, monkeypatch)

@@ -4480,7 +4480,19 @@ async def set_woocommerce_order_reconciled(
 ) -> dict:
     """Mark (signature) or unmark (None) a WooCommerce order on the connector's
     attention list as reconciled by hand. Returns {"entry": <updated entry>}."""
-    path = f"/connectors/woocommerce/orders/{order_id}/reconciled"
+    return await _set_reconciled(token, f"/connectors/woocommerce/orders/{order_id}/reconciled", signature)
+
+
+async def set_stripe_balance_move_reconciled(
+    token: str, txn_id: str, signature: str | None
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe balance move on the connector's
+    attention list as recorded by hand. Returns {"entry": <updated entry>}."""
+    return await _set_reconciled(token, f"/connectors/stripe/balance-moves/{txn_id}/reconciled", signature)
+
+
+async def _set_reconciled(token: str, path: str, signature: str | None) -> dict:
+    """Mark (POST with the signature the person saw) or unmark (DELETE) one attention entry."""
     async with _api_client(token) as c:
         if signature is None:
             return _raise(await c.delete(path)).json()

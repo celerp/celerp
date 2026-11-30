@@ -633,7 +633,9 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
         common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
         if entry.get("reconciled"):
             action = Span(
-                " ", Em(t("connectors.attention_reconciled", lang)), " ",
+                # A Stripe balance move never changes, so its mark has no "until it changes".
+                " ", Em(t("connectors.stripe_balance_reconciled" if platform == "stripe"
+                          else "connectors.attention_reconciled", lang)), " ",
                 Button(t("btn.undo", lang), cls="btn btn--xs btn--outline",
                        hx_delete=url, **common),
             )
@@ -691,6 +693,7 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
         # A store connector holds orders; the Celerp connector holds any record it sends.
         P(t("connectors.attention_header_records" if platform == "celerp"
             else "connectors.attention_header", lang), cls="settings-section-title"),
+        _stripe_unrecorded_totals(open_entries, lang) if platform == "stripe" else Span(),
         Ul(*[_attention_item(platform, e, lang) for e in open_entries]) if open_entries else Span(),
         Details(
             Summary(t("connectors.attention_reconciled_header", lang, n=len(reconciled)),
@@ -700,6 +703,28 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
         id=_ATTENTION_ID,
         cls="connector-attention",
     )
+
+
+_STRIPE_TOTALS_ID = "stripe-unrecorded-totals"
+
+
+def _stripe_unrecorded_totals(open_entries: list[dict], lang: str, **attrs) -> FT:
+    """One line per currency for the Stripe balance moves listed for a person to record and
+    not yet marked reconciled: how many, and what they add to or take from the Stripe balance
+    that the books do not show yet."""
+    from celerp.services.payments import from_stripe_amount
+
+    totals: dict[str, list[int]] = {}
+    for e in open_entries:
+        move = e.get("move")
+        if move and e.get("signature"):
+            n_net = totals.setdefault(str(move["currency"]).upper(), [0, 0])
+            n_net[0] += 1
+            n_net[1] += int(move["net"])
+    return Div(*[P(t("connectors.stripe_balance_unrecorded_total", lang, n=n, currency=currency,
+                     total=f"{'-' if net < 0 else ''}{from_stripe_amount(abs(net), currency)}"),
+                   cls="text-muted")
+                 for currency, (n, net) in sorted(totals.items())], id=_STRIPE_TOTALS_ID, **attrs)
 
 
 def _connector_status_view(
@@ -2151,26 +2176,34 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. Only WooCommerce orders carry this action."""
+        re-render it. WooCommerce orders and the Stripe balance moves Celerp does not post
+        carry this action."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
         if (r := await _check_permission(request, "manage_integrations")):
             return r
-        if platform != "woocommerce":
+        from ui import api_client
+        setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
+                  "stripe": api_client.set_stripe_balance_move_reconciled}.get(platform)
+        if setter is None:
             return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
-
-        from ui.api_client import APIError, set_woocommerce_order_reconciled
 
         lang = get_lang(request)
         signature = str((await request.form()).get("signature", "")).strip() if mark else None
         try:
-            result = await set_woocommerce_order_reconciled(token, record_id, signature)
-        except APIError as exc:
+            result = await setter(token, record_id, signature)
+        except api_client.APIError as exc:
             entries = await _attention(_request_company_id(request), platform)
             entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
-            return _attention_item(platform, entry, lang, error=str(exc.detail))
-        return _attention_item(platform, result["entry"], lang)
+            return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
+        item = _attention_item(platform, result["entry"], lang)
+        if platform != "stripe":
+            return item
+        # The mark changes what the Stripe balance holds beyond the books, so redraw its totals.
+        entries = await _attention(_request_company_id(request), platform)
+        return item, _stripe_unrecorded_totals(
+            [e for e in entries if not e.get("reconciled")], lang, hx_swap_oob="true")
 
     @app.post("/settings/connectors/{platform}/attention/{record_id}/import-next")
     async def connector_import_next(request: Request, platform: str, record_id: str):

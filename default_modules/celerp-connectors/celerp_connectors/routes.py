@@ -881,12 +881,36 @@ def _set_held_order_decision(entry: dict, *, reconciled: bool = False, import_ne
         entry["import_next"] = import_next
 
 
+async def _mark_attention_entry(
+    session: AsyncSession, company_id, platform: str, entity: str, record_id: str,
+    signature: str | None, *, unsigned, changed, missing,
+) -> dict:
+    """Mark (signature) or unmark (None) one entry of a connector's attention list as
+    reconciled by hand, in the caller's transaction, under the company lock the sync takes.
+    Refused with ``unsigned`` for an entry that clears by itself, ``changed`` when the record
+    changed since the person saw it, and ``missing`` when it is no longer on the list."""
+    from celerp.connectors.sync_runner import update_attention_entry
+    from celerp.services.company_lock import lock_company
+    await lock_company(session, uuid.UUID(str(company_id)))
+
+    def _apply(entry: dict) -> None:
+        if not entry.get("signature"):
+            raise HTTPException(status_code=409, detail=unsigned)
+        if signature is not None and entry["signature"] != signature:
+            raise HTTPException(status_code=409, detail=changed)
+        _set_held_order_decision(entry, reconciled=signature is not None)
+
+    entry = await update_attention_entry(session, str(company_id), platform, entity, record_id, _apply)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=missing)
+    return entry
+
+
 async def _set_order_reconciled(
     session: AsyncSession, company_id, order_id: str, signature: str | None, actor_id,
 ) -> dict:
     """Mark (signature) or unmark (None) one WooCommerce order on the attention
     list as reconciled by hand, on the list and on the order together."""
-    from celerp.connectors.sync_runner import update_attention_entry
     require_on(await company_settings(company_id), "celerp-docs")
     from celerp_docs.doc_service import (
         WooCommerceReconciliationChanged,
@@ -895,24 +919,11 @@ async def _set_order_reconciled(
 
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    from celerp.services.company_lock import lock_company
-    await lock_company(session, uuid.UUID(str(company_id)))
-
-    def _apply(entry: dict) -> None:
-        if not entry.get("signature"):
-            raise HTTPException(
-                status_code=409,
-                detail=t("error.order_clears_itself"),
-            )
-        if signature is not None and entry["signature"] != signature:
-            raise HTTPException(status_code=409, detail=_order_changed())
-        _set_held_order_decision(entry, reconciled=signature is not None)
-
-    entry = await update_attention_entry(
-        session, str(company_id), "woocommerce", SyncEntity.ORDERS.value, order_id, _apply
+    entry = await _mark_attention_entry(
+        session, company_id, "woocommerce", SyncEntity.ORDERS.value, order_id, signature,
+        unsigned=t("error.order_clears_itself"), changed=_order_changed(),
+        missing=t("error.order_no_attention"),
     )
-    if entry is None:
-        raise HTTPException(status_code=404, detail=t("error.order_no_attention"))
     try:
         # An order whose number another record holds was never imported: the list holds its mark.
         if not entry.get("number_held"):
@@ -1002,6 +1013,46 @@ async def unmark_order_reconciled(
 ) -> dict:
     """Undo a mark: the order needs reconciliation again."""
     return await _set_order_reconciled(session, company_id, order_id, None, user.id)
+
+
+async def _set_stripe_balance_move_reconciled(
+    session: AsyncSession, company_id, txn_id: str, signature: str | None,
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe balance move the sync listed for a person
+    to record. The list is the only place the mark lives: nothing was posted for the move."""
+    not_listed = refusal("connectors.stripe_balance_not_listed",
+                         "This Stripe balance move is not waiting to be marked reconciled. "
+                         "Select Try again to see where it stands.")
+    entry = await _mark_attention_entry(
+        session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
+        unsigned=not_listed, changed=not_listed, missing=not_listed,
+    )
+    await session.commit()
+    return {"entry": entry}
+
+
+@router.post("/stripe/balance-moves/{txn_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Mark a Stripe balance move Celerp does not post as recorded by hand, after recording it in the books.")
+async def mark_stripe_balance_move_reconciled(
+    txn_id: str,
+    payload: ReconciledRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A person recorded this Stripe balance move in the books; the list keeps it under
+    Reconciled."""
+    return await _set_stripe_balance_move_reconciled(session, company_id, txn_id, payload.signature)
+
+
+@router.delete("/stripe/balance-moves/{txn_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Clear the reconciled mark of a Stripe balance move so it needs recording again.")
+async def unmark_stripe_balance_move_reconciled(
+    txn_id: str,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Undo a mark: the balance move needs recording again."""
+    return await _set_stripe_balance_move_reconciled(session, company_id, txn_id, None)
 
 
 @router.get("/{connector_name}/first-sync/preview", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connected store or app would bring in and send out, before it starts.")
