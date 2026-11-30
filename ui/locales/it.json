@@ -4179,6 +4179,7 @@
   "migration.err_export_account_missing": "Il libro mastro registra su conti assenti dal piano dei conti: {accounts}. Esporta di nuovo il piano includendo i conti archiviati (archived).",
   "migration.err_export_precision": "{where}: {value} ha più cifre decimali di quelle previste per {currency} ({places}). Verifica che la contabilità sia tenuta in {currency}.",
   "migration.err_export_currency": "{where} è in {currency}, una valuta che Celerp non riconosce, quindi questi libri non possono essere importati. Verifica che il file non sia stato modificato dopo l'esportazione.",
+  "migration.err_xero_currency": "{where} è in {currency}, una valuta che Celerp non riconosce, quindi questi libri non possono essere importati. Cambia la sua valuta in Xero, poi leggi di nuovo i libri da Xero.",
   "migration.err_export_no_base": "Il libro mastro non contiene registrazioni nella valuta base, quindi non è possibile determinarla.",
   "migration.err_export_tb_year_end": "Nessun {label} alla data {dates}. Aggiungi un bilancio di verifica all'ultimo giorno di ogni esercizio e all'ultima data del libro mastro, ciascuno dal primo giorno del suo esercizio.",
   "migration.err_export_aged_stale": "{label} è al {as_at}, prima dell'ultima data del mastro, {last}. Generalo di nuovo al {last}.",

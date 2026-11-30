@@ -53,6 +53,8 @@ class BookSourceAdapter:
     key: str
     display_name: str
     accepts_key: str
+    # The refusal for a record in a currency Celerp does not know, saying how to fix it at the source.
+    currency_refusal = "migration.err_export_currency"
     read: Callable[[ArtifactSet], Book]            # the source's reader
     matches: Callable[[ArtifactSet], bool]         # whether the uploaded file is laid out as this source's
     artifact_specs: tuple[ArtifactSpec, ...]       # the source's one native file
@@ -77,7 +79,7 @@ class BookSourceAdapter:
         """The set's books as the decisions read them, every amount checked against its currency.
         A source that asks a question reads its answer here."""
         book = self.read(artifacts)
-        steps.check_precision(book)
+        steps.check_precision(book, self.currency_refusal)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
@@ -148,7 +150,7 @@ class ChosenCurrencyAdapter(BookSourceAdapter):
         currency = decisions.mappings.get(CURRENCY_QUESTION)
         book = self.read_in(artifacts[0], currency)
         if currency:
-            steps.check_precision(book)
+            steps.check_precision(book, self.currency_refusal)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
@@ -173,6 +175,7 @@ class XeroAdapter(BookSourceAdapter):
     key = xero.SOURCE_SYSTEM
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
+    currency_refusal = "migration.err_xero_currency"
     skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS}
 
     notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note"}

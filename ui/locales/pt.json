@@ -4179,6 +4179,7 @@
   "migration.err_export_account_missing": "O razão lança em contas que o plano de contas não lista: {accounts}. Exporte o plano novamente incluindo as contas arquivadas (archived).",
   "migration.err_export_precision": "{where}: {value} tem mais casas decimais do que {currency} permite ({places}). Confirme se a contabilidade é mantida em {currency}.",
   "migration.err_export_currency": "{where} está em {currency}, uma moeda que o Celerp não reconhece, por isso estes livros não podem ser importados. Verifique se o arquivo não foi alterado desde que foi exportado.",
+  "migration.err_xero_currency": "{where} está em {currency}, uma moeda que o Celerp não reconhece, por isso estes livros não podem ser importados. Altere a moeda no Xero e leia novamente os livros do Xero.",
   "migration.err_export_no_base": "O razão não tem lançamentos na moeda base, então ela não pode ser determinada.",
   "migration.err_export_tb_year_end": "Nenhum {label} tem a data {dates}. Adicione um balancete no último dia de cada exercício e na última data do razão, cada um a partir do primeiro dia do seu exercício.",
   "migration.err_export_aged_stale": "{label} está em {as_at}, antes da última data do razão, {last}. Gere novamente em {last}.",

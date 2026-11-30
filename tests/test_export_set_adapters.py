@@ -483,8 +483,8 @@ def test_a_contact_in_an_unknown_currency_is_refused_by_name():
     from celerp.importers.adapters.exports.book import Book, Contact
     from celerp.importers.adapters.exports.steps import check_precision
     book = Book("Xero", base="GBP", contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
-    check_precision(book)
+    check_precision(book, "migration.err_export_currency")
     book.contacts["Zed"] = Contact("Zed", {"supplier"}, currency="ZZZ")
     with pytest.raises(ScanError) as refused:
-        check_precision(book)
+        check_precision(book, "migration.err_export_currency")
     assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")

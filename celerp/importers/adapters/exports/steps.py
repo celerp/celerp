@@ -102,14 +102,14 @@ def refuse_stale_aged(book: Book, label: str, as_at: date) -> None:
         raise ScanError(t("migration.err_export_aged_stale", label=label, as_at=show(as_at), last=show(last)))
 
 
-def check_precision(book: Book) -> None:
+def check_precision(book: Book, currency_refusal: str) -> None:
     """Every amount the set states fits the minor units of its currency: each is imported as the
     source printed it, never rounded to fit, in a currency Celerp knows. One that does not
-    refuses the set by name."""
+    refuses the set by name; *currency_refusal* is the source's message for an unknown currency."""
     def fits(value: Decimal | None, currency: str, where: str) -> None:
         currency = currency or book.base
         if currency not in KNOWN_CURRENCY_CODES:
-            raise ScanError(t("migration.err_export_currency", where=where, currency=currency))
+            raise ScanError(t(currency_refusal, where=where, currency=currency))
         if value is not None and value != round_money(value, currency):
             raise ScanError(t("migration.err_export_precision", where=where, value=f"{value:,f}", currency=currency,
                               places=currency_dp(currency)))

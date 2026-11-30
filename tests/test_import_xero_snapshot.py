@@ -1153,7 +1153,7 @@ def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, b
 ], ids=["invoice", "base", "contact"])
 def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, damage):
     """A currency code Celerp does not know is refused naming the record that carries it, never
-    carried into the import."""
+    carried into the import, and the refusal says to change it in Xero: there is no file."""
     from celerp.importers.adapters.base import MigrationDecisions, ScanError
     from celerp.importers.adapters.exports.adapter import XeroAdapter
     from celerp.importers.schema import CIFMode
@@ -1161,7 +1161,8 @@ def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, d
     damage(payload)
     with pytest.raises(ScanError) as refused:
         XeroAdapter().build_manifest(_artifacts(tmp_path, payload), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-    tail = t("migration.err_export_currency", where="", currency="ZZZ").strip()
+    tail = t("migration.err_xero_currency", where="", currency="ZZZ").strip()
+    assert "Xero" in tail and "file" not in tail
     where = str(refused.value).removesuffix(tail).strip()
     assert str(refused.value).endswith(tail) and where
     if _first_invoice(payload)["CurrencyCode"] == "ZZZ":
