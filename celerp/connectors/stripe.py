@@ -438,6 +438,10 @@ class StripeConnector(ConnectorBase):
         company_id = ctx.company_id
         kind, object_id = obj.get("object"), str(obj["id"])
         label = str(obj.get("number") or object_id)
+        if kind in ("invoice", "credit_note") and (obj.get("lines") or {}).get("has_more"):
+            # Stripe embeds only the first lines; the rest are read page by page.
+            obj = {**obj, "lines": {"object": "list", "has_more": False,
+                                    "data": await self._list(f"{_RESOURCE_OF[kind]}/{object_id}/lines")}}
         try:
             if kind == "customer":
                 result.record(await _upsert.update_contact_from_stripe(company_id, obj))

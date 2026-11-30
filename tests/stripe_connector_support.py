@@ -149,6 +149,8 @@ class StripeRelay:
         self.subscription_period_end: dict[str, int] = {}
         self.company_id: str | None = None
         self.page_size: int | None = None  # list pages as Stripe does: this many, then has_more
+        # An invoice's or credit note's every line, where the object embeds only the first.
+        self.lines: dict[str, list[dict]] = {}
 
     # -- the account's objects ------------------------------------------------
     def add(self, *objs: dict) -> None:
@@ -221,6 +223,22 @@ class StripeRelay:
                                                         "message": "Stripe has no such object."}})
         return httpx.Response(200, json=obj)
 
+    def _lines(self, request, resource: str, object_id: str):
+        """One page of an invoice's or credit note's lines, ``limit`` at a time."""
+        self.requests.append(request)
+        if forced := self._forced(request):
+            return forced
+        obj = self.objects.get(object_id)
+        if obj is None:
+            return httpx.Response(404, json={"detail": {"code": "object_missing",
+                                                        "message": "Stripe has no such object."}})
+        data = self.lines.get(object_id) or obj["lines"]["data"]
+        if after := request.url.params.get("starting_after"):
+            data = data[[li["id"] for li in data].index(after) + 1:]
+        limit = int(request.url.params.get("limit", 10))
+        return httpx.Response(200, json={"object": "list", "data": data[:limit],
+                                         "has_more": len(data) > limit})
+
     def _adopt(self, request):
         self.requests.append(request)
         body = json.loads(request.content)
@@ -284,6 +302,8 @@ class StripeRelay:
                                              else self._list(r, resource)))
         self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>[a-z_]+)/(?P<object_id>[A-Za-z0-9_]+)$").mock(
             side_effect=self._one)
+        self.mock.get(url__regex=rf"^{re.escape(API)}/(?P<resource>invoices|credit_notes)/"
+                                 r"(?P<object_id>[A-Za-z0-9_]+)/lines(\?.*)?$").mock(side_effect=self._lines)
         self.mock.post(f"{RELAY}/connectors/stripe/adopt").mock(side_effect=self._adopt)
         self.mock.post(url__regex=rf"^{re.escape(RELAY)}/connectors/stripe/subscriptions/(?P<sub_id>sub_\w+)"
                                   r"/cancel-at-period-end$").mock(
