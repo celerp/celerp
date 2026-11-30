@@ -32630,5 +32630,16 @@
     "tests/test_import_xero_snapshot.py::test_xero_refusal_shown_and_read_kept_until_lifted[relay 400-refusal2-shown2]": 1.1482919158879668,
     "tests/test_import_xero_snapshot.py::test_xero_refusal_shown_and_read_kept_until_lifted[relay busy 503-refusal4-]": 0.769570967182517,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_in_an_unknown_currency_refused_by_name[base]": 0.10783798096235842,
-    "tests/test_import_xero_snapshot.py::test_xero_snapshot_in_an_unknown_currency_refused_by_name[invoice]": 0.19919298205059022
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_in_an_unknown_currency_refused_by_name[invoice]": 0.19919298205059022,
+    "tests/test_export_set_adapters.py::test_a_contact_in_an_unknown_currency_is_refused_by_name": 0.04853116301819682,
+    "tests/test_import_xero_snapshot.py::test_xero_read_before_a_future_dated_record_migrates": 74.45141102105845,
+    "tests/test_import_xero_snapshot.py::test_xero_read_mid_year_equals_xero_at_the_read_and_the_latest_record": 0.2422217648709193,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_in_an_unknown_currency_refused_by_name[contact]": 0.2462995380628854,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_hold_when_the_read_resumes_the_next_day": 0.005100007983855903,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-06-01-dates0]": 0.005108029930852354,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-15-dates1]": 0.004929461982101202,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-20-dates2]": 0.0048859259113669395,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2025-12-31-dates3]": 0.00484894891269505,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balance_dates_reach_the_latest_record[2026-01-10-dates4]": 0.004839561996050179,
+    "tests/test_import_xero_snapshot.py::test_xero_trial_balances_without_a_year_end_refused_by_name": 0.22495161602273583
 }
