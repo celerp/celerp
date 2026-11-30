@@ -463,10 +463,11 @@ async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, 
 
 
 async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, real_client, relay, data_dir, books):
-    """A read made during a financial year reads one more trial balance, at the read or at the
-    latest record when one is dated after the read (here on the year end, read once): the bank
-    transfers since the last year end (counted, never posted from the records) are corrected,
-    so the imported balances equal Xero's at that date and at every year end before it."""
+    """A read made during a financial year reads one more trial balance at the read, and one at
+    the latest record when that is dated after the read (here on the year end, read once): the
+    bank transfers since the last year end (counted, never posted from the records) are
+    corrected, so the imported balances equal Xero's at the read, at the latest record and at
+    every year end before them."""
     from celerp.importers.adapters.exports.xero import read_xero
     from celerp.services import migration_scan_store as store
     boss, _, headers = await _company_owner(real_engine)
@@ -476,17 +477,22 @@ async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, rea
     done = await _run_out(real_client, fetch_id, headers, datetime(2025, 12, 15, 12, tzinfo=timezone.utc))
     assert done["status"] == "done", done
     assert [p["date"] for r, p in relay.reads if r == "Reports/TrialBalance"] == ["2023-12-31", "2024-12-31",
-                                                                                  "2025-12-31"]
+                                                                                  "2025-12-15", "2025-12-31"]
     assert relay.reads == _every_read(books, read_on)
     assert any(j.source == "Bank Transfer" and date(2025, 1, 1) <= j.on <= read_on for j in books.journals)
     book = read_xero(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts)
-    for on in (date(2023, 12, 31), date(2024, 12, 31), last):
-        held: dict[str, Decimal] = defaultdict(Decimal)
-        for j in book.journals:
-            if j.date <= on:
-                for ln in j.lines:
-                    held[ln.account] += ln.amount
-        assert {c: v for c, v in held.items() if v} == {c: v for c, v in books.balances(on).items() if v}, on
+    for on in (date(2023, 12, 31), date(2024, 12, 31), read_on, last):
+        assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
+
+
+def _held(book, on: date) -> dict[str, Decimal]:
+    """Each account's balance in the imported ledger at *on*, zero balances left out."""
+    held: dict[str, Decimal] = defaultdict(Decimal)
+    for j in book.journals:
+        if j.date <= on:
+            for ln in j.lines:
+                held[ln.account] += ln.amount
+    return {c: v for c, v in held.items() if v}
 
 
 async def test_xero_read_before_a_future_dated_record_migrates(real_engine, monkeypatch, tmp_path, books):
@@ -502,15 +508,41 @@ async def test_xero_read_before_a_future_dated_record_migrates(real_engine, monk
     _passing(run)
 
 
+def test_xero_read_mid_year_equals_xero_at_the_read_and_the_latest_record(tmp_path, books):
+    """Two trial balances in one financial year (the read, then a record dated after it) are
+    both that year so far: the imported balances equal Xero's at each, bank transfers since
+    the last year end included."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    read_on, last = date(2025, 12, 15), max(j.on for j in books.journals)
+    read = build.pages(books, read_on)
+    assert [p["params"]["date"] for p in read["Reports/TrialBalance"]][-2:] == [read_on.isoformat(), last.isoformat()]
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books, read=read)))
+    for on in (read_on, last):
+        assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
+
+
+def test_xero_trial_balances_without_a_year_end_refused_by_name(tmp_path, books):
+    """Trial balances say which financial year they belong to only through the organisation's
+    year end: a snapshot holding them without it is refused, naming the field."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    payload["pages"]["Organisation"][0]["body"]["Organisations"][0].pop("FinancialYearEndMonth")
+    with pytest.raises(ScanError, match="FinancialYearEndMonth"):
+        read_xero(_artifacts(tmp_path, payload))
+
+
 @pytest.mark.parametrize(("last", "dates"), [
     # No record after the read: year ends, then the read.
     ("2025-06-01", ["2023-12-31", "2024-12-31", "2025-12-15"]),
-    # A record after the read, inside the year: the last read is at that record.
-    ("2025-12-20", ["2023-12-31", "2024-12-31", "2025-12-20"]),
+    # The latest record on the day of the read: one read there, never two.
+    ("2025-12-15", ["2023-12-31", "2024-12-31", "2025-12-15"]),
+    # A record after the read, inside the year: the read, then that record.
+    ("2025-12-20", ["2023-12-31", "2024-12-31", "2025-12-15", "2025-12-20"]),
     # The latest record on the coming year end: one read there, never two.
-    ("2025-12-31", ["2023-12-31", "2024-12-31", "2025-12-31"]),
-    # The latest record past the coming year end: that year end, then the record.
-    ("2026-01-10", ["2023-12-31", "2024-12-31", "2025-12-31", "2026-01-10"]),
+    ("2025-12-31", ["2023-12-31", "2024-12-31", "2025-12-15", "2025-12-31"]),
+    # The latest record past the coming year end: the read, that year end, then the record.
+    ("2026-01-10", ["2023-12-31", "2024-12-31", "2025-12-15", "2025-12-31", "2026-01-10"]),
 ])
 def test_xero_trial_balance_dates_reach_the_latest_record(last, dates):
     from types import SimpleNamespace
@@ -518,6 +550,20 @@ def test_xero_trial_balance_dates_reach_the_latest_record(last, dates):
     fetch = SimpleNamespace(progress={"year_end": [12, 31], "first_date": "2023-03-01", "last_date": last},
                             now=datetime(2025, 12, 15, 12, tzinfo=timezone.utc))
     assert [on.isoformat() for on in _Fetch._balance_dates(fetch)] == dates
+
+
+def test_xero_trial_balance_dates_hold_when_the_read_resumes_the_next_day():
+    """A trial balance read paused at one date and resumed after midnight reads the same dates:
+    the read's date is the day the trial balances were first asked for, so no date the paused
+    read counted on is dropped or moved."""
+    from types import SimpleNamespace
+    from celerp.services.migration_xero_attachments import _Fetch
+    fetch = SimpleNamespace(progress={"year_end": [12, 31], "first_date": "2023-03-01", "last_date": "2025-12-31"},
+                            now=datetime(2025, 12, 30, 23, 50, tzinfo=timezone.utc))
+    started = _Fetch._balance_dates(fetch)
+    assert [on.isoformat() for on in started] == ["2023-12-31", "2024-12-31", "2025-12-30", "2025-12-31"]
+    fetch.now = datetime(2025, 12, 31, 0, 10, tzinfo=timezone.utc)
+    assert _Fetch._balance_dates(fetch) == started
 
 
 async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client, relay, data_dir, books):

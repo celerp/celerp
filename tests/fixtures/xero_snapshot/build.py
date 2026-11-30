@@ -594,8 +594,8 @@ def serve(resource: str, params: dict, books: Books | None = None, held: dict | 
 def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, list[dict]]:
     """Every read a complete fetch made on `read_on` (the snapshot's fetch date unless given)
     makes and its body. A paged list ends at the first read giving fewer than PAGE_SIZE
-    records; the trial balance is read at each financial year end the records reach and at
-    the later of the read date and the latest record's date."""
+    records; the trial balance is read at each financial year end the records reach, at the
+    read date and at the latest record's date when that is later."""
     books = books or simulate()
     read_on = read_on or date.fromisoformat(FETCHED_AT[:10])
     last = max(read_on, *(j.on for j in books.journals))
@@ -603,7 +603,7 @@ def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, 
     out: dict[str, list[dict]] = {}
     for resource in RESOURCES:
         if resource == "Reports/TrialBalance":
-            reads = [{"date": on.isoformat()} for on in sorted({*(e for e in YEAR_ENDS if e <= last), last})]
+            reads = [{"date": on.isoformat()} for on in sorted({*(e for e in YEAR_ENDS if e <= last), read_on, last})]
         elif resource in PAGED:
             reads, page = [], 1
             while True:

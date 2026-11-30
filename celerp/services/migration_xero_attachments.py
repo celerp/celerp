@@ -595,16 +595,19 @@ class _Fetch:
 
     def _balance_dates(self) -> list[date]:
         """The trial balance dates: each financial year end from the earliest record through
-        the last date, and the last date, so activity the records do not carry is corrected up
-        to it. The last date is the read's, or the latest record's when a record is dated after
-        the read (Xero's trial balance at a date counts only records up to it)."""
+        the last date, the read's date and the last date, so activity the records do not carry
+        is corrected up to each. The read's date is the day the trial balances were first asked
+        for, kept so a read resumed after midnight asks for the same dates. The last date is the
+        latest record's when a record is dated after the read (Xero's trial balance at a date
+        counts only records up to it)."""
         year_end, first = self.progress.get("year_end"), self.progress.get("first_date")
         if not year_end or not first:
             return []
         (month, day), first = year_end, date.fromisoformat(first)
-        last = max(self.now.date(), date.fromisoformat(self.progress.get("last_date") or first))
+        today = date.fromisoformat(self.progress.setdefault("read_on", self.now.date().isoformat()))
+        last = max(today, date.fromisoformat(self.progress.get("last_date") or first))
         ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, last.year + 1))
-        return sorted({on for on in (*ends, last) if first <= on <= last})
+        return sorted({on for on in (*ends, today, last) if first <= on <= last})
 
     async def read_snapshot(self) -> None:
         """Read each resource page by page into the reserved scan, saving the cursor after

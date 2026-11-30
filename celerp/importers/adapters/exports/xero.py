@@ -452,12 +452,18 @@ def _check_accounts(book: Book) -> None:
         raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(c or "?" for c in missing)))
 
 
-def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
-    """One trial balance at each financial year end and at the read's last date: profit and
-    loss for the year so far, earlier years' profit carried in retained earnings."""
-    years = []
+def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> None:
+    """One trial balance at each financial year end, at the read's date and at the latest
+    record's date: profit and loss for the financial year so far (the organisation's year
+    end sets which year a date falls in), earlier years' profit carried in retained earnings."""
+    pages = snapshot["pages"].get("Reports/TrialBalance", [])
+    year_end = tuple(organisation.get(f) for f in ("FinancialYearEndMonth", "FinancialYearEndDay"))
+    for field, value, top in zip(("FinancialYearEndMonth", "FinancialYearEndDay"), year_end, (12, 31)):
+        if pages and (not isinstance(value, int) or not 1 <= value <= top):
+            raise organisation.fail(field)
+    years: dict[int, dict[date, dict[str, Decimal]]] = defaultdict(dict)
     missing: dict[str, str] = {}
-    for index, page in enumerate(snapshot["pages"].get("Reports/TrialBalance", []), 1):
+    for index, page in enumerate(pages, 1):
         read = _Row("Reports/TrialBalance", index, page if isinstance(page, dict) else {})
         on = _Row(read.resource, index, read.child("params").row).date("date")
         balances: dict[str, Decimal] = {}
@@ -479,11 +485,11 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> Non
                         continue
                     debit, credit = (money(c.text("Value"), label) for c in cells[3:5])
                     balances[code] = balances.get(code, ZERO) + debit - credit
-        years.append({on: balances})
+        years[on.year + ((on.month, on.day) > year_end)][on] = balances
     if missing:
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t("migration.err_export_account_missing", accounts=listed))
-    steps.roll_up_trial_balances(book, years)
+    steps.roll_up_trial_balances(book, list(years.values()))
 
 
 def _adjust(book: Book) -> None:
@@ -559,7 +565,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _bank_journals(book, snapshot, accounts, taxes, contacts)
     _manual_journals(book, snapshot, accounts)
     _check_accounts(book)
-    _trial_balances(book, snapshot, accounts)
+    _trial_balances(book, snapshot, accounts, organisation)
     _adjust(book)
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
