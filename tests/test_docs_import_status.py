@@ -444,3 +444,15 @@ async def test_a_figure_in_the_file_that_is_no_number_refuses_its_document_namin
     assert f'"{figure}"' in doc["refusal"]
     kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}])
     assert kept[("invoice", "N-2")]["total"] == 1234.56
+
+
+@pytest.mark.parametrize("outstanding", [float("nan"), float("inf"), "nan"])
+async def test_a_part_paid_document_owing_no_finite_figure_is_refused_naming_it(outstanding):
+    """A non-finite amount outstanding, however it reached the grouped data, refuses the document
+    naming the amount outstanding, never a 5xx (a NaN cannot be compared)."""
+    from ui.routes import docs_import
+
+    data = {"doc_type": "invoice", "doc_number": "L1-2", "total": 100.0, "status": "partial",
+            "amount_outstanding": outstanding}
+    why = docs_import._status_refusal(data, "opening_balances")
+    assert "L1-2 was not imported" in why and "amount outstanding" in why, why

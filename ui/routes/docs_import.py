@@ -172,9 +172,10 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
     total = Decimal(str(data["total"]))
     given = data.get("amount_outstanding")
     outstanding = Decimal(str(given)) if given is not None else (Decimal(0) if status == "paid" else total)
-    agrees = (outstanding == 0 if status == "paid"
-              else 0 < outstanding < total if status == "partial"
-              else outstanding == total)
+    agrees = total.is_finite() and outstanding.is_finite() and (  # a NaN never compares
+        outstanding == 0 if status == "paid"
+        else 0 < outstanding < total if status == "partial"
+        else outstanding == total)
     if not agrees:
         return t("doc_import.status_figures_disagree", number=number, status=status,
                  outstanding=given if given is not None else "--", total=data["total"])
