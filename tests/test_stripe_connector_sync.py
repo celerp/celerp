@@ -423,6 +423,19 @@ async def test_stripe_payment_asked_for_only_while_one_is_waiting(stripe_company
     assert [a["object_id"] for a in co.relay.adopted] == ["in_paid"]
 
 
+async def test_stripe_payment_not_asked_for_on_an_invoice_voided_in_celerp(stripe_company):
+    # An imported invoice a person voided in Celerp takes no payment Stripe later collects on it.
+    co = stripe_company
+    await turned_on(co)
+    doc = await _imported(co, invoice("in_vd", number="EX-1401", status="open"))
+    r = await co.api.post(f"/docs/{doc['entity_id']}/void", headers=co.headers, json={"reason": "Sent twice"})
+    assert r.status_code == 200, r.text
+    co.relay.change("invoice.paid", invoice("in_vd", number="EX-1401", status="paid"))
+    assert (await sync(co)).ok
+    assert [a["object_id"] for a in co.relay.adopted] == []
+    assert (await doc_of(co, "in_vd"))["status"] == "void"
+
+
 async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
     co = stripe_company
     await turned_on(co)
