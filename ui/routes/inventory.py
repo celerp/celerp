@@ -2307,10 +2307,12 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
+        output_text = str(form.get("output_qty", ""))
         try:
-            output_qty = api.typed_amount(str(form.get("output_qty", "")))
+            output_qty = api.typed_amount(output_text)
         except ValueError:
-            output_qty = 0.0  # no number: refused below as not a positive quantity
+            return _recipe_saved_status(t("migration.err_export_number", where=t("inventory.output_qty_label"),
+                                          value=output_text), "error")
         if not output_qty > 0:
             return _recipe_saved_status(t("inventory.not_saved_quantity_positive"), "error")
         try:

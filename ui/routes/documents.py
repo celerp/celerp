@@ -3881,7 +3881,7 @@ def setup_routes(app):
             try:
                 amount = api.typed_amount(amount_str)
             except ValueError:
-                amount = 0.0
+                return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             payment_date = str(form.get("payment_date", "")).strip() or None
             method = str(form.get("method", "")).strip() or None
             reference = str(form.get("reference", "")).strip() or None
@@ -4099,10 +4099,11 @@ def setup_routes(app):
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
         try:
             form = await request.form()
+            amount_str = str(form.get("amount", "0"))
             try:
-                amount = api.typed_amount(form.get("amount", "0"))
+                amount = api.typed_amount(amount_str)
             except ValueError:
-                amount = 0.0
+                return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             try:
                 payment_index = int(str(form.get("payment_index", "")))
             except ValueError:

@@ -595,10 +595,11 @@ def setup_routes(app):
         form = await request.form()
         name = (str(form.get("name") or "")).strip().lower().replace(" ", "_")
         label = (str(form.get("label") or "")).strip() or name.capitalize()
+        decimals_text = str(form.get("decimals") or "0")
         try:
-            decimals = int(form.get("decimals") or 0)
-        except (ValueError, TypeError):
-            decimals = 0
+            decimals = int(decimals_text)
+        except ValueError:
+            return P(t("migration.err_export_number", where=t("th.decimals"), value=decimals_text), cls="cell-error")
         current = await api.get_units(token)
         unit_type = (str(form.get("unit_type") or "quantity")).strip()
         if unit_type not in {"weight", "pieces", "quantity"}:

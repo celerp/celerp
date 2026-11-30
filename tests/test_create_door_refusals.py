@@ -412,3 +412,43 @@ async def test_new_messages_in_every_locale(key):
     for path in catalogs:
         value = json.loads(path.read_text(encoding="utf-8")).get(key) or ""
         assert (path.stem, "{items}" in value) == (path.stem, True), value
+
+
+_NO_NUMBER = ["12_50", "1_0.5", "nan", "inf", "1e3", "abc", "５"]
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER)
+@pytest.mark.parametrize("route,sender", [("payment", "record_payment"), ("refund", "refund_payment")])
+async def test_payment_amount_that_is_no_number_is_refused_as_no_number(route, sender, typed):
+    """A payment or refund amount that is no number is refused as no number, naming it, and nothing
+    is sent; it is never read as 0 and refused as not greater than zero."""
+    send = AsyncMock(return_value={})
+    with patch(f"ui.api_client.{sender}", new=send):
+        r = await _ui("post", f"/docs/doc:1/{route}", data={"amount": typed, "payment_index": "0"})
+    assert send.await_count == 0
+    said = json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+    assert said == t("migration.err_export_number", where=t("label.amount"), value=typed)
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER)
+async def test_recipe_output_quantity_that_is_no_number_is_refused_as_no_number(typed):
+    """A recipe's output quantity that is no number is refused naming it; nothing is saved."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.set_item_recipe", new=send), \
+         patch("ui.api_client.get_item", new=AsyncMock(return_value={"recipe": None})):
+        r = await _ui("post", "/api/items/item:1/recipe-autosave", data={"output_qty": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("inventory.output_qty_label"), value=typed),
+                       quote=False) in r.text
+
+
+@pytest.mark.parametrize("typed", ["2.5", "nan", "inf", "1e3", "abc"])
+async def test_unit_decimals_that_are_no_whole_number_are_refused_naming_them(typed):
+    """A new unit's decimals that are no whole number are refused naming them; the unit is not
+    created with 0 decimals."""
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_units", new=send), \
+         patch("ui.api_client.get_units", new=AsyncMock(return_value=[])):
+        r = await _ui("post", "/settings/units/add", data={"name": "box", "decimals": typed})
+    assert send.await_count == 0
+    assert html.escape(t("migration.err_export_number", where=t("th.decimals"), value=typed), quote=False) in r.text
