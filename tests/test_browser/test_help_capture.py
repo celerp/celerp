@@ -25,6 +25,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1110,6 +1111,18 @@ def _empty_state_shown(target) -> list[str]:
 # changes that module's digest, which the app checks against the lock it loaded at start, so
 # an image written mid-run would make every later picture show its module as sideloaded.
 _TAKEN: dict[Path, bytes] = {}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _pinned_fonts_installed():
+    """Every pinned font is installed (fontconfig, which Chromium draws with), else the run stops
+    naming the missing ones: without one, its glyphs fall back to another font and every picture
+    reads as stale, which would send a person to retake pictures that are right."""
+    listed = subprocess.run(["fc-list", ":", "family"], capture_output=True, text=True).stdout
+    installed = {name.strip() for line in listed.splitlines() for name in line.split(",")}
+    if missing := sorted(_PINNED_FONTS - installed):
+        pytest.fail(f"pinned fonts not installed: {missing} (CI installs fonts-liberation fonts-dejavu-core "
+                    "fonts-freefont-ttf fonts-noto-color-emoji)")
 
 
 @pytest.fixture(scope="session", autouse=True)
