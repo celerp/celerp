@@ -562,6 +562,32 @@ async def test_stripe_invoice_without_currency_or_number_listed(stripe_company):
     assert await doc_of(co, "in_nc") is None and await doc_of(co, "in_nn") is None
 
 
+async def test_stripe_void_counted_once(stripe_company):
+    """An imported invoice voided in Stripe is voided once: the run that voids it counts one
+    update, and reading the void again changes nothing."""
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_v", status="open"))
+    co.relay.change("invoice.voided", invoice("in_v", status="void"))
+    first = await sync(co)
+    assert (first.created, first.updated, reasons(first)) == (0, 1, []), (first.created, first.updated)
+    assert (await doc_of(co, "in_v"))["status"] == "void"
+    co.relay.change("invoice.voided", invoice("in_v", status="void"))
+    again = await sync(co)
+    assert (again.created, again.updated, reasons(again)) == (0, 0, []), (again.updated, reasons(again))
+
+
+async def test_stripe_invoice_without_customer_imported_without_contact(stripe_company):
+    co = stripe_company
+    await turned_on(co)
+    inv = invoice("in_w", number="EX-0901")
+    inv.update(customer=None, customer_name=None, customer_email=None)
+    co.relay.add(inv)
+    result = await sync(co)
+    assert result.ok and result.created == 1 and not reasons(result), reasons(result)
+    assert (await doc_of(co, "in_w"))["contact_id"] is None
+
+
 async def test_stripe_object_of_another_kind_is_left_alone(stripe_company):
     """The order sync imports invoices, credit notes and customer changes only; any other
     Stripe object handed to it records nothing and lists nothing."""
