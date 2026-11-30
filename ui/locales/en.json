@@ -6774,6 +6774,7 @@
   "connectors.stripe_payout_currency": "Payout in {currency}, bank holds {bank_currency}",
   "connectors.stripe_balance_currency": "Fee in {currency}, bank holds {bank_currency}",
   "connectors.stripe_balance_unposted": "Record this Stripe {kind} in the books, then mark it reconciled",
+  "connectors.stripe_balance_posted_after_mark": "Celerp posted this Stripe {kind} from its source after you marked it reconciled. Correct the books by the amount shown, then mark it reconciled again",
   "connectors.stripe_balance_not_listed": "This Stripe balance move is not waiting to be marked reconciled. Select Try again to see where it stands.",
   "connectors.stripe_balance_reconciled": "Marked reconciled.",
   "connectors.stripe_balance_unrecorded_total": "Stripe balance moves in {currency} not in the books yet: {n}, totalling {total} {currency}.",

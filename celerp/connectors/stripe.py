@@ -71,6 +71,7 @@ _UNCOLLECTIBLE = "connectors.stripe_uncollectible"
 _PAID_OUTSIDE = "connectors.stripe_paid_outside"
 _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
 _BALANCE_UNPOSTED = "connectors.stripe_balance_unposted"
+_BALANCE_AFTER_MARK = "connectors.stripe_balance_posted_after_mark"
 
 # Holds Stripe reports with a net of 0: the reported balance does not move, so there is
 # nothing to post or list (their release is a move and is listed).
@@ -82,6 +83,12 @@ _MOVE_FIELDS = ("id", "type", "amount", "net", "currency", "created", "source", 
 
 def _kept_move(move: dict[str, Any]) -> dict[str, Any]:
     return {"move": {k: move.get(k) for k in _MOVE_FIELDS}}
+
+
+def _recorded(entry: dict[str, Any]) -> int:
+    """What a person recorded by hand for a listed balance move (minor units, signed as the
+    bank moved): the missing amount of each time they marked it reconciled."""
+    return int(entry.get("recorded") or 0) + (int(entry["missing"]) if entry.get("reconciled") else 0)
 
 
 def balance_move_skipped(move: dict[str, Any]) -> bool:
@@ -552,15 +559,18 @@ class StripeConnector(ConnectorBase):
                             was: dict[str, Any]) -> tuple[str, None]:
         from celerp.services.payments import from_stripe_amount
 
-        outcome, day, missing = await _upsert.record_stripe_balance_move(ctx.company_id, move)
+        recorded = _recorded(was)
+        outcome, day, missing = await _upsert.record_stripe_balance_move(ctx.company_id, move, recorded)
         if outcome != "listed":
+            if was.get("reconciled"):
+                result.attention.append(was)
             return outcome, None
         kind, currency = str(move["type"]), str(move["currency"]).upper()
         amount = f"{'-' if missing < 0 else ''}{from_stripe_amount(abs(missing), currency)}"
         result.attention.append({
-            **was, "id": move["id"], "signature": move["id"], **_kept_move(move), "missing": missing,
-            "label": f"{kind} {amount} {currency} {day}",
-            "reason": catalog_refusal(_BALANCE_UNPOSTED, kind=kind)})
+            **was, "id": move["id"], "signature": move["id"], **_kept_move(move), "reconciled": False,
+            "missing": missing, "recorded": recorded, "label": f"{kind} {amount} {currency} {day}",
+            "reason": catalog_refusal(_BALANCE_AFTER_MARK if recorded else _BALANCE_UNPOSTED, kind=kind)})
         return "noop", None
 
     async def _balance_moves(self, ctx: ConnectorContext, since: datetime | None,
@@ -569,21 +579,22 @@ class StripeConnector(ConnectorBase):
         (balance_move_skipped), judged by what the books hold for it: the fee part of one whose
         source posted it posts, a part the books cannot match is listed for a person to record
         (record_stripe_balance_move). Balance transactions have no change events and never
-        change, so they are listed directly. One marked reconciled stays as it was; any other
-        listed or failed one is tried again from what its entry kept, so one whose source has
-        come into Celerp since drops off."""
+        change, so they are listed directly. Every listed or failed one is judged again from what
+        its entry kept, so one whose source has come into Celerp since drops off; one marked
+        reconciled is judged with what the person recorded for it and stays marked while the books
+        match, or is listed again with the amount they hold twice when its source posted after the
+        mark."""
         start = _watermark(since)
         try:
             moves = await self._list("balance_transactions", start if start is not None else orders_from)
         except httpx.HTTPError as exc:
             return _failed(result, exc)
         carried = [e for e in result.attention if str(e.get("id") or "").startswith("txn_")]
-        marked = {e["id"] for e in carried if e.get("reconciled")}
-        retried = [e for e in carried if not e.get("reconciled")]
-        result.attention = [e for e in result.attention if e not in retried]
-        was = {e["id"]: e for e in retried}
-        moves = [m for m in [*(e["move"] for e in retried if e.get("move")), *moves]
-                 if m["id"] not in marked and not balance_move_skipped(m)]
+        result.attention = [e for e in result.attention if e not in carried]
+        was = {e["id"]: e for e in carried}
+        moves = [m for m in [*(e["move"] for e in carried if e.get("move")), *moves]
+                 if not balance_move_skipped(m)]
         await self._apply(result, moves, lambda m: self._balance_move(ctx, m, result, was.get(m["id"], {})),
-                          "celerp-accounting", "balance_transactions", kept=_kept_move)
+                          "celerp-accounting", "balance_transactions",
+                          kept=lambda m: {**_kept_move(m), "recorded": _recorded(was.get(m["id"], {}))})
         return result

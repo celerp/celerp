@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "Auszahlung in {currency}, Bankkonto wird in {bank_currency} geführt",
   "connectors.stripe_balance_currency": "Gebühr in {currency}, Bankkonto wird in {bank_currency} geführt",
   "connectors.stripe_balance_unposted": "Diese Stripe-Buchung ({kind}) in den Büchern erfassen und dann als abgeglichen markieren",
+  "connectors.stripe_balance_posted_after_mark": "Celerp hat diese Stripe-Buchung ({kind}) aus ihrer Quelle gebucht, nachdem Sie sie als abgeglichen markiert haben. Korrigieren Sie die Bücher um den angezeigten Betrag und markieren Sie sie dann erneut als abgeglichen",
   "connectors.stripe_balance_not_listed": "Diese Stripe-Saldobewegung wartet nicht darauf, als abgeglichen markiert zu werden. Wählen Sie Erneut versuchen, um ihren Stand zu sehen.",
   "connectors.stripe_balance_reconciled": "Als abgeglichen markiert.",
   "connectors.stripe_balance_unrecorded_total": "Stripe-Saldobewegungen in {currency}, die noch nicht in den Büchern stehen: {n}, insgesamt {total} {currency}.",

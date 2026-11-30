@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "Virement Stripe en {currency}, compte bancaire libellé en {bank_currency}",
   "connectors.stripe_balance_currency": "Frais en {currency}, la banque est en {bank_currency}",
   "connectors.stripe_balance_unposted": "Enregistrez ce mouvement Stripe ({kind}) dans la comptabilité, puis marquez-le comme rapproché",
+  "connectors.stripe_balance_posted_after_mark": "Celerp a enregistré ce mouvement Stripe ({kind}) depuis sa source après que vous l'avez marqué comme rapproché. Corrigez la comptabilité du montant indiqué, puis marquez-le à nouveau comme rapproché",
   "connectors.stripe_balance_not_listed": "Ce mouvement du solde Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est.",
   "connectors.stripe_balance_reconciled": "Marqué comme rapproché.",
   "connectors.stripe_balance_unrecorded_total": "Mouvements du solde Stripe en {currency} pas encore dans les comptes : {n}, pour un total de {total} {currency}.",

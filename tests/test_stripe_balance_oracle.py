@@ -181,7 +181,7 @@ class World:
 
     async def mark(self, entry: dict) -> None:
         """A person records a listed move by hand on the Stripe balance bank, then marks it."""
-        missing = int(entry.get("missing", entry["move"]["net"]))
+        missing = int(entry["missing"])
         amount = float(Decimal(abs(missing)) / 100)
         other = await _fees(self.engine, self.a)
         lines = [{"account": BANK, "debit": amount, "credit": 0}, {"account": other, "debit": 0, "credit": amount}]
@@ -204,10 +204,11 @@ class World:
         listed = [e for e in result.attention or [] if str(e.get("id", "")).startswith("txn_")]
         open_ = [e for e in listed if not e.get("reconciled")]
         books = await _balance(self.client, self.headers, BANK)
-        missing = sum(int(e.get("missing", e["move"]["net"])) for e in open_)
-        assert Decimal(self.stripe_balance() - missing) / 100 == books, (
-            f"stripe {self.stripe_balance()} books {books} listed {[(e['id'], e.get('missing')) for e in open_]}",
-            self.log)
+        missing = sum(int(e["missing"]) for e in open_)
+        assert Decimal(self.stripe_balance() - missing) / 100 == books, "\n".join([
+            f"stripe {self.stripe_balance()} books {books}",
+            *(f"listed {e['id']} missing={e.get('missing')} reason={e.get('reason')} move={e['move']}"
+              for e in open_), *self.log])
         return open_
 
     @property
@@ -252,7 +253,8 @@ async def _step(w: World, open_: list[dict]) -> None:
     fee_later = rng.random() < 0.4
     refundable = [p for p in w.paid if p["left"] >= 20000 and not p["disputed"]]
     failable = [(p, r) for p in w.paid for r in p["refunds"] if not r["failed"]]
-    disputable = [p for p in w.paid if not p["refunds"] and p["left"] == 107000]
+    # Stripe opens at most one dispute on a charge.
+    disputable = [p for p in w.paid if not p["refunds"] and not p["disputed"] and p["left"] == 107000]
     disputes = [p for p in w.paid if p["disputed"] and "closed" not in p["disputed"]["steps"]]
     paid_out = [o for o in w.payouts if o["status"] == "paid"]
     choices = ["charge", "charge_eur", "stripe_fee", "arrive", "arrive_some", "resync", "rebuild"]
@@ -296,7 +298,7 @@ async def _step(w: World, open_: list[dict]) -> None:
         await w.mark(rng.choice(open_))
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5, 6, 14, 31])
 async def test_the_stripe_bank_follows_stripe_through_random_steps(seed, real_engine, real_client, monkeypatch):
     w = await _world(seed, real_client, real_engine, monkeypatch)
     try:

@@ -690,13 +690,13 @@ async def test_balance_moves_inside_the_opening_figure_post_and_list_nothing(
     assert await _balance(co, stripe_bank) == 0
 
 
-async def test_balance_moves_the_orders_sync_carries_are_skipped(stripe_company, accounting_running, monkeypatch):
+async def test_charges_whose_payment_is_not_in_celerp_are_listed_and_holds_skipped(
+        stripe_company, accounting_running, monkeypatch):
     co = stripe_company
     stripe_bank, _operating = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [balance_txn(f"txn_{kind}", net, FEE, kind=kind) for kind, net in (
         ("charge", 5000), ("payment", 2500), ("payout_minimum_balance_hold", 0), ("payment_network_reserve_hold", 0))]
-    result = await sync(co, "journals")
-    assert result.ok and not result.attention and result.created == 0, reasons(result)
+    assert await _listed(co) == ["charge 50.00 USD 2026-03-05", "payment 25.00 USD 2026-03-05"]
     assert await _balance(co, stripe_bank) == 0
 
 
@@ -735,11 +735,11 @@ async def test_failure_of_a_payout_made_before_the_opening_date_is_listed(stripe
     assert (await _balance(co, stripe_bank), await _balance(co, operating)) == (0, 0)
 
 
-async def test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_order(
+async def test_balance_moves_stay_listed_until_their_source_posts_on_the_bank(
         stripe_company, accounting_running, monkeypatch):
-    # The moves are listed while their sources are not in Celerp, and drop off once the
-    # payout posts, the refund and its failure post and the dispute's withdrawal posts, never
-    # posting twice.
+    # The moves are listed while their sources are not in Celerp, and the payout's drop off
+    # once it posts, never posting twice. A refund or dispute event that put nothing on the
+    # Stripe balance bank leaves its moves listed: the books are read, not the event keys.
     from celerp.events.engine import emit_event
     from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import receive_refund
@@ -770,7 +770,8 @@ async def test_balance_moves_whose_source_is_in_celerp_are_carried_whatever_the_
                              event_type="doc.updated", data={"fields_changed": {}}, actor_id=None,
                              location_id=None, source="payment", idempotency_key=key)
         await session.commit()
-    assert await _listed(co) == []
+    assert await _listed(co) == ["adjustment -20.00 USD 2026-03-05", "refund -10.00 USD 2026-03-05",
+                                 "refund_failure 10.00 USD 2026-03-05"]
     assert (await _balance(co, stripe_bank), await _balance(co, operating)) == (0, 0)
 
 

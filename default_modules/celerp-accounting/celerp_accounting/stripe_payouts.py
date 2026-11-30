@@ -166,10 +166,12 @@ async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: s
     if any(r["amount"] is None for r in rows):
         return None
     total = sum((Decimal(str(r["amount"])) for r in rows), Decimal(0))
+    if not total:
+        return 0
     return to_stripe_amount(abs(total), currency) * (-1 if total < 0 else 1)
 
 
-async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, str, int | None]:
+async def record_stripe_balance_move(company_id: str, move: dict, recorded: int = 0) -> tuple[str, str, int | None]:
     """One Stripe balance transaction as (outcome, day, missing) with day the company's date
     Stripe created it, judged by what the books already hold for it so that the Stripe balance
     bank (stripe_deposit_account) moves by its net once. Created on or before the opening
@@ -184,7 +186,10 @@ async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, 
     no source. When the source has not posted, posted another amount (a payment in another
     currency settled at Stripe's rate, not the books'), or the books already moved by this
     move's part, the missing amount is never guessed into an account: ("listed", day, missing
-    in minor units, signed as the bank should move) for a person to record. Bank not chosen,
+    in minor units, signed as the bank should move) for a person to record. *recorded* (minor
+    units, signed the same way) is what a person already recorded by hand for it when they
+    marked it reconciled: the books hold that too, and with it nothing posts, so a source
+    that posts after the mark lists the amount the books then hold twice. Bank not chosen,
     or a currency the bank does not hold, raise Refused with the reason the sync lists;
     nothing is written then."""
     from celerp.accounting_roles import R, Refused, refusals_as
@@ -227,11 +232,11 @@ async def record_stripe_balance_move(company_id: str, move: dict) -> tuple[str, 
                 *([fee_report.entity_id] if fee_report is not None else []),
                 *([f"je:auto:stripe-balance:{tid}"] if posted else [])], currency)
             if keyed is None or (sources is not None and source is None):
-                return "listed", day, int(move["net"])
-            missing = int(move["net"]) - keyed - (source or 0)
+                return "listed", day, int(move["net"]) - recorded
+            missing = int(move["net"]) - keyed - (source or 0) - recorded
             if not missing:
                 return "noop", day, None
-            if sources is None or posted or source != (int(move["amount"]) if sources else 0):
+            if sources is None or posted or recorded or source != (int(move["amount"]) if sources else 0):
                 return "listed", day, missing
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
             fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}

@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "ዝውውሩ በ{currency} ነው፤ የባንክ ሂሳቡ ግን በ{bank_currency} ነው",
   "connectors.stripe_balance_currency": "ክፍያ በ{currency}፣ ባንኩ የሚይዘው {bank_currency}",
   "connectors.stripe_balance_unposted": "ይህን የStripe {kind} በመዝገቦች ውስጥ ይመዝግቡ፣ ከዚያ እንደተስማማ ምልክት ያድርጉበት",
+  "connectors.stripe_balance_posted_after_mark": "እንደተስማማ ምልክት ካደረጉበት በኋላ Celerp ይህን የStripe {kind} ከምንጩ መዝግቧል። መዝገቦቹን በሚታየው መጠን ያስተካክሉ፣ ከዚያ እንደገና እንደተስማማ ምልክት ያድርጉበት",
   "connectors.stripe_balance_not_listed": "ይህ የStripe ቀሪ ሂሳብ እንቅስቃሴ እንደተስማማ ምልክት እንዲደረግበት እየጠበቀ አይደለም። ያለበትን ሁኔታ ለማየት እንደገና ሞክር የሚለውን ይምረጡ።",
   "connectors.stripe_balance_reconciled": "እንደተስማማ ምልክት ተደርጓል።",
   "connectors.stripe_balance_unrecorded_total": "በ{currency} ገና በመዝገብ ያልገቡ የStripe ቀሪ ሂሳብ እንቅስቃሴዎች፦ {n}፣ በድምሩ {total} {currency}።",

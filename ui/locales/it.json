@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "Trasferimento in {currency}, conto bancario denominato in {bank_currency}",
   "connectors.stripe_balance_currency": "Commissione in {currency}, la banca è in {bank_currency}",
   "connectors.stripe_balance_unposted": "Registra questo movimento Stripe ({kind}) nei libri contabili, poi segnalo come riconciliato",
+  "connectors.stripe_balance_posted_after_mark": "Celerp ha registrato questo movimento Stripe ({kind}) dalla sua origine dopo che l'hai segnato come riconciliato. Correggi i libri contabili dell'importo indicato, poi segnalo di nuovo come riconciliato",
   "connectors.stripe_balance_not_listed": "Questo movimento del saldo Stripe non è in attesa di essere segnato come riconciliato. Seleziona Riprova per vedere a che punto è.",
   "connectors.stripe_balance_reconciled": "Segnato come riconciliato.",
   "connectors.stripe_balance_unrecorded_total": "Movimenti del saldo Stripe in {currency} non ancora in contabilità: {n}, per un totale di {total} {currency}.",
