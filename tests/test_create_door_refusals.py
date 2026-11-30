@@ -495,6 +495,18 @@ async def test_schema_position_that_is_no_whole_number_is_refused(path, reader, 
     assert html.escape(t("settings.position_must_be_a_whole_number"), quote=False) in r.text
 
 
+@pytest.mark.parametrize("path, reader, sender", [
+    ("/settings/schema/1/position", "get_item_schema", "patch_item_schema"),
+    ("/settings/cat-schema/gem/1/position", "get_category_schema", "patch_category_schema")])
+async def test_schema_position_whole_number_is_saved_as_typed(path, reader, sender):
+    send = AsyncMock(return_value={})
+    fields = [{"key": "a", "label": "A", "position": 0}, {"key": "b", "label": "B", "position": 1}]
+    with patch(f"ui.api_client.{sender}", new=send), \
+         patch(f"ui.api_client.{reader}", new=AsyncMock(return_value=fields)):
+        await _ui("patch", path, data={"value": " 7 "})
+    assert {f["key"]: f["position"] for f in send.await_args.args[-1]} == {"a": 0, "b": 7}
+
+
 @pytest.mark.parametrize("field, key", [("custom_interval_days", "subscriptions.err_custom_days"),
                                         ("catchup_periods", "subscriptions.err_catchup_window"),
                                         ("grace_days", "subscriptions.err_grace_days")])
@@ -519,6 +531,27 @@ async def test_payment_term_days_that_are_no_whole_number_are_refused(typed):
     assert send.await_count == 0
     key = "error.days_negative" if typed == "-1" else "error.days_must_be_number"
     assert html.escape(t(key), quote=False) in r.text
+
+
+async def test_payment_term_whole_days_are_saved_as_typed():
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        await _ui("patch", "/settings/terms/0/days", data={"value": "45.0"})
+    assert send.await_args.args[1] == [{"name": "Net", "days": 45}]
+
+
+async def test_payment_term_days_no_float_keeps_are_refused_naming_them_in_the_users_language():
+    """typed_amount's refusal reaches the cell through refusal_text, translated; nothing is saved."""
+    from celerp.services.money import MONEY_DIGITS
+
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_payment_terms", new=send), \
+         patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[{"name": "Net", "days": 30}])):
+        r = await _ui("patch", "/settings/terms/0/days", data={"value": "99999999999999.99"})
+    assert send.await_count == 0
+    shown = t("money.err_amount_unstorable", amount="99999999999999.99", digits=MONEY_DIGITS)
+    assert html.escape(shown, quote=False) in r.text, r.text
 
 
 @pytest.mark.parametrize("typed", _NO_WHOLE)
