@@ -44,7 +44,7 @@ from celerp_accounting.chart_rules import (
 )
 from celerp_accounting.funds import post_fund_movement
 from celerp_accounting.import_service import AccImportRecord, ImportFundChoices
-from celerp_accounting.ledger_accounts import bank_currency_refusal, require_money_account
+from celerp_accounting.ledger_accounts import bank_currency_refusal, banks_on, require_money_account
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
                                       ReconciliationSession, stored_text)
 from celerp.models.projections import Projection
@@ -2695,6 +2695,8 @@ class BankAccountPatch(BaseModel):
     account_number: stored_text(BankAccount.account_number) | None = None
     bank_type: stored_text(BankAccount.bank_type) | None = None
     currency: stored_text(BankAccount.currency) | None = None
+    # The currency goes to every bank account on the same ledger account at once, or to none.
+    together: bool = False
     is_active: bool | None = None
 
 
@@ -2741,6 +2743,8 @@ async def _bank_dicts(
     posted_ids = {je_id for je_id, _state, _ts in rows}
     base = await _base_currency(session, company_id)
     peers = await bank_peers(session, company_id)
+    names = {bank_id: name for bank_id, name in (await session.execute(
+        select(BankAccount.id, BankAccount.bank_name).where(BankAccount.company_id == company_id))).all()}
     out = []
     for b in banks:
         net: Decimal | None = Decimal(0)
@@ -2752,6 +2756,7 @@ async def _bank_dicts(
         d["balance"] = None if net is None else float(round_money(net, b.currency))
         d["opening_unbacked"] = bool(b.opening_balance) and _opening_je_id(b.id) not in posted_ids
         d["relabel_to"] = _mislabelled_as(b, base, lines)
+        d["shares_with"] = sorted(names[i] for i, _ in peers.get(b.chart_account_code, []) if i != b.id)
         d["books_currency"] = base
         out.append(d)
     return out
@@ -2931,28 +2936,33 @@ async def bank_peers(session: AsyncSession, company_id: uuid.UUID) -> BankPeers:
     return peers
 
 
-def line_owner(je_id: str, line: dict, peers: list[tuple[uuid.UUID, str]], base: str) -> str | None:
-    """The currency of the bank accounts on a ledger account (*peers*, ``(id, currency)`` of
-    every one on it) that a line on it in entry *je_id* belongs to: a bank's own opening entry
-    belongs to that bank, any other line to the banks kept in the currency it states (its
-    foreign amount's, else the books'). None when no bank on it is kept in that currency: every
-    bank reads it, or cannot. Where the banks on an account share one currency, as every bank
-    writer keeps them, a line's owner is that currency or None; on an account an older release
-    left shared by banks in two currencies, each bank holds the lines that are its own."""
-    for bank_id, currency in peers:
-        if je_id == _opening_je_id(bank_id):
-            return currency
-    stated = line["fx_currency"].upper() if _carries_foreign_amount(line, base) else base
-    return stated if any(currency == stated for _, currency in peers) else None
+def line_readers(je_id: str, line: dict, peers: list[tuple[uuid.UUID, str]], base: str) -> tuple[str, ...]:
+    """The currencies of the bank accounts on a ledger account (*peers*, ``(id, currency)`` of
+    every one on it) that read a line on it in entry *je_id*. A bank kept in the books'
+    currency reads every line on its ledger account, as every release has, so what its
+    completed reconciliations counted never changes. A bank in another currency reads its own
+    opening entry and the lines stating its currency (a foreign amount's, else the books'); a
+    line stating a currency no bank on it is kept in is read by every bank, or by none that
+    can. Where the banks on an account share one currency, as every bank writer keeps them,
+    every bank on it reads every line; on an account an older release left shared by banks in
+    two currencies, a foreign bank holds only the lines that are its own."""
+    currencies = tuple(dict.fromkeys(currency for _, currency in peers))
+    owner = next((currency for bank_id, currency in peers if je_id == _opening_je_id(bank_id)), None)
+    if owner is None:
+        stated = line["fx_currency"].upper() if _carries_foreign_amount(line, base) else base
+        owner = stated if stated in currencies else None
+    if owner is None:
+        return currencies
+    return tuple(dict.fromkeys([owner, *([base] if base in currencies else [])]))
 
 
 def _bank_lines(rows: list, bank: BankAccount, base: str, peers: BankPeers) -> list[tuple[str, dict]]:
     """(entry id, line) of every posted line on the account's ledger account that is the
-    bank's (``line_owner``, *peers* from ``bank_peers``) and moves it (``_moves_on_bank``)."""
+    bank reads (``line_readers``, *peers* from ``bank_peers``) and moves it (``_moves_on_bank``)."""
     code = bank.chart_account_code
     return [(je_id, entry) for je_id, state, _ts in rows for entry in _moves_on_bank(
         [e for e in state.get("entries", []) if e.get("account") == code and _line_amounts(e) is not None
-         and line_owner(je_id, e, peers.get(code, []), base) in (None, bank.currency)],
+         and bank.currency in line_readers(je_id, e, peers.get(code, []), base)],
         lambda e, je_id=je_id: _bank_line_amounts(bank, base, je_id, e), base)]
 
 
@@ -2991,40 +3001,72 @@ async def refuse_mislabelled_bank(session: AsyncSession, company_id: uuid.UUID, 
             "acct.err_bank_mislabelled", currency=bank.currency, base=relabel))
 
 
-async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, target: str) -> str | dict | None:
-    """Keep *bank* in *target*, or say why it can't be (the refusal, nothing written).
+async def set_bank_currency(session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, target: str,
+                            *, together: bool = False) -> str | dict | None:
+    """Keep *bank* in *target*, or say why it can't be (the refusal, nothing written,
+    ``_currency_change``). *together*: every bank account on its ledger account in one action,
+    each judged against the others as they will be before any is changed, so banks an older
+    release left labelled so that each blocks the other's correction are corrected, and the
+    correction undone, at once."""
+    banks = [bank]
+    if together:
+        banks += [b for b in await banks_on(session, company_id, bank.chart_account_code, lock=True) if b.id != bank.id]
+    judged = {b.id: target for b in banks} if together else None
+    changes = []
+    for b in banks:
+        refused, relabelled_from = await _currency_change(session, company_id, b, target, judged)
+        if refused:
+            return refused
+        changes.append((b, relabelled_from))
+    for b, relabelled_from in changes:
+        if b.currency != target:
+            b.currency, b.relabelled_from = target, relabelled_from
+    return None
+
+
+async def _currency_change(session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, target: str,
+                           together: dict[uuid.UUID, str] | None = None) -> tuple[str | dict | None, str | None]:
+    """Whether *bank* may be kept in *target*: (the refusal, None) or (None, the label it
+    corrects, kept to undo the correction). Nothing is written.
 
     Every writer of an existing account's currency comes here, under the company lock and
     the account's row lock. No currency goes that another bank account on the same ledger
-    account is not kept in (``bank_currency_refusal``). Before the account has any history (a posted line or a
-    reconciliation session) any currency goes. After, the label is what its entries and
-    statements are read in, so the only changes are the correction ``_relabel_to`` names
-    and its undo (back to the label it corrected, while the entries still carry
-    books-currency amounts only), and neither while a completed reconciliation of the
-    account would be read again in another currency."""
+    account is not kept in (``bank_currency_refusal``; *together*, the currency of each bank
+    changed in the same action, ``set_bank_currency``). Before the account has any
+    history (a posted line or a reconciliation session) any currency goes. After, the label is
+    what its entries and statements are read in, so the only changes are the correction
+    ``_relabel_to`` names and its undo (back to the label it corrected, while the entries still
+    carry books-currency amounts only), and neither while a completed reconciliation of the
+    account would be read again in another currency. A correction or undo the other banks on
+    the ledger account block, alone, is refused naming the way out: change them together."""
     if target == bank.currency:
-        return None
-    shared = await bank_currency_refusal(session, company_id, bank.chart_account_code, bank.bank_name, target, bank.id)
-    if shared:
-        return shared
+        return None, bank.relabelled_from
     base = await _base_currency(session, company_id)
     lines = _bank_lines(await journal_rows(session, company_id, account=bank.chart_account_code), bank, base,
                         await bank_peers(session, company_id))
+    correction = target == _relabel_to(bank, base, lines)
+    undo = (bank.currency == base and target == bank.relabelled_from
+            and not any(_carries_foreign_amount(e, base) for _, e in lines))
+    shared = await bank_currency_refusal(session, company_id, bank.chart_account_code, bank.bank_name, target,
+                                         bank.id, together)
+    if shared:
+        if together is None and (correction or undo):
+            return catalog_refusal("acct.err_bank_code_change_together", account=bank.chart_account_code, currency=target,
+                                   together=catalog_refusal("settings_accounting.bank_currency_together"),
+                                   banks=", ".join(f"{b.bank_name} ({b.currency})" for b in await banks_on(
+                                       session, company_id, bank.chart_account_code))), None
+        return shared, None
     statuses = set((await session.execute(select(ReconciliationSession.status).where(
         ReconciliationSession.company_id == company_id, ReconciliationSession.bank_account_id == bank.id,
     ))).scalars())
     relabelled_from = None
     if lines or statuses:
-        correction = target == _relabel_to(bank, base, lines)
-        undo = (bank.currency == base and target == bank.relabelled_from
-                and not any(_carries_foreign_amount(e, base) for _, e in lines))
         if not (correction or undo):
-            return t("acct.err_bank_currency_has_history", currency=bank.currency)
+            return t("acct.err_bank_currency_has_history", currency=bank.currency), None
         if "completed" in statuses:
-            return t("acct.err_bank_currency_reconciled", currency=bank.currency)
+            return t("acct.err_bank_currency_reconciled", currency=bank.currency), None
         relabelled_from = bank.currency if correction else None
-    bank.currency, bank.relabelled_from = target, relabelled_from
-    return None
+    return None, relabelled_from
 
 
 @router.patch("/bank-accounts/{bank_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/accounting"}, summary="Change a bank account's name, number or currency.")
@@ -3053,7 +3095,7 @@ async def patch_bank_account(
         # An account kept in a currency ISO 4217 has since withdrawn keeps it; none is moved to one.
         if normed not in CURRENCY_CODES and normed != b.currency:
             raise HTTPException(status_code=422, detail=t("acct.err_currency_unknown", currency=payload.currency))
-        refused = await set_bank_currency(session, company_id, b, normed)
+        refused = await set_bank_currency(session, company_id, b, normed, together=payload.together)
         if refused:
             raise HTTPException(status_code=409, detail=refused)
     if payload.is_active and not b.is_active:

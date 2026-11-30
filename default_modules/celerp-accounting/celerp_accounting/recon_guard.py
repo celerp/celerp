@@ -47,12 +47,12 @@ from celerp.services.ledger_rows import entry_rows
 from celerp.services.permissions import _authority_for, read_authority, role_has_permission
 from celerp_accounting.models import BankAccount, ReconciliationSession, holding_any
 from celerp_accounting.routes import (BankPeers, _bank_amounts, _base_currency, _line_amounts, _moves_on_bank,
-                                     _opening_je_id, bank_peers, line_owner, refuse_mislabelled_bank)
+                                     _opening_je_id, bank_peers, line_readers, refuse_mislabelled_bank)
 from ui.i18n import list_text
 
 # {(row id, bank chart code): (day, the row's lines on it)}, each line its (debit, credit) in
-# the currency of the bank accounts it belongs to (``routes.line_owner``), or of every bank
-# account kept on that code when it belongs to none of them (None where it has no amount in it).
+# the currency of each bank account on that code that reads it (``routes.line_readers``; None
+# where it has no amount in it).
 LineAmounts = tuple[tuple[Decimal, Decimal] | None, ...]
 BankRows = dict[tuple[str, str], tuple[str, tuple[LineAmounts, ...]]]
 
@@ -72,9 +72,8 @@ def _currencies(peers: list[tuple[uuid.UUID, str]]) -> list[str]:
 
 def _bank_rows(entity_id: str, state: dict, peers: BankPeers, base: str) -> BankRows:
     """The entry's effective rows on bank accounts, keyed by row and bank code: the day
-    and every line on the code, each line's amounts in the currency of the bank accounts
-    it belongs to, else in that of every bank account kept on the code (*peers*, by code,
-    ``routes.line_owner``), in a stable order."""
+    and every line on the code, each line's amounts in the currency of every bank account
+    on the code that reads it (*peers*, by code, ``routes.line_readers``), in a stable order."""
     lines: dict[tuple[str, str], tuple[str, list[LineAmounts]]] = {}
     for row_id, row_state, day in entry_rows(entity_id, state):
         on_banks: dict[str, list[dict]] = {}
@@ -84,9 +83,8 @@ def _bank_rows(entity_id: str, state: dict, peers: BankPeers, base: str) -> Bank
         for code, on_bank in on_banks.items():
             read = {}
             for line in on_bank:
-                owner = line_owner(row_id, line, peers[code], base)
                 read[id(line)] = tuple(_bank_amounts(line, currency, base)
-                                       for currency in ([owner] if owner else _currencies(peers[code])))
+                                       for currency in line_readers(row_id, line, peers[code], base))
             for line in _moves_on_bank(on_bank, lambda e: None if None in read[id(e)] else e, base):
                 lines.setdefault((row_id, code), (day, []))[1].append(read[id(line)])
     return {key: (day, tuple(sorted(amounts, key=repr))) for key, (day, amounts) in lines.items()}
@@ -134,7 +132,7 @@ async def guard_journal_change(
     company_id = uuid.UUID(str(company_id))
     # Several bank accounts may share one ledger account, each judged on its own. The bank
     # writers keep them in one currency (``bank_currency_refusal``); on one an older release
-    # left shared by two, each line is read by the banks it belongs to (``routes.line_owner``).
+    # left shared by two, each line is read by the banks ``routes.line_readers`` names.
     peers = await bank_peers(session, company_id)
     if not peers:
         return

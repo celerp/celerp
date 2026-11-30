@@ -67,12 +67,15 @@ def relabel_notice(bank: dict, back: str) -> FT | None:
     """The account is labelled in another currency than the books' while every entry on
     it carries a books-currency amount only, so none of its amounts can be read. Says so
     and offers the correction: setting the account to the books' currency changes no
-    amount, and setting it back in the account's settings undoes it."""
+    amount, and setting it back in the account's settings undoes it. Every other bank on its
+    ledger account is set with it, in one action, and the notice names them."""
     base = bank.get("relabel_to")
     if not base:
         return None
     return Div(
         Span(t("recon.relabel_notice", currency=bank.get("currency", ""), base=base)),
+        Span(" " + t("recon.relabel_together", banks=", ".join(bank["shares_with"]), base=base))
+        if bank.get("shares_with") else None,
         Form(
             Input(type="hidden", name="next", value=back),
             Button(t("recon.relabel_button", base=base), type="submit", cls="btn btn--primary btn--sm"),

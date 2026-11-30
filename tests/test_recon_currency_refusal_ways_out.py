@@ -213,7 +213,19 @@ async def _payment_bank_currency(client, h, session, tok):
     await _complete(client, h, sid)
 
 
+async def _change_together(client, h, session, tok):
+    """Two mislabelled banks on one ledger account: one alone is refused, both together go."""
+    from test_recon_legacy_shared_banks import _mislabelled_pair
+
+    a, _ = await _mislabelled_pair(client, h, session)
+    url = f"/accounting/bank-accounts/{a['id']}"
+    assert (await client.patch(url, headers=h, json={"currency": "USD"})).status_code == 409
+    r = await client.patch(url, headers=h, json={"currency": "USD", "together": True})
+    assert r.status_code == 200, r.text
+
+
 WAYS_OUT = {
+    "acct.err_bank_code_change_together": _change_together,
     "acct.err_bank_mislabelled": _bank_mislabelled,
     "acct.err_bank_currency_has_history": _currency_in_use,
     "acct.err_bank_currency_reconciled": _currency_reconciled,

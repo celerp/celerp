@@ -60,20 +60,30 @@ async def check_account_change(
             t("acct.err_account_code_belongs_active_bank_account", code=acc.code, banks=', '.join(banks))))
 
 
+async def banks_on(session: AsyncSession, company_id: uuid.UUID, code: str, *, lock: bool = False) -> list[BankAccount]:
+    """Every bank account on ledger account *code*, archived or not, by name; *lock*: their
+    rows locked for update, taken in id order and read again."""
+    query = select(BankAccount).where(BankAccount.company_id == company_id, BankAccount.chart_account_code == code)
+    if lock:
+        query = query.order_by(BankAccount.id).with_for_update().execution_options(populate_existing=True)
+    else:
+        query = query.order_by(BankAccount.bank_name, BankAccount.id)
+    return list((await session.execute(query)).scalars())
+
+
 async def bank_currency_refusal(
     session: AsyncSession, company_id: uuid.UUID, code: str, name: str, currency: str,
-    bank_id: uuid.UUID | None = None,
+    bank_id: uuid.UUID | None = None, together: dict[uuid.UUID, str] | None = None,
 ) -> dict | None:
     """Every writer of a bank account's currency or ledger account asks this first: the
     refusal when keeping bank *name* (*bank_id*, ``None`` for a new one) on *code* in
     *currency* would give that ledger account a currency none of its other banks is kept in,
     else ``None``: its balance can be read in one currency only. Banks archived or not all
-    count: their entries stay on the account."""
-    others = (await session.execute(
-        select(BankAccount.bank_name, BankAccount.currency).where(
-            BankAccount.company_id == company_id, BankAccount.chart_account_code == code,
-            *([BankAccount.id != bank_id] if bank_id else []))
-    )).all()
+    count: their entries stay on the account. *together* is the currency each bank changed in
+    the same action will be kept in, which the others are judged by."""
+    together = together or {}
+    others = [(b.bank_name, together.get(b.id, b.currency))
+              for b in await banks_on(session, company_id, code) if b.id != bank_id]
     if not others or any(c == currency for _, c in others):
         return None
     return catalog_refusal("acct.err_bank_code_mixed_currencies", account=code,

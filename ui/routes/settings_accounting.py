@@ -1240,7 +1240,11 @@ def setup_routes(app):
                             Tr(
                                 Td(t("th.currency"), cls="detail-label"),
                                 Td(searchable_select("currency", currency_options(b.get("currency", "")),
-                                                     value=b.get("currency", ""), aria_label=t("th.currency"))),
+                                                     value=b.get("currency", ""), aria_label=t("th.currency")),
+                                   Label(Input(type="checkbox", name="together", value="1"),
+                                         " " + t("settings_accounting.bank_currency_together")
+                                         + " (" + ", ".join(b["shares_with"]) + ")")
+                                   if b.get("shares_with") else None),
                             ),
                             cls="detail-table",
                         ),
@@ -1277,6 +1281,8 @@ def setup_routes(app):
                 patch[field] = v
         if not patch:
             return P(t("acct.nothing_to_update"), cls="error-banner")
+        if form.get("together"):
+            patch["together"] = True
         try:
             await api.patch_bank_account(token, bank_id, patch)
         except APIError as e:

@@ -121,7 +121,7 @@ def setup_routes(app):
             bank = await api.get_bank_account(token, bank_id)
             base = bank.get("relabel_to")
             if base:
-                await api.patch_bank_account(token, bank_id, {"currency": base})
+                await api.patch_bank_account(token, bank_id, {"currency": base, "together": True})
                 done = t("recon.relabel_done", currency=bank["currency"], base=base)
                 return RedirectResponse(back + "?done=" + quote(done, safe=""), status_code=303)
         except APIError as e:
