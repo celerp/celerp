@@ -202,6 +202,23 @@ async def test_subscription_interval_maps_or_is_listed(stripe_company, subscript
     assert (days["frequency"], days["custom_interval_days"]) == ("custom", 10)
 
 
+async def test_failed_subscription_list_reads_nothing_more(stripe_company, subscriptions_running, monkeypatch):
+    """When Stripe's subscription list fails, the run stops there: a subscription the last run
+    listed is not read again until a run can read the list."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    metered = subscription("sub_metered")
+    metered["items"]["data"][0]["price"]["recurring"]["usage_type"] = "metered"
+    co.relay.add(metered)
+    assert [a["id"] for a in (await sync(co, "subscriptions")).attention] == ["sub_metered"]
+    asked = len(co.relay.asked("/subscriptions/sub_metered"))
+    co.relay.answer = {"/api/subscriptions": httpx.Response(503)}
+    failed = await sync(co, "subscriptions")
+    assert not failed.ok and failed.errors[0].startswith("Stripe API error"), failed.errors
+    assert len(co.relay.asked("/subscriptions/sub_metered")) == asked
+
+
 async def test_subscriptions_off_keeps_stripe_links(stripe_company, subscriptions_running, monkeypatch):
     import sqlalchemy as sa
     from celerp.models.company import Company
