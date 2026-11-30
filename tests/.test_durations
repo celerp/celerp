@@ -32611,5 +32611,9 @@
     "tests/test_stripe_connector_sync.py::test_stripe_unchanged_invoice_read_again_changes_nothing": 1.1752728609135374,
     "tests/test_stripe_connector_sync.py::test_stripe_void_counted_once": 1.4939574808813632,
     "tests/test_stripe_connector_sync.py::test_stripe_void_never_imported_is_skipped": 0.6630105641670525,
-    "tests/test_stripe_connector_sync.py::test_unlinked_payment_in_unknown_currency_is_listed": 0.5249634740175679
+    "tests/test_stripe_connector_sync.py::test_unlinked_payment_in_unknown_currency_is_listed": 0.5249634740175679,
+    "tests/test_stripe_connector_sync.py::test_stripe_credit_note_left_out_or_listed_until_its_invoice_is_in": 1.8824482439085841,
+    "tests/test_stripe_connector_sync.py::test_stripe_invoice_takes_its_contacts_email": 0.7679430119460449,
+    "tests/test_stripe_connector_sync.py::test_stripe_payment_asked_for_only_while_one_is_waiting": 1.6323021100834012,
+    "tests/test_stripe_connector_sync.py::test_stripe_payment_not_asked_for_on_an_invoice_voided_in_celerp": 1.7785422621527687
 }
