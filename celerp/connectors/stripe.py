@@ -98,6 +98,14 @@ def _watermark(since: datetime | None) -> datetime | None:
     return since - _EVENT_OVERLAP
 
 
+def _failed(result: SyncResult, exc: httpx.HTTPError) -> SyncResult:
+    """A relay or Stripe failure fails the run. It produced no attention list (None), so the
+    last run's list stands and is retried by the next run that reads Stripe."""
+    result.errors = [f"Stripe API error: {exc}"]
+    result.attention = None
+    return result
+
+
 def _object_missing(resp: httpx.Response) -> bool:
     """The relay's answer for an object Stripe does not have (not a relay with no account)."""
     return _detail(resp).get("code") == "object_missing"
@@ -237,8 +245,7 @@ class StripeConnector(ConnectorBase):
             else:
                 objects = await self._list(resource, start) + await self._changed(resource, start, result)
         except httpx.HTTPError as exc:
-            result.errors = [f"Stripe API error: {exc}"]
-            return result, []
+            return _failed(result, exc), []
         return result, list({o["id"]: o for o in objects}.values())
 
     async def _adopt(self, company_id: str, object_id: str, label: str,
@@ -304,8 +311,7 @@ class StripeConnector(ConnectorBase):
             async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
                 objects += await self._reread(client, attention, (prefix,), seen, result)
         except httpx.HTTPError as exc:
-            result.errors = [f"Stripe API error: {exc}"]
-            return result
+            return _failed(result, exc)
         for obj in {o["id"]: o for o in objects}.values():
             object_id = str(obj["id"])
             try:
@@ -382,8 +388,7 @@ class StripeConnector(ConnectorBase):
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, result)
         except httpx.HTTPError as exc:
-            result.errors = [f"Stripe API error: {exc}"]
-            return result
+            return _failed(result, exc)
         self._carried(result, attention, seen)
         return result
 

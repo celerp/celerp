@@ -574,7 +574,8 @@ async def test_stripe_account_change_is_not_refused_as_another_store(stripe_comp
 
 async def test_refused_unlinked_payment_stays_listed(stripe_company):
     """A payment that pays no invoice, refused because another installation imported it,
-    stays listed on a later run that does not read it again, and is not asked for twice."""
+    stays listed on a later run that does not read it again, and is not asked for twice.
+    A run that fails reading Stripe in between leaves the list as it was."""
     co = stripe_company
     await turned_on(co)
     pay = {"id": "pi_else", "object": "payment_intent", "amount_received": 2500, "currency": "usd",
@@ -586,6 +587,10 @@ async def test_refused_unlinked_payment_stays_listed(stripe_company):
     first = await sync(co)
     assert first.ok and {a["id"]: a["reason"] for a in first.attention} == {
         "pi_else": "Imported by another Celerp installation"}, first.attention
+    co.relay.answer = {"/api/unlinked_payments": httpx.Response(503)}
+    failed = await sync(co)
+    assert not failed.ok and failed.errors[0].startswith("Stripe API error"), failed.errors
+    co.relay.answer = {}
     second = await sync(co)
     assert second.ok and [a["id"] for a in second.attention] == ["pi_else"], second.attention
     assert [a["object_id"] for a in co.relay.adopted] == ["pi_else"]
