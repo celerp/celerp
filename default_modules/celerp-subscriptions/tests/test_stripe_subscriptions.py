@@ -425,12 +425,17 @@ async def test_takeover_writes_nothing_when_relay_fails(stripe_company, subscrip
     before = await agreement_of(co, "sub_1")
     shown = await _preview(co, eid, owner="celerp", mode="manual_due")
 
-    for answer in (httpx.Response(502, json={"detail": "Stripe is unavailable"}),
-                   httpx.Response(402, json={"detail": "connect_lapsed"}),
-                   httpx.Response(409, json={"detail": {"code": "subscription_ended"}})):
+    for answer, status, says in (
+            (httpx.Response(502, json={"detail": "Stripe is unavailable"}), 502, "Stripe is unavailable"),
+            (httpx.Response(500, text="upstream fault"), 502, "Stripe answered 500"),
+            (httpx.Response(402, json={"detail": "connect_lapsed"}), 402, "Celerp Connect has ended"),
+            (httpx.Response(409, json={"detail": {"code": "subscription_ended"}}), 409,
+             "This Stripe subscription has already ended"),
+            (httpx.Response(409, json={"detail": {"code": "period_ends_differ"}}), 409,
+             "renew on different dates")):
         co.relay.cancel_answer = answer
         r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
-        assert r.status_code >= 400 and _text(r), r.text
+        assert r.status_code == status and says in _text(r), r.text
         assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
 

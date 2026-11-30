@@ -26,7 +26,6 @@ from ui.i18n import t
 
 log = logging.getLogger(__name__)
 
-# The relay's refusals a person can act on, by the code it answers.
 class Bound(BaseModel):
     """Every field of the request that changes what the confirm writes, beside the agreement's
     version: the preview digest covers these."""
