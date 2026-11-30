@@ -54,13 +54,15 @@ _FIELD = {"bank account rate": "rate", "write-off fx rate": "rate", "payment con
           "manual journal line rate": "rate_0", "bank answer rate": "rate"}
 
 
-async def _send(door: str, text: str):
-    """The figure the door's write received, or None when the door refused the text."""
+async def _request(door: str, text: str):
+    """The door's write mock and its answer (None when a redraw after the write raised)."""
     from ui.app import app as ui_app
-    method, url, form, returns, write, pick = DOORS[door]
+    method, url, form, returns, write, _ = DOORS[door]
     mocks = {name: AsyncMock(return_value=value) for name, value in returns.items()}
-    # The bank page body redraws from more of the API than the door's own calls: it is not under test.
-    with patch.multiple("ui.api_client", **mocks), patch("ui.routes.bank._body", AsyncMock(return_value="")):
+    # The bank page body redraws from more of the API than the door's own calls: it stands in as the
+    # outcome line it would show.
+    body = AsyncMock(side_effect=lambda *_, outcome="", **__: outcome)
+    with patch.multiple("ui.api_client", **mocks), patch("ui.routes.bank._body", body):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
             c.cookies.update({"celerp_token": make_test_token(role="owner")})
             try:
@@ -69,7 +71,14 @@ async def _send(door: str, text: str):
             except Exception:
                 if not mocks[write].await_count:  # a redraw after the write may need more mocks
                     raise
-    return pick(mocks[write].call_args) if mocks[write].await_count else None
+                r = None
+    return mocks[write], r
+
+
+async def _send(door: str, text: str):
+    """The figure the door's write received, or None when the door refused the text."""
+    write, _ = await _request(door, text)
+    return DOORS[door][5](write.call_args) if write.await_count else None
 
 
 @pytest.mark.asyncio
@@ -86,10 +95,18 @@ async def test_a_typed_rate_is_read_as_written(door, text, figure):
     assert Decimal(str(await _send(door, text))) == figure
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", DOORS)
+async def test_a_rate_no_float_keeps_is_refused_naming_it_and_never_written(door):
+    write, r = await _request(door, "9999999999999.999")
+    # The refusal shows in the answer or in its toast (HX-Trigger header).
+    assert not write.await_count and "9999999999999.999" in r.text + str(r.headers)
+
+
 @pytest.mark.parametrize("text", HOSTILE + ["12,50", ""])
 def test_an_exchange_rate_sent_as_text_is_read_by_the_money_reader(text):
     from celerp.services.money import checked_exchange_rate
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="must be a number"):
         checked_exchange_rate(text)
 
 
