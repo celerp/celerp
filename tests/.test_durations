@@ -6501,7 +6501,6 @@
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[-5]": 0.001738687977194786,
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[-inf]": 0.0020573120564222336,
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[0x10]": 0.0016984010580927134,
-    "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[1 000]": 0.0018577289301902056,
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[1,2345.6]": 0.0019293880322948098,
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[1,23]": 0.001723547000437975,
     "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[12,35]": 0.0018506960477679968,
@@ -33041,5 +33040,13 @@
     "tests/test_journal_line_meaning_oracle.py::test_an_item_price_cell_past_the_books_bound_is_refused_at_its_cell_naming_it[1e15]": 0.06916853890288621,
     "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[\"1,250.00\",--1250.00]": 0.0464822769863531,
     "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[\"5.00\",\"12.50\"-7.50]": 0.004782018950209022,
-    "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[,\"12.50\"-12.50]": 0.0044956260826438665
+    "default_modules/celerp-accounting/tests/test_bank_reader.py::test_a_debit_and_credit_are_read_as_typed[,\"12.50\"-12.50]": 0.0044956260826438665,
+    "tests/test_cost_write_back.py::test_the_one_cost_parser_reads[1 000-value10]": 0.02974275394808501,
+    "tests/test_cost_write_back.py::test_the_one_cost_parser_reads[1\\xa0234.5-value11]": 0.0032599669648334384,
+    "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[1 2345]": 0.0069077551597729325,
+    "tests/test_cost_write_back.py::test_the_one_cost_parser_refuses_and_says_how_to_write_a_cost[12 50]": 0.003644268843345344,
+    "tests/test_docs_import_status.py::test_a_paid_figure_no_float_keeps_refuses_its_document_naming_it": 1.1473680031485856,
+    "tests/test_journal_line_meaning_oracle.py::test_a_money_text_is_read_as_typed_or_refused_never_as_another_number[bank_debit]": 0.006064842105843127,
+    "tests/test_journal_line_meaning_oracle.py::test_a_money_text_is_read_as_typed_or_refused_never_as_another_number[cost_cell]": 0.004350815899670124,
+    "tests/test_journal_line_meaning_oracle.py::test_a_money_text_is_read_as_typed_or_refused_never_as_another_number[fair_value_file]": 0.005673319799825549
 }
