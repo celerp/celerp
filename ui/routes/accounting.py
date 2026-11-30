@@ -8,7 +8,6 @@ Reading the books happens under /reports; this module is the side you act on.
 
 from __future__ import annotations
 
-import math as _math
 import re
 import json as _json
 import uuid
@@ -313,14 +312,12 @@ def setup_routes(app):
                  "credit": api.typed_amount(l["credit"] or 0),
                  **({"contact": l["contact"]} if l["contact"] else {}),
                  **({"currency": l["currency"]} if l["currency"] else {}),
-                 **({"rate": float(l["rate"])} if l["rate"] else {}),
+                 **({"rate": api.typed_amount(l["rate"])} if l["rate"] else {}),
                  **({"fund_id": chosen_fund(l["fund"])} if chosen_fund(l["fund"]) else {})}
                 for l in lines
             ]
             # What each line's currency and rate mean is the journal boundary's to judge, as
-            # for every other door; only a figure that is not a number stops here.
-            if not all(_math.isfinite(e[key]) for e in entries for key in ("debit", "credit", "rate") if key in e):
-                error = t("acct.err_amounts_numeric")
+            # for every other door; only a figure that is not a number (refused by typed_amount) stops here.
         except ValueError:
             error = t("acct.err_amounts_numeric")
         except APIError as e:

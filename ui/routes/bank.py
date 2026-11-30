@@ -436,9 +436,11 @@ def setup_routes(app):
             decision["separate_from"] = separate
         if rate:
             try:
-                decision["rate"] = float(rate)
+                decision["rate"] = api.typed_amount(rate)
             except ValueError:
                 return again(t("acct.err_bank_rate_invalid", raw=rate))
+            except APIError as e:
+                return again(api.error_message(e))
         if form.get("match"):  # the stop's "Match it": the nearest entry it showed, instead of what was typed
             decision = {"kind": "match", "je_ids": [str(form.get("match"))]}
         try:
