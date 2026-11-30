@@ -117,9 +117,9 @@ async def _paste(col: str, text: str):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("col", ["discount_pct", "tax_rate"])
+@pytest.mark.parametrize("col", ["discount_pct", "tax_rate", "quantity", "unit_price"])
 @pytest.mark.parametrize("text", HOSTILE + ["abc", "12,50"])
-async def test_a_pasted_line_rate_that_is_no_number_refuses_the_paste_naming_its_row_and_column(col, text):
+async def test_a_pasted_line_figure_that_is_no_number_refuses_the_paste_naming_its_row_and_column(col, text):
     status, body, lines = await _paste(col, text)
     assert lines is None and status == 422
     assert "Row 2" in body["error"] and col in body["error"] and text in body["error"]
@@ -132,3 +132,32 @@ async def test_a_pasted_line_rate_is_read_as_written_and_a_blank_one_is_none(col
     status, _, lines = await _paste(col, text)
     # A line with no tax rate written takes the document's default taxes and carries no tax_rate key.
     assert status == 200 and lines[0].get(col, 0) == 0 and lines[1].get(col, 0) == figure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text,figure", [("7.5", 7.5), ("1,250", 1250), ("0", 0)])
+async def test_a_pasted_quantity_is_read_as_written_and_a_blank_one_is_one(text, figure):
+    status, _, lines = await _paste("quantity", text)
+    assert status == 200 and lines[0]["quantity"] == 1 and lines[1]["quantity"] == figure
+
+
+async def _adjust(text: str):
+    from ui.app import app as ui_app
+    write = AsyncMock(return_value=None)
+    with patch("ui.api_client.adjust_item", write):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await c.post("/api/items/item:1/adjust", data={"new_qty": text})
+    return r, (write.call_args.args[2] if write.await_count else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", HOSTILE + ["abc", ""])
+async def test_an_adjusted_quantity_that_is_no_number_is_refused_never_set_to_zero(text):
+    r, sent = await _adjust(text)
+    assert sent is None and "flash--error" in r.text
+
+
+@pytest.mark.asyncio
+async def test_an_adjusted_quantity_is_read_as_written():
+    assert (await _adjust("1,250"))[1] == 1250

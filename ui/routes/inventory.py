@@ -4307,11 +4307,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            new_qty = float(str(form.get("new_qty", "0")))
+            await api.adjust_item(token, entity_id, api.typed_amount(str(form.get("new_qty") or "")))
         except ValueError:
-            new_qty = 0.0
-        try:
-            await api.adjust_item(token, entity_id, new_qty)
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         except APIError as e:
             return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})

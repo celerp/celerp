@@ -2321,26 +2321,17 @@ def setup_routes(app):
 
             sku = mapped_row.get("sku", "")
             desc = mapped_row.get("description", "")
-            qty_str = mapped_row.get("quantity", "1")
-            price_str = mapped_row.get("unit_price", "")
             unit = mapped_row.get("unit", "")
             tax_code = mapped_row.get("tax_code", "")
             hs_code = mapped_row.get("hs_code", "")
             account_code = mapped_row.get("account_code", "")
 
+            # A figure that is no number refuses the paste naming its row and column. A blank
+            # quantity is 1, a blank price is none (the catalog's), a blank discount or tax rate 0.
             try:
-                qty = float(qty_str) if qty_str else 1
-            except ValueError:
-                qty = 1
-            try:
-                unit_price = api.typed_amount(price_str) if price_str else None
-            except ValueError:
-                unit_price = None
-            except APIError as e:
-                return _J({"error": error_message(e)}, status_code=e.status)
-            # A discount or tax rate that is no number refuses the paste naming its row and column;
-            # a blank one is none (0).
-            try:
+                qty = cell_number(mapped_row, "quantity")
+                qty = 1 if qty is None else qty
+                unit_price = cell_number(mapped_row, "unit_price")
                 discount_pct = cell_number(mapped_row, "discount_pct") or 0
                 tax_rate = cell_number(mapped_row, "tax_rate") or 0
             except APIError as e:
