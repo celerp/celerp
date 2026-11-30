@@ -591,16 +591,18 @@ def serve(resource: str, params: dict, books: Books | None = None, held: dict | 
     return {key: rows}
 
 
-def pages(books: Books | None = None) -> dict[str, list[dict]]:
-    """Every read a complete fetch makes and its body. A paged list ends at the first read
-    giving fewer than PAGE_SIZE records; the trial balance is read at each financial year
-    end the records reach."""
+def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, list[dict]]:
+    """Every read a complete fetch made on `read_on` (the snapshot's fetch date unless given)
+    makes and its body. A paged list ends at the first read giving fewer than PAGE_SIZE
+    records; the trial balance is read at each financial year end the records reach and at
+    the date of the read."""
     books = books or simulate()
+    read_on = read_on or date.fromisoformat(FETCHED_AT[:10])
     held = records(books)
     out: dict[str, list[dict]] = {}
     for resource in RESOURCES:
         if resource == "Reports/TrialBalance":
-            reads = [{"date": on.isoformat()} for on in YEAR_ENDS]
+            reads = [{"date": on.isoformat()} for on in sorted({*(e for e in YEAR_ENDS if e <= read_on), read_on})]
         elif resource in PAGED:
             reads, page = [], 1
             while True:

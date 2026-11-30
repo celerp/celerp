@@ -121,8 +121,10 @@ class FakeSnapshotRelay:
         return out
 
 
-def _every_read(books: build.Books) -> list[tuple[str, dict]]:
-    return [(resource, page["params"]) for resource, pages in build.pages(books).items() for page in pages]
+def _every_read(books: build.Books, on: date | None = None) -> list[tuple[str, dict]]:
+    """Every read a fetch makes on `on` (today unless given)."""
+    on = on or datetime.now(timezone.utc).date()
+    return [(resource, page["params"]) for resource, pages in build.pages(books, on).items() for page in pages]
 
 
 @pytest.fixture
@@ -418,7 +420,31 @@ async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, 
     assert relay.reads[-1] == ("Reports/TrialBalance", {"date": "2023-12-31"})
     assert (await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=31)))["status"] == "done"
     dates = [p for r, p in relay.reads if r == "Reports/TrialBalance"]
-    assert dates == [{"date": on.isoformat()} for on in build.YEAR_ENDS]
+    assert dates == [{"date": on.isoformat()} for on in (*build.YEAR_ENDS, now.date())]
+
+
+async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, real_client, relay, data_dir, books):
+    """A read made during a financial year reads one more trial balance, at the read: the bank
+    transfers since the last year end (counted, never posted from the records) are corrected,
+    so the imported balances equal Xero's at the read and at every year end before it."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.services import migration_scan_store as store
+    boss, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    read_on = date(2025, 12, 15)
+    done = await _run_out(real_client, fetch_id, headers, datetime(2025, 12, 15, 12, tzinfo=timezone.utc))
+    assert done["status"] == "done", done
+    assert [p["date"] for r, p in relay.reads if r == "Reports/TrialBalance"] == ["2023-12-31", "2024-12-31",
+                                                                                  "2025-12-15"]
+    assert any(j.source == "Bank Transfer" and date(2025, 1, 1) <= j.on <= read_on for j in books.journals)
+    book = read_xero(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts)
+    for on in (date(2023, 12, 31), date(2024, 12, 31), read_on):
+        held: dict[str, Decimal] = defaultdict(Decimal)
+        for j in book.journals:
+            if j.date <= on:
+                for ln in j.lines:
+                    held[ln.account] += ln.amount
+        assert {c: v for c, v in held.items() if v} == {c: v for c, v in books.balances(on).items() if v}, on
 
 
 async def test_xero_page_without_a_list_ends_that_part(real_engine, real_client, relay, data_dir, books):
@@ -646,12 +672,13 @@ def test_xero_snapshot_reads_to_book(tmp_path, books):
     assert deleted and book.skipped[xero.DELETED] == deleted
     assert len(book.documents) + deleted == len(books.documents)  # voided and draft ones carried
     # Every record posts its own journal but a transfer, which the trial balance adjustment
-    # at each year end carries instead.
+    # at each year end carries instead; the read after the last record needs no adjustment.
     transfers = sum(j.source == "Bank Transfer" for j in books.journals)
     assert transfers and book.skipped[xero.TRANSFER] == 2 * transfers
     assert len(book.journals) == len(books.journals) - transfers + len(build.YEAR_ENDS)
-    assert sorted(book.trial_balances) == build.YEAR_ENDS
-    for on in build.YEAR_ENDS:
+    dates = [*build.YEAR_ENDS, date.fromisoformat(build.FETCHED_AT[:10])]
+    assert sorted(book.trial_balances) == dates
+    for on in dates:
         # Balances from the first record: Xero's year-to-date figures rolled up, equal to the ledger's.
         assert {c: v for c, v in book.trial_balances[on].items() if v} == \
             {c: v for c, v in books.balances(on).items() if v}

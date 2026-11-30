@@ -72,7 +72,7 @@ SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items
                       "Reports/TrialBalance")
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
-# Xero may refuse these under the granted access; the year end adjustment then covers them.
+# Xero may refuse these under the granted access; the trial balance adjustment then covers them.
 REFUSABLE = ("Overpayments", "Prepayments")
 TRIAL_BALANCE = "Reports/TrialBalance"
 LIVE = ("signing_in", "fetching", "waiting")
@@ -553,7 +553,7 @@ class _Fetch:
         if resource in PAGED:
             return {"page": str(value or 1)}
         if resource == TRIAL_BALANCE:
-            dates = self._year_ends()
+            dates = self._balance_dates()
             return {"date": dates[value or 0].isoformat()} if (value or 0) < len(dates) else None
         return {}
 
@@ -578,14 +578,15 @@ class _Fetch:
             return int(value or 1) + 1 if len(rows) >= PAGE_SIZE else None
         return int(value or 0) + 1 if resource == TRIAL_BALANCE else None
 
-    def _year_ends(self) -> list[date]:
-        """The financial year ends from the earliest record through the last one before today."""
+    def _balance_dates(self) -> list[date]:
+        """The trial balance dates: each financial year end from the earliest record through
+        today, and today, so activity the records do not carry is corrected up to the read."""
         year_end, first = self.progress.get("year_end"), self.progress.get("first_date")
         if not year_end or not first:
             return []
         (month, day), first, today = year_end, date.fromisoformat(first), self.now.date()
         ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, today.year + 1))
-        return [on for on in ends if first <= on < today]
+        return sorted({on for on in (*ends, today) if first <= on <= today})
 
     async def read_snapshot(self) -> None:
         """Read each resource page by page into the reserved scan, saving the cursor after

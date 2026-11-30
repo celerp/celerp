@@ -5,7 +5,8 @@
 The snapshot is the one file Celerp writes when it has read an organisation through
 the Xero relay: the organisation, chart of accounts, tax rates, contacts, items,
 invoices, bills and credit notes, payments, bank transactions, manual journals,
-overpayments, prepayments and a trial balance at each financial year end. Every read is
+overpayments, prepayments and a trial balance at each financial year end and at the date
+of the read. Every read is
 stored with its parameters and body, as Xero gave it. Every field is checked as it is
 read; a field that is missing or of the wrong type refuses the file naming the resource
 and the record's position.
@@ -452,8 +453,8 @@ def _check_accounts(book: Book) -> None:
 
 
 def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
-    """One trial balance at each financial year end: profit and loss for the year so far,
-    earlier years' profit carried in retained earnings."""
+    """One trial balance at each financial year end and at the date of the read: profit and
+    loss for the year so far, earlier years' profit carried in retained earnings."""
     years = []
     missing: dict[str, str] = {}
     for index, page in enumerate(snapshot["pages"].get("Reports/TrialBalance", []), 1):
