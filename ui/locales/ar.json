@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: إجمالي المبلغ المدفوع على الفواتير {total} لا يساوي ما تخصصه السطور للفواتير {applied}. أعد تصدير {label}.",
   "migration.err_sage50_unmatched_account": "تُطبّق {where} على {paid}، الذي لا يحتوي التصدير على فاتورة أو شراء له، ويُترك حقل G/L Account فارغًا، فلا يُذكر الحساب الذي يُرحّل إليه. حمّل دفتر اليومية الذي يتضمن {paid} بكل معاملاته، أو أعد تصدير {label} مع G/L Account لذلك السطر.",
   "migration.sage50_currency_question": "عملة مسك الدفاتر",
+  "migration.bank_currency_source": "الحساب البنكي",
+  "migration.bank_currency_question": "عملة الحساب البنكي {account}",
   "migration.sage50_currency_source": "الشركة",
   "migration.sage50_employee_note": "لا يحتفظ Celerp بسجلات الموظفين. شيكات الرواتب غير موجودة في صادرات Sage 50؛ ويُظهر فحص الاستيراد أين تتسبب في اختلافات عن ميزان المراجعة.",
   "migration.sage50_stock_note": "لا يصدّر Sage 50 كميات المخزون المتاحة. تُستورد الأصناف، ثم يجب جرد كمياتها في Celerp بعد الاستيراد.",

@@ -4328,6 +4328,8 @@
   "migration.err_sage50_total_paid": "{where}: the total paid on invoices, {total}, is not what its lines apply to invoices, {applied}. Export the {label} again.",
   "migration.err_sage50_unmatched_account": "{where} is applied to {paid}, which the export holds no invoice or purchase for, and leaves its G/L Account empty, so the account it posts to is not stated. Upload the journal that holds {paid} with every transaction included, or export the {label} again with that line's G/L Account.",
   "migration.sage50_currency_question": "Currency these books are kept in",
+  "migration.bank_currency_source": "Bank account",
+  "migration.bank_currency_question": "Currency of bank account {account}",
   "migration.sage50_currency_source": "Company",
   "migration.sage50_employee_note": "Celerp does not keep employee records. Payroll checks are not in Sage 50's exports; the import check shows where they leave the trial balance.",
   "migration.sage50_stock_note": "Sage 50 does not export quantities on hand. The items are imported; count their stock in Celerp after the import.",

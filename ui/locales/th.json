@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: ยอดชำระรวมของใบแจ้งหนี้คือ {total} ไม่ตรงกับยอดที่บรรทัดย่อยนำไปหักจากใบแจ้งหนี้คือ {applied} โปรดส่งออก {label} ใหม่",
   "migration.err_sage50_unmatched_account": "{where} ถูกนำไปหักกับ {paid} แต่ไฟล์ส่งออกไม่มีใบแจ้งหนี้หรือรายการซื้อของรายการนี้ และช่อง G/L Account ว่าง จึงไม่ทราบบัญชีที่จะบันทึก โปรดอัปโหลดสมุดรายวันที่มี {paid} โดยรวมทุกธุรกรรม หรือส่งออก {label} ใหม่โดยรวม G/L Account ของบรรทัดนั้น",
   "migration.sage50_currency_question": "สกุลเงินที่ใช้ทำบัญชี",
+  "migration.bank_currency_source": "บัญชีธนาคาร",
+  "migration.bank_currency_question": "สกุลเงินของบัญชีธนาคาร {account}",
   "migration.sage50_currency_source": "บริษัท",
   "migration.sage50_employee_note": "Celerp ไม่จัดเก็บประวัติพนักงาน เช็คจ่ายเงินเดือนจะไม่รวมอยู่ในไฟล์ส่งออกจาก Sage 50 โดยการตรวจสอบการนำเข้าจะแสดงจุดที่ทำให้ยอดต่างจากงบทดลอง",
   "migration.sage50_stock_note": "Sage 50 ไม่ส่งออกจำนวนสินค้าคงเหลือ ระบบจะนำเข้ารายการสินค้า แต่คุณต้องนับสต็อกใน Celerp หลังนำเข้า",

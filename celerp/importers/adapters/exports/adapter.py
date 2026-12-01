@@ -81,12 +81,20 @@ class ExportSetAdapter:
         """The set's books as the decisions read them, every amount checked against its currency.
         A source that asks a question reads its answer here."""
         book = self.read(artifacts)
+        steps.decide_banks(book, decisions.mappings)
         steps.check_precision(book)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        """What the user must decide about the set before it is imported; most sources ask nothing."""
-        return ()
+        """What the user must decide about the set before it is imported: the currency of each bank
+        account the set leaves open."""
+        return steps.bank_questions(book)
+
+    def _decided(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
+        """The set read with every decision an import needs made."""
+        book, ledger = self._read(artifacts, decisions)
+        steps.require_decided_banks(book)
+        return book, ledger
 
     def _read(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
         def read() -> tuple[Book, Ledger]:
@@ -120,7 +128,7 @@ class ExportSetAdapter:
         )
 
     def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: self._manifest(artifacts, decisions, book, ledger))
 
     def _manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions, book: Book,
@@ -139,7 +147,7 @@ class ExportSetAdapter:
         )
 
     def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: expectations_from(book, ledger))
 
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
@@ -198,7 +206,7 @@ class Sage50Adapter(ExportSetAdapter):
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        return (sage50.question(book.base or None),)
+        return (sage50.question(book.base or None), *super()._questions(book))
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         """The shared coverage; each journal not uploaded with what leaving it out means (a full

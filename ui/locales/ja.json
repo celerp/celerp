@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: 請求書に対する支払総額 {total} が、明細行で請求書に充当された合計 {applied} と一致しません。{label} を再度エクスポートしてください。",
   "migration.err_sage50_unmatched_account": "{where} は {paid} に充当されていますが、エクスポートには対応する請求書または仕入がなく、G/L Account も空欄のため、記帳先科目を特定できません。{paid} を含むすべての取引が記載されたジャーナルをアップロードするか、その行の G/L Account を含めて {label} を再度エクスポートしてください。",
   "migration.sage50_currency_question": "帳簿の記帳通貨",
+  "migration.bank_currency_source": "銀行口座",
+  "migration.bank_currency_question": "銀行口座 {account} の通貨",
   "migration.sage50_currency_source": "会社",
   "migration.sage50_employee_note": "Celerp は従業員情報を保持しません。給与支払小切手は Sage 50 のエクスポートに含まれません。インポート検証では、これらによって試算表と差異が生じる箇所を示します。",
   "migration.sage50_stock_note": "Sage 50 は手持ち在庫数量をエクスポートしません。商品情報はインポートされますが、数量はインポート後に Celerp で棚卸ししてください。",

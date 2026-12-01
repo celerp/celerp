@@ -204,6 +204,9 @@ class Book:
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
     tracking: set[str] = field(default_factory=set)          # tracking category names
+    # Bank account code -> the currency its lines suggest (None: none), for a bank whose currency neither
+    # the source's account list nor its lines settle: a person chooses it (steps.bank_questions).
+    undecided_banks: dict[str, str | None] = field(default_factory=dict)
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
     # stock), as the source states it. An item's figures include those of its holdings.
     stock: dict[str, tuple[Decimal, Decimal | None]] = field(default_factory=dict)

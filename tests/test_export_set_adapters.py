@@ -21,11 +21,13 @@ from celerp.importers.schema import CIFMode, CoverageClass, ReconciliationMeasur
 from fixtures.manager_io.support import BASIC, artifact
 from fixtures.qbo_export import build as qbo
 from fixtures.xero_export import build
+from fixtures.xero_export.build import MAPPINGS
 from migration_support import maker, real_engine  # noqa: F401
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
+# The Xero set's answer to the bank currency it leaves open; QuickBooks' account list states each bank's.
+FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=MAPPINGS)
 CUTOVER = date(2025, 6, 30)
 
 
@@ -417,7 +419,8 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
     from celerp.services import migrations
 
     files = list(_qbo() if source == "quickbooks_online" else _xero())
-    run, rejected = await migrate_set(real_engine, files, decisions, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(real_engine, files, {**decisions, "mappings": MAPPINGS} if source == "xero"
+                                      else decisions, monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}
@@ -431,6 +434,34 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
                     or (f"{m.source_type} (journal fallback)", "mapped_with_loss") in coverage), m.source_type
 
 
+@pytest.mark.asyncio
+@pytest.mark.timeout(180)
+async def test_a_bank_its_export_leaves_open_is_asked_and_migrated_in_the_currency_chosen(real_engine, monkeypatch,
+                                                                                          tmp_path):
+    """Xero's chart states no bank currency. One receipt on the USD bank (091) has its USD amount left
+    out: that line is no evidence of the books' currency, so the scan asks 091's currency (the USD its
+    other lines show suggested) and an import is refused until it is answered; answered, the real runner
+    keeps the bank in USD."""
+    from sqlalchemy import select
+
+    from celerp_accounting.models import BankAccount
+    from celerp.importers.adapters.exports.steps import bank_question_key
+
+    files = _xero_edited("General Ledger.txt", "USD Account\tINV-0003\t482.34\t\tUSD\t607.75\t",
+                         "USD Account\tINV-0003\t482.34\t\tUSD\t\t")
+    adapter, artifacts, key = _adapter(), _set(tmp_path, files), bank_question_key("091")
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[key].suggested == "USD"
+    with pytest.raises(ScanError):
+        adapter.build_manifest(artifacts, FULL)
+    run, rejected = await migrate_set(real_engine, files, {"mode": "full_history", "mappings": {**MAPPINGS, key: "USD"}},
+                                      monkeypatch, tmp_path)
+    async with maker(real_engine)() as s:
+        banks = {b.chart_account_code: b.currency for b in (await s.execute(
+            select(BankAccount).where(BankAccount.company_id == run.company_id))).scalars()}
+    assert banks["091"] == "USD", (banks, run.status, rejected)
+
+
 @pytest.mark.parametrize("source", ["quickbooks_online", "xero"])
 def test_a_cutover_opening_carries_each_balance_in_its_own_currency_too(tmp_path, source):
     """The cutover opening plus the records carried after it hold, per account and contact, what
@@ -439,7 +470,7 @@ def test_a_cutover_opening_carries_each_balance_in_its_own_currency_too(tmp_path
     from celerp.importers.adapters.exports.ledger import build_ledger
 
     adapter, files = (_qbo_adapter(), _qbo()) if source == "quickbooks_online" else (_adapter(), _xero())
-    cutover = MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER)
+    cutover = MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER, mappings=MAPPINGS)
     book = adapter._book(_set(tmp_path, files), cutover)
     held = {code: a.currency for code, a in book.accounts.items() if book.is_foreign(a.currency)}
     assert held
@@ -822,7 +853,7 @@ def test_a_value_under_no_heading_is_refused_rather_than_dropped(tmp_path):
                          "090,Business Bank Account,Bank,No VAT,,No,No,No,,stray")
     assert t("migration.err_export_value_unheaded", name="ChartOfAccounts.csv", value="stray") in _refused(
         _adapter(), tmp_path, files)
-    files = _qbo_cell("Account List.xlsx", "G6", "stray")
+    files = _qbo_cell("Account List.xlsx", "H6", "stray")
     assert t("migration.err_export_value_unheaded", name="Account List.xlsx", value="stray") in _refused(
         _qbo_adapter(), tmp_path, files)
 

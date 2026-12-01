@@ -11,8 +11,9 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import ScanError
+from celerp.importers.adapters.base import MappingQuestion, ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
+from celerp.services import currencies
 from celerp.services.money import currency_dp, round_money
 from ui.i18n import t
 
@@ -35,15 +36,57 @@ def base_currency(book: Book) -> str:
 
 
 def bank_currencies(book: Book) -> None:
-    """A bank account is kept in a foreign currency when every line on it states that currency."""
+    """Each bank account's currency the source's account list does not state, read from its lines. In
+    books that hold no foreign currency every bank is in the books' currency. Otherwise a bank is in a
+    foreign currency when every line on it states its amount in that one currency; any other bank (a line
+    in the books' currency, a foreign line stating no amount, or no lines) is left for a person to choose
+    (bank_questions), with the one currency its lines show suggested: a missing foreign amount is no
+    evidence of the books' currency."""
+    if not any(book.is_foreign(j.currency) for j in book.journals):
+        return
     seen: dict[str, set[str]] = defaultdict(set)
+    unstated: set[str] = set()
     for j in book.journals:
         for ln in j.lines:
-            if book.accounts[ln.account].control == "bank":
-                seen[ln.account].add(j.currency if ln.foreign is not None and j.currency != book.base else book.base)
-    for code, currencies in seen.items():
-        if len(currencies) == 1 and book.is_foreign(next(iter(currencies))):
-            book.accounts[code].currency = next(iter(currencies))
+            seen[ln.account].add(j.currency if book.is_foreign(j.currency) else book.base)
+            if ln.foreign is None or not book.is_foreign(j.currency):
+                unstated.add(ln.account)
+    for code, account in book.accounts.items():
+        if account.control != "bank" or account.currency:
+            continue
+        shown = seen.get(code, set())
+        if len(shown) == 1 and code not in unstated:
+            account.currency = next(iter(shown))
+        else:
+            book.undecided_banks[code] = next(iter(shown)) if len(shown) == 1 else None
+
+
+def bank_question_key(code: str) -> str:
+    return f"bank_currency:{code}"
+
+
+def bank_questions(book: Book) -> tuple[MappingQuestion, ...]:
+    """The currency of each bank account the source leaves open, asked of the person importing it (as
+    Sage 50's books' currency is: any currency Celerp keeps, with the one the lines suggest)."""
+    return tuple(MappingQuestion(bank_question_key(code), t("migration.bank_currency_source"), code,
+                                 t("migration.bank_currency_question", account=f"{code} {book.accounts[code].name}"),
+                                 currencies.CURRENCIES, suggested)
+                 for code, suggested in sorted(book.undecided_banks.items()))
+
+
+def decide_banks(book: Book, mappings: dict[str, str]) -> None:
+    """Each open bank account in the currency the person chose for it (services.migrations refuses an
+    answer the question does not offer)."""
+    for code in list(book.undecided_banks):
+        if (chosen := mappings.get(bank_question_key(code))) in currencies.CURRENCIES:
+            book.accounts[code].currency = chosen
+            del book.undecided_banks[code]
+
+
+def require_decided_banks(book: Book) -> None:
+    """An import is built only once every bank account's currency is known."""
+    if questions := bank_questions(book):
+        raise ScanError(t("migration.err_answer_missing", question=questions[0].label))
 
 
 def roles_from_ledger(book: Book) -> None:

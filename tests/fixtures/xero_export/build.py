@@ -22,6 +22,8 @@ from pathlib import Path
 
 import openpyxl
 
+from celerp.importers.adapters.exports.steps import bank_question_key
+
 COMPANY = "Harbour Lane Supplies Ltd"
 BASE = "GBP"
 YEARS = (2023, 2024, 2025)
@@ -29,6 +31,11 @@ END = date(2025, 12, 31)
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
 BATCH = 500
+
+# Each bank account's currency. Xero's chart does not state it; its lines settle 091, while 090 also
+# carries the USD transfer and 092 has no lines, so the import asks both (MAPPINGS holds the answers).
+BANKS = {"090": BASE, "091": "USD", "092": BASE}
+MAPPINGS = {bank_question_key(code): BANKS[code] for code in ("090", "092")}
 
 # code, name, Xero type, tax code
 CHART = [

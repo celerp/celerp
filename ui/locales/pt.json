@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: o total pago nas faturas, {total}, não corresponde à soma aplicada às faturas pelas linhas, {applied}. Exporte {label} novamente.",
   "migration.err_sage50_unmatched_account": "{where} foi aplicado a {paid}, para o qual a exportação não contém nenhuma fatura ou compra; o campo G/L Account também está vazio, então não é possível identificar a conta do lançamento. Envie o diário que contém {paid} com todas as transações ou exporte {label} novamente incluindo o G/L Account dessa linha.",
   "migration.sage50_currency_question": "Moeda usada na contabilidade",
+  "migration.bank_currency_source": "Conta bancária",
+  "migration.bank_currency_question": "Moeda da conta bancária {account}",
   "migration.sage50_currency_source": "Empresa",
   "migration.sage50_employee_note": "O Celerp não mantém cadastros de funcionários. Os cheques de folha de pagamento não constam nas exportações do Sage 50; a conferência da importação mostra onde geram diferenças em relação ao balancete.",
   "migration.sage50_stock_note": "O Sage 50 não exporta as quantidades em estoque. Os itens são importados; faça a contagem do estoque no Celerp após a importação.",

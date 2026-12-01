@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: Der gesamte auf Rechnungen gezahlte Betrag {total} stimmt nicht mit der Summe der Rechnungszuordnungen in den Positionen {applied} überein. Exportieren Sie {label} erneut.",
   "migration.err_sage50_unmatched_account": "{where} ist {paid} zugeordnet, für das der Export keine Rechnung oder keinen Einkauf enthält. Da das Feld G/L Account leer ist, lässt sich das bebuchte Konto nicht bestimmen. Laden Sie das Journal mit {paid} einschließlich aller Transaktionen hoch oder exportieren Sie {label} erneut mit dem G/L Account dieser Position.",
   "migration.sage50_currency_question": "Währung der Buchhaltung",
+  "migration.bank_currency_source": "Bankkonto",
+  "migration.bank_currency_question": "Währung des Bankkontos {account}",
   "migration.sage50_currency_source": "Unternehmen",
   "migration.sage50_employee_note": "Celerp führt keine Mitarbeiterstammdaten. Gehaltsschecks sind in den Exporten von Sage 50 nicht enthalten. Die Importprüfung zeigt, wo dadurch Abweichungen zur Summen- und Saldenliste entstehen.",
   "migration.sage50_stock_note": "Sage 50 exportiert keine verfügbaren Bestandsmengen. Die Artikel werden importiert; erfassen Sie ihre Bestandsmengen nach dem Import in Celerp.",

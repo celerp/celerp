@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where} : le total payé sur les factures, {total}, ne correspond pas à la somme imputée aux factures par ses lignes, {applied}. Exportez à nouveau {label}.",
   "migration.err_sage50_unmatched_account": "{where} est imputé à {paid}, pour lequel l'export ne contient ni facture ni achat, et laisse le champ G/L Account vide : le compte débité ou crédité est donc inconnu. Chargez le journal contenant {paid}, avec toutes ses transactions, ou réexportez {label} en incluant le G/L Account de cette ligne.",
   "migration.sage50_currency_question": "Devise de tenue de la comptabilité",
+  "migration.bank_currency_source": "Compte bancaire",
+  "migration.bank_currency_question": "Devise du compte bancaire {account}",
   "migration.sage50_currency_source": "Entreprise",
   "migration.sage50_employee_note": "Celerp ne conserve pas les dossiers du personnel. Les chèques de paie sont absents des exports de Sage 50 ; le contrôle d'importation indique où ils créent des écarts avec la balance générale.",
   "migration.sage50_stock_note": "Sage 50 n'exporte pas les quantités en stock. Les articles sont importés ; effectuez leur inventaire dans Celerp après l'importation.",

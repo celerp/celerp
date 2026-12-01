@@ -1,7 +1,9 @@
 """A cutover opening reproduces each foreign bank's two balances, in the books' currency and in the
 bank's own, exactly as the source states them before the cutover, or the scan refuses naming the bank.
 An unknown foreign balance is never migrated as zero, whatever mix of stated, unstated and cancelling
-lines leads to it. Seeded generator over cutover ledgers on two foreign banks."""
+lines leads to it. Seeded generator over cutover ledgers on two foreign banks, each bank's currency either
+stated by the source's account list or read from the ledger's lines (steps.bank_currencies): a bank its
+lines leave open is asked of a person, never taken to be in the books' currency."""
 import random
 from datetime import date, timedelta
 from decimal import Decimal
@@ -10,6 +12,7 @@ import pytest
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.bundle import Source, _journals
 from celerp.importers.adapters.exports.ledger import build_ledger
 from celerp.importers.schema import CIFMode
@@ -18,12 +21,12 @@ CUTOVER = date(2025, 1, 31)
 BANKS = {"090": "EUR", "091": "GBP"}
 
 
-def _ledger_case(rng: random.Random) -> tuple[Book, dict[str, tuple[Decimal, Decimal | None]], set[str]]:
+def _ledger_case(rng: random.Random, stated: bool = True) -> tuple[Book, dict[str, tuple[Decimal, Decimal | None]], set[str]]:
     """A book; per bank, the books' and the bank's own balance at the cutover (None: unknown); and the
     banks with a zero line not stating the bank's currency, which may be refused or read as moving nothing."""
     book = Book("xero", base="USD")
     for code, cur in BANKS.items():
-        book.accounts[code] = Account(code, f"{cur} bank", "bank", "bank", cur)
+        book.accounts[code] = Account(code, f"{cur} bank", "bank", "bank", cur if stated else None)
     book.accounts["300"] = Account("300", "Capital", "equity")
     expected = {code: [Decimal(0), Decimal(0)] for code in BANKS}
     journals, n, unsure = [], 0, set()
@@ -66,9 +69,32 @@ def _ledger_case(rng: random.Random) -> tuple[Book, dict[str, tuple[Decimal, Dec
     return book, {code: (b, f) for code, (b, f) in expected.items()}, unsure
 
 
+def _parsed(book: Book) -> bool:
+    """The banks' currencies read from the ledger as a source with no currency in its account list is:
+    a bank the lines settle is in its own currency, never the books'; every other one is asked, an import
+    is refused until it is answered, and the person's answer is taken. Books with no journal in a foreign
+    currency hold no foreign bank: nothing is asked and every bank is in the books' currency."""
+    steps.bank_currencies(book)
+    if not any(book.is_foreign(j.currency) for j in book.journals):
+        assert not book.undecided_banks and all(book.accounts[c].currency is None for c in BANKS)
+        return False
+    for code, cur in BANKS.items():
+        assert book.accounts[code].currency in (cur, None), (code, book.accounts[code].currency)
+        assert (book.accounts[code].currency is None) == (code in book.undecided_banks), code
+    if book.undecided_banks:
+        with pytest.raises(ScanError):
+            steps.require_decided_banks(book)
+    steps.decide_banks(book, {steps.bank_question_key(code): cur for code, cur in BANKS.items()})
+    assert not book.undecided_banks and all(book.accounts[c].currency == cur for c, cur in BANKS.items())
+    return True
+
+
+@pytest.mark.parametrize("source", ["stated", "parsed"])
 @pytest.mark.parametrize("seed", range(400))
-def test_a_cutover_reproduces_each_foreign_bank_balance_or_refuses_naming_it(seed):
-    book, expected, unsure = _ledger_case(random.Random(seed))
+def test_a_cutover_reproduces_each_foreign_bank_balance_or_refuses_naming_it(seed, source):
+    book, expected, unsure = _ledger_case(random.Random(seed), stated=source == "stated")
+    if source == "parsed" and not _parsed(book):
+        return                                         # no foreign bank to migrate
     try:
         ledger = build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER))
     except ScanError as refused:
@@ -112,3 +138,29 @@ def test_the_journal_csv_leaves_an_unrecorded_exchange_rate_blank():
     header, *rows = journal_csv_rows({"entries": [entry]}, items=False)
     [row] = [r for r in rows if r[4] == "090"]
     assert row[header.index("fx_debit")] == 100 and row[header.index("exchange_rate")] == ""
+
+
+def test_the_owners_example_read_from_the_ledger_asks_the_bank_currency():
+    """USD books, bank 090 with no currency in the account list: +USD 110 / EUR 100, then -USD 110 with no
+    EUR stated. The lines do not settle its currency, so it is asked (EUR suggested) and an import is
+    refused until it is answered; answered EUR, the cutover refuses its unknown EUR balance by name."""
+    book = Book("xero", base="USD")
+    book.accounts["090"] = Account("090", "EUR bank", "bank", "bank")
+    book.accounts["300"] = Account("300", "Capital", "equity")
+    D = Decimal
+    book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
+                               [GLLine("090", D(b), f, ""), GLLine("300", -D(b), -f if f is not None else None, "")])
+                     for n, on, b, f in (("A", date(2025, 1, 5), "110", D(100)), ("W", date(2025, 1, 6), "-110", None))]
+    steps.bank_currencies(book)
+    assert book.accounts["090"].currency is None
+    [question] = steps.bank_questions(book)
+    assert (question.key, question.source_external_id, question.suggested) == ("bank_currency:090", "090", "EUR")
+    assert {"EUR", "USD"} <= set(question.options)
+    assert "090 EUR bank" in question.label
+    with pytest.raises(ScanError):
+        steps.require_decided_banks(book)
+    steps.decide_banks(book, {question.key: "EUR"})
+    assert book.accounts["090"].currency == "EUR"
+    with pytest.raises(ScanError) as refused:
+        build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER))
+    assert "090 EUR bank" in str(refused.value)

@@ -23,7 +23,7 @@ from datetime import date
 import openpyxl
 
 from fixtures.xero_export.build import (
-    BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books, Document, simulate,
+    BANKS, BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books, Document, simulate,
     to_base,
 )
 
@@ -84,8 +84,9 @@ def account_list() -> bytes:
     rows = []
     for code, name, kind, _ in CHART:
         qbo_type, detail = SPECIAL.get(code) or TYPES[kind]
-        rows.append([code, NAMES[code], qbo_type, detail, "", ""])
-    return _xlsx("Account List", "", ["Account #", "Account", "Type", "Detail Type", "Description", "Balance"], rows)
+        rows.append([code, NAMES[code], qbo_type, detail, "", "", BANKS.get(code, BASE)])
+    return _xlsx("Account List", "", ["Account #", "Account", "Type", "Detail Type", "Description", "Balance",
+                                      "Currency"], rows)
 
 
 def customers() -> bytes:

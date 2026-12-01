@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: il totale pagato sulle fatture, {total}, non coincide con l'importo applicato alle fatture dalle righe, {applied}. Esporta di nuovo {label}.",
   "migration.err_sage50_unmatched_account": "{where} è applicato a {paid}, per cui l'esportazione non contiene fatture o acquisti; inoltre il campo G/L Account è vuoto, quindi non è indicato il conto di registrazione. Carica il giornale che contiene {paid} con tutte le operazioni oppure esporta di nuovo {label} includendo il G/L Account della riga.",
   "migration.sage50_currency_question": "Valuta dei registri contabili",
+  "migration.bank_currency_source": "Conto bancario",
+  "migration.bank_currency_question": "Valuta del conto bancario {account}",
   "migration.sage50_currency_source": "Azienda",
   "migration.sage50_employee_note": "Celerp non conserva anagrafiche dei dipendenti. Gli assegni per le retribuzioni non sono inclusi nelle esportazioni di Sage 50; il controllo dell'importazione mostra dove creano differenze rispetto al bilancio di verifica.",
   "migration.sage50_stock_note": "Sage 50 non esporta le quantità disponibili a magazzino. Gli articoli vengono importati; conta le loro giacenze in Celerp dopo l'importazione.",

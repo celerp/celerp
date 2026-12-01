@@ -138,7 +138,9 @@ def _accounts(book: Book, tables: list[Table]) -> None:
                                   type=tb.value(row, "type")))
             account_type, control = ACCOUNT_TYPES[kind]
             control = control or DETAIL_CONTROLS.get(normalize(tb.value(row, "detail type")))
-            book.accounts[code] = Account(code, name, account_type, control)
+            # The list states a bank's currency in a multicurrency company (read as contacts' is).
+            currency = tb.value(row, "currency").upper() or None if control == "bank" else None
+            book.accounts[code] = Account(code, name, account_type, control, currency)
 
 
 def _contacts(book: Book, tables: list[Table]) -> None:

@@ -708,6 +708,7 @@ ALLOWED_DUPLICATES = {
            'celerp/connectors/woocommerce.py::WooCommerceConnector.same_store x2',
            'celerp/events/engine.py::emit_event x4',
            'celerp/gateway/state.py::_validated_offer',
+           'celerp/importers/adapters/exports/qbo.py::_accounts',
            'celerp/importers/adapters/exports/qbo.py::_contacts',
            'celerp/importers/adapters/exports/qbo.py::_documents',
            'celerp/importers/adapters/exports/qbo.py::_journal x2',

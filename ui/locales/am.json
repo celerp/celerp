@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}፦ በደረሰኞች ላይ የተከፈለው ጠቅላላ {total} ከረድፎቹ በደረሰኞች ላይ ከተመደበው {applied} ጋር አይመሳሰልም። {label}ን እንደገና ያውጡ።",
   "migration.err_sage50_unmatched_account": "{where} በ{paid} ላይ ተተግብሯል፣ ግን ወጪ ፋይሉ ለዚያ ደረሰኝ ወይም ግዢ የለውም፤ የG/L Account መስክም ባዶ ነው። ስለዚህ የሚመዘገብበት ሂሳብ አልታወቀም። {paid}ን የያዘውን ጆርናል ሁሉንም ግብይቶች ጨምሮ ይስቀሉ፣ ወይም የዚያን ረድፍ G/L Account ጨምሮ {label}ን እንደገና ያውጡ።",
   "migration.sage50_currency_question": "ሂሳቡ የሚያዝበት ምንዛሬ",
+  "migration.bank_currency_source": "የባንክ ሂሳብ",
+  "migration.bank_currency_question": "የባንክ ሂሳብ {account} ምንዛሬ",
   "migration.sage50_currency_source": "ኩባንያ",
   "migration.sage50_employee_note": "Celerp የሠራተኞችን መዝገቦች አያስቀምጥም። የደመወዝ ቼኮች በSage 50 የወጪ ፋይሎች ውስጥ አይካተቱም፤ የማስገባት ፍተሻው ከሙከራ ሚዛን ጋር ልዩነት የሚፈጥሩበትን ያሳያል።",
   "migration.sage50_stock_note": "Sage 50 በእጅ ያለውን የክምችት ብዛት አያወጣም። ዕቃዎቹ ይገባሉ፤ ከዚያ በኋላ በCelerp ውስጥ ክምችታቸውን ይቁጠሩ።",

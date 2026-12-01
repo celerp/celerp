@@ -4259,6 +4259,8 @@
   "migration.err_sage50_total_paid": "{where}: total pembayaran faktur, {total}, tidak sama dengan jumlah yang diterapkan ke faktur dari baris-barisnya, {applied}. Ekspor ulang {label}.",
   "migration.err_sage50_unmatched_account": "{where} diterapkan pada {paid}, yang tidak memiliki faktur atau pembelian dalam ekspor, sedangkan G/L Account dibiarkan kosong, sehingga akun pembukuannya tidak diketahui. Unggah jurnal yang memuat {paid} bersama seluruh transaksinya, atau ekspor ulang {label} dengan G/L Account pada baris tersebut.",
   "migration.sage50_currency_question": "Mata uang pembukuan",
+  "migration.bank_currency_source": "Rekening bank",
+  "migration.bank_currency_question": "Mata uang rekening bank {account}",
   "migration.sage50_currency_source": "Perusahaan",
   "migration.sage50_employee_note": "Celerp tidak menyimpan data karyawan. Cek pembayaran gaji tidak ada dalam ekspor Sage 50; pemeriksaan impor menunjukkan bagian yang menyebabkan selisih dengan neraca saldo.",
   "migration.sage50_stock_note": "Sage 50 tidak mengekspor jumlah stok yang tersedia. Barang tetap diimpor; hitung stoknya di Celerp setelah impor.",
