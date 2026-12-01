@@ -9334,6 +9334,8 @@
   "migration.express_line_account_note": "Express n'enregistre pas le compte sur lequel chaque ligne de ces factures a été comptabilisée, et leurs écritures en utilisent plusieurs. Chaque ligne indique le compte sur lequel son écriture a le plus comptabilisé. Le grand livre reprend toujours chaque compte exactement comme Express l'a comptabilisé.",
   "migration.xero_read_unusable": "Xero a envoyé {part} sous une forme que Celerp ne peut pas lire. Celerp a arrêté la lecture plutôt que de manquer des enregistrements. Recommencez avec le bouton ci-dessous. Si cela se reproduit, mettez Celerp à jour.",
   "migration.xero_read_no_answer": "Xero ou le relais Celerp n'a pas répondu pendant {hours} heures lors de la lecture de {part}, Celerp a donc arrêté la lecture. Recommencez avec le bouton ci-dessous quand Xero fonctionne.",
+  "migration.xero_att_too_large": "{file} : le fichier est trop volumineux pour que Celerp le télécharge depuis Xero. Téléchargez-le depuis Xero et ajoutez-le vous-même au document.",
+  "migration.xero_read_too_large": "Xero a envoyé pour {part} plus de données que Celerp ne peut en recevoir en une lecture, donc Celerp a arrêté la lecture plutôt que de manquer des enregistrements. Recommencez avec le bouton ci-dessous. Si cela se reproduit, contactez le support Celerp.",
   "migration.xero_att_import_ended": "L'import n'est plus terminé, Celerp a donc arrêté de joindre des fichiers. Les fichiers déjà joints restent. Terminez l'import, puis recommencez avec le bouton ci-dessous.",
   "migration.xero_read_failed": "Celerp a rencontré un problème inattendu en lisant depuis Xero et a arrêté la lecture. Recommencez avec le bouton ci-dessous. Si cela se reproduit, mettez Celerp à jour."
 }

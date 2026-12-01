@@ -9334,6 +9334,8 @@
   "migration.express_line_account_note": "Express non registra su quale conto è stata contabilizzata ogni riga di queste fatture, e le loro registrazioni ne usano più di uno. Ogni riga mostra il conto su cui la sua registrazione ha contabilizzato di più. Il libro mastro riporta comunque ogni conto esattamente come Express lo ha contabilizzato.",
   "migration.xero_read_unusable": "Xero ha inviato {part} in una forma che Celerp non può leggere, quindi Celerp ha interrotto la lettura invece di perdere registrazioni. Ricomincia con il pulsante qui sotto. Se succede di nuovo, aggiorna Celerp.",
   "migration.xero_read_no_answer": "Xero o il relay di Celerp non ha risposto per {hours} ore durante la lettura di {part}, quindi Celerp ha interrotto la lettura. Ricomincia con il pulsante qui sotto quando Xero funziona.",
+  "migration.xero_att_too_large": "{file}: il file è troppo grande perché Celerp possa scaricarlo da Xero. Scaricalo da Xero e aggiungilo tu stesso al documento.",
+  "migration.xero_read_too_large": "Xero ha inviato per {part} più dati di quanti Celerp possa ricevere in una lettura, quindi Celerp ha interrotto la lettura per non perdere registrazioni. Ricomincia con il pulsante qui sotto. Se continua a succedere, contatta l'assistenza Celerp.",
   "migration.xero_att_import_ended": "L'importazione non è più completata, quindi Celerp ha smesso di allegare file. I file già allegati restano. Completa l'importazione, poi ricomincia con il pulsante qui sotto.",
   "migration.xero_read_failed": "Celerp ha riscontrato un problema imprevisto durante la lettura da Xero, quindi ha interrotto la lettura. Ricomincia con il pulsante qui sotto. Se succede di nuovo, aggiorna Celerp."
 }

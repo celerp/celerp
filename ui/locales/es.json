@@ -9334,6 +9334,8 @@
   "migration.express_line_account_note": "Express no registra en qué cuenta se contabilizó cada línea de estas facturas, y sus asientos usan más de una. Cada línea muestra la cuenta a la que su asiento contabilizó más. El libro mayor sigue reflejando cada cuenta exactamente como Express la contabilizó.",
   "migration.xero_read_unusable": "Xero envió {part} en un formato que Celerp no puede leer, así que Celerp detuvo la lectura en lugar de omitir registros. Vuelva a empezar con el botón de abajo. Si vuelve a ocurrir, actualice Celerp.",
   "migration.xero_read_no_answer": "Xero o el relé de Celerp no respondió durante {hours} horas mientras se leía {part}, así que Celerp detuvo la lectura. Vuelva a empezar con el botón de abajo cuando Xero funcione.",
+  "migration.xero_att_too_large": "{file}: el archivo es demasiado grande para que Celerp lo descargue de Xero. Descárguelo de Xero y añádalo usted mismo al documento.",
+  "migration.xero_read_too_large": "Xero envió más datos de {part} de los que Celerp puede recibir en una lectura, así que Celerp detuvo la lectura para no perder registros. Vuelva a empezar con el botón de abajo. Si sigue ocurriendo, contacte con el soporte de Celerp.",
   "migration.xero_att_import_ended": "La importación ya no está terminada, así que Celerp dejó de adjuntar archivos. Los archivos ya adjuntos se mantienen. Termine la importación y vuelva a empezar con el botón de abajo.",
   "migration.xero_read_failed": "Celerp encontró un problema inesperado al leer de Xero, así que detuvo la lectura. Vuelva a empezar con el botón de abajo. Si vuelve a ocurrir, actualice Celerp."
 }

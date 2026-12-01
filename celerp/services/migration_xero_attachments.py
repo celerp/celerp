@@ -478,13 +478,15 @@ class _Fetch:
         raise _Pause
 
     async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35,
-                    refusable: bool = False) -> httpx.Response | None:
+                    refusable: bool = False, file: str | None = None) -> httpx.Response | str:
         """One read through the relay, and the one place an answer is classed. A Xero limit
         pauses the fetch until it resets; a failure that may pass by itself (no answer, a 5xx)
         is asked again (retry_later); a refusal the relay explains (sign-in, access ended)
         ends the fetch with that reason; any other answer that is not a 200 is a refusal
-        asking again will not lift (refused). None when Xero refused a part the snapshot may
-        go without (*refusable*)."""
+        asking again will not lift (refused), and so is an answer too large for the relay to
+        pass on (413). The reason, instead of an answer, when the read may go without the
+        part: Xero refused a part the snapshot may skip (*refusable*), or the *file* being
+        downloaded is too large."""
         try:
             response = await cloud_entitlement.authenticated_request("GET", path, params=params, total_s=total_s)
         except (httpx.HTTPError, TimeoutError):
@@ -505,8 +507,11 @@ class _Fetch:
         if response.status_code >= 500:
             await self.retry_later(path)
         if response.status_code == 403:
-            await self.refused(path, t("migration.xero_read_refused", part=_part(path)), skippable=refusable)
-            return None
+            return await self.refused(path, t("migration.xero_read_refused", part=_part(path)), skippable=refusable)
+        if response.status_code == 413:
+            if file is not None:
+                return await self.refused(path, t("migration.xero_att_too_large", file=file), skippable=True)
+            return await self.refused(path, t("migration.xero_read_too_large", part=_part(path)), skippable=refusable)
         if response.status_code != 200:
             await self.refused(path, t("migration.xero_read_blocked", part=_part(path),
                                        detail=_detail(response) or response.status_code))
@@ -519,7 +524,7 @@ class _Fetch:
         object, or without the *records* list asked for) is missing evidence, never no records:
         it is refused. None when Xero refused a part the snapshot may go without."""
         response = await self.relay(path, params, refusable=refusable)
-        if response is None:
+        if isinstance(response, str):
             return None
         try:
             body = response.json()
@@ -529,14 +534,17 @@ class _Fetch:
             await self.refused(path, t("migration.xero_read_unusable", part=_part(path)))
         return body
 
-    async def refused(self, path: str, message: str, *, skippable: bool = False) -> None:
-        """The one end of a read that asking again will not lift by itself. A part the snapshot
-        may go without (*skippable*: Xero refusing Overpayments or Prepayments) is recorded as
-        not readable and the read goes on to the next part. Any other ends the fetch (fail)
-        with *message*, which names the part, why and what to do; Xero is not asked again."""
-        if skippable and self.snapshot:
-            self.progress["unreadable"] = [*self.progress.get("unreadable", []), _part(path)]
-            return
+    async def refused(self, path: str, message: str, *, skippable: bool = False) -> str:
+        """The one end of a read that asking again will not lift by itself. A part the read may
+        go without (*skippable*) is passed over and *message* returned: a snapshot records the
+        part as not readable (Xero refusing Overpayments or Prepayments) and goes on to the
+        next; a file is left unattached with *message* as its reason. Any other ends the fetch
+        (fail) with *message*, which names the part, why and what to do; Xero is not asked
+        again."""
+        if skippable:
+            if self.snapshot:
+                self.progress["unreadable"] = [*self.progress.get("unreadable", []), _part(path)]
+            return message
         await self.fail(message)
 
     async def retry_later(self, path: str) -> None:
@@ -805,7 +813,10 @@ class _Fetch:
             if await find_event_by_idempotency(s, self.company_id, key) is not None:
                 return None
         response = await self.relay(
-            f"/xero-attachments/{self.cloud_id}/api/{kind}/{doc_id}/Attachments/{attachment_id}", total_s=DOWNLOAD_S)
+            f"/xero-attachments/{self.cloud_id}/api/{kind}/{doc_id}/Attachments/{attachment_id}", total_s=DOWNLOAD_S,
+            file=name)
+        if isinstance(response, str):
+            return response
         content = response.content
         mime = str(meta.get("MimeType") or "") or mimetypes.guess_type(name)[0] or "application/octet-stream"
         entity_type, entity_id = target

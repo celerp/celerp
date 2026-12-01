@@ -52,6 +52,7 @@ class FakeRelay:
         self.credit_notes: list[dict] = []
         self.files: dict[str, list[tuple[str, str, str, bytes]]] = {}
         self.limited: httpx.Response | None = None
+        self.too_large: set[str] = set()  # files past the relay's download limit
         self.no_account = False
 
     def document(self, kind: str, number: str, xero_type: str, contact: str,
@@ -102,6 +103,8 @@ class FakeRelay:
             return httpx.Response(200, json={"Attachments": [
                 {"AttachmentID": a, "FileName": n, "MimeType": m, "ContentLength": len(d)} for a, n, m, d in files]})
         a, n, m, d = next(f for f in files if f[0] == resource[3])
+        if n in self.too_large:
+            return httpx.Response(413, json={"detail": "Xero sent more data than expected."})
         return httpx.Response(200, content=d, headers={"content-type": m})
 
     @staticmethod
@@ -326,6 +329,33 @@ async def test_an_answer_xero_will_not_change_ends_the_fetch_with_its_reason(rea
     assert len(relay.reads()) == reads
 
 
+async def test_a_file_too_large_to_download_is_left_unattached_at_once(real_engine, real_client, relay,
+                                                                    monkeypatch, tmp_path):
+    """A file past the relay's download limit is an answer asking again will not lift: that
+    file is listed unattached with why and what to do, Xero is not asked for it again, and
+    the other files still attach."""
+    from ui.i18n import t
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    base = f"/migrations/{run.id}/xero-attachments"
+    bill = _first("Bill")
+    relay.document("Invoices", bill.number, "ACCPAY", bill.contact,
+                   ("bill.pdf", "application/pdf", PDF), ("scan.pdf", "application/pdf", PDF), **_in_xero(bill))
+    relay.too_large.add("scan.pdf")
+    await real_client.post(base, headers=headers)
+    relay.connect(next(iter(relay.fetches)))
+    await _advance(run)
+    await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))
+    await _advance(run)
+    done = (await real_client.get(base, headers=headers)).json()
+    assert done["status"] == "done", done
+    assert (done["attached"], done["total"]) == (1, 2)
+    assert done["unmatched"] == [{"document": bill.number, "contact": bill.contact, "files": 1,
+                                  "reason": t("migration.xero_att_too_large", file="scan.pdf")}]
+    assert [f["filename"] for f in await _doc_files(real_engine, run, f"P:{bill.number}")] == ["bill.pdf"]
+    scan_id = relay.files[next(iter(relay.files))][1][0]
+    assert sum(p.endswith(scan_id) for p in relay.reads()) == 1
+
+
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
     from celerp.models.migration import MigrationRun
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)
@@ -474,17 +504,50 @@ async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refu
 def test_only_the_relay_classifier_asks_xero_again():
     """One door: every read goes through _Fetch.relay, the one place an answer is classed as
     one that may pass by itself (retry_later) or one asking again will not lift (refused).
-    No other code asks again, so a new reader cannot leave a read waiting without a bound."""
+    No other code asks again, so a new reader cannot leave a read waiting without a bound.
+    Every pause site (a raise _Pause, or a next try set for later) is pinned to the function
+    that holds it and how many it holds: a hand-rolled wait anywhere else turns this red."""
     import ast
     import inspect
+    from collections import Counter
 
     from celerp.services import migration_xero_attachments as fetching
     tree = ast.parse(inspect.getsource(fetching))
-    callers = {fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-               for node in ast.walk(fn) if isinstance(node, ast.Call)
+    functions = [fn for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    callers = {fn.name for fn in functions for node in ast.walk(fn) if isinstance(node, ast.Call)
                and isinstance(node.func, ast.Attribute) and node.func.attr == "retry_later"}
     assert callers == {"relay"}, callers
-    reads = {fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-             for node in ast.walk(fn) if isinstance(node, ast.Attribute) and node.attr == "authenticated_request"
+    reads = {fn.name for fn in functions for node in ast.walk(fn)
+             if isinstance(node, ast.Attribute) and node.attr == "authenticated_request"
              and isinstance(node.ctx, ast.Load)}
     assert reads <= {"relay", "close_at_relay"}, reads
+
+    later = {"next_attempt_at", "resume_at"}
+
+    def is_none(value) -> bool:
+        return isinstance(value, ast.Constant) and value.value is None
+
+    def sites(fn) -> list[str]:
+        found = []
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Raise) and node.exc is not None and "_Pause" in ast.unparse(node.exc):
+                found.append("pause")
+            elif isinstance(node, ast.keyword) and node.arg in later and not is_none(node.value):
+                found.append("later")
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    pairs = (zip(target.elts, node.value.elts) if isinstance(target, ast.Tuple)
+                             and isinstance(node.value, ast.Tuple) else [(target, node.value)])
+                    found += ["later" for t, v in pairs
+                              if isinstance(t, ast.Attribute) and t.attr in later and not is_none(v)]
+        return found
+
+    pinned = Counter((fn.name, site) for fn in functions for site in sites(fn))
+    assert pinned == Counter({
+        ("relay", "later"): 2, ("relay", "pause"): 1,        # a Xero limit: wait until it resets
+        ("retry_later", "later"): 1, ("retry_later", "pause"): 1,  # bounded by RETRY_LIMIT, then refused
+        ("fail", "pause"): 1,                                # the fetch has ended with its reason
+        ("store", "pause"): 1, ("assemble_snapshot", "pause"): 1,  # the run lock, held one transaction
+        ("page", "pause"): 1,                                # a stop won: the stop is what shows
+        ("attach", "pause"): 2,                              # run lock, or the import is running again
+    }), pinned

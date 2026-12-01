@@ -9334,6 +9334,8 @@
   "migration.express_line_account_note": "O Express não registra em qual conta cada linha destas faturas foi lançada, e seus lançamentos usam mais de uma. Cada linha mostra a conta em que seu lançamento lançou mais. O razão geral continua trazendo cada conta exatamente como o Express a lançou.",
   "migration.xero_read_unusable": "O Xero enviou {part} num formato que o Celerp não consegue ler, por isso o Celerp parou a leitura em vez de perder registos. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp.",
   "migration.xero_read_no_answer": "O Xero ou o relay do Celerp não respondeu durante {hours} horas ao ler {part}, por isso o Celerp parou a leitura. Recomece com o botão abaixo quando o Xero estiver a funcionar.",
+  "migration.xero_att_too_large": "{file}: o arquivo é grande demais para o Celerp baixar do Xero. Baixe-o do Xero e adicione-o você mesmo ao documento.",
+  "migration.xero_read_too_large": "O Xero enviou mais dados de {part} do que o Celerp consegue receber em uma leitura, então o Celerp parou a leitura para não perder registros. Comece de novo com o botão abaixo. Se isso continuar acontecendo, entre em contato com o suporte do Celerp.",
   "migration.xero_att_import_ended": "A importação já não está concluída, por isso o Celerp deixou de anexar ficheiros. Os ficheiros já anexados ficam. Conclua a importação e recomece com o botão abaixo.",
   "migration.xero_read_failed": "O Celerp encontrou um problema inesperado ao ler do Xero, por isso parou a leitura. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp."
 }
