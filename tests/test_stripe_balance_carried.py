@@ -124,8 +124,8 @@ async def test_a_carried_move_with_a_fee_moves_the_stripe_bank_by_its_net(case, 
         before -= Decimal("1070")  # and the withdrawal's
     assert sourced - before == Decimal(amount) / 100
 
-    assert await record_stripe_balance_move(str(a), move) == ("created", "2026-09-11", None)
-    assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11", None)
+    assert await record_stripe_balance_move(str(a), move) == ("created", "2026-09-11", None, 0)
+    assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11", None, 0)
     assert await _balance(real_client, headers, BANK) - before == Decimal(move["net"]) / 100
     assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal(fee) / 100
 
@@ -137,32 +137,34 @@ async def test_a_carried_move_without_a_fee_neither_posts_nor_lists(real_engine,
     await _refund(a, cloud, invoice, refund_id="re_1")
     refunded = await _balance(real_client, headers, BANK)
     for _ in range(2):
-        assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11", None)
+        assert await record_stripe_balance_move(str(a), move) == ("noop", "2026-09-11", None, 0)
     assert await _balance(real_client, headers, BANK) == refunded
 
 
-async def test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount(real_engine, real_client,
-                                                                              monkeypatch):
+async def test_each_dispute_step_is_listed_until_its_source_posts_and_its_asked_fee_is_never_posted(
+        real_engine, real_client, monkeypatch):
     # The dispute opened and took the money; its reinstatement is still to come, so the move
     # that gives the money back (with its fee) is listed, not carried by the earlier steps.
+    # A listing asked the person for each step's fee, so once the step's source posts the
+    # listing keeps only that fee and the sync never posts it (it is the person's to record).
     from celerp_accounting.stripe_payouts import record_stripe_balance_move
     headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
     withdrawn = _move("txn_w", "adjustment", "dp_1", -107000, 1500, 4)
     reinstated = _move("txn_r", "adjustment", "dp_1", 107000, -1500, 9)
     before = await _balance(real_client, headers, BANK)
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, -1500)
 
     cloud.dispute(a, invoice, "created", _at(3))
     await cloud.deliver()
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, -1500)
     await _dispute(a, cloud, invoice)
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("created", "2026-09-05", None)
-    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 108500)
-    assert await _balance(real_client, headers, BANK) - before == Decimal("-1085")
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -1500, -1500)
+    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 108500, 1500)
+    assert await _balance(real_client, headers, BANK) - before == Decimal("-1070")
 
     cloud.dispute(a, invoice, "funds_reinstated", _at(9))
     await cloud.deliver()
-    assert await record_stripe_balance_move(str(a), reinstated) == ("created", "2026-09-10", None)
+    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 1500, 1500)
     assert await _balance(real_client, headers, BANK) == before
 
 
@@ -194,7 +196,7 @@ async def test_a_charge_fee_the_books_cannot_take_is_told_and_then_listed_never_
                 if (n.i18n or {}).get("title") == "notice.online_fee_failed.title"]
     assert told == ["notice.online_fee_failed.currency"]
     charge = {**_move("txn_1", "charge", "ch_1", 107000, 3133, 0), "payment_intent": "pi_1"}
-    assert await record_stripe_balance_move(str(a), charge) == ("told", "2026-09-01", -3133)
+    assert await record_stripe_balance_move(str(a), charge) == ("told", "2026-09-01", -3133, -3133)
     assert await _balance(real_client, headers, BANK) == before
     assert await _balance(real_client, headers, await _fees(real_engine, a)) == fees_before
 
@@ -210,13 +212,13 @@ async def test_a_fee_report_after_the_balance_sync_posted_the_fee_posts_nothing(
     before = await _balance(real_client, headers, BANK)
     fees_before = await _balance(real_client, headers, await _fees(real_engine, a))
     charge = {**_move("txn_1", "charge", "ch_1", 107000, 3133, 0), "payment_intent": "pi_1"}
-    assert await record_stripe_balance_move(str(a), charge) == ("created", "2026-09-01", None)
+    assert await record_stripe_balance_move(str(a), charge) == ("created", "2026-09-01", None, 0)
 
     report = {"reference": "pi_1", "entity_id": invoice, "company_id": str(a), "occurred_at": _at(0).isoformat(),
               "fees": {"version": 1, "transaction_id": "txn_1", "currency": "usd", "processor_minor": 3133,
                        "platform_minor": 0, "other_minor": 0, "total_minor": 3133}}
     for _ in range(2):
         assert await receive_fees(report) is True
-    assert await record_stripe_balance_move(str(a), charge) == ("noop", "2026-09-01", None)
+    assert await record_stripe_balance_move(str(a), charge) == ("noop", "2026-09-01", None, 0)
     assert await _balance(real_client, headers, BANK) - before == Decimal("-31.33")
     assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal("31.33")

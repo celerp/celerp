@@ -171,11 +171,12 @@ async def _held(session, cid: uuid.UUID, bank, entry_ids: list[str], currency: s
     return to_stripe_amount(abs(total), currency) * (-1 if total < 0 else 1)
 
 
-async def record_stripe_balance_move(company_id: str, move: dict, recorded: int = 0) -> tuple[str, str, int | None]:
-    """One Stripe balance transaction as (outcome, day, missing) with day the company's date
+async def record_stripe_balance_move(company_id: str, move: dict,
+                                     recorded: int = 0) -> tuple[str, str, int | None, int]:
+    """One Stripe balance transaction as (outcome, day, missing, fee) with day the company's date
     Stripe created it, judged by what the books already hold for it so that the Stripe balance
     bank (stripe_deposit_account) moves by its net once. Created on or before the opening
-    balance date it is inside the Stripe opening figure: ("noop", day, None). Otherwise the
+    balance date it is inside the Stripe opening figure: ("noop", day, None, 0). Otherwise the
     books hold what its source import posted on the bank (_source_entries) and what Celerp
     Connect's fee report posted for the transaction (create_for_online_fees) or this posted
     before (key stripe-balance:{id}), and the rest of its net (the fee Stripe takes or gives
@@ -185,21 +186,24 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
     "noop" when nothing is missing), when its source posted exactly Stripe's amount or it has
     no source. When the source has not posted, posted another amount (a payment in another
     currency settled at Stripe's rate, not the books'), the books already moved by this
-    move's part, or its fee was told to the company to record by hand (receive_fees records
-    that, sys.online_fee.noticed), the missing amount is never guessed into an account: ("listed", day, missing
-    in minor units, signed as the bank should move) for a person to record, or ("told", day, missing) for a
-    told fee, which the person may have recorded from the notice already. *recorded* (minor
+    move's part, or a person was asked to record its fee by hand (auto_je.ask_about_fee), the
+    missing amount is never guessed into an account: ("listed", day, missing, fee) for a person
+    to record, with missing in minor units signed as the bank should move and fee the part of it
+    that is the move's fee not yet in the books (0 for none). A listed fee is asked of the person
+    once (auto_je.ask_about_fee), so no notice asks for it again; ("told", day, missing, fee)
+    when a notice asked for it first, so the listing names the fee as the notice's. *recorded* (minor
     units, signed the same way) is what a person already recorded by hand for it when they
     marked it reconciled: the books hold that too, and with it nothing posts, so a source
     that posts after the mark lists the amount the books then hold twice. Bank not chosen,
     or a currency the bank does not hold, raise Refused with the reason the sync lists;
-    nothing is written then."""
+    nothing is written then. Otherwise the outcome is (outcome, day, None, 0)."""
     from celerp.accounting_roles import R, Refused, refusals_as
     from celerp.db import SessionLocal
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.company import Company
     from celerp.services.account_roles import resolve
-    from celerp.services.auto_je import _emit_auto_posted_je, online_fee_notice_key, online_fees_key, stripe_balance_key
+    from celerp.services.auto_je import (
+        _emit_auto_posted_je, ask_about_fee, fee_asked, online_fees_key, stripe_balance_key)
     from celerp.services.business_time import company_timezone
     from celerp.services.company_lock import lock_company
     from celerp.services.payments import from_stripe_amount
@@ -212,12 +216,12 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
         async with SessionLocal() as session:
             # Celerp Connect's fee report for the same transaction posts under this lock.
             if not await lock_company(session, cid):
-                return "noop", "", None
+                return "noop", "", None, 0
             settings = (await session.get(Company, cid)).settings or {}
             day = datetime.fromtimestamp(int(move["created"]), await company_timezone(session, cid)).date().isoformat()
             opening = settings.get("opening_balance_date")
             if opening and day <= opening:
-                return "noop", day, None
+                return "noop", day, None, 0
             bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
             if bank is None:
                 raise Refused("connectors.stripe_payout_banks")
@@ -226,20 +230,28 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
                 raise Refused("connectors.stripe_balance_currency", currency=currency, bank_currency=bank.currency)
             create_key = stripe_balance_key(tid)
             posted = await find_event_by_idempotency(session, cid, create_key) is not None
-            noticed = await find_event_by_idempotency(session, cid, online_fee_notice_key(tid)) is not None
             fee_report = await find_event_by_idempotency(session, cid, online_fees_key(tid))
+            fee = 0 if posted or fee_report is not None else -int(move.get("fee") or 0)
+            asked = await fee_asked(session, cid, tid) if fee else None
+
+            async def listed(missing: int) -> tuple[str, str, int, int]:
+                by = await ask_about_fee(session, cid, tid, "listing") if fee else None
+                await session.commit()
+                return ("told" if by == "notice" else "listed"), day, missing, fee
+
             sources = await _source_entries(session, cid, move)
             source = None if sources is None else await _held(session, cid, bank, sources, currency)
             keyed = await _held(session, cid, bank, [
                 *([fee_report.entity_id] if fee_report is not None else []),
                 *([f"je:auto:stripe-balance:{tid}"] if posted else [])], currency)
             if keyed is None or (sources is not None and source is None):
-                return "listed", day, int(move["net"]) - recorded
+                return await listed(int(move["net"]) - recorded)
             missing = int(move["net"]) - keyed - (source or 0) - recorded
             if not missing:
-                return "noop", day, None
-            if sources is None or posted or noticed or recorded or source != (int(move["amount"]) if sources else 0):
-                return ("told" if noticed else "listed"), day, missing
+                return "noop", day, None, 0
+            if (sources is None or posted or asked or recorded
+                    or source != (int(move["amount"]) if sources else 0)):
+                return await listed(missing)
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
             fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
             await require_destinations(session, cid, {bank.chart_account_code, fields["account"]})
@@ -255,7 +267,7 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
                 metadata_={"trigger": "connectors.stripe_balance_move", "transaction_id": tid,
                            "type": move["type"]})
             await session.commit()
-            return "created", day, None
+            return "created", day, None, 0
 
 
 async def stripe_opening_balance(company_id: str) -> dict:

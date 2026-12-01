@@ -249,9 +249,6 @@ class World:
                 total += round(Decimal(params["amount"]) * 100)
             elif key in RECORD_LISTED:
                 total += int(entry["missing"])
-            elif key == "connectors.stripe_balance_fee_told":
-                # "If you recorded it from the notice, mark it reconciled; if not, record it"
-                total += 0 if entry["id"] in self.by_hand else int(entry["missing"])
             else:
                 assert key in NO_AMOUNT, (key, self.log)
             if key in FEE_LINE:
@@ -672,9 +669,10 @@ async def test_a_charge_fee_is_recorded_once_whatever_its_currency_payouts_and_o
         expected = "posted" if not fee_first else ("told" if fee_currency == "gbp" else "booked")
         assert [way for way, done in ways.items() if done] == [expected], (ways, w.log)
         assert [(e["id"], int(e["missing"])) for e in open_] == ([(tid, -3133)] if expected == "told" else [])
-        # the listing says the fee was told, so a person who recorded it from the notice only marks it
-        assert [e["reason"]["message_key"] for e in open_] == (
-            ["connectors.stripe_balance_fee_told"] if expected == "told" else [])
+        # the listing names the fee as the notice's, so a person who recorded it from there only marks it
+        assert [[r["message_key"] for r in e["reason"]] for e in open_] == (
+            [["connectors.stripe_balance_fee_noticed", "connectors.stripe_balance_then_mark"]]
+            if expected == "told" else [])
         for entry in open_:
             await w.mark(entry)
         assert await w.check() == []

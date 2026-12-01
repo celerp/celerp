@@ -1457,9 +1457,11 @@ class SysMigrationApplied(BaseModel):
 
 
 class SysOnlineFeeNoticed(BaseModel):
-    # A provider transaction's fee its payment's books could not take, told to the company to
-    # record by hand (payments.receive_fees): the Stripe balance sync lists it, never posts it.
+    # A person was asked to record a provider transaction's fee by hand, by a notice
+    # (payments.receive_fees) or by the Stripe balance sync's listing; written only by
+    # auto_je.ask_about_fee, so no one asks about the same fee a second time.
     transaction_id: str
+    by: Literal["notice", "listing"]
 
 
 class SysOlderStockPlaced(BaseModel):

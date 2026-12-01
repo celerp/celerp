@@ -347,13 +347,13 @@ async def receive_fees(payload: dict) -> bool:
     never be recorded is acknowledged: with a notice to record it by hand when its
     document or payment was deleted, its payment is among the unmatched payments, or the
     payment's recorded books cannot take it, and silently when its company no longer
-    exists (nobody is left to tell). A told fee is recorded as told (sys.online_fee.noticed),
-    so the Stripe balance sync, whenever it judges the transaction, lists the fee for the
-    person instead of posting it a second time; a fee that sync already posted is in the books
-    and is acknowledged silently.
+    exists (nobody is left to tell). The notice is the ask auto_je.ask_about_fee records: a
+    fee the Stripe balance sync already posted is in the books, and a fee its listing already
+    asked the person to record is theirs from there, so either is acknowledged silently; a
+    told fee the sync, whenever it judges the transaction, names as the notice's and never
+    posts.
     """
     from datetime import timezone
-    from celerp.events.engine import find_event_by_idempotency
     from celerp.models.projections import Projection
     from celerp.services import auto_je
 
@@ -447,26 +447,12 @@ async def receive_fees(payload: dict) -> bool:
                 await _fee_recorded(session, cid, target_doc, document, fees, account)
             await session.commit()
             return True
-        if await find_event_by_idempotency(session, cid, auto_je.stripe_balance_key(tx)) is not None:
+        if await auto_je.ask_about_fee(session, cid, tx, "notice") != "notice":
             return True
-        await _fee_noticed(session, cid, tx)
         await session.commit()
     told = await _fee_not_recorded(cid, target_doc if row is not None else None, document, fees, problem,
                                    reference=reference)
     return problem in _FEE_UNRECORDABLE and told
-
-
-async def _fee_noticed(session, cid, transaction_id: str) -> None:
-    """Record, once, that a provider transaction's fee is told to the company to record by
-    hand: the Stripe balance sync (record_stripe_balance_move) then lists it, never posts it."""
-    from celerp.events.engine import emit_event
-    from celerp.services.auto_je import online_fee_notice_key
-
-    key = online_fee_notice_key(transaction_id)
-    await emit_event(session, company_id=cid, entity_id=key, entity_type="online_fee_notice",
-                     event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
-                     source="system", idempotency_key=key, metadata_={},
-                     data={"transaction_id": transaction_id})
 
 
 # Causes no later fix can reach: the document or payment is gone, or the payment's own

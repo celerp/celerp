@@ -1573,9 +1573,47 @@ def stripe_balance_key(transaction_id: str, stage: str = "c") -> str:
 
 
 def online_fee_notice_key(transaction_id: str) -> str:
-    """The idempotency key (and entity) of the record that one provider transaction's fee
-    was told to the company to record by hand (sys.online_fee.noticed)."""
+    """The idempotency key (and entity) of the record that a person was asked about one
+    provider transaction's fee (sys.online_fee.noticed, written only by ask_about_fee)."""
     return f"online-fee-notice:{online_fees_token(transaction_id)}"
+
+
+# Who asks a person to record a provider transaction's fee by hand: Celerp Connect's fee
+# report with a notice (payments.receive_fees), or the Stripe balance sync with a line of its
+# own in the transaction's listing (record_stripe_balance_move).
+FEE_ASKERS = ("notice", "listing")
+
+
+async def fee_asked(session, company_id, transaction_id: str) -> str | None:
+    """Who asked a person about one provider transaction's fee (FEE_ASKERS), None if no one."""
+    from celerp.events.engine import find_event_by_idempotency
+
+    event = await find_event_by_idempotency(session, company_id, online_fee_notice_key(transaction_id))
+    return None if event is None else event.data["by"]
+
+
+async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> str | None:
+    """The one place a person is asked about a provider transaction's fee. A fee already in
+    the books (its fee report's entry, create_for_online_fees, or the Stripe balance sync's,
+    key stripe-balance) is never asked: None. Otherwise the first asker (*by*, one of
+    FEE_ASKERS) is recorded, once, and returned on every later call, so a fee is asked by one
+    asker only: a notice is sent only while this returns "notice", and a listing names a fee
+    a notice asked for as the notice's. The caller commits."""
+    from celerp.events.engine import emit_event, find_event_by_idempotency
+
+    if by not in FEE_ASKERS:
+        raise ValueError(by)
+    for booked in (online_fees_key(transaction_id), stripe_balance_key(transaction_id)):
+        if await find_event_by_idempotency(session, company_id, booked) is not None:
+            return None
+    asked = await fee_asked(session, company_id, transaction_id)
+    if asked is None:
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
+                         source="system", idempotency_key=key, metadata_={},
+                         data={"transaction_id": transaction_id, "by": by})
+    return asked or by
 
 
 async def create_for_online_fees(
@@ -1614,8 +1652,10 @@ async def create_for_online_fees(
             raise ValueError("Online fee transaction was previously posted with other details")
         return None
     # The Stripe balance sync posted what this transaction moves beyond its source
-    # (record_stripe_balance_move): the bank already moved by its net.
-    if await find_event_by_idempotency(session, company_id, stripe_balance_key(tx)) is not None:
+    # (record_stripe_balance_move): the bank already moved by its net. Or a person was
+    # asked to record the fee by hand (ask_about_fee): it is theirs to record, never booked.
+    if (await find_event_by_idempotency(session, company_id, stripe_balance_key(tx)) is not None
+            or await fee_asked(session, company_id, tx) is not None):
         return None
 
     from celerp.services.payments import stripe_amount
