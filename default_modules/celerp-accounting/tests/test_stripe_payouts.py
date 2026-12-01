@@ -28,7 +28,7 @@ import json
 import re
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -289,6 +289,35 @@ async def test_payout_accounts_validated(stripe_company, accounting_running, mon
     assert "Payout in EUR, bank holds USD" in " ".join(reasons(other))
     assert await _balance(co, operating) == 0
     assert await _balance(co, stripe_bank) == 0
+
+
+async def test_a_failed_re_read_of_a_listed_payout_fails_the_run_and_applies_nothing(
+        stripe_company, accounting_running, monkeypatch):
+    """When Stripe cannot be read for a payout the last run listed, the run fails: the stored
+    list stands as it was and no other payout is applied as if the listed one were gone.
+    The next run that reads Stripe posts both."""
+    import httpx
+    from celerp.connectors.sync_runner import attention_entries
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch, payout_bank=False)
+    co.relay.add(payout("po_1", amount=5000))
+    assert CHOOSE_BANKS in " ".join(reasons(await sync(co, "journals")))
+    stored = await attention_entries(co.cid, "stripe", "journals")
+    assert [e["id"] for e in stored] == ["po_1"]
+
+    assert (await _books(co, stripe_payout_bank=operating["chart_account_code"])).status_code == 200
+    await runs_earlier(co, timedelta(hours=1))
+    co.relay.change("payout.paid", payout("po_2", amount=4000))
+    co.relay.answer = {"/po_1": httpx.Response(503)}
+    failed = await sync(co, "journals")
+    assert not failed.ok and failed.errors[0].startswith("Stripe API error"), failed.errors
+    assert await attention_entries(co.cid, "stripe", "journals") == stored
+    assert await _balance(co, operating) == 0
+
+    co.relay.answer = {}
+    again = await sync(co, "journals")
+    assert again.ok and reasons(again) == []
+    assert await _balance(co, operating) == 90.0
 
 
 async def test_payout_foreign_currency_without_rate_refused(stripe_company, accounting_running, monkeypatch):
@@ -663,7 +692,6 @@ async def _fees_account(co) -> dict:
                                   "application_fee_refund"])
 @pytest.mark.parametrize("net", [-300, 120])
 async def test_balance_fee_posts_once_on_its_day(stripe_company, accounting_running, monkeypatch, kind, net):
-    from datetime import timedelta
     co = stripe_company
     stripe_bank, _operating = await _setup(co, monkeypatch)
     co.relay.balance_transactions = [balance_txn("txn_f", net, FEE, kind=kind)]
