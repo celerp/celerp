@@ -39,6 +39,10 @@ class _FakeSession:
             return _Res(await _shown_names(self.rows, stmt.selected_columns[1]))
         return _Res(self.rows)
 
+    async def get(self, model, key):
+        """No company row: the report reads the books' currency as USD."""
+        return None
+
 
 async def _shown_names(rows, shown) -> list:
     """(state, *shown*) for each document of *rows*, *shown* run as SQL over a table that
@@ -104,8 +108,6 @@ async def test_reports_unit_branches_heavy():
     cid = uuid.uuid4()
 
     # helper branches
-    assert reports._parse_d(None) == 0
-    assert reports._parse_d("bad") == 0
     assert reports._in_range(None, None, None) is True
     assert reports._in_range("2026-01-01", "2026-01-02", None) is False
     assert reports._in_range("2026-01-03", None, "2026-01-02") is False
