@@ -23,7 +23,7 @@
       "inputs": [
        {
         "issued_qty": 0.0,
-        "issued_value": "0",
+        "issued_value": "0.00",
         "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
         "name": "Aluminum Sheet 1mm",
         "quantity": 3.0,
@@ -38,7 +38,7 @@
       "received_qty": 0.0,
       "status": "cancelled",
       "wip_account_code": "1130-WIP",
-      "wip_issued": "0"
+      "wip_issued": "0.00"
      },
      {
       "actual_outputs": [
@@ -1782,7 +1782,7 @@
     "inputs": [
      {
       "issued_qty": 0.0,
-      "issued_value": "0",
+      "issued_value": "0.00",
       "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
       "quantity": 3.0
      }
@@ -1794,7 +1794,7 @@
     "received_qty": 0.0,
     "status": "cancelled",
     "wip_account_code": "1130-WIP",
-    "wip_issued": "0"
+    "wip_issued": "0.00"
    }
   },
   "mfg:c1311629-bd04-55ce-ac47-620553c0e586": {

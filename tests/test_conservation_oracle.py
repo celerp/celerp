@@ -21,7 +21,7 @@ from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
 from celerp.models.projections import Projection
 from celerp.services import peer_journals
-from celerp.services.journal_accounts import normalize_journal_entry, split_lines_by_fund
+from celerp.services.journal_accounts import normalize_journal_entry, posted_copies, split_lines_by_fund
 from celerp.services.money import line_sides, to_decimal, to_stored_float
 from celerp.services.peer_lines import copy_posted_lines
 
@@ -233,6 +233,18 @@ async def test_a_line_naming_a_posted_entry_it_does_not_conserve_is_refused_not_
         await normalize_journal_entry(session, company_id, {"entries": moved}, books_currency="USD")
     assert refused.value.status_code == 422
     assert refused.value.detail["message_key"] == "posting.split_not_conserved"
+
+
+@pytest.mark.asyncio
+async def test_a_copy_of_a_signed_line_is_read_as_what_that_line_moved(client, session):
+    """A signed line an older release stored, copied with its net on one side, is a copy of it
+    even when the entry beside it moves an account the posted entry never touched."""
+    company_id = await _company(client)
+    historical = _historical(Decimal("110"), Decimal("100"), signed=True)
+    source = await _posted(session, company_id, historical)
+    copy = {**line_sides(historical[1])[0], "posted_from": source}
+    other = {"account": "6000", "debit": 5.0, "credit": 0.0, "posted_from": source}
+    assert await posted_copies(session, company_id, [copy, other], "USD") == [True, False]
 
 
 @pytest.mark.asyncio
