@@ -43,7 +43,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import books_currency, money_total, round_money, to_decimal, to_float
+from celerp.services.money import books_currency, money_total, round_money, to_float
 from celerp.services.permissions import require_permission
 from celerp.services.visible_text import visible_text
 from celerp_accounting.routes import (

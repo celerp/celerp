@@ -7,6 +7,7 @@ from celerp.accounting_roles import (
     CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD)
 from celerp.services.money import money_total, round_basis, to_decimal, to_float
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
+from celerp.services.cost_visibility import COST_ITEM_KEYS
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
 
 # Maps old weight_unit abbreviations to new unit names
@@ -549,7 +550,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
                     attrs["pieces"] = new_val
                 current["attributes"] = attrs
                 current.pop("pieces", None)
-            elif field in ("cost_price", "cost_total"):
+            elif field in COST_ITEM_KEYS:
                 # Applied after the other fields, so a unit cost normalizes against the
                 # quantity this same edit sets.
                 cost_changes.append((field, change.get("new")))
@@ -583,7 +584,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "item.pricing.set":
         pt = data["price_type"]
         price = data["new_price"]
-        if pt in ("cost_price", "cost_total"):
+        if pt in COST_ITEM_KEYS:
             _apply_goods_cost(current, pt, price, data.get(GOODS_COST_UNKNOWN))
         else:
             current[pt] = price

@@ -222,15 +222,12 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
         return "pending", []
     currency = str(inv.get("currency") or "USD").upper()
 
-    def money(state, key):
-        return round_money(to_decimal(state.get(key) or 0), currency)
-
     reduction = legacy_credit_reduction(effect, inv)
     issued = note.get("status") in _ISSUED
     if inv.get("status") == "void" or not issued:
         await _mark_invoice(session, company_id, invoice_id, inv, cn_id, effect="restored", settled=Decimal(0),
                             credit_amount=reduction, currency=currency)
-        if inv.get("status") == "void" and issued and not money(note, "amount_paid"):
+        if inv.get("status") == "void" and issued and not round_money(note.get("amount_paid") or 0, currency):
             await _void_with_invoice(session, company_id, cn_id, note)
             log.info("Earlier %s voided: its invoice is void", label)
             return "restored", [("voided", number)]
@@ -241,21 +238,21 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
 
             await _post(session, company_id, cn_id, note, inv, label)
             await close_credit_on_void_invoice(session, company_id, None, cn_id)
-            log.warning("Earlier %s paid out %s before its invoice was voided", label, money(note, "amount_paid"))
+            log.warning("Earlier %s paid out %s before its invoice was voided", label, round_money(note.get("amount_paid") or 0, currency))
             return "settled", [("settled", number)]
         log.info("Earlier %s is %s: gave the invoice back the %s it reduced", label,
                  note.get("status") or "deleted", reduction)
         return "restored", [("restored", number)]
 
-    room = max(Decimal(0), money(inv, "total") - money(inv, "amount_paid") - money(inv, "credited"))
-    left = money(note, "amount_outstanding")
+    room = max(Decimal(0), round_money(inv.get("total") or 0, currency) - round_money(inv.get("amount_paid") or 0, currency) - round_money(inv.get("credited") or 0, currency))
+    left = round_money(note.get("amount_outstanding") or 0, currency)
     settled = min(left, room, reduction)
     await _mark_invoice(session, company_id, invoice_id, inv, cn_id, effect="reduced", settled=settled,
                         credit_amount=settled, currency=currency)
     if settled:
         await emit_credit_settlement(
             session, company_id, None, cn_id, note, outstanding=left - settled,
-            credited=money(note, "credited") + settled, idempotency_key=f"credit-note-backfill:{cn_id}:credit-note",
+            credited=round_money(note.get("credited") or 0, currency) + settled, idempotency_key=f"credit-note-backfill:{cn_id}:credit-note",
             metadata={"source_credit_note": cn_id, "credit_note_effect": "reduced",
                       "credit_amount": float(settled), SOURCE: True})
     await _post(session, company_id, cn_id, note, inv, label)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from urllib.parse import quote, urlencode
 
 from fasthtml.common import *
@@ -244,13 +244,14 @@ def _thumbs(line: dict) -> list:
 
 # Each grid's columns: the heading key (None for a column with no heading) and its alignment.
 # The heading row and, on a phone where the cells stack, each cell's own label read from it.
+_BALANCE_HEAD = ("th.balance", "bank-cell--money")
+_AMOUNT_HEAD = ("label.amount", "bank-cell--money")
 _GROUP_HEAD = ((None, ""), ("bank.th_group", ""), ("bank.th_count", "bank-cell--num"), ("th.total", "bank-cell--money"),
                ("bank.th_suggestion", ""), (None, ""))
 _LINE_HEAD = ((None, ""), ("th.date", ""), ("th.description", ""), ("bank.th_counterparty", ""),
-              ("th.balance", "bank-cell--money"), ("label.amount", "bank-cell--money"), (None, ""),
+              _BALANCE_HEAD, _AMOUNT_HEAD, (None, ""),
               ("bank.th_suggestion", ""), ("th.status", ""), ("bank.th_answer", ""), (None, ""))
-_PREVIEW_HEAD = (("th.date", ""), ("th.description", ""), ("label.amount", "bank-cell--money"),
-                 ("th.balance", "bank-cell--money"), (None, ""))
+_PREVIEW_HEAD = (("th.date", ""), ("th.description", ""), _AMOUNT_HEAD, _BALANCE_HEAD, (None, ""))
 
 
 def _head(heads: tuple, grid: str) -> FT:

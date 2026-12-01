@@ -27,7 +27,7 @@ from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.business_time import business_date_of
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.money import doc_rate, round_money, to_decimal, to_float
+from celerp.services.money import doc_rate, own_currency, round_money, to_decimal, to_float
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
@@ -85,10 +85,6 @@ def monthly_factor(state: dict) -> Decimal | None:
     if not isinstance(days, int) or isinstance(days, bool) or days < 1:
         return None
     return Decimal(365) / 12 / days
-
-
-def own_currency(state: dict, books: str) -> str:
-    return str(state.get("currency") or books).upper()
 
 
 def agreement_mrr(state: dict, day: date, books: str, currency: str | None) -> Decimal | None:

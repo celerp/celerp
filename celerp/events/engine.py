@@ -917,9 +917,10 @@ async def emit_event(
         from celerp.services.lot_origin import PAYMENT_TRIGGER
 
         whole = {} if kwargs.get("event_type", "").startswith(PAYMENT_TRIGGER) else data
-        sets = {field: whole[field] for field in ("line_items", "contact_id", "currency") if field in whole}
+        terms = ("line_items", "contact_id", "currency")
+        sets = {field: whole[field] for field in terms if field in whole}
         sets.update({field: change["new"] for field, change in changed.items()
-                     if field in ("line_items", "contact_id", "currency") and isinstance(change, dict)
+                     if field in terms and isinstance(change, dict)
                      and "new" in change})
         line_set = sets.get("line_items") if isinstance(sets.get("line_items"), list) else None
         sets["line_items"] = line_set

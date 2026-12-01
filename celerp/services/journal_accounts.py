@@ -193,10 +193,10 @@ def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
     """What a journal line moves: its currency and rate, then its debit and credit in the books'
     currency and in its own (``swapped`` reads debit as credit, as a reversal writes it), each
     amount on its side (line_sides: a line kept as two legs moves what they move together)."""
-    from celerp.services.money import AMOUNT_PREFIXES, line_sides, to_decimal
+    from celerp.services.money import AMOUNT_PREFIXES, SIDES, line_sides, to_decimal
 
     legs = line_sides(line)
-    sides = ("credit", "debit") if swapped else ("debit", "credit")
+    sides = SIDES[::-1] if swapped else SIDES
     rate = line.get("fx_rate")
     return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
             *(sum((to_decimal(leg.get(prefix + side) or 0) for leg in legs), Decimal(0))
@@ -1092,14 +1092,13 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
             *copy_fund_split(note_lines, shares, base, {fund: source for fund, (_, source) in note_open.items()})]
 
 
-def _fund_parts(amount, weights: list, currency: str) -> list[Decimal]:
+def _fund_parts(amount: Decimal, weights: list, currency: str) -> list[Decimal]:
     """``amount`` split over ``weights`` (allocate_pro_rata), the parts summing to the exact
     amount: a figure finer than the currency's cents (EUR 100.004) leaves its sub-cent residue
     on the largest part, the earlier part first on a tie. One part is the whole amount as it
     stands, so a line carried by one fund keeps every amount it posted with."""
-    from celerp.services.money import allocate_pro_rata, to_decimal
+    from celerp.services.money import allocate_pro_rata
 
-    amount = to_decimal(amount)
     if len(weights) == 1:
         return [amount]
     parts = allocate_pro_rata(amount, weights, currency)
@@ -1201,7 +1200,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
     it ``header_fund``; ``CONTROL`` writes it once per fund as the figure that balances that
     fund's other legs, with that fund's lines as its source; None leaves it without a fund (a
     stock or cost line). So every fund balances on its own as the whole entry did."""
-    from celerp.services.money import to_decimal, to_stored_float
+    from celerp.services.money import SIDE_PAIRS, to_decimal, to_stored_float
 
     legs: list[dict | None] = []
     control: dict | None = None
@@ -1234,7 +1233,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
             sources.setdefault(fund, set()).update(leg.get("source_lines") or [])
     owed = {fund: -amount for fund, amount in net.items() if amount}
     fx = {field: _fund_parts(to_decimal(control[field]), [abs(a) for a in owed.values()], control.get("fx_currency"))
-          for field in ("fx_debit", "fx_credit") if control.get(field) and owed}
+          for field in SIDE_PAIRS[1] if control.get(field) and owed}
     # Written for several funds, each balancing figure still names the entry it carries, which
     # the journal boundary judges by what all its parts move (posted_copies).
     dropped = ("fx_debit", "fx_credit", "fund_id")

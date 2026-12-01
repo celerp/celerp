@@ -30,7 +30,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from ui.i18n import t
-from celerp.services.money import money_total
+from celerp.services.money import SIDES, money_total
 
 SOURCE_SYSTEM = "quickbooks_online"
 
@@ -65,7 +65,7 @@ RECEIVED = _yearly("received", "Invoices and Received Payments", frozenset({
     "date", "transaction type", "num", "customer", "amount"}))
 APPLIED = _yearly("applied", "Bills and Applied Payments", frozenset({
     "date", "transaction type", "num", "vendor", "amount"}))
-TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"debit", "credit"}), title="Trial Balance",
+TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset(SIDES), title="Trial Balance",
                        many=True, menu=_report("Trial Balance"), range_key="migration.export_range_tb_year_end")
 AR_AGING = Layout("ar_aging", "A/R Aging Detail", frozenset({"transaction type", "num", "customer", "open balance"}),
                   title="A/R Aging Detail", menu=_report("A/R Aging Detail"),

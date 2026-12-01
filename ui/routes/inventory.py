@@ -69,6 +69,7 @@ from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, ca
 from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit
 from celerp.services.line_measures import FULL, proposed_sell_qty, splitting_allowed, stored_sell_qty
 from celerp_inventory.services import (
+    COST_REVIEW_FILTER,
     apply_source_semantics,
     build_item_import_spec,
     CostVersionStale,
@@ -849,9 +850,14 @@ def _holdings_scope_banner(p: dict, holdings_total: float | None, currency: str 
     return _scope_banner(label, basis, total_el)
 
 
-# The item list's ?filter= value for lots whose goods cost is worth checking. The API owns
-# its meaning (query_items, celerp_inventory.services.cost_review_ids); this mirrors it.
-COST_REVIEW_FILTER = "cost_review"
+def _pricing_keys(price_lists: list[dict]) -> set[str]:
+    """The item keys the pricing tab shows, kept out of the detail fields: each price list's
+    name and its conventional key (``retail_price`` for Retail), and the lot totals."""
+    names = {pl.get("name", "") for pl in price_lists}
+    return names | {price_key(n) for n in names} | {"total_cost", "total_wholesale", "total_retail"}
+
+
+# The item list's link to the lots whose goods cost is worth checking.
 COST_REVIEW_URL = f"/inventory?filter={COST_REVIEW_FILTER}"
 
 # A semantic filter's banner (label, basis), its empty-list message, and the permission its
@@ -1961,11 +1967,7 @@ def setup_routes(app):
         # The parallel strip on /me/item-schema: re-add the cost columns (editable) so the
         # pricing tab renders an editable cost input for that draft, not a read-only span.
         schema = _with_draft_cost_schema(schema, item, company.get("settings") or {}, _get_role(request))
-        # Build pricing_keys dynamically from company price lists
-        pl_names = {pl.get("name", "") for pl in price_lists}
-        # Include conventional key patterns (e.g. "retail_price" for "Retail")
-        pl_conventional = {price_key(n) for n in pl_names}
-        pricing_keys = pl_names | pl_conventional | {"total_cost", "total_wholesale", "total_retail"}
+        pricing_keys = _pricing_keys(price_lists)
         detail_fields = [f for f in schema if f.get("key") not in pricing_keys and f.get("key") not in _PAIRED_SECONDARY_KEYS and f.get("key") not in _LIST_ONLY_KEYS and not f.get("virtual")]
         pricing_fields = [f for f in schema if f.get("key") in pricing_keys]
 
@@ -3173,10 +3175,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         # Merge category-specific fields
         item_cat = item.get("category", "")
         schema = item_detail_schema(schema, cat_schemas.get(item_cat) or [], item_cat)
-        # Build pricing_keys to exclude from detail_fields
-        pl_names = {pl.get("name", "") for pl in price_lists}
-        pl_conventional = {price_key(n) for n in pl_names}
-        pricing_keys = pl_names | pl_conventional | {"total_cost", "total_wholesale", "total_retail"}
+        pricing_keys = _pricing_keys(price_lists)
         detail_fields = [f for f in schema if f.get("key") not in pricing_keys and f.get("key") not in _PAIRED_SECONDARY_KEYS and f.get("key") not in _LIST_ONLY_KEYS and not f.get("virtual")]
         right = [f for f in detail_fields if f.get("key") not in _ITEM_CORE_KEYS]
         currency = None

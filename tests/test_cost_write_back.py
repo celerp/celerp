@@ -174,10 +174,11 @@ def _variants(opened: str, rng) -> list[str]:
 
 
 def _expected(typed: str, qty: float, landed: float, per_unit: bool):
-    from celerp.services.money import round_basis
+    from celerp.services.money import round_basis, to_decimal
     total = round_basis(Decimal(typed.strip().lstrip("$")) * Decimal(repr(float(qty))) if per_unit
                         else Decimal(typed.strip().lstrip("$")))
-    return None if total < round_basis(landed) else {"cost_total": {"new": round_basis(total - round_basis(landed))}}
+    return None if total < round_basis(landed) else {
+        "cost_total": {"new": round_basis(to_decimal(total) - to_decimal(round_basis(landed)))}}
 
 
 def test_a_cost_written_back_is_read_against_the_text_its_door_opened_with():

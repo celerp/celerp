@@ -36,6 +36,8 @@ _COST_COLUMNS = {
 COST_COLUMNS = ("cost_opening", "additions", "improvements", "transfers", "revaluation", "disposals", "cost_closing")
 DEPRECIATION_COLUMNS = ("depreciation_opening", "depreciation_charge", "depreciation_disposals",
                         "depreciation_other", "depreciation_closing")
+# The money a disposal row shows, and the disposal report totals.
+DISPOSAL_MONEY = ("proceeds", "credited", "carrying_amount", "gain_or_loss")
 IMPAIRMENT_COLUMNS = ("impairment_opening", "impairment_charge", "impairment_disposals", "impairment_closing")
 FIGURES = (*COST_COLUMNS, *DEPRECIATION_COLUMNS, *IMPAIRMENT_COLUMNS, "nbv_opening", "nbv_closing",
            "planned_not_posted")
@@ -260,8 +262,7 @@ async def disposals(session, company_id, date_from, date_to) -> dict:
                 "journal_id": mv.get("journal_id")})
     items.sort(key=lambda r: (r["date"], r["number"] or ""), reverse=True)
     return {"date_from": start.isoformat(), "date_to": end.isoformat(), "items": items,
-            "totals": {k: money_text(sum((to_decimal(r[k]) for r in items), _ZERO), currency)
-                       for k in ("proceeds", "credited", "carrying_amount", "gain_or_loss")}}
+            "totals": {k: money_text(money_total(r[k] for r in items), currency) for k in DISPOSAL_MONEY}}
 
 
 # ── Tax ──────────────────────────────────────────────────────────────────────

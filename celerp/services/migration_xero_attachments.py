@@ -23,7 +23,7 @@ import mimetypes
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import httpx
 from fastapi import HTTPException

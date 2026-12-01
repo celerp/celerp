@@ -26,10 +26,7 @@ def _legacy_list_totals(state: dict) -> dict:
     currency = state.get("currency")
     items = state.get("line_items", [])
 
-    def _li_amount(i: dict):
-        return document_line_amount(i, currency) or to_decimal(0)
-
-    subtotal = round_money(money_total(_li_amount(i) for i in items), currency)
+    subtotal = round_money(money_total((document_line_amount(i, currency) or Decimal(0)) for i in items), currency)
     state["subtotal"] = to_stored_float(subtotal)
     discount_amount = discount_from_inputs(state, subtotal, currency)
     if discount_amount is None:
@@ -37,7 +34,7 @@ def _legacy_list_totals(state: dict) -> dict:
     state["discount_amount"] = to_stored_float(discount_amount)
     taxable = subtotal - discount_amount
     per_line_tax = sum(
-        (_li_amount(i) * to_decimal(i.get("tax_rate", 0) or 0) / 100 for i in items),
+        ((document_line_amount(i, currency) or Decimal(0)) * to_decimal(i.get("tax_rate", 0) or 0) / 100 for i in items),
         to_decimal(0),
     )
     if per_line_tax:

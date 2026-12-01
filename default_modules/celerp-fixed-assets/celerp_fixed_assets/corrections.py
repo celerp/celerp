@@ -28,12 +28,12 @@ from celerp.services.business_time import business_today
 
 from celerp_fixed_assets import notices, projections, reclassify, runs, setup, sources
 from celerp.services.periods import fiscal_year_start_index, month_index, parse_period, period_label
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_text, money_total, to_decimal
 from celerp_fixed_assets.operations import (
     MODULE, _claim, _date, _intent_hash, _journal_view, _lines, _money_in, _move, _op_key, _open_line, _post,
     _reversed_lines, _run, _same_intent, asset_movements, in_use, same_fund)
 from celerp_fixed_assets.store import _emit, _entities, _journal, _state
-from celerp_fixed_assets.projections import BUCKETS, said
+from celerp_fixed_assets.projections import BUCKETS, OPENING_AMOUNTS, said
 from ui.i18n import t
 
 ESTIMATE_FIELDS = setup.POLICY_FIELDS
@@ -41,12 +41,7 @@ ERROR_FIELDS = ("cost", "available_date", "class_id", "opening_values", "mainten
 SOURCE_ACTIONS = ("replace_source", "link_source", "release_source")
 CLASSIFICATIONS = ("estimate", "error")
 TREATMENTS = ("retained_earnings", "profit_and_loss")
-_OPENING_KEYS = ("cost", "accumulated_depreciation", "accumulated_impairment")
 _AD = "accumulated_depreciation"
-
-
-def _sum(values) -> Decimal:
-    return sum((to_decimal(v) for v in values), Decimal(0))
 
 
 def _first_day(index: int) -> str:
@@ -205,7 +200,7 @@ async def _available_date(d: Draft, value, fa: dict) -> None:
     if cut and new <= cut:
         raise setup.refuse("fixed_assets.err_dated_by_cutover_opening", cut=cut)
     at_old = [m for m in d.live if m.get("effective_date") == old and to_decimal((m.get("amounts") or {}).get("cost"))]
-    cost = _sum((m.get("amounts") or {}).get("cost") for m in at_old)
+    cost = money_total((m.get("amounts") or {}).get("cost") for m in at_old)
     if not cost:
         raise setup.refuse("fixed_assets.err_nothing_acquired_on", date=old)
     held = _contributions(at_old)
@@ -235,16 +230,16 @@ async def _class_id(d: Draft, value, fa: dict) -> None:
 async def _opening_values(d: Draft, value, fa: dict) -> None:
     if not d.opening():
         raise setup.refuse("fixed_assets.err_only_cutover_opening_values")
-    if not isinstance(value, dict) or not value or set(value) - set(_OPENING_KEYS):
+    if not isinstance(value, dict) or not value or set(value) - set(OPENING_AMOUNTS):
         raise setup.refuse("fixed_assets.err_opening_values_fields")
     held = [m for m in d.live if m.get("operation") in runs.OPENING_OPERATIONS]
-    current = {k: _sum((m.get("amounts") or {}).get(k) for m in held) for k in _OPENING_KEYS}
+    current = {k: money_total((m.get("amounts") or {}).get(k) for m in held) for k in OPENING_AMOUNTS}
     labels = {"cost": "Cost", "accumulated_depreciation": "Accumulated depreciation",
               "accumulated_impairment": "Accumulated impairment"}
-    new = {k: _money_in(value[k], labels[k], d.books.currency, positive=k == "cost") if k in value else current[k] for k in _OPENING_KEYS}
+    new = {k: _money_in(value[k], labels[k], d.books.currency, positive=k == "cost") if k in value else current[k] for k in OPENING_AMOUNTS}
     if new["accumulated_depreciation"] + new["accumulated_impairment"] > new["cost"]:
         raise setup.refuse("fixed_assets.err_written_off_over_cost")
-    diff = {k: new[k] - current[k] for k in _OPENING_KEYS if new[k] != current[k]}
+    diff = {k: new[k] - current[k] for k in OPENING_AMOUNTS if new[k] != current[k]}
     if not diff:
         raise setup.refuse("fixed_assets.err_opening_values_already")
     first = next(m for m in held if m.get("operation") == "opening")
@@ -269,7 +264,7 @@ async def _maintenance(d: Draft, value, fa: dict) -> None:
     number = d.asset["number"]
     for prior, carried in sorted(buckets.items(), reverse=True):
         years = sorted({m["year"] for m in carried})
-        total = _sum((m.get("amounts") or {}).get("cost") for m in carried)
+        total = money_total((m.get("amounts") or {}).get("cost") for m in carried)
         if prior:
             d.prior_years.update(years)
         target = d.retained_earnings() if prior else account
@@ -407,8 +402,8 @@ def _depreciation(d: Draft, treatment: str) -> None:
     prior = sorted({y for y in years.values() if y < current})
     for year in prior:
         in_year = [k for k in months if _fiscal_year(books.settings, k) == year]
-        d.prior_detail.append({"year": year, "reported": money_text(_sum(reported.get(k) for k in in_year), books.currency),
-                               "restated": money_text(_sum(restated.get(k) for k in in_year), books.currency)})
+        d.prior_detail.append({"year": year, "reported": money_text(money_total(reported.get(k) for k in in_year), books.currency),
+                               "restated": money_text(money_total(restated.get(k) for k in in_year), books.currency)})
     d.prior_years.update(prior)
     groups: dict[bool, dict[int, Decimal]] = {}
     for k, amount in diff.items():
@@ -416,7 +411,7 @@ def _depreciation(d: Draft, treatment: str) -> None:
     expense = hyp.get("depreciation_account") or d.new_cls["depreciation_account"]
     accumulated = d.new_cls["accumulated_depreciation_account"]
     for to_equity, by_month in sorted(groups.items(), reverse=True):
-        total = _sum(by_month.values())
+        total = money_total(by_month.values())
         contributions = []
         if total:
             target = d.retained_earnings() if to_equity else expense
@@ -852,8 +847,8 @@ async def prior_period_report(session, company_id, year: int) -> dict:
     per_asset: dict[str, list[dict]] = {}
     for r in items:
         per_asset.setdefault(r["asset_id"], []).extend(y for y in r.get("prior_detail") or [] if y["year"] == year)
-    reported = _sum(rows[0]["reported"] for rows in per_asset.values() if rows)
-    restated = _sum(rows[-1]["restated"] for rows in per_asset.values() if rows)
+    reported = money_total(rows[0]["reported"] for rows in per_asset.values() if rows)
+    restated = money_total(rows[-1]["restated"] for rows in per_asset.values() if rows)
     currency = await setup.currency(session, company_id)
     keep = ("id", "asset_id", "number", "prior_years", "posting_date", "journals", "applied_at")
     return {"year": year,

@@ -9,7 +9,6 @@ fingerprint, status, entry list and suggestion either way.
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 from celerp.services.field_fingerprints import statement_line, statement_line_ident
 from celerp.services.money import to_decimal

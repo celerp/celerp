@@ -1391,11 +1391,10 @@ async def _ledger_mark(db: AsyncSession, company_id: uuid.UUID) -> int:
 
 async def _book_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, book: _Book,
                         entry_ids: list[str] | None = None) -> list[dict]:
-    from celerp_accounting import suggest
     from celerp_accounting.routes import _je_entries_for_account
 
     entries = [e for e in await _je_entries_for_account(db, company_id, bank, days=book.days, entry_ids=entry_ids)
-               if e["amount"] is not None and suggest._amt(e["amount"]) in book.amounts]
+               if e["amount"] is not None and to_decimal(e["amount"]) in book.amounts]
     states = await _states(db, company_id, [e["je_id"] for e in entries])
     for e in entries:
         others = [x for x in (states.get(e["je_id"]) or {}).get("entries", []) if x.get("account") != bank.chart_account_code]
@@ -1407,7 +1406,7 @@ async def _book_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccou
 async def _near_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, line_ids: list) -> _Book:
     """One read per request, under the company lock, of the bank's book entries a line of
     ``line_ids`` could already be."""
-    from celerp_accounting import matcher, suggest
+    from celerp_accounting import matcher
 
     lines = (await db.execute(select(BankStatementLine.line_date, BankStatementLine.amount).where(
         BankStatementLine.company_id == company_id, BankStatementLine.bank_account_id == bank.id,
@@ -1416,7 +1415,7 @@ async def _near_entries(db: AsyncSession, company_id: uuid.UUID, bank: BankAccou
     if lines:
         window, dated = timedelta(days=matcher.EXACT_DAYS), [Date.fromisoformat(d[:10]) for d, _ in lines]
         book.days = (str(min(dated) - window), str(max(dated) + window))
-        book.amounts = {suggest._amt(a) for _, a in lines}
+        book.amounts = {to_decimal(a) for _, a in lines}
         book.entries = await _book_entries(db, company_id, bank, book)
     return book
 

@@ -46,7 +46,7 @@ from celerp_fixed_assets.calc.engine import (
 )
 from celerp.services.periods import month_index, parse_period, period_label
 from celerp_fixed_assets.operations import MODULE, _move
-from celerp_fixed_assets.projections import REMEASUREMENTS, live
+from celerp_fixed_assets.projections import OPENING_AMOUNTS, REMEASUREMENTS, live
 from celerp_fixed_assets.store import _emit, _entities, _journal, _state, movements_by_asset
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -190,8 +190,7 @@ def engine_movements(asset: dict, movements: list[dict], currency: str) -> list:
     opening = [m for m in movements if m.get("operation") in OPENING_OPERATIONS]
     first = next((m for m in opening if m.get("operation") == "opening"), None)
     if first is not None:
-        totals = {k: sum((to_decimal((m.get("amounts") or {}).get(k)) for m in opening), Decimal(0))
-                  for k in ("cost", "accumulated_depreciation", "accumulated_impairment")}
+        totals = {k: money_total((m.get("amounts") or {}).get(k) for m in opening) for k in OPENING_AMOUNTS}
         # The life left at the cutover: the life less the months used through it.
         cutover = date.fromisoformat(first["posting_date"])
         used = month_index(cutover) - month_index(date.fromisoformat(first["effective_date"])) + 1

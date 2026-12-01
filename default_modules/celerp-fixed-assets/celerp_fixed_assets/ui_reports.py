@@ -22,6 +22,7 @@ from ui.components.shell import page_header
 from ui.components.table import EMPTY, breadcrumbs, empty_mark, empty_state_cta
 from ui.i18n import t
 
+from celerp_fixed_assets.reports import COST_COLUMNS, DISPOSAL_MONEY
 from celerp_fixed_assets.ui_routes import (
     _chosen_regimes,
     _context,
@@ -55,8 +56,7 @@ def _asset_link(row: dict, key: str = "id") -> FT:
 # ── The schedule ─────────────────────────────────────────────────────────────
 
 _SCHEDULE = (
-    ("fixed_assets.cost", ("cost_opening", "additions", "improvements", "transfers", "revaluation", "disposals",
-                           "cost_closing")),
+    ("fixed_assets.cost", COST_COLUMNS),
     ("fixed_assets.accumulated_depreciation", ("depreciation_opening", "depreciation_charge",
                                                "depreciation_disposals", "depreciation_other",
                                                "depreciation_closing", "planned_not_posted")),
@@ -182,36 +182,33 @@ def _depreciation_rows(report: dict, currency: str) -> list[list]:
 
 # ── Disposals ────────────────────────────────────────────────────────────────
 
-_DISPOSAL_MONEY = ("proceeds", "credited", "carrying_amount", "gain_or_loss")
-
-
 def _disposals_body(report: dict, currency: str) -> list[FT]:
     if not report["items"]:
         return [empty_state_cta(t("fixed_assets.disposals_empty"))]
     head = [Th(t("fixed_assets.date")), Th(t("fixed_assets.asset")), Th(t("fixed_assets.reason")),
-            *[_money_th(t(f"fixed_assets.col.{k}")) for k in _DISPOSAL_MONEY], Th(t("fixed_assets.invoice")),
+            *[_money_th(t(f"fixed_assets.col.{k}")) for k in DISPOSAL_MONEY], Th(t("fixed_assets.invoice")),
             Th(t("fixed_assets.credit_notes")), Th(t("fixed_assets.journal"))]
     rows = [Tr(Td(r["date"]), Td(A(r.get("number") or EMPTY, href=f"/fixed-assets/assets/{r['asset_id']}"), " ",
                                  _text(r.get("name"))),
                Td(t(f"fixed_assets.disposal_reason.{r['reason']}") if r.get("reason") else EMPTY),
-               *[_money_td(r[k], currency) for k in _DISPOSAL_MONEY],
+               *[_money_td(r[k], currency) for k in DISPOSAL_MONEY],
                Td(A(r["invoice_number"], href=_doc_href(r["invoice_id"])) if r.get("invoice_id") else EMPTY),
                Td(*[A(c["number"], href=_doc_href(c["id"]), cls="mr-sm") for c in r["credit_notes"]] or [EMPTY]),
                Td(A(t("fixed_assets.open"), href=f"/accounting?{urlencode({'q': r['journal_id']})}")
                   if r.get("journal_id") else EMPTY))
             for r in report["items"]]
     rows.append(Tr(Td(Strong(t("fixed_assets.total"))), Td(""), Td(""),
-                   *[_money_td(report["totals"][k], currency) for k in _DISPOSAL_MONEY], Td(""), Td(""), Td("")))
+                   *[_money_td(report["totals"][k], currency) for k in DISPOSAL_MONEY], Td(""), Td(""), Td("")))
     return [_table(head, rows)]
 
 
 def _disposals_rows(report: dict, currency: str) -> list[list]:
     out = [[t("fixed_assets.date"), t("fixed_assets.number"), t("fixed_assets.asset"), t("fixed_assets.reason"),
-            *[t(f"fixed_assets.col.{k}") for k in _DISPOSAL_MONEY], t("fixed_assets.invoice"),
+            *[t(f"fixed_assets.col.{k}") for k in DISPOSAL_MONEY], t("fixed_assets.invoice"),
             t("fixed_assets.credit_notes"), t("fixed_assets.journal")]]
     out += [[r["date"], r.get("number") or "", r.get("name") or "",
              t(f"fixed_assets.disposal_reason.{r['reason']}") if r.get("reason") else "",
-             *[csv_amount(r[k], currency) for k in _DISPOSAL_MONEY], r.get("invoice_number") or "",
+             *[csv_amount(r[k], currency) for k in DISPOSAL_MONEY], r.get("invoice_number") or "",
              "; ".join(c["number"] for c in r["credit_notes"]), r.get("journal_id") or ""] for r in report["items"]]
     return out
 

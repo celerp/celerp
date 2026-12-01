@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.business_time import business_today, company_today
-from celerp.services.money import money_number, to_decimal
+from celerp.services.money import to_decimal
 from celerp_fixed_assets.calc import rules
 from ui.i18n import t
 

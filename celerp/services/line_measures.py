@@ -21,7 +21,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
-from celerp.services.money import money_number, to_decimal, to_float, typed_float
+from celerp.services.money import to_decimal, to_float, typed_float
 from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
 from ui.i18n import t
 

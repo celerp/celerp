@@ -58,14 +58,14 @@ from celerp.services.lot_origin import (
 )
 from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float, unread_number_code
 from celerp.services.item_erasure import erased_from_connector
-from celerp.services.field_schema import AMOUNT_ITEM_KEYS, reject_system_item_fields
+from celerp.services.field_schema import AMOUNT_ITEM_KEYS, COST_SCHEMA_KEYS, reject_system_item_fields
 from celerp.services.peer_import import SourceRevision
 from celerp.services.line_measures import check_sell_qty_fits_unit, validate_default_sell_qty
 from celerp.services.permissions import role_has_permission
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.pricing import (
     derived_price_keys, get_price_config, is_cost_list_name, is_cost_price_type, is_derived, price_key,
-    price_keys_in, resolve_price, stored_price,
+    price_keys_in, PRICE_SUFFIXES, resolve_price, stored_price,
 )
 from celerp.services.units import (
     SERVICE_SELL_BY,
@@ -197,7 +197,7 @@ def _lineage_missing(label: str) -> CostRestatementConflict:
 
 # History that moves part of a lot's cost somewhere today's state cannot trace
 # exactly, so a correction reaching that lot cannot be allocated automatically.
-_UNTRACEABLE_COST_EVENTS = frozenset(("item.split", "item.transform", "item.consumed"))
+UNTRACEABLE_COST_EVENTS = frozenset(("item.split", "item.transform", "item.consumed"))
 
 
 def goods_basis(state: dict) -> float | None:
@@ -213,7 +213,7 @@ def replaced_price(state: dict, price_type: str) -> float | None:
     new_price, or None when the item has none: the goods basis for cost_total, the
     goods unit cost for cost_price (neither when the goods cost is not known), a cost
     list's own key, else the item's price on that list."""
-    if price_type in ("cost_total", "cost_price") and not goods_cost_known(state):
+    if price_type in COST_ITEM_KEYS and not goods_cost_known(state):
         return None
     if price_type == "cost_total":
         return goods_basis(state)
@@ -522,7 +522,7 @@ async def _cost_is_traceable(session: AsyncSession, company_id, entity_id: str, 
     replayed: dict = {}
     audits_lowering: dict[str, bool] = {}   # standing audit list -> whether it lowered stock
     for event_type, data in rows:
-        if event_type in _UNTRACEABLE_COST_EVENTS:
+        if event_type in UNTRACEABLE_COST_EVENTS:
             return False
         data = data or {}
         try:
@@ -578,6 +578,10 @@ def _landed_only(state: dict) -> bool:
     return (float(state.get("quantity") or 0) != 0
             and any(float(v or 0) for v in (state.get("landed_costs") or {}).values())
             and goods_cost_empty({**state, "quantity": 0}))
+
+
+COST_REVIEW_FILTER = "cost_review"
+"""The item list's filter value for the lots cost_review_ids returns."""
 
 
 async def cost_review_ids(session: AsyncSession, company_id) -> set[str]:
@@ -2917,21 +2921,6 @@ def apply_source_semantics(rows: list[dict], semantics: SourceSemantics) -> list
     return out
 
 
-def _to_float(val) -> float | None:
-    """The finite number a cell holds, or None when it is blank or holds none.
-
-    The semantic preflight has already reported every typed cell that is not a
-    finite number or is a figure no float keeps exactly, so None here only ever stands for a blank cell on a clean row.
-    """
-    s = str(val).strip() if val is not None else ""
-    if not s:
-        return None
-    try:
-        return finite_float(s)
-    except (ValueError, HTTPException):
-        return None
-
-
 def import_price(text: str) -> float:
     """A price cell's figure read through money's one reader (money.money_number; text that is no
     money number raises ValueError), held to money's storage check (to_stored_float): a figure
@@ -2987,9 +2976,9 @@ def _source_weight(row: dict, unit_canonical: dict[str, str]) -> tuple[float | N
     """
     raw_unit = str(row.get("weight_unit", "") or "").strip()
     unit = unit_canonical.get(_unit_word(raw_unit)) or raw_unit
-    weight = _to_float(row.get("weight"))
-    if weight is None and _to_float(row.get("weight_ct")) is not None:
-        return _to_float(row.get("weight_ct")), unit or "carat"
+    weight = to_float(row.get("weight"), tolerant=True)
+    if weight is None and to_float(row.get("weight_ct"), tolerant=True) is not None:
+        return to_float(row.get("weight_ct"), tolerant=True), unit or "carat"
     return weight, unit
 
 
@@ -3006,11 +2995,11 @@ def _derive_import_qty(
          is known and is the selling unit; weights are never converted
        - other (service, volume, length, unknown) -> 0.0
     """
-    explicit = _to_float(row.get("quantity")) if "quantity" in row else _to_float(row.get("qty"))
+    explicit = to_float(row.get("quantity"), tolerant=True) if "quantity" in row else to_float(row.get("qty"), tolerant=True)
     if explicit is not None:
         return explicit, None
     if is_pieces_unit(sell_by, unit_map):
-        return _to_float(row.get("pieces")) or 0.0, None
+        return to_float(row.get("pieces"), tolerant=True) or 0.0, None
     if is_weight_unit(sell_by, unit_map):
         weight, unit = _source_weight(row, unit_canonical)
         if weight is None:
@@ -3040,7 +3029,7 @@ def _amount_errors(row: dict, qty: float | None, sell_by: str, unit_map: dict[st
     errors = [
         {"field": key, "code": "negative_value", "message": f"{key} cannot be negative"}
         for key in (*_AMOUNT_SOURCE_KEYS, "gross_weight")
-        if (value := _to_float(row.get(key))) is not None and value < 0
+        if (value := to_float(row.get(key), tolerant=True)) is not None and value < 0
     ]
     if (
         errors or qty is None or not math.isfinite(qty)
@@ -3049,7 +3038,7 @@ def _amount_errors(row: dict, qty: float | None, sell_by: str, unit_map: dict[st
         return errors
     decimals = unit_map[sell_by]["decimals"]
     if exceeds_precision(qty, decimals):
-        field = next((k for k in _AMOUNT_SOURCE_KEYS if _to_float(row.get(k)) is not None), "quantity")
+        field = next((k for k in _AMOUNT_SOURCE_KEYS if to_float(row.get(k), tolerant=True) is not None), "quantity")
         errors.append({
             "field": field, "code": "quantity_precision",
             "message": f"{field} {qty:g} allows {decimals} decimal places for {sell_by}",
@@ -3137,7 +3126,7 @@ def _unsupported_item_field_errors(spec: CsvImportSpec, row: dict) -> list[dict]
     importable = {
         *spec.cols, *_IMPORT_ROW_KEYS,
         *(col + PRICE_BASIS_SUFFIX for col in spec.cols if col.endswith("_price")),
-        *(col + PRICE_CURRENCY_SUFFIX for col in spec.cols if col.endswith(("_price", "_price_total"))),
+        *(col + PRICE_CURRENCY_SUFFIX for col in spec.cols if col.endswith(PRICE_SUFFIXES)),
     }
     errors = []
     for key, value in row.items():
@@ -3402,7 +3391,7 @@ async def build_import_records(
                 })
                 continue
 
-        if target is not None and not can_change_costs and (given := _cost_cells(row, _COST_COLUMNS)):
+        if target is not None and not can_change_costs and (given := _cost_cells(row, sorted(COST_SCHEMA_KEYS))):
             errors.extend({"row": i + 1, **_permission_error(col, "view_inventory_costs")} for col in given)
             cost_refused.update((i + 1, col) for col in given)
             continue
@@ -3442,7 +3431,7 @@ async def build_import_records(
             row = {**row, **{
                 field: value for field, value in defaults.items()
                 if not _has_value(row, field)
-                and (field != "weight_unit" or _to_float(row.get("weight")) is not None)
+                and (field != "weight_unit" or to_float(row.get("weight"), tolerant=True) is not None)
             }}
         sell_by = (
             unit_canonical.get(_unit_word(row.get("sell_by")))
@@ -3499,7 +3488,7 @@ async def build_import_records(
             }
             for key, basis in row.items()
             if key.endswith("_price" + PRICE_BASIS_SUFFIX)
-            and _to_float(row.get(key[: -len(PRICE_BASIS_SUFFIX)])) is not None
+            and to_float(row.get(key[: -len(PRICE_BASIS_SUFFIX)]), tolerant=True) is not None
             and (unit_canonical.get(_unit_word(basis)) or str(basis or "").strip()) != item_sell_by
         ), None)
         if basis_error:
@@ -3521,7 +3510,7 @@ async def build_import_records(
                 continue
 
         def _flt(key: str, _row: dict = row) -> float | None:
-            return _to_float(_row.get(key))
+            return to_float(_row.get(key), tolerant=True)
 
         attrs: dict = {}
         for key, value in row.items():
@@ -3577,7 +3566,7 @@ async def build_import_records(
         # positive quantity, or next to its own unit price, has no one meaning.
         price_qty = qty
         if target is not None and not amount_source:
-            price_qty = _to_float((target.state or {}).get("quantity")) or 0.0
+            price_qty = to_float((target.state or {}).get("quantity"), tolerant=True) or 0.0
 
         price_errors: list[dict] = []
         for col_key in row:
@@ -3600,7 +3589,7 @@ async def build_import_records(
                     data["cost_total"] = total_val
                 else:
                     data[unit_key] = to_stored_float(unit_price_from_total(total_val, price_qty, currency))
-        for col_key in ("cost_price", "cost_price_total"):
+        for col_key in sorted(COST_SCHEMA_KEYS):
             cost_refusal = negative_cost_error(sku or name or f"Row {i + 1}", _flt(col_key))
             if cost_refusal:
                 price_errors.append({"row": i + 1, "field": col_key, "code": "negative_value", **cost_refusal})
@@ -3800,7 +3789,7 @@ def _source_field(row: dict, key: str) -> str:
         return "cost_price_total"
     if key.endswith("_price"):
         return f"{key}_total"
-    return next((k for k in _AMOUNT_SOURCE_KEYS if _to_float(row.get(k)) is not None), key)
+    return next((k for k in _AMOUNT_SOURCE_KEYS if to_float(row.get(k), tolerant=True) is not None), key)
 
 
 # Changing an existing item's cost through any import takes view_inventory_costs. A row or
@@ -3808,7 +3797,6 @@ def _source_field(row: dict, key: str) -> str:
 # read: the refusal names the permission and the cell, never anything that depends on the
 # cost the item holds or the one proposed, so no import outcome discloses that cost. These are
 # the item file's cost columns, the cells an import row gives a cost in.
-_COST_COLUMNS = ("cost_price", "cost_price_total")
 
 
 def _cost_cells(values: dict, keys) -> list[str]:
@@ -3883,7 +3871,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
     )).scalars().first()
     if stored is None:
         return None, None
-    given = next((k for k in ("cost_total", "cost_price") if data.get(k) not in (None, "")), "cost_total")
+    given = "cost_price" if data.get("cost_total") in (None, "") and data.get("cost_price") not in (None, "") else "cost_total"
 
     def _refused(code: str, exc: Exception) -> dict:
         return {"field": _source_field(row, given), "code": code, "message": str(exc)}
@@ -3958,7 +3946,7 @@ def _identity(row: dict) -> tuple:
     """What two rows must agree on to be lots of one product: category and prices.
 
     Lots of one SKU often carry their own names, so the name is not compared."""
-    prices = sorted((k, _to_float(v)) for k, v in row.items() if k.endswith(("_price", "_price_total")))
+    prices = sorted((k, to_float(v, tolerant=True)) for k, v in row.items() if k.endswith(PRICE_SUFFIXES))
     return (str(row.get("category") or ""), prices)
 
 
@@ -3974,7 +3962,7 @@ def _duplicate_sku_groups(rows: list[dict], candidates: list[int]) -> list[dict]
         if len(members) < 2:
             continue
         quantity = math.fsum(
-            next((v for k in _AMOUNT_SOURCE_KEYS if (v := _to_float(rows[n - 1].get(k))) is not None), 0.0)
+            next((v for k in _AMOUNT_SOURCE_KEYS if (v := to_float(rows[n - 1].get(k), tolerant=True)) is not None), 0.0)
             for n in members
         )
         conflict = len({repr(_identity(rows[n - 1])) for n in members}) > 1
@@ -3993,7 +3981,7 @@ def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[l
     for n, row in enumerate(rows, start=1):
         row = dict(row)
         if n not in skip:
-            for key in [k for k in row if k.endswith(("_price", "_price_total"))]:
+            for key in [k for k in row if k.endswith(PRICE_SUFFIXES)]:
                 text = str(row.get(key) if row.get(key) is not None else "").strip()
                 if not text or money_number(text) is not None:  # a plain number: left as written
                     continue
@@ -4558,8 +4546,8 @@ async def write_import_batch(
         # and a stored number when the record changes the unit.
         stored_state = (stored_proj.state or {}) if stored_proj is not None else {}
         unit_changed = bool(sell_by) and sell_by != str(stored_state.get("sell_by") or "")
-        qty = _to_float(data["quantity"]) if "quantity" in data else (
-            _to_float(stored_state.get("quantity")) if unit_changed else None)
+        qty = to_float(data["quantity"], tolerant=True) if "quantity" in data else (
+            to_float(stored_state.get("quantity"), tolerant=True) if unit_changed else None)
         try:
             if qty is not None:
                 validate_line_quantity(qty, sell_by or stored_state.get("sell_by"), unit_map,
@@ -4585,7 +4573,7 @@ async def write_import_batch(
 
         negative_amount = None
         for key in AMOUNT_ITEM_KEYS & set(data):
-            number = _to_float(data.get(key))
+            number = to_float(data.get(key), tolerant=True)
             if number is not None and number < 0:
                 negative_amount = key
                 break

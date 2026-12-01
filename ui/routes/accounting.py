@@ -50,7 +50,7 @@ from ui.routes.recognition import PAGE as RECOGNITION_PAGE
 from ui.routes.reports import (
     _company_today, _date_filter_bar, _page_or_fragment, _parse_dates,
 )
-from celerp.services.money import CURRENCY_DP, DEFAULT_DP, currency_dp, to_float
+from celerp.services.money import CURRENCY_DP, DEFAULT_DP, SIDES, currency_dp, to_float
 from ui.components.encode import html_response, js_value, safe_url
 
 
@@ -220,7 +220,7 @@ def setup_routes(app):
         # Copied amounts arrive as numbers and show at the currency's precision;
         # typed amounts stay as they were typed.
         dp = currency_dp(base_currency)
-        lines = [{**line, **{k: f"{line[k]:.{dp}f}" for k in ("debit", "credit")
+        lines = [{**line, **{k: f"{line[k]:.{dp}f}" for k in SIDES
                              if isinstance(line.get(k), float)}}
                  for line in lines]
         return await base_shell(

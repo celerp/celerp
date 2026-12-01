@@ -24,7 +24,6 @@ import hashlib
 import json
 import uuid as _uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -37,7 +36,7 @@ from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.projections import Projection
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_company
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import round_money
 from celerp.services.permissions import get_current_company_settings, require_permission
 from celerp.tax_regimes import tax_entries
 from celerp_docs.doc_money import line_tax_definition, list_totals
@@ -369,10 +368,6 @@ def managed_fields(document: dict, target: BookTarget) -> dict:
     return fields
 
 
-def _money(value, currency) -> Decimal:
-    return round_money(to_decimal(value or 0), currency)
-
-
 def unrepresentable(document: dict, target: BookTarget) -> dict | None:
     """Why a draft of this target cannot carry the document's money exactly, as a refusal
     the page links to a new quotation from, or None.
@@ -385,8 +380,8 @@ def unrepresentable(document: dict, target: BookTarget) -> dict | None:
     if target.kind != "list":
         return None
     currency = document.get("currency")
-    total = _money(document.get("total"), currency)
-    list_total = _money(list_totals(managed_fields(document, target))["total"], currency)
+    total = round_money(document.get("total"), currency)
+    list_total = round_money(list_totals(managed_fields(document, target))["total"], currency)
     if list_total == total:
         return None
     params = {"total": str(total), "list_total": str(list_total)}

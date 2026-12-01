@@ -66,6 +66,7 @@ from celerp.modules.registry import uses_module
 from celerp.services.money import money_number, to_decimal, to_float
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
+from celerp_fixed_assets.projections import OPENING_AMOUNTS
 from ui.components.encode import safe_url
 
 log = logging.getLogger(__name__)
@@ -477,7 +478,7 @@ def _preview(action: str, result: dict, currency: str) -> FT:
                                     *([(t("fixed_assets.percent_disposed"), part)] if part else []),
                                     _depreciation_row("fixed_assets.depreciation", result["depreciation"], currency),
                                     *[(t(f"fixed_assets.leaving.{k}"), _money_td(result[k], currency))
-                                      for k in ("cost", "accumulated_depreciation", "accumulated_impairment")
+                                      for k in OPENING_AMOUNTS
                                       if k == "cost" or _known(result[k]) != 0],
                                     (t("fixed_assets.carrying_amount"), _money_td(result["carrying_amount"], currency)),
                                     _result_row(result["gain_or_loss"], currency)]))
@@ -796,8 +797,7 @@ def _correct_body(form) -> dict:
     if field == "settings":
         changes = _settings_changes(form)
     elif field == "opening_values":
-        changes = {field: {k: str(form.get(k)).strip() for k in ("cost", "accumulated_depreciation",
-                                                                 "accumulated_impairment")
+        changes = {field: {k: str(form.get(k)).strip() for k in OPENING_AMOUNTS
                            if str(form.get(k) or "").strip()}}
     elif field == "maintenance":
         changes = {field: {"expense_account": str(form.get("expense_account") or "")}}
@@ -2030,7 +2030,7 @@ def _error_fields(field: str, asset: dict, offer: dict, classes: list[dict], cha
         controls = [_field(t("fixed_assets.class"), _class_select(classes, asset.get("class_id") or ""))]
     elif field == "opening_values":
         controls = [_field(t(f"fixed_assets.{k}"), _input(k, asset.get(k), type_="number", step="any", min="0"))
-                    for k in ("cost", "accumulated_depreciation", "accumulated_impairment")]
+                    for k in OPENING_AMOUNTS]
     elif field == "maintenance":
         controls = [P(t("fixed_assets.maintenance_hint"), cls="settings-hint"),
                     _field(t("fixed_assets.expense_account"), _picker("expense_account", _account_options(chart),

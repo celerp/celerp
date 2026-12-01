@@ -109,7 +109,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_number, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -1449,8 +1449,9 @@ async def query_items(
     # Semantic "cost review" filter: lots whose goods cost is unknown or was carried
     # from before goods costs could be unknown. Membership reads the cost, so a role
     # that cannot see costs gets none (listing them would disclose which lots they are).
-    if f.filter == "cost_review":
-        from celerp_inventory.services import cost_review_ids
+    from celerp_inventory.services import COST_REVIEW_FILTER, cost_review_ids
+
+    if f.filter == COST_REVIEW_FILTER:
         review = await cost_review_ids(session, company_id) if can_see_costs else set()
         result = [r for r in result if r.get("id") in review]
 

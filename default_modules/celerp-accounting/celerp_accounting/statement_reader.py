@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
-from celerp.services.money import money_number, round_money, to_decimal, to_stored_float
+from celerp.services.money import round_money, to_decimal, to_stored_float
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
 
 # Words banks print around the counterparty, in every locale a statement arrives in.

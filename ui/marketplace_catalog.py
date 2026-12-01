@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 
 from celerp.config import settings
+from celerp.modules.license import PRICE_FIELDS
 from celerp.services import staged_downloads
 from ui.config import RELAY_URL
 
@@ -82,7 +83,7 @@ def _clean(entry) -> dict | None:
             if field == "repo" and github_repo(v) is None:
                 continue
             out[field] = v
-    for field in ("price_monthly", "price_once"):
+    for field in PRICE_FIELDS:
         v = entry.get(field)
         # bool is a subclass of int in Python: reject True/False so a stray
         # "price_monthly": true does not render as "$1/mo".

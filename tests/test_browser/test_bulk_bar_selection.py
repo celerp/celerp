@@ -257,7 +257,7 @@ def test_the_column_setup_an_older_version_kept_in_the_browser_moves_to_the_user
     page.evaluate("([vis, order, key]) => { localStorage.setItem(vis, JSON.stringify({[key]: false}));"
                   " localStorage.setItem(order, 'not a setup'); }", [old_keys[0], old_keys[1], key])
     try:
-        with page.expect_response(lambda r: r.url.endswith("/column-prefs") and r.request.method == "POST") as saved:
+        with page.expect_response(lambda r: r.url.endswith("/column-prefs/keep-saved") and r.request.method == "POST") as saved:
             page.reload(wait_until="load")
         assert saved.value.ok
         assert saved.value.request.post_data_json == {table: {"vis": {key: False}}}
@@ -265,7 +265,7 @@ def test_the_column_setup_an_older_version_kept_in_the_browser_moves_to_the_user
         expect(header).to_be_hidden()
         assert page.evaluate("keys => keys.map(k => localStorage.getItem(k))", old_keys) == [None, None, None]
         posts = []
-        page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/column-prefs") else None)
+        page.on("request", lambda r: posts.append(r.url) if "/column-prefs" in r.url else None)
         page.reload(wait_until="load")
         htmx_idle(page)
         expect(header).to_be_hidden()

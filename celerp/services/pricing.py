@@ -10,7 +10,6 @@ reading and are never stored per item.
 """
 from __future__ import annotations
 
-import math
 import uuid as _uuid
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -19,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import money_number, round_rate, to_decimal, to_float, typed_float
+from celerp.services.money import round_rate, to_decimal, to_float, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -54,13 +53,17 @@ def price_key(name: str) -> str:
     return f"{name.lower()}_price"
 
 
+PRICE_SUFFIXES = ("_price", "_price_total")
+"""The key endings that make an item key a price."""
+
+
 def is_price_item_key(key: str, price_lists: list[dict] = ()) -> bool:
     """True when writing *key* on an item sets a price: any ``*_price`` or ``*_price_total``
     key, the goods cost total or a cost it is derived from, or a raw price list name
     (stored_price reads it directly). Every item writer gates these keys on the
     set_inventory_prices permission."""
     return (
-        key == "cost_total" or key in COST_DERIVED_ITEM_KEYS or key.endswith(("_price", "_price_total"))
+        key == "cost_total" or key in COST_DERIVED_ITEM_KEYS or key.endswith(PRICE_SUFFIXES)
         or any(key == pl.get("name") for pl in price_lists)
     )
 

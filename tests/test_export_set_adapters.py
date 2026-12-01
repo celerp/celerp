@@ -450,6 +450,7 @@ async def test_a_bank_its_export_leaves_open_is_asked_and_kept_in_the_currency_c
     from sqlalchemy import select
 
     from celerp_accounting.models import BankAccount
+    from celerp.importers.adapters.exports import steps
     from celerp.importers.adapters.exports.steps import bank_question_key
 
     files = _xero_edited("General Ledger.txt", "USD Account\tINV-0003\t482.34\t\tUSD\t607.75\t",
@@ -638,6 +639,7 @@ def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_curren
     reconciles: the opening and the records after it hold what full history holds."""
     from celerp.importers.adapters.exports.bundle import Source, _journals, _transfers
     from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.services.money import money_total
 
     book = _eur_bank_book(stated)
     decisions = MigrationDecisions(mode=mode, cutover_date=date(2025, 1, 31) if mode == CIFMode.CUTOVER else None)
@@ -657,8 +659,10 @@ def test_a_foreign_bank_carries_only_the_amounts_its_source_states_in_its_curren
         assert transfers == {}
         assert eur == [(opening, Decimal(220), "EUR", Decimal(200)), after]
         full = build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-        assert {a: v for a, v in ledger.balances(ledger.opening + ledger.imported_postings()).items() if v} == {
-            a: v for a, v in full.balances().items() if v}
+        def balances(postings):
+            totals = {a: money_total(p.amount for p in postings if p.account == a) for a in {p.account for p in postings}}
+            return {a: v for a, v in totals.items() if v}
+        assert balances(ledger.opening + ledger.imported_postings()) == balances(full.postings)
     elif stated:
         assert transfers == {"J:T": (Decimal(100), Decimal(110))}
         assert eur == [("J:A", Decimal(110), "EUR", Decimal(100)), ("J:B", Decimal(220), "EUR", Decimal(200)), after]
@@ -998,6 +1002,7 @@ def test_a_books_currency_the_person_changes_asks_every_question_it_opens_and_ac
     from datetime import datetime, timezone
 
     from celerp.importers.adapters.base import CURRENCY_QUESTION
+    from celerp.importers.adapters.exports import steps
     from celerp.importers.adapters.exports.steps import bank_question_key
     from celerp.services import migration_scan_store as store, migrations
 
@@ -1016,7 +1021,11 @@ def test_a_books_currency_the_person_changes_asks_every_question_it_opens_and_ac
         banks = {q.key for q in session.scan.questions} - {CURRENCY_QUESTION}
         assert banks == (set() if currency == "GBP" else {bank_question_key(c) for c in ("090", "091", "092")})
         assert {q["field"] for q in migrations.unanswered(session, decisions)} == banks
+        if banks:  # a run never starts with a question its scan asks left unanswered
+            with pytest.raises(migrations.MigrationError):
+                migrations.require_answered(session, decisions)
         session, decisions = answered(session)
+        assert steps.chosen_currency(decisions) == currency
         migrations.require_answered(session, decisions)
         assert adapter.build_manifest(artifacts, decisions).bundle.company.base_currency == currency
     # An answer to a bank the GBP books no longer ask is set aside, not refused.

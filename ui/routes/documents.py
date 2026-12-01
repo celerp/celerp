@@ -43,8 +43,8 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import (currency_dp, document_line_amount, money_total, rate_dp, round_money, round_rate,
-                                   to_decimal, to_float)
+from celerp.services.money import (currency_dp, document_line_amount, money_total, own_currency, rate_dp, round_money,
+                                   round_rate, to_decimal, to_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -1393,8 +1393,10 @@ async def _list_total_notice(token: str, entity_id: str, lst: dict) -> FT | None
     on a completed or void quotation too, where the server keeps the total and says why."""
     if not _list_behavior(lst.get("list_type")).money:
         return None
+    from celerp_docs.doc_projections import RESTORE_POINT
+
     cur = lst.get("currency")
-    if previous := lst.get("totals_before_recalc"):
+    if previous := lst.get(RESTORE_POINT):
         return Div(
             Span(t("documents.list_total_recalculated", old=fmt_money(previous["totals"]["total"], cur),
                    new=fmt_money(lst.get("total"), cur))),
@@ -1695,7 +1697,7 @@ async def _reorder_lines_from_inventory(token: str, entity_ids: list[str], doc_t
     a unit the API refuses a zero quantity for, naming each such item: nothing is created.
     """
     line_taxes = await _new_line_taxes(token, doc_type, doc)
-    currency = (doc or {}).get("currency") or (await _get_company(token)).get("currency") or "USD"
+    currency = own_currency(doc or {}, "") or own_currency(await _get_company(token), "USD")
     unit_map = build_unit_map(await api.get_units(token))
     lines, unset = [], []
     for eid in entity_ids:
@@ -8494,9 +8496,6 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     def _li_gross(li: dict) -> Decimal:
         return round_money(to_decimal(li.get("quantity", 0)) * to_decimal(li.get("unit_price", 0)), currency)
 
-    def _li_net(li: dict) -> Decimal:
-        return document_line_amount(li, currency) or to_decimal(0)
-
     if is_editable:
         def _sku_input(val: str = "", entity_id: str = "", barcode: str = "") -> FT:
             eye = _item_link_eye(entity_id)
@@ -8675,7 +8674,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             qty = li.get("quantity", 0)
             price = li.get("unit_price", 0)
             discount_pct = float(li.get("discount_pct") or 0)
-            line_tot = _li_net(li)
+            line_tot = (document_line_amount(li, currency) or Decimal(0))
             li_entity_id = li.get("entity_id") or li.get("item_id") or ""
             _meta = (item_meta_map or {}).get(li_entity_id) or {}
             _allow_split = splitting_allowed(_meta) if "allow_splitting" in _meta else splitting_allowed(li)
@@ -11224,7 +11223,7 @@ async function celerpCsvImport(input, entityId) {
         def _li_row(li: dict, idx: int = 0) -> FT:
             from celerp_docs.doc_money import line_tax_rate
             discount_pct = float(li.get("discount_pct") or 0)
-            line_total = _li_net(li)
+            line_total = (document_line_amount(li, currency) or Decimal(0))
             li_eid = li.get("entity_id") or li.get("item_id") or ""
             cells = []
             if _fin_show_bulk:
@@ -11530,10 +11529,10 @@ async function celerpCsvImport(input, entityId) {
 
     # --- Totals ---
 
-    subtotal = to_decimal(subtotal_value) or money_total(_li_net(li) for li in line_items)
+    subtotal = to_decimal(subtotal_value) or money_total((document_line_amount(li, currency) or Decimal(0)) for li in line_items)
     # A discount only exists where a line actually carries a discount_pct. Summing per discounted
     # line (never gross_subtotal - subtotal) keeps rounding residue on plain lines out of the figure.
-    line_discount = money_total(_li_gross(li) - _li_net(li) for li in line_items if to_decimal(li.get("discount_pct")))
+    line_discount = money_total(_li_gross(li) - (document_line_amount(li, currency) or Decimal(0)) for li in line_items if to_decimal(li.get("discount_pct")))
     gross_subtotal = subtotal + line_discount
     # Every money figure below is the stored one the document calculation produced (header discount
     # applied to the taxable base before tax, shipping in the total); the page only lays them out.
@@ -12093,13 +12092,14 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
 # (receivable, payable): the receivable chips total issued invoices only, and a Total sums one
 # type's drafts or voids. The all-types list counts its rows and states the issued-invoice figures.
 _RECEIVABLE_CHIPS = ("ar", "billed", "paid")
+_UNISSUED_CHIPS = ("count", "total")
 _DOC_CHIPS: dict[tuple[str, str], tuple[str, ...]] = {
     ("all", "issued"): ("documents", "issued_invoices", *_RECEIVABLE_CHIPS),
     ("all", "unissued"): ("documents",),
     ("invoice", "issued"): (*_RECEIVABLE_CHIPS, "count"),
-    ("invoice", "unissued"): ("count", "total"),
+    ("invoice", "unissued"): _UNISSUED_CHIPS,
     ("typed", "issued"): ("count",),
-    ("typed", "unissued"): ("count", "total"),
+    ("typed", "unissued"): _UNISSUED_CHIPS,
     ("no_money", "issued"): ("count",),
     ("no_money", "unissued"): ("count",),
 }

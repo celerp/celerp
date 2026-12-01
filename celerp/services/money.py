@@ -238,15 +238,19 @@ def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str
     return float(d)
 
 
+# A journal line's sides, and its amount keys: the books' own (``debit``) and its own
+# currency's (``fx_debit``), as one (debit, credit) pair per prefix and all four together.
+SIDES = ("debit", "credit")
+AMOUNT_PREFIXES = ("", "fx_")
+SIDE_PAIRS = tuple(tuple(prefix + side for side in SIDES) for prefix in AMOUNT_PREFIXES)
+LINE_AMOUNT_KEYS = tuple(key for pair in SIDE_PAIRS for key in pair)
+
+
 def line_moves(line: dict) -> bool:
     """Whether a journal line moves money. A line is empty only when its books-currency
     and its foreign amounts are all zero: a foreign amount too small to show in the
     books' currency (VND 100 at USD 0.000039) still moves that much of its currency."""
-    return any(to_decimal(line.get(key) or 0) for key in ("debit", "credit", "fx_debit", "fx_credit"))
-
-
-# A journal line's amount keys: the books' own (``debit``) and its own currency's (``fx_debit``).
-AMOUNT_PREFIXES = ("", "fx_")
+    return any(to_decimal(line.get(key) or 0) for key in LINE_AMOUNT_KEYS)
 
 
 def line_sides(line: Mapping) -> list[Mapping]:
@@ -379,6 +383,11 @@ def implied_rate(books: _MoneyInput, foreign: _MoneyInput) -> Decimal:
 def books_currency(settings: dict) -> str:
     """The currency a company with *settings* keeps its books in."""
     return str(settings.get("currency") or "USD").upper()
+
+
+def own_currency(record: Mapping, books: str) -> str:
+    """The currency a record (an account, an agreement) is kept in: its own, else the books'."""
+    return str(record.get("currency") or books).upper()
 
 
 def doc_rate(doc: dict, base_currency: str) -> Decimal | None:

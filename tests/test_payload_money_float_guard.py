@@ -82,9 +82,12 @@ def _names_money(node: ast.AST, generic: frozenset[str] = frozenset()) -> bool:
     """A name, attribute or key in ``node`` names money; a variable named in ``generic`` does not."""
     words = set()
     for n in ast.walk(node):
-        words |= _words(n.id if isinstance(n, ast.Name) and n.id not in generic else "" if isinstance(n, ast.Name)
-                        else n.attr if isinstance(n, ast.Attribute)
-                        else n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else "")
+        if isinstance(n, ast.Name) and n.id not in generic:
+            words |= _words(n.id)
+        elif isinstance(n, ast.Attribute):
+            words |= _words(n.attr)
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            words |= _words(n.value)
     return bool(words & _MONEY) and not words & _NOT_MONEY
 
 

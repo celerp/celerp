@@ -36,7 +36,7 @@ from celerp.importers.adapters.odoo.dump import (
     DAMAGED, DOCUMENT_BYTES, DOCUMENT_LINE_BYTES, HOLDING_BYTES, KEY_ID_BYTES, MONTH_ACCOUNT_BYTES, STOCK_MOVE_BYTES,
     TRANSLATED, Backup, Row, freed, json_value,
 )
-from celerp.services.money import allocate_pro_rata, money_total, round_money, to_decimal
+from celerp.services.money import SIDES, allocate_pro_rata, money_total, round_money, to_decimal
 from ui.i18n import t
 
 SOURCE_SYSTEM = "odoo"
@@ -71,7 +71,7 @@ LEGACY_TYPES = {
 # A type the company made itself, by its internal type, else its group.
 LEGACY_KINDS = {"receivable": "asset_receivable", "payable": "liability_payable", "liquidity": "asset_cash"}
 GROUP_TYPES = {"asset": "asset_current", "liability": "liability_current", "equity": "equity", "income": "income",
-               "expense": "expense", "off_balance": OFF_BALANCE}
+               "expense": "expense", OFF_BALANCE: OFF_BALANCE}  # Odoo names the group as the kind
 
 # Odoo move type -> (document type, the source's name for it, ledger journal kind).
 DOCUMENTS = {
@@ -693,10 +693,10 @@ class _Reader:
         out: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
         base: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in self.rows.get("account_partial_reconcile", []):
-            sides = {side: self.lines.get(r[f"{side}_move_id"]) for side in ("debit", "credit")}
+            sides = {side: self.lines.get(r[f"{side}_move_id"]) for side in SIDES}
             if None in sides.values():
                 continue
-            for side, other in (("debit", "credit"), ("credit", "debit")):
+            for side, other in zip(SIDES, SIDES[::-1]):
                 doc, move = self.documents.get(sides[side]["move_id"]), sides[other]["move_id"]
                 if doc is None:
                     continue

@@ -1046,7 +1046,9 @@ async def _pending_output(session: AsyncSession, company_id) -> dict[str, str]:
 def _may_move_cost(event_type: str, before: dict, after: dict) -> bool:
     """Whether an item event can take cost off a lot or give up the stock: everything else
     leaves the lot holding all of it."""
-    return (event_type in ("item.split", "item.transform", "item.consumed")
+    from celerp_inventory.services import UNTRACEABLE_COST_EVENTS
+
+    return (event_type in UNTRACEABLE_COST_EVENTS
             or str(before.get("status") or "") != str(after.get("status") or "")
             or float(after.get("quantity") or 0) < float(before.get("quantity") or 0)
             or before.get("children") != after.get("children")

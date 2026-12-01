@@ -22,7 +22,7 @@ from celerp.importers.adapters.manager_io.protobuf import DecodeError, Message, 
 from celerp.importers.adapters.manager_io.sqlite_reader import ManagerReader
 from celerp.importers.adapters.manager_io.types import CONTENT_TYPES, GUIDS, NOTES, TARGETS, TYPE_NAMES
 from celerp.importers.schema import CIFCoverageEntry, CoverageClass
-from celerp.services.money import checked_exchange_rate, currency_dp, money_total, round_money, split_to_base
+from celerp.services.money import checked_exchange_rate, currency_dp, money_total, round_money, split_to_base, to_decimal
 from celerp.services.provisioning import DEFAULT_LOCATION_NAME
 
 MAX_NOTE = 300
@@ -161,10 +161,6 @@ class Blocked(Exception):
         super().__init__(note)
         self.reason = reason
         self.note = note
-
-
-def _money(value: Decimal | None) -> Decimal:
-    return value if value is not None else Decimal(0)
 
 
 # ── Source records ─────────────────────────────────────────────────────────────
@@ -654,14 +650,14 @@ def _doc_line(m: Message, links: tuple[int, ...]) -> Line:
     _unsupported(m, links, "a line link")
     return Line(
         account=_ref(m.guid(2)), item=_ref(m.guid(1)), description=m.str(17),
-        quantity=m.decimal(18) if m.values(18) else Decimal(1), unit_price=_money(m.decimal(19)),
+        quantity=m.decimal(18) if m.values(18) else Decimal(1), unit_price=to_decimal(m.decimal(19)),
         discount=Decimal(0), tax_code=_ref(m.guid(21)),
     )
 
 
 def _order_line(m: Message) -> Line:
     return Line(account=None, item=_ref(m.guid(1)), description=m.str(2),
-                quantity=m.decimal(3) if m.values(3) else Decimal(1), unit_price=_money(m.decimal(4)),
+                quantity=m.decimal(3) if m.values(3) else Decimal(1), unit_price=to_decimal(m.decimal(4)),
                 discount=Decimal(0), tax_code=_ref(m.guid(7)))
 
 
@@ -672,9 +668,9 @@ def _line_discounts(msg: Message, lines: list[Message], parsed: list[Line], flag
     exact = msg.int(kind, 0) == 1
     for raw, line in zip(lines, parsed):
         if exact:
-            line.discount = _money(raw.decimal(amount))
+            line.discount = to_decimal(raw.decimal(amount))
         else:
-            line.discount_percent = _money(raw.decimal(percent)) or None
+            line.discount_percent = to_decimal(raw.decimal(percent)) or None
 
 
 def _due(msg: Message, issue: date, kind: int, days: int, on: int) -> date | None:
@@ -816,7 +812,7 @@ def _stock_record(source_type: str, key: str, m: Message) -> Movement:
         account = _ref(raw.guid(1))
         if account is None:
             raise Blocked("unknown reference", "An expense names no account.")
-        expenses.append((account, _money(raw.decimal(2))))
+        expenses.append((account, to_decimal(raw.decimal(2))))
     lines.append(MoveLine(finished, _quantity(m, 18)))
     return Movement(key, source_type, _require_date(m, 1), m.str(17), None, _ref(m.guid(13)), lines,
                     tuple((line.item, line.quantity) for line in lines), m.str(2), expenses=tuple(expenses))
@@ -851,9 +847,9 @@ def _settlement(source_type: str, key: str, m: Message) -> Settlement:
             raise Blocked("inventory item line", "An inventory item sold or bought on a receipt or payment.")
         account = _ref(raw.guid(2))
         if use_price:
-            amount = _money(raw.decimal(17)) * _money(raw.decimal(25))
+            amount = to_decimal(raw.decimal(17)) * to_decimal(raw.decimal(25))
         else:
-            amount = _money(raw.decimal(18))
+            amount = to_decimal(raw.decimal(18))
         line = Line(account=account, item=None, description=raw.str(15), quantity=Decimal(1), unit_price=amount,
                     discount=Decimal(0), tax_code=_ref(raw.guid(20)), net=amount,
                     holder=_holder(raw, _SETTLEMENT_HOLDERS))
@@ -890,7 +886,7 @@ def _journal(key: str, m: Message) -> Journal:
             contact = _ref(raw.guid(3))
         if account is None:
             raise Blocked("unknown reference", "A journal line names no account.")
-        debit, credit = _money(raw.decimal(13)), _money(raw.decimal(14))
+        debit, credit = to_decimal(raw.decimal(13)), to_decimal(raw.decimal(14))
         if debit or credit:
             lines.append(JournalLine(account, contact, debit, credit, raw.str(12),
                                      holder=_holder(raw, _JOURNAL_HOLDERS)))
@@ -947,7 +943,7 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
         lines = []
         for raw in m.messages(3):
             asset = _named(book, _ref(raw.guid(1)), asset_type, "an asset")
-            amount = _money(raw.decimal(2))
+            amount = to_decimal(raw.decimal(2))
             lines += [_posting(book.assets[asset].expense, amount),
                       _posting(asset + WRITTEN_OFF[asset_type][0], -amount)]
         return [Journal(key, _require_date(m, 1), m.str(4), m.str(2), None, lines)]
@@ -957,17 +953,17 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
         for raw in m.messages(3):
             (account,) = _payslip_item(book, raw.guid(4), "PayslipEarningsItem")
             units = raw.decimal(7) if raw.values(7) else Decimal(1)
-            amount = round_money(_money(raw.decimal(3)) * units, code)
+            amount = round_money(to_decimal(raw.decimal(3)) * units, code)
             lines.append(_posting(account, amount, description=raw.str(6)))
             net += amount
         for raw in m.messages(4):
             (account,) = _payslip_item(book, raw.guid(3), "PayslipDeductionItem")
-            amount = _money(raw.decimal(2))
+            amount = to_decimal(raw.decimal(2))
             lines.append(_posting(account, -amount, description=raw.str(4)))
             net -= amount
         for raw in m.messages(5):
             expense, liability = _payslip_item(book, raw.guid(3), "PayslipContributionItem")
-            amount = _money(raw.decimal(2))
+            amount = to_decimal(raw.decimal(2))
             lines += [_posting(expense, amount, description=raw.str(5)),
                       _posting(liability, -amount, description=raw.str(5))]
         lines.append(_posting(employee, -net))
@@ -975,21 +971,21 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
     if name == "ExpenseClaim":
         payer = _named(book, _ref(m.guid(9)), "ExpenseClaimsPayer", "an expense claims payer")
         lines = [_posting(_ref(raw.guid(2)), round_money((raw.decimal(18) if raw.values(18) else Decimal(1))
-                                                         * _money(raw.decimal(19)), code), description=raw.str(17))
+                                                         * to_decimal(raw.decimal(19)), code), description=raw.str(17))
                  for raw in m.messages(18)]
         lines.append(_posting(payer, -money_total(ln.debit - ln.credit for ln in lines)))
         return [Journal(key, _require_date(m, 1), m.str(5), m.str(3), None, lines)]
     if name == "LatePaymentFee":
-        amount = _money(m.decimal(4))
+        amount = to_decimal(m.decimal(4))
         lines = [_posting(AR, amount, _customer(book, _ref(m.guid(2)))), _posting(LATE_FEES, -amount)]
         return [Journal(key, _require_date(m, 1), None, None, None, lines)]
     if name == "WithholdingTaxReceipt":
-        amount, description = _money(m.decimal(3)), m.str(4)
+        amount, description = to_decimal(m.decimal(3)), m.str(4)
         lines = [_posting(WITHHOLDING_TAX, amount, description=description),
                  _posting(AR, -amount, _customer(book, _ref(m.guid(1))))]
         return [Journal(key, _require_date(m, 2), None, description, None, lines)]
     # BillableTime: the hours at the hourly rate, held until invoiced (status 1) or written off (2).
-    amount = round_money(_money(m.decimal(8)) * (Decimal(m.int(6, 0)) + Decimal(m.int(7, 0)) / 60), code)
+    amount = round_money(to_decimal(m.decimal(8)) * (Decimal(m.int(6, 0)) + Decimal(m.int(7, 0)) / 60), code)
     description, status = m.str(3), m.int(14, 0)
 
     def held(sign: int) -> list[JournalLine]:
@@ -1094,7 +1090,7 @@ def _decode_object(book: Book, name: str, key: str, m: Message) -> None:
     elif name == "TaxCode":
         if m.int(5, 0) == 1 or m.int(6, 0) == 1 or m.bool(11):
             raise Blocked("unsupported feature", "A total-rate, multiple-rate or reverse-charge tax code.")
-        rate = _money(m.decimal(4)) if m.int(5, 0) == 2 else Decimal(0)
+        rate = to_decimal(m.decimal(4)) if m.int(5, 0) == 2 else Decimal(0)
         book.tax_codes[key] = TaxCode(key, m.str(1) or "", rate, _ref(m.guid(7)) or TAX, m.bool(10))
     elif name == "Customer":
         book.contacts[key] = Contact(key, name, m.str(1) or "", m.str(13), _ref(m.guid(14)), m.str(3), m.str(2),
@@ -1129,7 +1125,7 @@ def _decode_object(book: Book, name: str, key: str, m: Message) -> None:
         book.settlements[key] = _settlement(name, key, m)
     elif name == "InterAccountTransfer":
         source, dest = _ref(m.guid(2)), _ref(m.guid(3))
-        credit, debit = _money(m.decimal(8)), _money(m.decimal(9))
+        credit, debit = to_decimal(m.decimal(8)), to_decimal(m.decimal(9))
         if source is None or dest is None:
             raise Blocked("unknown reference", "The transfer names no source or destination account.")
         if credit <= 0 or debit <= 0:
@@ -1250,21 +1246,21 @@ def _starting_balance(name: str, key: str, m: Message) -> StartingBalance:
     if target is None:
         raise Blocked("unknown reference", "The starting balance names no account, item or invoice.")
     if name in _SIDED_STARTING:
-        amount = _money(m.decimal(3))
+        amount = to_decimal(m.decimal(3))
         return StartingBalance(key, name, target, (-amount if m.int(2, 0) == 1 else amount,))
     if STARTING_TYPES[name] in WRITTEN_OFF:
-        return StartingBalance(key, name, target, (_money(m.decimal(2)), -_money(m.decimal(3))))
+        return StartingBalance(key, name, target, (to_decimal(m.decimal(2)), -to_decimal(m.decimal(3))))
     if name == "InvestmentStartingBalance":                         # units and the price paid for each
-        units = _money(m.decimal(2))
-        return StartingBalance(key, name, target, (units * _money(m.decimal(3)),), units)
+        units = to_decimal(m.decimal(2))
+        return StartingBalance(key, name, target, (units * to_decimal(m.decimal(3)),), units)
     if name != "InventoryItemStartingBalance":
-        return StartingBalance(key, name, target, (_money(m.decimal(2)),))
+        return StartingBalance(key, name, target, (to_decimal(m.decimal(2)),))
     _unsupported(m, (4, 5, 6, 7), "a starting stock value other than an average cost")
     lines = m.messages(3)
-    quantity = sum((_money(line.decimal(2)) for line in lines), Decimal(0))
+    quantity = sum((to_decimal(line.decimal(2)) for line in lines), Decimal(0))
     if not m.bool(2) or quantity <= 0:
         raise Blocked("unsupported feature", "A starting stock with no quantity, which Celerp cannot reproduce yet.")
-    return StartingBalance(key, name, target, (_money(m.decimal(8)),), quantity)
+    return StartingBalance(key, name, target, (to_decimal(m.decimal(8)),), quantity)
 
 
 # ── Resolution: references, account types, figures, currency ──────────────────

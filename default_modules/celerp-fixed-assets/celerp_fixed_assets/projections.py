@@ -12,6 +12,8 @@ from celerp.services.money import money_text, to_decimal
 
 # The money buckets a movement carries, as signed amounts.
 BUCKETS = ("cost", "accumulated_depreciation", "accumulated_impairment", "revaluation_surplus")
+# What an asset brought in at its opening carries: its cost and what was charged against it.
+OPENING_AMOUNTS = BUCKETS[:3]
 # Measurements that restate the carrying amount (calc.engine Revalue and Impair).
 REMEASUREMENTS = ("revaluation", "impairment", "impairment_reversal")
 

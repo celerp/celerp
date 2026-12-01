@@ -121,12 +121,6 @@ class Ledger:
     def opening_key(self) -> str:
         return f"opening:{self.cutover.isoformat()}" if self.cutover else "opening"
 
-    def balances(self, postings: list[Posting] | None = None) -> dict[str, Decimal]:
-        out: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        for p in self.postings if postings is None else postings:
-            out[p.account] += p.amount
-        return dict(out)
-
     def imported_postings(self) -> list[Posting]:
         """Postings the imported records carry, excluding the opening journal."""
         if self.cutover is None:

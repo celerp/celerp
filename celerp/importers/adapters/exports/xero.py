@@ -50,11 +50,12 @@ LEDGER = Layout("ledger", "General Ledger", frozenset({
 TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"account code", "account"}),
                        title="Trial Balance", many=True, menu="Accounting > Reports > Trial Balance > Export",
                        range_key="migration.export_range_tb_months")
-AGED_RECEIVABLES = Layout("aged_receivable", "Aged Receivables Detail", frozenset({"invoice number", "total"}),
+_AGED_HEADERS = frozenset({"invoice number", "total"})
+AGED_RECEIVABLES = Layout("aged_receivable", "Aged Receivables Detail", _AGED_HEADERS,
                           title="Aged Receivables Detail",
                           menu="Accounting > Reports > Aged Receivables Detail > Export",
                           range_key="migration.export_range_last_day")
-AGED_PAYABLES = Layout("aged_payable", "Aged Payables Detail", frozenset({"invoice number", "total"}),
+AGED_PAYABLES = Layout("aged_payable", "Aged Payables Detail", _AGED_HEADERS,
                        title="Aged Payables Detail", menu="Accounting > Reports > Aged Payables Detail > Export",
                        range_key="migration.export_range_last_day")
 LAYOUTS = (CHART, CONTACTS, ITEMS, DOCUMENTS, LEDGER, TRIAL_BALANCE, AGED_RECEIVABLES, AGED_PAYABLES)

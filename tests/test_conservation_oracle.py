@@ -83,6 +83,14 @@ def _moved(lines: list[dict], base: str) -> dict[str, Decimal]:
     return moved
 
 
+def test_a_line_carried_by_one_fund_with_nothing_to_weigh_keeps_every_amount():
+    """One fund holding a zero share (a zero-amount payment's only fund) still carries the whole
+    line as posted, finer than cents included; nothing is divided by the zero weight."""
+    line = {"account": "1000", "debit": 100.004, "credit": 0, "fx_currency": "EUR", "fx_debit": 50.004}
+    [out] = split_lines_by_fund([line], [("f1", Decimal(0))], "USD")
+    assert (out["debit"], out["fx_debit"], out["fund_id"]) == (100.004, 50.004, "f1")
+
+
 @pytest.mark.parametrize("historical", ["current", "one-sided", "two-legs"])
 @pytest.mark.parametrize("seed", range(400))
 def test_a_lines_money_is_conserved_through_fund_split_copy_and_peer_transport(seed, historical):

@@ -39,7 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
-from celerp.services.money import line_sides, to_float
+from celerp.services.money import LINE_AMOUNT_KEYS, SIDE_PAIRS, line_sides, to_float
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -669,10 +669,6 @@ def mark_journal(data: dict, origin: str) -> None:
 
 # ── Change fund on a posted outside record ──────────────────────────────────────────────
 
-# What a posted leg holds besides what it is: its amounts (its fund: FUND_KEYS).
-_LEG_AMOUNTS = ("debit", "credit", "fx_debit", "fx_credit")
-
-
 def _merged_legs(legs: list[dict], key) -> list[dict]:
     """``legs`` merged where ``key`` is the same, in first-seen order: debit and credit (and
     the fx pair) netted, ``source_lines`` joined. A leg merged from several names the entry they
@@ -687,9 +683,9 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
     out = []
     for same in groups.values():
         line = {k: v for k, v in same[0].items()
-                if k not in (*_LEG_AMOUNTS, "source_lines",
+                if k not in (*LINE_AMOUNT_KEYS, "source_lines",
                              *(("posted_from",) if len({leg.get("posted_from") for leg in same}) > 1 else ()))}
-        for dr, cr in (("debit", "credit"), ("fx_debit", "fx_credit")):
+        for dr, cr in SIDE_PAIRS:
             if any(dr in leg or cr in leg for leg in same):
                 net = sum((to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same), Decimal(0))
                 line[dr], line[cr] = to_stored_float(max(net, Decimal(0))), to_stored_float(max(-net, Decimal(0)))
@@ -727,7 +723,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     def relabel(lines: list[dict]) -> list[dict]:
         bare = [{k: v for k, v in line.items() if k not in FUND_KEYS} for line in lines]
         legs = _merged_legs(bare, lambda leg: [kind(leg), {k: v for k, v in leg.items()
-                                                            if k not in (*_LEG_AMOUNTS, "source_lines")}])
+                                                            if k not in (*LINE_AMOUNT_KEYS, "source_lines")}])
         bases = [{n: gross.get(n, 0) for n in basis} if isinstance(basis, tuple) else basis
                  for basis in map(kind, legs)]
         if bases.count(CONTROL) > 1:
@@ -735,7 +731,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
         carried = fund_legs([{k: v for k, v in leg.items() if k != "source_lines"} if kind(leg) is None else leg
                              for leg in legs], bases, funds, header, currency)
         return require_conserved(lines, _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
-                                                                           if k not in (*_LEG_AMOUNTS, "source_lines")}),
+                                                                           if k not in (*LINE_AMOUNT_KEYS, "source_lines")}),
                                  currency)
     return relabel
 

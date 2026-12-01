@@ -38,8 +38,8 @@ from celerp.models.projections import (
 )
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
-from celerp_docs.doc_money import (DOC_MONEY_INPUTS, LIST_TOTAL_FIELDS, document_money, document_terms, drawn_line_money, fixed_discount,
-                                   list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
+from celerp_docs.doc_money import (DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL_FIELDS, document_money, document_terms,
+                                   drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    unrated_tax)
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
@@ -1138,7 +1138,9 @@ _DOC_SORT_FIELDS = {
     "status": "status",
     "updated": "_updated_at",
 }
-_DOC_NUMERIC_SORT_FIELDS = frozenset({"total", "amount_outstanding"})
+_DOC_AMOUNTS = ("total", "amount_outstanding", "amount_paid")
+"""A document's summed amounts: an open credit carries the first two, an invoice all three."""
+_DOC_NUMERIC_SORT_FIELDS = frozenset(_DOC_AMOUNTS[:2])
 
 
 def _created_business_day(tz: str):
@@ -1558,8 +1560,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         count_by_status[st] = count_by_status.get(st, 0) + 1
         dt = state.get("doc_type")
         open_credit = dt != "invoice" and st not in ("void", "draft") and is_open_credit(state)
-        amounts = _doc_base_amounts(state, ("total", "amount_outstanding", "amount_paid") if dt == "invoice"
-                                    else ("total", "amount_outstanding") if open_credit else ("total",), base_currency)
+        amounts = _doc_base_amounts(state, _DOC_AMOUNTS[:3 if dt == "invoice" else 2 if open_credit else 1], base_currency)
         total_by_status.setdefault(st, Decimal(0))
         if amounts is None:
             unvalued_count += 1
@@ -2186,12 +2187,11 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
             line["taxes"] = None
     _attach_drawn_from(data.get("line_items") or [], memo_draw)
     chosen = _chosen_terms(data)
-    if memo_draw is not None:
-        # A memo's goods keep the price agreed on the memo, which the contact's prices do not change.
+    if memo_draw is not None or inv is not None:
+        # A memo's goods keep the price agreed on the memo and a credit note refunds its
+        # invoice's amounts: the contact's prices change neither.
         chosen |= {"currency", "price_list"}
     if inv is not None:
-        # A credit note refunds its invoice's amounts, which the contact's prices do not change.
-        chosen |= {"currency", "price_list"}
         data.update(credit_note_currency(inv.state, company.settings.get("currency", "USD"),
                                          data.get("currency"), data.get("conversion_rate")))
     if bill is not None:
@@ -2544,9 +2544,8 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
             fields_changed["line_items"] = {"new": money_lines}
         for field, value in money.items():
             fields_changed[field] = {"new": value}
-    _MONEY_FIELDS = {"subtotal", "tax", "total", "discount_amount"}
     def _round_field(field: str, value, *, incoming: bool = False):
-        if field in _MONEY_FIELDS and value is not None:
+        if field in DOC_TOTAL_FIELDS and value is not None:
             return to_stored_float(round_money(value, _new_currency if incoming else _old_currency))
         if field == "conversion_rate" and incoming:
             # The inline rate field posts a form value, so an edit arrives as a
@@ -3668,11 +3667,8 @@ async def settle_imported_credit(session, company_id, user_id, entity_id: str, d
             continue
         currency = str(note.get("currency") or inv.get("currency") or "USD").upper()
 
-        def money(state, key):
-            return round_money(to_decimal(state.get(key) or 0), currency)
-
-        claimed = max(Decimal(0), money(note, "total") - money(note, "amount_paid")
-                      - money(note, "amount_outstanding") - money(note, "credited"))
+        claimed = max(Decimal(0), round_money(note.get("total") or 0, currency) - round_money(note.get("amount_paid") or 0, currency)
+                      - round_money(note.get("amount_outstanding") or 0, currency) - round_money(note.get("credited") or 0, currency))
         if inv.get("status") in (None, "draft", "void"):
             if claimed > 0 and cn_id == entity_id and note.get("import_treatment") != OPENING_BALANCES:
                 company = await session.get(Company, company_id)
@@ -3684,18 +3680,18 @@ async def settle_imported_credit(session, company_id, user_id, entity_id: str, d
             continue
         if claimed <= 0:
             continue
-        settled = min(claimed, max(Decimal(0), money(inv, "total") - money(inv, "amount_paid")
-                                   - money(inv, "amount_outstanding") - money(inv, "credited")))
+        settled = min(claimed, max(Decimal(0), round_money(inv.get("total") or 0, currency) - round_money(inv.get("amount_paid") or 0, currency)
+                                   - round_money(inv.get("amount_outstanding") or 0, currency) - round_money(inv.get("credited") or 0, currency)))
         metadata = {"source_credit_note": cn_id, "credit_note_effect": "reduced",
                     "credit_amount": to_stored_float(settled), "imported": True}
         if settled:
             await emit_credit_settlement(session, company_id, user_id, invoice_id, inv,
-                                         outstanding=money(inv, "amount_outstanding"),
-                                         credited=money(inv, "credited") + settled,
+                                         outstanding=round_money(inv.get("amount_outstanding") or 0, currency),
+                                         credited=round_money(inv.get("credited") or 0, currency) + settled,
                                          idempotency_key=f"credit-note-import:{cn_id}", metadata=metadata)
         await emit_credit_settlement(session, company_id, user_id, cn_id, note,
-                                     outstanding=money(note, "amount_outstanding") + claimed - settled,
-                                     credited=money(note, "credited") + settled,
+                                     outstanding=round_money(note.get("amount_outstanding") or 0, currency) + claimed - settled,
+                                     credited=round_money(note.get("credited") or 0, currency) + settled,
                                      idempotency_key=f"credit-note-import:{cn_id}:credit-note",
                                      metadata=metadata if settled else {"imported": True})
         await auto_je.void_imported_used(session, company_id=company_id, user_id=user_id, doc_id=cn_id)
@@ -3866,7 +3862,7 @@ async def set_memo_tax_rate(
         raise HTTPException(status_code=409, detail={**problems[0], "also": problems[1:]})
     binding = preview_binding([row], body)
     money = memo_tax_rate_money(row.state, body.tax_rate)
-    figures = {k: money[k] for k in ("tax", "total", "subtotal", "discount_amount")}
+    figures = {k: money[k] for k in DOC_TOTAL_FIELDS}
     if body.dry_run:
         return {**figures, "binding": binding}
     if body.binding != binding:
@@ -12493,7 +12489,7 @@ async def _draw_preview(session, company_id, memo_id: str, body: InvoiceLinesReq
                for ln in take["lines"]],
         fixed_taken={k: take[k] for k in ("shipping", "discount", "tax")},
         tax=money["tax"],
-        totals_after={k: money[k] for k in ("subtotal", "discount_amount", "tax", "total")},
+        totals_after={k: money[k] for k in DOC_TOTAL_FIELDS},
         left_on_memo={"lines": [{"memo_line_id": lid, "quantity": q} for lid, q in left.items()],
                       "fixed": memo_fixed_amounts(after, left)})
     return preview

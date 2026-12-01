@@ -79,7 +79,7 @@ async def _accounts(session, company_id) -> tuple[dict, str | None, set[str], se
 
 def _class_accounts(classes: dict, surpluses: set[str], clearings: set[str]) -> set[str]:
     """Every account a class posts its balances to, or did before Fix posting account."""
-    out = {c[k] for c in classes.values() for k in ("asset_account", "accumulated_depreciation_account") if c.get(k)}
+    out = {c[k] for c in classes.values() for k in fixaccount.BALANCE_SHEET if c.get(k)}
     out |= {a for c in classes.values() for a in fixaccount.past_accounts(c)}
     return out | surpluses | clearings
 
