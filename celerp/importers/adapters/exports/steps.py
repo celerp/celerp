@@ -54,11 +54,13 @@ def chosen_currency(decisions: MigrationDecisions) -> str:
 
 def bank_currencies(book: Book) -> None:
     """Each bank account whose currency the source's account list does not state, in books that hold any
-    currency besides their own (a journal's, a document's, an account's or a contact's), is left for a
-    person to choose (bank_questions), with the one currency its lines show suggested: a line's currency
-    is a suggestion, never proof of the account's. In books that hold no other currency every bank is in
-    the books' currency."""
-    if not any(book.is_foreign(c) for c in book.currencies):
+    currency besides their own (a journal's, a document's, an account's, a contact's, or a line's), is
+    left for a person to choose (bank_questions), with the one currency its lines show suggested: a
+    line's currency is a suggestion, never proof of the account's. In books that hold no other currency
+    every bank is in the books' currency."""
+    foreign = any(book.is_foreign(c) for c in book.currencies) or \
+        any(book.is_foreign(ln.currency) for j in book.journals for ln in j.lines)
+    if not foreign:
         return
     seen: dict[str, set[str]] = defaultdict(set)
     for j in book.journals:

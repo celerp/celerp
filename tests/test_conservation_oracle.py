@@ -1,0 +1,133 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""The mechanism's proof (round 33's systemic ask): a seeded generator over mixed-currency,
+sub-cent and signed-historical journal lines, run through the sealed boundaries a fund split
+(journal_accounts.split_lines_by_fund/_fund_parts/require_conserved), a copy or reversal
+(peer_lines.copy_posted_lines/money.line_sides) and the peer wire format
+(peer_journals.transport_lines/_amount) each touch, asserts that none of them changes what a
+line moves, per currency, measured independently of the primitives under test. Reused instead
+of a second generator: the historical/current split mirrors the signed-amount shapes
+line_sides already normalizes (round 32/33), and allocate_pro_rata's own residue rule
+(money.allocate_pro_rata) is exercised through _fund_parts, never re-implemented here."""
+import random
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from celerp.importers.adapters.exports import steps
+from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+from celerp.services import peer_journals
+from celerp.services.journal_accounts import split_lines_by_fund
+from celerp.services.money import to_decimal, to_stored_float
+from celerp.services.peer_lines import copy_posted_lines
+
+BASES = ("USD", "EUR", "JPY")
+FUNDS = ("fund-a", "fund-b", "fund-c")
+CODES = ("USD", "EUR", "GBP")
+
+
+def _figure(rng: random.Random) -> Decimal:
+    """A signed amount with up to 4 fractional digits (a sub-cent residue, EUR 100.004-shaped,
+    well inside the 15 significant digits a float keeps exactly: money.to_stored_float)."""
+    cents = rng.randint(-500_000, 500_000)
+    extra = rng.choice([0, 4, 5, 19])
+    return Decimal(cents) / 100 + Decimal(extra) / 10_000
+
+
+def _line(rng: random.Random, base: str, foreign: str | None, historical: bool) -> dict:
+    """A journal line moving ``base`` and, when ``foreign`` is given, that currency too. An
+    older release's batch import could store a signed amount on one side (``historical``);
+    a current one keeps each amount on the side it moves (money.line_sides)."""
+    net = _figure(rng)
+    line = {"account": "6000", "debit": to_stored_float(net if historical else max(net, Decimal(0))),
+            "credit": to_stored_float(Decimal(0) if historical else max(-net, Decimal(0)))}
+    if foreign:
+        fx_net = _figure(rng)
+        line["fx_currency"] = foreign
+        line["fx_debit"] = to_stored_float(fx_net if historical else max(fx_net, Decimal(0)))
+        line["fx_credit"] = to_stored_float(Decimal(0) if historical else max(-fx_net, Decimal(0)))
+    return line
+
+
+def _moved(lines: list[dict], base: str) -> dict[str, Decimal]:
+    """What ``lines`` move, net, per currency: independent of journal_accounts._moves, the
+    production reader this same invariant is checked against (require_conserved)."""
+    moved: dict[str, Decimal] = {}
+    for line in lines:
+        for currency, dr, cr in ((base, "debit", "credit"), (line.get("fx_currency"), "fx_debit", "fx_credit")):
+            if not currency:
+                continue
+            net = to_decimal(line.get(dr) or 0) - to_decimal(line.get(cr) or 0)
+            if net:
+                moved[currency] = moved.get(currency, Decimal(0)) + net
+    return moved
+
+
+@pytest.mark.parametrize("historical", [False, True])
+@pytest.mark.parametrize("seed", range(400))
+def test_a_lines_money_is_conserved_through_fund_split_copy_and_peer_transport(seed, historical):
+    rng = random.Random(seed)
+    base = rng.choice(BASES)
+    foreign = rng.choice([c for c in BASES if c != base]) if rng.random() < 0.6 else None
+    line = _line(rng, base, foreign, historical)
+    before = _moved([line], base)
+
+    shares = [(rng.choice(FUNDS), Decimal(rng.randint(1, 9))) for _ in range(rng.randint(1, 4))]
+    parts = split_lines_by_fund([line], shares, base)
+    assert _moved(parts, base) == before, (seed, historical, "fund split", shares)
+
+    forward = copy_posted_lines("JE:orig", [line], reverse=False)
+    assert _moved(forward, base) == before, (seed, historical, "copy")
+    reversed_ = copy_posted_lines("JE:orig", [line], reverse=True)
+    assert _moved(reversed_, base) == {c: -n for c, n in before.items()}, (seed, historical, "reverse")
+
+    wire = peer_journals.transport_lines(forward)
+    assert _moved(wire, base) == before, (seed, historical, "transport")
+    side, amount = peer_journals._amount(line)
+    net = before.get(base, Decimal(0))
+    assert (side, amount) == (("Dr", net) if net >= 0 else ("Cr", -net)), (seed, historical, "amount")
+
+
+@pytest.mark.parametrize("seed", range(400))
+def test_a_banks_currency_traces_only_to_metadata_or_a_persons_answer(seed):
+    """steps.bank_currencies never reads a bank's currency off its lines; a bank the source's
+    account list does not state is left for a person (bank_questions/decide_banks), suggested
+    the one currency its lines show but never assigned it, whatever the book's other evidence
+    of a foreign currency is (a foreign journal, a foreign line, or neither)."""
+    rng = random.Random(seed)
+    base = "USD"
+    book = Book("xero", base=base)
+    stated = rng.random() < 0.5
+    stated_currency = rng.choice(CODES)
+    book.accounts["090"] = Account("090", "Bank", "bank", "bank", stated_currency if stated else None)
+    foreign_evidence = rng.random() < 0.6
+    lines_currency = rng.choice([c for c in CODES if c != base]) if foreign_evidence else base
+    journal_currency = lines_currency if rng.random() < 0.5 else base
+    # When the journal itself is in base, the line must carry the foreign evidence instead, so
+    # `foreign_evidence` always lands at least one real foreign fact in the book.
+    forced_foreign_line = foreign_evidence and journal_currency == base
+    foreign_line = forced_foreign_line or (rng.choice([True, False]) if foreign_evidence else False)
+    line_currency = lines_currency if foreign_line else journal_currency
+    amount = Decimal(10)
+    book.journals = [GLJournal("J:1", "1", date(2025, 1, 5), "Manual Journal", "manual journal", "", "1", "",
+                                journal_currency,
+                                [GLLine("090", amount, amount if line_currency != base else None, "", currency=line_currency),
+                                 GLLine("090", -amount, -amount if line_currency != base else None, "", currency=line_currency)])] \
+        if foreign_evidence else []
+
+    steps.bank_currencies(book)
+
+    if stated:
+        assert book.accounts["090"].currency == stated_currency
+        assert "090" not in book.undecided_banks
+        return
+    if not foreign_evidence:
+        assert book.accounts["090"].currency is None
+        assert "090" not in book.undecided_banks
+        return
+    assert "090" in book.undecided_banks, (seed, "a bank with no stated currency in a book holding "
+                                            "a foreign currency must be asked, never inferred from its lines")
+    answer = rng.choice(CODES)
+    steps.decide_banks(book, {steps.bank_question_key("090"): answer})
+    assert book.accounts["090"].currency == answer, (seed, "the answer, not the lines, decides")
