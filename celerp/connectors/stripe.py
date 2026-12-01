@@ -277,7 +277,9 @@ class StripeConnector(ConnectorBase):
 
     async def _list(self, resource: str, since: datetime | None = None,
                     params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        """Every object of a Stripe list created on or after ``since``, page by page."""
+        """Every object of a Stripe list created on or after ``since``, page by page. A
+        relay listing that names its own ``next_cursor`` is followed by it, and one of its
+        pages may be empty while more follow."""
         results: list[dict[str, Any]] = []
         query: dict[str, Any] = {"limit": _PAGE_SIZE, **(params or {})}
         if since is not None:
@@ -289,9 +291,14 @@ class StripeConnector(ConnectorBase):
                 page = resp.json()
                 data = page.get("data") or []
                 results.extend(data)
-                if not page.get("has_more") or not data:
+                if not page.get("has_more"):
                     break
-                query["starting_after"] = data[-1]["id"]
+                if "next_cursor" in page:
+                    query["cursor"] = page["next_cursor"]
+                elif data:
+                    query["starting_after"] = data[-1]["id"]
+                else:
+                    break
         return results
 
     async def _get(self, client: RateLimitedClient, resource: str, object_id: str) -> dict[str, Any] | None:

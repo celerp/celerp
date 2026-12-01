@@ -137,6 +137,7 @@ class StripeRelay:
                                      "pending": []}
         self.balance_transactions: list[dict] = []
         self.unlinked: list[dict] = []
+        self.unlinked_pages: list[list[dict]] | None = None
         self.context: dict | None = {"platform": "stripe", "store_handle": ACCOUNT,
                                      "display_name": ACCOUNT_NAME}
         self.answer: dict[str, httpx.Response] = {}
@@ -198,7 +199,14 @@ class StripeRelay:
             types = set(request.url.params.get_list("types[]"))
             data = [e for e in self.events if e["created"] >= since and (not types or e["type"] in types)]
         elif resource == "unlinked_payments":
-            data = [p for p in self.unlinked if p["created"] >= since]
+            # The relay's listing: pages named by its own cursor, a page possibly empty
+            # while more follow; one page unless the test sets unlinked_pages.
+            pages = self.unlinked_pages or [self.unlinked]
+            n = int(request.url.params.get("cursor", "ev:0").split(":")[1] or 0)
+            data = [p for p in pages[n] if p["created"] >= since]
+            more = n + 1 < len(pages)
+            return httpx.Response(200, json={"object": "list", "data": data, "has_more": more,
+                                             "next_cursor": f"ev:{n + 1}" if more else None})
         elif resource == "balance_transactions":
             data = [t for t in self.balance_transactions if t["created"] >= since]
         else:

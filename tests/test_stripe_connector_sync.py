@@ -981,6 +981,23 @@ async def test_unlinked_payment_lands_unmatched(stripe_company):
     assert r.status_code == 200, r.text
 
 
+async def test_unlinked_payments_follow_the_relay_cursor_past_empty_pages(stripe_company):
+    # The relay lists settled payments one Stripe page at a time; a page whose payments are
+    # all Celerp's own comes back empty while more follow, and the sync keeps reading.
+    co = stripe_company
+    await turned_on(co)
+    pays = [{"id": f"pi_late{n}", "object": "payment_intent", "amount_received": 1000 + n,
+             "currency": "usd", "created": epoch("2026-03-10T10:00:00")} for n in range(2)]
+    for pay in pays:
+        co.relay.add(pay)
+    co.relay.unlinked_pages = [[], [pays[0]], [], [pays[1]]]
+    assert (await sync(co)).ok
+    assert {"pi_late0", "pi_late1"} <= {a["object_id"] for a in co.relay.adopted}
+    cursors = [r.url.params.get("cursor") for r in co.relay.requests
+               if r.url.path.endswith("/unlinked_payments")]
+    assert cursors == [None, "ev:1", "ev:2", "ev:3"]
+
+
 async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
     # A payment with no invoice in a currency Celerp cannot keep is listed with its reason;
     # the run goes on and nothing is recorded for it.
