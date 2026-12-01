@@ -36,7 +36,7 @@ class Account:
     name: str
     account_type: str
     control: str | None = None
-    currency: str | None = None                 # a bank account kept in a foreign currency
+    currency: str | None = None                 # the account's currency, as the source's account list states it
     active: bool = True
     # Each account built, or its control changed, anywhere: Book.control rebuilds its index after one.
     edits: ClassVar[int] = 0
@@ -204,8 +204,8 @@ class Book:
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
     tracking: set[str] = field(default_factory=set)          # tracking category names
-    # Bank account code -> the currency its lines suggest (None: none), for a bank whose currency neither
-    # the source's account list nor its lines settle: a person chooses it (steps.bank_questions).
+    # Bank account code -> the currency its lines suggest (None: none), for a bank whose currency the
+    # source's account list does not state: a person chooses it (steps.bank_questions).
     undecided_banks: dict[str, str | None] = field(default_factory=dict)
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
     # stock), as the source states it. An item's figures include those of its holdings.
@@ -223,7 +223,8 @@ class Book:
     @property
     def currencies(self) -> tuple[str, ...]:
         found = {self.base, *(d.currency for d in self.documents.values()), *(j.currency for j in self.journals),
-                 *(a.currency for a in self.accounts.values() if a.currency)}
+                 *(a.currency for a in self.accounts.values() if a.currency),
+                 *(c.currency for c in self.contacts.values() if c.currency)}
         return tuple(sorted(found - {""}))
 
     def is_foreign(self, currency: str | None) -> bool:

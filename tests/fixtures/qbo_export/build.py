@@ -22,10 +22,14 @@ from datetime import date
 
 import openpyxl
 
+from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION
 from fixtures.xero_export.build import (
     BANKS, BASE, CHART, COMPANY, CUSTOMERS, END, ITEMS, PROFIT_AND_LOSS, SUPPLIERS, YEARS, ZERO, Books, Document, simulate,
     to_base,
 )
+
+# QuickBooks' account list states each bank's currency, never the books': the import asks it.
+MAPPINGS = {CURRENCY_QUESTION: BASE}
 
 # Xero type -> QuickBooks Online type and detail type
 TYPES = {

@@ -234,9 +234,10 @@ def _mappings(scan: store.ScanSession, value, errors: list) -> dict[str, str]:
     chosen: dict[str, str] = {}
     by_record: dict[tuple[str, str], str] = {}
     for key, question in questions.items():
-        answer = value.get(key, question.suggested)
+        # Only a person's answer counts: a suggestion is never applied, and a question not answered
+        # yet stays open (a run is refused until it is: require_answered).
+        answer = value.get(key)
         if answer is None:
-            errors.append(field_refusal(key, t("migration.err_answer_missing", question=question.label)))
             continue
         if not isinstance(answer, str) or answer not in question.options:
             errors.append(field_refusal(key, t("migration.err_answer_unlisted", question=question.label)))
@@ -247,6 +248,18 @@ def _mappings(scan: store.ScanSession, value, errors: list) -> dict[str, str]:
             continue
         chosen[key] = answer
     return chosen
+
+
+def unanswered(scan: store.ScanSession, decisions: MigrationDecisions) -> list[dict]:
+    """A refusal for each question the scan asks that the decisions leave unanswered."""
+    return [field_refusal(q.key, t("migration.err_answer_missing", question=q.label))
+            for q in scan.scan.questions if q.key not in decisions.mappings]
+
+
+def require_answered(scan: store.ScanSession, decisions: MigrationDecisions) -> None:
+    """A run starts only once a person has answered every question its scan asks."""
+    if missing := unanswered(scan, decisions):
+        raise MigrationError(422, {"errors": missing})
 
 
 def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecisions:
@@ -277,7 +290,7 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     except Refused as exc:
         errors.append(field_refusal("prepared_by", exc.detail))
     decisions = MigrationDecisions(mode=mode, cutover_date=cutover, mappings=mappings, prepared_by=prepared_by)
-    if mode == CIFMode.CUTOVER and not errors:
+    if mode == CIFMode.CUTOVER and not errors and not unanswered(scan, decisions):
         # Dry run: the source decides whether it can carry its books at this date.
         adapter = _adapter(scan.adapter_key)
         try:
@@ -331,6 +344,7 @@ def prepare_start(scan: store.ScanSession) -> StartPlan:
     if scan.decisions is None:
         raise MigrationError(422, {"errors": [field_refusal("mode", t("migration.err_choose_mode_first"))]})
     decisions = validate_decisions(scan, store.decisions_json(scan.decisions))
+    require_answered(scan, decisions)
     if sum(scan.scan.object_counts.values()) == 0:
         raise MigrationError(422, t(NOTHING_TO_MIGRATE))
     try:
@@ -440,6 +454,7 @@ async def create_run(session: AsyncSession, *, company: Company, user: User, sca
     *modules* are those the source needs that do not receive it yet (``staged_settings``
     gives them to the company). *awaiting* marks a run that waits for a restart to bring
     them up; ``resume_prepared_runs`` starts it then."""
+    require_answered(scan, decisions)
     adapter = _adapter(scan.adapter_key)
     await asyncio.to_thread(store.verify_unchanged, scan.token, owner=scan.owner)
     first = scan.artifacts[0]

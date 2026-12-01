@@ -26,7 +26,7 @@ from migration_support import maker, real_engine  # noqa: F401
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
-# The Xero set's answer to the bank currency it leaves open; QuickBooks' account list states each bank's.
+# The Xero set's answers to the books' and bank currencies it leaves open.
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=MAPPINGS)
 CUTOVER = date(2025, 6, 30)
 
@@ -419,8 +419,8 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
     from celerp.services import migrations
 
     files = list(_qbo() if source == "quickbooks_online" else _xero())
-    run, rejected = await migrate_set(real_engine, files, {**decisions, "mappings": MAPPINGS} if source == "xero"
-                                      else decisions, monkeypatch, tmp_path)
+    run, rejected = await migrate_set(real_engine, files, {**decisions, "mappings": MAPPINGS if source == "xero"
+                                                                   else qbo.MAPPINGS}, monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}
@@ -458,7 +458,8 @@ async def test_a_bank_its_export_leaves_open_is_asked_and_kept_in_the_currency_c
     asked = {q.key: q for q in adapter.inspect(artifacts).questions}
     assert asked[key].suggested == "USD"
     with pytest.raises(ScanError):
-        adapter.build_manifest(artifacts, FULL)
+        adapter.build_manifest(artifacts, MigrationDecisions(
+            mode=CIFMode.FULL_HISTORY, mappings={k: v for k, v in MAPPINGS.items() if k != key}))
     run, _ = await migrate_set(real_engine, files, {"mode": "full_history", "mappings": {**MAPPINGS, key: "USD"}},
                                monkeypatch, tmp_path)
     async with maker(real_engine)() as s:
@@ -899,11 +900,13 @@ def test_an_amount_is_read_exactly_as_printed_and_a_workbooks_binary_fraction_as
 
 
 def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):
-    """A pound amount of three decimal places cannot be the books' figure: it is refused by name,
-    where reading it at cents would have changed it unseen."""
+    """A pound amount of three decimal places cannot be the books' figure in the pounds chosen for them:
+    it is refused by name, where reading it at cents would have changed it unseen."""
     files = _xero_edited("Invoices 1.csv", "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.08,0.00",
                          "INV-0001,,01/01/2023,31/01/2023,10.08,1.68,10.075,0.005")
-    assert _refused(_adapter(), tmp_path, files) == t(
+    with pytest.raises(ScanError) as refused:
+        _adapter().build_manifest(_set(tmp_path, files), FULL)
+    assert str(refused.value) == t(
         "migration.err_export_precision", where="Invoices 1.csv INV-0001", value="10.075", currency="GBP", places=2)
 
 
@@ -916,3 +919,57 @@ def test_xero_and_quickbooks_sets_read_the_same_with_amounts_kept_exact(tmp_path
         for journal in manifest.bundle.journals:
             for line in journal.lines:
                 assert line.debit == line.debit.quantize(Decimal("0.01")), journal.source_external_id
+
+
+# ── Currency provenance: metadata or a person's answer, never the transactions ─
+
+def test_a_bank_whose_every_line_is_in_one_foreign_currency_is_asked_never_assigned_it(tmp_path):
+    """Xero's chart states no bank currency. Every line on 091 is in USD: that is a suggestion, never
+    the account's denomination, so 091 is asked (USD suggested) and an import is refused without an answer."""
+    from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION, bank_question_key
+
+    adapter, artifacts = _adapter(), _set(tmp_path, _xero())
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[bank_question_key("091")].suggested == "USD"
+    answers = {**MAPPINGS, CURRENCY_QUESTION: build.BASE}
+    answers.pop(bank_question_key("091"))
+    with pytest.raises(ScanError, match="091"):
+        adapter.build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=answers))
+
+
+@pytest.mark.parametrize("source", ["xero", "quickbooks_online"])
+def test_the_books_currency_an_export_does_not_state_is_asked_and_an_import_waits_for_it(tmp_path, source):
+    """Neither export states the currency its books are kept in: the one its journals suggest is offered,
+    never applied; an import is refused until a person answers, and is built in the currency answered."""
+    from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION
+
+    adapter, files = (_adapter(), _xero()) if source == "xero" else (_qbo_adapter(), _qbo())
+    artifacts = _set(tmp_path, files)
+    asked = {q.key: q for q in adapter.inspect(artifacts).questions}
+    assert asked[CURRENCY_QUESTION].suggested == (build.BASE if source == "xero" else qbo.BASE)
+    answers = {k: v for k, v in (MAPPINGS if source == "xero" else {}).items() if k != CURRENCY_QUESTION}
+    with pytest.raises(ScanError, match="Choose the currency"):
+        adapter.build_manifest(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY, mappings=answers))
+    built = adapter.build_manifest(artifacts, MigrationDecisions(
+        mode=CIFMode.FULL_HISTORY, mappings={**answers, CURRENCY_QUESTION: asked[CURRENCY_QUESTION].suggested}))
+    assert built.bundle.company.base_currency == asked[CURRENCY_QUESTION].suggested
+
+
+@pytest.mark.parametrize("evidence", ["contact", "account"])
+def test_a_bank_is_asked_when_only_metadata_names_another_currency(evidence):
+    """No journal is foreign, yet the source's lists name another currency (a contact's, another bank's):
+    a bank whose currency the account list leaves open is asked, suggested in the one its lines show."""
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJournal, GLLine
+
+    book = Book("xero", base="GBP")
+    book.accounts["090"] = Account("090", "Bank", "Bank", control="bank")
+    book.accounts["970"] = Account("970", "Funds", "Equity")
+    if evidence == "account":
+        book.accounts["091"] = Account("091", "Euro bank", "Bank", control="bank", currency="EUR")
+    else:
+        book.contacts["Owner A"] = Contact("Owner A", currency="USD")
+    book.journals.append(GLJournal("J:1", "1", date(2024, 6, 15), "Receive Money", "bank receipt", "", "", "Owner A", "GBP", [
+        GLLine("090", Decimal("100"), None, "in"), GLLine("970", Decimal("-100"), None, "in")]))
+    steps.bank_currencies(book)
+    assert book.undecided_banks == {"090": "GBP"}

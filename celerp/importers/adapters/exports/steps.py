@@ -1,9 +1,9 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Reading steps every source shares once its files are in a `Book`: the base currency,
-foreign bank accounts, contact roles, tax rates, the trial balances rolled up from the
-first record, the aged balances' date checked against the ledger, and every amount checked
-against its currency's minor units."""
+"""Reading steps every source shares once its files are in a `Book`: the books' and each bank
+account's currency (asked of a person whenever the source does not state it), contact roles,
+tax rates, the trial balances rolled up from the first record, the aged balances' date checked
+against the ledger, and every amount checked against its currency's minor units."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import MappingQuestion, ScanError
+from celerp.importers.adapters.base import MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
 from celerp.services import currencies
 from celerp.services.money import currency_dp, round_money
@@ -27,37 +27,46 @@ def month_end(on: date) -> date:
     return date.fromordinal(following.toordinal() - 1)
 
 
-def base_currency(book: Book) -> str:
-    """The currency of the journals that state no foreign amount on any line."""
+# The currency the books are kept in: no export set states it, so a person chooses it.
+CURRENCY_QUESTION = "currency"
+
+
+def suggested_base(book: Book) -> str:
+    """The currency most journals that state no foreign amount are in, offered as the books' currency
+    (currency_question) and never applied: a transaction's currency is no proof of the books'. "" when
+    no journal suggests one."""
     found = Counter(j.currency for j in book.journals if j.currency and all(ln.foreign is None for ln in j.lines))
-    if not found:
-        raise ScanError(t("migration.err_export_no_base"))
-    return found.most_common(1)[0][0]
+    return found.most_common(1)[0][0] if found else ""
+
+
+def currency_question(suggested: str | None) -> MappingQuestion:
+    return MappingQuestion(CURRENCY_QUESTION, t("migration.books_currency_source"), "",
+                           t("migration.books_currency_question"), currencies.CURRENCIES, suggested)
+
+
+def chosen_currency(decisions: MigrationDecisions) -> str:
+    """The currency the person chose for the books: an import is built only in a chosen one."""
+    currency = decisions.mappings.get(CURRENCY_QUESTION)
+    if not currency:
+        raise ScanError(t("migration.err_books_currency"))
+    return currency
 
 
 def bank_currencies(book: Book) -> None:
-    """Each bank account's currency the source's account list does not state, read from its lines. In
-    books that hold no foreign currency every bank is in the books' currency. Otherwise a bank is in a
-    foreign currency when every line on it states its amount in that one currency; any other bank (a line
-    in the books' currency, a foreign line stating no amount, or no lines) is left for a person to choose
-    (bank_questions), with the one currency its lines show suggested: a missing foreign amount is no
-    evidence of the books' currency."""
-    if not any(book.is_foreign(j.currency) for j in book.journals):
+    """Each bank account whose currency the source's account list does not state, in books that hold any
+    currency besides their own (a journal's, a document's, an account's or a contact's), is left for a
+    person to choose (bank_questions), with the one currency its lines show suggested: a line's currency
+    is a suggestion, never proof of the account's. In books that hold no other currency every bank is in
+    the books' currency."""
+    if not any(book.is_foreign(c) for c in book.currencies):
         return
     seen: dict[str, set[str]] = defaultdict(set)
-    unstated: set[str] = set()
     for j in book.journals:
         for ln in j.lines:
-            seen[ln.account].add(j.currency if book.is_foreign(j.currency) else book.base)
-            if ln.foreign is None or not book.is_foreign(j.currency):
-                unstated.add(ln.account)
+            seen[ln.account].add(j.currency or book.base)
     for code, account in book.accounts.items():
-        if account.control != "bank" or account.currency:
-            continue
-        shown = seen.get(code, set())
-        if len(shown) == 1 and code not in unstated:
-            account.currency = next(iter(shown))
-        else:
+        if account.control == "bank" and not account.currency:
+            shown = seen.get(code, set())
             book.undecided_banks[code] = next(iter(shown)) if len(shown) == 1 else None
 
 
@@ -67,7 +76,7 @@ def bank_question_key(code: str) -> str:
 
 def bank_questions(book: Book) -> tuple[MappingQuestion, ...]:
     """The currency of each bank account the source leaves open, asked of the person importing it (as
-    Sage 50's books' currency is: any currency Celerp keeps, with the one the lines suggest)."""
+    the books' currency is: any currency Celerp keeps, with the one the lines suggest)."""
     return tuple(MappingQuestion(bank_question_key(code), t("migration.bank_currency_source"), code,
                                  t("migration.bank_currency_question", account=f"{code} {book.accounts[code].name}"),
                                  currencies.CURRENCIES, suggested)

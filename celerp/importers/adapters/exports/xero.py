@@ -324,7 +324,7 @@ def _settles(book: Book) -> None:
                 j.settles = {doc.key: None}
 
 
-def read_xero(artifacts: ArtifactSet) -> Book:
+def read_xero(artifacts: ArtifactSet, currency: str | None) -> Book:
     tables, strangers = read_set(artifacts, LAYOUTS)
     _check(tables, strangers).refuse()
     read_date = _dates(tables)
@@ -333,7 +333,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _contacts(book, tables)
     _items(book, tables)
     _ledger(book, tables, read_date)
-    book.base = steps.base_currency(book)
+    book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
     _documents(book, tables, read_date)

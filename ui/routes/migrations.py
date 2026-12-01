@@ -1376,10 +1376,9 @@ async def _save_decisions(request: Request, mode: WizardMode):
     scan = entry["scan"]
     saved = _decisions(scan)
     step = "mapping" if form.get("step") == "mapping" else "coverage"
-    mappings = saved.get("mappings") or {
-        q["key"]: q.get("suggested") for q in scan.get("questions") or [] if q.get("suggested")
-    }
-    mappings = {**mappings, **{
+    # Only answers the person submitted count: the mapping page preselects a suggestion, the coverage
+    # step answers nothing.
+    mappings = {**(saved.get("mappings") or {}), **{
         key[len("mapping__"):]: str(value) for key, value in form.multi_items() if key.startswith("mapping__")
     }}
     decisions = {

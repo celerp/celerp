@@ -383,7 +383,7 @@ def check(artifacts: ArtifactSet) -> SetCheck:
     return _check(*read_set(artifacts, LAYOUTS))
 
 
-def read_qbo(artifacts: ArtifactSet) -> Book:
+def read_qbo(artifacts: ArtifactSet, currency: str | None) -> Book:
     tables, strangers = read_set(artifacts, LAYOUTS)
     _check(tables, strangers).refuse()
     read_date = _dates(tables)
@@ -393,7 +393,7 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
     _contacts(book, tables)
     items = _items(book, tables)
     _journal(book, tables, read_date, account)
-    book.base = steps.base_currency(book)
+    book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
     _documents(book, tables, read_date, account, items)

@@ -26,7 +26,7 @@ Sage 50 differs from the other export sets in four ways, each read here:
   an amount over parts) only when they share one tax type; otherwise it stays one tax line
   on the invoice, listed in the coverage. The invoice keeps its total tax either way.
 - The exports state no currency. The user chooses it from the currencies Celerp keeps books
-  in (CURRENCY_QUESTION); the one a sign the reports print names, such as $ or Br, is suggested.
+  in (steps.CURRENCY_QUESTION); the one a sign the reports print names, such as $ or Br, is suggested.
 
 A transaction's own fields decide what it is, never a guess, so a template that leaves one
 out is refused, and the rows of one transaction must agree on them: a quote posts nothing and is
@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import ArtifactSet, MappingQuestion, MigrationDecisions, ScanError
+from celerp.importers.adapters.base import ArtifactSet, ScanError
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     PARTY_SIGN, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, LineTax, TaxCode,
@@ -73,7 +73,6 @@ from ui.i18n import t
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
 WARNING_KEY = "migration.export_warning_sage50"
-CURRENCY_QUESTION = "currency"
 EMPLOYEE = "Employee"
 STOCK = "Stock item quantity on hand"
 UNASSIGNED_TAX = "Invoice with its sales tax on one line"
@@ -404,19 +403,6 @@ def suggested_currency(tables: list[Table]) -> str | None:
                     found |= {code for sign, code in SIGN_CURRENCIES.items()
                               if text.startswith(sign) or text.endswith(sign)}
     return found.pop() if len(found) == 1 and found <= currencies.CURRENCY_CODES else None
-
-
-def chosen_currency(decisions: MigrationDecisions) -> str:
-    """The currency the user chose for the books: an import is built only in a chosen one."""
-    currency = decisions.mappings.get(CURRENCY_QUESTION)
-    if not currency:
-        raise ScanError(t("migration.err_sage50_currency"))
-    return currency
-
-
-def question(suggested: str | None) -> MappingQuestion:
-    return MappingQuestion(CURRENCY_QUESTION, t("migration.sage50_currency_source"), "",
-                           t("migration.sage50_currency_question"), currencies.CURRENCIES, suggested)
 
 
 class _Reader:
