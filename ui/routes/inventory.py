@@ -6575,7 +6575,10 @@ def _extras_entered(form) -> tuple[list[dict], tuple[str, bool] | None]:
 def _recipe_api_payload(recipe: dict) -> dict:
     """The persisted recipe, shaped for the manufacturing API (derived costs recomputed there)."""
     def _num(v):
-        return to_float(v, tolerant=True) or 0.0
+        # A figure that is no number (NaN, infinity, text) is sent as it is, so the API refuses
+        # it by name; only a missing one is zero.
+        f = to_float(v, tolerant=True)
+        return f if f is not None else 0.0 if v is None or v == "" else v
     return {
         # Sent as stored: a recipe saved with nothing as its output is refused until it is
         # corrected, never quietly changed to 1.

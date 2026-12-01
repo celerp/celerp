@@ -46,6 +46,15 @@ def test_recipe_api_payload_keeps_extras():
     assert "also_produces" not in _recipe_api_payload({k: v for k, v in RECIPE.items() if k != "also_produces"})
 
 
+def test_recipe_api_payload_sends_no_number_as_typed():
+    """A labor figure that is no number (NaN, infinity) reaches the API as typed, so it is refused
+    by name, never stored as a made-up zero; only a missing figure is zero."""
+    import math
+    recipe = {**RECIPE, "labor": [{"operation": "x", "kind": "hourly", "hours": float("nan"), "rate": float("inf")}]}
+    line = _recipe_api_payload(recipe)["labor"][0]
+    assert math.isnan(line["hours"]) and line["rate"] == float("inf") and line["amount"] == 0.0
+
+
 def test_recipe_editor_extras():
     """The card lists each extra with its quantity and share, offers a picker to add one and a
     remove per row, and hints the main product's share."""
