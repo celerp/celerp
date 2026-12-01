@@ -8020,6 +8020,7 @@
   "error.err_entity_id_must_name_record": "entity_id must name a record",
   "import.err_unknown_export_column_s_unknown_choose": "Unknown export column(s): {unknown}. Choose from: {allowed_set}",
   "migration.err_export_request_not_found": "Export request not found",
+  "migration.err_export_request_several_files": "This request holds {count} files, and Celerp reads one file per company. Revoke the request and send the client a new one for the single file.",
   "migration.err_enter_what": "Enter the {what}.",
   "migration.err_enter_valid_what": "Enter a valid {what}.",
   "migration.err_no_files_have_arrived_yet_they": "No files have arrived yet. They appear here as the client uploads them.",

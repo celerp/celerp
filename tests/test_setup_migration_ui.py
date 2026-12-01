@@ -773,9 +773,9 @@ async def test_source_selection_offers_source_request_link(ui, router, fake_api,
 
 
 def _xero_source(monkeypatch) -> None:
-    """The fake API offering Xero beside the other one-file sources."""
+    """The fake API offering Xero, fetched by sign-in, beside the one-file sources."""
     monkeypatch.setattr(sys.modules[__name__], "_SOURCES", [*_SOURCES, {
-        "key": "xero", "display_name": "Xero", "accepts": "",
+        "key": "xero", "display_name": "Xero", "accepts": "", "fetched": True,
         "artifacts": [{"key": "snapshot", "label": "Xero file",
                        "extensions": [".zip"], "max_bytes": 1024 ** 3}]}])
 
@@ -819,13 +819,13 @@ async def test_a_firm_emails_a_client_for_the_export_file_and_adds_what_arrives(
     assert _attr(_inputs(panel, "reply_to")[0], "value") == "firm@example.com"
     operation = _attr(_inputs(panel, "operation_id")[0], "value")
     assert str(uuid.UUID(operation)) == operation
-    # Every source reads one file, so a client can be asked for any of them.
-    assert re.findall(r'<option value="([^"]*)"', panel) == [s["key"] for s in _SOURCES]
+    # A client can be asked for the one file of every source except Xero, which is read by sign-in.
+    assert re.findall(r'<option value="([^"]*)"', panel) == ["manager_io", "ledgerly"]
     form = re.search(r'<form[^>]*id="export-request-form"[^>]*>', panel).group(0)
     assert _attr(form, "hx-post") == REQUESTS and _attr(form, "hx-target") == "#export-requests"
 
     typed = {"operation_id": operation, "client_name": "Client Ltd", "recipient": "client@example.com",
-             "source": "xero", "firm_name": "Example Accounting", "reply_to": "firm@example.com"}
+             "source": "manager_io", "firm_name": "Example Accounting", "reply_to": "firm@example.com"}
     fake_api.export_refusal = (502, "The email could not be sent. Try again")
     failed = _page(await ui.post(REQUESTS, data=typed))
     assert "The email could not be sent" in failed

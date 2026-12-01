@@ -121,7 +121,7 @@ async def _owner_token(engine) -> str:
 
 def _ask(**overrides) -> dict:
     return {"operation_id": str(uuid.uuid4()), "firm_name": "Example Accounting", "client_name": "Client Ltd",
-            "recipient": "client@example.com", "reply_to": "firm@example.com", "source": "xero", **overrides}
+            "recipient": "client@example.com", "reply_to": "firm@example.com", "source": "quickbooks_online", **overrides}
 
 
 @pytest.mark.asyncio
@@ -198,6 +198,45 @@ async def test_a_send_is_refused_with_the_reason(real_engine, real_client, relay
         r = await getattr(real_client, method)(path, headers=others, **kw)
         assert r.status_code == 403, (method, path)
     assert (await real_client.get(BASE)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_xero_and_several_files_are_refused_with_the_next_step_before_anything_is_read(
+        real_engine, real_client, relay, tmp_path):
+    from celerp.services import company_backup_files as files
+    headers = auth(await _owner_token(real_engine))
+    xero_step = refusal_text(t("migration.err_xero_uploaded"))
+
+    # Xero is read by sign-in, so there is no file to ask a client for.
+    xero = await real_client.post(BASE, json=_ask(source="xero"), headers=headers)
+    assert xero.status_code == 422 and refusal_text(xero.json()["detail"]) == xero_step
+    assert relay.posted == []
+
+    # A Xero request an earlier release sent, with the client's files already there.
+    from celerp.services.company_handoff_sender import encode_key
+    old, old_key = _ask(source="xero"), encode_key(os.urandom(32))
+    files.remember_export_request_key(uuid.UUID(old["operation_id"]), old_key)
+    await relay.request("POST", "/export-requests", json={**old, "key": old_key, "items": []})
+    old_id = next(iter(relay.rows))
+    relay.client_uploads(old_id, os.urandom(32), "Contacts.csv", b"*ContactName\r\n")
+    refused = await real_client.post(f"{BASE}/{old_id}/add", json={}, headers=headers)
+    assert refused.status_code == 422 and refusal_text(refused.json()["detail"]) == xero_step
+    assert relay.downloads == []
+    # Revoking it still works, so the next step can be followed.
+    assert (await real_client.post(f"{BASE}/{old_id}/revoke", headers=headers)).status_code == 200
+
+    # Earlier releases let a client upload several files; Celerp reads one per company.
+    request_id = (await real_client.post(BASE, json=_ask(), headers=headers)).json()["id"]
+    secret = _decode(relay.posted[-1]["key"])
+    relay.client_uploads(request_id, secret, "qbo.zip", zipped(_qbo()))
+    relay.client_uploads(request_id, secret, "qbo-2.zip", zipped(_qbo()))
+    several = await real_client.post(f"{BASE}/{request_id}/add", json={}, headers=headers)
+    assert several.status_code == 422
+    assert refusal_text(several.json()["detail"]) == refusal_text(
+        t("migration.err_export_request_several_files", count=2))
+    assert relay.downloads == []
+    scans = tmp_path / "migration_scans"
+    assert not scans.exists() or not any(scans.iterdir())
 
 
 @pytest.mark.asyncio

@@ -618,6 +618,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
     """The ask-a-client section of the upload page, swapped in place by every action on it."""
     token = get_token(request)
     sources, sources_error = await _sources()
+    sources = [s for s in sources if not s.get("fetched")]   # a fetched source has no file to ask a client for
     if values is None:
         try:
             last = await api.company_backup_sender(token)

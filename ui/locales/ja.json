@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id はレコードを指定するものでなければなりません",
   "import.err_unknown_export_column_s_unknown_choose": "不明なエクスポート列: {unknown}。以下から選択してください: {allowed_set}",
   "migration.err_export_request_not_found": "エクスポート要求が見つかりません",
+  "migration.err_export_request_several_files": "このリクエストには {count} 個のファイルがありますが、Celerp は会社ごとに 1 つのファイルを読み込みます。リクエストを取り消し、その 1 つのファイルについて新しいリクエストをクライアントに送ってください。",
   "migration.err_enter_what": "{what}を入力してください。",
   "migration.err_enter_valid_what": "有効な{what}を入力してください。",
   "migration.err_no_files_have_arrived_yet_they": "ファイルはまだ届いていません。クライアントがアップロードすると、ここに表示されます。",

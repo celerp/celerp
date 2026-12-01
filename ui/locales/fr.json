@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id doit désigner un enregistrement",
   "import.err_unknown_export_column_s_unknown_choose": "Colonne(s) d'exportation inconnue(s) : {unknown}. Choisissez parmi : {allowed_set}",
   "migration.err_export_request_not_found": "Demande d'exportation introuvable",
+  "migration.err_export_request_several_files": "Cette demande contient {count} fichiers, et Celerp lit un seul fichier par entreprise. Révoquez la demande et envoyez au client une nouvelle demande pour le fichier unique.",
   "migration.err_enter_what": "Entrez le {what}.",
   "migration.err_enter_valid_what": "Saisissez un {what} valide.",
   "migration.err_no_files_have_arrived_yet_they": "Aucun fichier n'est encore arrivé. Ils s'afficheront ici au fur et à mesure que le client les importera.",

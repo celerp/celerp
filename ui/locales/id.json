@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id harus menunjuk ke sebuah catatan.",
   "import.err_unknown_export_column_s_unknown_choose": "Kolom ekspor tidak dikenal: {unknown}. Pilih dari: {allowed_set}",
   "migration.err_export_request_not_found": "Permintaan ekspor tidak ditemukan",
+  "migration.err_export_request_several_files": "Permintaan ini berisi {count} file, sedangkan Celerp membaca satu file per perusahaan. Cabut permintaan ini dan kirim permintaan baru kepada klien untuk satu file itu.",
   "migration.err_enter_what": "Masukkan {what}.",
   "migration.err_enter_valid_what": "Masukkan {what} yang valid.",
   "migration.err_no_files_have_arrived_yet_they": "Belum ada berkas yang tiba. Berkas akan muncul di sini saat klien mengunggahnya.",

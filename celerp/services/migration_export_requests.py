@@ -31,6 +31,7 @@ from ui.i18n import t
 
 ACCOUNT_NEEDED = "migration.export_request_account_needed"
 UNCONFIRMED = "migration.export_request_unconfirmed"
+SEVERAL_FILES = "migration.err_export_request_several_files"
 CLOSED = ("revoked", "expired")
 _TEXT_MAX = 160
 _EMAIL_MAX = 320
@@ -65,6 +66,8 @@ async def send_request(*, operation_id: uuid.UUID, firm_name: str, client_name: 
     adapter = get_adapter(source)
     if adapter is None:
         raise HTTPException(status_code=422, detail=t("migration.err_source_unavailable"))
+    if store.is_fetched(adapter.key):
+        raise HTTPException(status_code=422, detail=t(store.XERO_UPLOADED))
     (spec,) = adapter.artifact_specs
     payload = {"operation_id": str(operation_id), "firm_name": required_text(firm_name, "firm name"),
                "client_name": required_text(client_name, "client name"),
@@ -151,8 +154,14 @@ async def add_files(request_id: uuid.UUID, *, owner: store.ScanOwner):
     """Read the file the client uploaded and scan it as the owner's migration upload."""
     row = await _row(request_id)
     uploaded = [f for f in row.get("files") or [] if isinstance(f, dict)]
+    # Requests sent by earlier releases may name Xero or hold several files: each gets its
+    # next step here, before anything is downloaded.
+    if store.is_fetched(str(row.get("source") or "")):
+        raise HTTPException(status_code=422, detail=t(store.XERO_UPLOADED))
     if not uploaded:
         raise HTTPException(status_code=422, detail=t("migration.err_no_files_have_arrived_yet_they"))
+    if len(uploaded) > 1:
+        raise HTTPException(status_code=422, detail=t(SEVERAL_FILES, count=len(uploaded)))
     key = await asyncio.to_thread(_key_for, row)
     try:
         secret = decode_key(key)

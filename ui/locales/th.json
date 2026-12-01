@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id ต้องระบุรายการข้อมูล",
   "import.err_unknown_export_column_s_unknown_choose": "คอลัมน์ส่งออกที่ไม่รู้จัก: {unknown} เลือกจาก: {allowed_set}",
   "migration.err_export_request_not_found": "ไม่พบคำขอส่งออก",
+  "migration.err_export_request_several_files": "คำขอนี้มี {count} ไฟล์ แต่ Celerp อ่านได้หนึ่งไฟล์ต่อบริษัท ให้เพิกถอนคำขอนี้แล้วส่งคำขอใหม่ให้ลูกค้าสำหรับไฟล์เดียวนั้น",
   "migration.err_enter_what": "ป้อน {what}",
   "migration.err_enter_valid_what": "ป้อนค่า {what} ที่ถูกต้อง",
   "migration.err_no_files_have_arrived_yet_they": "ยังไม่มีไฟล์ใด ๆ เข้ามา ไฟล์จะปรากฏที่นี่เมื่อลูกค้าอัปโหลดเสร็จแล้ว",

@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id deve indicare un record",
   "import.err_unknown_export_column_s_unknown_choose": "Colonna/e di esportazione sconosciuta/e: {unknown}. Scegli tra: {allowed_set}",
   "migration.err_export_request_not_found": "Richiesta di esportazione non trovata",
+  "migration.err_export_request_several_files": "Questa richiesta contiene {count} file e Celerp legge un solo file per azienda. Revoca la richiesta e invia al cliente una nuova richiesta per l'unico file.",
   "migration.err_enter_what": "Inserisci il {what}.",
   "migration.err_enter_valid_what": "Inserisci un {what} valido.",
   "migration.err_no_files_have_arrived_yet_they": "Non è ancora arrivato alcun file. I file appariranno qui non appena il cliente li caricherà.",

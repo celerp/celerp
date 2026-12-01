@@ -68,6 +68,15 @@ ONE_FILE = "migration.err_upload_one_file"
 UNREADABLE = "migration.err_export_unreadable"
 XERO = "xero"
 XERO_UPLOADED = "migration.err_xero_uploaded"
+
+
+def is_fetched(key: str) -> bool:
+    """Whether Celerp fetches this source's books itself by the source's sign-in rather than
+    reading a file someone uploads. The one authority for every file path: the upload page, an
+    export request emailed to a client, and the relay's list of sources such a request may name,
+    which holds exactly the sources this says are not fetched (plus Xero, for requests sent
+    before Xero was read by sign-in only)."""
+    return key == XERO
 RESERVED_TTL_SECONDS = 30 * 24 * 3600  # a Xero fetch runs for up to 30 days before it closes itself
 _RESERVED = "reserved.json"
 _PARTS = "parts"
@@ -380,8 +389,8 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched:
         raise _unreadable(artifacts) from exc
     if adapter is None:
         # The Xero snapshot is never an upload: Celerp fetches it by the Xero sign-in.
-        raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(a for a in registry.list_adapters() if a.key != XERO)))
-    if adapter.key == XERO and not fetched:
+        raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(a for a in registry.list_adapters() if not is_fetched(a.key))))
+    if is_fetched(adapter.key) and not fetched:
         raise ScanStoreError(422, t(XERO_UPLOADED))
     return adapter
 

@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "يجب أن يُشير entity_id إلى سجل",
   "import.err_unknown_export_column_s_unknown_choose": "عمود تصدير غير معروف: {unknown}. اختر من: {allowed_set}",
   "migration.err_export_request_not_found": "لم يتم العثور على طلب التصدير",
+  "migration.err_export_request_several_files": "يحتوي هذا الطلب على {count} ملفات، ويقرأ Celerp ملفًا واحدًا لكل شركة. ألغِ الطلب وأرسل إلى العميل طلبًا جديدًا للملف الواحد.",
   "migration.err_enter_what": "أدخل {what}.",
   "migration.err_enter_valid_what": "أدخل قيمة صحيحة لـ {what}.",
   "migration.err_no_files_have_arrived_yet_they": "لم تصل أي ملفات بعد. ستظهر هنا بمجرد أن يقوم العميل بتحميلها.",

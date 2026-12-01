@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id deve nomear um registro.",
   "import.err_unknown_export_column_s_unknown_choose": "Coluna(s) de exportação desconhecida(s): {unknown}. Selecione uma das seguintes opções: {allowed_set}",
   "migration.err_export_request_not_found": "Solicitação de exportação não encontrada",
+  "migration.err_export_request_several_files": "Esta solicitação contém {count} arquivos, e o Celerp lê um arquivo por empresa. Revogue a solicitação e envie ao cliente uma nova para o único arquivo.",
   "migration.err_enter_what": "Digite o {what}.",
   "migration.err_enter_valid_what": "Insira um {what} válido.",
   "migration.err_no_files_have_arrived_yet_they": "Nenhum arquivo chegou ainda. Eles aparecem aqui conforme o cliente os carrega.",

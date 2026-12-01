@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id phải là tên của một bản ghi",
   "import.err_unknown_export_column_s_unknown_choose": "Cột xuất không xác định: {unknown}. Chọn từ: {allowed_set}",
   "migration.err_export_request_not_found": "Không tìm thấy yêu cầu xuất dữ liệu.",
+  "migration.err_export_request_several_files": "Yêu cầu này có {count} tệp, nhưng Celerp chỉ đọc một tệp cho mỗi công ty. Hãy thu hồi yêu cầu và gửi cho khách hàng một yêu cầu mới cho đúng một tệp đó.",
   "migration.err_enter_what": "Nhập {what}.",
   "migration.err_enter_valid_what": "Nhập {what} hợp lệ.",
   "migration.err_no_files_have_arrived_yet_they": "Chưa có tệp nào được gửi đến. Chúng sẽ xuất hiện ở đây khi khách hàng tải lên.",

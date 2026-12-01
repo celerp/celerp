@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id መዝገብ መሰየም አለበት",
   "import.err_unknown_export_column_s_unknown_choose": "ያልታወቀ የኤክስፖርት አምድ(ዎች): {unknown}። ከሚከተሉት ውስጥ ይምረጡ፦ {allowed_set}",
   "migration.err_export_request_not_found": "የውጪ መላኪያ ጥያቄ አልተገኘም",
+  "migration.err_export_request_several_files": "ይህ ጥያቄ {count} ፋይሎችን ይዟል፤ Celerp ግን ለእያንዳንዱ ኩባንያ አንድ ፋይል ብቻ ያነባል። ጥያቄውን ይሰርዙና ለደንበኛው ለአንዱ ፋይል አዲስ ጥያቄ ይላኩ።",
   "migration.err_enter_what": "{what} ያስገቡ።",
   "migration.err_enter_valid_what": "ትክክለኛ {what} ያስገቡ።",
   "migration.err_no_files_have_arrived_yet_they": "እስካሁን ምንም ፋይሎች አልደረሱም። ደንበኛው ሲሰቅላቸው እዚህ ይታያሉ።",

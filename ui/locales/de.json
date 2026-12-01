@@ -7998,6 +7998,7 @@
   "error.err_entity_id_must_name_record": "entity_id muss einen Datensatz bezeichnen",
   "import.err_unknown_export_column_s_unknown_choose": "Unbekannte Exportspalte(n): {unknown}. Wählen Sie aus: {allowed_set}",
   "migration.err_export_request_not_found": "Exportanforderung nicht gefunden",
+  "migration.err_export_request_several_files": "Diese Anfrage enthält {count} Dateien, Celerp liest jedoch eine Datei pro Unternehmen. Widerrufen Sie die Anfrage und senden Sie dem Mandanten eine neue für die eine Datei.",
   "migration.err_enter_what": "Geben Sie {what} ein.",
   "migration.err_enter_valid_what": "Geben Sie einen gültigen {what} ein.",
   "migration.err_no_files_have_arrived_yet_they": "Es sind noch keine Dateien eingegangen. Sie werden hier angezeigt, sobald der Mandant sie hochlädt.",
