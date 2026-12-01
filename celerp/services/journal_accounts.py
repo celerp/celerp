@@ -187,19 +187,19 @@ async def add_account(session: AsyncSession, company_id, code: str, name: str, a
     await chart.add_account(session, company_id, code=code, name=name, account_type=account_type)
 
 
-# A journal line's amount keys: the books' own (``debit``) and its own currency's (``fx_debit``).
-_AMOUNT_PREFIXES = ("", "fx_")
 
 
 def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
     """What a journal line moves: its currency and rate, then its debit and credit in the books'
-    currency and in its own (``swapped`` reads debit as credit, as a reversal writes it)."""
-    from celerp.services.money import to_decimal
+    currency and in its own (``swapped`` reads debit as credit, as a reversal writes it), each
+    amount on its side (line_sides)."""
+    from celerp.services.money import AMOUNT_PREFIXES, line_sides, to_decimal
 
+    line = line_sides(line)
     sides = ("credit", "debit") if swapped else ("debit", "credit")
     rate = line.get("fx_rate")
     return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
-            *(to_decimal(line.get(prefix + side) or 0) for prefix in _AMOUNT_PREFIXES for side in sides))
+            *(to_decimal(line.get(prefix + side) or 0) for prefix in AMOUNT_PREFIXES for side in sides))
 
 
 async def posted_sources(session: AsyncSession, company_id, lines: list[Mapping]) -> dict[str, Mapping]:
@@ -279,8 +279,10 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         where = catalog_refusal("acct.field_line", n=index + 1)
         if judged:
             _judge_line_rate(entry, base, where)
+        else:
+            entry.update(money.line_sides(entry))
         amounts = {(prefix, side): to_decimal(entry[prefix + side])
-                   for prefix in _AMOUNT_PREFIXES for side in kept if entry.get(prefix + side) is not None}
+                   for prefix in money.AMOUNT_PREFIXES for side in kept if entry.get(prefix + side) is not None}
         if any(amount < 0 for amount in amounts.values()):
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_negative"))
         moving = {side for (_, side), amount in amounts.items() if amount > 0}

@@ -297,7 +297,28 @@ def _against_euro(entry: dict) -> dict:
     return entry
 
 
-@pytest.mark.parametrize("line", [None, _against_euro], ids=["past-ceiling", "contradictory-direction"])
+def _signed(entry: dict) -> dict:
+    """A line an older release's batch import kept as a negative debit in place of a credit."""
+    if entry.get("credit"):
+        return {**entry, "debit": -entry["credit"], "credit": 0.0}
+    return entry
+
+
+def _as_sides(figures: list[tuple]) -> list[tuple]:
+    """Each line as what it moves: a negative amount read on the opposite side."""
+    out = []
+    for d, c, fd, fc in figures:
+        if d < 0 or c < 0:
+            d, c = max(d - c, 0.0), max(c - d, 0.0)
+        out.append((d, c, fd, fc))
+    return out
+
+
+_OLDER = [None, _against_euro, _signed]
+_OLDER_IDS = ["past-ceiling", "contradictory-direction", "signed-amount"]
+
+
+@pytest.mark.parametrize("line", _OLDER, ids=_OLDER_IDS)
 async def test_a_historical_firm_journal_is_reversed_undone_and_voided_in_both_companies(
         real_client, real_engine, monkeypatch, line):
     """The firm's journal, posted and synced under an older release's rules, is reversed by the
@@ -315,7 +336,7 @@ async def test_a_historical_firm_journal_is_reversed_undone_and_voided_in_both_c
     firm = await _journals(real_engine, firm_company)
     [taken] = [je for je in firm.values() if je.get("reverses") == firm_je]
     assert taken["status"] == "posted"
-    swapped = sorted((c, d, fc, fd) for d, c, fd, fc in posted)
+    swapped = sorted((c, d, fc, fd) for d, c, fd, fc in _as_sides(posted))
     assert _figures(taken) == swapped
 
     undo = await _reverse(real_client, tok, reversal.json()["je_id"])
@@ -331,7 +352,8 @@ async def test_a_historical_firm_journal_is_reversed_undone_and_voided_in_both_c
     assert (await _journals(real_engine, client_company), await _journals(real_engine, firm_company)) == settled
 
 
-async def test_a_historical_client_journal_is_voided_in_both_companies(real_client, real_engine, monkeypatch):
+@pytest.mark.parametrize("line", _OLDER, ids=_OLDER_IDS)
+async def test_a_historical_client_journal_is_voided_in_both_companies(real_client, real_engine, monkeypatch, line):
     """The client's journal, posted and synced under an older release's rules, is voided by the
     client: the void reaches the firm's copy."""
     tok, firm_tok, client_company, credential, _ = await _pair_journals(real_client, real_engine)
@@ -341,8 +363,8 @@ async def test_a_historical_client_journal_is_voided_in_both_companies(real_clie
     await _synced(client_company, credential)
     [copy] = [eid for eid, je in (await _journals(real_engine, firm_company)).items()
               if (je.get("peer_source") or {}).get("journal") == mine]
-    await _stored_before(real_engine, client_company, mine)
-    await _stored_before(real_engine, firm_company, copy)
+    await _stored_before(real_engine, client_company, mine, line)
+    await _stored_before(real_engine, firm_company, copy, line)
 
     assert (await _void(real_client, tok, mine)).status_code == 200
     await _synced(client_company, credential)
@@ -359,6 +381,32 @@ async def test_a_client_journal_past_the_ceiling_is_new_at_the_firm_and_refused(
     await _two_way(client_company, credential)
     mine = await _post_journal(real_client, tok, ADJUSTED, 100.0, "Owner drawings")
     await _stored_before(real_engine, client_company, mine)
+    results = await _two_way(client_company, credential)
+    assert not results["journals_out"].ok or results["journals_out"].attention
+    assert not [je for je in (await _journals(real_engine, firm_company)).values()
+                if (je.get("peer_source") or {}).get("journal") == mine]
+
+
+async def test_a_signed_client_journal_never_sent_is_new_at_the_firm_and_refused(
+        real_client, real_engine, monkeypatch):
+    """A client journal an older release stored with a negative amount, balanced, and never sent
+    is a new posting in the firm's books: the firm refuses it and posts nothing."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
+
+    tok, firm_tok, client_company, credential, _ = await _pair_journals(real_client, real_engine)
+    firm_company = _company_of(firm_tok)
+    _route_to_app(monkeypatch, [])
+    await _two_way(client_company, credential)
+    mine = await _post_journal(real_client, tok, ADJUSTED, 100.0, "Owner drawings")
+    async with maker(real_engine)() as s:
+        row = await s.get(Projection, (uuid.UUID(client_company), mine))
+        debit, credit = sorted(row.state["entries"], key=lambda e: -(e.get("debit") or 0))
+        signed = [debit, {**credit, "debit": -40.0, "credit": 0.0}, {**credit, "credit": 60.0}]
+        row.state = {**row.state, "entries": signed}
+        flag_modified(row, "state")
+        await s.commit()
     results = await _two_way(client_company, credential)
     assert not results["journals_out"].ok or results["journals_out"].attention
     assert not [je for je in (await _journals(real_engine, firm_company)).values()

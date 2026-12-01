@@ -34,6 +34,7 @@ from celerp.services import journal_reversals, peer_access, peer_accounts, peer_
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.je_keys import je_void_data
+from celerp.services.money import line_sides
 from celerp.services.peer_lines import copied_header, copy_posted_lines
 from celerp.services.posting_readiness import account_names
 from ui.i18n import available_langs, date_text, t
@@ -72,6 +73,7 @@ def _day(value) -> date | None:
 
 
 def _amount(line: dict) -> tuple[str, Decimal]:
+    line = line_sides(line)
     debit = Decimal(str(line.get("debit") or 0))
     return ("Dr", debit) if debit else ("Cr", Decimal(str(line.get("credit") or 0)))
 
@@ -242,9 +244,11 @@ class _Line(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account: str = Field(min_length=1, max_length=64)
     # A line's figures are judged where it is posted (numbers.LineFigure): a new line at the
-    # journal boundary, a reversal against the posting it reverses here.
-    debit: LineFigure = Field(ge=0)
-    credit: LineFigure = Field(ge=0)
+    # journal boundary (_client_lines), a reversal against the posting it reverses here; a
+    # revision of a journal already taken is read by its mapping, whatever an older release's
+    # batch import let its amounts be (money.line_sides).
+    debit: LineFigure
+    credit: LineFigure
     contact: str | None = Field(default=None, max_length=512)
     fx_debit: LineFigure | None = None
     fx_credit: LineFigure | None = None

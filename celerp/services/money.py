@@ -14,6 +14,7 @@ Usage pattern:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
 from typing import Union
 
@@ -205,6 +206,27 @@ def line_moves(line: dict) -> bool:
     and its foreign amounts are all zero: a foreign amount too small to show in the
     books' currency (VND 100 at USD 0.000039) still moves that much of its currency."""
     return any(to_decimal(line.get(key) or 0) for key in ("debit", "credit", "fx_debit", "fx_credit"))
+
+
+# A journal line's amount keys: the books' own (``debit``) and its own currency's (``fx_debit``).
+AMOUNT_PREFIXES = ("", "fx_")
+
+
+def line_sides(line: Mapping) -> Mapping:
+    """A posted journal line as what it moves, each amount on its own side. An older release's
+    batch import could store a signed amount (a credit as a negative debit); such a pair, in the
+    books' currency or the line's own, is read as its net on the side it falls, so a copy of it
+    (a reversal, a void, a fund change, a sync) moves exactly what it posted. A line with no
+    negative amount is returned as it is."""
+    out = None
+    for prefix in AMOUNT_PREFIXES:
+        debit, credit = to_decimal(line.get(prefix + "debit") or 0), to_decimal(line.get(prefix + "credit") or 0)
+        if debit < 0 or credit < 0:
+            net = debit - credit
+            out = out or dict(line)
+            out[prefix + "debit"] = to_stored_float(max(net, Decimal(0)), posted=True)
+            out[prefix + "credit"] = to_stored_float(max(-net, Decimal(0)), posted=True)
+    return line if out is None else out
 
 
 # ---------------------------------------------------------------------------

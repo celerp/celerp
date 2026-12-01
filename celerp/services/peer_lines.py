@@ -39,6 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
+from celerp.services.money import line_sides
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -309,6 +310,7 @@ def copy_posted_lines(entry_id: str, entries: list, *, reverse: bool) -> list[di
     out = []
     for line in entries or []:
         if isinstance(line, dict):
+            line = line_sides(line)  # what it moved, each amount on its side
             copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
             gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
             out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id})
