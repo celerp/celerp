@@ -3,6 +3,7 @@
 """Sync runner - wraps connector sync calls with audit trail recording."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import json
@@ -35,6 +36,29 @@ log = logging.getLogger(__name__)
 
 _SYNC_METHODS = {entity: f"sync_{entity}" for entity in (*INBOUND_ENTITIES, *OUTBOUND_ENTITIES)}
 CONNECTOR_RESET_ENTITY = "__connector_reset__"
+# The message key for each reason an execution refuses that carries no message of its own.
+_EXECUTION_REFUSAL_KEYS = {"direction_off": "connectors.fail_direction", "relay_unavailable": "error.relay_unreachable",
+                           "not_connected": "error.connector_not_connected"}
+
+
+def stop_reason(connector: ConnectorBase, exc: BaseException) -> str:
+    """What a person reads about connector work that *exc* refused or stopped, with
+    what to do next."""
+    from celerp.connectors.execution import AdmissionBusy, ExecutionBusy, ExecutionError, ExecutionRefused, LeaseLost
+    from ui.i18n import t
+
+    service = connector.display_name
+    if isinstance(exc, asyncio.CancelledError):
+        return t("connectors.sync_interrupted", service=service)
+    if isinstance(exc, LeaseLost):
+        return t("connectors.sync_lease_lost", service=service)
+    if isinstance(exc, (ExecutionBusy, AdmissionBusy)):
+        return t("connectors.fail_busy")
+    if isinstance(exc, ExecutionRefused):
+        return exc.detail or t(_EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"),
+                               service=service)
+    key = "connectors.sync_stopped" if isinstance(exc, ExecutionError) else "error.connector_sync_error"
+    return t(key, service=service, detail=str(exc) or type(exc).__name__)
 
 
 def implements(connector: ConnectorBase, entity: str) -> bool:
@@ -98,49 +122,63 @@ async def run_connector_sync(
         plan = [entity for entity in plan if _resource_of(entity) == resource]
         resources = [resource]
     results: list[SyncResult] = []
-    async with _sync_execution(connector, company_id, purpose, resources, plan) as ex:
-        if any(entity in OUTBOUND_ENTITIES for entity in plan):
-            await connector.before_outbound(ex.ctx)
-        completed: dict[str, bool] = {}
-        phases: dict[str, bool] = {}
-        last_of = {_resource_of(entity): entity for entity in plan}
-        dependencies = connector.outbound_dependencies
-        # A dependency outside a resource-limited plan counts as completed when its own
-        # latest run since the connection was made completed. One the directions leave
-        # Off never runs (a map saved before validate_directions checked dependencies).
-        outside = {dep for entity in plan for dep in dependencies.get(entity, ()) if dep not in plan and dep in full}
-        if outside:
-            completed.update(await _completed_since_reset(company_id, connector.name, outside))
-        for entity in plan:
-            phase = _resource_of(entity)
-            if first_sync is not None and phase in first_sync.completed:
-                completed[entity] = True
-                continue
-            # An entity whose dependency did not complete does not run; the rest still do.
-            waits_for = sorted(dep for dep in dependencies.get(entity, ()) if completed.get(dep) is not True)
-            if waits_for:
-                completed[entity] = False
-                if off := [dep for dep in waits_for if dep not in full]:
-                    # Only the person can end this, by sending the dependency or turning
-                    # the entity off: a refusal, not work a retry can deliver, recorded on
-                    # the entity's sync history so they see why it does not sync.
-                    refused = SyncResult(entity=entity, direction=entity_direction(entity),
-                                         errors=[dependency_message(connector, entity, off[0])], final=True)
-                    await _record_refusal(company_id, connector.name, refused)
-                    results.append(refused)
-                elif outside.intersection(waits_for):
-                    # Nothing in this run answers for that dependency: the skip itself is
-                    # incomplete work, so a rerun stays pending until the dependency completes.
-                    results.append(SyncResult(entity=entity, direction=entity_direction(entity),
-                                              errors=[waits_message(connector, entity, waits_for)]))
-            else:
-                result = await run_sync(connector, company_id, entity, purpose=purpose,
-                                        reconcile=reconcile, first_sync=first_sync)
-                completed[entity] = result.ok
-                results.append(result)
-            phases[phase] = phases.get(phase, True) and completed[entity]
-            if first_sync is not None and last_of[phase] == entity:
-                await _record_phase(company_id, connector.name, phase, phases[phase])
+    started_at = datetime.now(timezone.utc)
+    handled: set[str] = set()
+    entered = False
+    try:
+        async with _sync_execution(connector, company_id, purpose, resources, plan) as ex:
+            entered = True
+            if any(entity in OUTBOUND_ENTITIES for entity in plan):
+                await connector.before_outbound(ex.ctx)
+            completed: dict[str, bool] = {}
+            phases: dict[str, bool] = {}
+            last_of = {_resource_of(entity): entity for entity in plan}
+            dependencies = connector.outbound_dependencies
+            # A dependency outside a resource-limited plan counts as completed when its own
+            # latest run since the connection was made completed. One the directions leave
+            # Off never runs (a map saved before validate_directions checked dependencies).
+            outside = {dep for entity in plan for dep in dependencies.get(entity, ()) if dep not in plan and dep in full}
+            if outside:
+                completed.update(await _completed_since_reset(company_id, connector.name, outside))
+            for entity in plan:
+                phase = _resource_of(entity)
+                if first_sync is not None and phase in first_sync.completed:
+                    completed[entity] = True
+                    handled.add(entity)
+                    continue
+                # An entity whose dependency did not complete does not run; the rest still do.
+                waits_for = sorted(dep for dep in dependencies.get(entity, ()) if completed.get(dep) is not True)
+                if waits_for:
+                    completed[entity] = False
+                    if off := [dep for dep in waits_for if dep not in full]:
+                        # Only the person can end this, by sending the dependency or turning
+                        # the entity off: a refusal, not work a retry can deliver, recorded on
+                        # the entity's sync history so they see why it does not sync.
+                        refused = SyncResult(entity=entity, direction=entity_direction(entity),
+                                             errors=[dependency_message(connector, entity, off[0])], final=True)
+                        await _record_refusal(company_id, connector.name, refused)
+                        results.append(refused)
+                    elif outside.intersection(waits_for):
+                        # Nothing in this run answers for that dependency: the skip itself is
+                        # incomplete work, so a rerun stays pending until the dependency completes.
+                        results.append(SyncResult(entity=entity, direction=entity_direction(entity),
+                                                  errors=[waits_message(connector, entity, waits_for)]))
+                else:
+                    result = await run_sync(connector, company_id, entity, purpose=purpose,
+                                            reconcile=reconcile, first_sync=first_sync)
+                    completed[entity] = result.ok
+                    results.append(result)
+                handled.add(entity)
+                phases[phase] = phases.get(phase, True) and completed[entity]
+                if first_sync is not None and last_of[phase] == entity:
+                    await _record_phase(company_id, connector.name, phase, phases[phase])
+    except (Exception, asyncio.CancelledError) as exc:
+        # A stop part-way: the entity it broke and every entity not reached say why on
+        # their own sync history; the ones that ran keep their own runs.
+        if entered:
+            await _record_stopped(company_id, connector.name, [e for e in plan if e not in handled],
+                                  stop_reason(connector, exc), started_at)
+        raise
     return results
 
 
@@ -508,19 +546,21 @@ async def remove_attention_entry(
     return entry
 
 
-async def _begin_run(company_id: str, connector: str, entity: str, direction_str: str, started_at):
+async def _begin_run(company_id: str, connector: str, entity: str, direction_str: str, started_at,
+                     refused: list[str] | None = None):
     """Insert an in-progress SyncRun (status=running, finished_at=None) so the UI can
-    observe an active sync, and return its id. The execution's lease is the
-    concurrency guard; this row is only the record."""
+    observe an active sync, and return its id; with ``refused`` (its reasons), a run
+    already finished as failed. The execution's lease is the concurrency guard; this
+    row is only the record."""
     from celerp.db import get_session_ctx
 
     async with get_session_ctx() as session:
         await lock_company(session, uuid.UUID(str(company_id)))
         run = SyncRun(
             company_id=company_id, connector=connector, entity=entity,
-            direction=direction_str, started_at=started_at, finished_at=None,
+            direction=direction_str, started_at=started_at, finished_at=started_at if refused else None,
             created_count=0, updated_count=0, skipped_count=0,
-            errors_json=None, status="running",
+            errors_json=dump_json(refused) if refused else None, status="failed" if refused else "running",
         )
         session.add(run)
         await session.commit()
@@ -528,26 +568,29 @@ async def _begin_run(company_id: str, connector: str, entity: str, direction_str
 
 
 async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status):
-    """Update the in-progress row with the final outcome."""
+    """Update the in-progress row with the final outcome, written after a lost lease too
+    so no run stays shown as running."""
     import sqlalchemy as sa
 
+    from celerp.connectors.execution import unfenced_record
     from celerp.db import get_session_ctx
 
     direction_str = result.direction.value if hasattr(result.direction, "value") else str(result.direction)
     errors_json = dump_json(result.errors) if result.errors else None
     attention_json = dump_json(result.attention) if result.attention is not None else None
     try:
-        async with get_session_ctx() as session:
-            await lock_company(session, uuid.UUID(str(company_id)))
-            await session.execute(
-                sa.update(SyncRun).where(SyncRun.id == run_id).values(
-                    direction=direction_str, finished_at=finished_at,
-                    created_count=result.created, updated_count=result.updated,
-                    skipped_count=result.skipped, errors_json=errors_json,
-                    attention_json=attention_json, status=status,
+        with unfenced_record():
+            async with get_session_ctx() as session:
+                await lock_company(session, uuid.UUID(str(company_id)))
+                await session.execute(
+                    sa.update(SyncRun).where(SyncRun.id == run_id).values(
+                        direction=direction_str, finished_at=finished_at,
+                        created_count=result.created, updated_count=result.updated,
+                        skipped_count=result.skipped, errors_json=errors_json,
+                        attention_json=attention_json, status=status,
+                    )
                 )
-            )
-            await session.commit()
+                await session.commit()
     except Exception as exc:
         log.warning("Failed to record SyncRun: %s", exc)
 
@@ -560,21 +603,42 @@ async def record_refused_run(company_id, connector_name: str, entity: str, exc: 
         final=not isinstance(exc, ModuleBusy)))
 
 
-async def record_plan_refused(connector: ConnectorBase, company_id, reason: str) -> None:
-    """Record on the sync history of every entity the connection's directions sync a run
-    that *reason* stopped, so a person who started the whole sync in the background sees
-    why it did not run."""
-    for entity in sync_plan(connector, await _directions(company_id, connector.name)):
-        await _record_refusal(company_id, connector.name, SyncResult(
-            entity=entity, direction=entity_direction(entity), errors=[reason], final=True))
+async def record_plan_refused(connector: ConnectorBase, company_id, reason: str, since: datetime) -> None:
+    """Record *reason* on the sync history of every entity the connection's directions
+    sync that has no run since *since* (the whole sync started then), so a person who
+    started it in the background sees why each entity it did not run did not run."""
+    await _record_stopped(company_id, connector.name, sync_plan(connector, await _directions(company_id, connector.name)),
+                          reason, since)
+
+
+async def _record_stopped(company_id, connector_name: str, entities: list[str], reason: str, since: datetime) -> None:
+    """Record *reason* as a failed run of each of *entities* with no run since *since*:
+    the ones a sync started then never ran. Written after a lost lease too; a failure to
+    write is logged, so the stop itself reaches the caller."""
+    import sqlalchemy as sa
+
+    from celerp.connectors.execution import unfenced_record
+    from celerp.db import get_session_ctx
+
+    try:
+        with unfenced_record():
+            async with get_session_ctx() as session:
+                ran = set((await session.scalars(sa.select(SyncRun.entity).where(
+                    SyncRun.company_id == str(company_id), SyncRun.connector == connector_name,
+                    SyncRun.started_at >= since, SyncRun.entity.in_(entities)))).all())
+            for entity in entities:
+                if entity not in ran:
+                    await _record_refusal(company_id, connector_name, SyncResult(
+                        entity=entity, direction=entity_direction(entity), errors=[reason], final=True))
+    except Exception as exc:
+        log.warning("Failed to record the stopped %s sync: %s", connector_name, exc)
 
 
 async def _record_refusal(company_id, connector_name: str, result: SyncResult) -> None:
-    """Record a refused run (``result``, with its reason) on the entity's sync history."""
-    started_at = datetime.now(timezone.utc)
-    run_id = await _begin_run(str(company_id), connector_name, result.entity, result.direction.value, started_at)
-    await _finish_run(run_id, str(company_id), connector_name, result.entity, result, started_at,
-                      datetime.now(timezone.utc), "failed")
+    """Record a refused run (``result``, with its reason) on the entity's sync history,
+    finished in the one write."""
+    await _begin_run(str(company_id), connector_name, result.entity, result.direction.value,
+                     datetime.now(timezone.utc), refused=result.errors)
 
 
 @contextlib.asynccontextmanager
@@ -663,7 +727,11 @@ async def run_sync(
                     if first_sync is not None and "first_sync" in accepts:
                         options["first_sync"] = first_sync
                     result = await sync_method(ex.ctx, since=since, **options)
-        except ExecutionError:
+        except (ExecutionError, asyncio.CancelledError) as exc:
+            # The run stops here: its row says why, never left running.
+            await _finish_run(run_id, company_id, connector.name, entity, SyncResult(
+                entity=entity, direction=effective_direction, errors=[stop_reason(connector, exc)]),
+                started_at, datetime.now(timezone.utc), "failed")
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
             result = SyncResult(entity=entity, direction=effective_direction, errors=[str(exc)],

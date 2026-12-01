@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
 import httpx
@@ -121,30 +121,20 @@ async def _connector_context(company_id: str, connector_name: str, **kwargs):
         raise HTTPException(status_code=402, detail=exc.detail) from exc
 
 
-# The message key for each reason an execution refuses that carries no message of its own.
-_EXECUTION_REFUSAL_KEYS = {"direction_off": "connectors.fail_direction", "relay_unavailable": "error.relay_unreachable",
-                           "not_connected": "error.connector_not_connected"}
-
-
 @contextlib.contextmanager
 def _execution_refusals(connector):
     """A person's connector work refused by its execution, as the answer they see."""
-    from celerp.connectors.execution import ExecutionBusy, ExecutionRefused
+    from celerp.connectors.execution import AdmissionBusy, ExecutionBusy, ExecutionRefused, LeaseLost
     from celerp.connectors.ownership import ConnectorOwnershipError
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
+    from celerp.connectors.sync_runner import stop_reason
 
     try:
         yield
     except ConnectorOwnershipError as exc:
         raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
-    except ExecutionBusy as exc:
-        raise HTTPException(status_code=409, detail=t("connectors.fail_busy")) from exc
-    except ExecutionRefused as exc:
-        if exc.detail:
-            raise HTTPException(status_code=409, detail=exc.detail) from exc
-        raise HTTPException(status_code=409, detail=t(
-            _EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"),
-            service=connector.display_name)) from exc
+    except (ExecutionBusy, AdmissionBusy, ExecutionRefused, LeaseLost) as exc:
+        raise HTTPException(status_code=409, detail=stop_reason(connector, exc)) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
@@ -295,24 +285,22 @@ async def trigger_sync_plan(
 
     await _ready_config(session, company_id, connector)
 
-    from celerp.connectors.execution import STORE_REFUSALS, ExecutionRefused
-    from celerp.connectors.sync_runner import record_plan_refused, run_connector_sync
+    from celerp.connectors.sync_runner import record_plan_refused, run_connector_sync, stop_reason
     from celerp.services.background import spawn_background
 
     async def _run() -> None:
-        # The person was told the sync started: one refused or broken in the background
-        # says why on each entity's sync history (a store refusal already has).
+        # The person was told the sync started: every entity a refused or broken sync did
+        # not run says why on its own sync history (the runner records a stop part-way,
+        # and a store refusal, itself; the entities that ran keep their own runs).
+        started_at = datetime.now(timezone.utc)
         try:
             with _execution_refusals(connector):
                 await run_connector_sync(connector, company_id, purpose="manual_sync")
         except HTTPException as exc:
-            cause = exc.__cause__
-            if not (isinstance(cause, ExecutionRefused) and cause.reason in STORE_REFUSALS):
-                await record_plan_refused(connector, company_id, refusal_text(exc.detail))
+            await record_plan_refused(connector, company_id, refusal_text(exc.detail), started_at)
         except Exception as exc:
             log.exception("connector sync plan failed: %s", connector_name)
-            await record_plan_refused(connector, company_id, t(
-                "error.connector_sync_error", service=connector.display_name, detail=exc))
+            await record_plan_refused(connector, company_id, stop_reason(connector, exc), started_at)
 
     spawn_background(_run())
     return {"ok": True}

@@ -329,6 +329,15 @@ def unfenced_reads():
 
 
 @contextlib.contextmanager
+def unfenced_record():
+    """Run the block's transactions without the lease fence, for the sync history row
+    that says how this execution's own work ended: that record is written after the
+    lease is lost too. Never for store data or rows another holder writes."""
+    with _internal():
+        yield
+
+
+@contextlib.contextmanager
 def store_teardown():
     """A disconnect's store cleanup: its caller holds the connection exclusively and
     refused every live execution, so no execution can start meanwhile."""
