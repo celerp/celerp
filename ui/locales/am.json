@@ -9325,5 +9325,8 @@
   "migration.coverage_xero_refused_note": "Xero እነዚህን መዝገቦች ለገባው የXero ተጠቃሚ አላጋራም፤ ስለዚህ Celerp ሊያነባቸው ወይም ሊቆጥራቸው አልቻለም። በእያንዳንዱ ሂሳብ ቀሪ ሂሳብ ላይ ያላቸው ተጽዕኖ በዓመት መጨረሻ ማስተካከያው ውስጥ ይካተታል፤ መዝገቦቹ ራሳቸውም ሆኑ የሚያወራርዷቸው ግን አይካተቱም።",
   "migration.coverage_xero_allocation_note": "Xero እነዚህን ትርፍ ክፍያዎች ወይም ቅድመ ክፍያዎች በደረሰኞች ላይ ተግብሯቸዋል። Celerp እያንዳንዱን ክፍያ እና ለእውቂያው የሚተወውን ብድር ያመጣል፣ ነገር ግን በየትኞቹ ሰነዶች ላይ እንደተተገበረ አያመጣም፣ ስለዚህ እነዚያ ሰነዶች አሁንም ያልተከፈለ መጠን ያሳያሉ። ከማስገባቱ በኋላ የእውቂያውን ብድር በ Celerp ውስጥ በእነዚያ ሰነዶች ላይ ይተግብሩ።",
   "migration.qbd_unstated_label": "በኩባንያ ፋይሉ ውስጥ ቀሪ ሂሳብ የሌላቸው ሂሳቦች",
-  "migration.qbd_unstated_note": "የQuickBooks ኩባንያ ፋይሉ ለእነዚህ ሂሳቦች ቀሪ ሂሳብ አይገልጽም፤ ስለዚህ Celerp መዝገቦቻቸውን ከእሱ ጋር ሊፈትሽ አይችልም፦ {accounts}። በQuickBooks ውስጥ File > Utilities > Rebuild Data ይምረጡ፣ ከዚያ አዲስ ምትኬ ያስቀምጡና እንደገና ይስቀሉት።"
+  "migration.qbd_unstated_note": "የQuickBooks ኩባንያ ፋይሉ ለእነዚህ ሂሳቦች ቀሪ ሂሳብ አይገልጽም፤ ስለዚህ Celerp መዝገቦቻቸውን ከእሱ ጋር ሊፈትሽ አይችልም፦ {accounts}። በQuickBooks ውስጥ File > Utilities > Rebuild Data ይምረጡ፣ ከዚያ አዲስ ምትኬ ያስቀምጡና እንደገና ይስቀሉት።",
+  "migration.err_source_document_number_repeated": "{source} ለ{contact} በ{number} ቁጥር ከአንድ በላይ ሰነድ ይዟል፣ እና በፋይሉ ውስጥ የትኛው የትኛው እንደሆነ የሚለይ ነገር የለም፣ ስለዚህ Celerp የትኛው ጆርናል፣ መስመር ወይም ክፍያ የየትኛው ሰነድ እንደሆነ ማወቅ አይችልም። በ{source} ውስጥ ለአንደኛው ሌላ ቁጥር ይስጡ፣ ከዚያም አዲስ ምትኬ ወይም ወጪ ይስቀሉ። {source} ይህን የማይፈቅድ ከሆነ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
+  "migration.err_source_record_number_repeated": "{source} ቁጥር {number} ያለው ከአንድ በላይ መዝገብ ይዟል፣ መዝገቦቹና የክምችት መስመሮቹ መዝገብን በቁጥሩ ብቻ ስለሚጠሩ Celerp የትኛው የማን እንደሆነ መለየት አይችልም። በ{source} ውስጥ ለአንዱ ሌላ ቁጥር ይስጡት፣ ከዚያ አዲስ ምትኬ ይስቀሉ። {source} ካልፈቀደ፣ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
+  "migration.express_line_account_note": "Express የእነዚህ ደረሰኞች እያንዳንዱ መስመር በየትኛው ሂሳብ እንደተመዘገበ አይመዘግብም፣ መዝገቦቻቸውም ከአንድ በላይ ሂሳብ ይጠቀማሉ። እያንዳንዱ መስመር መዝገቡ በብዛት የመዘገበበትን ሂሳብ ያሳያል። ዋናው መዝገብ አሁንም እያንዳንዱን ሂሳብ Express እንደመዘገበው በትክክል ይይዛል።"
 }

@@ -205,6 +205,7 @@ class _Reader:
         for doc in self.book.documents.values():
             target = self.resolve(doc.key[0], doc.reference, doc.contact) if doc.reference else None
             if target is not None:
+                doc.applied = {target: doc.total}
                 settled[target] += doc.total
                 settled[doc.key] += doc.total
         owed: dict[str, dict[str, Decimal]] = {"receivable": defaultdict(lambda: ZERO),
@@ -338,6 +339,7 @@ def read_ptb(artifact: Artifact, currency: str | None) -> PtbBook:
     reader.read_lists()
     reader.read_balances()
     reader.read_journals()
+    book.notes_applied_as_stated = True       # residuals() resolves each memo's ApplyToInvoice itself
     steps.roles_from_ledger(book)
     steps.tax_rates(book)
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),

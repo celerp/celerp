@@ -619,6 +619,64 @@ def test_express_document_without_a_journal_reads_with_lines_on_no_account(tmp_p
     assert doc.journal is None and doc.lines and {ln.account for ln in doc.lines} == {""}
 
 
+@pytest.mark.parametrize("table, row", [
+    ("APTRN", {"SUPCOD": "S001"}),                 # a purchase bill numbered like the sales invoice
+    ("ARTRN", {"RECTYP": "5"}),                    # another receivable record of the invoice's number
+])
+def test_express_number_used_by_two_records_is_refused(tmp_path, table, row):
+    """Express names a document's journal and stock lines by its number alone: a second record
+    numbered IV6901 leaves nothing to say whose they are, so the backup is refused, not split."""
+    from celerp.importers.adapters.express.book import SOURCE_NAME
+
+    tables = build.company()
+    first = tables["ARTRN"].records[0]
+    tables[table].records.append({**{k: v for k, v in first.items() if k in tables[table].records[0]}, **row})
+    assert _refused(_book, tmp_path, build.backup(tables)) == t(
+        "migration.err_source_record_number_repeated", source=SOURCE_NAME, number="IV6901")
+
+
+def test_express_receipt_line_of_another_record_type_settles_nothing(tmp_path):
+    """Receipt RE6901's line names IV6901 as a record of another type than a sales invoice: it is
+    not taken to pay the invoice, and the coverage counts it."""
+    from celerp.importers.adapters.express import mapping
+
+    tables = build.company()
+    tables["ARRCPIT"].records[0]["RECTYP"] = "5"
+    data = build.backup(tables)
+    assert not _journal(_book(tmp_path, data), "J:RE6901").settles
+    manifest = _adapter().build_manifest([_artifact(tmp_path, data)], FULL)
+    assert {r.source_type: r.count for r in manifest.coverage}.get(mapping.UNMATCHED_SETTLEMENT) == 1
+
+
+def test_express_lines_take_the_one_account_their_journal_books_the_sale_on(tmp_path):
+    """Each invoice's journal books its sale on one account: its lines carry it and the coverage
+    lists no guessed account."""
+    from celerp.importers.adapters.express import mapping
+
+    book = _book(tmp_path)
+    assert {ln.account for ln in book.documents["S:IV6901"].lines} == {"4100"}
+    manifest = _adapter().build_manifest([_artifact(tmp_path, build.backup())], FULL)
+    assert mapping.LINE_ACCOUNT_UNSTATED not in {r.source_type for r in manifest.coverage}
+
+
+def test_express_lines_of_a_journal_booking_two_accounts_are_mapped_with_loss(tmp_path):
+    """IV6902's journal books its sale on two accounts, and Express states no account per line:
+    the lines take the larger one, and the coverage lists the invoice as mapped with loss."""
+    from celerp.importers.adapters.express import mapping
+
+    tables = build.company()
+    [sale] = [r for r in tables["GLJNLIT"].records if r["VOUCHER"] == "IV6902" and r["ACCNUM"] == "4100"]
+    sale["AMOUNT"] = Decimal(1500)
+    tables["GLJNLIT"].records.append({**sale, "ACCNUM": "5100", "AMOUNT": Decimal(500)})
+    build.close(tables)
+    data = build.backup(tables)
+    assert {ln.account for ln in _book(tmp_path, data).documents["S:IV6902"].lines} == {"4100"}
+    manifest = _adapter().build_manifest([_artifact(tmp_path, data)], FULL)
+    row = next(r for r in manifest.coverage if r.source_type == mapping.LINE_ACCOUNT_UNSTATED)
+    assert (row.count, row.coverage_class, row.note) == (
+        1, CoverageClass.MAPPED_WITH_LOSS, t(mapping.LINE_ACCOUNT_NOTE))
+
+
 # ── The one mapping, read both ways ──────────────────────────────────────────
 
 def test_express_mapping_round_trip(tmp_path):

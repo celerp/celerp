@@ -366,6 +366,41 @@ def test_ptb_credit_memo_applied_to_a_number_repeated_for_one_customer_is_refuse
                                    number="1002", contact="Bole Cafe")
 
 
+def _second_1001(tables, credit: bool) -> None:
+    """Another sale numbered 1001 for Abebe Books before receipt R1 applies to 1001: a credit
+    memo when `credit`, else a second invoice."""
+    sign = -1 if credit else 1
+    build.add_journal(tables, dict(TransactionDate=date(2025, 1, 3), JournalEx=build.SALES, Reference="1001",
+                                   CustVendId=1, CreditMemo=int(credit), DateDue=date(2025, 2, 5),
+                                   Description="Returned paper" if credit else "More paper"),
+                      [("11000", f"{sign * 11.50:.2f}", build.PARTY, 0, "0", "Abebe Books"),
+                       ("40000", f"{-sign * 10.00:.2f}", build.LINE, 1, "1", "A4 paper, ream"),
+                       ("23100", f"{-sign * 1.50:.2f}", build.TAX, 0, "0", "Sales tax")])
+
+
+def test_ptb_receipt_settles_the_invoice_not_a_credit_memo_of_the_same_number(tmp_path):
+    """Credit memo 1001 for Abebe Books is listed before invoice 1001: receipt R1 applied to 1001
+    still settles the invoice, the only document of that number it can pay."""
+    tables = build.company()
+    _second_1001(tables, credit=True)
+    book = _read(tmp_path, build.ptb(tables))
+    [receipt] = [j for j in book.journals if j.reference == "R1"]
+    [target] = receipt.settles
+    assert book.documents[target].doc_type == "invoice"
+
+
+def test_ptb_receipt_applied_to_a_number_repeated_for_one_customer_is_refused(tmp_path):
+    """Two invoices numbered 1001 for Abebe Books: nothing says which one R1 pays, so Celerp
+    refuses rather than settling whichever the backup lists first."""
+    tables = build.company()
+    _second_1001(tables, credit=False)
+    from celerp.importers.adapters.sage50.book import SOURCE_NAME
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, build.ptb(tables))
+    assert str(refused.value) == t("migration.err_source_document_number_repeated", source=SOURCE_NAME,
+                                   number="1001", contact="Abebe Books")
+
+
 def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_customer(tmp_path):
     """Sage 50 keeps a customer's beginning balance outside the general ledger, whose beginning
     balances carry it: invoice 1001 posts nothing, and receipt R1 takes 115.00 off the customer."""

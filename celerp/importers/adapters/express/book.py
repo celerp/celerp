@@ -40,8 +40,10 @@ from celerp.importers.adapters.express import mapping
 from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
+SOURCE_NAME = "Express"
 BASE = "THB"
 KINDS = {"invoice": "receivable invoice", "bill": "payable invoice"}
+RECORDS = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}   # document type -> (table, RECTYP)
 
 Tables = dict[str, list[dict]]
 
@@ -136,6 +138,9 @@ class _Reader:
                                               None, r["DESCRP"], tracking))
         out = {}
         for r in self.rows("GLJNL"):
+            if r["VOUCHER"] in out:
+                raise ScanError(t("migration.err_source_record_number_repeated", source=SOURCE_NAME,
+                                  number=r["VOUCHER"]))
             j = GLJournal(f"J:{r['VOUCHER']}", r["VOUCHER"], r["VOUDAT"], r["JNLTYP"], GENERAL_JOURNAL, r["DESCRP"], "", "",
                           BASE, lines.get(r["VOUCHER"], []))
             book.journals.append(j)
@@ -147,12 +152,18 @@ class _Reader:
         cards: dict[str, list[dict]] = defaultdict(list)
         for r in self.rows("STCRD"):
             cards[r["DOCNUM"]].append(r)
+        # A document's journal (its voucher) and stock card lines name it by number alone, so a
+        # number two receivable or payable records share cannot say whose they are.
+        numbers = Counter(r["DOCNUM"] for table in ("ARTRN", "APTRN") for r in self.rows(table))
         for table, code, letter, parties in (("ARTRN", "CUSCOD", "S", "ARMAS"), ("APTRN", "SUPCOD", "P", "APMAS")):
             for r in self.rows(table):
                 found = mapping.DOC_TYPES.get((table, r["RECTYP"]))
                 if found is None:
                     continue
                 doc_type, source = found
+                if numbers[r["DOCNUM"]] > 1:
+                    raise ScanError(t("migration.err_source_record_number_repeated", source=SOURCE_NAME,
+                                      number=r["DOCNUM"]))
                 contact = self.parties[parties].get(r[code]) or r[code]
                 book.contact(contact).roles.add("customer" if letter == "S" else "supplier")
                 key, number = f"{letter}:{r['DOCNUM']}", r["DOCNUM"]
@@ -161,7 +172,8 @@ class _Reader:
                 if j is not None:
                     self.controls(j, doc_type, total, tax)
                     j.kind, j.invoice, j.contact, j.document = KINDS[doc_type], number, contact, key
-                lines = [self.line(c, j, doc_type) for c in sorted(cards.get(number, []), key=_sequence)]
+                account = self.line_account(j) if cards.get(number) else ""
+                lines = [self.line(c, account) for c in sorted(cards.get(number, []), key=_sequence)]
                 steps.spread_taxes(lines, {self._tax_code(): tax} if tax else {}, BASE)
                 book.documents[key] = Document(
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
@@ -174,7 +186,7 @@ class _Reader:
         amount each line received or paid."""
         for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
             for r in self.rows(table):
-                doc = self.book.documents.get(f"{letter}:{r['DOCNUM']}")
+                doc = _paid(self.book, letter, r)
                 j = journals.get(r["RCPNUM"])
                 if doc is None or j is None or j.document is not None:
                     continue
@@ -210,15 +222,21 @@ class _Reader:
             elif tax and ln.amount == -sign * tax:
                 account.control = "tax"
 
-    def line(self, card: dict, j: GLJournal | None, doc_type: str) -> DocLine:
-        """A stock card line, on the account its document's journal books the sale or purchase on:
-        the journal's line of the greatest amount that is neither the party's nor the tax's."""
-        account = ""
-        if j is not None:
-            kept = self.book.controlled("receivable", "payable", "tax")
-            posted = [ln for ln in j.lines if ln.account not in kept]
-            if posted:
-                account = max(posted, key=lambda ln: abs(ln.amount)).account
+    def line_account(self, j: GLJournal | None) -> str:
+        """The account a document's lines are booked on: the one account its journal posts that
+        is neither the party's nor the tax's. Express states none per line, so when the journal
+        posts several the lines take the one of the greatest amount and the document is counted
+        as mapped with loss; the journal itself still carries every account as posted."""
+        if j is None:
+            return ""
+        kept = self.book.controlled("receivable", "payable", "tax")
+        posted = [ln for ln in j.lines if ln.account not in kept]
+        if len({ln.account for ln in posted}) > 1:
+            self.book.skipped[mapping.LINE_ACCOUNT_UNSTATED] += 1
+        return max(posted, key=lambda ln: abs(ln.amount)).account if posted else ""
+
+    def line(self, card: dict, account: str) -> DocLine:
+        """A stock card line, on `account`."""
         discount = card["DISCAMT"] or None
         return DocLine(card["STKCOD"] or None, card["STKDES"], card["TRNQTY"] or ZERO, card["UNITPR"] or ZERO,
                        discount, card["TRNVAL"] or ZERO, [], account)
@@ -269,6 +287,13 @@ def read_express(tables: Tables) -> Book:
     return book
 
 
+def _paid(book: Book, letter: str, r: dict) -> Document | None:
+    """The invoice or bill a receipt or payment line names, by its number and its record type:
+    a line naming the number as another kind of record pays no document."""
+    doc = book.documents.get(f"{letter}:{r['DOCNUM']}")
+    return doc if doc is not None and RECORDS[doc.doc_type][1] == r["RECTYP"] else None
+
+
 def coverage_counts(tables: Tables, book: Book, other_files: int) -> Counter:
     """The records the tables hold that `book` does not carry, by coverage label: each table
     outside the mapping by its name, the files that are not tables, VAT register entries of no
@@ -282,7 +307,7 @@ def coverage_counts(tables: Tables, book: Book, other_files: int) -> Counter:
     vouchers = {j.number for j in book.journals if j.document is None}
     for table, (letter, _, _) in mapping.SETTLEMENTS.items():
         counts[mapping.UNMATCHED_SETTLEMENT] += sum(
-            f"{letter}:{r['DOCNUM']}" not in book.documents or r["RCPNUM"] not in vouchers for r in tables.get(table, []))
+            _paid(book, letter, r) is None or r["RCPNUM"] not in vouchers for r in tables.get(table, []))
     counts[mapping.OTHER_RECORD] += sum((table, r["RECTYP"]) not in mapping.DOC_TYPES
                                         for table in ("ARTRN", "APTRN") for r in tables.get(table, []))
     return +counts
@@ -388,10 +413,9 @@ def write_tables(book: Book) -> Tables:
              TRNTYP=mapping.DEBIT if ln.amount > 0 else mapping.CREDIT, AMOUNT=abs(ln.amount))
         for j in book.journals for ln in j.lines]
 
-    types = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}
     out["ARTRN"], out["APTRN"], out["STCRD"] = [], [], []
     for doc in book.documents.values():
-        table, rectyp = types[doc.doc_type]
+        table, rectyp = RECORDS[doc.doc_type]
         role, code = ("customer", "CUSCOD") if table == "ARTRN" else ("supplier", "SUPCOD")
         out[table].append(_row(table, RECTYP=rectyp, DOCNUM=doc.number, DOCDAT=doc.date,
                                **{code: parties[role].get(doc.contact, doc.contact)}, YOUREF=doc.reference,
@@ -404,7 +428,7 @@ def write_tables(book: Book) -> Tables:
                          for n, ln in enumerate(charged, 1)]
     for table, (letter, field, kind) in mapping.SETTLEMENTS.items():
         out[table] = [_row(table, RCPNUM=j.number, DOCNUM=book.documents[key].number,
-                           RECTYP=types[book.documents[key].doc_type][1], **{field: amount})
+                           RECTYP=RECORDS[book.documents[key].doc_type][1], **{field: amount})
                       for j in book.journals if j.kind == kind for key, amount in j.settles.items()
                       if amount is not None and key.startswith(f"{letter}:")]
     return out

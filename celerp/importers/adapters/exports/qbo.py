@@ -26,7 +26,7 @@ from celerp.importers.adapters.exports.book import (
 from celerp.importers.adapters.exports.files import (
     DateReader, Layout, Stranger, Table, amount, as_at, company_name, money, normalize, of, period, read_set,
 )
-from celerp.importers.adapters.exports.ledger import find_document
+from celerp.importers.adapters.exports.ledger import DOCUMENT_KIND_TYPES, find_document
 from ui.i18n import t
 
 SOURCE_SYSTEM = "quickbooks_online"
@@ -198,19 +198,31 @@ def _journal(book: Book, tables: list[Table], read_date: DateReader, account: _A
 def _documents(book: Book, tables: list[Table], read_date: DateReader, account: _Accounts,
                items: dict[str, str]) -> None:
     """Invoices, credit memos, bills and vendor credits, one row per line. Other sales and
-    purchases these reports list (sales receipts, expenses, cheques) are journals."""
+    purchases these reports list (sales receipts, expenses, cheques) are journals. A number
+    can repeat across types for one contact (an invoice and a credit memo numbered alike);
+    it never repeats within the same type and contact, which the Journal report's one block
+    per transaction confirms."""
+    blocks = Counter((DOCUMENT_KIND_TYPES[j.kind], j.invoice, j.contact) for j in book.journals
+                     if j.kind in DOCUMENT_KIND_TYPES)
     for layout, party, price, sales in ((SALES, "customer", "sales price", True),
                                         (PURCHASES, "vendor", "rate", False)):
-        groups: dict[tuple[str, str], list[tuple[Table, dict[str, str]]]] = defaultdict(list)
+        groups: dict[tuple[str, str, str], list[tuple[Table, dict[str, str]]]] = defaultdict(list)
         for tb in of(tables, layout):
             for row in tb.rows:
-                if normalize(tb.value(row, "transaction type")) in DOCUMENT_TYPES and tb.value(row, "num"):
-                    groups[(tb.value(row, "num"), tb.value(row, party))].append((tb, row))
-        numbers = Counter(number for number, _ in groups)
-        for (number, contact), rows in groups.items():
+                kind_name = normalize(tb.value(row, "transaction type"))
+                if kind_name in DOCUMENT_TYPES and tb.value(row, "num"):
+                    groups[(tb.value(row, "num"), tb.value(row, party), DOCUMENT_TYPES[kind_name])].append((tb, row))
+        contacts_for_number: dict[str, set[str]] = defaultdict(set)
+        types_for_number_contact: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for number, contact, doc_type in groups:
+            contacts_for_number[number].add(contact)
+            types_for_number_contact[(number, contact)].add(doc_type)
+        for (number, contact, doc_type), rows in groups.items():
             tb, first = rows[0]
             where = f"{tb.name} {number}"
-            doc_type = DOCUMENT_TYPES[normalize(tb.value(first, "transaction type"))]
+            if blocks[(doc_type, number, contact)] > 1:
+                raise ScanError(t("migration.err_source_document_number_repeated", source=SOURCE_NAME,
+                                  number=number, contact=contact))
             sign = -1 if doc_type in NOTES else 1
             currency = tb.value(first, "currency").upper()
             voided = all(normalize(tb.value(r, "memo/description")) == VOIDED for _, r in rows)
@@ -234,7 +246,11 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader, account: 
                                      one_tax(tax_code, sign * money(tb.value(row, "tax amount"), where)),
                                      line_account,
                                      tracking))
-            key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[number] > 1 else "")
+            key = f"{'S' if sales else 'P'}:{number}"
+            if len(contacts_for_number[number]) > 1:
+                key += f"|{contact}"
+            if len(types_for_number_contact[(number, contact)]) > 1:
+                key += f"|{doc_type}"
             tb = rows[0][0]
             due = tb.value(first, "due date")
             total = sum((ln.net + ln.tax for ln in lines), ZERO)
@@ -273,9 +289,9 @@ def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:
                 contact, kind_name = tb.value(row, party), normalize(tb.value(row, "transaction type"))
                 doc_type = DOCUMENT_TYPES.get(kind_name)
                 if doc_type in ("invoice", "bill"):
-                    target = find_document(book, sales, tb.value(row, "num"), contact)
+                    target = find_document(book, sales, tb.value(row, "num"), contact, frozenset({doc_type}))
                 elif doc_type in NOTES:
-                    note = find_document(book, sales, tb.value(row, "num"), contact)
+                    note = find_document(book, sales, tb.value(row, "num"), contact, frozenset({doc_type}))
                     if note is not None and target is not None:
                         note.reference = target.number
                 elif JOURNAL_KINDS.get(kind_name) == kind and target is not None and tb.value(row, "date"):
@@ -343,7 +359,8 @@ def _aging(book: Book, tables: list[Table]) -> None:
                     continue
                 home = money(tb.value(row, "open balance"), tb.name)
                 owed[contact] += home if sales else -home
-                doc = find_document(book, sales, tb.value(row, "num"), contact) if tb.value(row, "num") else None
+                doc = find_document(book, sales, tb.value(row, "num"), contact,
+                                    frozenset({"invoice" if sales else "bill"})) if tb.value(row, "num") else None
                 if doc is not None:
                     foreign = tb.value(row, "foreign open balance")
                     doc.amount_due = abs(money(foreign, tb.name) if foreign and book.is_foreign(doc.currency) else home)

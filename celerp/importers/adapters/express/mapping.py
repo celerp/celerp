@@ -69,6 +69,10 @@ UNMATCHED_VAT = "VAT register entry matching no document"
 UNKNOWN_ITEM_STOCK = "Stock of an item not in the stock list"
 OTHER_RECORD = "Receivable or payable record of another kind"
 UNMATCHED_SETTLEMENT = "Receipt or payment line matching no invoice or bill"
+# Express states no account per stock card line: when a document's journal books its sale or
+# purchase on more than one account, its lines take the one booked the most.
+LINE_ACCOUNT_UNSTATED = "Invoice or bill whose lines Express gives no account"
+LINE_ACCOUNT_NOTE = "migration.express_line_account_note"
 
 # Records whose money Express also posts to the general ledger journals, which are carried:
 # the detail itself is not.
@@ -85,4 +89,5 @@ COVERAGE: dict[str, CoverageClass] = {
     UNMATCHED_VAT: CoverageClass.MAPPED_WITH_LOSS,
     UNKNOWN_ITEM_STOCK: CoverageClass.MAPPED_WITH_LOSS,
     UNMATCHED_SETTLEMENT: CoverageClass.MAPPED_WITH_LOSS,
+    LINE_ACCOUNT_UNSTATED: CoverageClass.MAPPED_WITH_LOSS,
 }

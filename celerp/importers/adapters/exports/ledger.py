@@ -42,7 +42,9 @@ from celerp.services.money import checked_exchange_rate, round_money, split_to_b
 from ui.i18n import t
 
 # Journal kinds, as each source reader names them on `GLJournal.kind`.
-DOCUMENT_KINDS = ("receivable invoice", "receivable credit note", "payable invoice", "payable credit note")
+DOCUMENT_KIND_TYPES = {"receivable invoice": "invoice", "receivable credit note": "credit_note",
+                       "payable invoice": "bill", "payable credit note": "debit_note"}
+DOCUMENT_KINDS = tuple(DOCUMENT_KIND_TYPES)
 SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment"}
 TRANSFER_KINDS = ("bank transfer",)
 GENERAL_JOURNAL = "general journal"            # posts accounts directly, through no document
@@ -137,13 +139,20 @@ class Ledger:
         return [s for s in self.settlements.values() if docs.issuperset(s.documents)]
 
 
-def find_document(book: Book, sales: bool, number: str, contact: str) -> Document | None:
+def find_document(book: Book, sales: bool, number: str, contact: str,
+                  types: frozenset[str] | None = None) -> Document | None:
     """The document of `number` on one side of the books that is `contact`'s: keyed by number
-    and contact where numbers repeat, else by number alone. Never another contact's document."""
+    and contact where numbers repeat, by number and type where the same number and contact
+    carries more than one document type, else by number alone. Never another contact's
+    document; never, when `types` is given, a document of a type not in it."""
     side = "S" if sales else "P"
-    for key in (f"{side}:{number}|{contact}", f"{side}:{number}"):
+    candidates = [f"{side}:{number}|{contact}|{dt}" for dt in types] if types else []
+    candidates += [f"{side}:{number}|{contact}"]
+    candidates += [f"{side}:{number}|{dt}" for dt in types] if types else []
+    candidates += [f"{side}:{number}"]
+    for key in candidates:
         doc = book.documents.get(key)
-        if doc is not None and (not contact or doc.contact == contact):
+        if doc is not None and (not contact or doc.contact == contact) and (not types or doc.doc_type in types):
             return doc
     return None
 
@@ -245,7 +254,8 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
     if j.kind not in DOCUMENT_KINDS:
         return None
     doc = book.documents.get(j.document) if j.document else \
-        find_document(book, j.kind.startswith("receivable"), j.invoice, j.contact)
+        find_document(book, j.kind.startswith("receivable"), j.invoice, j.contact,
+                      frozenset({DOCUMENT_KIND_TYPES[j.kind]}))
     if doc is None or doc.status != "posted" or doc.journal is not None:
         return None
     party = [ln for ln in j.lines if ln.account in _party(book, doc.doc_type)]
@@ -408,7 +418,8 @@ def _link_notes(book: Book) -> None:
             continue
         applied = dict(note.applied)
         if not applied and note.reference and not book.notes_applied_as_stated:
-            target = find_document(book, note.sales, note.reference, note.contact)
+            target = find_document(book, note.sales, note.reference, note.contact,
+                                   frozenset({NOTE_TARGETS[note.doc_type]}))
             applied = {target.key: note.total} if target is not None else {}
         note.applications = {k: a for k, a in applied.items() if a > 0 and k in book.documents
                              and book.documents[k].doc_type == NOTE_TARGETS[note.doc_type]

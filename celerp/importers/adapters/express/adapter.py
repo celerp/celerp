@@ -85,7 +85,7 @@ def _tables(files: dict[str, bytes]) -> tuple[express.Tables, int]:
 
 class ExpressAdapter(BookSourceAdapter):
     key = express.SOURCE_SYSTEM
-    display_name = "Express"
+    display_name = express.SOURCE_NAME
     accepts_key = "migration.express_accepts"
     artifact_specs = (ArtifactSpec("backup", "Express backup or company folder zip", (".5", ".zip"),
                                    export_files.LIMITS.file_bytes),)
@@ -120,7 +120,8 @@ class ExpressAdapter(BookSourceAdapter):
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         classes = {label: mapping.COVERAGE.get(label, CoverageClass.UNCLASSIFIED) for label in ledger.book.skipped}
-        return coverage(ledger, classes, {label: mapping.DETAIL_NOTE for label in mapping.DETAIL})
+        return coverage(ledger, classes, {**{label: mapping.DETAIL_NOTE for label in mapping.DETAIL},
+                                          mapping.LINE_ACCOUNT_UNSTATED: mapping.LINE_ACCOUNT_NOTE})
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
         """The books with the balances they open with as the first journal."""
