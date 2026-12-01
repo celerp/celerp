@@ -162,3 +162,4 @@ class EventType(StrEnum):
     SYS_MIGRATION_APPLIED = "sys.migration.applied"
     SYS_OLDER_STOCK_PLACED = "sys.older_stock.placed"
     SYS_OLDER_STOCK_CORRECTED = "sys.older_stock.corrected"
+    SYS_ONLINE_FEE_NOTICED = "sys.online_fee.noticed"

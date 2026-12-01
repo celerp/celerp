@@ -184,8 +184,9 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
     payment fees, taken from the bank when negative and back when positive ("created";
     "noop" when nothing is missing), when its source posted exactly Stripe's amount or it has
     no source. When the source has not posted, posted another amount (a payment in another
-    currency settled at Stripe's rate, not the books'), or the books already moved by this
-    move's part, the missing amount is never guessed into an account: ("listed", day, missing
+    currency settled at Stripe's rate, not the books'), the books already moved by this
+    move's part, or its fee was told to the company to record by hand (receive_fees records
+    that, sys.online_fee.noticed), the missing amount is never guessed into an account: ("listed", day, missing
     in minor units, signed as the bank should move) for a person to record. *recorded* (minor
     units, signed the same way) is what a person already recorded by hand for it when they
     marked it reconciled: the books hold that too, and with it nothing posts, so a source
@@ -197,10 +198,9 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.company import Company
     from celerp.services.account_roles import resolve
-    from celerp.services.auto_je import _emit_auto_posted_je, online_fees_key
+    from celerp.services.auto_je import _emit_auto_posted_je, online_fee_notice_key, online_fees_key, stripe_balance_key
     from celerp.services.business_time import company_timezone
     from celerp.services.company_lock import lock_company
-    from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import from_stripe_amount
     from celerp.services.posting_dates import correction_day
     from celerp_accounting.routes import _bank_entries, _bank_rate, _base_currency, require_destinations
@@ -223,8 +223,9 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
             currency = str(move.get("currency") or "").upper()
             if bank.currency != currency:
                 raise Refused("connectors.stripe_balance_currency", currency=currency, bank_currency=bank.currency)
-            create_key = je_idempotency_key("stripe-balance", tid, "c")
+            create_key = stripe_balance_key(tid)
             posted = await find_event_by_idempotency(session, cid, create_key) is not None
+            noticed = await find_event_by_idempotency(session, cid, online_fee_notice_key(tid)) is not None
             fee_report = await find_event_by_idempotency(session, cid, online_fees_key(tid))
             sources = await _source_entries(session, cid, move)
             source = None if sources is None else await _held(session, cid, bank, sources, currency)
@@ -236,7 +237,7 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
             missing = int(move["net"]) - keyed - (source or 0) - recorded
             if not missing:
                 return "noop", day, None
-            if sources is None or posted or recorded or source != (int(move["amount"]) if sources else 0):
+            if sources is None or posted or noticed or recorded or source != (int(move["amount"]) if sources else 0):
                 return "listed", day, missing
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
             fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
@@ -246,7 +247,7 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
             when = await correction_day(session, cid, day) or day
             await _emit_auto_posted_je(
                 session, company_id=cid, user_id=None, je_id=f"je:auto:stripe-balance:{tid}", record_id=None,
-                idem_create=create_key, idem_posted=je_idempotency_key("stripe-balance", tid, "p"),
+                idem_create=create_key, idem_posted=stripe_balance_key(tid, "p"),
                 memo=f"Stripe {move['type']} {tid}", ts=when, currency=base,
                 entries=_bank_entries(bank, base, rate, [(fields, from_stripe_amount(abs(missing), currency))],
                                       inflow=missing > 0),

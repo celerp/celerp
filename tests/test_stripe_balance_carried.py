@@ -167,12 +167,12 @@ async def test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount(r
 
 
 @pytest.mark.parametrize("journals", [None, "off", "inbound"])
-async def test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand(journals, real_engine,
-                                                                                 real_client, monkeypatch):
+async def test_a_charge_fee_the_books_cannot_take_is_told_and_then_listed_never_posted(journals, real_engine,
+                                                                                      real_client, monkeypatch):
     # Celerp Connect reports the charge's fee in a currency the payment's books cannot convert.
-    # Without the Stripe balance sync (no Stripe connection, or its payouts off) the person is told to journal it; with it the sync posts
-    # that fee (or lists its exact missing amount), so the report says nothing and the fee
-    # posts once.
+    # Whatever the Stripe connection (none, payouts off or on) the person is told to journal
+    # it; when the balance sync judges the charge it lists the fee's exact amount and posts
+    # nothing, so the fee is recorded once.
     from celerp.models.notification import Notification
     from celerp.services.payments import receive_fees
     from celerp_accounting.stripe_payouts import record_stripe_balance_move
@@ -192,14 +192,11 @@ async def test_a_charge_fee_the_balance_sync_posts_is_not_also_asked_for_by_hand
         told = [(n.i18n or {}).get("params", {}).get("reason", {}).get("message_key")
                 for n in (await s.execute(select(Notification).where(Notification.company_id == a))).scalars()
                 if (n.i18n or {}).get("title") == "notice.online_fee_failed.title"]
-    assert told == ([] if journals == "inbound" else ["notice.online_fee_failed.currency"])
-    if journals != "inbound":
-        return
+    assert told == ["notice.online_fee_failed.currency"]
     charge = {**_move("txn_1", "charge", "ch_1", 107000, 3133, 0), "payment_intent": "pi_1"}
-    assert await record_stripe_balance_move(str(a), charge) == ("created", "2026-09-01", None)
-    assert await record_stripe_balance_move(str(a), charge) == ("noop", "2026-09-01", None)
-    assert await _balance(real_client, headers, BANK) - before == Decimal("-31.33")
-    assert await _balance(real_client, headers, await _fees(real_engine, a)) - fees_before == Decimal("31.33")
+    assert await record_stripe_balance_move(str(a), charge) == ("listed", "2026-09-01", -3133)
+    assert await _balance(real_client, headers, BANK) == before
+    assert await _balance(real_client, headers, await _fees(real_engine, a)) == fees_before
 
 
 async def test_a_fee_report_after_the_balance_sync_posted_the_fee_posts_nothing(real_engine, real_client,

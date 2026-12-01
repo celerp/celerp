@@ -265,10 +265,9 @@ class World:
 
     async def _posted(self, tid: str) -> bool:
         from celerp.events.engine import find_event_by_idempotency
-        from celerp.services.je_keys import je_idempotency_key
+        from celerp.services.auto_je import stripe_balance_key
         async with maker(self.engine)() as s:
-            return await find_event_by_idempotency(
-                s, self.a, je_idempotency_key("stripe-balance", tid, "c")) is not None
+            return await find_event_by_idempotency(s, self.a, stripe_balance_key(tid)) is not None
 
     async def set_payouts(self, on: bool) -> None:
         from celerp.models.connector_config import ConnectorConfig
@@ -409,7 +408,9 @@ async def _step(w: World, open_: list[dict]) -> None:
     elif act == "charge_foreign_fee":
         await w.charge(later=later, fee_later=fee_later, foreign_fee=True)
     elif act == "charge_before_import":
-        await w.charge(later=later, fee_later=fee_later, foreign_fee=rng.random() < 0.7, before_import=True)
+        # No sync reads a move older than the import-from day, so nothing lists it while one
+        # of its reports is held back: they arrive with it.
+        await w.charge(foreign_fee=rng.random() < 0.7, before_import=True)
     elif act == "payouts":
         await w.set_payouts(not w.payouts_on)
     elif act == "first_sync":

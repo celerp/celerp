@@ -1566,6 +1566,18 @@ def online_fees_key(transaction_id: str, stage: str = "c") -> str:
     return je_idempotency_key("online-fees", f"online-fees:{online_fees_token(transaction_id)}", stage)
 
 
+def stripe_balance_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry the Stripe balance sync posts for one balance
+    transaction (record_stripe_balance_move), at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("stripe-balance", transaction_id, stage)
+
+
+def online_fee_notice_key(transaction_id: str) -> str:
+    """The idempotency key (and entity) of the record that one provider transaction's fee
+    was told to the company to record by hand (sys.online_fee.noticed)."""
+    return f"online-fee-notice:{online_fees_token(transaction_id)}"
+
+
 async def create_for_online_fees(
     session, *, company_id, user_id, doc_id: str, reference: str,
     payment: dict, fees: dict, occurred_at: datetime,
@@ -1603,7 +1615,7 @@ async def create_for_online_fees(
         return None
     # The Stripe balance sync posted what this transaction moves beyond its source
     # (record_stripe_balance_move): the bank already moved by its net.
-    if await find_event_by_idempotency(session, company_id, je_idempotency_key("stripe-balance", tx, "c")) is not None:
+    if await find_event_by_idempotency(session, company_id, stripe_balance_key(tx)) is not None:
         return None
 
     from celerp.services.payments import stripe_amount

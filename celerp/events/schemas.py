@@ -1456,6 +1456,12 @@ class SysMigrationApplied(BaseModel):
     revision: str
 
 
+class SysOnlineFeeNoticed(BaseModel):
+    # A provider transaction's fee its payment's books could not take, told to the company to
+    # record by hand (payments.receive_fees): the Stripe balance sync lists it, never posts it.
+    transaction_id: str
+
+
 class SysOlderStockPlaced(BaseModel):
     # One placement of older stock (lot_origin._place): the account its lots were placed
     # on, what each inventory account held beyond its stock before (rooms), the value
@@ -1828,6 +1834,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "sys.migration.applied": SysMigrationApplied,
     "sys.older_stock.placed": SysOlderStockPlaced,
     "sys.older_stock.corrected": SysOlderStockCorrected,
+    "sys.online_fee.noticed": SysOnlineFeeNoticed,
 
     # Lists
     "list.created": ListCreated,

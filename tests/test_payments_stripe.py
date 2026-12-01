@@ -1332,9 +1332,9 @@ async def test_online_fee_contract_rejects_inconsistent_fees(
     ):
         assert await receive_fees({**event, **changes}) is False
     # A currency the payment's books cannot take is acknowledged with a notice, never posted.
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     assert await receive_fees({**event, "fees": {**fees, "currency": "eur"}}) is True
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
     assert await receive_fees(event) is True
 
 
@@ -1417,9 +1417,9 @@ async def test_provider_base_currency_fees_are_not_converted_twice(client, sessi
     credit = sum(Decimal(str(e.get("credit") or 0)) for e in entries)
     assert debit == credit == Decimal("3.2")
     # A third currency is never converted: acknowledged with a notice, nothing posted.
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     assert await receive_fees({**report, "fees": {**fees, "currency": "gbp", "transaction_id": "txn_gbp"}}) is True
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 async def _fee_notices(session, cid: str, key: str) -> list:
@@ -1534,12 +1534,22 @@ async def test_fee_notice_and_failure_notice(client, session, payments_on):
     assert await receive_fees({**event, "fees": later}) is True
 
 
-async def _ledger_count(session, cid: str) -> int:
+async def _ledger_head(session, cid: str) -> int:
     import uuid
     from sqlalchemy import func, select
     from celerp.models.ledger import LedgerEntry
-    return await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+    return await session.scalar(select(func.coalesce(func.max(LedgerEntry.id), 0)).where(
         LedgerEntry.company_id == uuid.UUID(cid)))
+
+
+async def _told_only(session, cid: str, head: int) -> bool:
+    """Whether the company's ledger since *head* holds only the record that a fee was told
+    to be recorded by hand, once: no entry posted."""
+    import uuid
+    from sqlalchemy import select
+    from celerp.models.ledger import LedgerEntry
+    return list((await session.execute(select(LedgerEntry.event_type).where(
+        LedgerEntry.company_id == uuid.UUID(cid), LedgerEntry.id > head))).scalars()) == ["sys.online_fee.noticed"]
 
 
 @pytest.mark.asyncio
@@ -1560,7 +1570,7 @@ async def test_fee_for_a_deleted_document_is_acknowledged_with_one_notice(client
     await session.execute(delete(Projection).where(
         Projection.company_id == uuid.UUID(cid), Projection.entity_id == eid))
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert await receive_fees({**event, "delivery_id": "d1"}) is True
     assert await receive_fees({**event, "delivery_id": "d1"}) is True
@@ -1569,7 +1579,7 @@ async def test_fee_for_a_deleted_document_is_acknowledged_with_one_notice(client
     assert failed[0].priority == "high" and failed[0].action_url is None
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.deleted"
     assert "5.20 USD" in failed[0].body and eid in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1595,7 +1605,7 @@ async def test_fee_for_a_deleted_payment_is_acknowledged_with_one_notice(client,
             p["status"] = "deleted"
     flag_modified(row, "state")
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert await receive_fees(event) is True
     assert await receive_fees(event) is True
@@ -1604,7 +1614,7 @@ async def test_fee_for_a_deleted_payment_is_acknowledged_with_one_notice(client,
     assert failed[0].action_url == f"/docs/{eid}"
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.deleted"
     assert "5.20 USD" in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1628,7 +1638,7 @@ async def test_fee_for_a_payment_kept_among_the_unmatched_is_acknowledged_with_o
                                   "context": dict(BOOKS), "managed": True}) is True
     items = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
     assert [p["reference"] for p in items] == ["pi_parked"]
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     fees = {"version": 1, "currency": "usd", "transaction_id": "txn_parked",
             "total_minor": 520, "processor_minor": 270, "platform_minor": 250, "other_minor": 0}
     event = {"company_id": cid, "entity_id": eid, "reference": "pi_parked", "fees": fees,
@@ -1641,7 +1651,7 @@ async def test_fee_for_a_payment_kept_among_the_unmatched_is_acknowledged_with_o
     assert reason["message_key"] == "notice.online_fee_failed.unmatched"
     assert reason["params"] == {"reference": "pi_parked"}
     assert "5.20 USD" in failed[0].body and "pi_parked" in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1663,13 +1673,13 @@ async def test_fee_for_a_payment_recorded_without_books_is_acknowledged_with_one
         Projection.company_id == uuid.UUID(cid), Projection.entity_id == eid))
     row.state = {**row.state, "payments": [{**p, "bank_account": None} for p in row.state["payments"]]}
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert [await receive_fees(event) for _ in range(2)] == [True, True]
     failed = await _fee_notices(session, cid, "notice.online_fee_failed")
     assert len(failed) == 1
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.books"
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
