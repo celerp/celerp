@@ -8,7 +8,9 @@ a run made from the to-make list, one completed when an invoice is finalized, an
 movements in between (issue, receive, waste, reopen, undo receipt, cancel). Every run's
 events and stored requests, its posted journal lines, the run as read back, each product's
 hub and its production block on screen must match the golden file recorded before extras.
-Ids come from a seeded generator so stored requests compare exactly; dates are masked.
+Ids come from a seeded generator so stored requests compare exactly; dates are masked. The
+business clock is frozen on a day in the month the golden was recorded, so document numbers
+(which carry the numbering month) and the ids seeded after them compare exactly on any run day.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import os
 import random
 import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -26,6 +29,7 @@ from sqlalchemy import select
 
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from company_today_support import freeze
 
 _HERE = Path(__file__).resolve().parent
 _GOLDEN = _HERE / "fixtures" / "golden_no_extras.json"
@@ -36,6 +40,7 @@ _spec.loader.exec_module(seed_demo)
 pytestmark = pytest.mark.asyncio
 
 MFG = "/manufacturing"
+_RECORDED = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?")
 
 
@@ -189,6 +194,7 @@ async def _snapshot(client, session, h, products: list[str]) -> dict:
 
 
 async def test_golden_no_extras(client, session, monkeypatch):
+    freeze(monkeypatch, _RECORDED)
     h = await _company(client, monkeypatch)
     products = await _every_door(client, h)
     got = json.loads(json.dumps(await _snapshot(client, session, h, products), sort_keys=True, default=str))
