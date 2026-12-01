@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "Payé en dehors de Stripe. Enregistrez le paiement dans Celerp.",
   "connectors.stripe_balance_unheld": "Payé en totalité ou en partie avec le solde créditeur du client dans Stripe, sans avoir correspondant dans Celerp. Imputez sur cette facture un avoir de ce montant.",
   "connectors.stripe_adopted_elsewhere": "Importé par une autre installation de Celerp",
+  "connectors.stripe_adopted_for_another_destination": "Importé pour une autre entreprise ou un autre document dans ce Celerp",
   "connectors.stripe_not_recorded": "Paiement Stripe non enregistré : {code}",
   "connectors.stripe_relisted": "Relire toutes les données depuis le {date} : la dernière synchronisation remonte à plus de 29 jours",
   "connectors.stripe_relisted_all": "Relire toutes les données : la dernière synchronisation remonte à plus de 29 jours",

@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "Đã thanh toán ngoài Stripe. Hãy ghi nhận khoản thanh toán trong Celerp.",
   "connectors.stripe_balance_unheld": "Đã được thanh toán toàn bộ hoặc một phần bằng số dư tín dụng của khách hàng trên Stripe nhưng không có phiếu ghi có tương ứng trong Celerp. Hãy cấn trừ hóa đơn này bằng phiếu ghi có với số tiền đó.",
   "connectors.stripe_adopted_elsewhere": "Đã được nhập bởi một bản cài đặt Celerp khác",
+  "connectors.stripe_adopted_for_another_destination": "Đã được nhập cho một công ty hoặc chứng từ khác trong Celerp này",
   "connectors.stripe_not_recorded": "Chưa ghi nhận khoản thanh toán Stripe: {code}",
   "connectors.stripe_relisted": "Đọc lại toàn bộ dữ liệu kể từ {date}: lần đồng bộ gần nhất đã cách đây hơn 29 ngày",
   "connectors.stripe_relisted_all": "Đọc lại toàn bộ dữ liệu: lần đồng bộ gần nhất đã cách đây hơn 29 ngày",

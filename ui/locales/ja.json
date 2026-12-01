@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "Stripe以外で支払われました。Celerpで入金を記録してください。",
   "connectors.stripe_balance_unheld": "顧客のStripeクレジット残高から全額または一部が支払われていますが、Celerpには対応するクレジットメモがありません。その金額のクレジットメモをこの請求書に充当してください。",
   "connectors.stripe_adopted_elsewhere": "別のCelerp環境でインポート済みです",
+  "connectors.stripe_adopted_for_another_destination": "このCelerpで別の会社またはドキュメントにインポート済みです",
   "connectors.stripe_not_recorded": "Stripeの支払いが記録されていません：{code}",
   "connectors.stripe_relisted": "{date}以降のすべてのデータを再取得します。前回の同期から29日を超えています",
   "connectors.stripe_relisted_all": "すべてのデータを再取得します。前回の同期から29日を超えています",

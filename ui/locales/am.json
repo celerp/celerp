@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "ከStripe ውጪ ተከፍሏል። ክፍያውን በCelerp ውስጥ ይመዝግቡ።",
   "connectors.stripe_balance_unheld": "ከደንበኛው የStripe የክሬዲት ቀሪ ሂሳብ ሙሉ በሙሉ ወይም በከፊል ተከፍሏል፤ ነገር ግን በCelerp ውስጥ የሚዛመድ የክሬዲት ማስታወሻ የለም። ለዚህ ደረሰኝ በዚያ መጠን የክሬዲት ማስታወሻ ያመልክቱ።",
   "connectors.stripe_adopted_elsewhere": "በሌላ የCelerp ጭነት ቀድሞ ገብቷል",
+  "connectors.stripe_adopted_for_another_destination": "በዚህ Celerp ውስጥ ለሌላ ኩባንያ ወይም ሰነድ ገብቷል",
   "connectors.stripe_not_recorded": "የStripe ክፍያ አልተመዘገበም፦ {code}",
   "connectors.stripe_relisted": "ከ{date} ጀምሮ ሁሉንም እንደገና አንብብ፤ ከመጨረሻው ማመሳሰል በኋላ ከ29 ቀናት በላይ ጊዜ አልፏል",
   "connectors.stripe_relisted_all": "ሁሉንም እንደገና አንብብ፤ ከመጨረሻው ማመሳሰል በኋላ ከ29 ቀናት በላይ ጊዜ አልፏል",

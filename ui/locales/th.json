@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "ชำระเงินนอก Stripe แล้ว ให้บันทึกการรับชำระเงินใน Celerp",
   "connectors.stripe_balance_unheld": "ชำระทั้งหมดหรือบางส่วนจากยอดเครดิต Stripe ของลูกค้า ซึ่งไม่มีใบลดหนี้ใน Celerp รองรับ ให้นำใบลดหนี้ตามจำนวนนั้นไปใช้กับใบแจ้งหนี้นี้",
   "connectors.stripe_adopted_elsewhere": "นำเข้าโดยการติดตั้ง Celerp อีกแห่งแล้ว",
+  "connectors.stripe_adopted_for_another_destination": "นำเข้าให้บริษัทหรือเอกสารอื่นใน Celerp นี้แล้ว",
   "connectors.stripe_not_recorded": "ยังไม่ได้บันทึกการชำระเงินจาก Stripe: {code}",
   "connectors.stripe_relisted": "อ่านข้อมูลทั้งหมดตั้งแต่ {date} ใหม่ เนื่องจากการซิงค์ครั้งล่าสุดผ่านไปเกิน 29 วันแล้ว",
   "connectors.stripe_relisted_all": "อ่านข้อมูลทั้งหมดใหม่ เนื่องจากการซิงค์ครั้งล่าสุดผ่านไปเกิน 29 วันแล้ว",

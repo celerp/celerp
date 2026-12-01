@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "Dibayar di luar Stripe. Catat pembayaran di Celerp.",
   "connectors.stripe_balance_unheld": "Dibayar seluruhnya atau sebagian menggunakan saldo kredit pelanggan di Stripe yang tidak memiliki nota kredit terkait di Celerp. Terapkan nota kredit sebesar jumlah tersebut ke faktur ini.",
   "connectors.stripe_adopted_elsewhere": "Diimpor oleh instalasi Celerp lain",
+  "connectors.stripe_adopted_for_another_destination": "Diimpor untuk perusahaan atau dokumen lain di Celerp ini",
   "connectors.stripe_not_recorded": "Pembayaran Stripe belum dicatat: {code}",
   "connectors.stripe_relisted": "Baca ulang seluruh data sejak {date}: sinkronisasi terakhir sudah lebih dari 29 hari yang lalu",
   "connectors.stripe_relisted_all": "Baca ulang seluruh data: sinkronisasi terakhir sudah lebih dari 29 hari yang lalu",

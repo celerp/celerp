@@ -143,7 +143,10 @@ def balance_move_skipped(move: dict[str, Any]) -> bool:
 
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
-_ADOPT_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere"}
+# adopted_for_another_destination: this installation imported it for another company or
+# document; it stays there and moves only by allocating it in the books.
+_ADOPT_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
+                  "adopted_for_another_destination": "connectors.stripe_adopted_for_another_destination"}
 _ADOPT_DONE = frozenset({"celerp_payment"})
 # Invoice states that import as a Celerp invoice (a draft is not one yet).
 _ISSUED = frozenset({"open", "paid", "uncollectible"})

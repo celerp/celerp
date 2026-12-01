@@ -936,14 +936,17 @@ async def test_invoice_payment_not_in_stripe_is_listed_with_its_reason(stripe_co
     await turned_on(co)
     outside = invoice("in_outside", number="EX-0301")
     outside["payments"]["data"] = []
-    co.relay.add(outside, invoice("in_else", number="EX-0302"))
+    co.relay.add(outside, invoice("in_else", number="EX-0302"), invoice("in_moved", number="EX-0303"))
     co.relay.adopt_answer["in_else"] = httpx.Response(
         409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
+    co.relay.adopt_answer["in_moved"] = httpx.Response(
+        409, json={"detail": {"code": "adopted_for_another_destination", "message": "elsewhere here"}})
     result = await sync(co)
     assert result.ok, reasons(result)
     why = {a["id"]: reason_text(a) for a in result.attention}
     assert why == {"in_outside": "Paid outside Stripe. Record the payment in Celerp.",
-                   "in_else": "Imported by another Celerp installation"}, result.attention
+                   "in_else": "Imported by another Celerp installation",
+                   "in_moved": "Imported for another company or document in this Celerp"}, result.attention
     assert await doc_of(co, "in_outside") is not None and await doc_of(co, "in_else") is not None
 
 

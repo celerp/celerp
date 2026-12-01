@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "Außerhalb von Stripe bezahlt. Erfassen Sie die Zahlung in Celerp.",
   "connectors.stripe_balance_unheld": "Ganz oder teilweise aus dem Stripe-Guthaben des Kunden bezahlt, für das in Celerp keine Gutschrift besteht. Wenden Sie eine Gutschrift über diesen Betrag auf diese Rechnung an.",
   "connectors.stripe_adopted_elsewhere": "Von einer anderen Celerp-Installation importiert",
+  "connectors.stripe_adopted_for_another_destination": "In diesem Celerp für ein anderes Unternehmen oder Dokument importiert",
   "connectors.stripe_not_recorded": "Stripe-Zahlung nicht erfasst: {code}",
   "connectors.stripe_relisted": "Alle Daten seit {date} erneut einlesen: Die letzte Synchronisierung liegt mehr als 29 Tage zurück",
   "connectors.stripe_relisted_all": "Alle Daten erneut einlesen: Die letzte Synchronisierung liegt mehr als 29 Tage zurück",

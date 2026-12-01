@@ -6753,6 +6753,7 @@
   "connectors.stripe_paid_outside": "Paid outside Stripe. Record the payment in Celerp.",
   "connectors.stripe_balance_unheld": "Paid wholly or in part from the customer's Stripe credit balance, which no credit memo in Celerp holds. Apply a credit memo for that amount to this invoice.",
   "connectors.stripe_adopted_elsewhere": "Imported by another Celerp installation",
+  "connectors.stripe_adopted_for_another_destination": "Imported for another company or document in this Celerp",
   "connectors.stripe_not_recorded": "Stripe payment not recorded: {code}",
   "connectors.stripe_relisted": "Re-read everything since {date}: the last sync was over 29 days ago",
   "connectors.stripe_relisted_all": "Re-read everything: the last sync was over 29 days ago",

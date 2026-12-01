@@ -6663,6 +6663,7 @@
   "connectors.stripe_paid_outside": "تم السداد خارج Stripe. سجّل الدفعة في Celerp.",
   "connectors.stripe_balance_unheld": "سُدد كله أو جزء منه من الرصيد الدائن للعميل لدى Stripe، ولا يوجد في Celerp إشعار دائن مقابل لهذا الرصيد. طبّق على هذه الفاتورة إشعارًا دائنًا بهذا المبلغ.",
   "connectors.stripe_adopted_elsewhere": "تم استيراده بواسطة تثبيت آخر من Celerp",
+  "connectors.stripe_adopted_for_another_destination": "تم استيراده لشركة أو مستند آخر في Celerp هذا",
   "connectors.stripe_not_recorded": "لم تُسجّل دفعة Stripe: {code}",
   "connectors.stripe_relisted": "إعادة قراءة جميع البيانات منذ {date}: مضى أكثر من 29 يومًا على آخر مزامنة",
   "connectors.stripe_relisted_all": "إعادة قراءة جميع البيانات: مضى أكثر من 29 يومًا على آخر مزامنة",
