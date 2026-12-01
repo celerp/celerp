@@ -263,7 +263,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         require_currency_code(entry.get("fx_currency"))
     company = await session.get(Company, company_id)
     settings = dict(company.settings or {}) if company is not None else {}
-    # One line means one thing: a positive amount on one side, the same side in the books'
+    # A person's line means one thing: a positive amount on one side, the same side in the books'
     # currency and in any currency it was typed in (_judge_line_rate, _judge_line_amounts).
     # The amounts as given are judged, then each is kept at its currency's precision, so
     # what is stored is what was checked; the entry
@@ -284,7 +284,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         if any(amount < 0 for amount in amounts.values()):
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_negative"))
         moving = {side for (_, side), amount in amounts.items() if amount > 0}
-        if len(moving) > 1:
+        if judged and len(moving) > 1:
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_both_sides"))
         if judged and moving:
             _judge_line_amounts(entry, amounts, moving.pop(), base, where)

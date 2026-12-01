@@ -254,3 +254,112 @@ async def test_a_reversal_follows_the_original_lines_after_the_account_changes(
     firm_side = [je for je in (await _journals(real_engine, firm_company)).values()
                  if je.get("memo") == "Reversal of Accrue audit fee"]
     assert [je["status"] for je in firm_side] == ["posted"]
+
+
+# A journal an older release posted and synced past today's ceiling (money.MAX_AMOUNT): every
+# correction of it copies what was posted, so it is taken in both companies; a new amount past
+# the ceiling is still refused where it is posted.
+_HISTORICAL = 2e15
+
+
+async def _stored_before(engine, company_id: str, je_id: str, line=None) -> None:
+    """``je_id`` in ``company_id`` as an older release stored it: each moving side at
+    _HISTORICAL, then through ``line`` when given."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
+
+    async with maker(engine)() as s:
+        row = await s.get(Projection, (uuid.UUID(company_id), je_id))
+        older = [{**e, **{side: _HISTORICAL for side in ("debit", "credit") if e.get(side)}}
+                 for e in row.state["entries"]]
+        row.state = {**row.state, "entries": [line(e) for e in older] if line else older}
+        flag_modified(row, "state")
+        await s.commit()
+
+
+async def _synced(client_company: str, credential: str) -> None:
+    results = await _two_way(client_company, credential)
+    for name, result in results.items():
+        assert result.ok, (name, result.errors)
+        assert result.attention == [], (name, result.attention)
+
+
+def _figures(je: dict) -> list[tuple]:
+    return sorted((e.get("debit") or 0.0, e.get("credit") or 0.0, e.get("fx_debit"), e.get("fx_credit"))
+                  for e in je["entries"])
+
+
+def _against_euro(entry: dict) -> dict:
+    """A line an older release kept with its foreign amount on the other side."""
+    if entry.get("debit"):
+        return {**entry, "fx_currency": "EUR", "fx_credit": 1e15}
+    return entry
+
+
+@pytest.mark.parametrize("line", [None, _against_euro], ids=["past-ceiling", "contradictory-direction"])
+async def test_a_historical_firm_journal_is_reversed_undone_and_voided_in_both_companies(
+        real_client, real_engine, monkeypatch, line):
+    """The firm's journal, posted and synced under an older release's rules, is reversed by the
+    client, the reversal undone, then the journal voided by the firm: each step reaches the other
+    company with the posted figures, and syncing again changes nothing."""
+    tok, firm_tok, client_company, firm_company, credential, firm_je, local, _ = await _start(
+        real_client, real_engine, monkeypatch)
+    await _stored_before(real_engine, firm_company, firm_je, line)
+    await _stored_before(real_engine, client_company, local, line)
+    posted = _figures((await _journals(real_engine, firm_company))[firm_je])
+
+    reversal = await _reverse(real_client, tok, local)
+    assert reversal.status_code == 200, reversal.text
+    await _synced(client_company, credential)
+    firm = await _journals(real_engine, firm_company)
+    [taken] = [je for je in firm.values() if je.get("reverses") == firm_je]
+    assert taken["status"] == "posted"
+    swapped = sorted((c, d, fc, fd) for d, c, fd, fc in posted)
+    assert _figures(taken) == swapped
+
+    undo = await _reverse(real_client, tok, reversal.json()["je_id"])
+    assert undo.status_code == 200, undo.text
+    await _synced(client_company, credential)
+    assert (await _void(real_client, firm_tok, firm_je)).status_code == 200, "an undone reversal frees the journal"
+    await _synced(client_company, credential)
+    assert (await _journals(real_engine, client_company))[local]["status"] == "void"
+
+    settled = (await _journals(real_engine, client_company), await _journals(real_engine, firm_company))
+    for _ in range(2):
+        await _synced(client_company, credential)
+    assert (await _journals(real_engine, client_company), await _journals(real_engine, firm_company)) == settled
+
+
+async def test_a_historical_client_journal_is_voided_in_both_companies(real_client, real_engine, monkeypatch):
+    """The client's journal, posted and synced under an older release's rules, is voided by the
+    client: the void reaches the firm's copy."""
+    tok, firm_tok, client_company, credential, _ = await _pair_journals(real_client, real_engine)
+    firm_company = _company_of(firm_tok)
+    _route_to_app(monkeypatch, [])
+    mine = await _post_journal(real_client, tok, ADJUSTED, 100.0, "Owner drawings")
+    await _synced(client_company, credential)
+    [copy] = [eid for eid, je in (await _journals(real_engine, firm_company)).items()
+              if (je.get("peer_source") or {}).get("journal") == mine]
+    await _stored_before(real_engine, client_company, mine)
+    await _stored_before(real_engine, firm_company, copy)
+
+    assert (await _void(real_client, tok, mine)).status_code == 200
+    await _synced(client_company, credential)
+    assert (await _journals(real_engine, firm_company))[copy]["status"] == "void"
+
+
+async def test_a_client_journal_past_the_ceiling_is_new_at_the_firm_and_refused(
+        real_client, real_engine, monkeypatch):
+    """A client journal stored past the ceiling and never sent is a new posting in the firm's
+    books: the firm refuses it and posts nothing."""
+    tok, firm_tok, client_company, credential, _ = await _pair_journals(real_client, real_engine)
+    firm_company = _company_of(firm_tok)
+    _route_to_app(monkeypatch, [])
+    await _two_way(client_company, credential)
+    mine = await _post_journal(real_client, tok, ADJUSTED, 100.0, "Owner drawings")
+    await _stored_before(real_engine, client_company, mine)
+    results = await _two_way(client_company, credential)
+    assert not results["journals_out"].ok or results["journals_out"].attention
+    assert not [je for je in (await _journals(real_engine, firm_company)).values()
+                if (je.get("peer_source") or {}).get("journal") == mine]

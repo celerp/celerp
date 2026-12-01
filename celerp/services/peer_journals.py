@@ -29,7 +29,7 @@ from celerp.importers.results import keyed_reason, message_text
 from celerp.models.company import Company
 from celerp.models.company_peer import CompanyPeerDelivery, CompanyPeerIdentity
 from celerp.models.projections import Projection
-from celerp.schemas.numbers import FiniteFloat, LineFigure
+from celerp.schemas.numbers import LineFigure
 from celerp.services import journal_reversals, peer_access, peer_accounts, peer_attention
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
@@ -241,13 +241,14 @@ async def lock_feed(session: AsyncSession, ctx) -> dict:
 class _Line(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account: str = Field(min_length=1, max_length=64)
-    debit: FiniteFloat = Field(ge=0)
-    credit: FiniteFloat = Field(ge=0)
+    # A line's figures are judged where it is posted (numbers.LineFigure): a new line at the
+    # journal boundary, a reversal against the posting it reverses here.
+    debit: LineFigure = Field(ge=0)
+    credit: LineFigure = Field(ge=0)
     contact: str | None = Field(default=None, max_length=512)
-    fx_debit: FiniteFloat | None = None
-    fx_credit: FiniteFloat | None = None
+    fx_debit: LineFigure | None = None
+    fx_credit: LineFigure | None = None
     fx_currency: str | None = Field(default=None, max_length=3)
-    # A rate is judged where the line is posted, as every journal rate is (numbers.LineFigure).
     fx_rate: LineFigure | None = None
 
 
