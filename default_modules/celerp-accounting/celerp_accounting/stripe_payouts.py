@@ -190,9 +190,10 @@ async def record_stripe_balance_move(company_id: str, move: dict,
     missing amount is never guessed into an account: ("listed", day, missing, fee) for a person
     to record, with missing in minor units signed as the bank should move and fee the part of it
     that is the move's fee not yet in the books (0 for none). A listed fee whose source is in the
-    books is asked of the person once (auto_je.ask_about_fee), so no notice asks for it again;
-    one whose source has not posted is not asked (fee 0 unless someone asked already), so its
-    fee report can still book it; ("told", day, missing, fee)
+    books, with nothing recorded by hand for the move yet, is asked of the person once
+    (auto_je.ask_about_fee), so no notice asks for it again; one whose source has not posted
+    is not asked here (fee 0 unless someone asked already), so its fee report can still book
+    it, and is asked when a person marks the whole listed amount recorded; ("told", day, missing, fee)
     when a notice asked for it first, so the listing names the fee as the notice's. *recorded* (minor
     units, signed the same way) is what a person already recorded by hand for it when they
     marked it reconciled: the books hold that too, and with it nothing posts, so a source
@@ -237,10 +238,13 @@ async def record_stripe_balance_move(company_id: str, move: dict,
             asked = await fee_asked(session, cid, tid) if fee else None
 
             async def listed(missing: int) -> tuple[str, str, int, int]:
-                # A move whose source is not in the books yet asks nothing of its fee: its
-                # fee report may still book it once the source posts. It names only a fee
-                # someone already asked about.
-                by = (await ask_about_fee(session, cid, tid, "listing") if sources is not None
+                # The fee is asked here only when the listing shows it as a line of its own:
+                # the source is in the books and the person has recorded nothing for the move
+                # yet. A move whose source is not in the books lists its whole amount, so its
+                # fee report may still book the fee once the source posts; a person asked for
+                # that whole is asked the fee when they mark it (ask_about_fee from the mark).
+                # Otherwise the listing names only a fee someone already asked about.
+                by = (await ask_about_fee(session, cid, tid, "listing") if sources is not None and not recorded
                       else asked) if fee else None
                 await session.commit()
                 return ("told" if by == "notice" else "listed"), day, missing, fee if by else 0

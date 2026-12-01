@@ -1019,7 +1019,13 @@ async def _set_stripe_balance_move_reconciled(
     session: AsyncSession, company_id, txn_id: str, signature: str | None,
 ) -> dict:
     """Mark (signature) or unmark (None) a Stripe balance move the sync listed for a person
-    to record. The list is the only place the mark lives: nothing was posted for the move."""
+    to record. The list is the only place the mark lives: nothing was posted for the move.
+    A mark says the person recorded what the listing showed, which held the move's fee
+    either as a line of its own or inside the whole amount, so the fee counts as asked of
+    them (auto_je.ask_about_fee, nothing when it is in the books) in the same transaction:
+    no notice asks for it again and its fee report does not book it a second time."""
+    from celerp.services.auto_je import ask_about_fee
+
     not_listed = refusal("connectors.stripe_balance_not_listed",
                          "This Stripe balance move is not waiting to be marked reconciled. "
                          "Select Try again to see where it stands.")
@@ -1027,6 +1033,8 @@ async def _set_stripe_balance_move_reconciled(
         session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed,
     )
+    if signature is not None and int((entry.get("move") or {}).get("fee") or 0):
+        await ask_about_fee(session, uuid.UUID(str(company_id)), txn_id, "listing")
     await session.commit()
     return {"entry": entry}
 

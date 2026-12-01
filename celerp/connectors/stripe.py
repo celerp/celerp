@@ -84,7 +84,7 @@ _BALANCE_THEN_MARK = "connectors.stripe_balance_then_mark"
 _NO_BALANCE_EFFECT = frozenset({"payout_minimum_balance_hold", "payment_network_reserve_hold"})
 # What a listed or refused balance move keeps of Stripe's record, so a retry needs no Stripe
 # read (a balance transaction never changes once created).
-_MOVE_FIELDS = ("id", "type", "amount", "net", "currency", "created", "source", "payment_intent")
+_MOVE_FIELDS = ("id", "type", "amount", "net", "fee", "currency", "created", "source", "payment_intent")
 
 
 def _move_entry(was: dict[str, Any], move: dict[str, Any], *, failed: dict | str | None = None,

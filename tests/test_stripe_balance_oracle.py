@@ -264,6 +264,11 @@ class World:
         r = await self.client.post(f"/connectors/stripe/balance-moves/{entry['id']}/reconciled",
                                    headers=self.headers, json={"signature": entry["signature"]})
         assert r.status_code == 200, r.text
+        reasons = entry["reason"] if isinstance(entry["reason"], list) else [entry["reason"]]
+        if entry["move"].get("fee"):
+            # A whole listed amount holds the move's fee: marking it recorded answers that ask.
+            self.fee_asked.setdefault(entry["id"], set()).update(
+                line["message_key"] for line in reasons if line.get("message_key") in RECORD_LISTED)
         self.log.append(f"mark {entry['id']} {missing}")
 
     @property
