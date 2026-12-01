@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "Chỉ có thể lấy tệp đính kèm cho lần chuyển đổi từ Xero.",
   "migration.xero_att_not_imported": "Lấy tệp đính kèm sau khi quá trình nhập hoàn tất.",
   "migration.xero_att_daily_limit": "Đã đạt giới hạn hằng ngày của Xero. Việc lấy sẽ tiếp tục khi giới hạn được đặt lại.",
-  "migration.xero_read_refused": "Xero không chia sẻ {part} với người dùng Xero đã đăng nhập. Hãy nhờ quản trị viên của tổ chức trong Xero cấp quyền truy cập cho người dùng đó. Celerp hỏi lại sau mỗi 5 phút và giữ những gì đã đọc cho đến khi bạn dừng việc đọc hoặc quyền truy cập Xero hết hạn.",
-  "migration.xero_read_blocked": "Celerp không đọc được {part} từ Xero ({detail}). Celerp hỏi lại sau mỗi 5 phút và giữ những gì đã đọc cho đến khi bạn dừng việc đọc hoặc quyền truy cập Xero hết hạn. Nếu lỗi này tiếp diễn, hãy cập nhật Celerp.",
+  "migration.xero_read_refused": "Xero không chia sẻ {part} với người dùng Xero đã đăng nhập, nên Celerp đã dừng việc đọc. Hãy nhờ quản trị viên của tổ chức trong Xero cấp quyền cho người dùng đó, rồi bắt đầu lại bằng nút bên dưới.",
+  "migration.xero_read_blocked": "Celerp không đọc được {part} từ Xero ({detail}), nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
   "migration.xero_att_ended": "Phiên đăng nhập Xero đã kết thúc. Lấy lại để nhận liên kết đăng nhập mới.",
   "migration.xero_att_not_imported_doc": "Tài liệu này chưa được nhập vào Celerp.",
   "migration.xero_att_doc_gone": "{file}: tài liệu không còn tồn tại trong Celerp.",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "Tệp công ty QuickBooks không ghi số dư cho các tài khoản này, nên Celerp không thể đối chiếu các bản ghi của chúng: {accounts}. Trong QuickBooks, hãy chọn File > Utilities > Rebuild Data, sau đó lưu một bản sao lưu mới và tải lên lại.",
   "migration.err_source_document_number_repeated": "{source} có nhiều hơn một chứng từ mang số {number} cho {contact}, và không có gì trong tệp phân biệt chúng, nên Celerp không thể biết sổ nhật ký, các dòng hoặc khoản thanh toán nào thuộc về chứng từ nào. Trong {source}, hãy đổi số của một trong số đó, rồi tải lên bản sao lưu hoặc tệp xuất mới. Nếu {source} không cho phép, hãy hỏi trên GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_source_record_number_repeated": "{source} có nhiều hơn một bản ghi mang số {number}, và các bút toán cùng dòng kho của nó chỉ gọi bản ghi theo số, nên Celerp không thể biết dòng nào thuộc về bản ghi nào. Trong {source}, hãy đặt số khác cho một trong số đó, rồi tải lên bản sao lưu mới. Nếu {source} không cho phép, hãy hỏi trên GitHub Issues (https://github.com/celerp/celerp/issues).",
-  "migration.express_line_account_note": "Express không ghi lại tài khoản mà từng dòng của các hóa đơn này được hạch toán, và bút toán của chúng dùng nhiều hơn một tài khoản. Mỗi dòng hiển thị tài khoản mà bút toán của nó hạch toán nhiều nhất. Sổ cái vẫn giữ mọi tài khoản đúng như Express đã hạch toán."
+  "migration.express_line_account_note": "Express không ghi lại tài khoản mà từng dòng của các hóa đơn này được hạch toán, và bút toán của chúng dùng nhiều hơn một tài khoản. Mỗi dòng hiển thị tài khoản mà bút toán của nó hạch toán nhiều nhất. Sổ cái vẫn giữ mọi tài khoản đúng như Express đã hạch toán.",
+  "migration.xero_read_unusable": "Xero gửi {part} ở dạng Celerp không đọc được, nên Celerp đã dừng việc đọc thay vì bỏ sót bản ghi. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
+  "migration.xero_read_no_answer": "Xero hoặc relay Celerp không trả lời trong {hours} giờ khi đọc {part}, nên Celerp đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới khi Xero hoạt động trở lại.",
+  "migration.xero_att_import_ended": "Lần nhập không còn ở trạng thái hoàn tất, nên Celerp đã dừng đính kèm tệp. Các tệp đã đính kèm vẫn được giữ. Hãy hoàn tất lần nhập, rồi bắt đầu lại bằng nút bên dưới."
 }

@@ -69,9 +69,13 @@ PAGE_SIZE = 100  # Xero's page size for its paged lists
 ATTACHMENTS, SNAPSHOT = "attachments", "snapshot"
 SNAPSHOT_FILE = "xero-snapshot.json"
 LIVE = ("signing_in", "fetching", "waiting")
+# Import statuses that move on by themselves to finished or ended.
+_RUN_MOVING = (MigrationStatus.PREPARING.value, MigrationStatus.READY.value, MigrationStatus.RUNNING.value,
+               MigrationStatus.RECONCILING.value, MigrationStatus.CANCEL_REQUESTED.value)
 OPEN = (*LIVE, "confirming")  # holds Xero access at the relay; "confirming" waits for the owner
 LOOP_S = 60
 RETRY_S = 300
+RETRY_LIMIT = 36  # failures that may pass, in a row, before the read ends: 3 hours
 DOWNLOAD_S = 120
 SALES_TYPES = ("ACCREC", "ACCRECCREDIT")
 
@@ -474,15 +478,17 @@ class _Fetch:
         raise _Pause
 
     async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35,
-                    refusable: bool = False) -> httpx.Response:
-        """One read through the relay. A Xero limit pauses the fetch until it resets; a
-        refusal the relay explains ends it with that reason; a 403 is returned when
-        *refusable*; a failure that may pass (no answer, 5xx) retries later; any other
-        refusal waits with the reason shown (refused)."""
+                    refusable: bool = False) -> httpx.Response | None:
+        """One read through the relay, and the one place an answer is classed. A Xero limit
+        pauses the fetch until it resets; a failure that may pass by itself (no answer, a 5xx)
+        is asked again (retry_later); a refusal the relay explains (sign-in, access ended)
+        ends the fetch with that reason; any other answer that is not a 200 is a refusal
+        asking again will not lift (refused). None when Xero refused a part the snapshot may
+        go without (*refusable*)."""
         try:
             response = await cloud_entitlement.authenticated_request("GET", path, params=params, total_s=total_s)
         except (httpx.HTTPError, TimeoutError):
-            await self.retry_later()
+            await self.retry_later(path)
         if response is None or response.status_code == 401:
             await self.fail(t("migration.xero_att_account_needed"), "sign_in")
         if response.status_code == 429:
@@ -496,35 +502,59 @@ class _Fetch:
         if response.status_code in (404, 409):
             await self.fail(t("migration.xero_snapshot_not_granted") if self.snapshot
                             else _detail(response) or t("migration.xero_att_ended"))
-        if response.status_code == 403 and refusable:
-            return response
         if response.status_code >= 500:
-            await self.retry_later()
+            await self.retry_later(path)
+        if response.status_code == 403:
+            await self.refused(path, t("migration.xero_read_refused", part=_part(path)), skippable=refusable)
+            return None
         if response.status_code != 200:
-            await self.refused(path, response)
+            await self.refused(path, t("migration.xero_read_blocked", part=_part(path),
+                                       detail=_detail(response) or response.status_code))
+        self.progress.pop("retries", None)
         return response
 
-    async def refused(self, path: str, response: httpx.Response) -> None:
-        """A refusal that asking again will not lift by itself (Xero 403: the signed-in
-        user may not see that part; a relay 4xx): the page shows it with what to do, and
-        the fetch keeps what it read and asks again later, until the owner stops it or
-        the Xero access ends."""
-        segments = path.partition("/api/")[2].split("/")
-        part = "/".join(segments[:2] if segments[0] == "Reports" else segments[:1]) or "Xero"
-        error = t("migration.xero_read_refused", part=part) if response.status_code == 403 \
-            else t("migration.xero_read_blocked", part=part, detail=_detail(response) or response.status_code)
-        await self.save(status="waiting", error=error, next_attempt_at=self.now + timedelta(seconds=RETRY_S))
-        raise _Pause
+    async def read(self, path: str, params: dict | None = None, *, records: str | None = None,
+                   refusable: bool = False) -> dict | None:
+        """The JSON object one read gave (relay). A 200 Celerp cannot use (not JSON, not an
+        object, or without the *records* list asked for) is missing evidence, never no records:
+        it is refused. None when Xero refused a part the snapshot may go without."""
+        response = await self.relay(path, params, refusable=refusable)
+        if response is None:
+            return None
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or (records is not None and collection(records, body) is None):
+            await self.refused(path, t("migration.xero_read_unusable", part=_part(path)))
+        return body
 
-    async def retry_later(self) -> None:
-        await self.save(next_attempt_at=self.now + timedelta(seconds=RETRY_S))
+    async def refused(self, path: str, message: str, *, skippable: bool = False) -> None:
+        """The one end of a read that asking again will not lift by itself. A part the snapshot
+        may go without (*skippable*: Xero refusing Overpayments or Prepayments) is recorded as
+        not readable and the read goes on to the next part. Any other ends the fetch (fail)
+        with *message*, which names the part, why and what to do; Xero is not asked again."""
+        if skippable and self.snapshot:
+            self.progress["unreadable"] = [*self.progress.get("unreadable", []), _part(path)]
+            return
+        await self.fail(message)
+
+    async def retry_later(self, path: str) -> None:
+        """A failure that may pass by itself: ask again in RETRY_S, at most RETRY_LIMIT times in
+        a row; then the read ends (refused) saying how long it waited."""
+        tries = int(self.progress.get("retries", 0)) + 1
+        if tries > RETRY_LIMIT:
+            await self.refused(path, t("migration.xero_read_no_answer", part=_part(path),
+                                       hours=RETRY_S * RETRY_LIMIT // 3600))
+        self.progress["retries"] = tries
+        await self.save(progress=self.progress, next_attempt_at=self.now + timedelta(seconds=RETRY_S))
         raise _Pause
 
     async def signing_in(self) -> bool:
         """Whether the owner has signed in; a sign-in that failed or ran out ends the fetch."""
         if not self.cloud_id:
             await self.fail(t("migration.xero_att_ended"))
-        fetch = (await self.relay(f"/xero-attachments/{self.cloud_id}")).json()
+        fetch = await self.read(f"/xero-attachments/{self.cloud_id}")
         status = fetch.get("status")
         if status == "connected":
             organisation, tenant = str(fetch.get("organisation") or "")[:200], str(fetch.get("tenant_id") or "")[:64]
@@ -538,7 +568,7 @@ class _Fetch:
                                       bound=self.bound_organisation or "Xero"))
             # The owner sees the organisation and starts the fetch (confirm).
             await self.save(status="confirming", organisation=organisation, tenant_id=tenant, error="",
-                            next_attempt_at=None)
+                            progress=self.progress, next_attempt_at=None)
             return False
         if status == "signing_in":
             return False
@@ -561,8 +591,8 @@ class _Fetch:
         kind_index, page = int(self.progress.get("kind", 0)), int(self.progress.get("page", 1))
         while kind_index < len(KINDS):
             kind = KINDS[kind_index]
-            rows = (await self.relay(f"/xero-attachments/{self.cloud_id}/api/{kind}",
-                                     {"page": page})).json().get(kind) or []
+            rows = collection(kind, await self.read(f"/xero-attachments/{self.cloud_id}/api/{kind}",
+                                                    {"page": page}, records=kind))
             if not rows:
                 kind_index, page = kind_index + 1, 1
             else:
@@ -632,21 +662,14 @@ class _Fetch:
             if params is None:
                 index, value = index + 1, None
                 continue
-            response = await self.relay(f"/xero-attachments/{self.cloud_id}/api/{resource}", params,
-                                        refusable=resource in REFUSABLE)
-            if response.status_code == 403:
-                self.progress["unreadable"] = [*self.progress.get("unreadable", []), resource]
+            body = await self.read(f"/xero-attachments/{self.cloud_id}/api/{resource}", params,
+                                   records=resource, refusable=resource in REFUSABLE)
+            if body is None:  # refused, and the snapshot may go without it
                 index, value = index + 1, None
                 self.progress["cursor"] = {"index": index, "value": value}
                 if not await self.save(progress=self.progress, next_attempt_at=None):
                     return
                 continue
-            try:
-                body = response.json()
-            except ValueError:
-                body = None
-            if collection(resource, body) is None:  # no list is missing evidence, never no records
-                await self.retry_later()
             reads = int(self.progress.get(resource, 0)) + 1
             await self.store(_part_name(resource, reads), {"params": params, "body": body})
             value = self._next(resource, value, body)
@@ -724,8 +747,8 @@ class _Fetch:
             if not await self.still_live():
                 raise _Pause
             doc_id = _document_id(kind, doc)
-            listed = (await self.relay(f"/xero-attachments/{self.cloud_id}/api/{kind}/{doc_id}/Attachments")
-                      ).json().get("Attachments") or []
+            listed = collection("Attachments", await self.read(
+                f"/xero-attachments/{self.cloud_id}/api/{kind}/{doc_id}/Attachments", records="Attachments"))
             files = [f for f in listed if isinstance(f, dict) and f.get("AttachmentID")]
             if not files:
                 continue
@@ -792,11 +815,13 @@ class _Fetch:
             # file between storing and linking it; a busy run is tried again next round.
             if not await _try_xact_lock(s, self.run_id):
                 await s.rollback()
-                await self.retry_later()
+                raise _Pause  # held only for one transaction: the next round finds it free
             run_status = await s.scalar(select(MigrationRun.status).where(MigrationRun.id == self.run_id))
             if run_status not in (MigrationStatus.READY_TO_FINALIZE.value, MigrationStatus.COMPLETED.value):
                 await s.rollback()
-                await self.retry_later()
+                if run_status in _RUN_MOVING:
+                    raise _Pause  # the import is running again: files attach once it is finished
+                await self.fail(t("migration.xero_att_import_ended"))
             if await find_event_by_idempotency(s, self.company_id, key) is not None:
                 return None
             if await s.get(Projection, {"company_id": self.company_id, "entity_id": entity_id}) is None:
@@ -828,6 +853,12 @@ class _Fetch:
             await s.commit()
         if done:
             await close_at_relay(self.cloud_id)
+
+
+def _part(path: str) -> str:
+    """The part of Xero a relay path reads: a resource, or a report by its name."""
+    segments = path.partition("/api/")[2].split("/")
+    return "/".join(segments[:2] if segments[0] == "Reports" else segments[:1]) or "Xero"
 
 
 def _part_name(resource: str, n: int) -> str:

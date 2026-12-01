@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "Os anexos só podem ser buscados em uma migração do Xero.",
   "migration.xero_att_not_imported": "Busque os anexos quando a importação terminar.",
   "migration.xero_att_daily_limit": "O limite diário do Xero foi atingido. A busca continua quando ele for redefinido.",
-  "migration.xero_read_refused": "O Xero não compartilha {part} com o usuário do Xero que entrou. Peça a um administrador da organização no Xero que dê acesso a esse usuário. O Celerp pergunta de novo a cada 5 minutos e guarda o que já leu até você parar a leitura ou o acesso ao Xero terminar.",
-  "migration.xero_read_blocked": "O Celerp não conseguiu ler {part} do Xero ({detail}). O Celerp pergunta de novo a cada 5 minutos e guarda o que já leu até você parar a leitura ou o acesso ao Xero terminar. Se isso continuar, atualize o Celerp.",
+  "migration.xero_read_refused": "O Xero não partilha {part} com o utilizador do Xero que iniciou sessão, por isso o Celerp parou a leitura. Peça a um administrador da organização no Xero que dê acesso a esse utilizador e recomece com o botão abaixo.",
+  "migration.xero_read_blocked": "O Celerp não conseguiu ler {part} do Xero ({detail}) e parou a leitura. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp.",
   "migration.xero_att_ended": "O login no Xero terminou. Busque novamente para obter um novo link de login.",
   "migration.xero_att_not_imported_doc": "Este documento não foi importado para o Celerp.",
   "migration.xero_att_doc_gone": "{file}: o documento não existe mais no Celerp.",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "O arquivo da empresa do QuickBooks não informa um saldo para estas contas, por isso o Celerp não consegue conferir os registros delas com ele: {accounts}. No QuickBooks, escolha File > Utilities > Rebuild Data, depois salve um novo backup e envie-o novamente.",
   "migration.err_source_document_number_repeated": "{source} tem mais de um documento numerado {number} para {contact}, e nada no arquivo os diferencia, então o Celerp não pode saber a qual pertence cada lançamento, linha ou pagamento. No {source}, dê a um deles outro número e depois envie um novo backup ou exportação. Se o {source} não permitir, pergunte no GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_source_record_number_repeated": "{source} tem mais de um registro com o número {number}, e seus lançamentos e linhas de estoque identificam um registro apenas pelo número, então o Celerp não consegue saber quais pertencem a cada um. No {source}, dê outro número a um deles e envie um novo backup. Se o {source} não permitir, pergunte no GitHub Issues (https://github.com/celerp/celerp/issues).",
-  "migration.express_line_account_note": "O Express não registra em qual conta cada linha destas faturas foi lançada, e seus lançamentos usam mais de uma. Cada linha mostra a conta em que seu lançamento lançou mais. O razão geral continua trazendo cada conta exatamente como o Express a lançou."
+  "migration.express_line_account_note": "O Express não registra em qual conta cada linha destas faturas foi lançada, e seus lançamentos usam mais de uma. Cada linha mostra a conta em que seu lançamento lançou mais. O razão geral continua trazendo cada conta exatamente como o Express a lançou.",
+  "migration.xero_read_unusable": "O Xero enviou {part} num formato que o Celerp não consegue ler, por isso o Celerp parou a leitura em vez de perder registos. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp.",
+  "migration.xero_read_no_answer": "O Xero ou o relay do Celerp não respondeu durante {hours} horas ao ler {part}, por isso o Celerp parou a leitura. Recomece com o botão abaixo quando o Xero estiver a funcionar.",
+  "migration.xero_att_import_ended": "A importação já não está concluída, por isso o Celerp deixou de anexar ficheiros. Os ficheiros já anexados ficam. Conclua a importação e recomece com o botão abaixo."
 }

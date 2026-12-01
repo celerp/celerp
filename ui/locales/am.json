@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "አባሪዎች ሊመጡ የሚችሉት ከXero ለሚደረግ ፍልሰት ብቻ ነው።",
   "migration.xero_att_not_imported": "ማስመጣቱ ካለቀ በኋላ አባሪዎችን ያምጡ።",
   "migration.xero_att_daily_limit": "የXero ዕለታዊ ገደብ ደርሷል። ገደቡ ሲታደስ ማምጣቱ ይቀጥላል።",
-  "migration.xero_read_refused": "Xero {part}ን ለገባው የXero ተጠቃሚ አያጋራም። በXero ውስጥ ያለውን የድርጅቱን አስተዳዳሪ ለዚያ ተጠቃሚ መዳረሻ እንዲሰጥ ይጠይቁ። Celerp በየ5 ደቂቃው እንደገና ይጠይቃል፣ ንባቡን እስኪያቆሙ ወይም የXero መዳረሻ እስኪያበቃ ድረስ ያነበበውን ይይዛል።",
-  "migration.xero_read_blocked": "Celerp {part}ን ከXero ማንበብ አልቻለም ({detail})። Celerp በየ5 ደቂቃው እንደገና ይጠይቃል፣ ንባቡን እስኪያቆሙ ወይም የXero መዳረሻ እስኪያበቃ ድረስ ያነበበውን ይይዛል። ይህ መከሰቱን ከቀጠለ Celerpን ያዘምኑ።",
+  "migration.xero_read_refused": "Xero {part}ን ለገባው የXero ተጠቃሚ አያጋራም፤ ስለዚህ Celerp ንባቡን አቁሟል። በXero ውስጥ ያለ የድርጅቱ አስተዳዳሪ ለዚያ ተጠቃሚ መዳረሻ እንዲሰጥ ይጠይቁ፤ ከዚያ ከታች ባለው አዝራር እንደገና ይጀምሩ።",
+  "migration.xero_read_blocked": "Celerp {part}ን ከXero ማንበብ አልቻለም ({detail})፤ ስለዚህ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።",
   "migration.xero_att_ended": "የXero መግቢያ አብቅቷል። ለአዲስ የመግቢያ አገናኝ እንደገና ያምጡ።",
   "migration.xero_att_not_imported_doc": "ይህ ሰነድ ወደ Celerp አልገባም።",
   "migration.xero_att_doc_gone": "{file}: ሰነዱ ከእንግዲህ በCelerp ውስጥ የለም።",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "የQuickBooks ኩባንያ ፋይሉ ለእነዚህ ሂሳቦች ቀሪ ሂሳብ አይገልጽም፤ ስለዚህ Celerp መዝገቦቻቸውን ከእሱ ጋር ሊፈትሽ አይችልም፦ {accounts}። በQuickBooks ውስጥ File > Utilities > Rebuild Data ይምረጡ፣ ከዚያ አዲስ ምትኬ ያስቀምጡና እንደገና ይስቀሉት።",
   "migration.err_source_document_number_repeated": "{source} ለ{contact} በ{number} ቁጥር ከአንድ በላይ ሰነድ ይዟል፣ እና በፋይሉ ውስጥ የትኛው የትኛው እንደሆነ የሚለይ ነገር የለም፣ ስለዚህ Celerp የትኛው ጆርናል፣ መስመር ወይም ክፍያ የየትኛው ሰነድ እንደሆነ ማወቅ አይችልም። በ{source} ውስጥ ለአንደኛው ሌላ ቁጥር ይስጡ፣ ከዚያም አዲስ ምትኬ ወይም ወጪ ይስቀሉ። {source} ይህን የማይፈቅድ ከሆነ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
   "migration.err_source_record_number_repeated": "{source} ቁጥር {number} ያለው ከአንድ በላይ መዝገብ ይዟል፣ መዝገቦቹና የክምችት መስመሮቹ መዝገብን በቁጥሩ ብቻ ስለሚጠሩ Celerp የትኛው የማን እንደሆነ መለየት አይችልም። በ{source} ውስጥ ለአንዱ ሌላ ቁጥር ይስጡት፣ ከዚያ አዲስ ምትኬ ይስቀሉ። {source} ካልፈቀደ፣ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
-  "migration.express_line_account_note": "Express የእነዚህ ደረሰኞች እያንዳንዱ መስመር በየትኛው ሂሳብ እንደተመዘገበ አይመዘግብም፣ መዝገቦቻቸውም ከአንድ በላይ ሂሳብ ይጠቀማሉ። እያንዳንዱ መስመር መዝገቡ በብዛት የመዘገበበትን ሂሳብ ያሳያል። ዋናው መዝገብ አሁንም እያንዳንዱን ሂሳብ Express እንደመዘገበው በትክክል ይይዛል።"
+  "migration.express_line_account_note": "Express የእነዚህ ደረሰኞች እያንዳንዱ መስመር በየትኛው ሂሳብ እንደተመዘገበ አይመዘግብም፣ መዝገቦቻቸውም ከአንድ በላይ ሂሳብ ይጠቀማሉ። እያንዳንዱ መስመር መዝገቡ በብዛት የመዘገበበትን ሂሳብ ያሳያል። ዋናው መዝገብ አሁንም እያንዳንዱን ሂሳብ Express እንደመዘገበው በትክክል ይይዛል።",
+  "migration.xero_read_unusable": "Xero {part}ን Celerp ሊያነበው በማይችል ቅርጸት ልኳል፤ ስለዚህ Celerp መዝገቦችን ከማጣት ይልቅ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።",
+  "migration.xero_read_no_answer": "{part} በሚነበብበት ጊዜ Xero ወይም የCelerp ማስተላለፊያ ለ{hours} ሰዓታት መልስ አልሰጠም፤ ስለዚህ Celerp ንባቡን አቁሟል። Xero ሲሰራ ከታች ባለው አዝራር እንደገና ይጀምሩ።",
+  "migration.xero_att_import_ended": "ማስመጣቱ ከእንግዲህ የተጠናቀቀ አይደለም፤ ስለዚህ Celerp ፋይሎችን ማያያዝ አቁሟል። ቀድመው የተያያዙ ፋይሎች ይቀራሉ። ማስመጣቱን ያጠናቅቁ፤ ከዚያ ከታች ባለው አዝራር እንደገና ይጀምሩ።"
 }

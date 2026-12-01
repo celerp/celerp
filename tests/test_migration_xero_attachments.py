@@ -299,6 +299,33 @@ async def test_xero_limits_pause_the_fetch_and_stop_ends_it(real_engine, real_cl
     assert failed["status"] == "failed" and "exactly one organisation" in failed["error"]
 
 
+@pytest.mark.parametrize("door, answer, shown", [
+    ("Xero 403", httpx.Response(403, json={"Title": "Forbidden"}), "migration.xero_read_refused"),
+    ("200 without its list", httpx.Response(200, json={"Status": "OK"}), "migration.xero_read_unusable"),
+    ("200 that is not JSON", httpx.Response(200, content=b"<html>busy</html>"), "migration.xero_read_unusable"),
+])
+async def test_an_answer_xero_will_not_change_ends_the_fetch_with_its_reason(real_engine, real_client, relay,
+                                                                            monkeypatch, tmp_path, door, answer,
+                                                                            shown):
+    """A list of documents Xero refuses or answers without is never read as no documents:
+    the fetch ends naming the part and what to do, and Xero is not asked again."""
+    from ui.i18n import t
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    base = f"/migrations/{run.id}/xero-attachments"
+    await real_client.post(base, headers=headers)
+    relay.connect(next(iter(relay.fetches)))
+    await _advance(run)
+    await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))
+    relay.limited = answer
+    now = datetime.now(timezone.utc)
+    await _advance(run, now)
+    failed = (await real_client.get(base, headers=headers)).json()
+    assert (failed["status"], failed["error"]) == ("failed", t(shown, part="Invoices")), (door, failed)
+    reads = len(relay.reads())
+    await _advance(run, now + timedelta(days=1))
+    assert len(relay.reads()) == reads
+
+
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
     from celerp.models.migration import MigrationRun
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)
@@ -442,3 +469,22 @@ async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refu
 
     again = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
     assert (again["status"], again["attached"]) == ("done", 1)
+
+
+def test_only_the_relay_classifier_asks_xero_again():
+    """One door: every read goes through _Fetch.relay, the one place an answer is classed as
+    one that may pass by itself (retry_later) or one asking again will not lift (refused).
+    No other code asks again, so a new reader cannot leave a read waiting without a bound."""
+    import ast
+    import inspect
+
+    from celerp.services import migration_xero_attachments as fetching
+    tree = ast.parse(inspect.getsource(fetching))
+    callers = {fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+               for node in ast.walk(fn) if isinstance(node, ast.Call)
+               and isinstance(node.func, ast.Attribute) and node.func.attr == "retry_later"}
+    assert callers == {"relay"}, callers
+    reads = {fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+             for node in ast.walk(fn) if isinstance(node, ast.Attribute) and node.attr == "authenticated_request"
+             and isinstance(node.ctx, ast.Load)}
+    assert reads <= {"relay", "close_at_relay"}, reads

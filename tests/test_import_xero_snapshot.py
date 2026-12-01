@@ -409,46 +409,97 @@ async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_cli
 _UNSUPPORTED = "Unsupported query parameter for this Xero operation."
 
 
-@pytest.mark.parametrize("door, refusal, shown", [
-    ("Xero 403", ("Payments", 403), t("migration.xero_read_refused", part="Payments")),
-    ("Xero 403 on a report", ("Reports/TrialBalance", 403),
-     t("migration.xero_read_refused", part="Reports/TrialBalance")),
-    ("relay 400", ("Payments", httpx.Response(400, json={"detail": _UNSUPPORTED})),
-     t("migration.xero_read_blocked", part="Payments", detail=_UNSUPPORTED)),
-    ("Xero 500", ("Payments", 500), ""),
-    ("relay busy 503", ("Payments", httpx.Response(503, json={"detail": "busy"})), ""),
-    ("no answer", ("down", True), ""),
-])
-async def test_xero_refusal_shown_and_read_kept_until_lifted(real_engine, real_client, relay, data_dir, books, door,
-                                                             refusal, shown):
-    """A refusal asking again will not lift (any 403 outside Overpayments/Prepayments, a
-    relay 4xx) waits with what to do on the page; a failure that may pass (no answer, 5xx)
-    retries quietly. Either way the read keeps its pages and carries on once it is lifted."""
-    from celerp.services import migration_scan_store as store
-    boss, _, headers = await _company_owner(real_engine)
-    fetch_id = await _confirmed(real_client, relay, headers)
-    resource, answer = refusal
-    if resource == "down":
-        relay.down = True
-    elif isinstance(answer, int):
-        relay.status_for[resource] = answer
-    else:
-        relay.body_for, relay.status_for = {}, {}
-        relay.limit_at[(resource, "1")] = answer
-    now = datetime.now(timezone.utc)
-    for day in (0, 3, 30):  # rounds after the refusal stay as they are, nothing deleted
-        await _advance(fetch_id, now + timedelta(days=day, minutes=10))
-        view = await _view(real_client, fetch_id, headers)
-        assert (view["status"], view["error"]) == (("waiting", shown) if shown else ("fetching", "")), (door, view)
-        if resource != "down":
-            assert store._scans_root().joinpath((await _row(real_engine, fetch_id)).scan_token).exists()
-        if not isinstance(answer, int) or resource == "down":
-            break
-    relay.status_for, relay.down = {}, False
-    done = await _run_out(real_client, fetch_id, headers, now + timedelta(days=31))
-    assert done["status"] == "done" and not done["error"], done
-    assert relay.reads == _every_read(books, (now + timedelta(days=31)).date())
+def _refusal_text(part: str, door: str) -> str:
+    return {"403": t("migration.xero_read_refused", part=part),
+            "400": t("migration.xero_read_blocked", part=part, detail=_UNSUPPORTED),
+            "unusable": t("migration.xero_read_unusable", part=part)}[door]
 
+
+@pytest.mark.parametrize("door, refusal, shown", [
+    ("Xero 403", ("Payments", 403), "403"),
+    ("Xero 403 on a report", ("Reports/TrialBalance", 403), "403"),
+    ("relay 400", (("Payments", "1"), httpx.Response(400, json={"detail": _UNSUPPORTED})), "400"),
+    ("200 without its list", (("Payments", "1"), httpx.Response(200, json={"Status": "OK"})), "unusable"),
+    ("200 that is not JSON", (("Invoices", "2"), httpx.Response(200, content=b"<html>Service unavailable</html>")),
+     "unusable"),
+    ("200 that is not an object", (("Accounts", ""), httpx.Response(200, json=[])), "unusable"),
+])
+async def test_xero_refusal_ends_the_read_with_its_reason_and_next_step(real_engine, real_client, relay, data_dir,
+                                                                        door, refusal, shown):
+    """An answer asking again will not lift by itself (any 403 outside Overpayments and
+    Prepayments, a relay 4xx, a 200 without the list asked for, not JSON or not an object)
+    ends the read at once: the page names the part, why and what to do, offers to connect
+    again, deletes what was read and never asks Xero again by itself."""
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    target, answer = refusal
+    if isinstance(answer, int):
+        relay.status_for[target] = answer
+        part = target
+    else:
+        relay.limit_at[target] = answer
+        part = target[0]
+    token = (await _row(real_engine, fetch_id)).scan_token
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    view = await _view(real_client, fetch_id, headers)
+    assert (view["status"], view["error"], view["next_action"]) == ("failed", _refusal_text(part, shown), "connect"), \
+        (door, view)
+    _parts_gone(token)
+    asked = len(relay.calls)
+    for day in (0, 3, 30):
+        await _advance(fetch_id, now + timedelta(days=day, minutes=10))
+    assert len(relay.calls) == asked and await _view(real_client, fetch_id, headers) == view, door
+
+
+@pytest.mark.parametrize("door, failure", [
+    ("Xero 500", ("Payments", 500)),
+    ("relay busy 503", ("Payments", 503)),
+    ("no answer", ("down", True)),
+])
+async def test_xero_failure_that_may_pass_retries_quietly_and_carries_on(real_engine, real_client, relay, data_dir,
+                                                                         books, door, failure):
+    """A failure that may pass by itself (no answer, a 5xx) asks again every RETRY_S without
+    a message, keeps the pages read, and the read carries on once it passes."""
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    target, answer = failure
+    if target == "down":
+        relay.down = True
+    else:
+        relay.status_for[target] = answer
+    now = datetime.now(timezone.utc)
+    for n in range(1, fetching.RETRY_LIMIT):
+        await _advance(fetch_id, now + timedelta(seconds=n * (fetching.RETRY_S + 1)))
+        view = await _view(real_client, fetch_id, headers)
+        assert (view["status"], view["error"]) == ("fetching", ""), (door, view)
+    assert store._scans_root().joinpath((await _row(real_engine, fetch_id)).scan_token).exists()
+    relay.status_for, relay.down = {}, False
+    later = now + timedelta(days=1)
+    done = await _run_out(real_client, fetch_id, headers, later)
+    assert done["status"] == "done" and not done["error"], done
+    assert relay.reads == _every_read(books, later.date())
+
+
+async def test_xero_failure_that_never_passes_ends_the_read_after_its_bound(real_engine, real_client, relay,
+                                                                           data_dir):
+    """Retrying is bounded: after RETRY_LIMIT failures in a row the read ends, naming the
+    part and what to do, and Xero is not asked again."""
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.status_for["Payments"] = 502
+    now = datetime.now(timezone.utc)
+    for n in range(fetching.RETRY_LIMIT + 1):
+        await _advance(fetch_id, now + timedelta(seconds=n * (fetching.RETRY_S + 1)))
+    view = await _view(real_client, fetch_id, headers)
+    shown = t("migration.xero_read_no_answer", part="Payments", hours=fetching.RETRY_S * fetching.RETRY_LIMIT // 3600)
+    assert (view["status"], view["error"], view["next_action"]) == ("failed", shown, "connect"), view
+    asked = len(relay.calls)
+    await _advance(fetch_id, now + timedelta(days=2))
+    assert len(relay.calls) == asked
 
 
 async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, real_client, relay, data_dir):
@@ -469,22 +520,6 @@ async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, 
     assert len(asked) == 1
     snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
     assert snapshot["unreadable"] == ["Overpayments"]
-
-
-async def test_xero_page_that_is_not_json_is_read_again_later(real_engine, real_client, relay, data_dir, books):
-    """A page that does not come back as JSON is not stored: the fetch waits and asks for
-    the same page again."""
-    from celerp.services import migration_xero_attachments as fetching
-    _, _, headers = await _company_owner(real_engine)
-    fetch_id = await _confirmed(real_client, relay, headers)
-    relay.limit_at[("Invoices", "2")] = httpx.Response(200, content=b"<html>Service unavailable</html>")
-    now = datetime.now(timezone.utc)
-    await _advance(fetch_id, now)
-    view = await _view(real_client, fetch_id, headers)
-    assert view["status"] == "fetching" and view["pages"]["Invoices"] == 1, view
-    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=fetching.RETRY_S + 1))
-    assert done["status"] == "done", done
-    assert relay.reads == _every_read(books)
 
 
 async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, data_dir, books):
@@ -1584,22 +1619,6 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
 
 
 # Evidence, never assumed: what Xero did not give is refused or named, never read as nothing.
-
-async def test_xero_page_missing_its_list_is_read_again_later(real_engine, real_client, relay, data_dir, books):
-    """A page whose body lacks the list it was asked for is not evidence of an empty list: it is
-    not stored, and the fetch asks for the same page again later."""
-    from celerp.services import migration_xero_attachments as fetching
-    _, _, headers = await _company_owner(real_engine)
-    fetch_id = await _confirmed(real_client, relay, headers)
-    relay.body_for["Payments"] = lambda body: {"Status": "OK"}
-    now = datetime.now(timezone.utc)
-    await _advance(fetch_id, now)
-    view = await _view(real_client, fetch_id, headers)
-    assert view["status"] == "fetching" and not view["pages"].get("Payments"), view
-    del relay.body_for["Payments"]
-    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=fetching.RETRY_S + 1))
-    assert done["status"] == "done", done
-
 
 def test_xero_collection_tells_missing_from_empty():
     from celerp.importers.adapters.exports.xero import collection

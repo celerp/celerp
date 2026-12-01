@@ -105,7 +105,7 @@ def _body_key(resource: str) -> str:
 def collection(resource: str, body) -> list | None:
     """The records one read of *resource* gave: its list, empty when Xero sent the list as null
     (Xero's way of giving none), and None when the body holds no such list. None is missing
-    evidence, never no records: the fetch reads that page again and the reader refuses it."""
+    evidence, never no records: the fetch ends the read naming the part, and the reader refuses it."""
     key = _body_key(resource)
     if not isinstance(body, dict) or key not in body:
         return None

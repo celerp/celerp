@@ -6570,8 +6570,8 @@
   "migration.xero_att_only_xero": "Attachments can only be fetched for a migration from Xero.",
   "migration.xero_att_not_imported": "Fetch attachments once the import has finished.",
   "migration.xero_att_daily_limit": "Xero's daily limit was reached. Fetching continues when it resets.",
-  "migration.xero_read_refused": "Xero will not share {part} with the Xero user who signed in. Ask an admin of the organisation in Xero to give that user access to it. Celerp asks again every 5 minutes and keeps what it has read until you stop the read or the Xero access ends.",
-  "migration.xero_read_blocked": "Celerp could not read {part} from Xero ({detail}). Celerp asks again every 5 minutes and keeps what it has read until you stop the read or the Xero access ends. If this keeps happening, update Celerp.",
+  "migration.xero_read_refused": "Xero will not share {part} with the Xero user who signed in, so Celerp stopped the read. Ask an admin of the organisation in Xero to give that user access to it, then start again with the button below.",
+  "migration.xero_read_blocked": "Celerp could not read {part} from Xero ({detail}), so it stopped the read. Start again with the button below. If this keeps happening, update Celerp.",
   "migration.xero_att_ended": "The Xero sign-in ended. Fetch again for a new sign-in link.",
   "migration.xero_att_not_imported_doc": "This document was not imported into Celerp.",
   "migration.xero_att_doc_gone": "{file}: the document no longer exists in Celerp.",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "The QuickBooks company file does not state a balance for these accounts, so Celerp cannot check their records against it: {accounts}. In QuickBooks, choose File > Utilities > Rebuild Data, then save a new backup and upload it again.",
   "migration.err_source_document_number_repeated": "{source} holds more than one document numbered {number} for {contact}, and nothing in the file tells them apart, so Celerp cannot tell which journal, lines or payments belong to each. In {source}, give one of them another number, then upload a new backup or export. If {source} will not let you, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_source_record_number_repeated": "{source} holds more than one record numbered {number}, and its journals and stock lines name a record by its number alone, so Celerp cannot tell which belong to each. In {source}, give one of them another number, then upload a new backup. If {source} will not let you, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
-  "migration.express_line_account_note": "Express does not record which account each line of these invoices and bills was booked to, and their journals book more than one. Each line shows the account its journal booked the most to. The general ledger still carries every account exactly as Express posted it."
+  "migration.express_line_account_note": "Express does not record which account each line of these invoices and bills was booked to, and their journals book more than one. Each line shows the account its journal booked the most to. The general ledger still carries every account exactly as Express posted it.",
+  "migration.xero_read_unusable": "Xero sent {part} in a form Celerp cannot read, so Celerp stopped the read rather than miss records. Start again with the button below. If this keeps happening, update Celerp.",
+  "migration.xero_read_no_answer": "Xero or the Celerp relay did not answer for {hours} hours while reading {part}, so Celerp stopped the read. Start again with the button below once Xero is working.",
+  "migration.xero_att_import_ended": "The import is no longer finished, so Celerp stopped attaching files. Files already attached stay. Finish the import, then start again with the button below."
 }

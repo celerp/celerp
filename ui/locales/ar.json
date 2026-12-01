@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "لا يمكن جلب المرفقات إلا لعملية ترحيل من Xero.",
   "migration.xero_att_not_imported": "اجلب المرفقات بعد انتهاء الاستيراد.",
   "migration.xero_att_daily_limit": "تم بلوغ الحد اليومي لـ Xero. يستمر الجلب عند إعادة تعيينه.",
-  "migration.xero_read_refused": "لا يشارك Xero {part} مع مستخدم Xero الذي سجّل الدخول. اطلب من مسؤول المؤسسة في Xero منح هذا المستخدم حق الوصول. يعيد Celerp الطلب كل 5 دقائق ويحتفظ بما قرأه حتى توقف القراءة أو ينتهي الوصول إلى Xero.",
-  "migration.xero_read_blocked": "تعذّر على Celerp قراءة {part} من Xero ({detail}). يعيد Celerp الطلب كل 5 دقائق ويحتفظ بما قرأه حتى توقف القراءة أو ينتهي الوصول إلى Xero. إذا استمر ذلك، فحدّث Celerp.",
+  "migration.xero_read_refused": "لا يشارك Xero {part} مع مستخدم Xero الذي سجّل الدخول، لذلك أوقف Celerp القراءة. اطلب من مسؤول المؤسسة في Xero منح هذا المستخدم حق الوصول، ثم ابدأ من جديد بالزر أدناه.",
+  "migration.xero_read_blocked": "تعذّر على Celerp قراءة {part} من Xero ({detail})، لذلك أوقف القراءة. ابدأ من جديد بالزر أدناه. إذا تكرر ذلك، حدّث Celerp.",
   "migration.xero_att_ended": "انتهى تسجيل الدخول إلى Xero. اجلب مرة أخرى للحصول على رابط تسجيل دخول جديد.",
   "migration.xero_att_not_imported_doc": "لم يتم استيراد هذا المستند إلى Celerp.",
   "migration.xero_att_doc_gone": "{file}: لم يعد المستند موجودًا في Celerp.",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "لا يذكر ملف شركة QuickBooks رصيدًا لهذه الحسابات، لذا لا يستطيع Celerp مطابقة سجلاتها معه: {accounts}. في QuickBooks، اختر File > Utilities > Rebuild Data، ثم احفظ نسخة احتياطية جديدة وارفعها مرة أخرى.",
   "migration.err_source_document_number_repeated": "يحتوي {source} على أكثر من مستند مرقّم {number} لـ {contact}، ولا شيء في الملف يميّز بينها، فلا يمكن لـ Celerp معرفة أي دفتر يومية أو بند أو دفعة يخص كلًا منها. في {source}، أعط أحدهما رقمًا آخر، ثم ارفع نسخة احتياطية أو تصديرًا جديدًا. إذا كان {source} لا يسمح لك بذلك، فاسأل في GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_source_record_number_repeated": "يحتوي {source} على أكثر من سجل يحمل الرقم {number}، وقيوده وبنود المخزون فيه تشير إلى السجل برقمه فقط، لذلك لا يستطيع Celerp معرفة ما يخص كل سجل. في {source}، أعطِ أحدها رقمًا آخر، ثم ارفع نسخة احتياطية جديدة. إذا لم يسمح {source} بذلك، فاسأل على GitHub Issues (https://github.com/celerp/celerp/issues).",
-  "migration.express_line_account_note": "لا يسجل Express الحساب الذي قُيد عليه كل بند من هذه الفواتير، وقيودها تستخدم أكثر من حساب. يعرض كل بند الحساب الذي قيّد عليه القيد أكبر مبلغ. ويظل دفتر الأستاذ العام يحمل كل حساب كما قيّده Express تمامًا."
+  "migration.express_line_account_note": "لا يسجل Express الحساب الذي قُيد عليه كل بند من هذه الفواتير، وقيودها تستخدم أكثر من حساب. يعرض كل بند الحساب الذي قيّد عليه القيد أكبر مبلغ. ويظل دفتر الأستاذ العام يحمل كل حساب كما قيّده Express تمامًا.",
+  "migration.xero_read_unusable": "أرسل Xero {part} بصيغة لا يستطيع Celerp قراءتها، لذلك أوقف Celerp القراءة بدلاً من تفويت سجلات. ابدأ من جديد بالزر أدناه. إذا تكرر ذلك، حدّث Celerp.",
+  "migration.xero_read_no_answer": "لم يستجب Xero أو مرحّل Celerp لمدة {hours} ساعات أثناء قراءة {part}، لذلك أوقف Celerp القراءة. ابدأ من جديد بالزر أدناه عندما يعمل Xero.",
+  "migration.xero_att_import_ended": "لم يعد الاستيراد مكتملاً، لذلك توقف Celerp عن إرفاق الملفات. تبقى الملفات المرفقة سابقاً. أكمل الاستيراد، ثم ابدأ من جديد بالزر أدناه."
 }

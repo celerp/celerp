@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "Los adjuntos solo se pueden obtener en una migración desde Xero.",
   "migration.xero_att_not_imported": "Obtén los adjuntos cuando termine la importación.",
   "migration.xero_att_daily_limit": "Se alcanzó el límite diario de Xero. La obtención continúa cuando se restablezca.",
-  "migration.xero_read_refused": "Xero no comparte {part} con el usuario de Xero que inició sesión. Pida a un administrador de la organización en Xero que le dé acceso a ese usuario. Celerp vuelve a preguntar cada 5 minutos y conserva lo que ya leyó hasta que detenga la lectura o termine el acceso a Xero.",
-  "migration.xero_read_blocked": "Celerp no pudo leer {part} de Xero ({detail}). Celerp vuelve a preguntar cada 5 minutos y conserva lo que ya leyó hasta que detenga la lectura o termine el acceso a Xero. Si sigue ocurriendo, actualice Celerp.",
+  "migration.xero_read_refused": "Xero no comparte {part} con el usuario de Xero que inició sesión, así que Celerp detuvo la lectura. Pida a un administrador de la organización en Xero que dé acceso a ese usuario y vuelva a empezar con el botón de abajo.",
+  "migration.xero_read_blocked": "Celerp no pudo leer {part} de Xero ({detail}), así que detuvo la lectura. Vuelva a empezar con el botón de abajo. Si vuelve a ocurrir, actualice Celerp.",
   "migration.xero_att_ended": "El inicio de sesión en Xero terminó. Vuelve a obtener para recibir un nuevo enlace de inicio de sesión.",
   "migration.xero_att_not_imported_doc": "Este documento no se importó a Celerp.",
   "migration.xero_att_doc_gone": "{file}: el documento ya no existe en Celerp.",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "El archivo de empresa de QuickBooks no indica un saldo para estas cuentas, así que Celerp no puede cotejar sus registros con él: {accounts}. En QuickBooks, elija File > Utilities > Rebuild Data, guarde una copia de seguridad nueva y vuelva a subirla.",
   "migration.err_source_document_number_repeated": "{source} tiene más de un documento numerado {number} para {contact}, y nada en el archivo los distingue, por lo que Celerp no puede saber a cuál pertenece cada asiento, línea o pago. En {source}, asigne a uno de ellos otro número y luego suba una nueva copia de seguridad o exportación. Si {source} no se lo permite, pregunte en GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_source_record_number_repeated": "{source} tiene más de un registro con el número {number}, y sus asientos y líneas de inventario identifican cada registro solo por su número, así que Celerp no puede saber cuáles pertenecen a cada uno. En {source}, asigne otro número a uno de ellos y luego suba una nueva copia de seguridad. Si {source} no se lo permite, pregunte en GitHub Issues (https://github.com/celerp/celerp/issues).",
-  "migration.express_line_account_note": "Express no registra en qué cuenta se contabilizó cada línea de estas facturas, y sus asientos usan más de una. Cada línea muestra la cuenta a la que su asiento contabilizó más. El libro mayor sigue reflejando cada cuenta exactamente como Express la contabilizó."
+  "migration.express_line_account_note": "Express no registra en qué cuenta se contabilizó cada línea de estas facturas, y sus asientos usan más de una. Cada línea muestra la cuenta a la que su asiento contabilizó más. El libro mayor sigue reflejando cada cuenta exactamente como Express la contabilizó.",
+  "migration.xero_read_unusable": "Xero envió {part} en un formato que Celerp no puede leer, así que Celerp detuvo la lectura en lugar de omitir registros. Vuelva a empezar con el botón de abajo. Si vuelve a ocurrir, actualice Celerp.",
+  "migration.xero_read_no_answer": "Xero o el relé de Celerp no respondió durante {hours} horas mientras se leía {part}, así que Celerp detuvo la lectura. Vuelva a empezar con el botón de abajo cuando Xero funcione.",
+  "migration.xero_att_import_ended": "La importación ya no está terminada, así que Celerp dejó de adjuntar archivos. Los archivos ya adjuntos se mantienen. Termine la importación y vuelva a empezar con el botón de abajo."
 }

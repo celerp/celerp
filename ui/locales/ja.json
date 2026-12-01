@@ -6467,8 +6467,8 @@
   "migration.xero_att_only_xero": "添付ファイルはXeroからの移行でのみ取得できます。",
   "migration.xero_att_not_imported": "インポートが完了してから添付ファイルを取得してください。",
   "migration.xero_att_daily_limit": "Xeroの1日の上限に達しました。リセット後に取得を再開します。",
-  "migration.xero_read_refused": "Xero はサインインした Xero ユーザーに {part} を共有しません。Xero の組織の管理者に、そのユーザーへのアクセス権を付与するよう依頼してください。Celerp は 5 分ごとに再度問い合わせ、読み取りを停止するか Xero へのアクセスが終了するまで、読み取った内容を保持します。",
-  "migration.xero_read_blocked": "Celerp は Xero から {part} を読み取れませんでした（{detail}）。Celerp は 5 分ごとに再度問い合わせ、読み取りを停止するか Xero へのアクセスが終了するまで、読み取った内容を保持します。繰り返し発生する場合は Celerp を更新してください。",
+  "migration.xero_read_refused": "Xero はサインインした Xero ユーザーに {part} を共有しないため、Celerp は読み取りを停止しました。Xero の組織の管理者にそのユーザーへのアクセス権を付与してもらい、下のボタンからもう一度始めてください。",
+  "migration.xero_read_blocked": "Celerp は Xero から {part} を読み取れなかったため ({detail})、読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。",
   "migration.xero_att_ended": "Xeroのサインインが終了しました。新しいサインインリンクを取得するには、もう一度取得してください。",
   "migration.xero_att_not_imported_doc": "このドキュメントはCelerpにインポートされていません。",
   "migration.xero_att_doc_gone": "{file}: このドキュメントはCelerpにもう存在しません。",
@@ -9328,5 +9328,8 @@
   "migration.qbd_unstated_note": "QuickBooks 会社ファイルに次の勘定科目の残高が記載されていないため、Celerp はその記録を残高と照合できません：{accounts}。QuickBooks で File > Utilities > Rebuild Data を選択してから、新しいバックアップを保存して再度アップロードしてください。",
   "migration.err_source_document_number_repeated": "{source} に {contact} 向けの番号 {number} の書類が複数あり、ファイル内にそれらを区別する情報がないため、Celerp はどの仕訳・明細・支払いがどちらの書類に属するか判断できません。{source} でいずれかの番号を変更し、新しいバックアップまたは書き出しをアップロードしてください。{source} で番号を変更できない場合は、GitHub の Issues (https://github.com/celerp/celerp/issues) でお尋ねください。",
   "migration.err_source_record_number_repeated": "{source} には番号 {number} のレコードが複数あり、仕訳と在庫明細は番号だけでレコードを指すため、Celerp はどれがどのレコードのものか判断できません。{source} でそのうち一つに別の番号を付けてから、新しいバックアップをアップロードしてください。{source} で変更できない場合は、GitHub Issues (https://github.com/celerp/celerp/issues) でお問い合わせください。",
-  "migration.express_line_account_note": "Express はこれらの請求書の各明細がどの勘定に計上されたかを記録しておらず、その仕訳は複数の勘定に計上しています。各明細には、仕訳が最も多く計上した勘定を表示します。総勘定元帳には、Express が計上したとおりにすべての勘定が引き続き反映されます。"
+  "migration.express_line_account_note": "Express はこれらの請求書の各明細がどの勘定に計上されたかを記録しておらず、その仕訳は複数の勘定に計上しています。各明細には、仕訳が最も多く計上した勘定を表示します。総勘定元帳には、Express が計上したとおりにすべての勘定が引き続き反映されます。",
+  "migration.xero_read_unusable": "Xero が Celerp で読み取れない形式で {part} を送ったため、記録の見落としを避けて読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。",
+  "migration.xero_read_no_answer": "{part} の読み取り中、Xero または Celerp リレーが {hours} 時間応答しなかったため、Celerp は読み取りを停止しました。Xero が動作するようになったら、下のボタンからもう一度始めてください。",
+  "migration.xero_att_import_ended": "インポートが完了済みではなくなったため、Celerp はファイルの添付を停止しました。添付済みのファイルはそのまま残ります。インポートを完了してから、下のボタンからもう一度始めてください。"
 }
