@@ -684,3 +684,22 @@ async def test_completion_judges_the_exact_sum_of_a_journals_bank_lines(client, 
     assert body["stopped_at"], body
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
     assert got["status"] != "completed"
+
+
+async def test_the_true_balance_of_lines_no_float_sums_starts_and_completes(client, session):
+    """The same two bank lines hold exactly 900,000,000,000,000.12, a figure no float keeps:
+    a statement balance of that figure, sent as text, is taken exactly and the reconciliation
+    completes at nothing short, never refused as a figure the books cannot hold."""
+    _, h = await admin(client)
+    b = await bank(client, h, opening=0.0)
+    leg = 450000000000000.06
+    je = await post_je(client, h, "2026-01-10", [(b["chart_account_code"], leg, 0.0), (b["chart_account_code"], leg, 0.0),
+                                                  ("4100", 0.0, leg), ("4100", 0.0, leg)])
+    r = await start(client, h, b["id"], "2026-01-31", "900000000000000.12")
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert (await match(client, h, sid, [je])).status_code == 200
+    body = await bank_complete(client, h, sid)
+    assert not body.get("stopped_at"), body
+    got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
+    assert got["status"] == "completed", got

@@ -74,7 +74,7 @@ from celerp.services.money import (
     split_to_base, to_base, to_decimal, to_float, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
-from celerp.schemas.numbers import FiniteFloat, PositiveFloat
+from celerp.schemas.numbers import ExactAmount, FiniteFloat, PositiveFloat
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
 
@@ -3263,7 +3263,7 @@ def _transfer_answer(je_id: str, payload: TransferCreate, data: dict) -> dict:
 class ReconciliationStart(BaseModel):
     bank_account_id: uuid.UUID
     statement_date: date
-    statement_balance: FiniteFloat
+    statement_balance: ExactAmount
 
 
 class ReconciliationMatch(BaseModel):

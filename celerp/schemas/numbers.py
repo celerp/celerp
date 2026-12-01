@@ -4,13 +4,14 @@
 FiniteFloat; tests/test_non_finite_numbers.py walks them)."""
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import HTTPException
 from pydantic import BeforeValidator, Field
 from pydantic_core import PydanticCustomError
 
-from celerp.services.money import MAX_AMOUNT, money_number, to_float, typed_float
+from celerp.services.money import MAX_AMOUNT, money_number, to_decimal, to_float, typed_float
 
 _BOUND = to_float(MAX_AMOUNT)
 # The error a figure no float keeps exactly reads as (error_body.validation_refusal names it).
@@ -38,6 +39,25 @@ def _as_typed(v):
 # never a real figure, and a figure past what the books store (money.MAX_AMOUNT) or one a float
 # would change is none either, so they are refused as invalid input.
 FiniteFloat = Annotated[float, Field(gt=-_BOUND, lt=_BOUND, allow_inf_nan=False), BeforeValidator(_as_typed)]
+
+
+def _as_exact(v):
+    """A figure sent as text (read by money.money_number) or as a number (money.to_decimal), kept
+    as the Decimal it states with no float step; text that is no money number is refused as
+    _as_typed refuses it."""
+    if isinstance(v, str):
+        number = money_number(v)
+        if number is None:
+            raise PydanticCustomError("decimal_parsing", "Input should be a valid decimal")
+        return number
+    return to_decimal(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+
+
+# A figure the books hold as a sum of stored amounts, such as a bank's statement balance, which
+# need not be one a float keeps (two lines of 450,000,000,000,000.06 hold 900,000,000,000,000.12):
+# read exactly, finite and below money.MAX_AMOUNT, and stored in an exact column. A JSON number
+# token is still read as a float keeps it (middleware), so such a figure is sent as text.
+ExactAmount = Annotated[Decimal, Field(gt=-MAX_AMOUNT, lt=MAX_AMOUNT, allow_inf_nan=False), BeforeValidator(_as_exact)]
 
 # A journal line's amount or exchange rate: finite and read as FiniteFloat reads it, with no
 # ceiling here. The journal boundary (journal_accounts.normalize_journal_entry) judges every new
