@@ -32723,5 +32723,17 @@
     "tests/test_migration_xero_attachments.py::test_an_answer_xero_will_not_change_ends_the_fetch_with_its_reason[200 that is not JSON-answer2-migration.xero_read_unusable]": 80.95758957182989,
     "tests/test_migration_xero_attachments.py::test_an_answer_xero_will_not_change_ends_the_fetch_with_its_reason[200 without its list-answer1-migration.xero_read_unusable]": 83.96315440884791,
     "tests/test_migration_xero_attachments.py::test_an_answer_xero_will_not_change_ends_the_fetch_with_its_reason[Xero 403-answer0-migration.xero_read_refused]": 75.34708551736549,
-    "tests/test_migration_xero_attachments.py::test_only_the_relay_classifier_asks_xero_again": 0.022860270692035556
+    "tests/test_migration_xero_attachments.py::test_only_the_relay_classifier_asks_xero_again": 0.022860270692035556,
+    "tests/test_export_set_adapters.py::test_one_number_on_invoices_for_two_customers_is_two_documents": 3.0607505701482296,
+    "tests/test_import_xero_snapshot.py::test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_allocations": 0.2738704509101808,
+    "tests/test_manager_full_history_blocking_types.py::test_every_type_that_stops_the_scan_is_named_with_its_count": 0.042020573280751705,
+    "tests/test_migration_xero_attachments.py::test_a_file_too_large_to_download_is_left_unattached_at_once": 87.86255040299147,
+    "tests/test_migration_xero_attachments.py::test_files_stop_with_why_once_the_import_has_ended": 88.6745610521175,
+    "tests/test_migration_xero_attachments.py::test_files_wait_while_the_import_is_busy_or_running_again": 77.1761867008172,
+    "tests/test_sync_plan_history.py::test_a_plan_sync_cancelled_part_way_leaves_nothing_running": 0.3147117330227047,
+    "tests/test_sync_plan_history.py::test_a_plan_sync_stopped_before_orders_records_orders_as_not_run": 0.44504950591363013,
+    "tests/test_sync_plan_history.py::test_any_plan_sync_that_loses_its_lease_keeps_what_synced[manual_sync]": 0.36918631312437356,
+    "tests/test_sync_plan_history.py::test_any_plan_sync_that_loses_its_lease_keeps_what_synced[schedule]": 0.3166418152395636,
+    "tests/test_sync_plan_history.py::test_one_entity_sync_now_that_loses_its_lease_says_why": 0.35403377283364534,
+    "tests/test_sync_plan_history.py::test_sync_now_that_loses_its_lease_keeps_what_synced": 0.38900159671902657
 }
