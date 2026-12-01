@@ -97,6 +97,8 @@ def _refuse_blockers(book: Book) -> None:
 class ManagerIOAdapter:
     key = SOURCE_SYSTEM
     display_name = "Manager.io"
+    # Raised whenever what the adapter builds from the same file changes: an interrupted run
+    # resumes only under the version it started with (pinned in tests/test_adapter_output_pins.py).
     adapter_version = "2"
     artifact_specs = (ArtifactSpec("business_file", "Manager business file", (".manager",), MAX_FILE_BYTES),)
 

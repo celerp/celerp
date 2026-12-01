@@ -58,7 +58,9 @@ class BookSourceAdapter:
     read: Callable[[ArtifactSet], Book]            # the source's reader
     matches: Callable[[ArtifactSet], bool]         # whether the uploaded file is laid out as this source's
     artifact_specs: tuple[ArtifactSpec, ...]       # the source's one native file
-    adapter_version = "1"
+    # Raised whenever what the adapter builds from the same file changes: an interrupted run
+    # resumes only under the version it started with (pinned in tests/test_adapter_output_pins.py).
+    adapter_version = "2"
     # Records the export counts but no migration carries, by coverage label, and the catalog
     # note that says why for any of them.
     skipped: dict[str, CoverageClass] = {}
