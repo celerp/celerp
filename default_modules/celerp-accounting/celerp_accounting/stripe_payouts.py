@@ -114,7 +114,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     from sqlalchemy import select
 
     from celerp.events.engine import find_event_by_idempotency
-    from celerp.models.ledger import LedgerEntry
+    from celerp.models.ledger import PAYMENT_REFERENCE, SOURCE_KEY, LedgerEntry, ledger_field
     from celerp.models.projections import Projection
     from celerp.services.je_keys import je_idempotency_key
     from celerp_accounting.routes import posted_transfer, transfer_journal_id
@@ -127,7 +127,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
         reference = str(move.get("payment_intent") or source)
         for doc_id in (await session.execute(select(LedgerEntry.entity_id).where(
                 LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
-                LedgerEntry.data["reference"].as_string() == reference))).scalars():
+                ledger_field(PAYMENT_REFERENCE) == reference))).scalars():
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
             payment = next((p for p in ((row.state or {}) if row else {}).get("payments", [])
                             if p.get("reference") == reference and p.get("status") == "active"), None)
@@ -146,7 +146,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     elif kind in _REFUNDS:
         # The entry apply_payment_refund or reverse_payment_refund posted for the refund's
         # event, keyed by stripe_refund_key.
-        key = LedgerEntry.metadata_["source_key"].as_string()
+        key = ledger_field(SOURCE_KEY)
         found = await session.scalar(select(LedgerEntry).where(
             LedgerEntry.company_id == cid, LedgerEntry.event_type == "acc.journal_entry.created",
             key.startswith(f"stripe-refund:{source}:", autoescape=True),
