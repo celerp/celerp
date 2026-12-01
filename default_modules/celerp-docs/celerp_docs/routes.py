@@ -5149,7 +5149,8 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
             return False
         if _p_date and str(state.get("ts") or "")[:10] != _p_date:
             return False
-        magnitudes = [round_money(e.get(side), _p_books) for e in state.get("entries", []) for side in ("debit", "credit")]
+        magnitudes = [round_money(e.get("debit"), _p_books) for e in state.get("entries", [])] \
+            + [round_money(e.get("credit"), _p_books) for e in state.get("entries", [])]
         return any(abs(m - _p_base) < Decimal("0.02") for m in magnitudes)
 
     # A payment an imported snapshot carried has no payment entry of its own: what
@@ -5965,7 +5966,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 given = to_decimal(it.cost_price) * to_decimal(stock_qty)
                 if cost is None or round_money(given, base_currency) != round_money(cost, base_currency):
                     reject_price_change({"cost_price"}, role, settings)
-                    cost = given
+                    cost = round_basis(given)
         elif doc_type == "purchase_order" or it.receive_as == "stock":
             cost = await _received_goods_cost(session, company_id, row.state, it, stock_qty, before)
             if cost is None:
@@ -6946,6 +6947,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     doc.partially_fulfilled entry, or the earlier one when ``idempotency_key`` was already
     used for these deliveries. Each lot is stock of the product its line's item records
     (``historical_lots``)."""
+    from celerp.services import auto_je
     from celerp_docs.historical_lots import link_historical_lots
     from celerp_inventory.services import allocate_internal_codes, goods_cost_known, lot_fields
 

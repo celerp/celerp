@@ -20,7 +20,6 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.auto_je import company_currency
 from celerp.services.money import document_line_amount, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
@@ -370,6 +369,8 @@ async def purchases_report(
     """Purchasing report from purchase order projections."""
     rows = (await session.execute(select(Projection.state, party_name_sql(party="supplier")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
+    from celerp.services.auto_je import company_currency
+
     books = await company_currency(session, company_id)
 
     pos = [

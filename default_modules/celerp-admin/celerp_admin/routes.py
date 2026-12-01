@@ -639,7 +639,7 @@ async def _check_zero_amount_jes(
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total = money_total(abs(to_decimal(e.get(side))) for e in entries for side in ("debit", "credit"))
+        total = money_total(abs(to_decimal(e.get("debit"))) + abs(to_decimal(e.get("credit"))) for e in entries)
         if total < 0.01:
             zeros.append({"entity_id": je.entity_id})
             if fix:
