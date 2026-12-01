@@ -233,9 +233,9 @@
   // through one queue: each is sent once the one before it has answered or failed, so the
   // server applies them in the order the user made them and the newest always lands last.
   var columnWrites = Promise.resolve();
-  function postColumns(change) {
+  function postColumns(change, keepSaved) {
     var sent = columnWrites.then(function () {
-      return celerpFetch('/column-prefs', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      return celerpFetch(keepSaved ? '/column-prefs/keep-saved' : '/column-prefs', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                            body: JSON.stringify(change)});
     });
     columnWrites = sent.catch(function () {});
@@ -252,10 +252,12 @@
   }
 
   // Before the setup lived on the server each browser kept its own copy. The first page that
-  // names a table moves this browser's copy into the user's setup, where it replaces the parts
-  // it holds. Each part is first cut down to the values a setup can hold (a part with none left
-  // is not a setup and is cleared), then saved on its own, and its copy is cleared once the
-  // server has kept it. A part the server refuses, or that got no answer, stays for the next load.
+  // names a table moves this browser's copy into the user's setup, filling only the parts the
+  // user has not saved: the server judges that under its lock, so a part saved since (on this
+  // device or another) is never replaced by the older copy. Each part is first cut down to the
+  // values a setup can hold (a part with none left is not a setup and is cleared), then sent on
+  // its own, and its copy is cleared once the server has answered it. A part the server refuses,
+  // or that got no answer, stays for the next load.
   var columnKey = function (k) { return k.length > 0 && k.length <= 100; };
   var columnParts = {
     vis: function (v) {
@@ -293,10 +295,10 @@
       });
     } catch (e) { return; }  // this browser keeps no storage
     if (!Object.keys(found).length) return;
-    columnLayouts[table] = Object.assign({}, columnLayouts[table], found);
+    columnLayouts[table] = Object.assign({}, found, columnLayouts[table]);
     Object.keys(found).forEach(function (part) {
       var entry = {}, change = {}; entry[part] = found[part]; change[table] = entry;
-      postColumns(change).then(function (r) { if (r.ok) localStorage.removeItem(keys[part]); }).catch(function () {});
+      postColumns(change, true).then(function (r) { if (r.ok) localStorage.removeItem(keys[part]); }).catch(function () {});
     });
   }
 

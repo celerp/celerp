@@ -333,6 +333,21 @@ async def test_each_user_keeps_their_own_column_setup(client):
 
 
 @pytest.mark.asyncio
+async def test_an_older_copy_moved_with_keep_saved_fills_only_the_parts_not_saved(client):
+    """Moving a browser's older column copy never replaces what the user has saved: each part
+    the server already holds is kept, a part it lacks is filled, judged in one locked write."""
+    owner = await _register(client, "colkeep")
+    await client.patch("/companies/me/column-prefs", headers=owner,
+                       json={"prefs": {"customers": {"vis": {"sku": True}}}})
+    r = await client.patch("/companies/me/column-prefs", headers=owner, json={
+        "keep_saved": True, "prefs": {"customers": {"vis": {"sku": False}, "widths": {"sku": "90px"}},
+                                      "vendors": {"order": ["sku"]}}})
+    assert r.status_code == 200, r.text
+    assert (await client.get("/companies/me/column-prefs", headers=owner)).json() == {
+        "customers": {"vis": {"sku": True}, "widths": {"sku": "90px"}}, "vendors": {"order": ["sku"]}}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("width", ["NaN", "Infinity", "-Infinity", "1e400"])
 async def test_a_column_width_that_is_not_a_number_is_refused_unsaved(client, width):
     headers = await _register(client, f"colwidth_{width.strip('-').lower()}{len(width)}")

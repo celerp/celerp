@@ -239,6 +239,9 @@ MAX_COLUMN_TABLES = 40
 class ColumnPrefsPatch(BaseModel):
     # key = table name; a layout's given parts replace the saved ones, null forgets the table
     prefs: dict[_ColumnKey, ColumnLayout | None] = Field(max_length=50)
+    # Moving an older copy (a browser's own, from before the setup lived on the server): a part
+    # the user has saved is kept and only the parts they lack are filled.
+    keep_saved: bool = False
 
 
 class TaxRate(BaseModel):
@@ -1706,7 +1709,8 @@ async def patch_column_prefs(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Merge the signed-in user's column layouts: each user keeps their own, and any user (not
-    admin-only) can save theirs."""
+    admin-only) can save theirs. With keep_saved, a part already saved is kept, judged here
+    under the company lock so a newer save can never be replaced by an older copy."""
     company = await locked_company(session, company_id)
     if company is None:
         raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
@@ -1717,7 +1721,8 @@ async def patch_column_prefs(
         if layout is None:
             mine.pop(table, None)
         elif table in COLUMN_TABLES or _DOC_LINES_TABLE.fullmatch(table):
-            mine[table] = {**mine.get(table, {}), **layout.model_dump(exclude_none=True)}
+            given, saved = layout.model_dump(exclude_none=True), mine.get(table, {})
+            mine[table] = {**given, **saved} if payload.keep_saved else {**saved, **given}
         else:
             raise refused(422, "settings.err_column_table_unknown", table=table)
     if len(mine) > MAX_COLUMN_TABLES:

@@ -37,6 +37,9 @@ from ui.routes.setup import business_type_label, business_type_options
 from ui.components.encode import call, EVENT, html_response, inert_media_type, safe_url, THIS
 
 
+# Where a page moves a browser's older column copy (celerp-page.js importBrowserColumns).
+_KEEP_SAVED_PREFS = "/column-prefs/keep-saved"
+
 def _refusal_message(e: APIError) -> str:
     """An API refusal as its message in the user's language."""
     return refusal_text(e.data or e.detail) or str(e.detail)
@@ -752,10 +755,10 @@ def _company_reset_card(company_name: str) -> FT:
 
 def setup_routes(app):
 
-    @app.post("/column-prefs")
     async def column_prefs_save(request: Request):
         """Save the signed-in user's column setup ({table: layout or null}) to their server copy,
-        the one every device reads."""
+        the one every device reads. Posted to _KEEP_SAVED_PREFS it moves a browser's older copy:
+        the parts the user has saved are kept."""
         token = _token(request)
         if not token:
             return Response(status_code=401)
@@ -764,10 +767,13 @@ def setup_routes(app):
         except ValueError:
             return Response(status_code=400)
         try:
-            await api.patch_column_prefs(token, prefs)
+            await api.patch_column_prefs(token, prefs, keep_saved=request.url.path == _KEEP_SAVED_PREFS)
         except APIError as e:
             return api.refusal_response(e)
         return Response(status_code=204)
+
+    app.post("/column-prefs")(column_prefs_save)
+    app.post(_KEEP_SAVED_PREFS)(column_prefs_save)
 
     @app.get("/settings")
     async def settings_redirect(request: Request):

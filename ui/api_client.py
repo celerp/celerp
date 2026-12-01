@@ -1296,9 +1296,10 @@ async def column_layouts(token: str) -> dict:
         return {}
 
 
-async def patch_column_prefs(token: str, prefs: dict[str, dict | None]) -> dict:
+async def patch_column_prefs(token: str, prefs: dict[str, dict | None], *, keep_saved: bool = False) -> dict:
     async with _api_client(token) as c:
-        result = _raise(await c.patch("/companies/me/column-prefs", json={"prefs": prefs})).json()
+        result = _raise(await c.patch("/companies/me/column-prefs",
+                                      json={"prefs": prefs, "keep_saved": keep_saved})).json()
     _invalidate_inventory_metadata()
     return result
 

@@ -15,7 +15,7 @@ from .conftest import htmx_idle, saved_column_layout
 
 pytestmark = pytest.mark.browser
 
-_PREFS = "**/column-prefs"
+_PREFS = "**/column-prefs**"  # a change and the move of a browser copy (/column-prefs/keep-saved)
 
 
 @pytest.fixture
@@ -96,6 +96,21 @@ def test_a_browser_copy_with_one_bad_value_moves_its_good_values(page, ui_server
     page.reload(wait_until="load")
     layout = saved_column_layout(api, "inventory", lambda l: "vis" in l and "widths" in l)
     assert layout == {"vis": {inventory_key: False}, "widths": {inventory_key: "120px"}}
+    assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None, None]
+
+
+def test_a_browser_copy_never_replaces_a_part_the_user_has_saved(page, ui_server, inventory_key, api):
+    # Saved through the page's own route, as a change on another device of this server would be.
+    assert page.evaluate("""k => celerpFetch('/column-prefs', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({inventory: {vis: {[k]: true}}})}).then(r => r.status)""", inventory_key) == 204
+    keys = {"celerp_cols_inventory": f'{{"{inventory_key}": false}}',
+            "celerp_col_widths_inventory": f'{{"{inventory_key}": "120px"}}'}
+    _browser_copy(page, keys)
+    page.reload(wait_until="load")
+    layout = saved_column_layout(api, "inventory", lambda l: "widths" in l)
+    assert layout == {"vis": {inventory_key: True}, "widths": {inventory_key: "120px"}}
+    assert page.locator(f'#data-table thead th[data-key="{inventory_key}"]').is_visible()
+    page.wait_for_timeout(300)
     assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None, None]
 
 
