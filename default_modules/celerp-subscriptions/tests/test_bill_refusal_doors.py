@@ -111,8 +111,10 @@ def test_every_door_that_makes_an_agreement_bill_asks_the_bill_path():
     # shared with the demo data that activates agreements the same way).
     asking = {name for name, fn in vars(routes).items()
               if inspect.isfunction(fn) and fn.__module__ == routes.__name__ and _calls(fn, "bill_refusal")}
-    # The takeover asks before Stripe is asked, in takeover._refuse.
-    if _calls(takeover._refuse, "bill_refusal") and _calls(takeover.change_billing_owner, "_refuse"):
+    # The takeover asks before Stripe is asked, in takeover._refuse, under the company lock
+    # (takeover._admitted), and again after each answer.
+    if (_calls(takeover._refuse, "bill_refusal") and _calls(takeover._admitted, "_refuse")
+            and _calls(takeover.change_billing_owner, "_admitted")):
         asking.add("takeover.change_billing_owner")
     for door in doors:
         body = source.split(f"async def {door}(", 1)[1].split("\n    @router.", 1)[0]

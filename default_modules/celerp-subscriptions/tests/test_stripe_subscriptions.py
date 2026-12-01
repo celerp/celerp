@@ -774,6 +774,32 @@ async def test_takeover_repeated_request_key_writes_once(stripe_company, subscri
     assert len(co.relay.writes()) == 1 and (await agreement_of(co, "sub_1"))["version"] == version
 
 
+async def test_takeover_leaves_the_company_free_while_stripe_is_asked(stripe_company, subscriptions_running,
+                                                                       monkeypatch):
+    """Every relay call of a preview, a confirm and a hand-back runs with the company lock free:
+    another writer takes the company row without waiting while Stripe is asked."""
+    from sqlalchemy import text
+
+    from celerp_subscriptions import takeover
+
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    real, asked = takeover._stripe, []
+
+    async def company_free(sub_id, **kw):
+        async with maker(co.engine)() as other:
+            await other.execute(text("SELECT id FROM companies WHERE id = :c FOR UPDATE NOWAIT"),
+                                {"c": co.cid})
+            await other.rollback()
+        asked.append(kw["preview"])
+        return await real(sub_id, **kw)
+    monkeypatch.setattr(takeover, "_stripe", company_free)
+    assert (await _take_over(co, eid)).status_code == 200
+    assert (await _hand_back(co, eid)).status_code == 200
+    assert asked == [True, True, False, True, True, False]
+
+
 async def test_billing_owner_reverse_refused_after_celerp_bill(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")

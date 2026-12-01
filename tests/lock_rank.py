@@ -75,6 +75,9 @@ RANKS: dict[str, int] = {
     # A company's module settings (registry.share_company_modules): judged before a write's
     # company row, after the fence; a turn-off takes it after the module state.
     "adv:module-use": 27,
+    # One change of who bills an agreement at a time (takeover._owner_turn), on its own
+    # connection, before the company row, which it never holds across a relay call.
+    "adv:billing-owner": 28,
     # The company (R3) and what is read under it.
     "row:companies": 30, "row:user_companies": 32,
     "row:company_peer_identities": 33, "row:locations": 34, "row:sync_runs": 35,

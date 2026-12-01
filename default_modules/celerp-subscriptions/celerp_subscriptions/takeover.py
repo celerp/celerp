@@ -9,11 +9,14 @@ and a write refused after Stripe changed is undone in Stripe."""
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import date
 
 import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from celerp.events.engine import find_event_by_idempotency
 from celerp.models.projections import Projection
@@ -142,6 +145,37 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
     return shown
 
 
+@asynccontextmanager
+async def _owner_turn(session, company_id, entity_id: str):
+    """One change of who bills the agreement at a time, the company lock left free meanwhile: an
+    advisory lock on a connection of its own, held until its transaction ends with the block."""
+    bind = session.bind
+    async with (bind if isinstance(bind, AsyncEngine) else bind.engine).begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                           {"k": f"billing-owner:{company_id}:{entity_id}"})
+        yield
+
+
+async def _unlocked(session, actor) -> None:
+    """End the transaction, freeing the company lock before the relay is asked and dropping
+    anything staged; the request's user, expired with it, is read again."""
+    await session.rollback()
+    if actor in session:
+        await session.refresh(actor)
+
+
+async def _admitted(session, company_id, entity_id: str, owner: str, mode: str | None, key: str,
+                    actor, *, replay: bool) -> tuple[Projection | None, dict | None]:
+    """Under the company lock: the first answer of the same request (``replay``), else the
+    agreement as committed, past the refusals made before Stripe is asked."""
+    company = await locked_company(session, company_id)
+    if replay and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
+        return None, prior.metadata_["result"]
+    proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+    await _refuse(session, company, proj, owner, mode, actor)
+    return proj, None
+
+
 async def change_billing_owner(session, company_id, entity_id: str, *, owner: str, mode: str | None,
                                request_key: str, dry_run: bool, binding: str | None, actor) -> dict:
     """Preview (``dry_run``) or confirm who bills an agreement imported from Stripe. Taking over
@@ -150,51 +184,61 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
     Stripe write whose answer is refused or lost, or a write or commit refused after it, is
     undone in Stripe under ``request_key`` + ":undo" (an undo that fails leaves the Stripe end
-    listed by the next sync), so the confirm commits here. The same ``request_key`` repeats the first answer."""
-    company = await locked_company(session, company_id)
+    listed by the next sync), so the confirm commits here. The same ``request_key`` repeats the
+    first answer. The company lock is never held while the relay is asked: changes of who bills
+    one agreement take turns (_owner_turn), and the agreement is read again under the lock after
+    each answer, so a change made meanwhile refuses the confirm (409) and undoes its Stripe write."""
     key = f"billing-owner:{entity_id}:{request_key}"
-    if not dry_run and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
-        return prior.metadata_["result"]
-    proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
-    await _refuse(session, company, proj, owner, mode, actor)
-    sub_id, cancel = proj.state["stripe_subscription_id"], owner == "celerp"
-    tz = await company_timezone(session, company_id)
+    async with _owner_turn(session, company_id, entity_id):
+        proj, prior = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=not dry_run)
+        if prior is not None:
+            return prior
+        sub_id, cancel = proj.state["stripe_subscription_id"], owner == "celerp"
+        tz = await company_timezone(session, company_id)
+        await _unlocked(session, actor)
 
-    def day(end: int) -> date | None:
-        from celerp_docs.doc_service import _stripe_day
-        return date.fromisoformat(_stripe_day(end, tz, "period end")) if cancel else None
+        def day(end: int) -> date | None:
+            from celerp_docs.doc_service import _stripe_day
+            return date.fromisoformat(_stripe_day(end, tz, "period end")) if cancel else None
 
-    held = await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=True)
-    stop = day(held["current_period_end"])
-    shown = await _preview(session, company_id, proj, owner, mode, stop)
-    if dry_run:
-        return shown
-    if not binding:
-        raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
-    if binding != shown["binding"]:
-        raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-    result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
-              "generation_mode": mode if cancel else "manual_due"}
-    try:
-        # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
-        ended = day((await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=False))["current_period_end"])
-        if ended != stop:
+        held = await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=True)
+        stop = day(held["current_period_end"])
+        proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=False)
+        shown = await _preview(session, company_id, proj, owner, mode, stop)
+        if dry_run:
+            return shown
+        if not binding:
+            raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
+        if binding != shown["binding"]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-        if cancel:
-            await billing.write_agreement(session, company_id, entity_id,
-                                          {"stripe_until": result["stripe_until"], "generation_mode": mode},
-                                          actor.id, key=key, metadata={"result": result})
-        else:
-            await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
-                                          actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
-        await session.commit()
-    except Exception:
-        # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
-        if bool(held.get("cancel_at_period_end")) != cancel:
-            try:
-                await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
-            except Exception:
-                # The next sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
-                log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
-        raise
+        await _unlocked(session, actor)
+        result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
+                  "generation_mode": mode if cancel else "manual_due"}
+        try:
+            # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
+            ended = day((await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=False))["current_period_end"])
+            if ended != stop:
+                raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
+            proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=False)
+            if (await _preview(session, company_id, proj, owner, mode, stop))["binding"] != binding:
+                raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
+            if cancel:
+                await billing.write_agreement(session, company_id, entity_id,
+                                              {"stripe_until": result["stripe_until"], "generation_mode": mode},
+                                              actor.id, key=key, metadata={"result": result})
+            else:
+                await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
+                                              actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
+            await session.commit()
+        except Exception:
+            # The company lock freed first; nothing read here may fail ahead of the undo.
+            await session.rollback()
+            # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
+            if bool(held.get("cancel_at_period_end")) != cancel:
+                try:
+                    await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
+                except Exception:
+                    # The next sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
+                    log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
+            raise
     return result
