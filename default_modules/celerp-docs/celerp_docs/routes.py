@@ -6969,7 +6969,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
             session, company_id=company_id, entity_id=lot_id, entity_type="item", event_type="item.created",
             data={**lot_fields(item.state), "sku": item.state.get("sku", ""), "name": item.state.get("name", ""),
                   "quantity": quantity, "status": "available", "barcode": barcode,
-                  "allow_splitting": splitting_allowed(item.state), "cost_total": float(moved["cost"]),
+                  "allow_splitting": splitting_allowed(item.state), "cost_total": to_stored_float(moved["cost"], what="field.cost_total"),
                   # Goods leave as costed as they were held: unknown when the lot's was.
                   **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(item.state) else {})},
             actor_id=actor_id, location_id=None, source=source,
@@ -8235,8 +8235,8 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
         session, company_id=company_id, entity_id=doc_id, entity_type="doc",
         event_type="doc.supplier_return_undone",
         data={"return_key": key, "supplier_credit_doc_id": note_id,
-              "payable_credit": float(data.get("payable_credit") or 0),
-              "supplier_credit": float(data.get("supplier_credit") or 0)},
+              "payable_credit": to_stored_float(data.get("payable_credit") or 0),
+              "supplier_credit": to_stored_float(data.get("supplier_credit") or 0)},
         actor_id=user_id, location_id=None, source="api",
         idempotency_key=_step_key(key, "undo", note_id), metadata_={"source_doc": note_id},
     )

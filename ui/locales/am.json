@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "በፈንድ የተከፋፈሉ መጠኖች ድምር {allocated} {currency} ነው፣ የሚተላለፈው ግን {amount} {currency} ነው። ድምሩ ከሚተላለፈው መጠን ጋር እንዲመሳሰል ያስተካክሉ።",
   "posting.fund.allocation_exceeds_open": "{fund} በዚህ ሰነድ ላይ {open} {currency} ያልተከፈለ ቀሪ አለው፤ ስለዚህ ክፍያው {amount} {currency} ሊያስተካክል አይችልም።",
   "posting.fund.note_exceeds_open": "{fund} በዚህ ሰነድ ላይ {open} {currency} ያልተከፈለ ቀሪ አለው፤ ስለዚህ የክሬዲት ማስታወሻ እዚህ ቢበዛ {applicable} {currency} ሊተገበር ይችላል።",
+  "posting.split_not_conserved": "ይህ ለውጥ {account}ን ከተመዘገበው {before} {currency} ይልቅ በ{after} {currency} ያንቀሳቅሰዋል፣ ስለዚህ ምንም አልተቀመጠም።",
   "fund.payment_allocation_total": "በፈንድ የተከፋፈሉ መጠኖች ድምር {allocated} {currency} ነው፣ ክፍያው ግን {amount} {currency} ነው። ድምሩ ከክፍያው ጋር እንዲመሳሰል ያስተካክሉ።",
   "accounting.close_not_found": "በ{year_end} የሚያበቃ የሂሳብ ዓመት መዝጊያ አልተመዘገበም፤ ስለዚህ የሚመለስ ነገር የለም።",
   "posting.fund.origin_fixed": "ይህ መስመር ከ{source} መጥቷል፤ ምንጩን መቀየር አይቻልም",

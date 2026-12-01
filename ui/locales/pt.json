@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "Os valores por fundo somam {allocated} {currency}, mas a transferência movimenta {amount} {currency}. Ajuste-os para que a soma corresponda ao valor transferido.",
   "posting.fund.allocation_exceeds_open": "{fund} tem {open} {currency} em aberto neste documento, portanto o pagamento não pode liquidar {amount} {currency} desse valor.",
   "posting.fund.note_exceeds_open": "{fund} tem {open} {currency} em aberto neste documento, portanto a nota de crédito pode aplicar no máximo {applicable} {currency} aqui.",
+  "posting.split_not_conserved": "Esta alteração movimentaria {account} em {after} {currency} em vez dos {before} {currency} lançados, por isso nada foi gravado.",
   "fund.payment_allocation_total": "Os valores por fundo somam {allocated} {currency}, mas o pagamento é de {amount} {currency}. Ajuste-os para que a soma corresponda ao pagamento.",
   "accounting.close_not_found": "Não há encerramento contabilizado do exercício terminado em {year_end}, portanto não há o que estornar.",
   "posting.fund.origin_fixed": "Esta linha veio de {source}; sua origem não pode ser alterada",

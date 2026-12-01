@@ -1872,6 +1872,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/journal_accounts.py::_check_fund_lines x6',
            'celerp/services/journal_accounts.py::_check_movement x6',
            'celerp/services/journal_accounts.py::_movement_shape',
+           'celerp/services/journal_accounts.py::_moves',
            'celerp/services/journal_accounts.py::_release_backing x3',
            'celerp/services/journal_accounts.py::_stamp_named_gifts',
            'celerp/services/journal_accounts.py::check_fund_void x2',

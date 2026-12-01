@@ -110,7 +110,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal
+from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -4891,7 +4891,7 @@ async def merge_items(payload: MergeBody, company_id=Depends(get_current_company
             entity_id=new_entity_id,
             entity_type="item",
             event_type="item.pricing.set",
-            data={"price_type": price_type, "new_price": float(price_val)},
+            data={"price_type": price_type, "new_price": to_stored_float(price_val, what="field.new_price")},
             actor_id=user.id,
             location_id=None,
             source="api",

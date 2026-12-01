@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "Die Beträge je Fonds summieren sich auf {allocated} {currency}, die Übertragung beträgt jedoch {amount} {currency}. Passen Sie die Beträge an die Übertragungssumme an.",
   "posting.fund.allocation_exceeds_open": "{fund} hat auf diesem Dokument {open} {currency} offen. Mit der Zahlung können deshalb nicht {amount} {currency} davon ausgeglichen werden.",
   "posting.fund.note_exceeds_open": "{fund} hat auf diesem Dokument {open} {currency} offen. Die Gutschrift kann hier höchstens {applicable} {currency} ausgleichen.",
+  "posting.split_not_conserved": "Diese Änderung würde {account} um {after} {currency} statt der gebuchten {before} {currency} bewegen, daher wurde nichts gespeichert.",
   "fund.payment_allocation_total": "Die Beträge je Fonds ergeben {allocated} {currency}, die Zahlung beträgt jedoch {amount} {currency}. Passen Sie sie so an, dass die Summe der Zahlung entspricht.",
   "accounting.close_not_found": "Für das am {year_end} endende Geschäftsjahr ist kein Jahresabschluss gebucht. Daher gibt es nichts rückgängig zu machen.",
   "posting.fund.origin_fixed": "Diese Zeile stammt aus {source}; ihre Herkunft kann nicht geändert werden",

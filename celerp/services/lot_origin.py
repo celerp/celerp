@@ -824,8 +824,8 @@ async def _place(session: AsyncSession, company_id) -> bool:
         event_type=PLACED, actor_id=None, location_id=None, source="system",
         idempotency_key=_placement_entity(pid), metadata_={},
         data={"placement": pid, "day": day, "count": len(ids), "value": to_stored_float(value), "account": target,
-              "rooms": {c: float(v) for c, v in room.items()}, "transferred": float(transferred),
-              "recognized": float(max(-gap, Decimal("0"))), "unresolved": float(max(gap, Decimal("0"))),
+              "rooms": {c: to_stored_float(v) for c, v in room.items()}, "transferred": to_stored_float(transferred),
+              "recognized": to_stored_float(max(-gap, Decimal("0"))), "unresolved": to_stored_float(max(gap, Decimal("0"))),
               "provisional": to_stored_float(provisional),
               "classification": _classify(bool(moved), gap, provisional, bool(evidence)),
               "journal": journal})
@@ -1947,7 +1947,7 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
                 event_type=CORRECTED, actor_id=actor_id, location_id=None, source="system",
                 idempotency_key=f"{_placement_entity(pid)}:correction:{n}", metadata_={},
                 data={"placement": pid, "kind": _CORRECTION_KINDS[kind, surplus], "day": day, "amount": to_stored_float(delta),
-                      "recognized": float(recognized + delta), "unresolved": float(unresolved + delta),
+                      "recognized": to_stored_float(recognized + delta), "unresolved": to_stored_float(unresolved + delta),
                       "journal": je_id})
             corrected += 1
         await session.flush()

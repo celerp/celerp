@@ -707,7 +707,7 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
     from celerp.services.auto_je import bill_line_charges
-    from celerp.services.journal_accounts import CONTROL, HEADER, fund_legs, stock_codes
+    from celerp.services.journal_accounts import CONTROL, HEADER, fund_legs, require_conserved, stock_codes
 
     funds, header = leg_funds(doc)
     gross = {n: amount for n, (amount, _, _) in enumerate(bill_line_charges(dict(doc)), 1)}
@@ -731,8 +731,9 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
             raise RuntimeError("A document entry with more than one receivable or payable line cannot be relabelled")
         carried = fund_legs([{k: v for k, v in leg.items() if k != "source_lines"} if kind(leg) is None else leg
                              for leg in legs], bases, funds, header, currency)
-        return _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
-                                                  if k not in (*_LEG_AMOUNTS, "source_lines")})
+        return require_conserved(lines, _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
+                                                                           if k not in (*_LEG_AMOUNTS, "source_lines")}),
+                                 currency)
     return relabel
 
 

@@ -1067,11 +1067,52 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
 
 
 def _fund_parts(amount, weights: list, currency: str) -> list[Decimal]:
-    """``amount`` split over ``weights`` (allocate_pro_rata); one part is the whole amount as it
+    """``amount`` split over ``weights`` (allocate_pro_rata), the parts summing to the exact
+    amount: a figure finer than the currency's cents (EUR 100.004) leaves its sub-cent residue
+    on the largest part, the earlier part first on a tie. One part is the whole amount as it
     stands, so a line carried by one fund keeps every amount it posted with."""
     from celerp.services.money import allocate_pro_rata, to_decimal
 
-    return [to_decimal(amount)] if len(weights) == 1 else allocate_pro_rata(amount, weights, currency)
+    amount = to_decimal(amount)
+    if len(weights) == 1:
+        return [amount]
+    parts = allocate_pro_rata(amount, weights, currency)
+    largest = max(range(len(parts)), key=lambda i: (abs(parts[i]), -i))
+    parts[largest] += amount - sum(parts, Decimal(0))
+    return parts
+
+
+def _moves(lines: list[dict], base: str) -> dict[tuple[str, str], Decimal]:
+    """What ``lines`` move, net, per account and currency: the books' currency from debit and
+    credit, a line's foreign currency from fx_debit and fx_credit."""
+    from celerp.services.money import to_decimal
+
+    moved: dict[tuple[str, str], Decimal] = {}
+    for line in lines:
+        for currency, dr, cr in ((base, "debit", "credit"), (line.get("fx_currency"), "fx_debit", "fx_credit")):
+            net = to_decimal(line.get(dr) or 0) - to_decimal(line.get(cr) or 0)
+            if net:
+                key = (line.get("account"), currency)
+                moved[key] = moved.get(key, Decimal(0)) + net
+    return {key: net for key, net in moved.items() if net}
+
+
+def require_conserved(before: list[dict], after: list[dict], base: str) -> list[dict]:
+    """``after`` (lines copied, split or carried again from ``before``) when it moves every
+    account in every currency exactly as ``before`` did; otherwise refused naming the first
+    account it would change, so nothing is written. The one conservation check of a rewrite,
+    whatever divided the amounts."""
+    was, now = _moves(before, base), _moves(after, base)
+    changed = sorted({key for key in (*was, *now) if was.get(key, Decimal(0)) != now.get(key, Decimal(0))},
+                     key=lambda key: (str(key[0]), str(key[1])))
+    if changed:
+        from celerp.accounting_roles import catalog_refusal
+
+        account, currency = changed[0]
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "posting.split_not_conserved", account=account, currency=currency,
+            before=str(was.get(changed[0], Decimal(0))), after=str(now.get(changed[0], Decimal(0)))))
+    return after
 
 
 def split_lines_by_fund(entries: list[dict], shares: list[tuple[str | None, Decimal]], base: str) -> list[dict]:
@@ -1091,7 +1132,7 @@ def split_lines_by_fund(entries: list[dict], shares: list[tuple[str | None, Deci
         for i, (fund, _) in enumerate(shares):
             parts[i].append({**kept, **{field: to_stored_float(amounts[i]) for field, amounts in split.items()},
                              **({"fund_id": fund} if fund else {})})
-    return [line for part in parts for line in part]
+    return require_conserved(entries, [line for part in parts for line in part], base)
 
 
 def posted_fund_shares(posted: list[dict], codes: set[str]) -> list[tuple[str | None, Decimal]]:
@@ -1176,7 +1217,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
               "source_lines": sorted(sources[fund]), **({"fund_id": fund} if fund else {})}
              for i, (fund, amount) in enumerate(owed.items())]
     at = legs.index(None)
-    return [leg for leg in legs[:at] + split + legs[at + 1:] if leg is not None]
+    return require_conserved(entries, [leg for leg in legs[:at] + split + legs[at + 1:] if leg is not None], base)
 
 
 def _movement_template(funds: dict[str, dict], fund_id) -> RestrictedFundMovement:

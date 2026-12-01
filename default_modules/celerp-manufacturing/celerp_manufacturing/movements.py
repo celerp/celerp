@@ -564,13 +564,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
                           f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
             returned.append({**line, "value": str(value)})
             continue
-        landed = sum(float(v or 0) for v in (s.get("landed_costs") or {}).values())
+        landed = sum((to_decimal(v or 0) for v in (s.get("landed_costs") or {}).values()), Decimal(0))
         target = befores[item_id] + value
         # The lot takes back exactly the value issued; whether its goods cost is known
         # follows the one top-up rule (topped_up_cost).
         known = {k: v for k, v in topped_up_cost(s, float(value)).items() if k == GOODS_COST_UNKNOWN}
         await op.emit(item_id, "item", "item.quantity.adjusted",
-                      {**adjusted, "cost_base": float(target) - landed, **known},
+                      {**adjusted, "cost_base": to_stored_float(target - landed, what="field.cost_total"), **known},
                       f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
         after = await op.session.get(Projection, {"company_id": op.company_id, "entity_id": item_id},
                                      populate_existing=True)
@@ -665,7 +665,7 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
         "parent_item_id": out_id, "lot": True,
         # A produced lot is a new physical parcel with its own barcode.
         "barcode": (await allocate_internal_codes(op.session, op.company_id))[0],
-        _ORDER_MARK: op.order_id, "cost_total": float(amount), LOT_ACCOUNT_FIELD: code,
+        _ORDER_MARK: op.order_id, "cost_total": to_stored_float(amount, what="field.cost_total"), LOT_ACCOUNT_FIELD: code,
         # Goods made from a component of unknown goods cost are of unknown goods cost.
         **({GOODS_COST_UNKNOWN: True} if any(i.get(GOODS_COST_UNKNOWN) for i in state.get("inputs", [])) else {}),
     }, f"mfg:{op.order_id}:receive:{rk}:created", location_id=loc, metadata=mark)

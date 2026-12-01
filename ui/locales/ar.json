@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "يبلغ مجموع المبالغ بحسب الصندوق {allocated} {currency}، بينما يبلغ التحويل {amount} {currency}. عدّل المبالغ حتى يساوي مجموعها مبلغ التحويل.",
   "posting.fund.allocation_exceeds_open": "لدى {fund} مبلغ مفتوح قدره {open} {currency} في هذا المستند، لذا لا يمكن للدفع تسوية {amount} {currency} منه.",
   "posting.fund.note_exceeds_open": "لدى {fund} مبلغ مفتوح قدره {open} {currency} في هذا المستند، لذا لا يمكن تطبيق الإشعار الدائن هنا بأكثر من {applicable} {currency}.",
+  "posting.split_not_conserved": "سيؤدي هذا التغيير إلى تحريك {account} بمبلغ {after} {currency} بدلاً من {before} {currency} المرحّلة، لذلك لم يُحفظ أي شيء.",
   "fund.payment_allocation_total": "تبلغ المبالغ الموزعة حسب الصندوق {allocated} {currency}، لكن قيمة الدفع {amount} {currency}. عدّلها لتساوي إجمالًا مبلغ الدفع.",
   "accounting.close_not_found": "لا يوجد إقفال مُرحّل للسنة المالية المنتهية في {year_end}، لذا لا يوجد ما يمكن عكسه.",
   "posting.fund.origin_fixed": "ورد هذا السطر من {source}؛ ولا يمكن تغيير مصدره",

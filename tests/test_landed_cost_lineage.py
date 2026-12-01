@@ -196,6 +196,7 @@ _RESIDUALS = {
     (_FA_ENGINE, "_merged"): "an asset's residual value, not a rounding unit",
     (_FA_ENGINE, "_restated"): "an asset's residual value, not a rounding unit",
     (_FA_SETUP, "check_policy"): "a class's residual percent, not a rounding unit",
+    (_JA, "_fund_parts"): "the sub-cent part of a figure finer than its currency's cents, kept on one part so the parts sum to the figure posted",
 }
 
 

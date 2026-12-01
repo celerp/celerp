@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "ยอดจัดสรรตามกองทุนรวมเป็น {allocated} {currency} แต่ยอดโอนคือ {amount} {currency} โปรดปรับให้ยอดรวมเท่ากับยอดโอน",
   "posting.fund.allocation_exceeds_open": "กองทุน {fund} มียอดค้างในเอกสารนี้ {open} {currency} จึงไม่สามารถใช้การชำระนี้ตัดยอด {amount} {currency} ได้",
   "posting.fund.note_exceeds_open": "กองทุน {fund} มียอดค้างในเอกสารนี้ {open} {currency} จึงใช้ใบลดหนี้ได้สูงสุด {applicable} {currency}",
+  "posting.split_not_conserved": "การเปลี่ยนแปลงนี้จะทำให้ {account} เคลื่อนไหว {after} {currency} แทนที่จะเป็น {before} {currency} ตามที่บันทึกไว้ จึงไม่มีการบันทึกใด ๆ",
   "fund.payment_allocation_total": "ยอดจัดสรรตามกองทุนรวมเป็น {allocated} {currency} แต่ยอดชำระเงินคือ {amount} {currency} โปรดปรับให้ยอดรวมเท่ากับยอดชำระ",
   "accounting.close_not_found": "ยังไม่มีการบันทึกปิดปีบัญชีที่สิ้นสุด {year_end} จึงไม่มีรายการให้กลับรายการ",
   "posting.fund.origin_fixed": "บรรทัดนี้มาจาก {source} จึงไม่สามารถเปลี่ยนแหล่งที่มาได้",

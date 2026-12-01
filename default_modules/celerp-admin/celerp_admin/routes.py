@@ -41,6 +41,7 @@ from celerp.projections.engine import ProjectionEngine
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
+from celerp.services.money import to_stored_float
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -832,7 +833,7 @@ async def _check_legacy_item_prices(
                     entity_id=item.entity_id,
                     entity_type="item",
                     event_type="item.pricing.set",
-                    data={"price_type": price_type, "new_price": float(new_price)},
+                    data={"price_type": price_type, "new_price": to_stored_float(new_price, what="field.new_price")},
                     actor_id=user_id,
                     location_id=None,
                     source="doctor",

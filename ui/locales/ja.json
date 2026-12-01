@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "基金別の配分額合計は {allocated} {currency} ですが、振替額は {amount} {currency} です。合計が振替額に一致するよう修正してください。",
   "posting.fund.allocation_exceeds_open": "{fund} のこの書類での未決済額は {open} {currency} です。この支払で {amount} {currency} を決済することはできません。",
   "posting.fund.note_exceeds_open": "{fund} のこの書類での未決済額は {open} {currency} です。クレジットメモの適用上限は {applicable} {currency} です。",
+  "posting.split_not_conserved": "この変更では {account} の動きが、計上済みの {before} {currency} ではなく {after} {currency} になるため、何も保存されませんでした。",
   "fund.payment_allocation_total": "基金別の配分額合計は {allocated} {currency} ですが、支払額は {amount} {currency} です。合計が支払額に一致するよう修正してください。",
   "accounting.close_not_found": "{year_end} に終了する会計年度の締め処理は計上されていないため、取り消す処理がありません。",
   "posting.fund.origin_fixed": "この明細の出所は {source} です。出所は変更できません",

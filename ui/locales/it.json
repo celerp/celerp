@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "Gli importi per fondo sommano {allocated} {currency}, ma il trasferimento è di {amount} {currency}. Modificali affinché corrispondano all'importo trasferito.",
   "posting.fund.allocation_exceeds_open": "{fund} ha {open} {currency} ancora da saldare su questo documento, quindi il pagamento non può saldarne {amount} {currency}.",
   "posting.fund.note_exceeds_open": "{fund} ha {open} {currency} ancora da saldare su questo documento, quindi la nota di credito può essere applicata qui per un massimo di {applicable} {currency}.",
+  "posting.split_not_conserved": "Questa modifica sposterebbe {account} di {after} {currency} invece dei {before} {currency} registrati, quindi non è stato salvato nulla.",
   "fund.payment_allocation_total": "Gli importi per fondo sommano {allocated} {currency}, ma il pagamento è di {amount} {currency}. Correggili affinché il totale coincida con il pagamento.",
   "accounting.close_not_found": "Non risulta contabilizzata alcuna chiusura dell'esercizio terminato il {year_end}, quindi non c'è nulla da stornare.",
   "posting.fund.origin_fixed": "Questa riga proviene da {source}; la sua origine non può essere modificata",

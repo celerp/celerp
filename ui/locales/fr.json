@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "Les montants par fonds totalisent {allocated} {currency}, mais le transfert porte sur {amount} {currency}. Corrigez-les pour obtenir le montant transféré.",
   "posting.fund.allocation_exceeds_open": "{fund} présente un solde dû de {open} {currency} sur ce document. Le paiement ne peut donc pas en solder {amount} {currency}.",
   "posting.fund.note_exceeds_open": "{fund} présente un solde dû de {open} {currency} sur ce document. L'avoir ne peut donc être imputé ici que jusqu'à {applicable} {currency}.",
+  "posting.split_not_conserved": "Cette modification ferait passer {account} à {after} {currency} au lieu des {before} {currency} comptabilisés ; rien n'a été enregistré.",
   "fund.payment_allocation_total": "Les montants par fonds totalisent {allocated} {currency}, mais le paiement est de {amount} {currency}. Ajustez-les pour qu'ils égalent le paiement.",
   "accounting.close_not_found": "Aucune clôture de l'exercice se terminant le {year_end} n'est comptabilisée : il n'y a donc rien à contrepasser.",
   "posting.fund.origin_fixed": "Cette ligne provient de {source} ; son origine ne peut pas être modifiée",

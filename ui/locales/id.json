@@ -7598,6 +7598,7 @@
   "fund.transfer_allocation_total": "Jumlah per dana adalah {allocated} {currency}, tetapi transfer memindahkan {amount} {currency}. Sesuaikan agar jumlahnya sama dengan nilai transfer.",
   "posting.fund.allocation_exceeds_open": "{fund} memiliki saldo terutang {open} {currency} pada dokumen ini, sehingga pembayaran tidak dapat melunasi {amount} {currency} darinya.",
   "posting.fund.note_exceeds_open": "{fund} memiliki saldo terutang {open} {currency} pada dokumen ini, sehingga nota kredit dapat diterapkan paling banyak {applicable} {currency} di sini.",
+  "posting.split_not_conserved": "Perubahan ini akan menggerakkan {account} sebesar {after} {currency}, bukan {before} {currency} yang dibukukan, jadi tidak ada yang disimpan.",
   "fund.payment_allocation_total": "Jumlah per dana adalah {allocated} {currency}, tetapi pembayaran berjumlah {amount} {currency}. Sesuaikan agar totalnya sama dengan pembayaran.",
   "accounting.close_not_found": "Belum ada penutupan tahun buku yang berakhir pada {year_end} yang dibukukan, sehingga tidak ada yang dapat dibalik.",
   "posting.fund.origin_fixed": "Baris ini berasal dari {source}; asalnya tidak dapat diubah",
