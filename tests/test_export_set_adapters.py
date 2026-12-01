@@ -476,6 +476,25 @@ def test_a_number_shared_by_an_invoice_and_a_credit_memo_for_one_customer_is_two
     assert set(docs) == {"S:INV-0001|invoice", "S:INV-0001|credit_note"}
 
 
+def test_one_number_on_invoices_for_two_customers_is_two_documents(tmp_path):
+    """Two customers' invoices can carry the same number in QuickBooks Online; the customer tells
+    them apart, so each stays its own document with its own total."""
+    files = []
+    for name, data in _qbo():
+        book = openpyxl.load_workbook(io.BytesIO(data))
+        for row in book.active.iter_rows():
+            for cell in row:
+                if cell.value == "INV-0002":
+                    cell.value = "INV-0001"
+        saved = io.BytesIO()
+        book.save(saved)
+        files.append((name, saved.getvalue()))
+    manifest = _qbo_adapter().build_manifest(_qbo_zip(tmp_path, files), FULL)
+    docs = {d.source_external_id: d.total for d in manifest.bundle.documents
+            if d.source_external_id.startswith("S:INV-0001")}
+    assert docs == {"S:INV-0001|Ivy Lane Design": Decimal("10.08"), "S:INV-0001|Juniper Retail": Decimal("173.40")}
+
+
 def test_two_invoices_for_one_customer_sharing_a_number_are_refused(tmp_path):
     """Nothing in a QuickBooks Online export tells two invoices of the same number and customer
     apart, so Celerp refuses rather than merging their lines, payments and journal into one."""

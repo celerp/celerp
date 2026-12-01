@@ -397,3 +397,19 @@ async def test_starting_balances_migrate_end_to_end(real_engine, real_client, mo
         assert (doc["status"], D(str(doc["amount_outstanding"]))) == ("paid", D(0)), label
     sheet = (await real_client.get("/accounting/balance-sheet", headers=books.headers)).json()
     assert sheet["balanced"] is True
+
+
+def test_every_type_that_stops_the_scan_is_named_with_its_count(tmp_path):
+    """A file with more than one kind of record Celerp cannot carry is refused once, naming each
+    kind and how many, so the owner can fix all of them in Manager before exporting again."""
+    from ui.i18n import t
+    objects = [*_history_with("PS1", {4: [{2: D("100"), 3: specs.k("NOPE")}]}),
+               specs.obj("InvestmentMarketPrice", "MPX", {1: date(2026, 3, 2), 6: D("2")}),
+               specs.obj("InvestmentMarketPrice", "MPY", {1: date(2026, 3, 3), 6: D("3")})]
+    with pytest.raises(ScanError) as refused:
+        adapter().source_expectations([_history(tmp_path, objects)], FULL)
+    message = str(refused.value)
+    listed = message.removeprefix(t("migration.err_blocked", listed="|").split("|")[0])
+    listed = listed.removesuffix(t("migration.err_blocked", listed="|").split("|")[1])
+    assert sorted(listed.split(", ")) == ["InvestmentMarketPrice (unknown reference) (2)",
+                                          "Payslip (unknown reference) (1)"], message

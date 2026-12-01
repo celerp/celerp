@@ -356,6 +356,67 @@ async def test_a_file_too_large_to_download_is_left_unattached_at_once(real_engi
     assert sum(p.endswith(scan_id) for p in relay.reads()) == 1
 
 
+async def _confirmed_bill(engine, client, relay, monkeypatch, tmp_path):
+    """An imported run with one bill file in Xero, signed in and confirmed, not yet fetched."""
+    run, headers = await _imported(engine, monkeypatch, tmp_path)
+    base = f"/migrations/{run.id}/xero-attachments"
+    bill = _first("Bill")
+    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("bill.pdf", "application/pdf", PDF),
+                   **_in_xero(bill))
+    await client.post(base, headers=headers)
+    relay.connect(next(iter(relay.fetches)))
+    await _advance(run)
+    await client.post(f"{base}/confirm", headers=headers, json=await _reviewed(client, base, headers))
+    return run, headers, base, bill
+
+
+async def _set_run_status(engine, run, status: str) -> None:
+    from sqlalchemy import update
+    from celerp.models.migration import MigrationRun
+    async with maker(engine)() as s:
+        await s.execute(update(MigrationRun).where(MigrationRun.id == run.id).values(status=status))
+        await s.commit()
+
+
+async def test_files_wait_while_the_import_is_busy_or_running_again(real_engine, real_client, relay,
+                                                                    monkeypatch, tmp_path):
+    """A run held by a re-run, discard or cleanup, or an import running again, holds the file
+    back for a later round; once the import is finished again the file attaches exactly once."""
+    from celerp.services.migrations import _try_xact_lock
+    run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
+
+    async def still_waiting() -> None:
+        view = (await real_client.get(base, headers=headers)).json()
+        assert view["status"] == "fetching", view
+        assert await _doc_files(real_engine, run, f"P:{bill.number}") == []
+
+    async with maker(real_engine)() as holder:
+        assert await _try_xact_lock(holder, run.id)
+        await _advance(run)
+        await holder.rollback()
+    await still_waiting()
+    await _set_run_status(real_engine, run, "running")
+    await _advance(run)
+    await still_waiting()
+    await _set_run_status(real_engine, run, "ready_to_finalize")
+    await _advance(run)
+    done = (await real_client.get(base, headers=headers)).json()
+    assert (done["status"], done["attached"], done["total"]) == ("done", 1, 1), done
+    assert [f["filename"] for f in await _doc_files(real_engine, run, f"P:{bill.number}")] == ["bill.pdf"]
+
+
+async def test_files_stop_with_why_once_the_import_has_ended(real_engine, real_client, relay, monkeypatch,
+                                                             tmp_path):
+    """An import that failed after the fetch began ends the fetch with why and what to do; no
+    file is attached to it."""
+    run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
+    await _set_run_status(real_engine, run, "failed")
+    await _advance(run)
+    view = (await real_client.get(base, headers=headers)).json()
+    assert (view["status"], view["error"]) == ("failed", t("migration.xero_att_import_ended")), view
+    assert await _doc_files(real_engine, run, f"P:{bill.number}") == []
+
+
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
     from celerp.models.migration import MigrationRun
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)

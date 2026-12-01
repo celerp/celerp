@@ -1796,6 +1796,38 @@ def test_xero_credit_note_allocation_to_a_document_not_read_or_past_its_used_cre
     assert message == t(xero.FIELD, resource="CreditNotes", index=index, field="RemainingCredit")
 
 
+def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_allocations(tmp_path, books):
+    """A credit note Xero refunded in two payments and allocated nowhere: both refunds count, to
+    the cent, toward the credit Xero says was used. The same note with no Allocations field at
+    all is refused, never read as allocated nowhere."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.xero import read_xero
+
+    def refunded(drop_allocations: bool) -> tuple[dict, dict, int]:
+        payload = build.snapshot(books)
+        index, note = next((i, n) for i, n in enumerate(_notes(payload), 1) if n["Allocations"])
+        payments = payload["pages"]["Payments"][0]["body"]["Payments"]
+        total = Decimal(str(note["Total"]))
+        for n, amount in enumerate((Decimal("0.10"), total - Decimal("0.10"))):
+            payments.append({**payments[0], "PaymentID": f"refund-{n}", "Date": note["Date"], "Amount": float(amount),
+                             "CurrencyRate": note.get("CurrencyRate", 1), "Invoice": None,
+                             "CreditNote": {"CreditNoteID": note["CreditNoteID"],
+                                            "CreditNoteNumber": note["CreditNoteNumber"]}})
+        if drop_allocations:
+            note.pop("Allocations")
+        else:
+            note["Allocations"] = []
+        return payload, note, index
+
+    payload, note, _ = refunded(drop_allocations=False)
+    book = read_xero(_artifacts(tmp_path, payload))
+    doc = next(d for d in book.documents.values() if d.number == note["CreditNoteNumber"])
+    assert doc.applied == {}
+    assert sum(1 for j in book.journals if j.invoice == doc.number and "Credit Note Payment" in j.source) == 2
+    payload, note, index = refunded(drop_allocations=True)
+    assert _refused(tmp_path, payload) == t(xero.FIELD, resource="CreditNotes", index=index, field="Allocations")
+
+
 def test_xero_overpayment_allocations_are_named_in_coverage(tmp_path, books):
     """An overpayment or prepayment Xero applied to invoices is carried as the payment and the
     credit it leaves the contact; which documents it paid is not carried, and coverage says so
