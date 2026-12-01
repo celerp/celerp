@@ -975,3 +975,52 @@ def test_a_bank_is_asked_when_only_metadata_names_another_currency(evidence):
         GLLine("090", Decimal("100"), None, "in", currency="GBP"), GLLine("970", Decimal("-100"), None, "in", currency="GBP")]))
     steps.bank_currencies(book)
     assert book.undecided_banks == {"090": "GBP"}
+
+
+def _one_currency_set(tmp_path) -> list:
+    """A Xero set kept wholly in GBP (no foreign journal, line or contact), so no bank is asked while
+    the books stay in GBP and every bank is once they are kept in any other currency."""
+    books = build.Books()
+    books.post(date(2023, 1, 20), "Receive Money", [build.Posting("090", Decimal("25000.00"), "Capital"),
+                                                     build.Posting("970", Decimal("-25000.00"), "Capital")],
+               reference="Owner capital", contact="Owner A")
+    files = build.files(books)
+    files["Contacts.csv"] = files["Contacts.csv"].replace(b",USD,", b",GBP,")
+    return _set(tmp_path, tuple(files.items()))
+
+
+@pytest.mark.parametrize("chosen", ["EUR", "USD", "JPY", "GBP"])
+def test_a_books_currency_the_person_changes_asks_every_question_it_opens_and_accepts_the_answers(tmp_path, chosen):
+    """The scan's questions depend on the books' currency (steps.bank_currencies): whatever currency the
+    person chooses, and whichever way they change it back, the flow asks exactly the questions the
+    import then needs, accepts every answer to them, and sets aside answers to questions it no
+    longer asks, so a migration never waits on a question it cannot answer."""
+    from datetime import datetime, timezone
+
+    from celerp.importers.adapters.base import CURRENCY_QUESTION
+    from celerp.importers.adapters.exports.steps import bank_question_key
+    from celerp.services import migration_scan_store as store, migrations
+
+    adapter, artifacts = _adapter(), _one_currency_set(tmp_path)
+    session = store.ScanSession("t", ("bootstrap", None), adapter.key, artifacts, adapter.inspect(artifacts), None,
+                                datetime.now(timezone.utc))
+    assert [q.key for q in session.scan.questions] == [CURRENCY_QUESTION]
+
+    def answered(scan, extra=None):
+        mappings = {q.key: q.suggested or q.options[0] for q in scan.scan.questions} | (extra or {})
+        return migrations.decide(scan, {"mode": "full_history", "mappings": mappings})
+
+    for currency in (chosen, "GBP", chosen):
+        session, decisions = migrations.decide(session, {"mode": "full_history",
+                                                         "mappings": {CURRENCY_QUESTION: currency}})
+        banks = {q.key for q in session.scan.questions} - {CURRENCY_QUESTION}
+        assert banks == (set() if currency == "GBP" else {bank_question_key(c) for c in ("090", "091", "092")})
+        assert {q["field"] for q in migrations.unanswered(session, decisions)} == banks
+        session, decisions = answered(session)
+        migrations.require_answered(session, decisions)
+        assert adapter.build_manifest(artifacts, decisions).bundle.company.base_currency == currency
+    # An answer to a bank the GBP books no longer ask is set aside, not refused.
+    if chosen != "GBP":
+        session, decisions = answered(session, {CURRENCY_QUESTION: "GBP"})
+        assert decisions.mappings == {CURRENCY_QUESTION: "GBP"}
+        migrations.require_answered(session, decisions)

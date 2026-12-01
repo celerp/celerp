@@ -712,7 +712,7 @@ ALLOWED_DUPLICATES = {
            'celerp/importers/adapters/exports/qbo.py::_contacts',
            'celerp/importers/adapters/exports/qbo.py::_documents',
            'celerp/importers/adapters/exports/qbo.py::_journal x3',
-           'celerp/importers/adapters/exports/steps.py::CURRENCY_QUESTION',
+           'celerp/importers/adapters/base.py::CURRENCY_QUESTION',
            'celerp/importers/adapters/exports/xero.py::<module>',
            'celerp/importers/adapters/exports/xero.py::_documents',
            'celerp/importers/adapters/exports/xero.py::_ledger x2',

@@ -51,8 +51,8 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         await s.flush()
         owner = ("user", user.id)
         scan = await store.create_scan(upload_parts(*files), owner=owner)
-        chosen = migrations.validate_decisions(scan, decisions)
-        scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
+        scan, chosen = migrations.decide(scan, decisions)
+        scan = store.save_decisions(scan, chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name=scan.scan.company_name)
         run = await migrations.create_run(s, company=company, user=user, scan=scan, decisions=chosen)
         run_id = run.id

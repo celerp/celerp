@@ -386,8 +386,8 @@ async def staged_run(engine, *, spec: dict | None = None, decisions: dict | None
         await s.flush()
         owner = ("user", user.id)
         scan = await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=owner)
-        chosen = migrations.validate_decisions(scan, decisions or {"mode": "full_history"})
-        scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
+        scan, chosen = migrations.decide(scan, decisions or {"mode": "full_history"})
+        scan = store.save_decisions(scan, chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name="Fake Co")
         run = await migrations.create_run(s, company=company, user=user, scan=scan, decisions=chosen)
         ids = run.id, company.id, user.id
@@ -542,3 +542,27 @@ async def migrate_as_owner(client, owner_token: str, spec: dict | None = None,
                           json={"scan_token": scan_token, "company_name": company_name, "timezone": "UTC"})
     assert r.status_code == 201, r.text
     return r.json()["run_id"]
+
+
+def every_dependency_answer_is_asked_and_accepted(adapter, artifacts) -> int:
+    """Every answer to every question a scan depends on (base.SCAN_DEPENDENCIES), changed to it,
+    back to the suggestion and to it again: the flow asks exactly the questions the import then
+    needs and accepts the suggested answer to each, so a migration never waits on a question
+    it cannot answer. Returns how many answers were tried."""
+    from celerp.importers.adapters.base import SCAN_DEPENDENCIES
+    from celerp.services import migration_scan_store as store, migrations
+
+    first = store.ScanSession("t", ("bootstrap", None), adapter.key, artifacts, adapter.inspect(artifacts), None,
+                              datetime.now(timezone.utc))
+    tried = 0
+    for question in (q for q in first.scan.questions if q.key in SCAN_DEPENDENCIES):
+        for option in question.options:
+            session = first
+            for answer in (option, question.suggested, option):
+                session, _ = migrations.decide(session, {"mode": "full_history", "mappings": {question.key: answer}})
+                mappings = {q.key: q.suggested or q.options[0] for q in session.scan.questions} | {question.key: answer}
+                session, decisions = migrations.decide(session, {"mode": "full_history", "mappings": mappings})
+                migrations.require_answered(session, decisions)
+                adapter.build_manifest(artifacts, decisions)
+            tried += 1
+    return tried

@@ -26,7 +26,7 @@ import time
 import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -37,7 +37,7 @@ from celerp.accounting_roles import refusal_detail
 from celerp.config import settings
 from celerp.importers.adapters import registry
 from celerp.importers.adapters.base import (
-    COMPANY_QUESTION,
+    SCAN_DEPENDENCIES,
     Artifact,
     ArtifactSet,
     MappingQuestion,
@@ -642,34 +642,41 @@ def scan_owner(token: str) -> ScanOwner:
         raise ScanStoreError(410, t(EXPIRED)) from exc
 
 
-def _rescanned(session: ScanSession, decisions: MigrationDecisions) -> SourceScan | None:
-    """The scan of the company the decisions choose, when the stored scan describes another,
-    so the counts and coverage the review shows are those of the company imported."""
-    question = next((q for q in session.scan.questions if q.key == COMPANY_QUESTION), None)
-    chosen = decisions.mappings.get(COMPANY_QUESTION)
-    if question is None or chosen is None or chosen == question.suggested:
-        return None
+def dependent_scan(session: ScanSession, mappings) -> tuple[ScanSession, dict]:
+    """The session and answers as the scan reads under the person's answers to the questions it
+    depends on (SCAN_DEPENDENCIES): when one is answered with an option its question offers other
+    than the one the scan was made under, the source is scanned again under them, so the questions,
+    counts and coverage checked and shown are those of the import the answers make. An answer to a
+    question the scan no longer asks then answers nothing and is set aside."""
+    asked = {q.key: q for q in session.scan.questions}
+    if not isinstance(mappings, dict):
+        return session, mappings
+    answers = {key: mappings[key] for key in SCAN_DEPENDENCIES
+               if key in asked and mappings.get(key) in asked[key].options}
+    if all(answer == asked[key].suggested for key, answer in answers.items()):
+        return session, mappings
     try:
-        return registry.get_adapter(session.adapter_key).inspect(session.artifacts, chosen)
+        scan = registry.get_adapter(session.adapter_key).inspect(session.artifacts, answers)
     except (ScanError, SourceRevisionError) as exc:
         raise ScanStoreError(422, refusal_detail(exc)) from exc
+    kept = {q.key for q in scan.questions}
+    return replace(session, scan=scan), {k: v for k, v in mappings.items() if k in kept or k not in asked}
 
 
-def save_decisions(token: str, *, owner: ScanOwner, decisions: MigrationDecisions) -> ScanSession:
-    """Store the decisions, reading the source again first when they choose another company."""
-    directory = _directory(token)
+def save_decisions(session: ScanSession, decisions: MigrationDecisions) -> ScanSession:
+    """Store the decisions with the scan they were checked against (dependent_scan)."""
+    directory = _directory(session.token)
     with _token_lock(directory):
-        scan = _rescanned(_read(token, directory, owner), decisions)
+        _read(session.token, directory, session.owner)
         path = directory / "scan.json"
         try:
             data = json.loads(path.read_text())
             data["decisions"] = decisions_json(decisions)
-            if scan is not None:
-                data["scan"] = _scan_json(scan)
+            data["scan"] = _scan_json(session.scan)
             _write_json(path, data)
         except OSError as exc:
             raise ScanStoreError(500, t(STORE_FAILED)) from exc
-        return _read(token, directory, owner)
+        return _read(session.token, directory, session.owner)
 
 
 def file_sha256(path: Path) -> str:

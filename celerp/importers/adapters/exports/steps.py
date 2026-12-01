@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import MappingQuestion, MigrationDecisions, ScanError
+from celerp.importers.adapters.base import CURRENCY_QUESTION, MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
 from celerp.services import currencies
 from celerp.services.money import currency_dp, round_money
@@ -25,10 +25,6 @@ def show(on: date) -> str:
 def month_end(on: date) -> date:
     following = date(on.year + on.month // 12, on.month % 12 + 1, 1)
     return date.fromordinal(following.toordinal() - 1)
-
-
-# The currency the books are kept in: no export set states it, so a person chooses it.
-CURRENCY_QUESTION = "currency"
 
 
 def suggested_base(book: Book) -> str:

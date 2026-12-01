@@ -71,6 +71,13 @@ class DetectionResult:
 # A question with this key chooses which of the source's companies to import; its answer is
 # the company's name.
 COMPANY_QUESTION = "company"
+# The currency the books are kept in, which no export set states: a person chooses it.
+CURRENCY_QUESTION = "currency"
+# The questions whose answers decide what a scan reads: which other questions it asks, its
+# counts and its coverage. A scan describes the answers it was made under (each one's
+# `suggested`); answered otherwise, the source is scanned again under them
+# (migration_scan_store.dependent_scan) before any answer that depends on them is checked.
+SCAN_DEPENDENCIES = (COMPANY_QUESTION, CURRENCY_QUESTION)
 
 
 @dataclass(frozen=True)
@@ -121,10 +128,10 @@ class SourceAdapter(Protocol):
 
     def detect(self, artifacts: ArtifactSet) -> DetectionResult: ...
 
-    def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        """The scan of a source. For a source that asks the COMPANY_QUESTION, `company` is the
-        answer the scan describes (None describes the suggested one); others ask nothing and
-        ignore it."""
+    def inspect(self, artifacts: ArtifactSet, answers: dict[str, str] | None = None) -> SourceScan:
+        """The scan of a source under `answers`, the person's answers to the SCAN_DEPENDENCIES
+        questions it asks (None, or a question left out: the one it suggests). Each question
+        the scan asks suggests the answer it was made under."""
         ...
 
     def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest: ...

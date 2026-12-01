@@ -38,7 +38,6 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 DAMAGED = "migration.err_export_damaged"
 T = TypeVar("T")
 
@@ -117,8 +116,9 @@ class ExportSetAdapter:
         """The upload against the source's export checklist."""
         return self._guarded(lambda: self.check_files(artifacts))
 
-    def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        book, ledger = self._read(artifacts, FULL)
+    def inspect(self, artifacts: ArtifactSet, answers: dict[str, str] | None = None) -> SourceScan:
+        # The books' currency decides which banks are open and which amounts are foreign.
+        book, ledger = self._read(artifacts, MigrationDecisions(CIFMode.FULL_HISTORY, mappings=dict(answers or {})))
         dated = sorted(j.date for j in book.journals)
         features = [name for name, present in (
             ("foreign_currency", any(book.is_foreign(c) for c in book.currencies)),

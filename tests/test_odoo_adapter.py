@@ -2717,14 +2717,14 @@ def test_a_backup_of_two_companies_asks_which_one_to_import(tmp_path):
     assert (other.count, other.coverage_class) == (1, CoverageClass.IGNORED_NON_BUSINESS)
     assert other.note == t(OTHER_COMPANY_NOTE) != OTHER_COMPANY_NOTE      # read from the catalogs
 
-    group = _adapter().inspect(files, GROUP)
+    group = _adapter().inspect(files, {COMPANY_QUESTION: GROUP})
     assert group.company_name == GROUP
     assert group.questions[0].suggested == GROUP                # the scan describes the company chosen
     assert group.object_counts["Journal entry"] == 1 and group.object_counts["Invoice or bill"] == 0
     assert {r.source_type: r.count for r in group.coverage}[OTHER_COMPANY] == len(build.moves()) - 1
 
     with pytest.raises(ScanError):
-        _adapter().inspect(files, "Another Co")
+        _adapter().inspect(files, {COMPANY_QUESTION: "Another Co"})
 
 
 def test_a_backup_of_one_company_asks_nothing(tmp_path):

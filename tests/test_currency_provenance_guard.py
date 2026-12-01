@@ -75,3 +75,19 @@ def test_only_source_records_or_an_answer_set_an_account_or_the_books_currency()
     sites = _sites()
     assert sites - REVIEWED.keys() == set(), "a currency set from something other than the source's records or an answer"
     assert REVIEWED.keys() - sites == set(), "a reviewed reader that no longer sets a currency: drop it"
+
+
+def test_every_answer_a_scan_depends_on_is_rescanned_before_its_dependents_are_checked(tmp_path):
+    """The books' currency and the company are answers the scan's other questions depend on: for
+    each option of each, in either order, the questions asked are the ones then accepted
+    (migration_support.every_dependency_answer_is_asked_and_accepted)."""
+    import test_export_set_adapters as xero
+    import test_odoo_adapter as odoo
+    from fixtures.odoo_backup import build as odoo_build
+    from migration_support import every_dependency_answer_is_asked_and_accepted
+
+    (tmp_path / "x").mkdir()
+    (tmp_path / "o").mkdir()
+    assert every_dependency_answer_is_asked_and_accepted(xero._adapter(), xero._one_currency_set(tmp_path / "x")) > 1
+    backup = odoo._file(tmp_path / "o", odoo_build.backup(17, odoo._second_company()))
+    assert every_dependency_answer_is_asked_and_accepted(odoo._adapter(), backup) == 2

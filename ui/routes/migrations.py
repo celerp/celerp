@@ -1399,6 +1399,12 @@ async def _save_decisions(request: Request, mode: WizardMode):
         return render(request, mode, entry, error=str(e.detail))
     if step == "coverage" and new_scan.get("questions"):
         return RedirectResponse(f"{mode.base}/mapping", status_code=303)
+    # An answer the others depend on (the books' currency, the company) can open new questions:
+    # they are asked here, before the review.
+    answered = _decisions(new_scan).get("mappings") or {}
+    if missing := {q["key"]: t("migration.err_answer_missing", question=q.get("label", ""))
+                   for q in new_scan.get("questions") or [] if q["key"] not in answered}:
+        return _mapping_page(request, mode, {**entry, "scan": new_scan}, errors=missing)
     return RedirectResponse(f"{mode.base}/review", status_code=303)
 
 

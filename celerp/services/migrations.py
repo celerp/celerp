@@ -302,6 +302,13 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     return decisions
 
 
+def decide(scan: store.ScanSession, body: dict) -> tuple[store.ScanSession, MigrationDecisions]:
+    """The scan as it reads under the answers it depends on (store.dependent_scan) and the decision
+    set validated against that scan, so every question it asks is one the validator accepts."""
+    scan, mappings = store.dependent_scan(scan, body.get("mappings"))
+    return scan, validate_decisions(scan, {**body, "mappings": mappings})
+
+
 @dataclass(frozen=True)
 class StartPlan:
     decisions: MigrationDecisions

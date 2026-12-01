@@ -78,8 +78,8 @@ async def _staged_migration(engine, path, entry: str, monkeypatch, tmp_path):
             await provisioning.provision_additional_company(s, user=user, company_name="Existing Co")
             owner = ("user", user.id)
         scan = await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=owner)
-        chosen = migrations.validate_decisions(scan, {"mode": "full_history"})
-        scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)
+        scan, chosen = migrations.decide(scan, {"mode": "full_history"})
+        scan = store.save_decisions(scan, chosen)
         company = await provisioning.provision_migration_company(s, owner=user, company_name=scan.scan.company_name)
         run = await migrations.create_run(s, company=company, user=user, scan=scan, decisions=chosen)
         run_id = run.id
