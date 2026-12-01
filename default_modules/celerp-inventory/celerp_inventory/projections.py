@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from celerp.accounting_roles import (
     CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD)
-from celerp.services.money import round_basis
+from celerp.services.money import round_basis, to_decimal
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
 from celerp.services.pricing import coerce_price
@@ -361,7 +361,7 @@ def _recompute_cost(current: dict) -> None:
         elif current.get("cost_price") is not None:
             if qty <= 0:
                 return  # the unit cost waits for stock
-            current["cost_base"] = round_basis(float(current["cost_price"]) * qty)
+            current["cost_base"] = round_basis(to_decimal(current["cost_price"]) * to_decimal(qty))
         elif not pools:
             return  # item has no cost set at all
         else:
@@ -640,7 +640,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         # Earlier releases: a per-unit amount, worth unit x the quantity the lot held then.
         pools = dict(current.get("landed_costs") or {})
         pools[f"{data['source_bill_id']}::{data['kind']}"] = (
-            float(data.get("unit_amount") or 0) * float(current.get("quantity") or 0))
+            round_basis(to_decimal(data.get("unit_amount")) * to_decimal(current.get("quantity"))))
         _set_landed_pools(current, pools)
         _recompute_cost(current)
     elif event_type in {"item.expired", "item.disposed"}:  # item.disposed is legacy; maps to archived

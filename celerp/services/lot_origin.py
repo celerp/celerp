@@ -85,7 +85,7 @@ from celerp.services.account_roles import (
     uncertain_stock_line,
 )
 from celerp.services.business_time import business_date_at, business_date_of
-from celerp.services.money import round_money, to_stored_float
+from celerp.services.money import books_currency, money_total, round_money, to_decimal, to_stored_float
 
 logger = logging.getLogger(__name__)
 
@@ -1603,8 +1603,8 @@ def _posted(state: dict | None) -> dict | None:
     return state if (state or {}).get("status") == "posted" else None
 
 
-def _debits(state: dict | None) -> float:
-    return round(sum(float(e.get("debit") or 0) for e in (state or {}).get("entries") or []), 2)
+def _debits(state: dict | None, currency: str) -> float:
+    return float(money_total((e.get("debit") for e in (state or {}).get("entries") or []), currency))
 
 
 async def _locked_lots(session: AsyncSession, company_id, item_ids) -> list[Projection]:
@@ -1770,7 +1770,8 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
             raise _refused(409, "older_stock.move.key_reused",
                            "This operation key was already used for a different move, so nothing was moved. "
                            "Select Try again.")
-        return {"moved": len(done), "value": _debits(await _je_state(session, company_id, _move_je(move_id))),
+        return {"moved": len(done), "value": _debits(await _je_state(session, company_id, _move_je(move_id)),
+                                           books_currency(await current_settings(session, company_id))),
                 "code": done[0].data[LOT_ACCOUNT_FIELD], "move_id": move_id}
     rows = await _locked_lots(session, company_id, await lots())
     if await lock_accounts(session, company_id, {code}) is None:
@@ -2110,7 +2111,7 @@ async def _placements_page(session: AsyncSession, company_id, offset: int, limit
         await _count(session, query)
 
 
-async def _moves_page(session: AsyncSession, company_id, tz: str | None, offset: int,
+async def _moves_page(session: AsyncSession, company_id, tz: str | None, currency: str, offset: int,
                       limit: int) -> tuple[list[dict], int]:
     """A page of the moves, newest first, each with its day, account, how many lots it
     moved, the value its entry moved, whether it was undone and what it undid, and how
@@ -2132,7 +2133,7 @@ async def _moves_page(session: AsyncSession, company_id, tz: str | None, offset:
         move.in_([f"{m}:undo" for m in ids])).distinct())).scalars())
     return [{"move_id": row.move_id, "day": business_date_at(last[row.last].ts, tz),
              "code": last[row.last].data[LOT_ACCOUNT_FIELD], "count": row.count,
-             "value": _debits(_posted(journals.get(_move_je(row.move_id)))),
+             "value": _debits(_posted(journals.get(_move_je(row.move_id))), currency),
              "undone": f"{row.move_id}:undo" in undone, "undo_of": (last[row.last].metadata_ or {}).get("undo_of")}
             for row in page], await _count(session, query)
 
@@ -2179,28 +2180,28 @@ async def older_stock_view(session: AsyncSession, company_id, account: str | Non
     summary: dict[str, dict] = {}
 
     def _account(code: str) -> dict:
-        return summary.setdefault(code, {"account": code, "lots": 0, "value": 0.0, "transferred": 0.0,
-                                         "recognized": 0.0, "unresolved": 0.0})
+        return summary.setdefault(code, {"account": code, "lots": 0, "value": Decimal(0), "transferred": Decimal(0),
+                                         "recognized": Decimal(0), "unresolved": Decimal(0)})
     for lot in held:
         if lot["account"]:
             _account(lot["account"])["lots"] += 1
-            _account(lot["account"])["value"] += lot["value"]
+            _account(lot["account"])["value"] += to_decimal(lot["value"])
     code = Projection.state["account"].as_string().label("code")
-    totals = select(code, *(func.coalesce(func.sum(Projection.state[f].as_float()), 0) for f in _PLACED_AMOUNTS)).where(
+    totals = select(code, *(func.coalesce(func.sum(Projection.state[f].as_numeric(28, 10)), 0) for f in _PLACED_AMOUNTS)).where(
         Projection.company_id == company_id, Projection.entity_type == PLACEMENT).group_by(code)
     for code, *amounts in (await session.execute(totals)).all():
         for f, amount in zip(_PLACED_AMOUNTS, amounts):
-            _account(code)[f] += float(amount)
+            _account(code)[f] += to_decimal(amount)
     for row in summary.values():
         for f in ("value", *_PLACED_AMOUNTS):
-            row[f] = round(row[f], 2)
+            row[f] = float(round_money(row[f], currency))
     lots = _matching(held, account, q)
     off_books = await stock_off_books(session, company_id, items)
     shown_on = await _shown_on(session, company_id, off_books)
     lists = {"lots": (lots[offsets.get("lots", 0):offsets.get("lots", 0) + limit], len(lots)),
              "placements": await _placements_page(session, company_id, offsets.get("placements", 0), limit,
                                                   off_books, shown_on),
-             "moves": await _moves_page(session, company_id, tz, offsets.get("moves", 0), limit),
+             "moves": await _moves_page(session, company_id, tz, currency, offsets.get("moves", 0), limit),
              "corrections": await _corrections_page(session, company_id, offsets.get("corrections", 0), limit)}
     return {**{name: page for name, (page, _) in lists.items()},
             "totals": {name: total for name, (_, total) in lists.items()}, "limit": limit,

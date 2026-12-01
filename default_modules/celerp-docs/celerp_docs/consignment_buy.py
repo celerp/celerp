@@ -41,7 +41,7 @@ from celerp.models.projections import Projection
 from celerp.services.account_roles import consignor_of, is_consigned, lineage, new_lot_account, party_key
 from celerp.services.company_lock import lock_projections
 from celerp.services.lot_origin import RETIRED
-from celerp.services.money import allocate_pro_rata, require_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, require_line_amount, round_basis, round_money, to_decimal, to_stored_float
 from celerp.services.peer_lines import granted_from_stored
 from celerp_docs.doc_money import DOC_TOTAL_FIELDS, UnratedTaxError, document_money, refuse_unset_line_tax
 from celerp_docs.record_copy import conversion_of
@@ -356,7 +356,7 @@ async def bought_parcels(session, company_id, bill: dict) -> dict[str, tuple[flo
                 LedgerEntry.event_type == "item.consignment.bought"))).all():
             if (data or {}).get("consignment_doc_id") == bill.get("source_consignment_id"):
                 lot = family[entity_id]
-                cost[lot] = cost.get(lot, 0.0) + float(data.get("cost_total") or 0)
+                cost[lot] = round_basis(to_decimal(cost.get(lot)) + to_decimal(data.get("cost_total")))
                 units[lot] = units.get(lot, 0.0) + float(data.get("quantity") or 0)
     made = {lot: (float(x.get("lot_quantity_bought") or 0), cost.get(lot, 0.0)) for x, lot in zip(receipts, roots)}
     for lot, qty in units.items():
@@ -414,8 +414,8 @@ async def buy_consignment(session, *, company_id, user_id, consignment_id: str, 
         data=data, actor_id=user_id, location_id=None, source="api",
         idempotency_key=f"consignment-buy:{bill_id}", metadata_={"source_doc": consignment_id},
     )
-    total = data.get("total") or sum(
-        float(li.get("quantity", 0) or 0) * float(li.get("unit_price", 0) or 0) for li in lines)
+    total = data.get("total") or to_stored_float(money_total(
+        (to_decimal(li.get("quantity")) * to_decimal(li.get("unit_price")) for li in lines), currency))
     debits = await auto_je.create_for_bill_conversion(
         session, company_id=company_id, user_id=user_id, doc_id=bill_id, doc={**data, "total": total},
         base_currency=base_currency)
@@ -490,9 +490,10 @@ async def _bought(session, company_id, user_id, row: Projection, cost: Decimal, 
 
     state = row.state or {}
     qty = float(state.get("quantity") or 0)
-    change = float(cost) / qty - auto_je.lot_unit_cost(state)
-    repriced = [{"doc_id": doc_id, "cycle": cycle, "line": line, "amount": allocated * change}
-                for (doc_id, cycle, line), allocated in sorted(allocations.items()) if allocated * change]
+    change = to_decimal(cost) / to_decimal(qty) - auto_je.lot_unit_cost(state)
+    # Each change is recorded exactly, as decimal text (auto_je sums them with to_decimal).
+    repriced = [{"doc_id": doc_id, "cycle": cycle, "line": line, "amount": str(to_decimal(allocated) * change)}
+                for (doc_id, cycle, line), allocated in sorted(allocations.items()) if to_decimal(allocated) * change]
     await emit_event(
         session, company_id=company_id, entity_id=row.entity_id, entity_type="item",
         event_type="item.consignment.bought",

@@ -4050,9 +4050,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # pre-transform sell price must not carry over (it would let the user accidentally sell the
     # transformed goods at the old price). The user sets the new sell price manually before selling.
     parent_price_keys = {k for k in parent.state if k.endswith("_price") and k != "cost_price"}
-    parent_cost_total = float(parent.state.get("cost_total") or 0) or (
-        float(parent.state.get("cost_price") or 0) * parent_qty
-    )
+    parent_cost_total = round_basis(to_decimal(parent.state.get("cost_total")) or (
+        to_decimal(parent.state.get("cost_price")) * to_decimal(parent_qty)))
     # A cost that differs from the parent's is a price write, so it takes the same
     # set_inventory_prices gate as PATCH, and so is any cost sent for a parent whose goods cost
     # is not known: the page opens that box empty, so a value sent was typed and confirms it.
@@ -4344,7 +4343,7 @@ def _merged_cost(sources: list[Projection], value: float, resulting_qty: float) 
     pools: dict[str, float] = {}
     for p in sources:
         for key, amount in (p.state.get("landed_costs") or {}).items():
-            pools[key] = round_basis(pools.get(key, 0.0) + float(amount or 0))
+            pools[key] = round_basis(to_decimal(pools.get(key)) + to_decimal(amount))
     pools = {k: v for k, v in pools.items() if v}
     counted = [p.state for p in sources if not goods_cost_empty(p.state)]
     unknown = any(not goods_cost_known(st) for st in counted)

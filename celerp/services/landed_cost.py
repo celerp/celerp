@@ -7,8 +7,9 @@ per (line, kind). Per-unit results scale naturally as quantity is received. Pure
 from __future__ import annotations
 
 from collections.abc import Hashable
+from decimal import Decimal
 
-from celerp.services.money import allocate_pro_rata, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, to_decimal, to_stored_float
 
 
 def allocate_landed_cost(
@@ -31,27 +32,27 @@ def allocate_landed_cost(
     if not goods:
         return result
 
-    total_value = sum(float(g["value"]) for g in goods)
+    total_value = money_total(g["value"] for g in goods)
     total_qty = sum(float(g["qty"]) for g in goods)
 
-    by_kind: dict[str, float] = {}
+    by_kind: dict[str, Decimal] = {}
     for c in components:
-        amt = float(c.get("amount") or 0)
+        amt = to_decimal(c.get("amount"))
         if amt:
-            by_kind[c["kind"]] = by_kind.get(c["kind"], 0.0) + amt
+            by_kind[c["kind"]] = by_kind.get(c["kind"], Decimal(0)) + amt
 
     use_value = total_value > 0
     if not use_value and total_qty <= 0:
         return result  # nothing to allocate against
 
-    def _basis(g: dict) -> float:
-        return float(g["value"]) if use_value else float(g["qty"])
+    def _basis(g: dict) -> Decimal:
+        return to_decimal(g["value"] if use_value else g["qty"])
 
     for kind, pool in by_kind.items():
         if pool <= 0:
             continue
         shares = dict(zip((g["key"] for g in goods),
-                          allocate_pro_rata(to_decimal(pool), [to_decimal(_basis(g)) for g in goods], currency)))
+                          allocate_pro_rata(pool, [_basis(g) for g in goods], currency)))
         for g in goods:
             qty = float(g["qty"])
             if qty:

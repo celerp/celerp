@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import allocate_pro_rata, round_basis, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, round_basis, to_decimal, to_stored_float
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
@@ -252,8 +252,8 @@ def goods_cost_empty(state: dict) -> bool:
     It neither makes a merge or a receipt into it of unknown goods cost nor of known."""
     if float(state.get("quantity") or 0) != 0:
         return False
-    landed = sum(float(v or 0) for v in (state.get("landed_costs") or {}).values())
-    return round_basis(float(recorded_value(state)) - landed) == 0
+    landed = money_total((state.get("landed_costs") or {}).values())
+    return round_basis(to_decimal(recorded_value(state)) - landed) == 0
 
 
 class CostRefused(Refused):
@@ -371,10 +371,10 @@ def shown_cost(state: dict) -> tuple[float | None, float | None]:
         return (round_basis(recipe_unit * qty) if qty else 0.0), recipe_unit
     total = state.get("cost_total")
     if total is not None:
-        return total, (round(float(total) / qty, 10) if qty and not state.get(GOODS_COST_UNKNOWN) else None)
+        return total, (round_basis(to_decimal(total) / to_decimal(qty)) if qty and not state.get(GOODS_COST_UNKNOWN) else None)
     if state.get(GOODS_COST_UNKNOWN) or state.get("cost_price") is None:
         return None, None
-    return round_basis(float(state["cost_price"]) * qty), state["cost_price"]
+    return round_basis(to_decimal(state["cost_price"]) * to_decimal(qty)), state["cost_price"]
 
 
 def cost_text(value: float) -> str:
@@ -715,10 +715,10 @@ class _Restatement:
     repriced: dict[str, list[dict]]          # lot id -> per-invoice-line COGS changes
     lots: list[str]                          # the item and every merge result it reads
     docs: list[str]                          # the invoices it adjusts
-    resold: dict[str, dict[str, float]]      # invoice without allocations -> COGS change per inventory account
+    resold: dict[str, dict[str, Decimal]]    # invoice without allocations -> COGS change per inventory account
     unposted: list[str]                      # lots sold by hand, whose cost no entry carries
-    sold: list[tuple[str, str, float]]       # (lot id, inventory account, change in its cost of sale)
-    writeoffs: list[tuple[str, str, str, str, float]]  # (lot, list, destination, origin, delta)
+    sold: list[tuple[str, str, Decimal]]     # (lot id, inventory account, change in its cost of sale)
+    writeoffs: list[tuple[str, str, str, str, Decimal]]  # (lot, list, destination, origin, delta)
     lists: list[str]                        # write-off lists the correction reads
 
 
@@ -839,10 +839,10 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     # change in its unit cost. Two invoices can both allocate one lot before either
     # ships it, so a sold lot can still be allocated on another invoice.
     repriced: dict[str, list[dict]] = {}
-    resold: dict[str, dict[str, float]] = {}
+    resold: dict[str, dict[str, Decimal]] = {}
     unposted: list[str] = []
-    sold: list[tuple[str, str, float]] = []
-    writeoffs: list[tuple[str, str, str, str, float]] = []
+    sold: list[tuple[str, str, Decimal]] = []
+    writeoffs: list[tuple[str, str, str, str, Decimal]] = []
     lists: list[str] = []
     if cost_changed:
         for lot_id, before, after in restated:
@@ -872,13 +872,14 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             if lot_status == "sold":
                 sale = await _sale_of_lot(session, company_id, lot_id, before)
                 if sale.line is not None:
-                    records.append({"doc_id": sale.doc_id, "cycle": sale.cycle, "line": sale.line, "amount": change})
+                    records.append({"doc_id": sale.doc_id, "cycle": sale.cycle, "line": sale.line,
+                                    "amount": str(change)})
                 elif sale.doc_id is None:
                     unposted.append(lot_label(before, lot_id))
                 elif not sale.allocated and change:
                     by_account, account = resold.setdefault(sale.doc_id, {}), await sold_lot_key(
                         session, company_id, lot_id, before)
-                    by_account[account] = by_account.get(account, 0.0) + change
+                    by_account[account] = by_account.get(account, Decimal(0)) + change
                 # A consigned lot was never on the books: its cost is what is owed to the
                 # consignor, so the true-up alone moves cost of sales against that payable.
                 if sale.doc_id is not None and change and not is_consigned(before):
@@ -896,8 +897,11 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                         lot=lot_label(before, lot_id), doc=sale.doc_number)
             for (doc_id, cycle, line_index), qty in sorted(allocations.items()):
                 if sale.line is None or doc_id != sale.doc_id:
-                    records.append({"doc_id": doc_id, "cycle": cycle, "line": line_index, "amount": qty * unit_delta})
-            records = [r for r in records if r["amount"]]
+                    records.append({"doc_id": doc_id, "cycle": cycle, "line": line_index,
+                                    "amount": str(to_decimal(qty) * unit_delta)})
+            # A change is recorded exactly, as its decimal text: the reader (auto_je) sums
+            # them with to_decimal and rounds once for the invoice.
+            records = [r for r in records if to_decimal(r["amount"])]
             if records:
                 repriced[lot_id] = records
     return _Restatement(
@@ -1014,7 +1018,7 @@ async def restate_item_cost(
             day = business_date_at(datetime.now(timezone.utc), ((company.settings if company else None) or {}).get("timezone"))
         for lot_id, account, change in ([] if self_booked(entry) else plan.sold):
             await book_lot_value(
-                session, company_id, actor_id, account, Decimal(str(change)),
+                session, company_id, actor_id, account, change,
                 je_id=f"je:auto:{lot_id}:cost-restated:{identity}", idem=f"cost-restate-value:{identity}:{lot_id}",
                 day=day, metadata={"trigger": "item.cost_restated", "item_id": entity_id, "restatement": identity})
         for lot_id, list_id, destination, origin, raw_delta in plan.writeoffs:
@@ -2603,7 +2607,7 @@ def _connector_unit_cost(state: dict):
     """The unit cost an item shows, as a connector reports it (stored as cost_total)."""
     qty = float(state.get("quantity") or 0)
     if state.get("cost_total") is not None and qty:
-        return round(float(state["cost_total"]) / qty, 10)
+        return round_basis(to_decimal(state["cost_total"]) / to_decimal(qty))
     return state.get("cost_price")
 
 

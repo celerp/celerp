@@ -26,6 +26,7 @@ manually from the notification.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -36,6 +37,7 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
 from celerp.services.company_lock import lock_company
+from celerp.services.money import money_total, to_decimal
 from celerp.services.account_roles import LotOriginError, line_has_role, line_roles
 
 log = logging.getLogger(__name__)
@@ -158,9 +160,9 @@ def _notice_parts(c: dict) -> list[dict]:
     return parts + [part(key, count=c[key]) for key in _OPTIONAL_PARTS if c[key]]
 
 
-def _count_posted(c: dict, cogs: float, ts) -> None:
+def _count_posted(c: dict, cogs, ts) -> None:
     c["posted"] += 1
-    c["total"] += cogs
+    c["total"] += to_decimal(cogs)
     day = str(ts)[:10] if ts else None
     if day:
         if c["earliest"] is None or day < c["earliest"]:
@@ -227,7 +229,7 @@ async def run_cogs_backfill(session) -> dict:
         doc_jes.setdefault((je.company_id, doc_id), {})[suffix] = je.state or {}
 
     def counts() -> dict:
-        return {"posted": 0, "total": 0.0, "zero_cost": 0, "deferred": 0, "older_stock": 0,
+        return {"posted": 0, "total": Decimal(0), "zero_cost": 0, "deferred": 0, "older_stock": 0,
                 "errored": 0, "skipped": 0, "earliest": None, "latest": None}
 
     # What earlier boots posted, so a retry's notice counts every invoice posted so far.
@@ -235,7 +237,7 @@ async def run_cogs_backfill(session) -> dict:
     for (company_id, _doc_id), je_by_suffix in doc_jes.items():
         backfill = je_by_suffix.get(_BACKFILL_SUFFIX)
         if backfill and backfill.get("status") == "posted":
-            cogs = sum(float(e.get("debit") or 0) for e in backfill.get("entries", []))
+            cogs = money_total(e.get("debit") for e in backfill.get("entries", []))
             _count_posted(earlier.setdefault(company_id, counts()), cogs, backfill.get("ts"))
 
     # Every company a doc may post for is locked up front, in id order: a posting takes its
