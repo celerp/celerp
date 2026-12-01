@@ -21,7 +21,7 @@ from celerp_fixed_assets import projections, runs, setup
 from celerp.accounting_roles import refused
 from celerp.services.units import plain_number
 from celerp.services.periods import month_index, parse_period, period_label
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_text, money_total, to_decimal
 from celerp_fixed_assets.operations import (
     MODULE,
     _date,
@@ -177,8 +177,7 @@ def _plan_asset(books: runs.Books, asset_id: str, asset: dict, cls: dict, moveme
         # The share of everything charged before the disposal month (opening values, runs,
         # catch-up, and layers an impairment or revaluation replaced), and what the share
         # itself was charged in the month it left.
-        before = to_decimal(asset.get(_AD)) + depreciation - sum(
-            (p.amount for p in planned.periods if parse_period(p.period) >= month), Decimal(0)) \
+        before = to_decimal(asset.get(_AD)) + depreciation - money_total(p.amount for p in planned.periods if parse_period(p.period) >= month) \
             if planned is not None else to_decimal(asset.get(_AD))
         gone_ad = _split(before, share, currency) + round_money(parted, currency)
     gone_imp = _split(to_decimal(asset.get(_IMP)), share, currency)

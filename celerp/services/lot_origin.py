@@ -85,7 +85,7 @@ from celerp.services.account_roles import (
     uncertain_stock_line,
 )
 from celerp.services.business_time import business_date_at, business_date_of
-from celerp.services.money import books_currency, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import books_currency, money_total, round_money, to_decimal, to_float, to_stored_float
 
 logger = logging.getLogger(__name__)
 
@@ -175,10 +175,10 @@ def recorded_value(state: dict) -> Decimal:
     """The value a lot's state records: its cost total, else its unit cost times its
     quantity, else nothing (0)."""
     s = state or {}
-    if float(s.get("cost_total") or 0):
-        return Decimal(str(s["cost_total"]))
+    if to_float(s.get("cost_total") or 0):
+        return to_decimal(s["cost_total"])
     cost = s.get("cost_price") or s.get("cost price")
-    return Decimal(str(cost)) * Decimal(str(s.get("quantity") or 0)) if cost is not None else Decimal("0")
+    return to_decimal(cost) * Decimal(str(s.get("quantity") or 0)) if cost is not None else Decimal("0")
 
 
 def value_moved(before: dict, after: dict | None, currency: str) -> Decimal:
@@ -224,8 +224,8 @@ async def _posted_entries(session: AsyncSession, company_id, ids=None) -> list[t
 
 
 def _balance(entries: list[tuple[str, dict]], code: str) -> Decimal:
-    return sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
-                for _, e in entries if e.get("account") == code), Decimal("0"))
+    return money_total(to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+                for _, e in entries if e.get("account") == code)
 
 
 async def account_balances(session: AsyncSession, company_id, codes) -> dict[str, Decimal]:
@@ -255,7 +255,7 @@ def uncertain_evidence(settings: dict, entries: list[tuple[str, dict]], codes, c
     for code in codes:
         lines = _uncertain_lines(settings, entries, {code})
         if lines:
-            found.append({"account": code, "amount": float(round_money(_balance(lines, code), currency)),
+            found.append({"account": code, "amount": to_float(round_money(_balance(lines, code), currency)),
                           "entries": sorted({je for je, _ in lines})})
     return found
 
@@ -289,7 +289,7 @@ def unexplained(settings: dict, entries: list[tuple[str, dict]], codes, gap: Dec
     from ``gap`` plus every credit among them to ``gap`` plus every debit: a range reaching
     zero leaves no difference, and otherwise only the end nearest zero is one. The one rule
     placing (_place) and the books check (stock_off_books) both read a difference by."""
-    moves = [Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+    moves = [to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
              for _, e in _uncertain_lines(settings, entries, set(codes))]
     low = gap + sum((m for m in moves if m < 0), Decimal("0"))
     high = gap + sum((m for m in moves if m > 0), Decimal("0"))
@@ -325,8 +325,7 @@ def _room(settings: dict, entries: list[tuple[str, dict]], items: list[Projectio
     have not shipped (``sold``, from auto_je.recognized_unshipped) and the difference a
     placement left on it for the accountant (``unresolved``, from unresolved_differences)."""
     balance = _stock_balance(settings, entries, code)
-    recorded = sum((booked_value(r, currency) for r in items if (r.state or {}).get(LOT_ACCOUNT_FIELD) == code),
-                   Decimal("0"))
+    recorded = money_total(booked_value(r, currency) for r in items if (r.state or {}).get(LOT_ACCOUNT_FIELD) == code)
     return (balance - recorded + round_money(sold.get(code, 0), currency)
             - unresolved.get(code, Decimal("0")))
 
@@ -389,7 +388,7 @@ async def stock_off_books(session: AsyncSession, company_id, items: list[Project
                              "stock": float(books - room - unresolved.get(code, Decimal("0")))})
     findings += [{"kind": "uncertain_evidence", **found}
                  for found in uncertain_evidence(settings, evidence, codes, currency)]
-    findings += [{"kind": "unresolved_difference", "account": code, "amount": float(amount)}
+    findings += [{"kind": "unresolved_difference", "account": code, "amount": to_float(amount)}
                  for code, amount in sorted(unresolved.items())]
     return findings
 
@@ -774,9 +773,9 @@ async def _place(session: AsyncSession, company_id) -> bool:
             for c in candidates + counted}
     readable = await evidence_entries(session, company_id, settings, entries)
     evidence = uncertain_evidence(settings, readable, list(room), currency)
-    uncertain = {found["account"]: Decimal(str(found["amount"])) for found in evidence}
+    uncertain = {found["account"]: to_decimal(found["amount"]) for found in evidence}
     provisional = round_money(sold.get(UNPLACED, 0), currency)
-    value = round_money(sum((booked_value(r, currency) for r in pending), Decimal("0")), currency)
+    value = round_money(money_total(booked_value(r, currency) for r in pending), currency)
     owed = value - provisional  # cost already taken off the books by invoices whose entries name no one account
     most = max(candidates, key=lambda c: room[c] + uncertain.get(c, 0))
     target = (next((c for c in candidates if room[c] == owed), None)
@@ -1192,7 +1191,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
             session, company_id=company_id, user_id=None, je_id=je_id, record_id=None,
             idem_create=f"inventory-origin:{company_id}:c", idem_posted=f"inventory-origin:{company_id}:p",
             memo="Opening inventory moved into purchased inventory, where older releases booked its sales",
-            entries=[_line(debit[0], debit[1], debit=float(amount)), _line(credit[0], credit[1], credit=float(amount))],
+            entries=[_line(debit[0], debit[1], debit=to_float(amount)), _line(credit[0], credit[1], credit=to_float(amount))],
             metadata_={"trigger": "inventory_origin.normalized"}, ts=day)
     for row in sorted(pending, key=lambda r: r.entity_id):
         await _record(session, company_id, row.entity_id, p, "normalized", None)
@@ -1470,7 +1469,7 @@ async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str,
     delta = round_money(delta, settings.get("currency", "USD"))
     if not delta:
         return
-    amount = float(abs(delta))
+    amount = to_float(abs(delta))
     if delta > 0:
         role = AccountRole.STOCK_GAIN.value
         other = (await resolve_many(session, company_id, [role]))[role]
@@ -1514,7 +1513,7 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     lots = [r for r in rows if held_value(r) is not None and not (r.state or {}).get(LOT_ACCOUNT_FIELD)]
     if not lots:
         return
-    value = sum((booked_value(r, settings.get("currency", "USD")) for r in lots), Decimal("0"))
+    value = money_total(booked_value(r, settings.get("currency", "USD")) for r in lots)
     code = await opening_lot_account(session, company_id)
     await resolve_many(session, company_id, [AccountRole.RETAINED_EARNINGS.value])
     day = await entry_day(session, company_id, at)
@@ -1604,7 +1603,7 @@ def _posted(state: dict | None) -> dict | None:
 
 
 def _debits(state: dict | None, currency: str) -> float:
-    return float(money_total((e.get("debit") for e in (state or {}).get("entries") or []), currency))
+    return to_float(money_total((e.get("debit") for e in (state or {}).get("entries") or []), currency))
 
 
 async def _locked_lots(session: AsyncSession, company_id, item_ids) -> list[Projection]:
@@ -1985,7 +1984,7 @@ async def _reconciliation(session: AsyncSession, company_id, off_books: list[dic
     waiting = len(await _unplaced(session, company_id))
     reasons = [i18n for base in WAITING_NOTICES if (i18n := await _standing_notice(session, company_id, base))]
     records, held = await _open_records(session, company_id)
-    open_ = [{"placement": r["placement"], "account": r["account"], "kind": kind, "amount": float(amount)}
+    open_ = [{"placement": r["placement"], "account": r["account"], "kind": kind, "amount": to_float(amount)}
              for r in records
              for kind, amount in (("unresolved", r.get("unresolved") or 0),
                                   ("provisional", (r.get("provisional") or 0) if r["placement"] in held else 0))
@@ -2080,7 +2079,7 @@ async def older_stock_lots(session: AsyncSession, company_id, currency: str, acc
     return _matching([{"item_id": item_id, "sku": rows[item_id].state.get("sku") or "",
                        "name": rows[item_id].state.get("name") or "",
                        "account": rows[item_id].state.get(LOT_ACCOUNT_FIELD),
-                       "value": float(booked_value(rows[item_id], currency)), "placement": pid,
+                       "value": to_float(booked_value(rows[item_id], currency)), "placement": pid,
                        "version": rows[item_id].version}
                       for item_id, pid in recorded if item_id in rows and in_stock(rows[item_id].state)],
                      account, q)

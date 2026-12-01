@@ -21,7 +21,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
-from celerp.services.money import money_number, typed_float
+from celerp.services.money import money_number, to_decimal, to_float, typed_float
 from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
 from ui.i18n import t
 
@@ -47,11 +47,8 @@ def stored_sell_qty(value) -> Decimal | str | None:
         return None
     if isinstance(value, str) and value.strip().lower() == FULL:
         return FULL
-    try:
-        qty = money_number(value) if isinstance(value, str) else Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    return qty if qty is not None and qty.is_finite() and qty > 0 else None
+    qty = to_decimal(value, tolerant=True)
+    return qty if qty is not None and qty > 0 else None
 
 
 def floor_to_unit(qty: Decimal, unit_name: str | None, unit_map: dict) -> Decimal:
@@ -141,7 +138,7 @@ def shared_unit_total(measures) -> tuple[float, str] | None:
     for value, unit in measures:
         if value in (None, "", 0) or not unit:
             return None
-        values.append(float(value))
+        values.append(to_float(value))
         units.add(unit)
     if len(units) != 1:
         return None

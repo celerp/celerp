@@ -14,7 +14,7 @@ from decimal import Decimal
 from celerp.importers.adapters.base import CURRENCY_QUESTION, MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
 from celerp.services import currencies
-from celerp.services.money import currency_dp, round_money
+from celerp.services.money import currency_dp, round_money, to_decimal
 from ui.i18n import t
 
 
@@ -112,7 +112,7 @@ def tax_rates(book: Book) -> None:
     for code in book.tax_codes.values():
         head = code.name.split("%", 1)[0].strip()
         if "%" in code.name and head.replace(".", "", 1).isdigit():
-            code.rate = Decimal(head)
+            code.rate = to_decimal(head)
         else:
             rates = {(x.amount * 100 / ln.net).quantize(Decimal("0.1")) for d in book.documents.values()
                      for ln in d.lines for x in ln.taxes if x.code == code.name and ln.net}

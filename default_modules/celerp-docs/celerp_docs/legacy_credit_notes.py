@@ -47,6 +47,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from celerp.services.money import money_total
 
 log = logging.getLogger(__name__)
 
@@ -112,11 +113,10 @@ def _spent_elsewhere(note: dict, invoice_id: str) -> Decimal:
     applications to other invoices."""
     from celerp.services.money import to_decimal
 
-    return sum((to_decimal(p.get("amount") or 0) for p in note.get("payments") or []
+    return money_total(p.get("amount") or 0 for p in note.get("payments") or []
                 if p.get("status", "active") == "active"
                 and (p.get("method") == "refund"
-                     or (p.get("method") == "applied" and p.get("target_doc_id") != invoice_id))),
-               Decimal(0))
+                     or (p.get("method") == "applied" and p.get("target_doc_id") != invoice_id)))
 
 
 async def _mark_invoice(session, company_id, invoice_id: str, inv: dict, cn_id: str, *, effect: str,

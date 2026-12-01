@@ -76,8 +76,8 @@ def _invoice_request(inv: dict) -> dict:
                 {
                     "Description": line.get("description", ""),
                     "Quantity": float(line.get("quantity", 1)),
-                    "UnitAmount": float(line.get("unit_price", 0)),
-                    "LineAmount": float(line.get("total", 0)),
+                    "UnitAmount": to_float(line.get("unit_price", 0)),
+                    "LineAmount": to_float(line.get("total", 0)),
                 }
                 for line in (inv.get("line_items") or [])
             ],

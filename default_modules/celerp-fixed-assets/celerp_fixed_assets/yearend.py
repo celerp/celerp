@@ -31,7 +31,7 @@ from celerp.services.business_time import business_today, company_today
 from celerp_fixed_assets import recon, remeasure, runs, setup, taxbooks
 from celerp_fixed_assets.calc import rules
 from celerp.services.periods import month_index, period_label
-from celerp.services.money import money_text
+from celerp.services.money import money_text, to_decimal
 from celerp_fixed_assets.operations import conflict
 from celerp_fixed_assets.store import _emit, _entities, _state
 from ui.i18n import t
@@ -73,7 +73,7 @@ async def _exceptions(session, company_id) -> list[dict]:
     currency = await setup.currency(session, company_id)
     return [{"key": f"exception:{a['asset_id']}", "kind": "exception", "date": f"{a['exception']['first_month']}-01",
              "amount": None if a["exception"].get("amount") is None
-             else money_text(Decimal(a["exception"]["amount"]), currency),
+             else money_text(to_decimal(a["exception"]["amount"]), currency),
              "label": ("fixed_assets.ye_exception", {"asset": a["number"], "month": a["exception"]["first_month"]}),
              "href": f"/fixed-assets/assets/{a['asset_id']}"} for a in await runs.attention(session, company_id)]
 

@@ -19,6 +19,7 @@ from celerp.services.units import plain_number
 from celerp.output.doc_print import (  # noqa: F401
     CURRENCY_SYMBOLS, EMPTY, currency_symbol, fmt_money, fmt_rate, unwrap_address,
 )
+from celerp.services.money import to_float
 
 # Statuses that dim a row to indicate it is not actively available for sale/use.
 # Allowlist: adding a new status requires an explicit decision (mirrors fulfillment guard pattern).
@@ -117,7 +118,7 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
         return EMPTY
     if fmt == "money":
         try:
-            return fmt_money(float(v), currency)
+            return fmt_money(to_float(v), currency)
         except (ValueError, TypeError):
             return EMPTY
     if fmt == "rate":
@@ -132,7 +133,7 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
         return s or EMPTY
     if fmt == "number":
         try:
-            n = float(v)
+            n = to_float(v)
             return str(int(n)) if n == int(n) else f"{n:g}"
         except (ValueError, TypeError):
             return str(v)

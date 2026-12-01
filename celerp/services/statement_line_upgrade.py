@@ -12,6 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from celerp.services.field_fingerprints import statement_line, statement_line_ident
+from celerp.services.money import to_decimal
 
 # The columns of a line its fingerprint is made from.
 BASE = ("line_date", "amount", "description", "reference", "raw_balance")
@@ -20,7 +21,7 @@ BASE = ("line_date", "amount", "description", "reference", "raw_balance")
 def _block(row) -> tuple:
     """Lines that can be identical share a block: the same bank, date and amount magnitude."""
     amount = row["amount"]
-    return (str(row["bank_account_id"]), row["line_date"], None if amount is None else abs(Decimal(str(amount))))
+    return (str(row["bank_account_id"]), row["line_date"], None if amount is None else abs(to_decimal(amount)))
 
 
 def order(row) -> tuple:

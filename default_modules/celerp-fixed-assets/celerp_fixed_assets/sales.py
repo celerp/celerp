@@ -26,7 +26,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_has_role, line_roles
-from celerp.services.money import currency_dp, money_text, round_money, to_decimal, to_stored_float
+from celerp.services.money import currency_dp, money_text, money_total, round_money, to_decimal, to_stored_float
 from celerp_fixed_assets import disposal, runs, setup
 from celerp_fixed_assets.projections import said
 from celerp_fixed_assets.operations import (
@@ -81,8 +81,8 @@ def _carries(doc: dict | None, asset_id: str) -> dict | None:
 
 def _credited(sale: dict) -> Decimal:
     """What the live credit notes crediting part of the price took off the proceeds."""
-    return sum((to_decimal(c["amount"]) for c in (sale.get("credits") or {}).values()
-                if c.get("live") and c.get("kind") == "adjust"), Decimal(0))
+    return money_total(c["amount"] for c in (sale.get("credits") or {}).values()
+                if c.get("live") and c.get("kind") == "adjust")
 
 
 _GAIN, _LOSS, _CLEARING = "disposal_gain", "disposal_loss", "asset_disposal_clearing"
@@ -133,7 +133,7 @@ async def _held(session, company_id, settings: dict, sale: dict) -> dict[str, li
 
 def _total(held: dict) -> Decimal:
     """The sale's gain (positive) or loss (negative) across the accounts holding it."""
-    return sum((amount for _, amount in held.values()), Decimal(0))
+    return money_total(amount for _, amount in held.values())
 
 
 def _homes(accounts: dict, held: dict) -> dict:

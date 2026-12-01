@@ -35,7 +35,7 @@ from celerp.importers.results import keyed_reason
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.payments import lock_recorded_unmatched
-from celerp.services.money import money_text, round_money, to_decimal
+from celerp.services.money import money_text, money_total, round_money, to_decimal, to_float
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
@@ -899,9 +899,9 @@ async def _remember(db: AsyncSession, company_id: uuid.UUID, line: BankStatement
 
     key, account = line.counterparty_key, line.counterparty_account
     if not key:
-        key, account = counterparty_key(line.description, line.reference, Decimal(str(line.amount)), account)
+        key, account = counterparty_key(line.description, line.reference, to_decimal(line.amount), account)
     field, pattern = ("counterparty_account", account) if account else ("counterparty_key", key)
-    amount = Decimal(str(line.amount)) if pattern.startswith("SPARSE:") else None
+    amount = to_decimal(line.amount) if pattern.startswith("SPARSE:") else None
     q = select(ReconciliationRule).where(
         ReconciliationRule.company_id == company_id, ReconciliationRule.bank_account_id.is_(None),
         ReconciliationRule.match_field == field, ReconciliationRule.match_pattern == pattern,
@@ -921,7 +921,7 @@ async def _pairs(db: AsyncSession, company_id: uuid.UUID, line: BankStatementLin
     first: ``{id, line_date, amount, reference}``. Which one it is, if any, only the user says
     (``Decision.paired_line_id``)."""
     from celerp_accounting.suggest import transfer_pairs
-    want = -Decimal(str(line.amount)) if to_amount is None else Decimal(str(to_amount)) * (1 if line.amount < 0 else -1)
+    want = -to_decimal(line.amount) if to_amount is None else to_decimal(to_amount) * (1 if line.amount < 0 else -1)
     rows = (await db.execute(select(BankStatementLine.id, BankStatementLine.line_date, BankStatementLine.amount,
                                     BankStatementLine.reference).join(
         ReconciliationSession, ReconciliationSession.id == BankStatementLine.reconciliation_id).where(
@@ -1068,9 +1068,9 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
         return {str(line.id): keyed}
     if not d.docs:
         raise refused(422, "acct.err_recon_pay_needs_doc")
-    amount = abs(Decimal(str(line.amount)))
-    total = sum((Decimal(str(x.amount)) for x in d.docs), Decimal(0)) + \
-        sum((Decimal(str(p.amount)) for p in d.parts or ()), Decimal(0))
+    amount = abs(to_decimal(line.amount))
+    total = money_total(to_decimal(x.amount) for x in d.docs) + \
+        money_total(to_decimal(p.amount) for p in d.parts or ())
     if total != amount:
         raise refused(422, "acct.err_split_total", total=money_text(total, bank.currency),
                        amount=money_text(amount, bank.currency))
@@ -1090,7 +1090,7 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
     if d.parts:
         je_ids.append(await SL.post_parts(
             db, company_id=company_id, actor_id=actor_id, bank=bank, line=line,
-            parts=[({"account": p.account_code}, Decimal(str(p.amount))) for p in d.parts], rate=d.rate, key=key))
+            parts=[({"account": p.account_code}, to_decimal(p.amount)) for p in d.parts], rate=d.rate, key=key))
     SL.settle_payment(await SL._session(db, line), line, je_ids)
     return {str(line.id): je_ids}
 
@@ -1101,10 +1101,10 @@ def _offsets(d: Decision, lines: list[BankStatementLine]) -> list[tuple[dict, De
         return {"account": account, **({"contact": contact} if contact else {}), **({"fund_id": fund_id} if fund_id else {})}
     if d.splits:
         _one(lines)
-        return [[(fields(s.account_code, s.contact, s.fund_id), Decimal(str(s.amount))) for s in d.splits]]
+        return [[(fields(s.account_code, s.contact, s.fund_id), to_decimal(s.amount)) for s in d.splits]]
     if not d.account_code:
         raise refused(422, "acct.err_recon_needs_account")
-    return [[(fields(d.account_code, d.contact, d.fund_id), abs(Decimal(str(l.amount))))] for l in lines]
+    return [[(fields(d.account_code, d.contact, d.fund_id), abs(to_decimal(l.amount)))] for l in lines]
 
 
 async def _decide(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str, bank: BankAccount, d: Decision,
@@ -1129,7 +1129,7 @@ async def _decide(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str, 
         return {str(l.id): [] for l in lines}
     if d.kind == "suspense":
         account = await suspense_account(db, company_id, actor_id)
-        offsets = [[({"account": account}, abs(Decimal(str(l.amount))))] for l in lines]
+        offsets = [[({"account": account}, abs(to_decimal(l.amount)))] for l in lines]
     else:
         offsets = _offsets(d, lines)
     out = {}
@@ -1856,7 +1856,7 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         fx = _bank_rate(bank, await _base_currency(db, company_id), payload.rate)
         memo = t("acct.recon_opening_adjusted" if posted else "acct.recon_opening_memo", bank=bank.bank_name)
         await post_opening(db, company_id, user.id, bank, je_id, change, payload.date.isoformat(), fx, str(memo))
-    bank.opening_balance = float(amount)
+    bank.opening_balance = to_float(amount)
     result = await _recorded(db, company_id, user.id, key, request, "opening", bank.id,
                              {"bank_id": str(bank.id), "opening_balance": str(amount), "je_id": je_id})
     await db.commit()

@@ -142,13 +142,13 @@ def derived_price(base_value: float, pl: dict) -> float:
     value (a 5-increment on a 1.47 raw price), the result floors at one increment
     instead of pricing the item free.
     """
-    raw = float(Decimal(str(base_value)) * Decimal(str(pl["multiplier"])))
+    raw = to_float(to_decimal(base_value) * to_decimal(pl["multiplier"]))
     rounding = pl.get("rounding")
     if rounding is None:
         return raw
-    rounded = round_half_up_to_increment(raw, float(rounding))
+    rounded = round_half_up_to_increment(raw, to_float(rounding))
     if rounded == 0 and raw > 0:
-        return float(rounding)
+        return to_float(rounding)
     return rounded
 
 
@@ -282,8 +282,8 @@ def normalized_price_lists(price_lists: list[dict]) -> list[dict]:
             value = pl.get(key)
             if isinstance(value, bool) or not isinstance(value, (str, int, float)):
                 continue
-            number = money_number(value) if isinstance(value, str) else to_decimal(value)
-            if number is not None and number.is_finite():
+            number = to_decimal(value, tolerant=True)
+            if number is not None:
                 pl[key] = typed_float(number)
         out.append(pl)
     return out

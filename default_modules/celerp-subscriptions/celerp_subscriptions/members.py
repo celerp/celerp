@@ -26,14 +26,14 @@ from celerp_subscriptions.periods import shown
 from celerp_subscriptions.search import _base_where
 from decimal import Decimal
 
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 
 MEMBERSHIP_CATEGORY = "membership"
 LIFETIME_TERM = "Lifetime"
 
 
 def _settled(doc: dict) -> bool:
-    return float(doc.get("amount_outstanding") or 0) <= 0
+    return to_float(doc.get("amount_outstanding") or 0) <= 0
 
 
 def _due(doc: dict, today: date) -> date:
@@ -142,5 +142,5 @@ async def member_rows(session: AsyncSession, company_id, today: date) -> list[di
             "contact_id": a.get("contact_id"), "contact_name": a.get("contact_name") or "",
             "status": a.get("status"), "grace_days": grace, "standing": "ended" if _ended(a, today) else standing(bill, grace, today),
             "bill_id": (bill or {}).get("entity_id"), "due_date": (bill or {}).get("due_date"),
-            "outstanding": float((bill or {}).get("amount_outstanding") or 0)})
+            "outstanding": to_float((bill or {}).get("amount_outstanding") or 0)})
     return members + await _lifetime_rows(session, company_id)

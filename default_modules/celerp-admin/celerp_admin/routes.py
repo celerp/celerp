@@ -41,7 +41,7 @@ from celerp.projections.engine import ProjectionEngine
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
-from celerp.services.money import money_total, to_decimal, to_stored_float
+from celerp.services.money import money_total, to_decimal, to_float, to_stored_float
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -265,7 +265,7 @@ async def _check_missing_jes(
         status = state.get("status", "")
         entity_id = doc.entity_id
         doc_number = str(state.get("doc_number") or state.get("ref_id") or entity_id)
-        total = float(state.get("total", 0) or 0)
+        total = to_float(state.get("total", 0) or 0)
 
         if status in ("void", "draft", "converted", "expired") or total <= 0:
             continue
@@ -316,13 +316,13 @@ async def _check_missing_jes(
                             and not await _blocked(detail, state, _payment_day(state, pay, settings.get("timezone")), payment=pay) \
                             and fix and await _repaired(detail, lambda: _emit_payment_je(
                         session, company_id, user_id, entity_id,
-                        float(pay.get("amount") or 0), state,
+                        to_float(pay.get("amount") or 0), state,
                         payment_index=idx, payment=pay,
                     )):
                         existing_keys.add(pay_key)
                         fixed += 1
             elif not bank_pays and not (state.get("payments") or []) and not opening_paid:
-                amount_paid = float(state.get("amount_paid", 0) or 0)
+                amount_paid = to_float(state.get("amount_paid", 0) or 0)
                 agg_key = je_idempotency_key(entity_id, "invoice.paid:0", "c")
                 if amount_paid > 0 and agg_key not in existing_keys:
                     detail = {
@@ -432,8 +432,8 @@ _DUPLICATE_WHAT_TO_CHECK = (
 
 def _je_lines_signature(state: dict) -> tuple:
     return tuple(sorted(
-        (str(e.get("account") or ""), str(Decimal(str(e.get("debit") or 0)).normalize()),
-         str(Decimal(str(e.get("credit") or 0)).normalize()))
+        (str(e.get("account") or ""), str(to_decimal(e.get("debit") or 0).normalize()),
+         str(to_decimal(e.get("credit") or 0).normalize()))
         for e in (state.get("entries") or [])
     ))
 
@@ -607,14 +607,14 @@ async def _check_unbalanced_jes(
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total_debit = sum(Decimal(str(e.get("debit", 0) or 0)) for e in entries)
-        total_credit = sum(Decimal(str(e.get("credit", 0) or 0)) for e in entries)
+        total_debit = sum(to_decimal(e.get("debit", 0) or 0) for e in entries)
+        total_credit = sum(to_decimal(e.get("credit", 0) or 0) for e in entries)
         if abs(total_debit - total_credit) >= Decimal("0.01"):
             unbalanced.append({
                 "entity_id": je.entity_id,
-                "total_debit": float(total_debit),
-                "total_credit": float(total_credit),
-                "diff": float(total_debit - total_credit),
+                "total_debit": to_float(total_debit),
+                "total_credit": to_float(total_credit),
+                "diff": to_float(total_debit - total_credit),
             })
     # Never auto-fix accounting data
     return {"check": "unbalanced_jes", "found": len(unbalanced), "fixed": 0, "auto_fixable": False, "details": unbalanced[:50],

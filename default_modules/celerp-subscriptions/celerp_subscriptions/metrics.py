@@ -27,7 +27,7 @@ from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.business_time import business_date_of
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.money import doc_rate, round_money
+from celerp.services.money import doc_rate, round_money, to_decimal, to_float
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
@@ -101,7 +101,7 @@ def agreement_mrr(state: dict, day: date, books: str, currency: str | None) -> D
     inputs = {f: state[f] for f in HEADER_MONEY_FIELDS if f in state}
     inputs["currency"] = own
     money = document_money(inputs, billing.lines_on(state, day), own, keep_unrated_tax=True)
-    amount = (Decimal(str(money["subtotal"])) - Decimal(str(money["discount_amount"]))) * factor
+    amount = (to_decimal(money["subtotal"]) - to_decimal(money["discount_amount"])) * factor
     if currency is None:
         try:
             rate = doc_rate({**state, "currency": own}, books)
@@ -125,7 +125,7 @@ def _ratio(part: Decimal | int, whole: Decimal | int) -> float | None:
 
 
 def _money(value: Decimal, currency: str) -> float:
-    return float(round_money(value, currency))
+    return to_float(round_money(value, currency))
 
 
 async def _histories(session: AsyncSession, company_id) -> dict[str, list]:

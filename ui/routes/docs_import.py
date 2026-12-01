@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
-from celerp.services.money import document_line_amount, to_stored_float
+from celerp.services.money import document_line_amount, to_decimal, to_stored_float
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
@@ -169,7 +169,7 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
                  allowed=", ".join(sorted(allowed)))
     if imported_issue_kind(data) is None:
         return None
-    total = Decimal(str(data["total"]))
+    total = to_decimal(data["total"])
     given = data.get("amount_outstanding")
     outstanding = Decimal(str(given)) if given is not None else (Decimal(0) if status == "paid" else total)
     agrees = total.is_finite() and outstanding.is_finite() and (  # a NaN never compares

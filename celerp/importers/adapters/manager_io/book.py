@@ -22,7 +22,7 @@ from celerp.importers.adapters.manager_io.protobuf import DecodeError, Message, 
 from celerp.importers.adapters.manager_io.sqlite_reader import ManagerReader
 from celerp.importers.adapters.manager_io.types import CONTENT_TYPES, GUIDS, NOTES, TARGETS, TYPE_NAMES
 from celerp.importers.schema import CIFCoverageEntry, CoverageClass
-from celerp.services.money import checked_exchange_rate, currency_dp, round_money, split_to_base
+from celerp.services.money import checked_exchange_rate, currency_dp, money_total, round_money, split_to_base
 from celerp.services.provisioning import DEFAULT_LOCATION_NAME
 
 MAX_NOTE = 300
@@ -300,15 +300,15 @@ class Document:
 
     @property
     def total(self) -> Decimal:
-        return sum((ln.net + ln.tax for ln in self.lines), Decimal(0))
+        return money_total(ln.net + ln.tax for ln in self.lines)
 
     @property
     def base_total(self) -> Decimal:
-        return sum((ln.base_net + ln.base_tax for ln in self.lines), Decimal(0))
+        return money_total(ln.base_net + ln.base_tax for ln in self.lines)
 
     @property
     def tax_total(self) -> Decimal:
-        return sum((ln.tax for ln in self.lines), Decimal(0))
+        return money_total(ln.tax for ln in self.lines)
 
 
 def line_account(doc: Document, line: Line) -> str | None:
@@ -894,8 +894,8 @@ def _journal(key: str, m: Message) -> Journal:
         if debit or credit:
             lines.append(JournalLine(account, contact, debit, credit, raw.str(12),
                                      holder=_holder(raw, _JOURNAL_HOLDERS)))
-    debits = sum((ln.debit for ln in lines), Decimal(0))
-    credits = sum((ln.credit for ln in lines), Decimal(0))
+    debits = money_total(ln.debit for ln in lines)
+    credits = money_total(ln.credit for ln in lines)
     if len(lines) < 2 or debits != credits or any(ln.debit and ln.credit for ln in lines):
         raise Blocked("unbalanced", "The journal entry does not balance.")
     return Journal(key, _require_date(m, 1), m.str(2), m.str(3), _ref(m.guid(8)), lines)
@@ -977,7 +977,7 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
         lines = [_posting(_ref(raw.guid(2)), round_money((raw.decimal(18) if raw.values(18) else Decimal(1))
                                                          * _money(raw.decimal(19)), code), description=raw.str(17))
                  for raw in m.messages(18)]
-        lines.append(_posting(payer, -sum((ln.debit - ln.credit for ln in lines), Decimal(0))))
+        lines.append(_posting(payer, -money_total(ln.debit - ln.credit for ln in lines)))
         return [Journal(key, _require_date(m, 1), m.str(5), m.str(3), None, lines)]
     if name == "LatePaymentFee":
         amount = _money(m.decimal(4))
@@ -1438,7 +1438,7 @@ def _resolve_stock_record(book: Book, movement: Movement) -> None:
     out = movement.lines if movement.source_type == "InventoryWriteOff" else movement.lines[:-1]
     for line in out:
         line.value = -round_money(-line.quantity * (_unit_cost(book, line.item, movement.date) or Decimal(0)), code)
-    taken = -sum((line.value for line in out), Decimal(0))
+    taken = -money_total(line.value for line in out)
     title = "Inventory write-off" if movement.source_type == "InventoryWriteOff" else "Production order"
     narration = movement.description or f"{title} {movement.ref or ''}".strip()
     if movement.source_type == "InventoryWriteOff":
@@ -1448,7 +1448,7 @@ def _resolve_stock_record(book: Book, movement: Movement) -> None:
             _install(book, f"{movement.key}:cost", movement.source_type, movement.date, narration,
                      [_posting(account, taken), _posting(INVENTORY, -taken)])
         return
-    added = sum((amount for _, amount in movement.expenses), Decimal(0))
+    added = money_total(amount for _, amount in movement.expenses)
     movement.lines[-1].value = taken + added
     expenses = [_posting(_place(book, account, None), -amount) for account, amount in movement.expenses]
     if added:
@@ -1813,8 +1813,8 @@ class _Balances:
         self.opening = [(account, amount) for sb in book.live_starting() for account, amount, _ in sb.lines]
 
     def through(self, account: str, day: date) -> Decimal:
-        return (sum((amount for key, amount in self.opening if key == account), Decimal(0))
-                + sum((p.amount for p in self.postings if p.account == account and p.date <= day), Decimal(0)))
+        return (money_total(amount for key, amount in self.opening if key == account)
+                + money_total(p.amount for p in self.postings if p.account == account and p.date <= day))
 
 
 def _install(book: Book, key: str, name: str, day: date, narration: str, lines: list[JournalLine]) -> None:

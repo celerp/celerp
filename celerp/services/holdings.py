@@ -36,6 +36,7 @@ from collections.abc import Iterable
 from decimal import Decimal
 
 from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, round_money, round_rate, to_decimal)
+from celerp.services.money import money_total, to_float
 
 
 def _dec(value: object) -> Decimal | None:
@@ -55,7 +56,7 @@ def _header_factor(state: dict, base_currency: str) -> Decimal | None:
         amounts = [document_line_amount(line, currency) for line in state.get("line_items", []) or []]
         if any(amount is None for amount in amounts):
             return None
-        subtotal = sum((amount for amount in amounts if amount is not None), Decimal(0))
+        subtotal = money_total(amount for amount in amounts if amount is not None)
     discount = document_discount_amount(state, subtotal, currency)
     if discount is None:
         return None
@@ -196,7 +197,7 @@ def consignment_holdings(
         if cost is None:
             unit = _dec(state.get("cost_price"))
             cost = unit * (_dec(state.get("quantity")) or Decimal(0)) if unit is not None else None
-        out[item_id] = float(round_money(cost, base_currency)) if cost is not None else None
+        out[item_id] = to_float(round_money(cost, base_currency)) if cost is not None else None
     return out
 
 
@@ -233,7 +234,7 @@ def value_total(values: Iterable[float | None], base_currency: str) -> tuple[flo
             missing += 1
         else:
             total += to_decimal(v)
-    return float(round_money(total, base_currency)), missing
+    return to_float(round_money(total, base_currency)), missing
 
 
 def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base_currency: str) -> tuple[float, int]:

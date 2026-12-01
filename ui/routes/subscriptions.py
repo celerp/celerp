@@ -48,6 +48,7 @@ from ui.components.module_off import can_open
 from celerp.services.permissions import role_has_permission
 from ui.i18n import refusal_text, sentence, t
 from ui.components.encode import as_js, html_response, safe_url, to_markup
+from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -723,7 +724,7 @@ def _list_banners(catch_up: list[dict], summary: dict) -> list:
 
 
 def _sub_amount(sub: dict) -> FT:
-    return Td(fmt_money(float(sub.get("total") or 0), sub.get("currency")), cls="cell--number")
+    return Td(fmt_money(to_float(sub.get("total") or 0), sub.get("currency")), cls="cell--number")
 
 
 def _period_text(p: dict) -> str:

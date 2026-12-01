@@ -33,7 +33,7 @@ from celerp.services.permissions import role_has_permission
 from ui.i18n import t, get_lang
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
-from celerp.services.money import money_total
+from celerp.services.money import money_total, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -322,7 +322,7 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
     # when it is unavailable, which reads as the original consigned value.
     if consigned_total is None:
         consignment_docs = [d for d in docs if d.get("doc_type") == "consignment_in"]
-        total_consigned = float(money_total(
+        total_consigned = to_float(money_total(
             d.get("total") for d in consignment_docs if d.get("status") not in ("void", "converted")))
     else:
         total_consigned = consigned_total

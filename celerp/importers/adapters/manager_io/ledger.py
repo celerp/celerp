@@ -44,7 +44,7 @@ from celerp.importers.adapters.manager_io.book import (
     Movement, Settlement, line_account,
 )
 from celerp.importers.schema import CIFMode
-from celerp.services.money import money_text, round_money
+from celerp.services.money import money_text, money_total, round_money
 from ui.i18n import t
 
 ZERO = Decimal(0)
@@ -92,7 +92,7 @@ class Ledger:
     @property
     def realized(self) -> Decimal:
         """Exchange differences booked on settlements and notes."""
-        return sum((p.amount for p in self.postings if p.part == "fx" and p.account == FX_GAIN), ZERO)
+        return money_total(p.amount for p in self.postings if p.part == "fx" and p.account == FX_GAIN)
 
     @property
     def opening_key(self) -> str:
@@ -170,8 +170,8 @@ def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
             other.append(Posting(s.key, "fallback", s.date, book.tax_codes[line.tax_code].account,
                                  -bank_sign * line.base_tax, native=-bank_sign * line.tax))
     if other:
-        native = bank_sign * sum((ln.net + ln.tax for ln in s.other_lines), ZERO)
-        other.append(Posting(s.key, "fallback", s.date, s.bank, -sum((p.amount for p in other), ZERO),
+        native = bank_sign * money_total(ln.net + ln.tax for ln in s.other_lines)
+        other.append(Posting(s.key, "fallback", s.date, s.bank, -money_total(p.amount for p in other),
                              description=s.description, native=native))
     return out + other
 
@@ -331,7 +331,7 @@ def _install_starting(book: Book, cutover: date | None) -> None:
     day = book.starting_date or cutover
     if day is None:
         raise ScanError(t("migration.err_starting_balances_undated"))
-    lines.append((RETAINED, -sum((amount for _, amount, _ in lines), ZERO), None))
+    lines.append((RETAINED, -money_total(amount for _, amount, _ in lines), None))
     book.journals[STARTING] = Journal(STARTING, day, None, "Starting balances.", None, [
         JournalLine(account, contact, max(amount, ZERO), max(-amount, ZERO), None, max(amount, ZERO),
                     max(-amount, ZERO)) for account, amount, contact in lines if amount], Decimal(1))
@@ -374,7 +374,7 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         if cutover is not None and s.date <= cutover:
             lines = [ln for ln in lines if ln.document in imported]
         if lines:
-            ledger.settlement_amounts[key] = sum((ln.net for ln in lines), ZERO)
+            ledger.settlement_amounts[key] = money_total(ln.net for ln in lines)
             ledger.allocations[key] = [(ln.document, ln.net) for ln in lines]
 
     if cutover is not None:

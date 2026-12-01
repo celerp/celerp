@@ -77,6 +77,7 @@ from celerp.services.permissions import locked_authority, require_permission
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
+from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -1277,7 +1278,7 @@ def _line_amounts(entry: dict) -> tuple[Decimal, Decimal] | None:
     move nothing still store such lines; they are read past here and never rewritten.
     """
     try:
-        amounts = (Decimal(str(entry.get("debit") or 0)), Decimal(str(entry.get("credit") or 0)))
+        amounts = (to_decimal(entry.get("debit") or 0), to_decimal(entry.get("credit") or 0))
         moves = line_moves(entry)
     except Exception:
         return None
@@ -1420,8 +1421,8 @@ async def _journal_payload(
         "date_from": date_from,
         "date_to": date_to,
         "entries": entries_out,
-        "total_debit": float(round_money(total_debit, base)),
-        "total_credit": float(round_money(total_credit, base)),
+        "total_debit": to_float(round_money(total_debit, base)),
+        "total_credit": to_float(round_money(total_credit, base)),
         # Stated by the payload rather than worked out again by each reader, so
         # the page, the print sheet and the CSV cannot disagree about whether
         # what they are showing is the whole book.
@@ -1490,7 +1491,7 @@ def _doc_item_lines(doc: dict, base: str) -> list[dict]:
             "quantity": li.get("quantity"),
             "unit": li.get("unit") or li.get("sell_by"),
             "unit_price": li.get("unit_price"),
-            "fx_amount": float(line_total),
+            "fx_amount": to_float(line_total),
             "amount": split_to_base([line_total], rate, base)[0],
         })
     return out
@@ -1526,7 +1527,7 @@ def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal) -> dict:
     other = "credit" if side == "debit" else "debit"
     return {
         **line,
-        side: float(amount),
+        side: to_float(amount),
         other: 0.0,
         f"fx_{side}": doc_line["fx_amount"] if line.get("fx_currency") else None,
         f"fx_{other}": None,
@@ -1595,7 +1596,7 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
         return lines, "no_items"
     other = "credit" if side == "debit" else "debit"
 
-    posted = (round_money(sum((to_decimal(b["cost"]) for b in booked), Decimal(0)), base) if booked
+    posted = (round_money(money_total(b["cost"] for b in booked), base) if booked
               else _doc_net_posted(doc, base))
     amounts = [d["amount"] for d in doc_lines]
     residual = posted - sum(amounts, Decimal(0))
@@ -1726,10 +1727,10 @@ async def journal_by_doc(
         "list_type": state.get("list_type") if doc.entity_type == "list" else None,
         "currency": base,
         "entries": entries,
-        "total_debit": float(round_money(
-            sum((to_decimal(l["debit"]) for e in entries if e["status"] == "posted" for l in e["lines"]), Decimal(0)), base)),
-        "total_credit": float(round_money(
-            sum((to_decimal(l["credit"]) for e in entries if e["status"] == "posted" for l in e["lines"]), Decimal(0)), base)),
+        "total_debit": to_float(round_money(
+            money_total(l["debit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base)),
+        "total_credit": to_float(round_money(
+            money_total(l["credit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base)),
     }
 
 
@@ -2115,7 +2116,7 @@ async def account_ledger(
     # prior period and never ties to the general ledger's closing figure.
     running = opening
     for line in lines:
-        d, c = Decimal(str(line["debit"])), Decimal(str(line["credit"]))
+        d, c = to_decimal(line["debit"]), to_decimal(line["credit"])
         running += _signed(d, c)
         line["balance"] = float(running)
 
@@ -2188,17 +2189,17 @@ async def trial_balance(
             "code": code,
             "name": acc.name if acc else code,
             "account_type": acc.account_type if acc else "unknown",
-            "total_debit": float(d),
-            "total_credit": float(c),
-            "net": float(d - c),
+            "total_debit": to_float(d),
+            "total_credit": to_float(c),
+            "net": to_float(d - c),
         })
 
     return {
         "date_from": date_from,
         "date_to": date_to,
         "lines": lines,
-        "total_debit": float(total_debit),
-        "total_credit": float(total_credit),
+        "total_debit": to_float(total_debit),
+        "total_credit": to_float(total_credit),
         "balanced": abs(total_debit - total_credit) < Decimal("0.01"),
     }
 
@@ -2321,8 +2322,8 @@ async def general_ledger(
         "contact_id": contact_id,
         "rows": rows_out,
         "totals": {
-            "debit": float(round_money(tot_debit, base)),
-            "credit": float(round_money(tot_credit, base)),
+            "debit": to_float(round_money(tot_debit, base)),
+            "credit": to_float(round_money(tot_credit, base)),
         },
         "balanced": abs(raw_closing_total) < Decimal("0.01"),
     }
@@ -2360,7 +2361,7 @@ async def profit_and_loss(
                 continue
             net = balances[code]
             # Revenue is credit-normal: net = debit - credit, so revenue = -net
-            amount = float(-net) if acc.account_type == "revenue" else float(net)
+            amount = to_float(-net) if acc.account_type == "revenue" else to_float(net)
             lines.append({"code": code, "name": acc.name, "account_type": acc.account_type, "amount": amount})
         return lines
 
@@ -2409,7 +2410,7 @@ async def balance_sheet(
 
     def _section(types: set[str], credit_normal: bool) -> tuple[list[dict], float]:
         lines, total = account_tree_lines(accounts, balances, types, credit_normal=credit_normal)
-        return lines, float(total)
+        return lines, to_float(total)
 
     asset_lines, total_assets = _section({"asset"}, credit_normal=False)
     liability_lines, total_liabilities = _section({"liability"}, credit_normal=True)
@@ -2479,7 +2480,7 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
         "by_currency": {cur: float(v) for cur, v in sorted(by_currency.items())},
         "documents": [{
             "doc_id": h.doc_id, "doc_type": h.doc_type, "number": h.doc_number, "date": h.date,
-            "currency": h.currency, "amount": None if amount is None else float(amount),
+            "currency": h.currency, "amount": None if amount is None else to_float(amount),
             "base_amount": float(b), "status": statuses.get(h.doc_id, ""),
         } for h, amount, b in sorted(documents, key=lambda d: (d[0].date, d[0].doc_number), reverse=True)],
     }
@@ -2708,7 +2709,7 @@ def _bank_to_dict(b: BankAccount) -> dict:
         "account_number": b.account_number,
         "bank_type": b.bank_type,
         "currency": b.currency,
-        "opening_balance": float(b.opening_balance),
+        "opening_balance": to_float(b.opening_balance),
         "is_active": b.is_active,
         "created_at": b.created_at.isoformat(),
     }
@@ -2750,7 +2751,7 @@ async def _bank_dicts(
         lines = _bank_lines(rows, b, base, peers)
         net = bank_balance(b, base, lines)
         d = _bank_to_dict(b)
-        d["balance"] = None if net is None else float(net)
+        d["balance"] = None if net is None else to_float(net)
         d["opening_unbacked"] = bool(b.opening_balance) and _opening_je_id(b.id) not in posted_ids
         d["relabel_to"] = _mislabelled_as(b, base, lines)
         d["shares_with"] = sorted(names[i] for i, _ in peers.get(b.chart_account_code, []) if i != b.id)
@@ -3387,7 +3388,7 @@ def _difference_fields(balance: tuple[Decimal, Decimal] | None) -> dict:
     """The difference as the workspace reads it: rounded at the account currency, None
     when unknown, and whether the session balances. The screen branches on
     ``balanced`` alone, so it judges exactly as completion does."""
-    return {"difference": None if balance is None else float(balance[1]),
+    return {"difference": None if balance is None else to_float(balance[1]),
             "balanced": balance is not None and balance[1] == 0}
 
 
@@ -3416,7 +3417,7 @@ def _recon_to_dict(r: ReconciliationSession) -> dict:
         "id": str(r.id),
         "bank_account_id": str(r.bank_account_id),
         "statement_date": r.statement_date,
-        "statement_balance": float(r.statement_balance),
+        "statement_balance": to_float(r.statement_balance),
         "status": r.status,
         "reconciled_je_ids": list(r.reconciled_je_ids or []),
         "csv_filename": r.csv_filename,
@@ -3445,8 +3446,8 @@ def _stmt_line_to_dict(l: BankStatementLine) -> dict:
         "company_id": str(l.company_id),
         "line_date": l.line_date,
         "description": l.description,
-        "amount": float(l.amount),
-        "raw_balance": float(l.raw_balance) if l.raw_balance is not None else None,
+        "amount": to_float(l.amount),
+        "raw_balance": to_float(l.raw_balance) if l.raw_balance is not None else None,
         "reference": l.reference,
         "status": l.status,
         "matched_je_ids": list(l.matched_je_ids or []),
@@ -3783,7 +3784,7 @@ async def get_reconciliation(
         "unreconciled_entries": [_shown_entry(e) for e in unreconciled],
         "reconciled_entries": [_shown_entry(e) for e in reconciled],
         "book_balance": None if book is None else float(book),
-        "matched_balance": None if balance is None else float(balance[0]),
+        "matched_balance": None if balance is None else to_float(balance[0]),
         **_difference_fields(balance),
         **_review_fields(recon, bank, all_entries),
     })
@@ -4383,7 +4384,7 @@ async def cash_flow(
             {
                 "code": code,
                 "name": account_map[code].name if code in account_map else code,
-                "amount": float(round_money(amount, base)),
+                "amount": to_float(round_money(amount, base)),
             }
             for code, amount in sorted(by_category[cat].items())
             if amount != 0
@@ -4393,9 +4394,9 @@ async def cash_flow(
     direct_total = Decimal(0)
     for cat in ("operating", "investing", "financing"):
         lines = _lines(cat)
-        subtotal = sum((to_decimal(l["amount"]) for l in lines), Decimal(0))
+        subtotal = money_total(l["amount"] for l in lines)
         direct_total += subtotal
-        direct_sections[cat] = {"lines": lines, "total": float(round_money(subtotal, base))}
+        direct_sections[cat] = {"lines": lines, "total": to_float(round_money(subtotal, base))}
 
     # Revenue and expenses are credit-normal and debit-normal respectively, so the
     # summed debit-credit movement across them is the negative of the profit.
@@ -4406,7 +4407,7 @@ async def cash_flow(
             "name": account_map[code].name if code in account_map else code,
             # Cash moves opposite to a non-cash balance: stock bought (a debit)
             # consumes cash, a supplier balance taken on (a credit) preserves it.
-            "amount": float(round_money(-amount, base)),
+            "amount": to_float(round_money(-amount, base)),
         }
         for code, amount in sorted(non_cash_movement.items())
         if amount != 0
@@ -4420,7 +4421,7 @@ async def cash_flow(
             "bank_account_id": str(b.id),
             "bank_name": b.bank_name,
             "chart_account_code": b.chart_account_code,
-            "opening_balance": float(round_money(Decimal(str(b.opening_balance)), base)),
+            "opening_balance": to_float(round_money(to_decimal(b.opening_balance), base)),
         }
         for b in banks
         if b.opening_balance and _opening_je_id(b.id) not in posted_ids
@@ -4436,12 +4437,12 @@ async def cash_flow(
         "net_change": float(round_money(period_cash, base)),
         "direct": {
             **direct_sections,
-            "total": float(round_money(direct_total, base)),
+            "total": to_float(round_money(direct_total, base)),
         },
         "indirect": {
-            "net_profit": float(round_money(net_profit, base)),
+            "net_profit": to_float(round_money(net_profit, base)),
             "adjustments": adjustments,
-            "total": float(round_money(indirect_total, base)),
+            "total": to_float(round_money(indirect_total, base)),
         },
         # Exact, not approximate: a reconciling item here would mean an entry
         # whose sides do not sum to zero, which is a data fault worth surfacing.

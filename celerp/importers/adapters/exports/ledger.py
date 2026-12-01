@@ -38,7 +38,7 @@ from celerp.importers.adapters.exports.book import (
     MONEY_CONTROLS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
 from celerp.importers.schema import CIFMode
-from celerp.services.money import implied_rate, money_text, round_money, split_to_base
+from celerp.services.money import implied_rate, money_text, money_total, round_money, split_to_base
 from ui.i18n import t
 
 # Journal kinds, as each source reader names them on `GLJournal.kind`.
@@ -231,7 +231,7 @@ def _document_postings(book: Book, doc: Document) -> list[Posting]:
                 out.append(Posting(doc.key, "document", doc.date, book.tax_account_for(x.code), -sign * tax,
                                    document=doc.key, native=-sign * x.amount, currency=doc.currency))
     party = book.party_account(doc.doc_type)
-    out.append(Posting(doc.key, "document", doc.date, party, -sum((p.amount for p in out), ZERO), doc.contact,
+    out.append(Posting(doc.key, "document", doc.date, party, -money_total(p.amount for p in out), doc.contact,
                        document=doc.key, native=sign * doc.total, currency=doc.currency))
     difference = _note_difference(book, doc)
     # Tax the customer withheld settles the document from its account at the document's rate.

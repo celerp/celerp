@@ -39,7 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
-from celerp.services.money import line_sides
+from celerp.services.money import line_sides, to_float
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -832,7 +832,7 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
         copies = await auto_je.restore_ids(session, company_id, record_id, goods_movements=True)
         if not copies:
             raise refused(422, "posting.fund.change_not_posted")
-        if float(state.get("amount_paid") or 0) or float(state.get("credited") or 0):
+        if to_float(state.get("amount_paid") or 0) or float(state.get("credited") or 0):
             raise refused(422, "posting.fund.change_settled")
         name = str(state.get("ref_id") or record_id)
         if await auto_je.imported_carriage(session, company_id, record_id):

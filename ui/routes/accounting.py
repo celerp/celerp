@@ -50,7 +50,7 @@ from ui.routes.recognition import PAGE as RECOGNITION_PAGE
 from ui.routes.reports import (
     _company_today, _date_filter_bar, _page_or_fragment, _parse_dates,
 )
-from celerp.services.money import CURRENCY_DP, DEFAULT_DP, currency_dp
+from celerp.services.money import CURRENCY_DP, DEFAULT_DP, currency_dp, to_float
 from ui.components.encode import html_response, js_value, safe_url
 
 
@@ -253,8 +253,8 @@ def setup_routes(app):
                 ts, memo = copied["ts"], copied["memo"]
                 date_hint = t("acct.post_again_date_hint", date=copied["source_ts"])
                 lines = [{"account": l.get("account") or "", "contact": l.get("contact") or "",
-                          "debit": float(l["debit"]) if l.get("debit") else "",
-                          "credit": float(l["credit"]) if l.get("credit") else ""}
+                          "debit": to_float(l["debit"]) if l.get("debit") else "",
+                          "credit": to_float(l["credit"]) if l.get("credit") else ""}
                          for l in copied.get("entries") or []]
             except APIError as e:
                 # Post again is chosen on Client companies, so a missing entry leads back there.

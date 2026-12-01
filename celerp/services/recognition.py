@@ -28,7 +28,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import RECOGNIZE_FIELD, catalog_refusal
 from celerp.models.projections import Projection
 from celerp.services.document_lines import line_item_id
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, to_decimal, to_stored_float
 
 GIFT_CATEGORIES = "gift_categories"
 SCHEDULE = "rev_schedule"
@@ -248,8 +248,8 @@ async def run_ledger(session, company_id) -> Ledger:
 
 def posted_amount(entry: Mapping, account: str) -> float:
     """What a run entry moved off the deferred account (its debits there less its credits)."""
-    total = sum((to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
-                 for e in entry.get("entries") or () if e.get("account") == account), Decimal(0))
+    total = money_total(to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+                 for e in entry.get("entries") or () if e.get("account") == account)
     return to_stored_float(total)
 
 
@@ -273,7 +273,7 @@ async def doc_schedules(session, company_id, doc_id: str, *, lock: bool = False)
 
 
 def _total(segments) -> Decimal:
-    return sum((to_decimal(s["amount"]) for s in segments), Decimal(0))
+    return money_total(s["amount"] for s in segments)
 
 
 def _covered(sid: str, schedule: Mapping, ledger: Ledger) -> list[date]:

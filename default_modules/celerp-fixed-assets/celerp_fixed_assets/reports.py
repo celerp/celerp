@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from celerp.services.money import books_currency, money_text, to_decimal
+from celerp.services.money import books_currency, money_text, money_total, to_decimal
 from celerp_fixed_assets import projections, recon, runs, setup, taxbooks
 from celerp.services.periods import month_index, period_label
 from celerp_fixed_assets.sales import _credited, doc_number
@@ -213,7 +213,7 @@ async def depreciation(session, company_id, date_from, date_to) -> dict:
         if caught_up.get(asset_id):
             owing.append({**named, "amount": caught_up[asset_id]})
     rows = [out[k] for k in reversed(months)]
-    behind = sum((a["amount"] for a in owing), _ZERO)
+    behind = money_total(a["amount"] for a in owing)
     return {"date_from": start.isoformat(), "date_to": end.isoformat(),
             "months": [{**m, "posted": money_text(m["posted"], currency), "forecast": money_text(m["forecast"], currency)}
                        for m in rows],

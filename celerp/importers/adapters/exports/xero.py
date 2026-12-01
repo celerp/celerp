@@ -26,6 +26,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import SETTLEMENT_KINDS, find_document
 from ui.i18n import t
+from celerp.services.money import money_total
 
 SOURCE_SYSTEM = "xero"
 
@@ -191,7 +192,7 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader) -> None:
                                  tb.value(row, "accountcode"),
                                  tracking))
         total = money(tb.value(first, "total"), where)
-        if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
+        if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_export_doc_total", number=number, file=tb.name))
         doc_type = DOCUMENT_TYPES[normalize(tb.value(first, "type"))]
         key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[(sales, number)] > 1 else "")

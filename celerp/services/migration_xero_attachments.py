@@ -46,7 +46,7 @@ from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, store
 from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
-from celerp.services.money import round_money
+from celerp.services.money import round_money, to_decimal
 from celerp.services.migrations import _try_xact_lock
 from ui.i18n import t
 
@@ -233,10 +233,8 @@ def _xero_date(doc: dict) -> str | None:
 
 
 def _total(value, currency: str) -> Decimal | None:
-    try:
-        return round_money(Decimal(str(value)), currency) if value is not None and currency else None
-    except (InvalidOperation, ValueError):
-        return None
+    amount = to_decimal(value, tolerant=True) if currency else None
+    return None if amount is None else round_money(amount, currency)
 
 
 def differences(doc: dict, imported: dict) -> list[str]:

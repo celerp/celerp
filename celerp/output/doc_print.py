@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
-from celerp.services.money import document_line_amount, to_decimal
+from celerp.services.money import document_line_amount, to_decimal, to_float
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
@@ -94,7 +94,7 @@ def fmt_money(value: str | float, currency: str | None = None) -> str:
     """Format a money AMOUNT (total, tax, etc.) at currency precision."""
     from celerp.services.money import currency_dp as _cdp
     try:
-        v = float(value)
+        v = to_float(value)
     except (ValueError, TypeError):
         return EMPTY
     return _signed(v, f"{abs(v):,.{_cdp(currency or 'USD')}f}", currency)
@@ -105,7 +105,7 @@ def input_money(value: str | float, currency: str | None = None) -> str:
     or grouping (9000.00, never 9000.0)."""
     from celerp.services.money import currency_dp as _cdp
     try:
-        return f"{float(value):.{_cdp(currency or 'USD')}f}"
+        return f"{to_float(value):.{_cdp(currency or 'USD')}f}"
     except (ValueError, TypeError):
         return ""
 
@@ -269,7 +269,7 @@ def _pay_bar(pay_url: str | None, doc: dict, currency: str):
     view. Hidden in print CSS - paper carries no buttons."""
     if not pay_url or not is_awaiting_payment(doc.get("doc_type"), doc.get("status")):
         return None
-    outstanding = float(outstanding_balance(doc) or 0)
+    outstanding = to_float(outstanding_balance(doc) or 0)
     if outstanding <= 0:
         return None
     amount = fmt_money(outstanding, currency)
@@ -350,7 +350,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             return fmt_money(v, currency)
         except Exception:
             sym = currency_symbol(currency)
-            return f"{sym}{float(v or 0):,.2f}"
+            return f"{sym}{to_float(v or 0):,.2f}"
 
     def _line_amount_value(li: dict) -> Decimal | None:
         return document_line_amount({**li, "quantity": li.get("quantity") or li.get("qty") or 0}, currency)
@@ -418,8 +418,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                     Td(qty_label(li), cls="r"),
                     Td(_line_weight(li), cls="r"),
                     Td(_line_gross(li), cls="r"),
-                    Td(fmt_rate(price, currency) if float(price or 0) else "", cls="r"),
-                    Td(_line_amount(li) if float(price or 0) else "", cls="r"),
+                    Td(fmt_rate(price, currency) if to_float(price or 0) else "", cls="r"),
+                    Td(_line_amount(li) if to_float(price or 0) else "", cls="r"),
                 ))
         if ship_layout == "delivery_note":
             headers = Tr(Th(_ident_header), Th("Description"), Th("Net Weight", cls="r"), Th("Qty", cls="r"))
@@ -488,15 +488,15 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         totals_rows = [Tr(Td("Subtotal", cls="label"), Td(_money(subtotal), cls="amount"))]
         # Header (whole-document) discount, when set. grand_total/total already reflects it.
-        _disc_amt = list_totals["discount_amount"] if list_totals else float(doc.get("discount_amount") or 0)
-        _disc_raw = float(doc.get("discount") or 0)
+        _disc_amt = list_totals["discount_amount"] if list_totals else to_float(doc.get("discount_amount") or 0)
+        _disc_raw = to_float(doc.get("discount") or 0)
         _disc_type = doc.get("discount_type") or "flat"
         if not list_totals and not _disc_amt and _disc_raw:
             _disc_amt = subtotal * _disc_raw / 100 if _disc_type == "percentage" else _disc_raw
         if _disc_amt > 0.005:
             _dlabel = f"Discount ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw else "Discount"
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
-        if float(tax_total or 0):
+        if to_float(tax_total or 0):
             totals_rows.append(Tr(Td("Tax", cls="label"), Td(_money(tax_total), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.
         if float(doc.get("shipping") or 0):

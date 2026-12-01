@@ -10,9 +10,9 @@ from fastapi import HTTPException
 from pydantic import BeforeValidator, Field
 from pydantic_core import PydanticCustomError
 
-from celerp.services.money import MAX_AMOUNT, money_number, typed_float
+from celerp.services.money import MAX_AMOUNT, money_number, to_float, typed_float
 
-_BOUND = float(MAX_AMOUNT)
+_BOUND = to_float(MAX_AMOUNT)
 # The error a figure no float keeps exactly reads as (error_body.validation_refusal names it).
 UNKEPT = "amount_unkept"
 

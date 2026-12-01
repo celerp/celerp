@@ -144,7 +144,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         if materials is not None:
             materials += line
 
-    labor = sum((_labor_line_cost(l) for l in recipe.get("labor", [])), Decimal(0))
+    labor = money_total(_labor_line_cost(l) for l in recipe.get("labor", []))
     overhead = money_total(o.get("amount") for o in recipe.get("overhead", []))
     output_qty = output_quantity(recipe)
     total = None if materials is None else materials + labor + overhead

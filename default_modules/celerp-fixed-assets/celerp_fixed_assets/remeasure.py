@@ -28,7 +28,7 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from celerp.services.money import books_currency, money_text, to_decimal
+from celerp.services.money import books_currency, money_text, money_total, to_decimal
 from celerp_fixed_assets import disposal, notices, projections, runs, setup
 from celerp.services.periods import month_index, parse_period, period_label
 from celerp_fixed_assets.projections import said
@@ -80,7 +80,7 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
     depreciates = asset["policy"]["method"] != "none"
     restated: dict[int, Decimal] = {}
     base = [m for m in live if m.get("operation") not in projections.REMEASUREMENTS]
-    cost_base = sum((to_decimal((m.get("amounts") or {}).get("cost")) for m in base), _ZERO)
+    cost_base = money_total((m.get("amounts") or {}).get("cost") for m in base)
     opening = sum((to_decimal((m.get("amounts") or {}).get(k)) for m in base if m.get("operation") in runs.OPENING_OPERATIONS
                    for k in (_AD, _IMP)), _ZERO)
     shadow = cost_base - opening
@@ -91,7 +91,7 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
             raise setup.refuse("fixed_assets.err_enter_reading_value_number_first", value=missing[0], number=asset['number'])
         restated = {parse_period(p.period): p.amount for p in planned.periods}
         never = runs.full_schedule(asset, base, books.settings, month)
-        shadow -= sum((p.amount for p in never.periods), _ZERO)
+        shadow -= money_total(p.amount for p in never.periods)
     caught_up = sum((restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month),
                     _ZERO)
     later = sum((v for k, v in charged.items() if k > month), _ZERO)

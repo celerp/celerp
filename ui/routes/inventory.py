@@ -62,7 +62,7 @@ from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBAC
 from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
-from celerp.services.money import currency_dp, rate_dp, to_decimal
+from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
 from celerp.services.lot_origin import is_draft
 from celerp.output.doc_print import fmt_rate, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
@@ -2551,7 +2551,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 cell = editable_cell(entity_id=entity_id, field=field, value=opened if typed is None else typed,
                                      cell_type="money", options=[], allow_custom=True, opened=opened,
                                      opened_version=item.get("_version"))
-                if not goods_cost_known(item) and float(item.get("cost_total") or 0):
+                if not goods_cost_known(item) and to_float(item.get("cost_total") or 0):
                     # Its value can only be cleared on purpose, never by a blank save.
                     cell(Button(
                         t("inventory.clear_cost"), type="button", cls="btn btn--secondary btn--sm",
@@ -5611,7 +5611,7 @@ def _cost_total_view(row: dict, currency: str | None, *, review_link: bool = Fal
     total = row.get("cost_total")
     if total is None:
         return (Span("--"),)
-    value = Span(fmt_money(float(total), currency), cls="cell-money")
+    value = Span(fmt_money(to_float(total), currency), cls="cell-money")
     if goods_cost_known(row):
         return (value,)
     link = (Div(A(t("inventory.cost_review_link"), href=COST_REVIEW_URL, cls="link")),) if review_link else ()
@@ -5626,7 +5626,7 @@ def _virtual_total_cell(entity_id: str, field: str, row: dict, currency: str | N
             view = _cost_total_view(row, currency)
         else:
             paired = field[: -len("_total")]
-            total = float(row.get(paired) or 0) * float(row.get("quantity") or 0)
+            total = to_float(row.get(paired) or 0) * float(row.get("quantity") or 0)
             view = (Span(fmt_money(total, currency), cls="cell-money") if total != 0 else Span("--"),)
     except (ValueError, TypeError):
         view = (Span("--"),)
@@ -5664,7 +5664,7 @@ def _cost_door_text(item: dict, currency: str | None, per_unit: bool) -> str:
     if value is None or not goods_cost_known(item):
         return ""
     currency = currency or "USD"
-    return input_rate(value, currency) if per_unit else f"{float(value):.{currency_dp(currency)}f}"
+    return input_rate(value, currency) if per_unit else f"{to_float(value):.{currency_dp(currency)}f}"
 
 
 def _cost_written_back(item: dict, typed: str, opened: str | None, currency: str | None, per_unit: bool) -> dict | None:
@@ -7822,7 +7822,7 @@ def _pricing_form(entity_id: str, item: dict, price_lists: list[dict], currency:
         cards.append(_card(t("inventory.card_sell_prices"), sell_lists, editable=True, note=note))
 
     if str(item.get("status") or "").lower() == "sold" and item.get("sold_price") is not None:
-        sold_val = float(item["sold_price"])
+        sold_val = to_float(item["sold_price"])
         unit_span, total_span = _readonly_price_cells("sold_price", sold_val, qty, has_qty, rdp, currency=currency)
         cards.append(section_card(
             t("inventory.card_sold_price"),

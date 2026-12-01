@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, localcontext
 
-from celerp.services.money import round_money
+from celerp.services.money import round_money, to_decimal
 from celerp_fixed_assets.calc.methods import MethodInputs
 from celerp.services.periods import (
     fiscal_year_start_index,
@@ -188,7 +188,7 @@ def _carrying(layers: list[Layer]) -> Decimal:
 
 
 def _life(method, policy_life, params: dict) -> Decimal:
-    return Decimal(str(params.get("total_units", 0))) if method.uses_readings else Decimal(policy_life)
+    return to_decimal(params.get("total_units", 0)) if method.uses_readings else Decimal(policy_life)
 
 
 def _keep_end_life(layers: list[Layer], index: int, weights: list[Decimal]) -> Decimal:

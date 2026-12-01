@@ -37,7 +37,7 @@ from celerp.services.migration_core_sink import (
     mapped_targets,
     sink_result,
 )
-from celerp.services.money import to_stored_float
+from celerp.services.money import to_float, to_stored_float
 from celerp.services.provisioning import ensure_default_location
 from celerp_inventory import services
 from celerp_inventory.services import BatchImportRequest, ImportRecord
@@ -141,10 +141,10 @@ def _item_record(
         "catalog_item_id": products[item.product_external_id] if item.product_external_id else None,
         "location_id": location_id,
         "attributes": dict(item.attributes),
-        "retail_price": float(item.retail_price) if item.retail_price is not None else None,
-        "wholesale_price": float(item.wholesale_price) if item.wholesale_price is not None else None,
-        "cost_price": float(item.cost_per_unit) if item.cost_per_unit is not None else None,
-        "cost_total": float(item.total_cost) if item.cost_per_unit is None and item.total_cost is not None else None,
+        "retail_price": to_float(item.retail_price) if item.retail_price is not None else None,
+        "wholesale_price": to_float(item.wholesale_price) if item.wholesale_price is not None else None,
+        "cost_price": to_float(item.cost_per_unit) if item.cost_per_unit is not None else None,
+        "cost_total": to_float(item.total_cost) if item.cost_per_unit is None and item.total_cost is not None else None,
     }
     return ImportRecord(
         entity_id=_entity_id(context, item),

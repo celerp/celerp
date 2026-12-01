@@ -23,6 +23,7 @@ from ui.components.icons import import_icon
 from ui.components.shell import flash
 from ui.components.table import EMPTY, PARTY_SEARCH_URL, display_enum, searchable_select
 from ui.i18n import t
+from celerp.services.money import to_decimal
 
 VIEWS = ("open", "suggested", "questions", "posted", "all")
 _STATUS_KEYS = {"unmatched": "bank.status_open", "posted": "bank.status_posted", "matched": "bank.status_matched",
@@ -48,7 +49,7 @@ def money(value, currency: str | None) -> str:
     if value is None or value == "":
         return EMPTY
     try:
-        return format(Decimal(str(value)).quantize(Decimal(money_step(currency))), ",f")
+        return format(to_decimal(value).quantize(to_decimal(money_step(currency))), ",f")
     except InvalidOperation:
         return str(value)
 

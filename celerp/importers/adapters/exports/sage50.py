@@ -67,7 +67,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata, money_number
+from celerp.services.money import allocate_pro_rata, money_number, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -374,7 +374,7 @@ def _unbalanced(where: str, label: str, difference: Decimal) -> ScanError:
 
 
 def _balanced(where: str, label: str, lines: list[GLLine]) -> None:
-    if difference := sum((ln.amount for ln in lines), ZERO):
+    if difference := money_total(ln.amount for ln in lines):
         raise _unbalanced(where, label, difference)
 
 
@@ -547,7 +547,7 @@ class _Reader:
                                         None, tb.value(row, "description"), currency=self.book.base) for row in rows]
                 # The customer or vendor line balances the distributions. Its stated amount, where the
                 # template has it, is checked by size: the distributions carry the sign.
-                party_line = -sum((ln.amount for ln in distributions), ZERO)
+                party_line = -money_total(ln.amount for ln in distributions)
                 stated = tb.value(first, f"accounts {side} amount")
                 if stated and abs(money(stated, where)) != abs(party_line):
                     raise _unbalanced(where, layout.label, abs(money(stated, where)) - abs(party_line))
@@ -598,7 +598,7 @@ class _Reader:
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
                     reference=tb.value(first, "apply to invoice number") if credit else "", date=on,
                     due=self.read_date(due, where) if due else None, currency=self.book.base, status="posted",
-                    lines=lines, total=total, tax_total=sum((ln.tax for ln in lines), ZERO), paid=total,
+                    lines=lines, total=total, tax_total=money_total(ln.tax for ln in lines), paid=total,
                     amount_due=ZERO, file=tb.name)
                 self.party_accounts[key] = party_account
                 self.journal(letter, on, source, f"{side} {'credit note' if credit else 'invoice'}",

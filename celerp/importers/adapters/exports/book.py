@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import ClassVar
+from celerp.services.money import money_total
 
 ZERO = Decimal(0)
 SALES = frozenset({"invoice", "credit_note"})
@@ -113,7 +114,7 @@ class DocLine:
 
     @property
     def tax(self) -> Decimal:
-        return sum((x.amount for x in self.taxes), ZERO)
+        return money_total(x.amount for x in self.taxes)
 
 
 @dataclass

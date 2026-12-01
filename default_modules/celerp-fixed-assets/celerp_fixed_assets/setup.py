@@ -17,7 +17,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.business_time import business_today, company_today
-from celerp.services.money import money_number
+from celerp.services.money import money_number, to_decimal
 from celerp_fixed_assets.calc import rules
 from ui.i18n import t
 
@@ -72,17 +72,11 @@ def refuse(key: str, /, **params) -> HTTPException:
 
 
 def number(value, field: str) -> Decimal:
-    """``value`` as a finite number, refused with an explanation otherwise. Typed text is read
-    through money's one reader (money.money_number), so "12_50", "nan" or "1e3" is no number; a
-    number already parsed (a JSON body's value) is read from its text."""
-    if isinstance(value, str):
-        out = money_number(value)
-    else:
-        try:
-            out = Decimal(str(value))
-        except InvalidOperation:
-            out = None
-    if out is None or not out.is_finite():
+    """``value`` as a finite number, refused with an explanation otherwise. Text and numbers
+    are read by money's one reader in its tolerant mode (money.to_decimal), so "12_50", "nan" or
+    "1e3" is no number; a number already parsed (a JSON body's value) is read from its text."""
+    out = to_decimal(value, tolerant=True)
+    if out is None:
         raise refuse("fixed_assets.err_not_number", field=field)
     return out
 
@@ -206,7 +200,7 @@ async def first_period(session, company_id, fa: dict) -> dict | None:
     booked = [{"account": e["account"], "date": day, "journal_id": je_id}
               for je_id, je, day in rows if je_id.startswith("je:manual:") and day
               for e in je.get("entries") or []
-              if e.get("account") in accumulated and Decimal(str(e.get("credit") or 0)) > 0]
+              if e.get("account") in accumulated and to_decimal(e.get("credit") or 0) > 0]
     earliest = next((day for _, _, day in rows if day), None)
     labels = await account_labels(session, company_id, [b["account"] for b in booked])
     booked = [{**b, "label": labels[b["account"]]} for b in booked]

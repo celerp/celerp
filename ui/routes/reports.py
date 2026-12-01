@@ -22,6 +22,7 @@ from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
 from ui.components.encode import safe_url
+from celerp.services.money import to_float
 
 
 def _show_margin(request, settings: dict | None) -> bool:
@@ -356,7 +357,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     buckets = data.get("buckets", {})
 
     def _is_meaningful(l: dict) -> bool:
-        total = float(l.get("total", 0) or l.get("outstanding", 0) or 0)
+        total = to_float(l.get("total", 0) or l.get("outstanding", 0) or 0)
         if total != 0:
             return True
         for k in ("customer_name", "contact_name", "customer_id", "contact_id", "supplier_name", "supplier_id"):
@@ -370,7 +371,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
         return empty_state_cta(t("reports.no_data_period"))
 
     def _get_outstanding(l: dict) -> float:
-        return float(l.get("total", 0) or l.get("outstanding", 0) or 0)
+        return to_float(l.get("total", 0) or l.get("outstanding", 0) or 0)
 
     def _get_contact(l: dict) -> str:
         return str(l.get("customer_name", "") or l.get("supplier_name", "") or l.get("contact_name", "") or
@@ -407,9 +408,9 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
         status_param = "status_in=final,partial"
 
         def _bucket_link(amount, due_from_val: str | None, due_to_val: str | None) -> FT:
-            if not float(amount or 0):
+            if not to_float(amount or 0):
                 return Td(fmt_money(amount, currency), cls="cell--number")
-            if float(amount) < 0:
+            if to_float(amount) < 0:
                 # A credit: the party's statement shows the credit note and what it settled.
                 cell = A(fmt_money(amount, currency), href=f"/reports/statement?account=c:{cid}", cls="drilldown-link") if linked \
                     else fmt_money(amount, currency)
@@ -531,8 +532,8 @@ def _kpi(label: str, value: str, cls_suffix: str = "") -> FT:
 
 def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: bool = True) -> FT:
     """Render the KPI summary bar for sales/purchases reports."""
-    total_rev = float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
-    total_cost = float(data.get("total_cost", 0) or 0)
+    total_rev = to_float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
+    total_cost = to_float(data.get("total_cost", 0) or 0)
     gross_profit = float(data.get("gross_profit", 0) or 0)
     is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
 
@@ -627,7 +628,7 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
     is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
 
     def _is_meaningful(l: dict) -> bool:
-        if float(l.get("total", 0) or 0) != 0:
+        if to_float(l.get("total", 0) or 0) != 0:
             return True
         if int(l.get("count", 0) or 0) != 0:
             return True
@@ -644,7 +645,7 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
     sort_key_map = {
         "group": lambda l: str(l.get("label", "") or ""),
         "count": lambda l: float(l.get("count", 0) or 0),
-        "amount": lambda l: float(l.get("total", 0) or 0),
+        "amount": lambda l: to_float(l.get("total", 0) or 0),
     }
     lines = sorted(lines, key=sort_key_map.get(sort, sort_key_map["amount"]), reverse=(sort_dir == "desc"))
 

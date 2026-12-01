@@ -19,7 +19,7 @@ from urllib.parse import quote_plus
 
 from fasthtml.common import *
 
-from celerp.services.money import EXCHANGE_RATE_DP, to_decimal
+from celerp.services.money import EXCHANGE_RATE_DP, to_decimal, to_float
 from ui.components.report_kit import (
     fname_date, fx_line_amounts, href, je_source_label, period_subtitle,
 )
@@ -348,8 +348,8 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
 
 def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting under its entry heading: the account, and the amount."""
-    debit = float(row.get("debit") or 0)
-    credit = float(row.get("credit") or 0)
+    debit = to_float(row.get("debit") or 0)
+    credit = to_float(row.get("credit") or 0)
     cells = [
         Td(""),
         Td(""),
@@ -404,8 +404,8 @@ def _item_or_note(row: dict) -> FT:
 
 def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting standing on its own, with what was sold on it."""
-    debit = float(row.get("debit") or 0)
-    credit = float(row.get("credit") or 0)
+    debit = to_float(row.get("debit") or 0)
+    credit = to_float(row.get("credit") or 0)
     fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
     fx_currency = row.get("fx_currency")
     qty = row.get("quantity")
@@ -546,8 +546,8 @@ def journal_csv_rows(data: dict, *, items: bool, currency: str = "") -> list[lis
     rows = [r for r in journal_rows(data, items=items, newest_first=items)
             if r["kind"] == "line"]
     for row in rows:
-        debit = float(row.get("debit") or 0)
-        credit = float(row.get("credit") or 0)
+        debit = to_float(row.get("debit") or 0)
+        credit = to_float(row.get("credit") or 0)
         fx_d, fx_c = fx_line_amounts(debit, credit, row)
         fx_debit = fx_d if fx_d else ""
         fx_credit = fx_c if fx_c else ""

@@ -7,7 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from celerp.services.document_lines import received_line_index
-from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
 from celerp_docs.doc_money import LIST_TOTAL_FIELDS, list_money, list_totals
 
@@ -29,7 +29,7 @@ def _legacy_list_totals(state: dict) -> dict:
     def _li_amount(i: dict):
         return document_line_amount(i, currency) or to_decimal(0)
 
-    subtotal = round_money(sum((_li_amount(i) for i in items), to_decimal(0)), currency)
+    subtotal = round_money(money_total(_li_amount(i) for i in items), currency)
     state["subtotal"] = to_stored_float(subtotal)
     discount_amount = discount_from_inputs(state, subtotal, currency)
     if discount_amount is None:
@@ -209,7 +209,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current.setdefault("status", "draft")
         current.setdefault("linked", [])
         current.setdefault("amount_paid", 0.0)
-        current.setdefault("amount_outstanding", float(current.get("total", 0) or 0))
+        current.setdefault("amount_outstanding", to_float(current.get("total", 0) or 0))
         current.setdefault("files", [])
         if current["status"] in UNISSUED_STATUSES and (current.get("amount_paid") or current.get("payments")):
             # An older import could store a draft or void document as paid; no payment was
@@ -380,7 +380,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             # deletions can have minted indices beyond the list length), so a
             # payment's index field, not its list position, is its identity.
             "index": data.get("index", len(current["payments"])),
-            "amount": float(data["amount"]),
+            "amount": to_float(data["amount"]),
             "currency": data.get("currency"),
             "method": data.get("method"),
             "reference": data.get("reference"),
@@ -615,7 +615,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current["status"] = "received"
         current.setdefault("linked", [])
         current.setdefault("amount_paid", 0.0)
-        current.setdefault("amount_outstanding", float(current.get("total", 0) or 0))
+        current.setdefault("amount_outstanding", to_float(current.get("total", 0) or 0))
     elif event_type in ("doc.file_attached", "list.file_attached"):
         current.setdefault("files", [])
         current["files"].append({

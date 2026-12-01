@@ -20,7 +20,7 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.money import document_line_amount, round_money, to_decimal
+from celerp.services.money import document_line_amount, round_money, to_decimal, to_float
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
 
@@ -211,8 +211,8 @@ async def sales_report(
             data[cid]["total_cost"] += _doc_cogs(inv)
         lines = []
         for cid, d in sorted(data.items(), key=lambda x: -x[1]["total_revenue"]):
-            rev = float(d["total_revenue"])
-            cost = float(d["total_cost"])
+            rev = to_float(d["total_revenue"])
+            cost = to_float(d["total_cost"])
             gp = rev - cost
             lines.append({
                 "customer_id": cid,
@@ -238,8 +238,8 @@ async def sales_report(
                 data[iid]["total_cost"] += _parse_d(line.get("cost_price") or 0) * _parse_d(line.get("quantity") or 0)
         lines = []
         for iid, d in sorted(data.items(), key=lambda x: -x[1]["qty_sold"]):
-            rev = float(d["total_revenue"])
-            cost = float(d["total_cost"])
+            rev = to_float(d["total_revenue"])
+            cost = to_float(d["total_cost"])
             gp = rev - cost
             lines.append({
                 "item_id": iid,
@@ -297,13 +297,13 @@ async def sales_report(
                 data_pr[key]["total_cost"] += cost_price * qty
         lines = []
         for entry in data_pr.values():
-            rev = float(entry["total_revenue"])
-            cost = float(entry["total_cost"])
+            rev = to_float(entry["total_revenue"])
+            cost = to_float(entry["total_cost"])
             gp = rev - cost
             lines.append({
                 "item_id": entry["item_id"],
                 "item_name": entry["item_name"],
-                "unit_price": float(entry["unit_price"]),
+                "unit_price": to_float(entry["unit_price"]),
                 "price_range": entry["price_range"],
                 "qty_sold": float(entry["qty_sold"]),
                 "total_revenue": rev,
@@ -327,8 +327,8 @@ async def sales_report(
             data[key]["total_cost"] += _doc_cogs(inv)
         lines = []
         for key in sorted(data):
-            rev = float(data[key]["total_revenue"])
-            cost = float(data[key]["total_cost"])
+            rev = to_float(data[key]["total_revenue"])
+            cost = to_float(data[key]["total_cost"])
             gp = rev - cost
             lines.append({
                 "period": key,
@@ -394,7 +394,7 @@ async def purchases_report(
                 "supplier_id": sid,
                 "supplier_name": d["name"],
                 "po_count": d["po_count"],
-                "total_spend": float(d["total_spend"]),
+                "total_spend": to_float(d["total_spend"]),
             }
             for sid, d in sorted(data.items(), key=lambda x: -x[1]["total_spend"])
         ]
@@ -414,7 +414,7 @@ async def purchases_report(
                 "item_id": iid,
                 "item_name": d["name"],
                 "qty_purchased": float(d["qty_purchased"]),
-                "total_spend": float(d["total_spend"]),
+                "total_spend": to_float(d["total_spend"]),
                 "avg_unit_cost": float(round_money(to_decimal(d["total_spend"]) / to_decimal(d["qty_purchased"]), books)) if d["qty_purchased"] else 0,
             }
             for iid, d in sorted(data.items(), key=lambda x: -x[1]["total_spend"])
@@ -469,10 +469,10 @@ async def purchases_report(
             lines.append({
                 "item_id": entry["item_id"],
                 "item_name": entry["item_name"],
-                "unit_price": float(entry["unit_price"]),
+                "unit_price": to_float(entry["unit_price"]),
                 "price_range": entry["price_range"],
                 "qty_purchased": float(entry["qty_purchased"]),
-                "total_spend": float(entry["total_spend"]),
+                "total_spend": to_float(entry["total_spend"]),
             })
         lines.sort(key=lambda l: (_bucket_order_po.get(l["price_range"], 99), l["item_name"].lower()))
 
@@ -487,7 +487,7 @@ async def purchases_report(
             {
                 "period": key,
                 "po_count": data[key]["po_count"],
-                "total_spend": float(data[key]["total_spend"]),
+                "total_spend": to_float(data[key]["total_spend"]),
             }
             for key in sorted(data)
         ]

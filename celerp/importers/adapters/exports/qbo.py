@@ -30,6 +30,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from ui.i18n import t
+from celerp.services.money import money_total
 
 SOURCE_SYSTEM = "quickbooks_online"
 
@@ -253,21 +254,20 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader, account: 
             key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[number] > 1 else "")
             tb = rows[0][0]
             due = tb.value(first, "due date")
-            total = sum((ln.net + ln.tax for ln in lines), ZERO)
+            total = money_total(ln.net + ln.tax for ln in lines)
             book.documents[key] = Document(
                 key=key, number=number, doc_type=doc_type, source_type=tb.value(first, "transaction type"),
                 contact=contact, reference="", date=read_date(tb.value(first, "date"), where),
                 due=read_date(due, where) if due else None, currency=currency,
                 status="void" if voided else "posted", lines=lines, total=total,
-                tax_total=sum((ln.tax for ln in lines), ZERO), paid=total, amount_due=ZERO, file=tb.name)
+                tax_total=money_total(ln.tax for ln in lines), paid=total, amount_due=ZERO, file=tb.name)
             book.contact(contact).roles.add("customer" if sales else "supplier")
 
 
 def _settled_amount(book: Book, j: GLJournal) -> Decimal:
     """What a payment journal moved on the customer or supplier balance, in its own currency."""
     parties = book.controlled("receivable", "payable")
-    return sum((abs(ln.foreign if ln.foreign is not None else ln.amount) for ln in j.lines if ln.account in parties),
-               ZERO)
+    return money_total(abs(ln.foreign if ln.foreign is not None else ln.amount) for ln in j.lines if ln.account in parties)
 
 
 def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:

@@ -27,6 +27,7 @@ from ui.routes.migrations import COMPANY as _MIGRATE
 from ui.routes.setup import has_business_type
 from urllib.parse import urlencode as _urlencode
 from ui.components.encode import js_value, raw_html, safe_url
+from celerp.services.money import to_float
 
 # The invoice lists the receivables cards open: what is overdue, and what still awaits payment.
 _AR_OVERDUE_HREF = "/docs?type=invoice&overdue_only=1"
@@ -596,8 +597,8 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     crm_data = kpis.get("crm", {})
     mfg = kpis.get("manufacturing", {})
 
-    cost_total = float(inv.get("total_value_cost", valuation.get("cost_total", 0)) or 0)
-    retail_total = float(inv.get("total_value_retail", valuation.get("retail_total", 0)) or 0)
+    cost_total = to_float(inv.get("total_value_cost", valuation.get("cost_total", 0)) or 0)
+    retail_total = to_float(inv.get("total_value_retail", valuation.get("retail_total", 0)) or 0)
     active_items = int(inv.get("total_items", valuation.get("active_item_count", valuation.get("item_count", 0))) or 0)
     total_items = int(valuation.get("item_count", active_items) or 0)
     items_expiring = int(inv.get("items_expiring_30d", 0) or 0)
@@ -605,7 +606,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     items_reserved = int(inv.get("items_reserved", 0) or 0)
     low_stock = int(inv.get("low_stock_items", 0) or 0)
 
-    memo_balance = float(inv.get("memo_out_value", 0) or 0)
+    memo_balance = to_float(inv.get("memo_out_value", 0) or 0)
     memo_count = int(items_on_memo)
 
     ar_outstanding = float(sales.get("ar_outstanding", doc_summary.get("ar_outstanding", 0)) or 0)
@@ -621,7 +622,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     total_contacts = int(crm_data.get("total_contacts", 0) or 0)
     active_deals = int(crm_data.get("active_deals", 0) or 0)
     deals_won_mtd = int(crm_data.get("deals_won_mtd", 0) or 0)
-    deal_value_pipeline = float(crm_data.get("deal_value_pipeline", 0) or 0)
+    deal_value_pipeline = to_float(crm_data.get("deal_value_pipeline", 0) or 0)
 
     subscriptions_active = int(kpis.get("subscriptions", {}).get("active_count", 0) or 0)
 
@@ -1178,9 +1179,9 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
 
     # Revenue trend (full-width line chart) — shown whenever there is any invoiced revenue.
     revenue_trend = revenue_trend or []
-    rev_has_data = any(float(p.get("total", 0) or 0) > 0 for p in revenue_trend)
+    rev_has_data = any(to_float(p.get("total", 0) or 0) > 0 for p in revenue_trend)
     rev_labels = [_MONTH_ABBR[int(p["month"][5:7])] for p in revenue_trend] if rev_has_data else []
-    rev_data = [float(p.get("total", 0) or 0) for p in revenue_trend] if rev_has_data else []
+    rev_data = [to_float(p.get("total", 0) or 0) for p in revenue_trend] if rev_has_data else []
     cur_sym = _CUR_SYMBOLS.get((currency or "USD").upper(), "")
 
     # Open credits are negative, so a bucket can net below zero: any non-zero bucket is data.

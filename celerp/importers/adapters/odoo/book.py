@@ -36,7 +36,7 @@ from celerp.importers.adapters.odoo.dump import (
     DAMAGED, DOCUMENT_BYTES, DOCUMENT_LINE_BYTES, HOLDING_BYTES, KEY_ID_BYTES, MONTH_ACCOUNT_BYTES, STOCK_MOVE_BYTES,
     TRANSLATED, Backup, Row, freed, json_value,
 )
-from celerp.services.money import allocate_pro_rata, round_money
+from celerp.services.money import allocate_pro_rata, money_total, round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "odoo"
@@ -625,7 +625,7 @@ class _Reader:
                 carrying[x.code].append(x)
         last = ([ln for ln in lines if ln.taxes] or lines or [None])[-1]
         for code, target in booked.items():
-            if difference := target - sum((x.amount for x in carrying[code]), ZERO):
+            if difference := target - money_total(x.amount for x in carrying[code]):
                 if carrying[code]:
                     carrying[code][-1].amount += difference
                 elif last is not None:
@@ -649,7 +649,7 @@ class _Reader:
             total += sum(withheld.values(), ZERO)
             tax_total += sum(withheld.values(), ZERO)
         number = move["name"] if move["name"] and move["name"] != "/" else f"Draft {move['id']}"
-        if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
+        if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_odoo_doc_total", number=number))
         side = "S" if doc_type in ("invoice", "credit_note") else "P"
         numbered = (side, ":", number)
@@ -673,7 +673,7 @@ class _Reader:
         rates = [self.rates[i] for i in taxes]
         out = [LineTax(self.taxes[i], round_money(net * rate / 100, currency) if any(rates) else ZERO)
                for i, rate in zip(taxes, rates)]
-        out[-1].amount += tax - sum((x.amount for x in out), ZERO)
+        out[-1].amount += tax - money_total(x.amount for x in out)
         return out
 
     def _line_kind(self, row: Row) -> str | None:

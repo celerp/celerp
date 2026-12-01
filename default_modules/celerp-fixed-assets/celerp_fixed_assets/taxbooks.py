@@ -24,7 +24,7 @@ from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
-from celerp.services.money import books_currency, money_text, to_decimal
+from celerp.services.money import books_currency, money_text, money_total, to_decimal
 from celerp_fixed_assets import setup
 from celerp_fixed_assets.calc import rules
 from celerp_fixed_assets.calc.tax import PoolInputs, TaxAssetInputs, TaxTransferResult, TaxYearResult
@@ -210,8 +210,7 @@ def _years(regime, end_setting: str, currency: str, assets: list[_Asset], frozen
             if a.available > end or (a.gone is not None and a.gone < start):
                 continue
             since = counted.get(a.id)
-            additions = sum((cost for day, cost in a.movements if day <= end and (since is None or day > since)),
-                            _ZERO)
+            additions = money_total(cost for day, cost in a.movements if day <= end and (since is None or day > since))
             disposals = a.proceeds if a.sold is not None and start <= a.sold <= end else _ZERO
             inputs = None if a.category is None else TaxAssetInputs(
                 asset_id=a.id, category=a.category, elections=a.elections, year=year, start=start, end=end,

@@ -63,7 +63,7 @@ from ui.i18n import refusal_text, t
 from ui.routes.csv_import import read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
-from celerp.services.money import money_number
+from celerp.services.money import money_number, to_decimal, to_float
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
 from ui.components.encode import safe_url
@@ -236,7 +236,7 @@ def _left_use_notice(asset: dict) -> FT | str:
 def _money(value, currency: str | None) -> FT | str:
     if value in (None, ""):
         return Span(t("fixed_assets.amount_hidden"), cls="cell-empty") if _amounts_hidden.get() else empty_mark()
-    return fmt_money(float(value), currency)
+    return fmt_money(to_float(value), currency)
 
 
 def _known(value) -> Decimal | None:
@@ -1115,7 +1115,7 @@ def _disposal_card(asset: dict, movements: list[dict], currency: str) -> FT | st
     part = _part(latest.get("share"))
     rows = [(t("fixed_assets.disposal_date"), _text(latest.get("effective_date"))),
             *([(t("fixed_assets.leaving.cost"),
-                _money_td(-Decimal(str((latest.get("amounts") or {}).get("cost") or 0)), currency))] if part else []),
+                _money_td(-to_decimal((latest.get("amounts") or {}).get("cost") or 0), currency))] if part else []),
             (t("fixed_assets.reason"), t(f"fixed_assets.disposal_reason.{latest.get('reason')}")),
             (t("fixed_assets.note"), _text(latest.get("note"))),
             _result_row(latest.get("gain_or_loss"), currency),
@@ -2013,7 +2013,7 @@ def _posting_fields() -> list[FT]:
 def _source_options(items: list[dict], currency: str) -> list[tuple[str, str]]:
     return [(s["source"], " ".join(x for x in (_source_name(s["source"], s.get("document_ref") or s.get("ref")),
                                                s.get("description") or "",
-                                               fmt_money(float(s["amount"]), currency) if s.get("amount") else "")
+                                               fmt_money(to_float(s["amount"]), currency) if s.get("amount") else "")
                                    if x)) for s in items]
 
 

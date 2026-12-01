@@ -35,6 +35,7 @@ from ui.i18n import category_label, get_lang, refusal_text, t, tier_label
 from ui.routes.documents import _action_error
 from ui.routes.setup import business_type_label, business_type_options
 from ui.components.encode import call, EVENT, html_response, inert_media_type, safe_url, THIS
+from celerp.services.money import to_float
 
 
 # Where a page moves a browser's older column copy (celerp-page.js importBrowserColumns).
@@ -297,7 +298,7 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             # untouched editor puts the shown cell back without a write.
             val = tax.get(field)
             if field == "rate" and val not in (None, ""):
-                val = plain_number(float(val))
+                val = plain_number(to_float(val))
             return editable_cell(str(idx), field, val, cell_type="rate" if field == "rate" else "text",
                                  patch_url=f"/settings/{pfx}/{idx}/{field}", restore_url=restore_url,
                                  cls_extra="cell--number" if field == "rate" else "")
@@ -2911,7 +2912,7 @@ def _user_display_cell(user_id: str, field: str, value) -> FT:
 def _tax_display_cell(idx: int, field: str, tax: dict, prefix: str = "taxes") -> FT:
     val = tax.get(field, "")
     if field == "rate":
-        display = f"{plain_number(float(val))}%" if val not in (None, "") else EMPTY
+        display = f"{plain_number(to_float(val))}%" if val not in (None, "") else EMPTY
     elif field in _TAX_BOOL_FIELDS:
         display = t("settings.yes") if val else t("settings.no")
     elif field == "tax_type":

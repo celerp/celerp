@@ -30,7 +30,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.business_time import business_today, company_today
-from celerp.services.money import books_currency, money_text, round_money, to_decimal
+from celerp.services.money import books_currency, money_text, money_total, round_money, to_decimal
 from celerp_fixed_assets import notices, operations, setup, sources
 from celerp_fixed_assets.calc import rules
 from celerp_fixed_assets.calc.engine import (
@@ -255,9 +255,8 @@ def full_schedule(asset: dict, movements: list[dict], settings: dict, through: i
     currency = books_currency(settings)
     policy = base_policy(asset, movements)
     # The residual is a share of what the asset was acquired or brought in at.
-    cost = sum((to_decimal((m.get("amounts") or {}).get("cost")) for m in live(movements)
-                if m.get("operation") not in (*REMEASUREMENTS, "disposal", "improvement", "construction_out")),
-               Decimal(0))
+    cost = money_total((m.get("amounts") or {}).get("cost") for m in live(movements)
+                if m.get("operation") not in (*REMEASUREMENTS, "disposal", "improvement", "construction_out"))
     engine_policy = Policy(policy["method"], int(policy.get("life_months") or 0),
                            round_money(cost * to_decimal(policy.get("residual_percent")) / 100, currency),
                            policy.get("convention") or "full_month",
@@ -483,7 +482,7 @@ async def plan_run(session, company_id, month: int, today: date, user_id) -> tup
     months, total = [], Decimal(0)
     for k in open_months if charges else []:
         lines = _lines(items[k])
-        month_total = sum((it["amount"] for it in items[k]), Decimal(0))
+        month_total = money_total(it["amount"] for it in items[k])
         total += month_total
         months.append({"month": period_label(k), "total": money_text(month_total, currency),
                        "lines": operations._journal_view(lines, currency)["lines"], "assets": _by_asset(items[k], currency),
@@ -511,7 +510,7 @@ def _by_asset(items: list[dict], currency: str) -> list[dict]:
 
 
 def _record(k: int, status: str, items: list[dict], held: dict, currency: str, **extra) -> dict:
-    total = sum((it["amount"] for it in items), Decimal(0))
+    total = money_total(it["amount"] for it in items)
     return {"month": period_label(k), "status": status, "total": money_text(total, currency),
             "assets": _by_asset(items, currency), "exceptions": list(held.values()), **extra}
 

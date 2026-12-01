@@ -43,7 +43,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import currency_dp, document_line_amount, money_total, rate_dp, round_money, to_decimal
+from celerp.services.money import currency_dp, document_line_amount, money_total, rate_dp, round_money, to_decimal, to_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -2583,17 +2583,17 @@ def setup_routes(app):
         payable.sort(key=lambda d: d.get("due_date") or d.get("issue_date") or "")
         skipped = len(docs) - len(payable)
         total_outstanding_d = round_money(
-            sum((outstanding_balance(d) for d in payable), to_decimal(0)),
+            money_total(outstanding_balance(d) for d in payable),
             currency,
         )
-        total_outstanding = float(total_outstanding_d)
+        total_outstanding = to_float(total_outstanding_d)
 
         alloc_rows = []
         for d in payable:
             eid = d.get("entity_id") or d.get("id", "")
             doc_num = d.get("doc_number") or d.get("ref_id") or eid
             due = d.get("due_date") or "--"
-            outstanding = float(round_money(outstanding_balance(d), currency))
+            outstanding = to_float(round_money(outstanding_balance(d), currency))
             alloc_rows.append(Tr(
                 Td(doc_num),
                 Td(str(due)[:10]),
@@ -2995,8 +2995,8 @@ def setup_routes(app):
             return P(error_message(e), cls="cell-error")
         currency = memo.get("currency") or "USD"
         notice = t("documents.memo_tax_rate_set", memo=memo.get("ref_id") or memo.get("doc_number") or "",
-                   rate=f"{rate:g}", old=fmt_money(float(result.get("previous_tax") or 0), currency),
-                   new=fmt_money(float(result.get("tax") or 0), currency))
+                   rate=f"{rate:g}", old=fmt_money(to_float(result.get("previous_tax") or 0), currency),
+                   new=fmt_money(to_float(result.get("tax") or 0), currency))
         return _R("", status_code=200, headers={
             "HX-Reswap": "none",
             **toast_header(notice, "success", persist=True, celerpListVersion={"version": result.get("version")},
@@ -3017,8 +3017,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return Span(error_message(e), cls="cell-error")
-        return Span(f"{t('doc.tax')} {fmt_money(float(result.get('tax') or 0), currency)}  "
-                    f"{t('doc.total')} {fmt_money(float(result.get('total') or 0), currency)}",
+        return Span(f"{t('doc.tax')} {fmt_money(to_float(result.get('tax') or 0), currency)}  "
+                    f"{t('doc.total')} {fmt_money(to_float(result.get('total') or 0), currency)}",
                     *binding_input(result), cls="text-muted")
 
     @app.get("/docs/{entity_id}/field/{field}/edit")
@@ -4349,7 +4349,7 @@ def setup_routes(app):
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
                     "reference": p.get("reference", ""),
-                    "amount": float(p.get("amount", 0)),
+                    "amount": to_float(p.get("amount", 0)),
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
                     "index": p.get("index", 0),
@@ -5965,7 +5965,7 @@ def _doc_table(
         due_date = d.get("due_date")
         total_amount = d.get("total")
         outstanding_amount = d.get("amount_outstanding")
-        outstanding = float(outstanding_amount or 0)
+        outstanding = to_float(outstanding_amount or 0)
         checkbox_td = [Td(Input(type="checkbox", cls="doc-row-select", value=eid,
                      data_contact_id=d.get("contact_id") or "",
                      # Consignee identity for the bulk-ship mixed-customer check;
@@ -6548,8 +6548,8 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     # Deleted payments are tombstoned in the doc, not removed; only voided ones
     # stay visible (struck through).
     payments = [p for p in (doc.get("payments") or []) if p.get("status") != "deleted"]
-    total_val = float(doc_value(doc, "total") or 0)
-    amount_paid = float(doc.get("amount_paid") or 0)
+    total_val = to_float(doc_value(doc, "total") or 0)
+    amount_paid = to_float(doc.get("amount_paid") or 0)
     outstanding_d = round_money(outstanding_balance(doc) or 0, currency)
     outstanding = float(outstanding_d)
     money_dp = currency_dp(currency)
@@ -6567,7 +6567,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         p_method = p.get("method", "")
         p_bank = p.get("bank_account", "")
         p_ref = p.get("reference", "")
-        p_amount = float(p.get("amount", 0))
+        p_amount = to_float(p.get("amount", 0))
         p_source = p.get("source_doc_id") or ""
         p_target = p.get("target_doc_id") or ""
 
@@ -7461,7 +7461,7 @@ def _stored_doc_tax_rows(doc: dict, currency: str | None, can_edit: bool) -> FT:
     rows = []
     for i, dtax in enumerate(doc_taxes):
         readable = isinstance(dtax, dict)
-        amount = float(dtax.get("amount") or 0) if readable else 0.0
+        amount = to_float(dtax.get("amount") or 0) if readable else 0.0
         name = (dtax.get("code") or t("documents.tax")) if readable else tax_text(dtax)
         remove = (Button("×", type="button", cls="btn-disc-edit", title=t("btn.remove"),
                          aria_label=t("documents.remove_doc_tax"), onclick=call('celerpRemoveDocTax', i))
@@ -7546,7 +7546,7 @@ def _memo_rate_open(doc: dict) -> bool:
     """Whether a memo's tax was entered as an amount with no rate, so its Rate cell can set one
     (the memo cannot be invoiced in part until it has)."""
     return (doc.get("doc_type") == "memo" and doc.get("status") in MEMO_DRAW_STATUSES and not doc.get("tax_rate")
-            and float((doc.get("memo_fixed_amounts") or {}).get("tax") or 0) > 0.005)
+            and to_float((doc.get("memo_fixed_amounts") or {}).get("tax") or 0) > 0.005)
 
 
 _FIXED_AMOUNT_LABELS = (("shipping", "doc.shipping"), ("discount", "doc.discount"), ("tax", "doc.tax"))
@@ -7652,7 +7652,7 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
     if preview.get("problems"):
         return Div(*binding, P(refusal_text(preview["problems"]), cls="cell-error"))
     taken = _fixed_amounts_text(preview.get("fixed_taken"), currency)
-    total = float((preview.get("totals_after") or {}).get("total") or 0)
+    total = to_float((preview.get("totals_after") or {}).get("total") or 0)
     left = float(((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0)
     return Div(*binding,
                P(t("documents.draw_takes_fixed", amounts=taken)) if taken else "",
@@ -7666,7 +7666,7 @@ def _header_discount_row(doc: dict, discount: float, currency: str):
     the server's row back in place of the page's estimate (_celerpShowStoredMoney)."""
     if discount <= 0.005:
         return None
-    raw = float(doc.get("discount") or 0)
+    raw = to_float(doc.get("discount") or 0)
     # doc.discount carries its trailing colon ("Discount:"); for the % variant build from the
     # colon-less label.discount and re-add the colon after the percentage.
     label = (f"{t('label.discount')} ({raw:g}%):"
@@ -7755,10 +7755,10 @@ def _doc_money(doc: dict) -> dict:
     total = doc.get("total_amount") if doc.get("total_amount") is not None else doc.get("total")
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, doc.get("status") == "draft")
     return {"tax_rows_html": to_markup(line_tax_rows), "stored_tax_rows_html": to_markup(stored_tax_rows),
-            "subtotal": fmt_money(float(doc.get("subtotal") or 0), currency),
-            "discount_row_html": to_markup(_header_discount_row(doc, float(doc.get("discount_amount") or 0), currency)),
-            "total": fmt_money(float((doc.get("subtotal") if customs else total) or 0), currency),
-            "outstanding": fmt_money(float(doc_value(doc, "amount_outstanding") or 0), currency)}
+            "subtotal": fmt_money(to_float(doc.get("subtotal") or 0), currency),
+            "discount_row_html": to_markup(_header_discount_row(doc, to_float(doc.get("discount_amount") or 0), currency)),
+            "total": fmt_money(to_float((doc.get("subtotal") if customs else total) or 0), currency),
+            "outstanding": fmt_money(to_float(doc_value(doc, "amount_outstanding") or 0), currency)}
 
 
 def persist_then_post(url: str, confirm: str | None = None, form: bool = False) -> str:
@@ -7803,7 +7803,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
 
     # Remaining balance (net of applied payments/credits) - what a Pay button
     # would charge; all payment hints/labels use this, never the face total.
-    _pay_due = float(outstanding_balance(doc) or 0)
+    _pay_due = to_float(outstanding_balance(doc) or 0)
     list_type = (doc.get("list_type") or "") if doc_type == "list" else ""
     pol = _list_column_policy(doc_type, list_type, status)
     # Write-off entry columns (qty_out / account / comment). Built once for every render path (draft
@@ -8494,7 +8494,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             to_decimal(li.get("quantity", 0) or 0) * to_decimal(li.get("unit_price", 0) or 0), currency))
 
     def _li_net(li: dict) -> float:
-        return float(document_line_amount(li, currency) or to_decimal(0))
+        return to_float(document_line_amount(li, currency) or to_decimal(0))
 
     if is_editable:
         def _sku_input(val: str = "", entity_id: str = "", barcode: str = "") -> FT:
@@ -11529,19 +11529,19 @@ async function celerpCsvImport(input, entityId) {
 
     # --- Totals ---
 
-    subtotal = float(subtotal_value or 0) or sum(_li_net(li) for li in line_items)
+    subtotal = to_float(subtotal_value or 0) or sum(_li_net(li) for li in line_items)
     # A discount only exists where a line actually carries a discount_pct. Summing per discounted
     # line (never gross_subtotal - subtotal) keeps rounding residue on plain lines out of the figure.
     line_discount = sum(_li_gross(li) - _li_net(li) for li in line_items if float(li.get("discount_pct") or 0))
     gross_subtotal = subtotal + line_discount
     # Every money figure below is the stored one the document calculation produced (header discount
     # applied to the taxable base before tax, shipping in the total); the page only lays them out.
-    tax_amount = float(tax_value or 0)
+    tax_amount = to_float(tax_value or 0)
     shipping = float(doc.get("shipping") or 0)
-    discount_raw = float(doc.get("discount") or 0)
+    discount_raw = to_float(doc.get("discount") or 0)
     discount_type = doc.get("discount_type") or "flat"
-    discount = float(discount_value or 0)
-    total_amount = (float(total_value) if total_value not in (None, "")
+    discount = to_float(discount_value or 0)
+    total_amount = (to_float(total_value) if total_value not in (None, "")
                     else subtotal - discount + tax_amount + shipping)
 
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, can_edit_lines)
@@ -11628,7 +11628,7 @@ async function celerpCsvImport(input, entityId) {
         # #doc-total keeps the figure live while lines are edited (celerpUpdateTotals).
         total_panel = Div(
             Div(Span(f'{t("doc.total_declared_value")} ({currency}):', cls="total-label total-label--final"),
-                Span(fmt_money(float(subtotal_value or 0), currency), id="doc-total", cls="total-value total-value--final"),
+                Span(fmt_money(to_float(subtotal_value or 0), currency), id="doc-total", cls="total-value total-value--final"),
                 cls="total-row total-row--final"),
             _totals_pending_note,
             id="doc-total-panel", cls="total-panel", **DOC_MONEY_ATTRS,
@@ -11676,7 +11676,7 @@ async function celerpCsvImport(input, entityId) {
         # A subscription agreement is a template: what is owed is on the documents it issues.
         if not is_list and doc_type not in TEMPLATE_DOC_TYPES and outstanding_value is not None:
             _outstanding_hint = P(t("doc.memo_outstanding_hint"), cls="form-hint") if doc_type == "memo" else ""
-            _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(float(outstanding_value or 0), currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
+            _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(to_float(outstanding_value or 0), currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
 
     _is_sub_template = doc_type in ("subscription_invoice", "subscription_po")
 
@@ -11955,8 +11955,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
         label = _gl_entry_heading(entry, ref) or t("documents.gl_impact_entry_for", ref=ref, date=date)
         for n, line in enumerate(entry.get("lines") or []):
             if not voided:
-                debit_total += Decimal(str(line.get("debit") or 0))
-                credit_total += Decimal(str(line.get("credit") or 0))
+                debit_total += to_decimal(line.get("debit") or 0)
+                credit_total += to_decimal(line.get("credit") or 0)
             rows.append(Tr(
                 Td(ref or EMPTY, cls="gl-impact-source"),
                 Td(A(label, href="/accounting?q=" + quote_plus(ref or str(entry.get("je_id") or "")),
@@ -11981,8 +11981,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
                  Th(t("documents.gl_impact_party")), Th(t("th.item")))),
         Tbody(*rows),
         Tfoot(Tr(Td(t("th.total") + " (" + t("documents.gl_impact_posted") + ")", colspan="5"),
-                 Td(fmt_money(float(debit_total), currency), cls="cell--number"),
-                 Td(fmt_money(float(credit_total), currency), cls="cell--number"),
+                 Td(fmt_money(to_float(debit_total), currency), cls="cell--number"),
+                 Td(fmt_money(to_float(credit_total), currency), cls="cell--number"),
                  Td(Span(t("documents.gl_impact_balanced" if balanced else "acct.out_of_balance"),
                          cls="badge badge--accepted" if balanced else "badge badge--danger"), colspan="2"),
                  cls="gl-impact-totals")),
@@ -12080,7 +12080,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
             count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
-            total = float(money_total(by_total.get(s) for s in statuses)) if totals else None
+            total = to_float(money_total(by_total.get(s) for s in statuses)) if totals else None
         cards.append({"label": t(card.label, lang), "count": count, "total": total, "color": card.color,
                       "_url": f"{base_url}&{urlencode(card.link)}" if card.link else base_url, "_active_key": kind})
     return status_cards(cards, base_url, _doc_card_active(state or {}, doc_type), currency=currency, show_all_card=False)
@@ -12132,7 +12132,7 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
     rows = (chips.get("total_count") or 0) + (chips.get("draft_count") or 0)
 
     def money(key: str) -> str:
-        return fmt_money(float(chips.get(key, 0) or 0), currency)
+        return fmt_money(to_float(chips.get(key, 0) or 0), currency)
 
     count_label = t("chip.invoices", lang) if doc_type == "invoice" else None
     parts = {

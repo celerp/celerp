@@ -58,6 +58,7 @@ from .expansion import expand_recipe, explode_demand, for_product, mfg_idem_key,
 from . import movements
 from .labor import apply_labor_providers
 from .search import search_orders
+from celerp.services.money import to_float
 
 # Every endpoint, reads included, requires manage_manufacturing: work orders carry costs.
 router = APIRouter(
@@ -543,7 +544,7 @@ async def _apply_standard_cost(session: AsyncSession, company_id, user, item_id:
     if new_cost is None:
         return
     current = replaced_price(item_state, "cost_price")
-    if current is not None and current == float(new_cost):
+    if current is not None and current == to_float(new_cost):
         return
     await emit_event(
         session, company_id=company_id, entity_id=item_id, entity_type="item",
@@ -838,7 +839,7 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         _peg(plan)
         to_make_qty = plan["to_make"]
         recipe = ist.get("recipe") or {}
-        unit_cost = float(recipe.get("unit_cost") or 0)
+        unit_cost = to_float(recipe.get("unit_cost") or 0)
         try:
             hours_per_unit = labor_hours(recipe, hours_per_day) / output_quantity(recipe)
         except RecipeError:

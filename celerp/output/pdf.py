@@ -34,6 +34,7 @@ from celerp.output.branding import BRAND_TEXT as _BRAND_TEXT, brand_url as _bran
 from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value
 from celerp.tax_regimes import tax_entries
+from celerp.services.money import to_float
 
 # DejaVu Sans (Unicode-capable - supports currency symbols like ฿, ₹, €, etc.) ships
 # in fonts/ so PDFs render on every platform, not only where the OS provides it.
@@ -108,7 +109,7 @@ def _fmt_money(value: Any, currency: str = "USD") -> str:
     from celerp.services.money import currency_dp as _cdp
     try:
         symbol = _CURRENCY_SYMBOLS.get(currency, currency)
-        return f"{symbol}\u00a0{float(value):,.{_cdp(currency)}f}"
+        return f"{symbol}\u00a0{to_float(value):,.{_cdp(currency)}f}"
     except (TypeError, ValueError):
         return "-"
 
@@ -374,9 +375,9 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     from celerp.services.units import build_unit_map as _bum, DEFAULT_UNITS as _DU
     _pdf_umap = _bum(_DU)
     for li in line_items:
-        price = float(li.get("unit_price") or 0)
+        price = to_float(li.get("unit_price") or 0)
         discount_pct = float(li.get("discount_pct") or 0)
-        line_total = float(document_line_amount(li, currency) or 0)
+        line_total = to_float(document_line_amount(li, currency) or 0)
         unit = str(li.get("unit") or li.get("unit_name") or li.get("uom") or "-")
         # Render multi-tax codes if present, else fall back to legacy tax_rate
         li_taxes = tax_entries(li.get("taxes"))
@@ -428,17 +429,17 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     story.append(Spacer(1, 4 * mm))
 
     # --- Totals ---
-    subtotal = float(doc.get("subtotal") or 0)
-    tax = float(doc_tax(doc))
-    total = float(doc_value(doc, "total") or 0) or subtotal + tax
-    outstanding = float(doc_value(doc, "amount_outstanding") or 0)
+    subtotal = to_float(doc.get("subtotal") or 0)
+    tax = to_float(doc_tax(doc))
+    total = to_float(doc_value(doc, "total") or 0) or subtotal + tax
+    outstanding = to_float(doc_value(doc, "amount_outstanding") or 0)
 
     totals_data = [
         [Paragraph("Subtotal", s["total_label"]), Paragraph(_fmt_money(subtotal, currency), s["total_value"])],
     ]
     # The stored header discount and shipping are part of the stored total, so both are shown
     # for the rows to add up.
-    discount_amount = float(doc.get("discount_amount") or 0)
+    discount_amount = to_float(doc.get("discount_amount") or 0)
     if discount_amount:
         totals_data.append([Paragraph("Discount", s["total_label"]),
                             Paragraph("-" + _fmt_money(discount_amount, currency), s["total_value"])])

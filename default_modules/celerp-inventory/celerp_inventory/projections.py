@@ -356,7 +356,7 @@ def _recompute_cost(current: dict) -> None:
     qty = float(current.get("quantity") or 0)
     if current.get("cost_base") is None:
         if current.get("cost_total") is not None:
-            current["cost_base"] = float(current["cost_total"])
+            current["cost_base"] = to_float(current["cost_total"])
         elif current.get("cost_price") is not None:
             if qty <= 0:
                 return  # the unit cost waits for stock
@@ -365,8 +365,8 @@ def _recompute_cost(current: dict) -> None:
             return  # item has no cost set at all
         else:
             current["cost_base"] = 0.0
-    base = float(current.get("cost_base") or 0)
-    current["cost_landed"] = round_basis(sum(float(v or 0) for v in pools.values()))
+    base = to_float(current.get("cost_base") or 0)
+    current["cost_landed"] = round_basis(sum(to_float(v or 0) for v in pools.values()))
     current["cost_total"] = round_basis(base + current["cost_landed"])
     current.pop("cost_price", None)  # always derived from cost_total at read time (flatten_item)
 
@@ -386,7 +386,7 @@ def _apply_goods_cost(current: dict, field: str, value, unknown=None) -> None:
         if field == "cost_total":
             current["cost_base"] = round_basis(value)
         else:
-            current["cost_price"] = float(value)
+            current["cost_price"] = to_float(value)
     _recompute_cost(current)
     if unknown:
         current[GOODS_COST_UNKNOWN] = True
@@ -421,7 +421,7 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
     if landed_costs is not None:
         pools = {k: float(v or 0) for k, v in landed_costs.items()}
     if cost_base is not None:
-        current["cost_base"] = float(cost_base)
+        current["cost_base"] = to_float(cost_base)
         current.pop("cost_price", None)
     else:
         basis = current.get("cost_base")
@@ -608,7 +608,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         # Restate the goods cost of a lot after the fact: manufacturing re-costs a produced lot to the
         # run's actual input cost once completion knows the true received quantity. cost_total in the
         # payload is the new absolute cost_base; the landed pools stay on top of it.
-        current["cost_base"] = float(data["cost_total"])
+        current["cost_base"] = to_float(data["cost_total"])
         _recompute_cost(current)
         _set_unknown(current, data)
     elif event_type in ("item.inventory_account.recorded", "item.inventory_account.moved"):
@@ -624,7 +624,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
             current.pop("status_doc_id", None)
             current.pop("status_doc_number", None)
         current[LOT_ACCOUNT_FIELD] = data[LOT_ACCOUNT_FIELD]
-        current["cost_base"] = float(data["cost_total"])
+        current["cost_base"] = to_float(data["cost_total"])
         current.pop(GOODS_COST_UNKNOWN, None)
         _recompute_cost(current)
     elif event_type == "item.inventory_on_books.recorded":
@@ -632,7 +632,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "item.landed_cost.allocated":
         # The absolute landed amount one (source bill, kind) puts on this lot; amount=0 removes it.
         pools = dict(current.get("landed_costs") or {})
-        pools[f"{data['source_bill_id']}::{data['kind']}"] = float(data.get("amount") or 0)
+        pools[f"{data['source_bill_id']}::{data['kind']}"] = to_float(data.get("amount") or 0)
         _set_landed_pools(current, pools)
         _recompute_cost(current)
     elif event_type == "item.landed_cost.applied":

@@ -14,7 +14,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 
 from celerp.accounting_roles import catalog_refusal, refusal
-from celerp.services.money import money_number
+from celerp.services.money import money_number, to_float
 from celerp.services.record_quantities import (
     TEMPLATE_DOC_TYPES, doc_still_moving, run_name, run_still_moving, sent_out_by, template_label,
 )
@@ -152,7 +152,7 @@ def sum_quantities(quantities, decimals: int | None) -> float:
     total = sum((Decimal(str(float(q or 0))) for q in quantities), Decimal(0))
     if decimals is not None:
         total = total.quantize(Decimal(10) ** -decimals, rounding=ROUND_HALF_UP)
-    return float(total)
+    return to_float(total)
 
 
 def quantity_step(unit_name: str | None, unit_map: dict[str, dict]) -> float | None:

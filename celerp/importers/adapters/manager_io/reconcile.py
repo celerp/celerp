@@ -24,7 +24,7 @@ from celerp.importers.schema import (
     ReconciliationExpectations,
     ReconciliationMeasure as M,
 )
-from celerp.services.money import round_money
+from celerp.services.money import money_total, round_money
 
 ZERO = Decimal(0)
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
@@ -44,8 +44,8 @@ def _at_unit_cost(book: Book, movement: Movement) -> list[tuple[str, Decimal, De
     made = lines.pop() if movement.source_type == "ProductionOrder" else None
     out = [(item, quantity, -round_money(-quantity * cost(item), code)) for item, quantity in lines]
     if made:
-        added = sum((amount for _, amount in movement.expenses), ZERO)
-        out.append((*made, -sum((value for _, _, value in out), ZERO) + added))
+        added = money_total(amount for _, amount in movement.expenses)
+        out.append((*made, -money_total(value for _, _, value in out) + added))
     return out
 
 
@@ -182,7 +182,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     allocated: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
     for key, lines in ledger.allocations.items():
         s = book.settlements[key]
-        allocated[(s.kind, book.currency_code(s.currency))] += sum((amount for _, amount in lines), ZERO)
+        allocated[(s.kind, book.currency_code(s.currency))] += money_total(amount for _, amount in lines)
     for (kind, currency), amount in sorted(allocated.items()):
         add(M.SETTLEMENT_ALLOCATION, kind, currency, amount)
     return ReconciliationExpectations(expectations=rows)

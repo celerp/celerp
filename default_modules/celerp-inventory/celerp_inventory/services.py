@@ -341,7 +341,7 @@ def cost_written_back(state: dict, typed: str, *, opened: str, now: str, per_uni
     if per_unit and not qty:
         raise CostNeedsQuantity()
     total = round_basis(value * Decimal(repr(qty)) if per_unit else value)
-    landed = round_basis(sum(float(v or 0) for v in (state.get("landed_costs") or {}).values()))
+    landed = round_basis(sum(to_float(v or 0) for v in (state.get("landed_costs") or {}).values()))
     if total < landed:
         raise CostTotalBelowLanded(landed)
     return {"cost_total": {"new": round_basis(total - landed)}}
@@ -357,7 +357,7 @@ def recipe_standard_unit_cost(state: dict) -> float | None:
     """
     recipe = state.get("recipe") or {}
     unit_cost = recipe.get("unit_cost") if recipe.get("components") else None
-    return float(unit_cost) if unit_cost is not None else None
+    return to_float(unit_cost) if unit_cost is not None else None
 
 
 def shown_cost(state: dict) -> tuple[float | None, float | None]:
@@ -379,7 +379,7 @@ def shown_cost(state: dict) -> tuple[float | None, float | None]:
 
 def cost_text(value: float) -> str:
     """A stored cost as plain digits, never in exponent form (0.00001, not 1e-05)."""
-    return format(Decimal(repr(float(value))), "f")
+    return format(to_decimal(to_float(value)), "f")
 
 
 def exported_cost_text(state: dict, per_unit: bool = False) -> str:
@@ -448,10 +448,10 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
         rest, _part = allocate_pro_rata(amount, [to_decimal(qty - part_qty), to_decimal(part_qty)], currency)
         return to_stored_float(rest)
 
-    pools = {k: float(v or 0) for k, v in (state.get("landed_costs") or {}).items()}
+    pools = {k: to_float(v or 0) for k, v in (state.get("landed_costs") or {}).items()}
     divided = {k for k in pools if landed_of is None or k.partition("::")[0] == landed_of}
     named = landed_part or {}
-    rest_landed = {k: (round_basis(v - min(v, max(float(named[k]), 0.0))) if k in named else kept(v))
+    rest_landed = {k: (round_basis(v - min(v, max(to_float(named[k]), 0.0))) if k in named else kept(v))
                    if k in divided else v for k, v in pools.items()}
     part_landed = {k: round_basis(v - rest_landed[k]) for k, v in pools.items() if k in divided}
     basis, known = goods_basis(state), goods_cost_known(state)
@@ -1026,14 +1026,14 @@ async def restate_item_cost(
             delta = auto_je.round_money(raw_delta, currency)
             if not delta:
                 continue
-            amount = float(abs(delta))
+            amount = to_float(abs(delta))
             settings = await current_settings(session, company_id)
             # Re-value the source inventory, then carry that value out to the
             # write-off's original destination. Undo reverses only the latter;
             # the restored lot retains its corrected cost on its original account.
             if not self_booked(entry):
                 await book_lot_value(
-                    session, company_id, actor_id, origin, Decimal(str(delta)),
+                    session, company_id, actor_id, origin, to_decimal(delta),
                     je_id=f"je:auto:{lot_id}:cost-restated:{identity}",
                     idem=f"cost-restate-value:{identity}:{lot_id}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,
@@ -3901,7 +3901,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
                            {entity_id: patched})
     except CostRestatementConflict as exc:
         return _refused("cost_not_carried", exc), None
-    landed = sum(float(v or 0) for v in ((stored.state or {}).get("landed_costs") or {}).values())
+    landed = sum(to_float(v or 0) for v in ((stored.state or {}).get("landed_costs") or {}).values())
     return None, {"old": exported_cost_text(stored.state or {}),
                   "new": cost_text(round_basis(cost_change["cost_total"]["new"] + landed))}
 

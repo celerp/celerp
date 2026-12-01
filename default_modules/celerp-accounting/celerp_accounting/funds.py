@@ -41,7 +41,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.journal_reversals import standing_reversal_ids
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.peer_lines import (
     CONNECTION_DEFAULTS, UNRESTRICTED, ChangeFundIn, change_posted_fund, checked, copy_posted_lines, default_active,
     default_key, outside_waiting, records_carrying,
@@ -640,7 +640,7 @@ async def release_from_restriction(
         funds = await funds_by_id(session, company_id, {payload.fund})
         raise RestrictedFundMovement("posting.fund.release_backing_missing", fund=fund_name(funds, payload.fund))
     account = await _account(session, company_id, payload.account)
-    amount = sum((to_decimal(b.amount) for b in payload.backing), Decimal(0))
+    amount = money_total(b.amount for b in payload.backing)
     return await _posted(session, post_fund_movement(
         session, company_id, request_key=payload.request_key, request=payload.model_dump(mode="json"),
         ts=payload.date, reason=payload.reason, actor=user.id,
@@ -723,7 +723,7 @@ async def journal_funds(
     return {"je_id": entity_id, "version": row.version, "ts": str(state.get("ts") or "")[:10],
             "memo": state.get("memo") or "", "lines": [
                 {"n": n, "account": line.get("account"), "name": names.get(line.get("account"), line.get("account")),
-                 "debit": float(line.get("debit") or 0), "credit": float(line.get("credit") or 0),
+                 "debit": to_float(line.get("debit") or 0), "credit": to_float(line.get("credit") or 0),
                  "fund": line.get("fund_id") or UNRESTRICTED} for n, line in enumerate(entries, 1)]}
 
 

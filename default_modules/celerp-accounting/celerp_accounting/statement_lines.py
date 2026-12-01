@@ -23,6 +23,7 @@ from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
+from celerp.services.money import money_total, to_decimal, to_float
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -135,7 +136,7 @@ async def record_names(*, session: AsyncSession, company_id: uuid.UUID, settings
         select(BankStatementLine.id, BankStatementLine.line_date, BankStatementLine.description,
                BankStatementLine.amount).where(
             BankStatementLine.company_id == company_id, BankStatementLine.id.in_(keys)))).all()
-    names.update({str(line_id): f"{line_date}, {description}, {Decimal(amount):.2f}"
+    names.update({str(line_id): f"{line_date}, {description}, {to_decimal(amount):.2f}"
                   for line_id, line_date, description, amount in rows})
     return names
 
@@ -267,7 +268,7 @@ async def post_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank: 
                                           _pooled_offsets, require_destinations)
 
     recon = await _session(db, line)
-    amount = abs(Decimal(str(line.amount)))
+    amount = abs(to_decimal(line.amount))
     total = sum((a for _, a in offsets), Decimal(0))
     if total != amount:
         raise HTTPException(status_code=422, detail=catalog_refusal(
@@ -306,8 +307,8 @@ async def post_transfer(db: AsyncSession, *, company_id: uuid.UUID, actor_id, ba
     from celerp_accounting.routes import transfer_entries
 
     recon = await _session(db, line)
-    amount = abs(Decimal(str(line.amount)))
-    other = None if to_amount is None else Decimal(str(to_amount))
+    amount = abs(to_decimal(line.amount))
+    other = None if to_amount is None else to_decimal(to_amount)
     when = line.line_date
     if line.amount < 0:
         entries = await transfer_entries(db, company_id, bank, target, amount, when, rate=rate,
@@ -317,7 +318,7 @@ async def post_transfer(db: AsyncSession, *, company_id: uuid.UUID, actor_id, ba
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_transfer_to_amount",
                                                                         currency=target.currency))
         entries = await transfer_entries(db, company_id, target, bank, other if other is not None else amount, when,
-                                         rate=rate, to_amount=float(amount))
+                                         rate=rate, to_amount=to_float(amount))
     je_id = await next_je_id(db, company_id, f"{_ENTRY_BASE['recon_transfer']}{line.id}")
     await post_entry(db, company_id=company_id, actor_id=actor_id, line=line, je_id=je_id, je_type="recon_transfer",
                      entries=entries, memo=line.description, entry_date=when, key=key)
@@ -408,7 +409,7 @@ async def match_lines(db: AsyncSession, *, company_id: uuid.UUID, bank: BankAcco
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_recon_match_needs_entry"))
     booked = entries_total([e for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)
                             if e["net"] is not None], bank.currency)
-    stated = sum((Decimal(str(l.amount)) for l in lines), Decimal(0))
+    stated = money_total(to_decimal(l.amount) for l in lines)
     if booked != stated:
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "acct.err_recon_match_total", total=_money_text(booked, bank.currency),

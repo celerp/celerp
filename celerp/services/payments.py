@@ -104,7 +104,7 @@ def _stripe_exponent(currency: str) -> int:
 
 def stripe_amount(api_amount: int, currency: str) -> Decimal:
     """*api_amount*, an integer amount in Stripe's units, as an amount of *currency*."""
-    return Decimal(api_amount).scaleb(-_stripe_exponent(currency))
+    return to_decimal(api_amount).scaleb(-_stripe_exponent(currency))
 
 
 def to_stripe_amount(amount, currency: str) -> int:

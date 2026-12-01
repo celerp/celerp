@@ -41,6 +41,7 @@ from pydantic import (
 )
 
 from celerp.compat import StrEnum
+from celerp.services.money import money_total
 
 
 CIF_VERSION = "1"
@@ -458,7 +459,7 @@ class CIFSettlement(CIFSourceRecord):
 
     @model_validator(mode="after")
     def allocations_within_amount(self) -> "CIFSettlement":
-        allocated = sum((a.amount for a in self.allocations), Decimal(0))
+        allocated = money_total(a.amount for a in self.allocations)
         if allocated > self.amount:
             raise ValueError(f"Allocations total {allocated} exceeds settlement amount {self.amount}.")
         return self
@@ -503,8 +504,8 @@ class CIFJournalEntry(CIFSourceRecord):
 
     @model_validator(mode="after")
     def balanced(self) -> "CIFJournalEntry":
-        debits = sum((ln.debit for ln in self.lines), Decimal(0))
-        credits = sum((ln.credit for ln in self.lines), Decimal(0))
+        debits = money_total(ln.debit for ln in self.lines)
+        credits = money_total(ln.credit for ln in self.lines)
         if debits != credits:
             raise ValueError(f"Journal is unbalanced: debits {debits} != credits {credits}.")
         return self

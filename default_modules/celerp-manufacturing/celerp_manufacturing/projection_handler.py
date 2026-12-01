@@ -9,6 +9,7 @@ from decimal import Decimal
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 
 from .expansion import merge_inputs
+from celerp.services.money import to_decimal
 
 # The run's own accounting facts. Only movement events write them, so a created event (from an
 # import or any other caller) can never carry them in. Older runs replay with the defaults: a run
@@ -28,7 +29,7 @@ def reopened(state: dict) -> dict:
 
 
 def _money(value) -> str:
-    return str(Decimal(str(value or 0)))
+    return str(to_decimal(value or 0))
 
 
 def _add(current: dict, key: str, value) -> None:
@@ -108,7 +109,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         for i in data.get("items", []):
             issued[i.get("item_id")] = issued.get(i.get("item_id"), 0.0) + float(i.get("quantity") or 0)
             if "value" in i:
-                values[i.get("item_id")] = Decimal(str(values.get(i.get("item_id")) or 0)) + Decimal(str(i["value"]))
+                values[i.get("item_id")] = Decimal(str(values.get(i.get("item_id")) or 0)) + to_decimal(i["value"])
         for inp in current.get("inputs", []):
             item_id = inp.get("item_id")
             if item_id in issued:
@@ -133,10 +134,10 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
             line = returned.pop(inp.get("item_id"), None)
             if line is not None:
                 inp["issued_qty"] = max(0.0, round(float(inp.get("issued_qty") or 0) - float(line["quantity"]), 9))
-                _add(inp, "issued_value", -Decimal(str(line["value"])))
+                _add(inp, "issued_value", -to_decimal(line["value"]))
                 if not inp["issued_qty"]:
                     inp.pop(GOODS_COST_UNKNOWN, None)
-        _add(current, "wip_issued", -Decimal(str(data["value"])))
+        _add(current, "wip_issued", -to_decimal(data["value"]))
     elif event_type == "mfg.order.received":
         # An extra's receipt names its item; received_qty counts the product only.
         if not data.get("output_item_id"):
@@ -166,7 +167,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
                                                    - float(data["quantity"]), 9))
         current["received_lots"] = [lot for lot in current.get("received_lots") or [] if lot != lot_id]
         current["receipts"] = [r for r in current.get("receipts") or [] if r.get("lot_item_id") != lot_id]
-        _add(current, "wip_transferred", -Decimal(str(data["value"])))
+        _add(current, "wip_transferred", -to_decimal(data["value"]))
     elif event_type == "mfg.order.reopened":
         current = reopened(current)
     elif event_type == "mfg.order.completed":

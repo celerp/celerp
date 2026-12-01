@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from fasthtml.common import *
 from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA, cost_columns
 from celerp.services.list_behavior import SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 from celerp.services.pricing import PRICE_LISTS_FALLBACK
 from celerp.services.units import line_receive_kind
 from celerp.tax_regimes import tax_entries, tax_text
@@ -621,12 +621,12 @@ def _discount_change_summary(fields_changed: dict, currency: str | None):
         if key in fields_changed:
             amt_old, amt_new = _change_old_new(fields_changed[key])
             break
-    has_amount = bool(float(amt_old or 0) or float(amt_new or 0))
+    has_amount = bool(to_float(amt_old or 0) or to_float(amt_new or 0))
 
     changed = False
     if "discount" in fields_changed:
         old, new = _change_old_new(fields_changed["discount"])
-        changed = float(old or 0) != float(new or 0)
+        changed = to_float(old or 0) != to_float(new or 0)
     if not changed and has_amount and "discount_type" in fields_changed:
         old, new = _change_old_new(fields_changed["discount_type"])
         changed = old != new
@@ -634,11 +634,11 @@ def _discount_change_summary(fields_changed: dict, currency: str | None):
         # Discount inputs that did not change the discount are hidden, not dumped as fields.
         return None, frozenset({"discount", "discount_type"})
 
-    if float(amt_new or 0) > 0:
+    if to_float(amt_new or 0) > 0:
         new_str = fmt_price(amt_new, "discount_amount", currency)
         # When an existing discount is changed, show "old → new" like every other field;
         # a brand-new discount (no prior amount) just shows the applied figure.
-        if amt_old is not None and float(amt_old) > 0 and amt_old != amt_new:
+        if amt_old is not None and to_float(amt_old) > 0 and amt_old != amt_new:
             parts = [t("activity.discount_applied_change",
                        old=fmt_price(amt_old, 'discount_amount', currency), new=new_str)]
         else:

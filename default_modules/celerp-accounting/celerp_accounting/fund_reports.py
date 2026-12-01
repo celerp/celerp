@@ -32,6 +32,7 @@ from celerp.services.permissions import require_permission
 from celerp_accounting.models import Account
 from celerp_accounting.routes import _line_amounts, _require_date_range, _require_iso_date
 from ui.i18n import t
+from celerp.services.money import money_total, to_float
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -61,8 +62,8 @@ def _columns(funds: dict[str, dict], seen) -> list[dict]:
 
 
 def _net_assets(held: dict[str, Decimal], accounts: dict[str, Account]) -> Decimal:
-    return sum((amount for code, amount in held.items()
-                if code in accounts and accounts[code].account_type in _HOLDINGS), Decimal(0))
+    return money_total(amount for code, amount in held.items()
+                if code in accounts and accounts[code].account_type in _HOLDINGS)
 
 
 async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | None = None) -> dict:
@@ -78,19 +79,19 @@ async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | 
         if account is None or account.account_type not in _HOLDINGS:
             continue
         sign = -1 if account.account_type == "liability" else 1
-        amounts = {_key(f): float(sign * by[code]) for f, by in held.items() if by.get(code)}
+        amounts = {_key(f): to_float(sign * by[code]) for f, by in held.items() if by.get(code)}
         rows.append({"code": code, "name": account.name, "account_type": account.account_type,
-                     "amounts": amounts, "total": float(sum((sign * by.get(code, Decimal(0))
+                     "amounts": amounts, "total": to_float(sum((sign * by.get(code, Decimal(0))
                                                                        for by in held.values()), Decimal(0)))})
     restricted = Decimal(0)
     for column in columns:
         net = _net_assets(held.get(None if column["id"] == UNRESTRICTED else column["id"], {}), accounts)
-        column["net_assets"] = float(net)
+        column["net_assets"] = to_float(net)
         restricted += net if column["restricted"] else 0
-    total = sum((_net_assets(by, accounts) for by in held.values()), Decimal(0))
+    total = money_total(_net_assets(by, accounts) for by in held.values())
     return {"as_of": as_of, "funds": columns, "accounts": rows,
-            "restricted_net_assets": float(restricted),
-            "available_net_assets": float(total - restricted)}
+            "restricted_net_assets": to_float(restricted),
+            "available_net_assets": to_float(total - restricted)}
 
 
 def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts: dict) -> dict:
@@ -280,10 +281,10 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
             kind = accounts[code].account_type if code in accounts else None
             if (kind == "asset" and balance < 0) or (kind == "liability" and balance > 0):
                 overdrawn.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "account": code,
-                                  "balance": float(balance)})
+                                  "balance": to_float(balance)})
         net = _net_assets(held[fund_id], accounts)
         if net < 0:
-            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": float(net)})
+            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": to_float(net)})
     posted = [(i, s, d) for i, s, d in rows if not i.endswith(":reversal")]
     return {"as_of": as_of, "balanced": not differences, "differences": list(differences.values()),
             "overdrawn": overdrawn, "negative_net_assets": negative, "mirrors": _mirrors(posted, funds),

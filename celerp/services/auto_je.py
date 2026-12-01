@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_basis, round_money, to_base, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -163,7 +163,7 @@ def imported_issue_kind(data: dict) -> str | None:
     the import screen (which asks for the treatment) and the Doctor (which only repairs
     an entry the document's own history says should exist)."""
     status = str(data.get("status") or "draft")
-    total = float(data.get("total", 0) or 0)
+    total = to_float(data.get("total", 0) or 0)
     doc_type = str(data.get("doc_type") or "")
     if total > 0 and status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()):
         return doc_type
@@ -171,8 +171,8 @@ def imported_issue_kind(data: dict) -> str | None:
 
 
 def _exchange_gap(entries: list[dict]) -> _Dec:
-    return (sum((to_decimal(e.get("debit")) for e in entries), _Dec(0))
-            - sum((to_decimal(e.get("credit")) for e in entries), _Dec(0)))
+    return (money_total(e.get("debit") for e in entries)
+            - money_total(e.get("credit") for e in entries))
 
 
 def _fx_difference_role(entries: list[dict]) -> AccountRole | None:
@@ -288,8 +288,8 @@ async def _emit_auto_posted_je(
     rounded = [({**e, "debit": kept(e, "debit", copy), "credit": kept(e, "credit", copy)}, copy)
                for e, copy in zip(entries, copies)]
     entries = [e for e, copy in rounded if copy or line_moves(e)]
-    debits = sum((to_decimal(e["debit"]) for e in entries), _Dec(0))
-    credits = sum((to_decimal(e["credit"]) for e in entries), _Dec(0))
+    debits = money_total(e["debit"] for e in entries)
+    credits = money_total(e["credit"] for e in entries)
     if debits != credits:
         raise UnbalancedJournalEntry("error.auto_je_unbalanced", memo=memo, debits=str(debits),
                                      credits=str(credits), currency=currency)
@@ -912,7 +912,7 @@ def _revenue_shares(revenue, sold_on: list[tuple[str, _Dec]], currency: str) -> 
     revenue nets to nothing or less is spread over its credited accounts alone."""
     credited = [(code, amount) for code, amount in sold_on if amount > 0]
     debited = [(code, -amount) for code, amount in sold_on if amount < 0]
-    net = sum((amount for _, amount in sold_on), _Dec(0))
+    net = money_total(amount for _, amount in sold_on)
     if not debited or net <= 0:
         return list(zip([c for c, _ in credited], allocate_pro_rata(revenue, [a for _, a in credited], currency)))
     gross = round_money(to_decimal(revenue) * sum((a for _, a in credited), _Dec(0)) / net, currency)
@@ -1206,7 +1206,7 @@ async def _credit_note_payment_receivable(session, company_id, doc_id: str, paym
     if row is None or (row.state or {}).get("status") != "posted":
         return None, je_id
     lines = [e for e in (row.state or {}).get("entries") or [] if e.get("account") == ar and to_decimal(e.get("debit"))]
-    return (sum((to_decimal(e.get("debit")) for e in lines), _Dec(0)) if lines else None), je_id
+    return (money_total(e.get("debit") for e in lines) if lines else None), je_id
 
 
 async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str, doc: dict,
@@ -1228,9 +1228,8 @@ async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str,
     posted = [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
               if (row.state or {}).get("status") == "posted"]
     if posted:
-        taken = sum((to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
-                     for row in posted for e in (row.state or {}).get("entries") or [] if e.get("account") == ar),
-                    _Dec(0))
+        taken = money_total(to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
+                     for row in posted for e in (row.state or {}).get("entries") or [] if e.get("account") == ar)
         await _restate_receivable(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, settings=settings, ar=ar,
             gap=taken - to_decimal(_sale_totals(doc, base_currency)[0]), je_id=f"je:auto:{doc_id}:fin:rate",
@@ -1245,7 +1244,7 @@ async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str,
         if put_back is None:
             continue
         index = payment.get("index")
-        should = to_decimal(to_base(float(payment.get("amount") or 0), rate, base_currency))
+        should = to_decimal(to_base(to_float(payment.get("amount") or 0), rate, base_currency))
         await _restate_receivable(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, settings=settings, ar=ar,
             gap=should - put_back, je_id=f"je:auto:{doc_id}:payrate:{index}", op=f"credit_note.payrate:{index}",
@@ -1906,8 +1905,8 @@ async def _create_for_note_application(session, *, company_id, user_id, doc_id: 
     on the document's side, a payable debited. With funds in use it settles only what both
     hold open in the same fund (journal_accounts.note_fund_lines), and the entry names the
     note among the records it ``settles``."""
-    note_amount = to_base(float(amount), checked_exchange_rate(conversion_rate), base_currency)
-    target_amount = to_base(float(amount), checked_exchange_rate(target_rate), base_currency)
+    note_amount = to_base(to_float(amount), checked_exchange_rate(conversion_rate), base_currency)
+    target_amount = to_base(to_float(amount), checked_exchange_rate(target_rate), base_currency)
     app_key = f"{kind}_apply_{note_id}:{payment_index}"
     settings = await current_settings(session, company_id)
     doc_account = await party_origin(session, company_id, doc_id, role, settings)
@@ -2312,7 +2311,7 @@ def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
                 - round_money(doc.get("total", 0) or 0, currency))
     discounts = (allocate_pro_rata(discount, gross, currency) if 0 < discount <= goods
                  else [_Dec(0)] * len(items))
-    taxes = [round_money(sum((to_decimal(t.get("amount") or 0) for t in tax_entries(li.get("taxes"))), _Dec(0)), currency)
+    taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes"))), currency)
              for li in items]
     net = [g - d for g, d in zip(gross, discounts)]
     rest = tax - sum(taxes, _Dec(0))
@@ -2977,7 +2976,7 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
             carried.append(({**e, "debit": to_stored_float(amount)}, s, basis))
     if not carried:
         return []
-    total = sum((to_decimal(e["debit"]) for e, _, _ in carried), _Dec(0))
+    total = money_total(e["debit"] for e, _, _ in carried)
     return [*carried, ({**entries[-1], "credit": to_stored_float(total)}, None, CONTROL)]
 
 
@@ -3448,7 +3447,7 @@ async def stock_relief_lines(session, company_id, by_account: dict[str, float]) 
     """The inventory credits that take goods off the books, each on the account the
     goods are valued in."""
     settings = await current_settings(session, company_id)
-    return [_lot_line(settings, code, credit=float(amount))
+    return [_lot_line(settings, code, credit=to_float(amount))
             for code, amount in sorted(by_account.items()) if amount]
 
 
@@ -5597,7 +5596,7 @@ async def book_opening_inventory(
     current: dict[str, _Dec] = {}
     if ob_proj and ob_proj.state.get("status") == "posted":
         for entry in ob_proj.state.get("entries", []):
-            if float(entry.get("debit") or 0) and line_has_role(settings, entry, R.INVENTORY_OPENING):
+            if to_float(entry.get("debit") or 0) and line_has_role(settings, entry, R.INVENTORY_OPENING):
                 current[entry["account"]] = round_money(entry["debit"], base_currency)
 
     needed_d = round_money(gap, base_currency)

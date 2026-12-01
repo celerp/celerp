@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Iterable
 
 from celerp_accounting.models import Account
+from celerp.services.money import to_float
 
 
 def account_tree_lines(
@@ -41,7 +42,7 @@ def account_tree_lines(
     def line(code: str, amount: Decimal, depth: int, **extra) -> dict:
         acc = nodes[code]
         return {"code": code, "name": acc.name, "account_type": acc.account_type,
-                "amount": float(amount), "depth": depth, **extra}
+                "amount": to_float(amount), "depth": depth, **extra}
 
     def walk(code: str, depth: int) -> tuple[list[dict], Decimal] | None:
         seen.add(code)

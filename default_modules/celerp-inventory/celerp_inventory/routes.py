@@ -1175,8 +1175,8 @@ def _unit_total(total: Decimal, unit: str, unit_map: dict[str, dict]) -> float:
     precision (a legacy name) is reported exactly as summed."""
     decimals = (unit_map.get(unit) or {}).get("decimals")
     if decimals is None:
-        return float(total)
-    return float(total.quantize(Decimal(10) ** -int(decimals), rounding=ROUND_HALF_UP))
+        return to_float(total)
+    return to_float(total.quantize(Decimal(10) ** -int(decimals), rounding=ROUND_HALF_UP))
 
 
 def result_aggregates(
@@ -1641,8 +1641,8 @@ async def get_valuation(
         "active_item_count": active_item_count,
         "price_totals": price_totals_out,
         # Backward-compatible keys for existing UI
-        "wholesale_total": float(price_totals.get("Wholesale", Decimal(0))),
-        "retail_total": float(price_totals.get("Retail", Decimal(0))),
+        "wholesale_total": to_float(price_totals.get("Wholesale", Decimal(0))),
+        "retail_total": to_float(price_totals.get("Retail", Decimal(0))),
         "category_counts": dict(sorted(category_counts.items(), key=lambda x: -x[1])),
         # total_scoped_count backs the "All" tab: every row the list shows, valued or
         # not (some items may have no category and won't appear in category_counts)
@@ -1650,7 +1650,7 @@ async def get_valuation(
         "count_by_status": count_by_status,
     }
     if show_cost:
-        result["cost_total"] = float(price_totals.get("Cost", Decimal(0)))
+        result["cost_total"] = to_float(price_totals.get("Cost", Decimal(0)))
     return result
 
 
@@ -3950,7 +3950,7 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         child_detail["weight_before"] = parent_weight
         child_detail["weight_after"] = weight_after
     if carve.rest_goods is not None:
-        child_detail["cost_before"] = float(parent.state.get("cost_total") or 0)
+        child_detail["cost_before"] = to_float(parent.state.get("cost_total") or 0)
         child_detail["cost_after"] = round_basis(carve.rest_goods + sum(carve.rest_landed.values()))
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
@@ -4337,7 +4337,7 @@ def _merged_cost(sources: list[Projection], value: float, resulting_qty: float) 
         waiting = {p.state.get("cost_price") for p in sources}
         if (not counted and not float(resulting_qty) and len(waiting) == 1 and None not in waiting
                 and all(goods_cost_known(p.state) for p in sources)):
-            return {"cost_price": float(next(iter(waiting)))}
+            return {"cost_price": to_float(next(iter(waiting)))}
         return {}
     out: dict = {"cost_total": round_basis(value - sum(pools.values()))}
     if pools:
@@ -4532,7 +4532,7 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     total_weight = sum(weights) if len(weights) == len(source_projections) else None
     # The merged lot keeps the value its sources record, which is what the books carry
     # for them (lot_origin.recorded_value): a source with no cost adds nothing.
-    merged_cost_total = float(sum(recorded_value(p.state) for p in source_projections))
+    merged_cost_total = to_float(sum(recorded_value(p.state) for p in source_projections))
 
     expiry_dates = sorted(e for p in source_projections if (e := _get_expiry(p)))
     earliest_expiry = expiry_dates[0] if expiry_dates else None
@@ -4589,7 +4589,7 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
             coerced = [_num_pieces(_read_pieces(p.state)) for p in source_projections]
             if coerced and all(v is not None for v in coerced):
                 total = sum(coerced, Decimal(0))
-                resolved_attrs["pieces"] = int(total) if total == total.to_integral_value() else float(total)
+                resolved_attrs["pieces"] = int(total) if total == total.to_integral_value() else to_float(total)
             # else: at least one source lacks pieces → omit the key (no value)
             continue
         # Collect raw attribute values (preserve original type for numeric fields). Read from

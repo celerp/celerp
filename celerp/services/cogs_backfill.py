@@ -37,7 +37,7 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
 from celerp.services.company_lock import lock_company
-from celerp.services.money import money_total, to_decimal
+from celerp.services.money import money_total, to_decimal, to_float
 from celerp.services.account_roles import LotOriginError, line_has_role, line_roles
 
 log = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ def _has_posted_cogs(settings: dict, je_states: list[dict]) -> bool | None:
         if state.get("status") != "posted":
             continue
         for entry in state.get("entries", []):
-            if not float(entry.get("debit") or 0) > 0:
+            if not to_float(entry.get("debit") or 0) > 0:
                 continue
             if line_has_role(settings, entry, AccountRole.COGS):
                 return True

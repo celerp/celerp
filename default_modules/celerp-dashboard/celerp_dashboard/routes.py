@@ -20,7 +20,7 @@ from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
-from celerp.services.money import books_currency, money_total
+from celerp.services.money import books_currency, money_total, to_float
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -45,7 +45,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         return [d for d in docs if d.state.get("doc_type") == doc_type and is_awaiting_payment(doc_type, d.state.get("status"))]
 
     def _balance(rows: list[Projection]) -> float:
-        return float(sum(outstanding_balance(d.state) or 0 for d in rows))
+        return to_float(sum(outstanding_balance(d.state) or 0 for d in rows))
 
     ar_docs = _owed("invoice")
     overdue_docs = [d for d in ar_docs if is_overdue_document(d.state, now)]
@@ -82,8 +82,8 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
     revenue_docs = [d for d in docs if d.state.get("doc_type") == "invoice" and d.state.get("status") in _REVENUE_STATUSES]
     books = books_currency(settings)
-    revenue_mtd = float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix), books))
-    revenue_ytd = float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix)), books))
+    revenue_mtd = to_float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix), books))
+    revenue_ytd = to_float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix)), books))
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
     # for the dashboard line chart. Months with no invoices show as 0 so the axis stays continuous.
@@ -99,7 +99,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     for d in revenue_docs:
         mk = _doc_month(d)
         rev_by_month.setdefault(mk, []).append(d.state.get("total"))
-    revenue_trend = [{"month": mk, "total": float(money_total(rev_by_month.get(mk, ()), books))} for mk in trend_months]
+    revenue_trend = [{"month": mk, "total": to_float(money_total(rev_by_month.get(mk, ()), books))} for mk in trend_months]
 
     return {
         "inventory": {
@@ -123,7 +123,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "ar_overdue": _balance(overdue_docs),
         },
         "purchasing": {
-            "spend_mtd": float(money_total((d.state.get("total") for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix), books)),
+            "spend_mtd": to_float(money_total((d.state.get("total") for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix), books)),
             "pending_pos": sum(1 for d in docs if d.state.get("doc_type") == "purchase_order" and d.state.get("status") not in {"received", "void"}),
             "ap_outstanding": ap_outstanding,
         },
@@ -136,7 +136,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_contacts": len(contacts),
             "active_deals": sum(1 for d in deals if d.state.get("status") not in {"won", "lost"}),
             "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won"),
-            "deal_value_pipeline": float(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"}), books)),
+            "deal_value_pipeline": to_float(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"}), books)),
         },
         "subscriptions": {
             "active_count": sum(1 for s in subscriptions if s.state.get("status") == "active"),

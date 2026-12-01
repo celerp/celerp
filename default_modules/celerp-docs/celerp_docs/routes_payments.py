@@ -34,7 +34,7 @@ from celerp.services.auth import get_current_company_id, get_current_user, requi
 from celerp.services.business_time import business_date_at, business_timezone
 from celerp.services.doc_balance import is_awaiting_payment, outstanding_balance
 from celerp.services.journal_accounts import require_settlement_account
-from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money, to_decimal
+from celerp.services.money import books_currency, checked_exchange_rate, require_doc_rate, round_money, to_decimal, to_float
 from celerp.services.permissions import require_permission
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -190,7 +190,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     except Refused as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
     from celerp_docs.routes import _get_doc, apply_doc_payment
-    body = {"amount": float(amount), "payment_date": business_date_at(paid_at, timezone),
+    body = {"amount": to_float(amount), "payment_date": business_date_at(paid_at, timezone),
             "currency": currency.upper(), "bank_account": account, "conversion_rate": float(rate),
             "method": "stripe", "reference": reference}
     if managed:
@@ -314,7 +314,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
     books = PaymentBooks(bank_account=account, base_currency=base, doc_rate=float(rate), settlement_rate=float(rate))
     if transition == "applied":
         return await apply_payment_refund(
-            session, company_id, entity_id, row, payment, amount=float(amount), refund_date=day, books=books,
+            session, company_id, entity_id, row, payment, amount=to_float(amount), refund_date=day, books=books,
             data={"method": "stripe", "reference": reference, "refund_id": refund_id},
             actor_id=actor, source="stripe", idempotency_key=key)
     applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(refund_id, cycle, "applied"))
@@ -322,7 +322,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
         raise HTTPException(status_code=409, detail=refusal(
             "pay.err_reversal_not_applied", "The refund being reversed was never applied."))
     refund = dict(applied.data or {})
-    if refund.get("reference") != reference or Decimal(str(refund.get("amount"))) != amount:
+    if refund.get("reference") != reference or to_decimal(refund.get("amount")) != amount:
         raise HTTPException(status_code=422, detail=refusal(
             "pay.err_reversal_mismatch", "The reversal does not match the refund it reverses."))
     return await reverse_payment_refund(session, company_id, entity_id, row, payment, refund,
@@ -529,11 +529,11 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
         return business_date_at(instant, timezone) if instant else None
 
     return {"items": [{
-        "reference": p.reference, "amount": float(pay.stripe_amount(p.amount_minor, p.currency)),
+        "reference": p.reference, "amount": to_float(pay.stripe_amount(p.amount_minor, p.currency)),
         "currency": p.currency, **names(p), "received_on": day(p, p.received_at), "paid_on": day(p, p.paid_at),
     } for p in payments], "refunds": [{
         "refund_id": r.refund_id, "cycle": r.cycle, "transition": r.transition, "reference": r.reference,
-        "amount": float(pay.stripe_amount(r.amount_minor, r.currency)), "currency": r.currency,
+        "amount": to_float(pay.stripe_amount(r.amount_minor, r.currency)), "currency": r.currency,
         **names(r), "received_on": day(r, r.received_at), "refunded_on": day(r, r.occurred_at),
     } for r in refunds]}
 

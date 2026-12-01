@@ -34,7 +34,7 @@ from celerp.services import journal_reversals, peer_access, peer_accounts, peer_
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.je_keys import je_void_data
-from celerp.services.money import line_sides, to_decimal
+from celerp.services.money import line_sides, to_decimal, to_float
 from celerp.services.peer_lines import copied_header, copy_posted_lines
 from celerp.services.posting_readiness import account_names
 from ui.i18n import available_langs, date_text, t
@@ -342,8 +342,8 @@ async def _client_lines(session: AsyncSession, grant, journal: _Journal) -> list
             if mapped is None:
                 raise HTTPException(409, "A line names a contact that has not been sent yet.")
             stored["contact"] = mapped
-        debits += Decimal(str(line.debit))
-        credits += Decimal(str(line.credit))
+        debits += to_decimal(line.debit)
+        credits += to_decimal(line.credit)
         entries.append(stored)
     if debits != credits or debits == 0:
         raise HTTPException(422, "The journal entry does not balance.")
@@ -891,7 +891,7 @@ async def from_accountant(session: AsyncSession, company_id: uuid.UUID) -> list[
             "status": state.get("status"), "firm": (state.get("peer_origin") or {}).get("firm"),
             "entries": state.get("entries") or [],
             "lines": _lines_text(state.get("entries") or [], names),
-            "total": float(sum(Decimal(str(l.get("debit") or 0)) for l in state.get("entries") or [])),
+            "total": to_float(sum(to_decimal(l.get("debit") or 0) for l in state.get("entries") or [])),
             "reverse_on": day, "locked_through": lock,
             "reversal": ({"id": rid, "ts": str(reversal.get("ts"))[:10],
                           "undo_on": reverse_day(settings, reversal.get("ts"))[0]} if live else None),

@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_stored_float
 from celerp.tax_regimes import line_tax_unset, tax_entries, tax_text, unreadable_tax
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
@@ -120,8 +120,7 @@ def _recompute_tax_applications(entries: list, base, currency: str):
     were checked first (refuse_malformed_taxes)."""
     resolved = compute_tax_amounts([_definition(value) for value in entries],
                                    to_stored_float(round_money(base, currency)), currency)
-    return [item.model_dump() for item in resolved], sum(
-        (to_decimal(item.amount) for item in resolved), to_decimal(0))
+    return [item.model_dump() for item in resolved], money_total(item.amount for item in resolved)
 
 
 def line_tax_definition(line: dict) -> tuple[list[dict], Decimal]:
@@ -237,7 +236,7 @@ def drawn_line_money(memo_line: dict, n, take_lines: list[dict], currency: str) 
     n = to_decimal(n)
     taken = sum((to_decimal(ln["quantity"]) for ln in take_lines), to_decimal(0))
     if taken + n == quantity and all(to_decimal(ln["memo_line_amount"]) == amount for ln in take_lines):
-        return amount - sum((to_decimal(ln["memo_amount"]) for ln in take_lines), to_decimal(0))
+        return amount - money_total(ln["memo_amount"] for ln in take_lines)
     if not quantity:
         return to_decimal(0)
     return round_money(amount * n / quantity, currency)
@@ -254,8 +253,7 @@ def memo_fixed_amounts(state: dict, out_by_line: dict[str, float]) -> dict:
     currency = state.get("currency")
     takes = memo_draws(state)
     shipping = to_decimal(0) if any(t["shipping"] for t in takes) else to_decimal(state.get("shipping") or 0)
-    discount = max(to_decimal(0), fixed_discount(state) - sum((to_decimal(t["discount"]) for t in takes),
-                                                             to_decimal(0)))
+    discount = max(to_decimal(0), fixed_discount(state) - money_total(t["discount"] for t in takes))
     tax = to_decimal(0) if any(t["tax"] for t in takes) else unrated_tax(state)
     still = None
     if state.get("status") in MEMO_DRAW_STATUSES:
@@ -388,7 +386,7 @@ def list_totals_differ(state: dict) -> tuple[str, str] | None:
 def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrated_tax: bool,
                    stored: dict | None) -> dict:
     subtotal = round_money(
-        sum((_line_amount(line, currency) for line in lines if isinstance(line, dict)), to_decimal(0)),
+        money_total(_line_amount(line, currency) for line in lines if isinstance(line, dict)),
         currency,
     )
     discount = max(to_decimal(0), to_decimal(state.get("discount", 0) or 0))

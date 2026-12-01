@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import html
 
-from celerp.services.money import currency_dp
+from celerp.services.money import currency_dp, to_float
 
 # Brand green, matching the app's primary action colour.
 _BTN_COLOR = "#0ea57a"
@@ -24,7 +24,7 @@ def _esc(s) -> str:
 def fmt_amount(total, currency: str) -> str:
     """Amount at the currency's own precision: 'USD 486.00', 'JPY 1,200'."""
     try:
-        return f"{currency} {float(total):,.{currency_dp(currency)}f}"
+        return f"{currency} {to_float(total):,.{currency_dp(currency)}f}"
     except (TypeError, ValueError):
         return f"{currency} {total}"
 
@@ -56,7 +56,7 @@ def compose_doc_email(
     """
     amount = fmt_amount(total, currency)
     try:
-        _due = float(amount_due) if amount_due is not None else float(total or 0)
+        _due = to_float(amount_due) if amount_due is not None else to_float(total or 0)
     except (TypeError, ValueError):
         _due = 0.0
     due = fmt_amount(_due, currency)

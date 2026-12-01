@@ -1,3 +1,4 @@
+from celerp.services.money import to_float
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
@@ -1168,7 +1169,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             needs_manual = bool(
                 doc.state.get("finalized")
                 or sold_items
-                or float(doc.state.get("amount_paid") or 0) > 0
+                or to_float(doc.state.get("amount_paid") or 0) > 0
             )
             reason = (
                 f"WooCommerce order {order.get('number') or order_id} is {wc_status}; "
@@ -1191,7 +1192,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         if (
             wc_status in WOOCOMMERCE_ISSUED_STATUSES
             and order.get("date_paid")
-            and float(outstanding_balance(doc.state) or 0) > 0
+            and to_float(outstanding_balance(doc.state) or 0) > 0
         ):
             if await find_event_by_idempotency(session, cid, f"{idem_key}:payment") is not None:
                 # WooCommerce's payment was already recorded once; a balance
@@ -1221,7 +1222,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             await apply_doc_payment(
                 session, cid, entity_id,
                 {
-                    "amount": float(outstanding_balance(doc.state)),
+                    "amount": to_float(outstanding_balance(doc.state)),
                     "payment_date": payment_date,
                     "currency": doc.state.get("currency"),
                     "method": order.get("payment_method") or "woocommerce",

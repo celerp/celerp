@@ -371,11 +371,11 @@ class QuickBooksConnector(ConnectorBase):
                     line_items = [
                         {
                             "DetailType": "SalesItemLineDetail",
-                            "Amount": float(line.get("total", 0)),
+                            "Amount": to_float(line.get("total", 0)),
                             "Description": line.get("description", ""),
                             "SalesItemLineDetail": {
                                 "Qty": float(line.get("quantity", 1)),
-                                "UnitPrice": float(line.get("unit_price", 0)),
+                                "UnitPrice": to_float(line.get("unit_price", 0)),
                             },
                         }
                         for line in (inv.get("line_items") or [])

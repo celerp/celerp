@@ -70,7 +70,7 @@ from celerp.services.lot_origin import (
     refuse_draft,
     value_moved,
 )
-from celerp.services.money import allocate_pro_rata, round_money, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, round_money, to_decimal, to_stored_float
 from celerp.services.record_quantities import (EPS, extra_to_receive, main_receipts, outstanding_inputs, outstanding_output,
                                                run_name, run_outputs)
 from celerp.services.units import build_unit_map, get_company_units, require_moving_fits_units, validate_line_quantity
@@ -866,7 +866,7 @@ async def _close(op: _Op, run: Projection, payload: dict, request: str, ck: str,
     receipts = [r for r in state.get("receipts") or [] if float(r.get("quantity") or 0) > 0]
     # Output an older release took off along a path no re-cost can follow keeps what it was
     # given (reconcile); the finished value it does not carry is shared over the rest.
-    kept = sum((to_decimal(r.get("value")) for r in receipts if r.get("fixed")), _ZERO)
+    kept = money_total(r.get("value") for r in receipts if r.get("fixed"))
     live = [r for r in receipts if not r.get("fixed")]
     if waste > issued - kept:
         raise refuse(422, "waste_kept", "Output an older release received from this run keeps its cost, "
@@ -1304,7 +1304,7 @@ async def legacy_in_production(*, session: AsyncSession, company_id) -> Decimal:
     facts = await consumed_facts(session, company_id, _ORDER_MARK, set(runs)) if runs else {}
     total = sum((v for per in facts.values() for _, v in per.values()), _ZERO)
     for order, state in sorted(runs.items()):
-        total -= sum((r["value"] for r in await legacy_output(session, company_id, order, state) or []), _ZERO)
+        total -= money_total(r["value"] for r in await legacy_output(session, company_id, order, state) or [])
     return total
 
 
@@ -1660,7 +1660,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
         # transformed, used, written off) keeps what it was given, for good; the rest of the
         # value is shared over the output whose final cost can still be recorded.
         kept = [not await _cost_reachable(session, company_id, r["lot_item_id"]) for r in legacy]
-        fixed = sum((r["value"] for r, k in zip(legacy, kept) if k), _ZERO)
+        fixed = money_total(r["value"] for r, k in zip(legacy, kept) if k)
         if fixed > total:
             names = []
             for r, k in zip(legacy, kept):

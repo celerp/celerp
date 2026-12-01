@@ -23,7 +23,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from celerp.accounting_roles import refused
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_text, money_total, to_decimal
 from celerp_fixed_assets import disposal, operations, projections, runs, setup, transfer
 from celerp_fixed_assets.projections import said
 from celerp_fixed_assets.operations import (
@@ -258,7 +258,7 @@ async def place_in_service(session, company_id, user_id, asset_id: str, body: di
             policy = setup.policy_of(target, fa)
             allocations.append({"cls": target, "name": name, "amount": amount,
                                 "policy": {**policy, "life_months": life} if life else policy})
-        total = sum((a["amount"] for a in allocations), _ZERO)
+        total = money_total(a["amount"] for a in allocations)
         if total > balance:
             raise setup.refuse("fixed_assets.err_allocations_total_said_more_than_said2", said=said(total, currency), said2=said(balance, currency), number=site['number'])
         debits: dict[str, Decimal] = {}

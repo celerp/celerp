@@ -2139,7 +2139,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     # Locked, so the total checked is the one the invoice's last writer left.
     inv = await credit_note_original(session, company_id, payload.model_dump(), for_update=True)
     if inv is not None:
-        original_total = float(inv.state.get("total", 0) or 0)
+        original_total = to_float(inv.state.get("total", 0) or 0)
         if payload.total > original_total + 1e-9:
             raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_credit_over_invoice"))
     bill = await supplier_credit_original(session, company_id, payload.model_dump(), for_update=True)
@@ -2226,7 +2226,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
         ))
 
     data["amount_paid"] = 0.0
-    data["amount_outstanding"] = float(data.get("total", 0))
+    data["amount_outstanding"] = to_float(data.get("total", 0))
 
     entry = await emit_event(
         session,
@@ -2706,7 +2706,7 @@ async def doc_email(session: AsyncSession, company_id, entity_id: str, state: di
     from celerp_docs.routes_share import send_pay_url, send_view_url
 
     doc_type = state.get("doc_type", "")
-    amount_due = float(outstanding_balance(state) or 0)
+    amount_due = to_float(outstanding_balance(state) or 0)
     # Emailing a document always shares it (an email with no viewable document is
     # pointless); send_view_url returns None only when no link can be minted (a
     # self-hosted instance with no relay). Pay button only while something is owed: it
@@ -3417,8 +3417,8 @@ async def emit_credit_settlement(session, company_id, user_id, doc_id: str, stat
 def settled_by_credit_only(state: dict) -> bool:
     """Paid or partial through an issued credit note alone, with no payment on it: undoing
     it needs no payment voided first."""
-    return (state.get("status") in ("partial", "paid") and not float(state.get("amount_paid") or 0)
-            and float(state.get("credited") or 0) > 0)
+    return (state.get("status") in ("partial", "paid") and not to_float(state.get("amount_paid") or 0)
+            and to_float(state.get("credited") or 0) > 0)
 
 
 async def credit_note_original(session, company_id, data: dict, *, for_update: bool = False) -> Projection | None:
@@ -3543,7 +3543,7 @@ async def credit_applications(session, company_id, invoices: dict[str, dict]) ->
             note = notes.get(note_id) or {}
             total = to_decimal(note.get("total"))
             if note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void") and total > 0:
-                out[doc_id].append((note, float(money_total(amount) / total)))
+                out[doc_id].append((note, to_float(money_total(amount) / total)))
     return out
 
 
@@ -3979,7 +3979,7 @@ async def revert_check(session, company_id, entity_id: str, state: dict, units: 
         revertable = revertable | DRAFT_REVERT_RETURNED
     # Payments make a document paid or partial, so they alone refuse it there: once they are
     # voided it is back in a status that reverts.
-    paid = float(state.get("amount_paid", 0) or 0) != 0
+    paid = to_float(state.get("amount_paid", 0) or 0) != 0
     status = state.get("status")
     if status not in revertable and not settled_by_credit_only(state) and not (paid and status in ("partial", "paid")):
         _refuse(refusals, "status", refusal(
@@ -4483,7 +4483,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         # Match emit_event's duplicate-race contract so callers can distinguish a
         # replay from a newly applied payment without changing this function's return shape.
         replay.was_deduped = True
-        return replay, float((replay.data or {}).get("amount") or 0)
+        return replay, to_float((replay.data or {}).get("amount") or 0)
     doc_state = dict(row.state)
     # Before every status check, so a memo in any payable or paid status says why.
     if drawn := await _drawn_on(session, company_id, doc_state):
@@ -4575,7 +4575,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         idempotency_key=idempotency_key, metadata_={"request": request} if request else {},
     )
     if getattr(entry, "was_deduped", False):
-        return entry, float((entry.data or {}).get("amount") or 0)
+        return entry, to_float((entry.data or {}).get("amount") or 0)
     await auto_je.create_for_doc_payment(
         session, company_id=company_id, user_id=actor_id, doc_id=entity_id,
         amount=amount, payment_index=payment_index,
@@ -6462,7 +6462,7 @@ async def _receipt_family(session: AsyncSession, company_id, lot_id: str, first:
     kept = {str(data["child_id"]) for (data,) in (await session.execute(select(LedgerEntry.data).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(list(by_id)),
         LedgerEntry.event_type == "item.transform"))).all()
-        if data.get("child_id") and float(data.get("child_cost_total") or 0) == float(data.get("parent_cost_total") or 0)}
+        if data.get("child_id") and to_float(data.get("child_cost_total") or 0) == to_float(data.get("parent_cost_total") or 0)}
     out = {lot_id: _Holder(by_id[lot_id], False, True)}
     frontier = [lot_id]
     while frontier:
@@ -6832,7 +6832,7 @@ def _line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]
             by_line[index] = (qty + float(x["lot_quantity_added"]), round_basis(to_decimal(cost) + to_decimal(x["lot_cost_added"])))
     for x in doc.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in added and "lot_quantity_taken" in x:
-            _take_off_lines(added[lot], float(x["lot_quantity_taken"]), float(x["lot_cost_taken"] or 0),
+            _take_off_lines(added[lot], float(x["lot_quantity_taken"]), to_float(x["lot_cost_taken"] or 0),
                             x.get("source_line_index"))
     return {lot: {index: (max(0.0, round_basis(qty)), max(0.0, round_basis(cost)))
                   for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
@@ -6925,7 +6925,7 @@ async def record_historical_receipt(session: AsyncSession, company_id, entity_id
         received_items.append({
             "po_line_index": moved["line"], "item_id": moved["item_id"], "quantity_received": quantity,
             "receive_as": "stock", **{k: line[k] for k in ("sku", "name") if line.get(k)},
-            "lot_quantity_added": quantity, "lot_cost_added": float(moved["cost"]),
+            "lot_quantity_added": quantity, "lot_cost_added": to_float(moved["cost"]),
         })
     return await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type="doc.received",
@@ -8317,7 +8317,7 @@ async def create_shipment_from_docs(
     for state in states:
         for li in state.get("line_items") or []:
             qty = float(li.get("quantity") or 0)
-            price = float(li.get("unit_price") or 0)
+            price = to_float(li.get("unit_price") or 0)
             lines.append({k: v for k, v in {
                 "item_id": li.get("item_id") or li.get("entity_id"),
                 "sku": li.get("sku"),
@@ -8611,7 +8611,7 @@ def _assert_doc_import_permissions(settings: dict, role: str, data: dict) -> Non
     status = str(data.get("status") or "draft")
     if status != "draft" or data.get("finalized"):
         assert_role_permission(settings, role, "finalize_documents")
-    amount_paid = float(data.get("amount_paid") or 0)
+    amount_paid = to_float(data.get("amount_paid") or 0)
     if amount_paid > 0 or status in {"partial", "paid", "partially_received"}:
         assert_role_permission(settings, role, "record_payments")
 
@@ -9311,7 +9311,7 @@ async def get_list_summary(
         "total_count": total_count,
         "draft_count": draft_count,
         "all_issued_count": all_issued_count,
-        "total_value": float(money_total(values)),
+        "total_value": to_float(money_total(values)),
         "converted_to_memo_count": converted_by_type.get("memo", 0),
         "converted_to_invoice_count": converted_by_type.get("invoice", 0),
         "count_by_status": count_by_status,
@@ -12254,13 +12254,13 @@ def _memo_payments_text(state: dict) -> str:
     """The payments standing on a document, as "$50.00 on 2026-03-02", joined."""
     return ", ".join(f"{_money_text(p.get('amount'), state.get('currency'))} on {p.get('payment_date') or ''}".strip()
                      for p in state.get("payments") or []
-                     if p.get("status", "active") == "active" and float(p.get("amount") or 0) > 0)
+                     if p.get("status", "active") == "active" and to_float(p.get("amount") or 0) > 0)
 
 
 def _memo_payment_refusal(row: Projection, key: str, then: str) -> dict | None:
     """The refusal of a step that must wait until nothing is paid on the memo; None when nothing is."""
     memo, memo_ref = row.state, _ref(row)
-    if float(memo.get("amount_paid") or 0) <= 0:
+    if to_float(memo.get("amount_paid") or 0) <= 0:
         return None
     paid, payments = _money_text(memo.get("amount_paid"), memo.get("currency")), _memo_payments_text(memo)
     return refusal(key, f"Memo {memo_ref} has {paid} paid on it ({payments}). Refund or void what was paid on the "
@@ -12367,8 +12367,7 @@ def draw_problems(snap: _DrawSnapshot, body: InvoiceLinesRequest, *,
             eligible = True
     if target is not None and eligible:
         st = target.state
-        held = sum((to_decimal(take["tax"]) for take in memo_draws(memo) if take["invoice_id"] == target.entity_id),
-                   to_decimal(0))
+        held = money_total(take["tax"] for take in memo_draws(memo) if take["invoice_id"] == target.entity_id)
         memo_terms = document_terms(memo, own_unrated_tax=0)
         target_terms = document_terms(st, own_unrated_tax=max(to_decimal(0), unrated_tax(st) - held))
         percentage = st.get("discount_type") == "percentage" and fixed["discount"] > 0
@@ -12433,7 +12432,7 @@ def _draw_bill(snap: _DrawSnapshot, picks: list[tuple[int, float]], draw_id: str
                            "memo_line_amount": to_stored_float(document_line_amount(ml, currency) or to_decimal(0),
                                                                what="received.th_line_total")})
     fixed = memo_fixed_amounts(memo, snap.out_by_line())
-    goods = sum((to_decimal(ln["memo_amount"]) for ln in take_lines), to_decimal(0))
+    goods = money_total(ln["memo_amount"] for ln in take_lines)
     take = {"draw_id": draw_id, "invoice_id": invoice_id, "doc_number": doc_number, "lines": take_lines,
             "shipping": fixed["shipping"], "discount": to_stored_float(min(to_decimal(fixed["discount"]), goods)),
             "tax": fixed["tax"]}
@@ -13211,9 +13210,9 @@ async def receive_return(
             "cost_price": _shipped_unit_cost(ref),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
-            "unit_price": float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
-            "wholesale_price": float(ref.get("wholesale_price") or li_fallback.get("wholesale_price") or 0) or None,
-            "retail_price": float(ref.get("retail_price") or li_fallback.get("retail_price") or 0) or None,
+            "unit_price": to_float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
+            "wholesale_price": to_float(ref.get("wholesale_price") or li_fallback.get("wholesale_price") or 0) or None,
+            "retail_price": to_float(ref.get("retail_price") or li_fallback.get("retail_price") or 0) or None,
             "barcode": _return_barcodes[_ridx],
             # A returned parcel is a NEW physical lot of the SAME product, so the trade
             # identifier (GTIN) travels with it; the physical tag (rfid_epc) does not and
@@ -13815,7 +13814,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     lines = state.get("line_items") or []
     await auto_je.create_for_receipt_undone(
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
-        lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], float(x["lot_cost_added"] or 0))
+        lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], to_float(x["lot_cost_added"] or 0))
               for x in state.get("received_items") or []
               if "lot_quantity_added" in x and 0 <= x.get("po_line_index", -1) < len(lines)],
     )

@@ -40,7 +40,7 @@ from decimal import Decimal
 
 from celerp.accounting_roles import refusal, refused
 from celerp.services.business_time import company_today
-from celerp.services.money import money_number, money_text, to_decimal
+from celerp.services.money import money_number, money_text, money_total, to_decimal
 
 from celerp_fixed_assets import fixaccount, runs, setup, sources
 from celerp_fixed_assets.operations import MODULE
@@ -250,12 +250,10 @@ async def report(session, company_id, at: str | None = None) -> dict:
     out, errors = [], []
     for account in accounts:
         mine = [u for u in units if u["account"] == account]
-        ledger = sum((u["amount"] for u in mine if not u.get("synthetic")), Decimal(0))
-        before = sum((u["amount"] for u in mine if u["date"] <= cut and not u.get("synthetic")), Decimal(0))
+        ledger = money_total(u["amount"] for u in mine if not u.get("synthetic"))
+        before = money_total(u["amount"] for u in mine if u["date"] <= cut and not u.get("synthetic"))
         later = [u for u in mine if u["date"] > cut]
-        registered = opening.get(account, Decimal(0)) + sum(
-            (u.get("registered", u["amount"]) for u in later if u["rule"] in REGISTERED_RULES or u.get("synthetic")),
-            Decimal(0))
+        registered = opening.get(account, Decimal(0)) + money_total(u.get("registered", u["amount"]) for u in later if u["rule"] in REGISTERED_RULES or u.get("synthetic"))
         differences = []
         if before != opening.get(account, Decimal(0)):
             differences.append(_difference(f"opening:{account}", "opening", "Opening balance not in the register",

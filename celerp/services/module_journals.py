@@ -38,7 +38,7 @@ from celerp.models.projections import Projection
 from celerp.services.app_paths import is_app_local_path
 from celerp.services.company_lock import lock_projections
 from celerp.services.je_keys import je_void_data
-from celerp.services.money import to_decimal
+from celerp.services.money import money_total, to_decimal
 from celerp.services.journal_accounts import UnbalancedJournalEntry, lock_accounts, require_destinations
 from celerp.services.permissions import is_permission_key, locked_authority
 
@@ -278,8 +278,8 @@ async def _check_accounts(session, company_id, module: str, lines: list[JournalL
         if code not in accounts:
             raise _refuse(422, "posting.destination.not_in_chart",
                           f"Account {code} is not in the chart of accounts.", code=code)
-        net = sum((to_decimal(ln.debit) - to_decimal(ln.credit) for ln in moving
-                   if (ln.account, ln.recognized_in) == (code, je)), Decimal(0))
+        net = money_total(to_decimal(ln.debit) - to_decimal(ln.credit) for ln in moving
+                   if (ln.account, ln.recognized_in) == (code, je))
         held = balances[(code, je)]
         if (net < 0 and held + net < 0) or (net > 0 and held + net > 0):
             raise _refuse(422, "module_journal.moves_more_than_recognized",

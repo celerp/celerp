@@ -37,7 +37,7 @@ from ui.config import get_token as _token
 from ui.i18n import t, get_lang
 from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 from ui.routes.reports import (
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
@@ -516,7 +516,7 @@ def _ledger_view(data: dict, currency: str | None = None,
 
 def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date_to: str = "",
               period: tuple[str, str, str] | None = None) -> FT:
-    rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
+    rev_total = to_float(data.get("revenue", {}).get("total", 0) or 0)
 
     _dqs = href("", [("date_from", date_from), ("date_to", date_to)])
 
@@ -532,7 +532,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
         lines = section_data.get("lines", [])
         rows = []
         for l in lines:
-            amt = float(l.get("amount", 0) or 0)
+            amt = to_float(l.get("amount", 0) or 0)
             code = l.get("code", "")
             label = f"{code} {l.get('name', '')}".strip()
             name_cell = Td(A(label, href=safe_url(_ledger_href(code)), cls="drilldown-link") if code else label)
@@ -560,7 +560,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
             cls=f"report-section {cls}",
         )
 
-    net = float(data.get("net_profit", 0))
+    net = to_float(data.get("net_profit", 0))
     activity = any(data.get(k, {}).get("lines") for k in ("revenue", "cogs", "expenses"))
     return Div(
         "" if activity else period_empty_note(period),
@@ -776,8 +776,8 @@ def _soa_table(data: dict, currency: str | None = None,
             Td(row.get("date", ""), cls="cell--mono"),
             Td(ref_cell),
             Td(_soa_kind_label(str(row.get("kind") or ""))),
-            Td(_fmt_nonzero(float(row.get("debit") or 0)), cls="cell--number"),
-            Td(_fmt_nonzero(float(row.get("credit") or 0)), cls="cell--number"),
+            Td(_fmt_nonzero(to_float(row.get("debit") or 0)), cls="cell--number"),
+            Td(_fmt_nonzero(to_float(row.get("credit") or 0)), cls="cell--number"),
             _bal_cell(row.get("balance", 0)),
         ))
     rows.append(Tr(
@@ -864,7 +864,7 @@ def _soa_summary(sections: list[dict], currency: str | None) -> FT | None:
 def _cash_flow_view(data: dict, currency: str | None = None) -> FT:
     """Both methods side by side, with the reconciliation that ties them."""
     def _amount_cell(val) -> FT:
-        v = float(val or 0)
+        v = to_float(val or 0)
         cls = "cell--number cell--negative" if v < 0 else "cell--number"
         return Td(fmt_money(v, currency), cls=cls)
 
@@ -1087,8 +1087,8 @@ def setup_routes(app):
                 report_nav("general-ledger", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("general-ledger"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                totals_chips(float(totals.get("debit", 0) or 0),
-                             float(totals.get("credit", 0) or 0),
+                totals_chips(to_float(totals.get("debit", 0) or 0),
+                             to_float(totals.get("credit", 0) or 0),
                              bool(data.get("balanced", True)), currency,
                              extra=[A(t("acct.tab_trial_balance"),
                                       href=safe_url(href(_report_path("trial-balance"),
@@ -1305,7 +1305,7 @@ def setup_routes(app):
                      else await api.get_ap_aging(token))
             key = "customer_id" if pick == "ar_balance" else "supplier_id"
             return [("c", l[key]) for l in aging.get("lines", [])
-                    if l.get(key) and float(l.get("total") or 0)]
+                    if l.get(key) and to_float(l.get("total") or 0)]
         return []
 
     def _quick_pick_buttons(d_from: str, d_to: str) -> FT:
@@ -1687,7 +1687,7 @@ def setup_routes(app):
             data = await api.get_pnl(token, date_params(d_from, d_to))
         except APIError as e:
             return plain_error_response(e)
-        rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
+        rev_total = to_float(data.get("revenue", {}).get("total", 0) or 0)
 
         def _pct(amount: float) -> str:
             return f"{abs(amount) / rev_total * 100:.1f}%" if rev_total else ""
@@ -1697,7 +1697,7 @@ def setup_routes(app):
                            ("expenses", "Operating Expenses")]:
             section = data.get(key, {})
             for line in section.get("lines", []):
-                amt = float(line.get("amount", 0) or 0)
+                amt = to_float(line.get("amount", 0) or 0)
                 rows.append([label, line.get("code", ""), line.get("name", ""), csv_amount(amt, currency), _pct(amt)])
             rows.append([f"TOTAL {label}", "", "", csv_amount(section.get("total", 0), currency), ""])
         rows += [[], ["Gross Profit", "", "", csv_amount(data.get("gross_profit", 0), currency), ""],

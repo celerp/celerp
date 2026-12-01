@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
-from celerp.services.money import money_number, round_money, to_stored_float
+from celerp.services.money import money_number, round_money, to_decimal, to_stored_float
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
 
 # Words banks print around the counterparty, in every locale a statement arrives in.
@@ -94,10 +94,10 @@ def _money(value, currency: str) -> Decimal | None:
     if value is None or value == "":
         return None
     try:
-        # Text is read through money's one reader (money.money_number): "12_50", "1e3", NaN,
+        # A figure is read by money's one reader in its tolerant mode (money.to_decimal): "12_50", "1e3", NaN,
         # infinity and any amount the books cannot store (money.to_stored_float refuses them)
         # are no amount: unread, never compared.
-        figure = money_number(value) if isinstance(value, str) else Decimal(str(value))
+        figure = to_decimal(value, tolerant=True)
         if figure is None:
             return None
         amount = round_money(figure, currency)
