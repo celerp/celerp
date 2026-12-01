@@ -559,6 +559,43 @@ async def test_a_marked_move_whose_source_posts_afterwards_is_listed_again(real_
         w.relay.__exit__(None, None, None)
 
 
+async def test_marking_a_whole_listed_charge_records_its_fee_as_asked_by_the_listing(real_engine, real_client,
+                                                                                     monkeypatch):
+    # The payment and its fee report (in a currency the books cannot take) both arrive late:
+    # the sync lists the charge's whole amount, fee inside it. Marking it through the mark
+    # route records the fee as asked by the listing, once, so when the reports arrive no notice
+    # asks for the fee again and the books still end equal to Stripe.
+    from sqlalchemy import text
+
+    from celerp.services.auto_je import fee_asked, online_fee_notice_key
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.charge(later=True, fee_later=True, foreign_fee=True)
+        tid = list(w.fee_of)[-1]
+        open_ = await w.check()
+        assert [(e["id"], e["move"]["fee"], e["reason"]["message_key"]) for e in open_] == [
+            (tid, 3133, "connectors.stripe_balance_unposted")], w.log
+        async with maker(real_engine)() as s:
+            assert await fee_asked(s, w.a, tid) is None
+        await w.mark(open_[0])
+        await w.arrive()
+        for entry in await w.check():
+            await w.mark(entry)
+        assert await w.check() == []
+        async with maker(real_engine)() as s:
+            facts = (await s.execute(text(
+                "SELECT event_type, data FROM ledger WHERE company_id = :c AND idempotency_key = :k"),
+                {"c": str(w.a), "k": online_fee_notice_key(tid)})).all()
+            notices = (await s.execute(text(
+                "SELECT count(*) FROM notifications WHERE company_id = :c "
+                "AND i18n->>'title' = 'notice.online_fee_failed.title'"), {"c": str(w.a)})).scalar()
+        assert [(f[0], f[1]) for f in facts] == [("sys.online_fee.noticed", {"transaction_id": tid, "by": "listing"})]
+        assert notices == 0 and tid not in w.by_hand, w.log
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
 async def _foreign_fee_charge(w: World, **kw) -> str:
     """A charge whose fee report, in a currency the payment's books cannot take, is held back."""
     await w.charge(fee_later=True, foreign_fee=True, **kw)
