@@ -469,7 +469,7 @@ async def _carried_in(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount
     for e in await _je_entries_for_account(db, company_id, bank):
         if str(e["ts"])[:10] < start and e["amount"] is not None and e["je_id"] not in matched:
             total += to_decimal(e["amount"])
-            if e["je_id"] != _opening_je_id(bank.id):
+            if e["je_id"] != _opening_je_id(bank.id) and e["je_id"] not in ids:  # one id per entry, not per row
                 ids.append(e["je_id"])
     book = round_money(total, bank.currency)
     return book, ids, opening is not None and book == round_money(to_decimal(opening), bank.currency)

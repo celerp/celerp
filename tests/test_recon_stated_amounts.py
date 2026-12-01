@@ -104,3 +104,32 @@ async def test_the_review_note_names_each_contradicting_entry_with_both_amounts(
     reopened = (await _readers(client, h, usd, sid))[0]
     # Open, it reads the books' amount, as every new match does, and still names the entry.
     assert reopened["matched_balance"] == OPENING + 110.0 and reopened["stated_entries"], reopened
+
+
+async def test_review_names_only_the_contradicting_row_of_a_journal_with_two_bank_rows(client, session):
+    """A historical journal moving money both ways on the bank (debit 110 stated 100, credit 40
+    stated 40) reads as two rows; the review names the debit row alone, by its own identity,
+    and every reader of the session opens."""
+    from celerp.models.projections import Projection
+    from test_reconciliation_history import post_je
+
+    _, h = await admin(client)
+    usd = await bank(client, h)
+    code = usd["chart_account_code"]
+    je = await post_je(client, h, "2026-09-10", [(code, 110.0, 0.0), (code, 0.0, 40.0), ("4100", 0.0, 70.0)],
+                       memo="Both ways")
+    row = (await session.execute(select(Projection).where(Projection.entity_id == je))).scalar_one()
+    entries = [dict(e) for e in row.state["entries"]]
+    for e in entries:
+        if e["account"] == code:
+            e.update(fx_currency="USD", fx_debit=100.0 if e.get("debit") else None,
+                     fx_credit=40.0 if e.get("credit") else None)
+    row.state = {**row.state, "entries": entries}
+    flag_modified(row, "state")
+    await session.commit()
+    sid = await legacy_session(session, usd, "2026-09-30", je_ids=[je], balance=OPENING + 60.0)
+
+    for shown in await _readers(client, h, usd, sid):
+        assert shown["needs_review"] is True, shown
+        assert [(e["je_id"], e["amount"], e["stated_amount"]) for e in shown["stated_entries"]] == \
+            [(je, 110.0, 100.0)], shown

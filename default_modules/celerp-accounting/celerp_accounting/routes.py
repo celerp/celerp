@@ -3362,11 +3362,13 @@ def _recon_balance(
     return matched, round_money(to_decimal(recon.statement_balance) - matched, bank.currency)
 
 
-def _stated_entries(recon: ReconciliationSession, bank: BankAccount, all_entries: list[dict]) -> list[str]:
-    """The entries a session counts whose stated amount contradicts their books' amount
-    (``_stated_bank_amounts``), oldest first."""
+def _stated_entries(recon: ReconciliationSession, bank: BankAccount, all_entries: list[dict]) -> list[dict]:
+    """The rows a session counts whose stated amount contradicts their books' amount
+    (``_stated_bank_amounts``), oldest first. Each row is selected by its own identity, never
+    by its entry alone: an entry moving money both ways on the bank reads as two rows, and only
+    the contradicting one is named."""
     cleared = _cleared_je_ids(recon, bank)
-    return [e["je_id"] for e in all_entries if e["je_id"] in cleared and "stated_amount" in e]
+    return [e for e in all_entries if e["je_id"] in cleared and "stated_amount" in e]
 
 
 async def _settled_difference(
@@ -3397,12 +3399,12 @@ def _review_fields(recon: ReconciliationSession, bank: BankAccount, all_entries:
     each with both amounts). Computed on read and stored nowhere; nothing the session holds
     is ever corrected, and reopening it is the way to match again."""
     posted = {e["je_id"] for e in all_entries}
-    stated = set(_stated_entries(recon, bank, all_entries))
+    stated = _stated_entries(recon, bank, all_entries)
     balance = _recon_balance(recon, bank, all_entries)
     return {"needs_review": bool(set(recon.reconciled_je_ids or []) - posted or stated) or (
                 recon.status == "completed" and (balance is None or balance[1] != 0)),
             "stated_entries": [_shown_entry({k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")})
-                               for e in all_entries if e["je_id"] in stated]}
+                               for e in stated]}
 
 
 def _money_text(value: Decimal, currency: str) -> str:
@@ -3658,7 +3660,11 @@ async def _eligible_entries(
     of other statement dates and of other accounts may count it too: each statement
     counts every entry cleared up to its date, and a transfer is reconciled on both
     accounts."""
-    amounts = {e["je_id"]: e["amount"] for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)}
+    amounts: dict[str, Decimal | None] = {}
+    for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids):
+        # An entry moving money both ways is two rows: it has an amount only when every row does.
+        known = amounts.get(e["je_id"], Decimal(0))
+        amounts[e["je_id"]] = None if known is None or e["amount"] is None else known + e["amount"]
     amounts.pop(_opening_je_id(bank.id), None)
     taken: set[str] = set()
     if line_ids is not None:

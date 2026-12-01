@@ -100,6 +100,25 @@ async def test_a_completed_first_statement_keeps_its_cleared_list_when_earlier_e
         assert r.status_code == 200, r.text
     assert (await client.get(url, headers=co["h"])).json()["reconciled_je_ids"] == cleared
 
+async def test_a_carried_in_entry_moving_money_both_ways_is_listed_once(client):
+    """An entry before the first statement moving money both ways on the bank reads as two rows
+    but is one entry: the statement's carry-in lists it once."""
+    co, bk = await _co_bank(client)
+    code = bk["chart_account_code"]
+    r = await client.post("/accounting/journal-entries", headers=co["h"], json={
+        "ts": "2025-12-20", "memo": "both ways", "idempotency_token": B.key(),
+        "entries": [{"account": code, "debit": 25.0, "credit": 0.0}, {"account": code, "debit": 0.0, "credit": 10.0},
+                    {"account": "4100", "debit": 0.0, "credit": 15.0}]})
+    assert r.status_code == 200, r.text
+    je = r.json()["je_id"]
+    jan = await _one_month(client, co, bk, [("2026-01-05", "SUPPLIER ONE", "-40.00")], opening="15.00")
+    await _post(client, co, bk, B.all_lines(await B.groups(client, co, bk["id"]))[0])
+    r = await client.post(f"{B.API}/bank/{bk['id']}/complete", json={"idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200 and r.json()["completed"], r.text
+    cleared = (await client.get(f"{B.API}/{jan['sessions'][0]['id']}", headers=co["h"])).json()["reconciled_je_ids"]
+    assert cleared.count(je) == 1, cleared
+
+
 async def test_complete_from_the_bank_page_completes_the_statement(client):
     co, bk = await _co_bank(client)
     await _one_month(client, co, bk, [("2026-01-05", "SUPPLIER ONE", "-40.00")], opening="0.00")
