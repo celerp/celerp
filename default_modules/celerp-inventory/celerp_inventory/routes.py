@@ -93,7 +93,6 @@ from celerp.services.permissions import (
     role_has_permission,
 )
 from celerp.services.pricing import (
-    coerce_price,
     derived_price_keys,
     get_price_config,
     inject_derived_prices,
@@ -110,7 +109,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal, to_stored_float
+from celerp.services.money import money_number, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -849,19 +848,6 @@ def _text_match(record: dict, term: str) -> str | None:
     return None
 
 
-def _as_number(v: object) -> float | None:
-    """Coerce a value to float, or None if it is not numeric. Shared by the scoped
-    numeric-equality check so a query and a stored value compare as numbers. Text is read by
-    money's one reader, so "12_50", "1e3" or "nan" is no number, never another figure."""
-    if isinstance(v, str):
-        number = money_number(v)
-        return None if number is None else float(number)
-    try:
-        return float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-
-
 def _scope_resolves(raw: str, numeric_fields, text_fields, records) -> bool:
     """True when a `raw:` prefix names a real user-facing field: a known alias, a
     searchable or numeric field, or a dynamic attribute present on one of ``records``
@@ -980,7 +966,7 @@ def _term_match_reason(
         numeric_ok = field not in text_fields
         rng = _RANGE_RE.match(value)
         if numeric_ok and rng:
-            lo, hi = _as_number(rng.group(1)), _as_number(rng.group(2))
+            lo, hi = to_float(rng.group(1), tolerant=True), to_float(rng.group(2), tolerant=True)
             if lo <= hi:
                 try:
                     n = float(stored)
@@ -991,7 +977,7 @@ def _term_match_reason(
                 return None
             # lo > hi is not a usable range; fall through to a scoped value match.
         if numeric_ok:
-            qnum, snum = _as_number(value), _as_number(stored)
+            qnum, snum = to_float(value, tolerant=True), to_float(stored, tolerant=True)
             if qnum is not None and snum is not None:
                 # Numeric-coercible on both sides: exact equality, never substring, so
                 # `qty: 1` does not match 10 and `grade: 3` does not match 30.
@@ -1001,7 +987,7 @@ def _term_match_reason(
         return None
     m = _RANGE_RE.match(value)
     if m:
-        lo, hi = _as_number(m.group(1)), _as_number(m.group(2))
+        lo, hi = to_float(m.group(1), tolerant=True), to_float(m.group(2), tolerant=True)
         if lo <= hi:
             for f, n in _numeric_values(record):
                 if lo <= n <= hi:
@@ -1014,7 +1000,7 @@ def _term_match_reason(
     field = _text_match(record, value)
     if field is not None:
         return field, value
-    num = _as_number(value)
+    num = to_float(value, tolerant=True)
     if num is None:
         return None
     for f, n in _numeric_values(record):
@@ -1174,11 +1160,11 @@ def _list_value(flat: dict, price_list: str, currency: str) -> Decimal | None:
     Cost values at the lot total (recipe standard x qty when recipe-backed), else the
     cost list's unit price x quantity; every other list (derived lists included, which
     flatten_item resolves) is its unit price x quantity."""
-    lot_cost = coerce_price(flat.get("cost_total"))
+    lot_cost = to_float(flat.get("cost_total"), tolerant=True)
     if is_cost_list_name(price_list) and lot_cost is not None:
         return round_money(lot_cost, currency)
     unit = stored_price(flat, price_list)
-    qty = coerce_price(flat.get("quantity"))
+    qty = to_float(flat.get("quantity"), tolerant=True)
     if unit is None or qty is None:
         return None
     return round_money(to_decimal(unit) * to_decimal(qty), currency)
@@ -1212,16 +1198,16 @@ def result_aggregates(
     price_totals = {name: Decimal(0) for name in names}
     price_missing = {name: 0 for name in names}
     for r in result:
-        # coerce_price reads any stored amount as a finite number or None.
-        qty = coerce_price(r.get("quantity"))
+        # The tolerant reader reads any stored number as a finite number or None.
+        qty = to_float(r.get("quantity"), tolerant=True)
         if qty is not None:
             unit = str(r.get("sell_by") or "")
             quantity_by_unit[unit] = quantity_by_unit.get(unit, Decimal(0)) + to_decimal(qty)
-        weight = coerce_price(r.get("weight"))
+        weight = to_float(r.get("weight"), tolerant=True)
         if weight is not None:
             unit = str(r.get("weight_unit") or "")
             weight_by_unit[unit] = weight_by_unit.get(unit, Decimal(0)) + to_decimal(weight)
-        pieces = coerce_price(r.get("pieces"))
+        pieces = to_float(r.get("pieces"), tolerant=True)
         if pieces is not None:
             pieces_total = (pieces_total or Decimal(0)) + to_decimal(pieces)
         for name in names:
@@ -2707,7 +2693,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                     _new = _fc["new"] = _as_typed(_new)
                 except ValueError:
                     _new = ""
-            if _new is not None and coerce_price(_new) is None:
+            if _new is not None and to_float(_new, tolerant=True) is None:
                 raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number",
                                                               field=_field_name(_f, _price_lists)))
 
@@ -4374,7 +4360,7 @@ def _merged_prices(sources: list[Projection], price_lists: list[dict], currency:
     list_of = {k: pl["name"] for pl in price_lists if pl.get("name") for k in (pl["name"], price_key(pl["name"]))}
 
     def price(flat: dict, key: str) -> float | None:
-        return stored_price(flat, list_of[key]) if key in list_of else coerce_price(flat.get(key))
+        return stored_price(flat, list_of[key]) if key in list_of else to_float(flat.get(key), tolerant=True)
 
     keys = {price_key(list_of[k]) if k in list_of else k for flat, _ in flats for k in flat
             if k not in skip and not k.endswith("_price_total") and is_price_item_key(k, price_lists)}

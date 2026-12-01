@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient
-from celerp.connectors.util import money
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -42,6 +41,7 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
+from celerp.services.money import to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -265,8 +265,8 @@ class XeroConnector(ConnectorBase):
                     name=xero_item.get("Name") or sku,
                     description=xero_item.get("Description") or "",
                     sell_by="piece",
-                    sale_price=money((xero_item.get("SalesDetails") or {}).get("UnitPrice")),
-                    cost_price=money((xero_item.get("PurchaseDetails") or {}).get("UnitPrice")),
+                    sale_price=to_float((xero_item.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
+                    cost_price=to_float((xero_item.get("PurchaseDetails") or {}).get("UnitPrice"), tolerant=True),
                     idempotency_key=idempotency_key,
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
@@ -339,7 +339,7 @@ class XeroConnector(ConnectorBase):
             key=str(i["ItemID"]), product_id=str(i["ItemID"]), variation_id=None,
             sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
             description=i.get("Description"),
-            price=money((i.get("SalesDetails") or {}).get("UnitPrice")),
+            price=to_float((i.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
             modified=_xero_when(i.get("UpdatedDateUTC")),
         ) for i in items]
 
@@ -349,7 +349,7 @@ class XeroConnector(ConnectorBase):
             id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
             status=str(inv.get("Status") or "").lower(),
             created=_xero_when(inv.get("DateString") or inv.get("Date")),
-            total=money(inv.get("Total")), currency=inv.get("CurrencyCode"), posts=False,
+            total=to_float(inv.get("Total"), tolerant=True), currency=inv.get("CurrencyCode"), posts=False,
         ) for inv in invoices if inv.get("Type") == "ACCREC"]
 
     # -- Contacts --------------------------------------------------------------

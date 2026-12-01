@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import allocate_pro_rata, money_total, round_basis, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, round_basis, to_decimal, to_float, to_stored_float
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
@@ -64,7 +64,7 @@ from celerp.services.line_measures import check_sell_qty_fits_unit, validate_def
 from celerp.services.permissions import role_has_permission
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.pricing import (
-    coerce_price, derived_price_keys, get_price_config, is_cost_list_name, is_cost_price_type, is_derived, price_key,
+    derived_price_keys, get_price_config, is_cost_list_name, is_cost_price_type, is_derived, price_key,
     price_keys_in, resolve_price, stored_price,
 )
 from celerp.services.units import (
@@ -218,13 +218,13 @@ def replaced_price(state: dict, price_type: str) -> float | None:
     if price_type == "cost_total":
         return goods_basis(state)
     if price_type == "cost_price":
-        unit = coerce_price(state.get("cost_price"))
+        unit = to_float(state.get("cost_price"), tolerant=True)
         if unit is not None:
             return unit
-        basis, qty = goods_basis(state), coerce_price(state.get("quantity")) or 0
+        basis, qty = goods_basis(state), to_float(state.get("quantity"), tolerant=True) or 0
         return round(basis / qty, 10) if basis is not None and qty > 0 else None
     if is_cost_price_type(price_type):
-        return coerce_price(state.get(price_type))
+        return to_float(state.get(price_type), tolerant=True)
     return stored_price(state, price_type)
 
 

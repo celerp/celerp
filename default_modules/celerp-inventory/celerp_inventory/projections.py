@@ -5,10 +5,9 @@ from copy import deepcopy
 
 from celerp.accounting_roles import (
     CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD)
-from celerp.services.money import round_basis, to_decimal
+from celerp.services.money import round_basis, to_decimal, to_float
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
-from celerp.services.pricing import coerce_price
 
 # Maps old weight_unit abbreviations to new unit names
 _WEIGHT_UNIT_MAP: dict[str, str] = {
@@ -158,7 +157,7 @@ def _fold_legacy_category_fields(current: dict, written: dict) -> None:
                 attrs.pop(core, None)
         elif core != "weight":
             attrs[core] = value
-        elif (weight := coerce_price(value)) is not None:
+        elif (weight := to_float(value, tolerant=True)) is not None:
             current["weight"], current["weight_unit"] = weight, "gram"
         else:
             attrs[old] = value

@@ -596,14 +596,14 @@ class TestValidationGateHardening:
         assert out[0]["rounding"] == 5.0 and isinstance(out[0]["rounding"], float)
 
 
-class TestCoercePrice:
+class TestTolerantPriceReader:
     def test_garbage_reads_as_missing(self):
-        from celerp.services.pricing import coerce_price
+        from celerp.services.money import to_float
 
         for garbage in (None, True, False, "abc", "", [1], {}, float("nan"), float("inf"), "inf"):
-            assert coerce_price(garbage) is None, garbage
-        assert coerce_price("12.5") == 12.5
-        assert coerce_price(7) == 7.0
+            assert to_float(garbage, tolerant=True) is None, garbage
+        assert to_float("12.5", tolerant=True) == 12.5
+        assert to_float(7, tolerant=True) == 7.0
 
     def test_resolve_price_survives_garbage_state(self):
         assert resolve_price({"vip_price": "abc"}, "VIP") == 0.0

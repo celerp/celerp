@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import money_number, round_rate, to_decimal, typed_float
+from celerp.services.money import money_number, round_rate, to_decimal, to_float, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -47,22 +47,6 @@ ROUNDING_CHOICES: tuple[str, ...] = ("0.01", "0.05", "0.10", "0.50", "1", "5", "
 # through Decimal; unbounded values overflow its 28-digit context at read time, which would
 # turn one bad config into a failure on every item read.
 MAX_FACTOR: float = 1_000_000.0
-
-
-def coerce_price(value) -> float | None:
-    """A stored or submitted price-like value as a finite float, else None.
-
-    Booleans are not prices (json ``true`` would otherwise coerce to 1.0), and neither are
-    NaN/Infinity, integers too large for a float or text that is no money number: text is read
-    through money's one reader (money.money_number), so "12_50" or "1e3" is no price.
-    """
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        f = float(money_number(value) if isinstance(value, str) else value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return f if math.isfinite(f) else None
 
 
 def price_key(name: str) -> str:
@@ -137,10 +121,10 @@ def stored_price(item: dict, price_list: str) -> float | None:
     """The item's price on this list, or None when it has none. A non-numeric or
     non-finite stored value reads as missing; item state is not schema-validated,
     and one garbage value must not take down every read that prices items."""
-    val = coerce_price(item.get(price_list))
+    val = to_float(item.get(price_list), tolerant=True)
     if val is not None:
         return val
-    return coerce_price(item.get(price_key(price_list)))
+    return to_float(item.get(price_key(price_list)), tolerant=True)
 
 
 def round_half_up_to_increment(value: float, increment: float | None) -> float:
@@ -219,7 +203,7 @@ def validate_price_lists(price_lists: list[dict], base_name: str, base_explicit:
     def _valid_factor(v) -> bool:
         # Bool would pass float() but detonate as Decimal("True") at read time; the read
         # path evaluates through Decimal, so the gate must be at least as strict as it.
-        f = coerce_price(v)
+        f = to_float(v, tolerant=True)
         return f is not None and 0 < f <= MAX_FACTOR
 
     names = [str(pl.get("name", "")).strip() for pl in price_lists]
@@ -289,7 +273,7 @@ def normalized_price_lists(price_lists: list[dict]) -> list[dict]:
     typed (money.typed_float: text read by money's one reader, a JSON number as its token read),
     or refused naming the figure when a float would change it, so the config price_config_error
     judges is the one stored and the read path never re-parses text. A value that is no number
-    is kept as sent, so validation still refuses it. coerce_price stays the reader of what is
+    is kept as sent, so validation still refuses it. money.to_float(..., tolerant=True) stays the reader of what is
     already stored."""
     out = []
     for pl in price_lists:

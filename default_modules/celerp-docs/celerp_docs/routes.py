@@ -89,8 +89,8 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_stored_float
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, coerce_price, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
 from celerp_contacts.references import (
@@ -1080,12 +1080,12 @@ async def _assert_sales_line_price_permission(
         return
     price_config = None
     for idx, line in enumerate(incoming_lines):
-        incoming = coerce_price(line.get("unit_price"))
+        incoming = to_float(line.get("unit_price"), tolerant=True)
         if incoming is None:
             continue
         stored = (stored_by_idx or {}).get(idx)
         if stored is not None:
-            reference = coerce_price(stored.get("unit_price")) or 0.0
+            reference = to_float(stored.get("unit_price"), tolerant=True) or 0.0
         else:
             if price_config is None:
                 price_config = await get_price_config(session, company_id)

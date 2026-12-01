@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from celerp.services.line_measures import stored_sell_qty
-from celerp.services.pricing import coerce_price
+from celerp.services.money import to_float
 from celerp.services.units import _finer_than, _positive
 from celerp_accounting.routes import _parse_amount
 from celerp_accounting.statement_reader import _money as statement_money
@@ -17,7 +17,7 @@ HOSTILE = ["12_50", "1e3", "nan", "inf", "abc", "１２"]
 
 @pytest.mark.parametrize("text", HOSTILE)
 def test_hostile_text_is_no_number(text):
-    assert coerce_price(text) is None
+    assert to_float(text, tolerant=True) is None
     assert stored_sell_qty(text) is None
     assert _positive(text) is False
     assert _finer_than(text + "5", 0) is False
@@ -29,7 +29,7 @@ def test_hostile_text_is_no_number(text):
 
 
 def test_money_text_reads_as_written():
-    assert coerce_price("1,250.5") == 1250.5
+    assert to_float("1,250.5", tolerant=True) == 1250.5
     assert stored_sell_qty("1,250") == Decimal("1250")
     assert _positive("0.5") and _finer_than("0.125", 2)
     assert _parse_amount("1,250") == Decimal("1250")

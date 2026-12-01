@@ -22,7 +22,6 @@ import json
 from celerp.accounting_roles import catalog_refusal, refusal_detail
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
 from celerp.services.outbound_url import validate_public_base_url
-from celerp.connectors.util import money
 from celerp.connectors.images import _CERT_TAGS, pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -46,7 +45,7 @@ from celerp.modules.boundary import needs_modules
 from celerp.accounting_roles import Refused
 from decimal import Decimal
 
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 
 log = logging.getLogger(__name__)
 
@@ -242,7 +241,7 @@ class WooCommerceConnector(ConnectorBase):
             if order is not None:
                 names = {li.get("name") for li in order.get("line_items", []) if li.get("name")}
                 matches.append(
-                    abs(to_decimal(money(order.get("total"))) - to_decimal(record.get("total"))) < Decimal("0.005")
+                    abs(to_decimal(to_float(order.get("total"), tolerant=True)) - to_decimal(record.get("total"))) < Decimal("0.005")
                     and order.get("currency") == record.get("currency")
                     and names <= {li.get("name") for li in record.get("line_items") or []}
                 )
@@ -409,8 +408,8 @@ class WooCommerceConnector(ConnectorBase):
         incomplete: set[str] = set()
 
         def _price(raw: dict):
-            price = money(raw.get("regular_price"))
-            return price if price is not None else money(raw.get("price"))
+            price = to_float(raw.get("regular_price"), tolerant=True)
+            return price if price is not None else to_float(raw.get("price"), tolerant=True)
 
         for product in products:
             pid = str(product.get("id"))
@@ -478,7 +477,7 @@ class WooCommerceConnector(ConnectorBase):
         return [RemoteOrder(
             id=str(o.get("id")), number=str(o.get("number") or o.get("id")),
             status=str(o.get("status") or ""), created=_gmt(o.get("date_created_gmt")),
-            total=money(o.get("total")), currency=o.get("currency"),
+            total=to_float(o.get("total"), tolerant=True), currency=o.get("currency"),
             posts=str(o.get("status") or "") in WOOCOMMERCE_ISSUED_STATUSES,
         ) for o in orders]
 

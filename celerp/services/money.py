@@ -13,6 +13,7 @@ Usage pattern:
 """
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
@@ -117,18 +118,45 @@ def currency_dp(currency: str) -> int:
     return CURRENCY_DP.get(currency.upper(), DEFAULT_DP) if isinstance(currency, str) else DEFAULT_DP
 
 
-def to_decimal(v: _MoneyInput) -> Decimal:
-    """Safely coerce any numeric input to Decimal.
+def to_decimal(v: _MoneyInput, *, tolerant: bool = False) -> Decimal | None:
+    """Safely coerce any numeric input to Decimal: the one reader of a money value.
 
     Always use str() conversion for float inputs to avoid IEEE 754 representation
     errors (e.g. Decimal(38.6) produces 38.5999999... but Decimal('38.6') is exact).
     A missing or blank amount (None, "") reads as zero.
+
+    ``tolerant`` reads a stored value of any age that may be no number at all: None when it is
+    none (None, a bool, text that is no MONEY_NUMBER, a value that is no number type, or a
+    figure that is not finite), never an error.
     """
+    if tolerant:
+        if isinstance(v, bool) or not isinstance(v, (str, int, float, Decimal)):
+            return None
+        try:
+            d = money_number(v) if isinstance(v, str) else to_decimal(v)
+        except (ArithmeticError, TypeError, ValueError):
+            return None
+        return d if d is not None and d.is_finite() else None
     if isinstance(v, Decimal):
         return v
     if not v:
         return Decimal(0)
     return Decimal(str(v))
+
+
+def to_float(v: _MoneyInput, *, tolerant: bool = False) -> float | None:
+    """A money value as a float, for showing it or handing it to code that works in floats: the
+    one place a money value becomes a float outside storage (to_stored_float stores one). Never
+    work money out in the floats it returns; that is to_decimal's.
+
+    It reads like float(), raising TypeError or ValueError on what is no number. ``tolerant``
+    reads like to_decimal's tolerant mode: None for no number, and for a figure past the float
+    range."""
+    if not tolerant:
+        return float(v)
+    d = to_decimal(v, tolerant=True)
+    f = None if d is None else float(d)
+    return f if f is not None and math.isfinite(f) else None
 
 
 def round_money(v: _MoneyInput, currency: str) -> Decimal:
