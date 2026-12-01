@@ -221,21 +221,38 @@ def line_moves(line: dict) -> bool:
 AMOUNT_PREFIXES = ("", "fx_")
 
 
-def line_sides(line: Mapping) -> Mapping:
-    """A posted journal line as what it moves, each amount on its own side. An older release's
-    batch import could store a signed amount (a credit as a negative debit); such a pair, in the
-    books' currency or the line's own, is read as its net on the side it falls, so a copy of it
-    (a reversal, a void, a fund change, a sync) moves exactly what it posted. A line with no
+def line_sides(line: Mapping) -> list[Mapping]:
+    """A posted journal line as the lines that move what it moved, each amount on its own side.
+    An older release's batch import could store a signed amount (a credit as a negative debit);
+    such a pair, in the books' currency or the line's own, is read as its net on the side it
+    falls, so a copy of it (a reversal, a void, a fund change, a sync) moves exactly what it
+    posted. When a net is not an amount a stored float keeps (two stored figures can add to
+    one it does not), the line is kept as its two legs instead, the debit's and the credit's,
+    each a figure that was stored, so nothing it moved is rounded or refused. A line with no
     negative amount is returned as it is."""
-    out = None
+    signed = [prefix for prefix in AMOUNT_PREFIXES
+              if to_decimal(line.get(prefix + "debit") or 0) < 0 or to_decimal(line.get(prefix + "credit") or 0) < 0]
+    if not signed:
+        return [line]
+    nets = {prefix: to_decimal(line.get(prefix + "debit") or 0) - to_decimal(line.get(prefix + "credit") or 0)
+            for prefix in signed}
+    if all(_float_keeps(net) for net in nets.values()):
+        return [{**line, **{key: to_stored_float(max(amount, Decimal(0)), posted=True)
+                            for prefix, net in nets.items()
+                            for key, amount in ((prefix + "debit", net), (prefix + "credit", -net))}}]
+    return [leg for leg in (_leg(line, "debit", "credit"), _leg(line, "credit", "debit")) if line_moves(leg)]
+
+
+def _leg(line: Mapping, side: str, other: str) -> dict:
+    """The part of a signed line its ``side`` figures move (line_sides): each figure on ``side``
+    kept on it when positive, moved to ``other`` when negative, as stored."""
+    leg = dict(line)
     for prefix in AMOUNT_PREFIXES:
-        debit, credit = to_decimal(line.get(prefix + "debit") or 0), to_decimal(line.get(prefix + "credit") or 0)
-        if debit < 0 or credit < 0:
-            net = debit - credit
-            out = out or dict(line)
-            out[prefix + "debit"] = to_stored_float(max(net, Decimal(0)), posted=True)
-            out[prefix + "credit"] = to_stored_float(max(-net, Decimal(0)), posted=True)
-    return line if out is None else out
+        if prefix + side in line or prefix + other in line:
+            figure = to_decimal(line.get(prefix + side) or 0)
+            leg[prefix + side] = to_stored_float(max(figure, Decimal(0)), posted=True)
+            leg[prefix + other] = to_stored_float(max(-figure, Decimal(0)), posted=True)
+    return leg
 
 
 # ---------------------------------------------------------------------------

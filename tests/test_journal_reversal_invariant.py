@@ -304,18 +304,28 @@ def _signed(entry: dict) -> dict:
     return entry
 
 
+def _signed_legs(entry: dict) -> dict:
+    """A line an older release's batch import kept as two signed legs, each a stored figure,
+    whose net (123456789012345.01) no stored float keeps."""
+    side, other = ("debit", "credit") if entry.get("debit") else ("credit", "debit")
+    return {**entry, side: 123456789012345.0, other: -0.01}
+
+
 def _as_sides(figures: list[tuple]) -> list[tuple]:
-    """Each line as what it moves: a negative amount read on the opposite side."""
+    """Each line as what it moves: a negative amount read on the opposite side, the net on its
+    side when a stored float keeps it, else each leg as its own line."""
     out = []
     for d, c, fd, fc in figures:
-        if d < 0 or c < 0:
-            d, c = max(d - c, 0.0), max(c - d, 0.0)
-        out.append((d, c, fd, fc))
-    return out
+        net = Decimal(repr(d)) - Decimal(repr(c))
+        if (d >= 0 and c >= 0) or Decimal(repr(float(net))) == net:
+            out.append((max(d - c, 0.0), max(c - d, 0.0), fd, fc) if d < 0 or c < 0 else (d, c, fd, fc))
+        else:
+            out += [(max(d, 0.0), max(-d, 0.0), fd, fc), (max(-c, 0.0), max(c, 0.0), fd, fc)]
+    return sorted(out)
 
 
-_OLDER = [None, _against_euro, _signed]
-_OLDER_IDS = ["past-ceiling", "contradictory-direction", "signed-amount"]
+_OLDER = [None, _against_euro, _signed, _signed_legs]
+_OLDER_IDS = ["past-ceiling", "contradictory-direction", "signed-amount", "signed-legs-net-unkept"]
 
 
 @pytest.mark.parametrize("line", _OLDER, ids=_OLDER_IDS)

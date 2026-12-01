@@ -192,14 +192,15 @@ async def add_account(session: AsyncSession, company_id, code: str, name: str, a
 def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
     """What a journal line moves: its currency and rate, then its debit and credit in the books'
     currency and in its own (``swapped`` reads debit as credit, as a reversal writes it), each
-    amount on its side (line_sides)."""
+    amount on its side (line_sides: a line kept as two legs moves what they move together)."""
     from celerp.services.money import AMOUNT_PREFIXES, line_sides, to_decimal
 
-    line = line_sides(line)
+    legs = line_sides(line)
     sides = ("credit", "debit") if swapped else ("debit", "credit")
     rate = line.get("fx_rate")
     return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
-            *(to_decimal(line.get(prefix + side) or 0) for prefix in AMOUNT_PREFIXES for side in sides))
+            *(sum((to_decimal(leg.get(prefix + side) or 0) for leg in legs), Decimal(0))
+              for prefix in AMOUNT_PREFIXES for side in sides))
 
 
 async def posted_sources(session: AsyncSession, company_id, lines: list[Mapping]) -> dict[str, Mapping]:
@@ -289,14 +290,17 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     # at all is refused, as it would post nothing.
     given = {"debit": Decimal(0), "credit": Decimal(0)}
     kept = {"debit": Decimal(0), "credit": Decimal(0)}
-    for index, (entry, copy) in enumerate(zip(entries, copies)):
-        # A restored line or a copy of a posted one is what was posted; a person's line is judged.
+    # A restored line or a copy of a posted one is what was posted, each amount on its side
+    # (money.line_sides, which keeps it as two legs when its net is no amount a float keeps);
+    # a person's line is judged.
+    held = [(leg, copy) for entry, copy in zip(entries, copies)
+            for leg in ([entry] if not (restored or copy) else money.line_sides(entry))]
+    entries[:] = [leg for leg, _ in held]
+    for index, (entry, copy) in enumerate(held):
         judged = not (restored or copy)
         where = catalog_refusal("acct.field_line", n=index + 1)
         if judged:
             _judge_line_rate(entry, base, where)
-        else:
-            entry.update(money.line_sides(entry))
         amounts = {(prefix, side): to_decimal(entry[prefix + side])
                    for prefix in money.AMOUNT_PREFIXES for side in kept if entry.get(prefix + side) is not None}
         if any(amount < 0 for amount in amounts.values()):

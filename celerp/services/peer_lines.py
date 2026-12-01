@@ -308,12 +308,12 @@ def copy_posted_lines(entry_id: str, entries: list, *, reverse: bool) -> list[di
     naming a contact carries the gift classification it posted with (journal_accounts.
     _stamp_named_gifts), False when it posted without one, so no copy is classified again."""
     out = []
-    for line in entries or []:
-        if isinstance(line, dict):
-            line = line_sides(line)  # what it moved, each amount on its side
-            copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
-            gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
-            out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id})
+    for posted in entries or []:
+        if isinstance(posted, dict):
+            for line in line_sides(posted):  # what it moved, each amount on its side
+                copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
+                gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
+                out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id})
     return out
 
 

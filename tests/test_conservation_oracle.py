@@ -4,7 +4,7 @@
 sub-cent and signed-historical journal lines, run through the sealed boundaries a fund split
 (journal_accounts.split_lines_by_fund/_fund_parts/require_conserved), a copy or reversal
 (peer_lines.copy_posted_lines/money.line_sides) and the peer wire format
-(peer_journals.transport_lines/_amount) each touch, asserts that none of them changes what a
+(peer_journals.transport_lines/_amounts) each touch, asserts that none of them changes what a
 line moves, per currency, measured independently of the primitives under test. Reused instead
 of a second generator: the historical/current split mirrors the signed-amount shapes
 line_sides already normalizes (round 32/33), and allocate_pro_rata's own residue rule
@@ -22,7 +22,7 @@ from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLL
 from celerp.models.projections import Projection
 from celerp.services import peer_journals
 from celerp.services.journal_accounts import normalize_journal_entry, split_lines_by_fund
-from celerp.services.money import to_decimal, to_stored_float
+from celerp.services.money import line_sides, to_decimal, to_stored_float
 from celerp.services.peer_lines import copy_posted_lines
 
 BASES = ("USD", "EUR", "JPY")
@@ -38,18 +38,34 @@ def _figure(rng: random.Random) -> Decimal:
     return Decimal(cents) / 100 + Decimal(extra) / 10_000
 
 
-def _line(rng: random.Random, base: str, foreign: str | None, historical: bool) -> dict:
-    """A journal line moving ``base`` and, when ``foreign`` is given, that currency too. An
-    older release's batch import could store a signed amount on one side (``historical``);
-    a current one keeps each amount on the side it moves (money.line_sides)."""
-    net = _figure(rng)
-    line = {"account": "6000", "debit": to_stored_float(net if historical else max(net, Decimal(0))),
-            "credit": to_stored_float(Decimal(0) if historical else max(-net, Decimal(0)))}
+def _signed_figure(rng: random.Random) -> Decimal:
+    """A figure an older release could store on either side, either sign: often trillions of
+    whole units, where a stored float keeps no finer than about a thousandth, so with a sub-cent
+    figure on the other side the two add up to a net no stored float keeps (money.line_sides then
+    keeps the two legs)."""
+    if rng.random() < 0.5:
+        return _figure(rng)
+    return rng.choice((1, -1)) * Decimal(rng.randint(10 ** 12, 9 * 10 ** 12))
+
+
+def _sides(rng: random.Random, net: Decimal, shape: str) -> tuple[float, float]:
+    """A debit and a credit: ``current`` keeps the net on its side, ``one-sided`` stores it signed
+    on the debit (an older batch import), ``two-legs`` stores a signed figure on each side."""
+    if shape == "current":
+        return to_stored_float(max(net, Decimal(0))), to_stored_float(max(-net, Decimal(0)))
+    if shape == "one-sided":
+        return to_stored_float(net), 0.0
+    return (to_stored_float(_signed_figure(rng), posted=True), to_stored_float(_signed_figure(rng), posted=True))
+
+
+def _line(rng: random.Random, base: str, foreign: str | None, shape: str) -> dict:
+    """A journal line moving ``base`` and, when ``foreign`` is given, that currency too, its
+    amounts stored as ``shape`` (_sides) says."""
+    line = {"account": "6000"}
+    line["debit"], line["credit"] = _sides(rng, _figure(rng), shape)
     if foreign:
-        fx_net = _figure(rng)
         line["fx_currency"] = foreign
-        line["fx_debit"] = to_stored_float(fx_net if historical else max(fx_net, Decimal(0)))
-        line["fx_credit"] = to_stored_float(Decimal(0) if historical else max(-fx_net, Decimal(0)))
+        line["fx_debit"], line["fx_credit"] = _sides(rng, _figure(rng), shape)
     return line
 
 
@@ -67,7 +83,7 @@ def _moved(lines: list[dict], base: str) -> dict[str, Decimal]:
     return moved
 
 
-@pytest.mark.parametrize("historical", [False, True])
+@pytest.mark.parametrize("historical", ["current", "one-sided", "two-legs"])
 @pytest.mark.parametrize("seed", range(400))
 def test_a_lines_money_is_conserved_through_fund_split_copy_and_peer_transport(seed, historical):
     rng = random.Random(seed)
@@ -75,6 +91,13 @@ def test_a_lines_money_is_conserved_through_fund_split_copy_and_peer_transport(s
     foreign = rng.choice([c for c in BASES if c != base]) if rng.random() < 0.6 else None
     line = _line(rng, base, foreign, historical)
     before = _moved([line], base)
+
+    legs = line_sides(line)
+    assert _moved(legs, base) == before, (seed, historical, "sides")
+    for leg in legs:
+        for key in ("debit", "credit", "fx_debit", "fx_credit"):
+            if leg.get(key) is not None:
+                assert leg[key] >= 0 and to_stored_float(to_decimal(leg[key]), posted=True) == leg[key], (seed, key)
 
     shares = [(rng.choice(FUNDS), Decimal(rng.randint(1, 9))) for _ in range(rng.randint(1, 4))]
     parts = split_lines_by_fund([line], shares, base)
@@ -87,9 +110,9 @@ def test_a_lines_money_is_conserved_through_fund_split_copy_and_peer_transport(s
 
     wire = peer_journals.transport_lines(forward)
     assert _moved(wire, base) == before, (seed, historical, "transport")
-    side, amount = peer_journals._amount(line)
-    net = before.get(base, Decimal(0))
-    assert (side, amount) == (("Dr", net) if net >= 0 else ("Cr", -net)), (seed, historical, "amount")
+    shown = peer_journals._amounts(line)
+    assert sum(amount if side == "Dr" else -amount for side, amount in shown) == before.get(base, Decimal(0)), (
+        seed, historical, "amounts")
 
 
 @pytest.mark.parametrize("seed", range(400))

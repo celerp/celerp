@@ -34,7 +34,7 @@ from celerp.services import journal_reversals, peer_access, peer_accounts, peer_
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.je_keys import je_void_data
-from celerp.services.money import line_sides
+from celerp.services.money import line_sides, to_decimal
 from celerp.services.peer_lines import copied_header, copy_posted_lines
 from celerp.services.posting_readiness import account_names
 from ui.i18n import available_langs, date_text, t
@@ -72,10 +72,12 @@ def _day(value) -> date | None:
         return None
 
 
-def _amount(line: dict) -> tuple[str, Decimal]:
-    line = line_sides(line)
-    debit = Decimal(str(line.get("debit") or 0))
-    return ("Dr", debit) if debit else ("Cr", Decimal(str(line.get("credit") or 0)))
+def _amounts(line: dict) -> list[tuple[str, Decimal]]:
+    """The side and amount of each figure the line moves (line_sides), a line moving nothing
+    read as Cr 0."""
+    return [(side, amount) for leg in line_sides(line)
+            for side, key in (("Dr", "debit"), ("Cr", "credit")) if (amount := to_decimal(leg.get(key) or 0))
+            ] or [("Cr", Decimal(0))]
 
 
 async def _names(session: AsyncSession, company_id: uuid.UUID, entries: list[dict]) -> dict[str, str]:
@@ -87,9 +89,9 @@ def _lines_text(entries: list[dict], names: dict[str, str]) -> str:
     "6500 Audit fees Dr 125.00; 6200 Accruals Cr 125.00"."""
     out = []
     for line in entries:
-        code, (side, amount) = line.get("account"), _amount(line)
+        code = line.get("account")
         account = code if names[code] == code else f"{code} {names[code]}"
-        out.append(f"{account} {side} {amount.quantize(Decimal('0.01'))}")
+        out += [f"{account} {side} {amount.quantize(Decimal('0.01'))}" for side, amount in _amounts(line)]
     return "; ".join(out)
 
 
@@ -440,8 +442,8 @@ async def receive_journal(session: AsyncSession, *, grant, source_entity_id: str
         # whatever the client's accounts and roles are now.
         reversed_state = origin or await _firm_journal(session, company_id, reverses) or {}
         entries = copy_posted_lines(reverses, reversed_state.get("entries"), reverse=True)
-        if sorted(_amount(e) for e in entries) != sorted(
-                _amount(line.model_dump()) for line in journal.entries):
+        if sorted(leg for e in entries for leg in _amounts(e)) != sorted(
+                leg for line in journal.entries for leg in _amounts(line.model_dump())):
             raise HTTPException(409, "The reversal does not match the journal it reverses.")
     else:
         entries = await _client_lines(session, grant, journal)
