@@ -1112,6 +1112,37 @@ async def test_refused_unlinked_payment_stays_listed(stripe_company):
 
 
 
+@pytest.mark.parametrize("paused_by", ["relay_recovery_pending", "relay_generation_stale", "local_restore"])
+async def test_stripe_payment_import_waits_for_a_system_recovery(stripe_company, monkeypatch, paused_by):
+    """A payment import carries the installation's payment generation, as every new payment
+    does. While a System Recovery restore is unconfirmed (here, or as the relay answers it)
+    the run fails and keeps the last list: the payment is never listed for a person, and
+    the next run imports it."""
+    from celerp.services import payments
+    co = stripe_company
+    await turned_on(co)
+    pay = {"id": "pi_wait", "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    if paused_by == "local_restore":
+        async def paused() -> int:
+            raise payments.CheckoutPaused
+        monkeypatch.setattr("celerp.connectors.stripe.checkout_generation", paused)
+    else:
+        code = paused_by.removeprefix("relay_")
+        co.relay.adopt_answer["pi_wait"] = httpx.Response(409, json={"detail": {"code": code, "message": code}})
+    failed = await sync(co)
+    assert not failed.ok and failed.attention is None, (failed.errors, failed.attention)
+    assert failed.errors == ["Stripe payments wait until Celerp Connect confirms a System Recovery restore."]
+    assert [a["object_id"] for a in co.relay.adopted] == ([] if paused_by == "local_restore" else ["pi_wait"])
+    monkeypatch.setattr("celerp.connectors.stripe.checkout_generation", payments.checkout_generation)
+    co.relay.adopt_answer.pop("pi_wait", None)
+    done = await sync(co)
+    assert done.ok and not done.attention, done.attention
+    assert co.relay.adopted[-1]["object_id"] == "pi_wait" and co.relay.adopted[-1]["generation"] == 0
+
+
 async def test_stripe_change_to_an_invoice_from_before_import_from_imports_nothing(stripe_company):
     # Import-from bounds what Stripe sync brings in: an invoice created before it stays out
     # when Stripe later pays or edits it, and one created after it still follows its changes.

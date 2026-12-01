@@ -33,6 +33,7 @@ from celerp.connectors.base import (
 )
 from celerp.connectors.http import RateLimitedClient
 from celerp.modules.boundary import ModuleOff, needs_modules
+from celerp.services.payments import CheckoutPaused, checkout_generation
 
 log = logging.getLogger(__name__)
 
@@ -185,10 +186,16 @@ def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
     return int(obj.get("created") or 0) >= orders_from.timestamp()
 
 
-def _failed(result: SyncResult, exc: httpx.HTTPError) -> SyncResult:
-    """A relay or Stripe failure fails the run. It produced no attention list (None), so the
-    last run's list stands and is retried by the next run that reads Stripe."""
-    result.errors = [f"Stripe API error: {exc}"]
+_PAUSED = "Stripe payments wait until Celerp Connect confirms a System Recovery restore."
+# The relay's adopt refusals that mean the installation's payments are paused for a restore.
+_ADOPT_PAUSED = frozenset({"recovery_pending", "generation_stale"})
+
+
+def _failed(result: SyncResult, exc: httpx.HTTPError | CheckoutPaused) -> SyncResult:
+    """A relay or Stripe failure, or payments paused for a System Recovery restore, fails
+    the run. It produced no attention list (None), so the last run's list stands and is
+    retried by the next run."""
+    result.errors = [_PAUSED if isinstance(exc, CheckoutPaused) else f"Stripe API error: {exc}"]
     result.attention = None
     return result
 
@@ -342,13 +349,19 @@ class StripeConnector(ConnectorBase):
                      entity_id: str | None, books: dict, result: SyncResult) -> None:
         """Ask the relay to record the payments Stripe holds for one invoice (or one payment
         that pays no invoice); the relay delivers them as it delivers every card payment.
-        A refusal a person must act on is listed; a relay or Stripe failure raises."""
+        It carries the installation's payment generation, as every new payment does. A
+        refusal a person must act on is listed; a relay or Stripe failure raises, and so does
+        CheckoutPaused while a System Recovery restore is unconfirmed (never listed)."""
+        generation = await checkout_generation()
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             resp = await client.post(_relay("adopt"), headers=_headers(), json={
-                "object_id": object_id, "company_id": company_id, "entity_id": entity_id, "context": books})
+                "object_id": object_id, "company_id": company_id, "entity_id": entity_id,
+                "generation": generation, "context": books})
         if resp.status_code == 409:
             detail = _detail(resp)
             code = detail.get("code")
+            if code in _ADOPT_PAUSED:
+                raise CheckoutPaused
             if code not in _ADOPT_DONE:
                 result.attention.append({"id": object_id, "label": label, "reason": (
                     catalog_refusal(_ADOPT_REFUSED[code]) if code in _ADOPT_REFUSED
@@ -492,7 +505,7 @@ class StripeConnector(ConnectorBase):
             for payment in await self._list("unlinked_payments", start or orders_from):
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, result)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, CheckoutPaused) as exc:
             return _failed(result, exc)
         self._carried(result, attention, seen)
         return result
