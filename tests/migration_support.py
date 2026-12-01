@@ -10,6 +10,7 @@ JSON description of the source it pretends to be.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -581,3 +582,36 @@ async def migrate_as_owner(client, owner_token: str, spec: dict | None = None,
                           json={"scan_token": scan_token, "company_name": company_name, "timezone": "UTC"})
     assert r.status_code == 201, r.text
     return r.json()["run_id"]
+
+
+class Interrupted(BaseException):
+    """The process stopping mid-step (a shutdown, a crash): not a refusal."""
+
+
+def interrupt_after(monkeypatch, module, name: str, when=lambda *a, **k: True, before: bool = False) -> None:
+    """Stop the process once, right after (or before) `module.name` runs with arguments `when` accepts."""
+    real, fired = getattr(module, name), []
+
+    def hit(*args, **kwargs) -> bool:
+        if fired or not when(*args, **kwargs):
+            return False
+        fired.append(name)
+        return True
+
+    if asyncio.iscoroutinefunction(real):
+        async def wrapped(*args, **kwargs):
+            if before and hit(*args, **kwargs):
+                raise Interrupted
+            out = await real(*args, **kwargs)
+            if not before and hit(*args, **kwargs):
+                raise Interrupted
+            return out
+    else:
+        def wrapped(*args, **kwargs):
+            if before and hit(*args, **kwargs):
+                raise Interrupted
+            out = real(*args, **kwargs)
+            if not before and hit(*args, **kwargs):
+                raise Interrupted
+            return out
+    monkeypatch.setattr(module, name, wrapped)

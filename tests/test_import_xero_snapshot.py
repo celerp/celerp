@@ -30,7 +30,7 @@ from sqlalchemy import select
 from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
-from migration_support import FakeAdapter, assert_rebuilds_from_ledger, auth, count, maker, multipart, real_client, real_engine  # noqa: F401
+from migration_support import FakeAdapter, Interrupted, assert_rebuilds_from_ledger, auth, count, interrupt_after, maker, multipart, real_client, real_engine  # noqa: F401
 from shipped_sources import shipped_sources, ui_sources
 from test_company_reset_migration import _basic, _companyless
 from ui.i18n import refusal_text, t
@@ -736,6 +736,47 @@ async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_cl
     assert done["status"] == "done"
     assert store.load_scan(done["scan_token"], owner=("start_company", boss)).adapter_key == "xero"
     assert await count(real_engine, "notifications") == 0
+
+
+def _named(name: str):
+    return lambda *args, **kwargs: any(getattr(a, "name", a) == name for a in (*args, *kwargs.values()))
+
+
+@pytest.mark.parametrize("boundary", ["Xero access closed", "snapshot file written", "file moved into the scan",
+                                      "file being inspected", "scan recorded", "pages deleted",
+                                      "scan opened", "notice written"])
+async def test_xero_snapshot_finish_survives_an_interruption_at_every_step(
+        real_engine, real_client, relay, data_dir, books, monkeypatch, boundary):
+    """The process stopping at any step of finishing a read leaves what the next round
+    completes: the read ends done with its one scan and one notice, nothing read again."""
+    from celerp.models.notification import Notification
+    from celerp.notifications import service as notices
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    snapshot_file = fetching.SNAPSHOT_FILE
+    {"Xero access closed": lambda: interrupt_after(monkeypatch, fetching, "close_at_relay"),
+     "snapshot file written": lambda: interrupt_after(monkeypatch, store, "write_part", _named(snapshot_file)),
+     "file moved into the scan": lambda: interrupt_after(monkeypatch, store, "file_sha256", before=True),
+     "file being inspected": lambda: interrupt_after(monkeypatch, store, "_inspect", before=True),
+     "scan recorded": lambda: interrupt_after(monkeypatch, store, "_write_json", _named("scan.json")),
+     "pages deleted": lambda: interrupt_after(monkeypatch, store, "_discard", _named("parts")),
+     "scan opened": lambda: interrupt_after(monkeypatch, store, "scan_reserved"),
+     "notice written": lambda: interrupt_after(monkeypatch, notices, "create_keyed")}[boundary]()
+    now = datetime.now(timezone.utc)
+    with pytest.raises(Interrupted):
+        for step in range(60):
+            await _advance(fetch_id, now + timedelta(minutes=10 * step))
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(days=1))
+    assert done["status"] == "done" and not done["error"] and done["scan_token"], (boundary, done)
+    scan = store.load_scan(done["scan_token"], owner=("user", boss))
+    assert scan.adapter_key == "xero" and [a.original_name for a in scan.artifacts] == [snapshot_file]
+    assert len(_snapshot_files(data_dir)) == 1, boundary
+    assert relay.reads == _every_read(books, now.date()), boundary
+    async with maker(real_engine)() as s:
+        sent = (await s.scalars(select(Notification).where(Notification.company_id == co))).all()
+    assert [n.i18n["title"] for n in sent] == ["notice.xero_snapshot_fetched.title"], boundary
 
 
 # ── Ending a fetch ───────────────────────────────────────────────────────────

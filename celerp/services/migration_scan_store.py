@@ -450,27 +450,34 @@ def _new_directory() -> tuple[str, Path]:
 async def _store_scan(token: str, directory: Path, artifacts: ArtifactSet, chosen: SourceAdapter | None, *,
                       owner: ScanOwner, fetched: bool) -> ScanSession:
     """Recognise and inspect the stored file and record the scan; the directory goes on any refusal."""
-    root = _scans_root()
     try:
-        adapter = _recognise(artifacts, chosen, fetched=fetched)
-        result = await _inspect(adapter, artifacts)
-        previous = [] if owner[0] == SEVERAL else [t for t in _owned_tokens(owner) if t != token]
-        expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
-        try:
-            _write_json(directory / "scan.json", {
-                "owner": owner_json(owner),
-                "adapter_key": adapter.key,
-                "artifacts": [{"original_name": a.original_name, "stored_name": a.path.name,
-                               "size_bytes": a.size_bytes, "sha256": a.sha256} for a in artifacts],
-                "expires_at": expires_at,
-                "scan": _scan_json(result),
-                "decisions": None,
-            })
-        except OSError as exc:
-            raise ScanStoreError(500, t(STORE_FAILED)) from exc
+        return await _record_scan(token, directory, artifacts, chosen, owner=owner, fetched=fetched)
     except BaseException:
         _discard(directory)
         raise
+
+
+async def _record_scan(token: str, directory: Path, artifacts: ArtifactSet, chosen: SourceAdapter | None, *,
+                       owner: ScanOwner, fetched: bool) -> ScanSession:
+    """Recognise and inspect the stored file and record the scan (``scan.json``, written last),
+    then let the owner's earlier scans go. The caller decides what a refusal leaves behind."""
+    root = _scans_root()
+    adapter = _recognise(artifacts, chosen, fetched=fetched)
+    result = await _inspect(adapter, artifacts)
+    previous = [] if owner[0] == SEVERAL else [t for t in _owned_tokens(owner) if t != token]
+    expires_at = _now() + (SEVERAL_TTL_SECONDS if owner[0] == SEVERAL else SCAN_TTL_SECONDS)
+    try:
+        _write_json(directory / "scan.json", {
+            "owner": owner_json(owner),
+            "adapter_key": adapter.key,
+            "artifacts": [{"original_name": a.original_name, "stored_name": a.path.name,
+                           "size_bytes": a.size_bytes, "sha256": a.sha256} for a in artifacts],
+            "expires_at": expires_at,
+            "scan": _scan_json(result),
+            "decisions": None,
+        })
+    except OSError as exc:
+        raise ScanStoreError(500, t(STORE_FAILED)) from exc
     for old in previous:
         _discard(root / old)
     expires = datetime.fromtimestamp(expires_at, timezone.utc)
@@ -542,21 +549,46 @@ def read_parts(token: str, *, owner: ScanOwner) -> dict[str, bytes]:
         raise ScanStoreError(500, t(STORE_FAILED)) from exc
 
 
+def recorded(token: str, *, owner: ScanOwner) -> bool:
+    """Whether the reserved scan under *token* has been recorded as *owner*'s scan."""
+    try:
+        return owner_json(scan_owner(token)) == owner_json(owner)
+    except ScanStoreError:
+        return False
+
+
+def _release(directory: Path) -> None:
+    """Drop what a recorded reserved scan no longer needs: its parts and its reservation."""
+    _discard(directory / _PARTS)
+    (directory / _RESERVED).unlink(missing_ok=True)
+
+
 async def scan_reserved(token: str, name: str, *, owner: ScanOwner) -> ScanSession:
     """Scan the part *name* of a reserved scan as a fetched file, under the same token;
-    the other parts go. A refused file leaves nothing behind."""
+    the other parts go. A refused file leaves nothing behind. Every step can be taken
+    again, so a finish interrupted anywhere completes on the next attempt: the reservation
+    and the parts stay until the scan is recorded, and once it is, this returns that scan."""
+    if recorded(token, owner=owner):
+        session = load_scan(token, owner=owner)
+        _release(_directory(token))
+        return session
     directory = _reserved(token, owner)
     source = directory / _PARTS / _sanitize_name(name)
     stored = directory / "artifact-1"
     try:
-        os.replace(source, stored)
+        if source.exists():  # an interrupted attempt may have moved it already
+            os.replace(source, stored)
         artifact = Artifact(stored, source.name, stored.stat().st_size, file_sha256(stored))
-        _discard(directory / _PARTS)
-        (directory / _RESERVED).unlink()
     except OSError as exc:
         _discard(directory)
         raise ScanStoreError(500, t(STORE_FAILED)) from exc
-    return await _store_scan(token, directory, [artifact], None, owner=owner, fetched=True)
+    try:
+        session = await _record_scan(token, directory, [artifact], None, owner=owner, fetched=True)
+    except Exception:
+        _discard(directory)  # refused; an interruption (not an Exception) keeps it for the next attempt
+        raise
+    _release(directory)
+    return session
 
 
 @dataclass(frozen=True)

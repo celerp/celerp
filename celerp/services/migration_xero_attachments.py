@@ -454,11 +454,16 @@ class _Fetch:
 
     async def save(self, **values) -> bool:
         async with _maker()() as s:
-            result = await s.execute(update(MigrationAttachmentFetch).where(
-                MigrationAttachmentFetch.id == self.row_id, MigrationAttachmentFetch.operation_id == self.operation,
-                MigrationAttachmentFetch.status.in_(LIVE)).values(**values))
+            saved = await self._update(s, values)
             await s.commit()
-            return result.rowcount == 1
+            return saved
+
+    async def _update(self, s: AsyncSession, values: dict) -> bool:
+        """Write *values* in *s* while this operation is still live; whether it was."""
+        result = await s.execute(update(MigrationAttachmentFetch).where(
+            MigrationAttachmentFetch.id == self.row_id, MigrationAttachmentFetch.operation_id == self.operation,
+            MigrationAttachmentFetch.status.in_(LIVE)).values(**values))
+        return result.rowcount == 1
 
     async def still_live(self) -> bool:
         async with _maker()() as s:
@@ -579,8 +584,7 @@ class _Fetch:
             self.progress.update(kind=kind_index, page=page)
             if not await self.save(progress=self.progress, next_attempt_at=None):
                 return
-        if await self.save(status="done", error="", next_attempt_at=None):
-            await self.finished()
+        await self.finished()
 
     def _params(self, resource: str, value) -> dict | None:
         """The parameters of the read at cursor *value*, or None when the resource is read."""
@@ -676,7 +680,27 @@ class _Fetch:
 
     async def finish_snapshot(self) -> None:
         """Every page read: close the Xero access, assemble xero-snapshot.json from the
-        stored pages and scan it under the reserved token."""
+        stored pages and scan it under the reserved token. Each step can be taken again:
+        a finish interrupted after the scan was recorded opens that scan, and the fetch
+        is marked done in the same transaction as its notice."""
+        if not store.recorded(self.scan_token, owner=self.scan_owner):
+            await self.assemble_snapshot()
+        try:
+            await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
+        except store.ScanStoreError as exc:
+            await self.fail(refusal_text(exc.detail))
+        async with _maker()() as s:
+            done = await self._update(s, {"status": "done", "error": "", "next_attempt_at": None})
+            if done and self.company_id is not None:
+                await notification_service.create_keyed(
+                    s, self.company_id, "system", "notice.xero_snapshot_fetched",
+                    {"organisation": self.organisation}, action_url="/setup/new-company")
+            await s.commit()
+        if not done:
+            store.delete_scan(self.scan_token)
+
+    async def assemble_snapshot(self) -> None:
+        """Close the Xero access and write xero-snapshot.json from the stored pages."""
         await close_at_relay(self.cloud_id)
         try:
             parts = store.read_parts(self.scan_token, owner=self.scan_owner)
@@ -699,19 +723,6 @@ class _Fetch:
             "progress": {r: len(p) for r, p in pages.items()}, "pages": pages,
             "fiscal_year_start": self.progress.get("fiscal_year_start"),
             "unreadable": self.progress.get("unreadable", [])})
-        try:
-            await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
-        except store.ScanStoreError as exc:
-            await self.fail(refusal_text(exc.detail))
-        if not await self.save(status="done", error="", next_attempt_at=None):
-            store.delete_scan(self.scan_token)
-            return
-        if self.company_id is not None:
-            async with _maker()() as s:
-                await notification_service.create_keyed(
-                    s, self.company_id, "system", "notice.xero_snapshot_fetched",
-                    {"organisation": self.organisation}, action_url="/setup/new-company")
-                await s.commit()
 
     async def page(self, kind: str, rows: list[dict]) -> dict:
         """Attach the files of one page of documents. A page interrupted part way is read
@@ -814,14 +825,19 @@ class _Fetch:
         return None
 
     async def finished(self) -> None:
-        await close_at_relay(self.cloud_id)
+        """Mark the fetch done in the same transaction as its notice, so a round interrupted
+        here ends it on the next round with exactly one notice; then close the Xero access."""
         async with _maker()() as s:
-            await notification_service.create_keyed(
-                s, self.company_id, "system", "notice.xero_attachments_fetched",
-                {"attached": self.progress.get("attached", 0), "total": self.progress.get("total", 0),
-                 "organisation": self.organisation},
-                action_url=f"/migrations/{self.run_id}")
+            done = await self._update(s, {"status": "done", "error": "", "next_attempt_at": None})
+            if done:
+                await notification_service.create_keyed(
+                    s, self.company_id, "system", "notice.xero_attachments_fetched",
+                    {"attached": self.progress.get("attached", 0), "total": self.progress.get("total", 0),
+                     "organisation": self.organisation},
+                    action_url=f"/migrations/{self.run_id}")
             await s.commit()
+        if done:
+            await close_at_relay(self.cloud_id)
 
 
 def _part_name(resource: str, n: int) -> str:

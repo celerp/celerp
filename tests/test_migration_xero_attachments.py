@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from company_backup_support import token
 from fixtures.xero_snapshot import build
-from migration_support import auth, load_run, maker, real_client, real_engine  # noqa: F401
+from migration_support import Interrupted, auth, interrupt_after, load_run, maker, real_client, real_engine  # noqa: F401
 from test_migration_e2e import migrate_set
 from ui.i18n import refusal_text, t
 
@@ -322,6 +322,25 @@ async def _fetch_from(client, run, headers, relay, organisation: str, tenant_id:
     if confirm.status_code == 200:
         await _advance(run)
     return (await client.get(base, headers=headers)).json()
+
+
+async def test_a_fetch_interrupted_as_it_ends_still_sends_its_notice(real_engine, real_client, relay, monkeypatch,
+                                                                     tmp_path):
+    """The process stopping as a fetch ends leaves it to end on the next round: the fetch
+    is marked done in the same transaction as its notice, so the owner gets exactly one."""
+    from celerp.models.notification import Notification
+    from celerp.notifications import service as notices
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    interrupt_after(monkeypatch, notices, "create_keyed")
+    with pytest.raises(Interrupted):
+        await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
+    base = f"/migrations/{run.id}/xero-attachments"
+    assert (await real_client.get(base, headers=headers)).json()["status"] == "fetching"
+    await _advance(run)
+    assert (await real_client.get(base, headers=headers)).json()["status"] == "done"
+    async with maker(real_engine)() as s:
+        sent = (await s.scalars(select(Notification))).all()
+    assert [n.i18n["title"] for n in sent] == ["notice.xero_attachments_fetched.title"]
 
 
 async def test_confirm_and_stop_act_only_on_the_organisation_reviewed(real_engine, real_client, relay, monkeypatch,
