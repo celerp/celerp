@@ -62,7 +62,7 @@ from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBAC
 from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
-from celerp.services.money import currency_dp, rate_dp
+from celerp.services.money import currency_dp, rate_dp, to_decimal
 from celerp.services.lot_origin import is_draft
 from celerp.output.doc_print import fmt_rate, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
@@ -1412,7 +1412,7 @@ async def _cost_correction_toast(token: str, results: list[dict]) -> dict:
             pass  # the amount still reads correctly without its symbol
     parts = [
         t("inventory.cogs_adjusted", doc=a.get("doc_number") or EMPTY,
-          amount=("-" if float(a.get("amount") or 0) < 0 else "+") + fmt_money(abs(float(a.get("amount") or 0)), currency))
+          amount=("-" if to_decimal(a.get("amount")) < 0 else "+") + fmt_money(abs(to_decimal(a.get("amount"))), currency))
         for a in adjusted
     ]
     if unposted:

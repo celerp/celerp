@@ -20,6 +20,7 @@ from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
+from celerp.services.money import books_currency, money_total
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -80,8 +81,9 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
 
     _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
     revenue_docs = [d for d in docs if d.state.get("doc_type") == "invoice" and d.state.get("status") in _REVENUE_STATUSES]
-    revenue_mtd = sum(float(d.state.get("total", 0) or 0) for d in revenue_docs if _doc_month(d) == month_prefix)
-    revenue_ytd = sum(float(d.state.get("total", 0) or 0) for d in revenue_docs if _doc_month(d).startswith(year_prefix))
+    books = books_currency(settings)
+    revenue_mtd = float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix), books))
+    revenue_ytd = float(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix)), books))
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
     # for the dashboard line chart. Months with no invoices show as 0 so the axis stays continuous.
@@ -93,11 +95,11 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         return f"{y:04d}-{m:02d}"
 
     trend_months = [_month_minus(n) for n in range(5, -1, -1)]
-    rev_by_month: dict[str, float] = {}
+    rev_by_month: dict[str, list] = {}
     for d in revenue_docs:
         mk = _doc_month(d)
-        rev_by_month[mk] = rev_by_month.get(mk, 0.0) + float(d.state.get("total", 0) or 0)
-    revenue_trend = [{"month": mk, "total": round(rev_by_month.get(mk, 0.0), 2)} for mk in trend_months]
+        rev_by_month.setdefault(mk, []).append(d.state.get("total"))
+    revenue_trend = [{"month": mk, "total": float(money_total(rev_by_month.get(mk, ()), books))} for mk in trend_months]
 
     return {
         "inventory": {
@@ -121,7 +123,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "ar_overdue": _balance(overdue_docs),
         },
         "purchasing": {
-            "spend_mtd": sum(float(d.state.get("total", 0) or 0) for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix),
+            "spend_mtd": float(money_total((d.state.get("total") for d in docs if d.state.get("doc_type") == "purchase_order" and _doc_month(d) == month_prefix), books)),
             "pending_pos": sum(1 for d in docs if d.state.get("doc_type") == "purchase_order" and d.state.get("status") not in {"received", "void"}),
             "ap_outstanding": ap_outstanding,
         },
@@ -134,7 +136,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_contacts": len(contacts),
             "active_deals": sum(1 for d in deals if d.state.get("status") not in {"won", "lost"}),
             "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won"),
-            "deal_value_pipeline": sum(float(d.state.get("value", 0) or 0) for d in deals if d.state.get("status") not in {"won", "lost"}),
+            "deal_value_pipeline": float(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"}), books)),
         },
         "subscriptions": {
             "active_count": sum(1 for s in subscriptions if s.state.get("status") == "active"),

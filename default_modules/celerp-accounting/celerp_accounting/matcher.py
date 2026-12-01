@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from difflib import SequenceMatcher
+from celerp.services.money import to_decimal
 
 
 @dataclass
@@ -168,7 +169,7 @@ def auto_match(
 
             # Rule 5: tolerance amount + name similarity
             if entry.amount != 0:
-                diff_pct = abs(float(line.amount - entry.amount)) / abs(float(entry.amount))
+                diff_pct = abs(to_decimal(line.amount) - to_decimal(entry.amount)) / abs(to_decimal(entry.amount))
                 if diff_pct <= tolerance_pct:
                     sim = _name_similarity(line.description, entry.memo)
                     if sim > 0.6:

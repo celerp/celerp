@@ -20,7 +20,8 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.money import document_line_amount
+from celerp.services.auto_je import company_currency
+from celerp.services.money import document_line_amount, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
 
@@ -369,6 +370,7 @@ async def purchases_report(
     """Purchasing report from purchase order projections."""
     rows = (await session.execute(select(Projection.state, party_name_sql(party="supplier")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
+    books = await company_currency(session, company_id)
 
     pos = [
         {**state, "_party_shown": shown} for state, shown in rows
@@ -412,7 +414,7 @@ async def purchases_report(
                 "item_name": d["name"],
                 "qty_purchased": float(d["qty_purchased"]),
                 "total_spend": float(d["total_spend"]),
-                "avg_unit_cost": round(float(d["total_spend"]) / float(d["qty_purchased"]), 2) if d["qty_purchased"] else 0,
+                "avg_unit_cost": float(round_money(to_decimal(d["total_spend"]) / to_decimal(d["qty_purchased"]), books)) if d["qty_purchased"] else 0,
             }
             for iid, d in sorted(data.items(), key=lambda x: -x[1]["total_spend"])
         ]

@@ -24,6 +24,9 @@ from celerp.models.projections import Projection
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import shown
 from celerp_subscriptions.search import _base_where
+from decimal import Decimal
+
+from celerp.services.money import to_decimal
 
 MEMBERSHIP_CATEGORY = "membership"
 LIFETIME_TERM = "Lifetime"
@@ -109,10 +112,10 @@ async def _lifetime_rows(session: AsyncSession, company_id) -> list[dict]:
         lifetime item takes its quantity, one naming none takes the sale's pro rata to what it
         credits, each by the share of the note that credits this sale."""
         s, items = sold[eid]
-        total = float(s.get("total") or 0)
-        return sum(share * (quantity(note, items) or (
-            quantity(s, items) * float(note.get("total") or 0) / total if total > 0 else 0.0))
-            for note, share in applications[eid])
+        total = to_decimal(s.get("total"))
+        return float(sum((to_decimal(share) * (to_decimal(quantity(note, items)) or (
+            to_decimal(quantity(s, items)) * to_decimal(note.get("total")) / total if total > 0 else 0))
+            for note, share in applications[eid]), Decimal(0)))
     issued = [(eid, s) for eid, (s, items) in sold.items() if quantity(s, items) - credited(eid) > 1e-9]
     return [{"doc_id": eid, "ref": s.get("ref_id") or s.get("doc_number") or eid, "contact_id": s.get("contact_id"),
              "member_id": s.get("contact_id"), "member_name": s.get("contact_name") or "",

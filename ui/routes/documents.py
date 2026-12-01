@@ -43,7 +43,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import document_line_amount, to_decimal, round_money, currency_dp, rate_dp
+from celerp.services.money import currency_dp, document_line_amount, money_total, rate_dp, round_money, to_decimal
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -7479,12 +7479,13 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     """The tax rows of a document's totals, from the amounts the API stored: one row per tax on
     the lines (#doc-tax-rows) and the document-level taxes (#doc-stored-tax-rows). The page renders
     them and every line save puts them back in place, so the rows always hold the saved figures."""
-    tax_amount = float(doc.get("tax_amount") if doc.get("tax_amount") is not None else doc.get("tax") or 0)
+    tax_amount = to_decimal(doc.get("tax_amount") if doc.get("tax_amount") is not None else doc.get("tax"))
     line_items = doc.get("line_items") or []
     code_totals: dict[str, dict] = {}  # key -> {label, amount}
 
     def _add_tax(key: str, label: str, amount) -> None:
-        code_totals.setdefault(key, {"label": label, "amount": 0.0})["amount"] += float(amount or 0)
+        row = code_totals.setdefault(key, {"label": label, "amount": Decimal(0)})
+        row["amount"] = money_total((row["amount"], amount))
 
     for li in line_items:
         for item in tax_entries(li.get("taxes")):
@@ -7493,9 +7494,9 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
             label = f"{code} ({rate:g}%)" if code else f"{item.get('label') or t('documents.tax')} ({rate:g}%)"
             _add_tax(code or f"custom_{rate}", label, item.get("amount"))
     stored_tax_rows = _stored_doc_tax_rows(doc, currency, can_edit)
-    stored_tax = sum(float(d.get("amount") or 0) for d in tax_entries(doc.get("doc_taxes")))
+    stored_tax = money_total(d.get("amount") for d in tax_entries(doc.get("doc_taxes")))
     # A document tax that cannot be read keeps its rows, so it can be removed.
-    if (abs(sum(v["amount"] for v in code_totals.values()) + stored_tax - tax_amount) > 0.005
+    if (abs(money_total(v["amount"] for v in code_totals.values()) + stored_tax - tax_amount) > Decimal("0.005")
             and unreadable_tax(doc.get("doc_taxes")) is None):
         # The stored breakdown does not account for the stored tax (a line or header rate with no
         # per-line amounts): show the stored tax as one row, labelled with its rate when single.
@@ -12079,7 +12080,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
             count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
-            total = sum(float(by_total.get(s) or 0) for s in statuses) if totals else None
+            total = float(money_total(by_total.get(s) for s in statuses)) if totals else None
         cards.append({"label": t(card.label, lang), "count": count, "total": total, "color": card.color,
                       "_url": f"{base_url}&{urlencode(card.link)}" if card.link else base_url, "_active_key": kind})
     return status_cards(cards, base_url, _doc_card_active(state or {}, doc_type), currency=currency, show_all_card=False)

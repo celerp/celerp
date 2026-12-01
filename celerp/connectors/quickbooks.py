@@ -42,6 +42,9 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from celerp.models.projections import strip_number
 from celerp.modules.boundary import needs_modules
+from decimal import Decimal
+
+from celerp.services.money import to_decimal
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +182,7 @@ class QuickBooksConnector(ConnectorBase):
                 ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
                 matches.append(
                     strip_number(ref_id) == strip_number(str(record.get("ref_id") or ""))
-                    and abs((money(invoice.get("TotalAmt")) or 0.0) - float(record.get("total") or 0)) < 0.005
+                    and abs(to_decimal(money(invoice.get("TotalAmt"))) - to_decimal(record.get("total"))) < Decimal("0.005")
                 )
             elif customer is not None:
                 matches.append(contact_matches(record, {

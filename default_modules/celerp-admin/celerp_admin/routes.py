@@ -41,7 +41,7 @@ from celerp.projections.engine import ProjectionEngine
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
-from celerp.services.money import to_stored_float
+from celerp.services.money import money_total, to_decimal, to_stored_float
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -639,7 +639,7 @@ async def _check_zero_amount_jes(
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total = sum(abs(float(e.get("debit", 0) or 0)) + abs(float(e.get("credit", 0) or 0)) for e in entries)
+        total = money_total(abs(to_decimal(e.get(side))) for e in entries for side in ("debit", "credit"))
         if total < 0.01:
             zeros.append({"entity_id": je.entity_id})
             if fix:

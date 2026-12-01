@@ -44,6 +44,9 @@ from ui.i18n import t
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
 from celerp.accounting_roles import Refused
+from decimal import Decimal
+
+from celerp.services.money import to_decimal
 
 log = logging.getLogger(__name__)
 
@@ -239,7 +242,7 @@ class WooCommerceConnector(ConnectorBase):
             if order is not None:
                 names = {li.get("name") for li in order.get("line_items", []) if li.get("name")}
                 matches.append(
-                    abs((money(order.get("total")) or 0.0) - float(record.get("total") or 0)) < 0.005
+                    abs(to_decimal(money(order.get("total"))) - to_decimal(record.get("total"))) < Decimal("0.005")
                     and order.get("currency") == record.get("currency")
                     and names <= {li.get("name") for li in record.get("line_items") or []}
                 )
