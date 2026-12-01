@@ -35,15 +35,20 @@ class Bound(BaseModel):
     stop_date: str | None
 
 
-async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool) -> int:
+async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool) -> dict:
     """Ask the relay to set whether the Stripe subscription ends at its current period end (a
-    preview only reads); the end of that period as Stripe holds it (epoch seconds). A refusal
-    raises the HTTPException naming its cause, before anything is written here."""
+    preview only reads); what Stripe holds after it, read afresh by the relay: the end of the
+    current period (epoch seconds) and whether it ends there. Any other answer, or none,
+    raises the HTTPException naming its cause."""
     from celerp.connectors.stripe import set_cancel_at_period_end
 
-    resp = await set_cancel_at_period_end(sub_id, cancel=cancel, request_key=request_key, preview=preview)
+    try:
+        resp = await set_cancel_at_period_end(sub_id, cancel=cancel, request_key=request_key, preview=preview)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
+                                                      detail=type(exc).__name__)) from exc
     if resp.status_code == 200:
-        return resp.json()["current_period_end"]
+        return resp.json()
     detail = _detail(resp)
     if resp.status_code == 402:
         raise HTTPException(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
@@ -51,6 +56,8 @@ async def _stripe(sub_id: str, *, cancel: bool, request_key: str, preview: bool)
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
     if resp.status_code == 409 and detail.get("code") == "period_ends_differ":
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
+    if detail.get("code") == "change_not_applied":
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
     raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(
         detail.get("message") or str(_body(resp).get("detail") or f"Stripe answered {resp.status_code}"))))
 
@@ -141,8 +148,9 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     sets ``stripe_until`` to the end of Stripe's current period and the chosen mode; handing back
     drops it and leaves billing by hand. The confirm needs the preview's ``binding`` (422 without
     one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
-    write or commit refused after Stripe changed is undone in Stripe under ``request_key`` +
-    ":undo", so the confirm commits here. The same ``request_key`` repeats the first answer."""
+    Stripe write whose answer is refused or lost, or a write or commit refused after it, is
+    undone in Stripe under ``request_key`` + ":undo" (an undo that fails leaves the Stripe end
+    listed by the next sync), so the confirm commits here. The same ``request_key`` repeats the first answer."""
     company = await locked_company(session, company_id)
     key = f"billing-owner:{entity_id}:{request_key}"
     if not dry_run and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
@@ -156,7 +164,8 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         from celerp_docs.doc_service import _stripe_day
         return date.fromisoformat(_stripe_day(end, tz, "period end")) if cancel else None
 
-    stop = day(await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=True))
+    held = await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=True)
+    stop = day(held["current_period_end"])
     shown = await _preview(session, company_id, proj, owner, mode, stop)
     if dry_run:
         return shown
@@ -164,10 +173,11 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
     if binding != shown["binding"]:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-    ended = day(await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=False))
     result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
               "generation_mode": mode if cancel else "manual_due"}
     try:
+        # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
+        ended = day((await _stripe(sub_id, cancel=cancel, request_key=request_key, preview=False))["current_period_end"])
         if ended != stop:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
         if cancel:
@@ -179,10 +189,12 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
                                           actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
         await session.commit()
     except Exception:
-        try:
-            await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
-        except Exception:
-            # The next sync reads the Stripe change and lists it (stripe_link).
-            log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
+        # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
+        if bool(held.get("cancel_at_period_end")) != cancel:
+            try:
+                await _stripe(sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
+            except Exception:
+                # The next sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
+                log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
         raise
     return result

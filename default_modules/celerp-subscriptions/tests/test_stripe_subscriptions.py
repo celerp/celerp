@@ -350,7 +350,8 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     co.relay.change("customer.subscription.updated", {**other, "status": "paused"})
     _on_day(monkeypatch, "2026-03-18")
     quiet = await sync(co, "subscriptions")
-    assert quiet.ok and not quiet.attention, reasons(quiet)
+    # sub_1's Stripe end with nothing billing after it stays listed; sub_2 is quiet.
+    assert quiet.ok and not [a for a in quiet.attention if a["id"] == "sub_2"], reasons(quiet)
     assert (await agreement_of(co, "sub_2"))["status"] == taken["status"]
     co.relay.change("customer.subscription.deleted", {**other, "status": "canceled"})
     _on_day(monkeypatch, "2026-03-20")
@@ -679,6 +680,54 @@ async def test_takeover_failing_undo_keeps_the_first_error(stripe_company, subsc
     monkeypatch.undo()
     co.relay.cancel_answer = None
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
+async def test_takeover_undoes_a_stripe_write_whose_answer_is_lost(stripe_company, subscriptions_running,
+                                                                   monkeypatch):
+    """Stripe applies the takeover's write and its answer never arrives: the confirm fails and
+    the write is undone in Stripe under ``:undo``, so Stripe bills on and nothing is changed."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    before = await agreement_of(co, "sub_1")
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = co.relay._cancel
+
+    def lost(request, sub_id):
+        answer = real(request, sub_id)
+        sent = json.loads(request.content)
+        if not sent["preview"] and sent["request_key"] == key:
+            return httpx.Response(502, json={"detail": "Stripe could not be read. Try again shortly."})
+        return answer
+    monkeypatch.setattr(co.relay, "_cancel", lost)
+    key = str(uuid.uuid4())
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 502, r.text
+    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
+
+
+async def test_stripe_end_nobody_bills_after_is_listed(stripe_company, subscriptions_running, monkeypatch):
+    """The takeover's write applies, its answer is lost and the undo fails too: Stripe stops
+    billing at the period end while Celerp has no day to bill from, and the next sync lists
+    that for a person instead of only mirroring it."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    sub = co.relay.objects["sub_1"]
+    co.relay.change("customer.subscription.updated", {**sub, "cancel_at_period_end": True})
+    co.relay.cancel_answer = httpx.Response(502, json={"detail": "Stripe could not be read. Try again shortly."})
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+    assert r.status_code == 502, r.text
+    co.relay.cancel_answer = None
+    _on_day(monkeypatch, "2026-03-16")
+    result = await sync(co, "subscriptions")
+    ag = await agreement_of(co, "sub_1")
+    assert result.ok and ag.get("stripe_until") is None and ag["cancel_at_period_end"] is not None
+    assert any(f"Stripe stops billing agreement {ag['ref_id']} on " in str(a)
+               and "Bill from Celerp instead" in str(a) for a in result.attention), reasons(result)
 
 
 async def test_takeover_period_end_differs_undone(stripe_company, subscriptions_running, monkeypatch):

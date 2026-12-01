@@ -140,8 +140,8 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
 
 async def _follow(session, cid, row, sub: dict, ends: date | None) -> tuple[str, str | None]:
     """Keep an imported agreement in step with its Stripe subscription while Stripe bills it:
-    its status, and the last period an end-of-period cancel keeps (a cancel inside a period
-    keeps the period holding it, with a notice). Once Celerp bills it, only a notice of a Stripe
+    its status, and the last period a Stripe end keeps, with a notice (a cancel inside a period
+    keeps the period holding it; one at a period's end names the day nothing bills from). Once Celerp bills it, only a notice of a Stripe
     end before ``stripe_until``. Returns (outcome, notice)."""
     state = row.state or {}
     label = state.get("ref_id") or row.entity_id
@@ -156,6 +156,9 @@ async def _follow(session, cid, row, sub: dict, ends: date | None) -> tuple[str,
         last = schedule.current(ends - timedelta(days=1))
         if schedule.start(schedule.current(ends)) != ends:
             notice = f"Stripe cancels agreement {label} on {ends.isoformat()}, inside a billing period."
+        else:
+            notice = (f"Stripe stops billing agreement {label} on {ends.isoformat()} and Celerp does not "
+                      f"bill it after that day. To keep billing it, use Bill from Celerp instead.")
     before = row.version
     await write_agreement(session, cid, row.entity_id, {"status": _status(sub), "cancel_at_period_end": last}, None)
     await session.flush()
