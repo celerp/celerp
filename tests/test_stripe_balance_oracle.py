@@ -600,3 +600,44 @@ async def test_a_fee_delivered_before_the_first_sync_completes_is_told(real_engi
         assert [(e["id"], int(e["missing"])) for e in await w.check()] == [(tid, -3133)]
     finally:
         w.relay.__exit__(None, None, None)
+
+
+async def _fee_booked(w: World, tid: str) -> bool:
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp.services.auto_je import online_fees_key
+    async with maker(w.engine)() as s:
+        return await find_event_by_idempotency(s, w.a, online_fees_key(tid)) is not None
+
+
+@pytest.mark.parametrize("fee_currency", ["usd", "gbp"])
+@pytest.mark.parametrize("payouts_at_arrival", [True, False])
+@pytest.mark.parametrize("fee_first", [True, False])
+async def test_a_charge_fee_is_recorded_once_whatever_its_currency_payouts_and_order(
+        fee_currency, payouts_at_arrival, fee_first, real_engine, real_client, monkeypatch):
+    # Each fee currency, with payouts on or off when the fee report arrives, the report
+    # arriving before the balance sync judges the charge or after it posted the fee: the fee
+    # is recorded exactly one way. A fee the books take is booked by its report, or posted by
+    # the sync that judged the charge first; a fee they cannot take is told and then listed,
+    # never posted, unless the sync had already posted it.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.charge(fee_later=True, foreign_fee=fee_currency == "gbp")
+        tid = list(w.fee_of)[-1]
+        if not fee_first:
+            assert await w.check() == []
+        await w.set_payouts(payouts_at_arrival)
+        await w.arrive()
+        await w.cloud.deliver()
+        await w.follow_notices()
+        await w.set_payouts(True)
+        open_ = await w.check()
+        ways = {"booked": await _fee_booked(w, tid), "posted": await w._posted(tid), "told": tid in w.by_hand}
+        expected = "posted" if not fee_first else ("told" if fee_currency == "gbp" else "booked")
+        assert [way for way, done in ways.items() if done] == [expected], (ways, w.log)
+        assert [(e["id"], int(e["missing"])) for e in open_] == ([(tid, -3133)] if expected == "told" else [])
+        for entry in open_:
+            await w.mark(entry)
+        assert await w.check() == []
+    finally:
+        w.relay.__exit__(None, None, None)
