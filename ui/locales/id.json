@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "Pencairan dana dalam {currency}, rekening bank menggunakan {bank_currency}",
   "connectors.stripe_balance_currency": "Biaya dalam {currency}, bank memegang {bank_currency}",
   "connectors.stripe_balance_unposted": "Catat transaksi Stripe ini ({kind}) di pembukuan, lalu tandai sebagai sudah direkonsiliasi",
+  "connectors.stripe_balance_fee_told": "Celerp telah mengirimkan pemberitahuan agar Anda mencatat biaya pada {kind} Stripe ini secara manual. Jika Anda sudah mencatatnya dari pemberitahuan, tandai sebagai terekonsiliasi; jika belum, catat di pembukuan, lalu tandai sebagai terekonsiliasi",
   "connectors.stripe_balance_posted_after_mark": "Celerp mencatat transaksi Stripe ini ({kind}) dari sumbernya setelah Anda menandainya sebagai sudah direkonsiliasi. Koreksi pembukuan sebesar jumlah yang ditampilkan, lalu tandai lagi sebagai sudah direkonsiliasi",
   "connectors.stripe_balance_not_listed": "Pergerakan saldo Stripe ini tidak sedang menunggu ditandai sudah direkonsiliasi. Pilih Coba lagi untuk melihat statusnya.",
   "connectors.stripe_balance_reconciled": "Ditandai sudah direkonsiliasi.",

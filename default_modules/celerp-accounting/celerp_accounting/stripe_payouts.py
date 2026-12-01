@@ -187,7 +187,8 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
     currency settled at Stripe's rate, not the books'), the books already moved by this
     move's part, or its fee was told to the company to record by hand (receive_fees records
     that, sys.online_fee.noticed), the missing amount is never guessed into an account: ("listed", day, missing
-    in minor units, signed as the bank should move) for a person to record. *recorded* (minor
+    in minor units, signed as the bank should move) for a person to record, or ("told", day, missing) for a
+    told fee, which the person may have recorded from the notice already. *recorded* (minor
     units, signed the same way) is what a person already recorded by hand for it when they
     marked it reconciled: the books hold that too, and with it nothing posts, so a source
     that posts after the mark lists the amount the books then hold twice. Bank not chosen,
@@ -238,7 +239,7 @@ async def record_stripe_balance_move(company_id: str, move: dict, recorded: int 
             if not missing:
                 return "noop", day, None
             if sources is None or posted or noticed or recorded or source != (int(move["amount"]) if sources else 0):
-                return "listed", day, missing
+                return ("told" if noticed else "listed"), day, missing
             expense = await resolve(session, cid, R.ONLINE_PAYMENT_FEES)
             fields = {"account": expense, "account_roles": [str(R.ONLINE_PAYMENT_FEES)]}
             await require_destinations(session, cid, {bank.chart_account_code, fields["account"]})

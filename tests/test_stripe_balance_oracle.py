@@ -636,6 +636,9 @@ async def test_a_charge_fee_is_recorded_once_whatever_its_currency_payouts_and_o
         expected = "posted" if not fee_first else ("told" if fee_currency == "gbp" else "booked")
         assert [way for way, done in ways.items() if done] == [expected], (ways, w.log)
         assert [(e["id"], int(e["missing"])) for e in open_] == ([(tid, -3133)] if expected == "told" else [])
+        # the listing says the fee was told, so a person who recorded it from the notice only marks it
+        assert [e["reason"]["message_key"] for e in open_] == (
+            ["connectors.stripe_balance_fee_told"] if expected == "told" else [])
         for entry in open_:
             await w.mark(entry)
         assert await w.check() == []

@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "Repasse em {currency}, mas a conta bancária opera em {bank_currency}",
   "connectors.stripe_balance_currency": "Taxa em {currency}, o banco opera em {bank_currency}",
   "connectors.stripe_balance_unposted": "Registre este movimento da Stripe ({kind}) na contabilidade e depois marque-o como conciliado",
+  "connectors.stripe_balance_fee_told": "O Celerp enviou-lhe um aviso para registar manualmente a taxa deste {kind} do Stripe. Se a registou a partir do aviso, marque-o como reconciliado; caso contrário, registe-a nos livros e depois marque-o como reconciliado",
   "connectors.stripe_balance_posted_after_mark": "O Celerp lançou este movimento da Stripe ({kind}) a partir da origem depois que você o marcou como conciliado. Corrija a contabilidade pelo valor mostrado e depois marque-o como conciliado novamente",
   "connectors.stripe_balance_not_listed": "Este movimento do saldo da Stripe não está à espera de ser marcado como reconciliado. Selecione Tentar novamente para ver o seu estado.",
   "connectors.stripe_balance_reconciled": "Marcado como reconciliado.",

@@ -194,7 +194,7 @@ async def test_a_charge_fee_the_books_cannot_take_is_told_and_then_listed_never_
                 if (n.i18n or {}).get("title") == "notice.online_fee_failed.title"]
     assert told == ["notice.online_fee_failed.currency"]
     charge = {**_move("txn_1", "charge", "ch_1", 107000, 3133, 0), "payment_intent": "pi_1"}
-    assert await record_stripe_balance_move(str(a), charge) == ("listed", "2026-09-01", -3133)
+    assert await record_stripe_balance_move(str(a), charge) == ("told", "2026-09-01", -3133)
     assert await _balance(real_client, headers, BANK) == before
     assert await _balance(real_client, headers, await _fees(real_engine, a)) == fees_before
 

@@ -6684,6 +6684,7 @@
   "connectors.stripe_payout_currency": "เงินโอนจ่ายเป็นสกุล {currency} แต่บัญชีธนาคารใช้สกุล {bank_currency}",
   "connectors.stripe_balance_currency": "ค่าธรรมเนียมเป็นสกุล {currency} แต่บัญชีธนาคารใช้สกุล {bank_currency}",
   "connectors.stripe_balance_unposted": "บันทึกรายการ Stripe นี้ ({kind}) ลงในบัญชี แล้วทำเครื่องหมายว่ากระทบยอดแล้ว",
+  "connectors.stripe_balance_fee_told": "Celerp ได้ส่งการแจ้งเตือนให้คุณบันทึกค่าธรรมเนียมของ Stripe {kind} รายการนี้ด้วยตนเอง หากคุณบันทึกจากการแจ้งเตือนแล้ว ให้ทำเครื่องหมายว่ากระทบยอดแล้ว หากยังไม่ได้บันทึก ให้บันทึกลงในบัญชีก่อน แล้วจึงทำเครื่องหมายว่ากระทบยอดแล้ว",
   "connectors.stripe_balance_posted_after_mark": "Celerp บันทึกรายการ Stripe นี้ ({kind}) จากต้นทางหลังจากที่คุณทำเครื่องหมายว่ากระทบยอดแล้ว แก้ไขบัญชีตามจำนวนที่แสดง แล้วทำเครื่องหมายว่ากระทบยอดแล้วอีกครั้ง",
   "connectors.stripe_balance_not_listed": "รายการเคลื่อนไหวยอดเงิน Stripe นี้ไม่ได้รอให้ทำเครื่องหมายว่ากระทบยอดแล้ว เลือก ลองอีกครั้ง เพื่อดูสถานะ",
   "connectors.stripe_balance_reconciled": "ทำเครื่องหมายว่ากระทบยอดแล้ว",
