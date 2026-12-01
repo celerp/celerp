@@ -74,9 +74,15 @@ class ModelResult:
     # A first turn's whole charge for its operation, named by the service on every
     # reply to it (a retry included); None from a service that does not name it.
     operation_credits: int | None = None
-    # Why the model stopped, as the service names it ("length": the reply was cut at
+    # Why the model stopped, as the service names it (reached_length_limit: the reply was cut at
     # the length limit); None from a service that does not name it.
     finish_reason: str | None = None
+
+
+def reached_length_limit(finish_reason: str | None) -> bool:
+    """Whether a reply stopped at the length limit (its service names that finish_reason
+    "length"): an incomplete reply, whatever part of it parses."""
+    return finish_reason == "length"
 
 
 # Refusals the caller shows as their own states, raised as an HTTPException

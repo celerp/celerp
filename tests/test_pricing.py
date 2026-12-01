@@ -694,6 +694,19 @@ async def test_patch_price_lists_rejects_exotic_factors_and_new_cost_names(clien
 
 
 @pytest.mark.asyncio
+async def test_a_factor_written_with_a_thousands_comma_is_stored_as_it_was_judged(client):
+    """A factor the check reads ("1,000" as one thousand) is stored as that figure: the config
+    judged is the config stored, never read again from the text sent."""
+    h = _auth(await _register(client))
+    r = await _set_config(client, h, price_lists=[
+        {"name": "Retail"}, {"name": "Wholesale"}, {"name": "Trade", "multiplier": "1,000", "rounding": "1,000"}])
+    assert r.status_code == 200, r.text
+    lists = (await client.get("/companies/me/price-lists", headers=h)).json()
+    trade = next(pl for pl in lists if pl["name"] == "Trade")
+    assert (trade["multiplier"], trade["rounding"]) == (1000.0, 1000.0)
+
+
+@pytest.mark.asyncio
 async def test_patch_item_rejects_non_numeric_price(client):
     h = _auth(await _register(client))
     item_id = await _create_item(client, h, retail_price=100)

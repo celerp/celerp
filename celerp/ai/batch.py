@@ -256,6 +256,9 @@ async def read_file(run: FileRun, file_id: str, operation_id: uuid.UUID, *,
     answer = result.message.get("content") or ""
     known = result.operation_credits is not None
     credits = result.operation_credits if known else int((result.usage or {}).get("credits") or 0)
+    if llm.reached_length_limit(result.finish_reason):  # ends failed with the reason, to retry
+        return FileOutcome("failed", {"filename": filename, "pages": pages or None,
+                                      "error": t("ai.reply_cut")}, credits, known, sent)
     try:
         extraction = parse_extraction(answer)
     except HTTPException as exc:  # a figure no float keeps exactly: the step ends failed naming it

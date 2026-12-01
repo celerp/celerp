@@ -30,7 +30,7 @@ from ui.config import get_token as _token
 from ui.security import not_permitted_redirect, owner_refusal
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
-from celerp.services.pricing import ROUNDING_CHOICES
+from celerp.services.pricing import PRICE_FACTOR_KEYS, ROUNDING_CHOICES
 from ui.i18n import category_label, get_lang, refusal_text, t, tier_label
 from ui.routes.documents import _action_error
 from ui.routes.setup import business_type_label, business_type_options
@@ -544,7 +544,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                 renamed_base: str | None = None
                 renamed_default = False
                 if idx < len(price_lists):
-                    if field in ("multiplier", "rounding"):
+                    if field in PRICE_FACTOR_KEYS:
                         if value.strip() == "":
                             price_lists[idx].pop(field, None)
                             if field == "multiplier":

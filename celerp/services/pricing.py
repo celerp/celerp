@@ -280,16 +280,22 @@ def price_config_error(price_lists: list[dict], explicit_base: str | None,
     ) or new_cost_name_error(price_lists, stored_price_lists)
 
 
+# A price list's numeric settings: its factor on the base list and the step its prices round to.
+PRICE_FACTOR_KEYS = ("multiplier", "rounding")
+
+
 def normalized_price_lists(price_lists: list[dict]) -> list[dict]:
-    """Canonicalize a validated config for storage: factors and rounding as plain floats,
-    so the read path never re-parses strings or exotic JSON types."""
+    """Canonicalize a config before it is judged: factors and rounding read through
+    coerce_price as plain floats, so the config price_config_error judges is the one stored
+    and the read path never re-parses text. A value coerce_price cannot read is kept as sent,
+    so validation still refuses it."""
     out = []
     for pl in price_lists:
         pl = dict(pl)
-        if pl.get("multiplier") is not None:
-            pl["multiplier"] = float(pl["multiplier"])
-        if pl.get("rounding") is not None:
-            pl["rounding"] = float(pl["rounding"])
+        for key in PRICE_FACTOR_KEYS:
+            if pl.get(key) is not None:
+                read = coerce_price(pl[key])
+                pl[key] = pl[key] if read is None else read
         out.append(pl)
     return out
 

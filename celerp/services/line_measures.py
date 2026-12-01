@@ -16,13 +16,12 @@ way, so the rules live here:
 
 from __future__ import annotations
 
-import math
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
-from celerp.services.money import money_number
+from celerp.services.money import money_number, typed_float
 from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
 from ui.i18n import t
 
@@ -89,16 +88,17 @@ def proposed_sell_qty(state: dict, unit_map: dict) -> Decimal | str:
 
 def validate_default_sell_qty(value, sell_by: str | None, unit_map: dict) -> str | float | None:
     """The Default Sell Qty to store: None for unset or blank, FULL in any case, or a
-    positive finite number the item's unit allows. Anything else is refused with 422."""
+    positive number the item's unit allows that the stored float keeps exactly (typed_float,
+    judged before the unit). Anything else is refused with 422."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     stored = stored_sell_qty(value)
-    qty = float(stored) if stored not in (None, FULL) else None
-    if stored is None or (qty is not None and not math.isfinite(qty)):
+    if stored is None:
         raise HTTPException(status_code=422, detail=refusal(
             "item.default_sell_qty_invalid", "Default Sell Qty must be Full or a number above 0."))
     if stored == FULL:
         return FULL
+    qty = typed_float(stored)
     unit = unit_map.get(sell_by or "")
     if unit is not None:
         validate_quantity(qty, int(unit.get("decimals") or 0), label=t("field.label.default_sell_qty"))

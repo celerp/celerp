@@ -3040,12 +3040,13 @@ async def patch_price_lists(
     if company is None:
         raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
     settings = dict(company.settings)
-    error = price_config_error(payload.price_lists,
+    price_lists = normalized_price_lists(payload.price_lists)
+    error = price_config_error(price_lists,
                                payload.base_price_list or settings.get("base_price_list"),
                                price_lists_in(settings))
     if error:
         raise HTTPException(status_code=422, detail=error)
-    settings["price_lists"] = normalized_price_lists(payload.price_lists)
+    settings["price_lists"] = price_lists
     if payload.base_price_list is not None:
         settings["base_price_list"] = payload.base_price_list
     company.settings = settings

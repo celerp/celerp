@@ -446,6 +446,24 @@ async def test_a_file_that_keeps_raising_ends_retryable_and_the_other_files_fini
     assert (job["status"], job["retry_failed"]["count"]) == ("completed", 1)
 
 
+async def test_a_read_cut_at_the_length_limit_ends_retryable_not_done(client, owner, cloud):
+    """A file's read that stopped at the length limit is incomplete, even when the part that came
+    back holds one whole JSON object: the file ends failed with the reason and can be retried."""
+    token, company_id, user_id = owner
+    conv = await _conversation(client, token)
+    [file_id] = _files(company_id, user_id, 1)
+    cloud.script = lambda identity, body: answer('{"kind": "receipt", "total": "12.00"}')
+    cloud.finish_reason = "length"
+    r = await client.post(f"/ai/conversations/{conv}/query", headers=AUTH(token), json={
+        "query": "Read", "file_ids": [file_id], "document_mode": "receipts", "operation_id": str(uuid.uuid4())})
+    job = await _finished(client, token, uuid.UUID(r.json()["job_id"]))
+
+    read = _by_file(job)[file_id]
+    assert read["status"] == "error"
+    assert read["error"] == "This reply reached the length limit and was cut off."
+    assert job["retry_failed"]["count"] == 1
+
+
 async def test_a_runner_that_raises_is_started_again_and_finishes_without_resending_a_file(
         client, owner, cloud, monkeypatch):
     monkeypatch.setattr(jobs, "STEP_RETRY_DELAY_S", 0.01)

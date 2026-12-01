@@ -33,7 +33,7 @@ from celerp.agent_markers import USER_ACTION_EXCLUSIONS
 from celerp.ai import jobs
 from celerp.ai.card import action_title, card_arguments
 from celerp.ai.files import load_file_for_llm
-from celerp.ai.llm import ModelResult, RelayError, _build_user_content, complete
+from celerp.ai.llm import ModelResult, RelayError, _build_user_content, complete, reached_length_limit
 from celerp.ai.reverse import BOOKS_CURRENCY_ROUTE
 from celerp.ai.tools import (
     AGENT_RESULT_MAX_BYTES,
@@ -900,8 +900,7 @@ async def _agent_loop(
             return tally.result(
                 answer=content or t("ai.empty_answer"), model_used=model_used,
                 tools_called=tools_called, pending_actions=[],
-                # "length" is the finish_reason of a reply that stopped at the length limit
-                cut=bool(content) and result.get("finish_reason") == "length",
+                cut=bool(content) and reached_length_limit(result.get("finish_reason")),
             )
 
         # Over the per-turn or per-run cap: execute what fits, answer the rest

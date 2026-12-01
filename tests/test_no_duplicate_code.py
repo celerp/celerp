@@ -483,7 +483,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/settings_import.py::_settings_records',
            "value ('str', 'company')"): _QUEUED,
     _group('celerp/ai/batch.py::publish_progress',
-           'celerp/ai/batch.py::read_file x6',
+           'celerp/ai/batch.py::read_file x7',
            'celerp/ai/conversations.py::finalize_tool_call',
            'celerp/ai/jobs.py::<module> x3',
            'celerp/ai/jobs.py::_end_job x2',
