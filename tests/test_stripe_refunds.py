@@ -66,11 +66,11 @@ class _RefundCloud(_Cloud):
                                 "delivery_id": str(uuid.uuid4()), "acked": False})
 
     def fees(self, company_id, entity_id: str, transaction_id: str, occurred_at: datetime, *,
-             processor_minor: int, platform_minor: int, reference: str = "pi_1") -> None:
+             processor_minor: int, platform_minor: int, reference: str = "pi_1", currency: str = "usd") -> None:
         """Stripe reported the fees actually taken (or returned) on one balance transaction."""
         self.deliveries.append({"kind": "fees", "company_id": str(company_id), "entity_id": entity_id,
                                 "reference": reference, "occurred_at": occurred_at.isoformat(),
-                                "fees": {"version": 1, "currency": "usd", "transaction_id": transaction_id,
+                                "fees": {"version": 1, "currency": currency, "transaction_id": transaction_id,
                                          "processor_minor": processor_minor, "platform_minor": platform_minor,
                                          "other_minor": 0, "total_minor": processor_minor + platform_minor},
                                 "delivery_id": str(uuid.uuid4()), "acked": False})
@@ -1255,6 +1255,31 @@ async def _all_books(engine, entity_id) -> dict[str, Decimal]:
             net[line["account"]] = (net.get(line["account"], Decimal(0)) + Decimal(str(line.get("debit") or 0))
                                     - Decimal(str(line.get("credit") or 0)))
     return {k: v for k, v in net.items() if v}
+
+
+async def test_fee_report_the_books_cannot_take_is_asked_once_by_notice(real_engine, real_client, monkeypatch):
+    """A fee report delivered through Celerp Connect in a currency the payment's books cannot
+    take is acknowledged, the person is asked once by notice with its exact amount, and that
+    ask is recorded as the fee's one "asked" fact (by notice); redelivery asks nothing more
+    and posts nothing."""
+    from celerp.services.auto_je import fee_asked, online_fee_notice_key
+    boss, a, b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
+    before = await _all_books(real_engine, invoice)
+    for _ in range(2):
+        cloud.fees(a, invoice, "txn_eur", _at(0), processor_minor=270, platform_minor=250, currency="eur")
+        await cloud.deliver()
+    assert all(d["acked"] for d in cloud.deliveries)
+    async with maker(real_engine)() as s:
+        assert await fee_asked(s, a, "txn_eur") == "notice"
+        facts = (await s.execute(text(
+            "SELECT event_type, data FROM ledger WHERE company_id = :c AND idempotency_key = :k"),
+            {"c": str(a), "k": online_fee_notice_key("txn_eur")})).all()
+        notices = (await s.execute(text(
+            "SELECT i18n FROM notifications WHERE company_id = :c AND i18n->>'title' = 'notice.online_fee_failed.title'"),
+            {"c": str(a)})).scalars().all()
+    assert [(f[0], f[1]) for f in facts] == [("sys.online_fee.noticed", {"transaction_id": "txn_eur", "by": "notice"})]
+    assert [n["params"]["amount"] for n in notices] == ["5.20 EUR"]
+    assert await _all_books(real_engine, invoice) == before
 
 
 @pytest.mark.parametrize("processor_returned", [0, -270])
