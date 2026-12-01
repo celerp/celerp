@@ -9323,6 +9323,7 @@
   "migration.coverage_xero_year_end_note": "Xero không cho biết ngày kết thúc năm tài chính, nên bảng cân đối thử được đọc theo năm tài chính bắt đầu vào {start}. Nếu năm của bạn bắt đầu vào tháng khác, hãy đổi Bắt đầu năm tài chính trong Cài đặt sau khi nhập, rồi đọc lại sổ sách từ Xero.",
   "migration.err_xero_snapshot_balances": "Celerp không thể đọc sổ sách từ Xero: Xero không cung cấp bảng cân đối thử tại ngày {date}, nên không thể đối chiếu các bản ghi đến ngày đó với nó. Hãy kết nối lại với Xero để bắt đầu lại.",
   "migration.coverage_xero_refused_note": "Xero không chia sẻ các bản ghi này với người dùng Xero đã đăng nhập, nên Celerp không thể đọc hay đếm chúng. Ảnh hưởng của chúng lên số dư từng tài khoản được đưa vào bút toán điều chỉnh cuối năm, nhưng không gồm bản thân các bản ghi hay những gì chúng thanh toán.",
+  "migration.coverage_xero_allocation_note": "Xero đã áp dụng các khoản trả thừa hoặc trả trước này vào hóa đơn. Celerp chuyển từng khoản thanh toán và khoản tín dụng còn lại cho liên hệ, nhưng không chuyển thông tin chứng từ được áp dụng, nên các chứng từ đó vẫn hiển thị số tiền còn nợ. Sau khi nhập, hãy áp dụng tín dụng của liên hệ vào các chứng từ đó trong Celerp.",
   "migration.qbd_unstated_label": "Tài khoản không có số dư trong tệp công ty",
   "migration.qbd_unstated_note": "Tệp công ty QuickBooks không ghi số dư cho các tài khoản này, nên Celerp không thể đối chiếu các bản ghi của chúng: {accounts}. Trong QuickBooks, hãy chọn File > Utilities > Rebuild Data, sau đó lưu một bản sao lưu mới và tải lên lại."
 }

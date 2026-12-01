@@ -448,7 +448,11 @@ def _document(doc: Document) -> dict:
                           "Tracking": [{"Name": "Region", "Option": ln.region}, {"Name": "Project", "Option": ln.project}]}
                          for ln in doc.lines]}
     if credit:
+        # Every note the simulation applies goes wholly to the document its reference names.
         out["RemainingCredit"] = _amount(doc.total - doc.paid)
+        out["Allocations"] = [{"Amount": _amount(doc.paid), "Date": xero_date(doc.issued),
+                               "Invoice": {"InvoiceID": xero_id("document", doc.reference),
+                                           "InvoiceNumber": doc.reference}}] if doc.paid else []
     else:
         out.update(AmountPaid=_amount(doc.paid), AmountDue=_amount(doc.total - doc.paid))
     return out

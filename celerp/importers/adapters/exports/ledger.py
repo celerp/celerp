@@ -35,7 +35,7 @@ from decimal import Decimal
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import (
-    MONEY_CONTROLS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
+    MONEY_CONTROLS, NOTE_TARGETS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
 from celerp.importers.schema import CIFMode
 from celerp.services.money import checked_exchange_rate, round_money, split_to_base
@@ -46,8 +46,6 @@ DOCUMENT_KINDS = ("receivable invoice", "receivable credit note", "payable invoi
 SETTLEMENT_KINDS = {"receivable payment": "receipt", "payable payment": "payment"}
 TRANSFER_KINDS = ("bank transfer",)
 GENERAL_JOURNAL = "general journal"            # posts accounts directly, through no document
-# The document type each kind of note applies to.
-NOTE_TARGETS = {"credit_note": "invoice", "debit_note": "bill"}
 
 
 @dataclass(frozen=True)
@@ -402,13 +400,14 @@ def _latest_rates(book: Book) -> None:
 
 
 def _link_notes(book: Book) -> None:
-    """A note applies what its source says it applied, else its whole total to the document its
-    reference names: always an invoice (bill for a supplier's note) of its contact and currency."""
+    """A note applies what its source says it applied; when the source names the document only by
+    the note's reference, its whole total to that document: always an invoice (bill for a
+    supplier's note) of its contact and currency."""
     for note in book.documents.values():
         if note.doc_type not in NOTE_TARGETS:
             continue
         applied = dict(note.applied)
-        if not applied and note.reference:
+        if not applied and note.reference and not book.notes_applied_as_stated:
             target = find_document(book, note.sales, note.reference, note.contact)
             applied = {target.key: note.total} if target is not None else {}
         note.applications = {k: a for k, a in applied.items() if a > 0 and k in book.documents

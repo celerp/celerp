@@ -266,7 +266,8 @@ class _Reader:
         self.currency = lambda i: currencies.get(i or "", "")
         # Currency -> its smallest unit. Odoo writes floats, so a stored amount's scale is not the currency's.
         self.book = Book(SOURCE_SYSTEM, company_name=self.company["name"] or "",
-                         base=self.currency(self.company["currency_id"]))
+                         base=self.currency(self.company["currency_id"]),
+                         notes_applied_as_stated=True)  # reconciliations state every note's applications
         self.out = OdooBook(self.book, backup.version, companies=companies, other_entries=sum(
             1 for r in self.rows.get("account_move", []) if r["company_id"] != self.company["id"]))
         self.accounts: dict[str, str] = {}          # account id -> code

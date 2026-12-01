@@ -23,6 +23,8 @@ from typing import ClassVar
 ZERO = Decimal(0)
 SALES = frozenset({"invoice", "credit_note"})
 # Sign of the customer or supplier balance posting: an invoice and a debit note raise a debit there.
+# The document type each kind of note applies to.
+NOTE_TARGETS = {"credit_note": "invoice", "debit_note": "bill"}
 PARTY_SIGN = {"invoice": 1, "credit_note": -1, "bill": -1, "debit_note": 1}
 CREDIT_TYPES = frozenset({"liability", "equity", "revenue"})
 PROFIT_AND_LOSS = frozenset({"revenue", "expense", "cogs"})
@@ -201,6 +203,9 @@ class Book:
     # receivable / payable -> (as-at date, contact -> base balance, debit positive)
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
+    # True when the source states every note's applications, so a note it states none for applies
+    # nothing; False when a note names the document it applies to only by its reference.
+    notes_applied_as_stated: bool = False
     # Coverage labels of records the source would not let be read: named without a count, never as 0.
     unreadable: list[str] = field(default_factory=list)
     tracking: set[str] = field(default_factory=set)          # tracking category names

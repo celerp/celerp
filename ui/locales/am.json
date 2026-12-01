@@ -9323,6 +9323,7 @@
   "migration.coverage_xero_year_end_note": "Xero የበጀት ዓመት መጨረሻ አልሰጠም፤ ስለዚህ የሙከራ ሚዛኖቹ በ{start} በሚጀምር የበጀት ዓመት ተነበዋል። የእርስዎ በሌላ ወር የሚጀምር ከሆነ ከማስገባቱ በኋላ በSettings ውስጥ የበጀት ዓመት መጀመሪያን ይቀይሩ፣ ከዚያ መዝገቦቹን ከXero እንደገና ያንብቡ።",
   "migration.err_xero_snapshot_balances": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ Xero በ{date} የሙከራ ሚዛን አልሰጠም፤ ስለዚህ እስከዚያ ቀን ያሉት መዝገቦች ከእሱ ጋር ሊፈተሹ አይችሉም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
   "migration.coverage_xero_refused_note": "Xero እነዚህን መዝገቦች ለገባው የXero ተጠቃሚ አላጋራም፤ ስለዚህ Celerp ሊያነባቸው ወይም ሊቆጥራቸው አልቻለም። በእያንዳንዱ ሂሳብ ቀሪ ሂሳብ ላይ ያላቸው ተጽዕኖ በዓመት መጨረሻ ማስተካከያው ውስጥ ይካተታል፤ መዝገቦቹ ራሳቸውም ሆኑ የሚያወራርዷቸው ግን አይካተቱም።",
+  "migration.coverage_xero_allocation_note": "Xero እነዚህን ትርፍ ክፍያዎች ወይም ቅድመ ክፍያዎች በደረሰኞች ላይ ተግብሯቸዋል። Celerp እያንዳንዱን ክፍያ እና ለእውቂያው የሚተወውን ብድር ያመጣል፣ ነገር ግን በየትኞቹ ሰነዶች ላይ እንደተተገበረ አያመጣም፣ ስለዚህ እነዚያ ሰነዶች አሁንም ያልተከፈለ መጠን ያሳያሉ። ከማስገባቱ በኋላ የእውቂያውን ብድር በ Celerp ውስጥ በእነዚያ ሰነዶች ላይ ይተግብሩ።",
   "migration.qbd_unstated_label": "በኩባንያ ፋይሉ ውስጥ ቀሪ ሂሳብ የሌላቸው ሂሳቦች",
   "migration.qbd_unstated_note": "የQuickBooks ኩባንያ ፋይሉ ለእነዚህ ሂሳቦች ቀሪ ሂሳብ አይገልጽም፤ ስለዚህ Celerp መዝገቦቻቸውን ከእሱ ጋር ሊፈትሽ አይችልም፦ {accounts}። በQuickBooks ውስጥ File > Utilities > Rebuild Data ይምረጡ፣ ከዚያ አዲስ ምትኬ ያስቀምጡና እንደገና ይስቀሉት።"
 }

@@ -9323,6 +9323,7 @@
   "migration.coverage_xero_year_end_note": "Xero did not give a financial year end, so the trial balances were read with a fiscal year that starts on {start}. If yours starts in another month, change Fiscal year start in Settings after the import, then read the books from Xero again.",
   "migration.err_xero_snapshot_balances": "Celerp could not read the books from Xero: Xero gave no trial balance at {date}, so the records up to that day cannot be checked against it. Connect to Xero again to start over.",
   "migration.coverage_xero_refused_note": "Xero would not share these records with the Xero user who signed in, so Celerp could not read or count them. Their effect on each account's balance is carried in the year end adjustment, not the records themselves or what they settle.",
+  "migration.coverage_xero_allocation_note": "Xero applied these overpayments or prepayments to invoices or bills. Celerp carries each payment and the credit it leaves the contact, but not which documents it was applied to, so those documents still show an amount owed. After the import, apply the contact's credit to them in Celerp.",
   "migration.qbd_unstated_label": "Accounts with no balance in the company file",
   "migration.qbd_unstated_note": "The QuickBooks company file does not state a balance for these accounts, so Celerp cannot check their records against it: {accounts}. In QuickBooks, choose File > Utilities > Rebuild Data, then save a new backup and upload it again."
 }

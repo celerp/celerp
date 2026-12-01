@@ -1689,3 +1689,107 @@ def test_xero_refused_resource_named_in_coverage_without_a_count(tmp_path, books
     assert (row.count, row.coverage_class) == (None, CoverageClass.MAPPED_WITH_LOSS)
     assert row.note == t("migration.coverage_xero_refused_note")
     assert "Overpayment" not in scan.object_counts and scan.object_counts["Prepayment"] == 0
+
+
+# ── Allocations: a credit applies to the documents Xero applied it to ────────
+
+
+def _notes(payload: dict) -> list[dict]:
+    return payload["pages"]["CreditNotes"][0]["body"]["CreditNotes"]
+
+
+def _ledger_of(tmp_path, payload):
+    from celerp.importers.adapters.base import MigrationDecisions
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.importers.schema import CIFMode
+    book = read_xero(_artifacts(tmp_path, payload))
+    build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    return book
+
+
+def _allocation(invoice: dict, amount) -> dict:
+    return {"Amount": float(amount), "Date": invoice["Date"],
+            "Invoice": {"InvoiceID": invoice["InvoiceID"], "InvoiceNumber": invoice["InvoiceNumber"]}}
+
+
+def test_xero_credit_note_applies_what_xero_allocated_by_document_identity(tmp_path, books):
+    """A credit note applies exactly what Xero's allocations name, by each invoice's own Xero id:
+    part of it to one invoice and the rest to another of the same contact, whatever its
+    reference says. A note Xero allocated nowhere applies nothing, even when its reference is an
+    invoice number of its contact."""
+    payload = build.snapshot(books)
+    notes = _notes(payload)
+    invoices = [i for page in payload["pages"]["Invoices"] for i in page["body"]["Invoices"]]
+    note = next(n for n in notes if n["Type"] == "ACCRECCREDIT" and n["Allocations"])
+    [first] = [i for i in invoices if i["InvoiceID"] == note["Allocations"][0]["Invoice"]["InvoiceID"]]
+    second = next(i for i in invoices if i["Contact"]["ContactID"] == note["Contact"]["ContactID"]
+                  and i["Type"] == "ACCREC" and i is not first and i["Status"] in ("AUTHORISED", "PAID")
+                  and i["CurrencyCode"] == note["CurrencyCode"])
+    total = Decimal(str(note["Total"]))
+    note["Reference"] = "Goodwill"
+    note["Allocations"] = [_allocation(first, total - 1), _allocation(second, 1)]
+    unallocated = next(n for n in notes if n["Type"] == "ACCPAYCREDIT" and n["Allocations"])
+    unallocated.update(Allocations=[], RemainingCredit=unallocated["Total"], Status="AUTHORISED")
+    book = _ledger_of(tmp_path, payload)
+    by_number = {d.number: d for d in book.documents.values()}
+    applied = by_number[note["CreditNoteNumber"]].applications
+    assert applied == {by_number[first["InvoiceNumber"]].key: total - 1, by_number[second["InvoiceNumber"]].key: Decimal(1)}
+    kept = by_number[unallocated["CreditNoteNumber"]]
+    assert kept.reference and kept.applications == {} and kept.amount_due == kept.total
+
+
+def test_xero_credit_note_allocation_to_a_document_not_read_or_past_its_used_credit_refused(tmp_path, books):
+    """An allocation naming an invoice the snapshot does not hold, one to another contact's
+    invoice, and allocations that do not account for the credit Xero says was used are
+    refused by the note, never dropped or guessed from the reference."""
+    from celerp.importers.adapters.exports import xero
+
+    def damaged(change) -> str:
+        payload = build.snapshot(books)
+        notes = _notes(payload)
+        index, note = next((i, n) for i, n in enumerate(notes, 1) if n["Allocations"])
+        change(payload, note)
+        return _refused(tmp_path, payload), index
+
+    def unknown(payload, note):
+        note["Allocations"][0]["Invoice"]["InvoiceID"] = "not-in-the-snapshot"
+
+    def other_contact(payload, note):
+        invoices = payload["pages"]["Invoices"][0]["body"]["Invoices"]
+        other = next(i for i in invoices if i["Contact"]["ContactID"] != note["Contact"]["ContactID"]
+                     and i["Status"] in ("AUTHORISED", "PAID"))
+        note["Allocations"][0]["Invoice"]["InvoiceID"] = other["InvoiceID"]
+
+    def short(payload, note):
+        note["Allocations"][0]["Amount"] -= 1
+
+    def missing(payload, note):
+        note.pop("Allocations")
+
+    def no_remaining(payload, note):
+        note.pop("RemainingCredit")
+
+    for change in (unknown, other_contact, short, missing):
+        message, index = damaged(change)
+        assert message == t(xero.FIELD, resource="CreditNotes", index=index, field="Allocations"), change.__name__
+    message, index = damaged(no_remaining)
+    assert message == t(xero.FIELD, resource="CreditNotes", index=index, field="RemainingCredit")
+
+
+def test_xero_overpayment_allocations_are_named_in_coverage(tmp_path, books):
+    """An overpayment or prepayment Xero applied to invoices is carried as the payment and the
+    credit it leaves the contact; which documents it paid is not carried, and coverage says so
+    with how many allocations and what to do."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    payload = build.snapshot(books)
+    over = payload["pages"]["Overpayments"][0]["body"]["Overpayments"][0]
+    invoices = payload["pages"]["Invoices"][0]["body"]["Invoices"]
+    target = next(i for i in invoices if i["Contact"]["ContactID"] == over["Contact"]["ContactID"])
+    over["Allocations"] = [_allocation(target, 1), _allocation(target, 2)]
+    rows = [r for r in XeroAdapter().inspect(_artifacts(tmp_path, payload)).coverage if r.source_type == xero.ALLOCATED]
+    assert [(r.count, r.coverage_class.value, r.note) for r in rows] == [
+        (2, "mapped_with_loss", t(xero.ALLOCATED_NOTE))]
+    assert xero.ALLOCATED not in {r.source_type for r in XeroAdapter().inspect(
+        _artifacts(tmp_path, build.snapshot(books))).coverage}

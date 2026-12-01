@@ -176,9 +176,10 @@ class XeroAdapter(BookSourceAdapter):
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
     currency_refusal = "migration.err_xero_currency"
-    skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS}
+    skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS,
+               xero.ALLOCATED: CoverageClass.MAPPED_WITH_LOSS}
 
-    notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note"}
+    notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note", xero.ALLOCATED: xero.ALLOCATED_NOTE}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
     artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), files.LIMITS.file_bytes),)

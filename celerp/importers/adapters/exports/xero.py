@@ -32,7 +32,7 @@ from decimal import Decimal, InvalidOperation
 from celerp.importers.adapters.base import ArtifactSet, ScanError, single
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
-    ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
+    NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import money
 from celerp.services.money import round_money
@@ -63,6 +63,10 @@ REFUSED_NOTE = "migration.coverage_xero_refused_note"
 # The name a part's records go by in the coverage and the counts.
 RECORD_NAMES = {"Overpayments": "Overpayment", "Prepayments": "Prepayment"}
 DELETED = "Deleted invoice or bill"
+# An overpayment or prepayment Xero applied to invoices or bills: the payment and the credit it
+# leaves the contact are carried, the documents it was applied to are not.
+ALLOCATED = "Overpayment or prepayment allocation"
+ALLOCATED_NOTE = "migration.coverage_xero_allocation_note"
 
 # Xero account type -> account type
 ACCOUNT_TYPES = {
@@ -348,7 +352,7 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
         if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
             raise ScanError(t(TOTAL, resource=resource, number=number))
         if resource == "CreditNotes":
-            due = row.amount("RemainingCredit", optional=True)
+            due = row.amount("RemainingCredit", optional=status != "posted")
         else:
             due = row.amount("AmountDue")
         key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[(sales, number)] > 1 else "")
@@ -363,6 +367,27 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
         book.contact(contact).roles.add("customer" if sales else "supplier")
         by_id[xero_id] = doc, row
     return by_id
+
+
+def _allocations(book: Book, docs: dict[str, tuple[Document, _Row]], refunds: dict[str, Decimal]) -> None:
+    """Each posted credit note applies what Xero's allocations state, to each document by its Xero
+    id: an invoice (bill for a supplier's note) of the note's contact and currency. Allocated and
+    refunded together they are the credit Xero says was used; any other allocation is refused,
+    never dropped or read from the note's reference."""
+    book.notes_applied_as_stated = True
+    for note, row in docs.values():
+        if note.file != "CreditNotes" or note.status != "posted":
+            continue
+        if row.get("Allocations") is None and note.paid:
+            raise row.fail("Allocations")
+        for part in row.children("Allocations"):
+            target, _ = docs.get(part.child("Invoice").text("InvoiceID"), (None, None))
+            if (target is None or target.status != "posted" or target.doc_type != NOTE_TARGETS[note.doc_type]
+                    or target.contact != note.contact or target.currency != note.currency):
+                raise row.fail("Allocations")
+            note.applied[target.key] = note.applied.get(target.key, ZERO) + part.amount("Amount")
+        if sum(note.applied.values(), refunds.get(note.key, ZERO)) != note.paid:
+            raise row.fail("Allocations")
 
 
 def _code(accounts: dict[str, str], ref: _Row) -> str:
@@ -401,10 +426,11 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> No
 
 
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
-                      docs: dict[str, tuple[Document, _Row]]) -> None:
+                      docs: dict[str, tuple[Document, _Row]]) -> dict[str, Decimal]:
     """Each payment of a posted invoice or bill, or refund of a credit note: the bank line at the
     payment's rate, the customer or supplier line at the document's, the difference a realised
-    currency gain or loss."""
+    currency gain or loss. Returns what was refunded of each credit note, by its key."""
+    refunds: dict[str, Decimal] = {}
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
             continue
@@ -433,8 +459,11 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
                            f"{prefix} Credit Note Payment" if refund else f"{prefix} Payment", lines,
                            reference=row.text("Reference"), invoice=doc.number, contact=doc.contact,
                            currency=doc.currency)
-        if not refund:
+        if refund:
+            refunds[doc.key] = refunds.get(doc.key, ZERO) + amount
+        else:
             journal.settles = {doc.key: amount}
+    return refunds
 
 
 def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: dict[str, str],
@@ -637,7 +666,12 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)
     _document_journals(book, docs)
-    _payment_journals(book, snapshot, accounts, docs)
+    _allocations(book, docs, _payment_journals(book, snapshot, accounts, docs))
+    for resource in REFUSABLE:
+        if RECORD_NAMES[resource] not in book.unreadable:
+            if allocated := sum(len(row.children("Allocations")) for row in _Records(snapshot, resource)
+                                if row.text("Status") in ("AUTHORISED", "PAID")):
+                book.skipped[ALLOCATED] += allocated
     _bank_journals(book, snapshot, accounts, taxes, contacts)
     _manual_journals(book, snapshot, accounts)
     _check_accounts(book)
