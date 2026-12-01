@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import money_number, round_rate
+from celerp.services.money import money_number, round_rate, to_decimal, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -285,17 +285,22 @@ PRICE_FACTOR_KEYS = ("multiplier", "rounding")
 
 
 def normalized_price_lists(price_lists: list[dict]) -> list[dict]:
-    """Canonicalize a config before it is judged: factors and rounding read through
-    coerce_price as plain floats, so the config price_config_error judges is the one stored
-    and the read path never re-parses text. A value coerce_price cannot read is kept as sent,
-    so validation still refuses it."""
+    """Canonicalize a submitted config before it is judged: factors and rounding are kept as
+    typed (money.typed_float: text read by money's one reader, a JSON number as its token read),
+    or refused naming the figure when a float would change it, so the config price_config_error
+    judges is the one stored and the read path never re-parses text. A value that is no number
+    is kept as sent, so validation still refuses it. coerce_price stays the reader of what is
+    already stored."""
     out = []
     for pl in price_lists:
         pl = dict(pl)
         for key in PRICE_FACTOR_KEYS:
-            if pl.get(key) is not None:
-                read = coerce_price(pl[key])
-                pl[key] = pl[key] if read is None else read
+            value = pl.get(key)
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                continue
+            number = money_number(value) if isinstance(value, str) else to_decimal(value)
+            if number is not None and number.is_finite():
+                pl[key] = typed_float(number)
         out.append(pl)
     return out
 

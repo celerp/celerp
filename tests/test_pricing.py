@@ -707,6 +707,20 @@ async def test_a_factor_written_with_a_thousands_comma_is_stored_as_it_was_judge
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["multiplier", "rounding"])
+async def test_a_factor_a_float_would_change_is_refused_naming_it_and_never_stored(client, key):
+    """A submitted factor is stored exactly as typed or refused naming the figure: text a float
+    cannot keep (0.123456789012345678) is never stored rounded."""
+    h = _auth(await _register(client))
+    before = (await client.get("/companies/me/price-lists", headers=h)).json()
+    r = await _set_config(client, h, price_lists=[
+        {"name": "Retail"}, {"name": "Wholesale"}, {"name": "Trade", key: "0.123456789012345678"}])
+    assert r.status_code == 422, r.text
+    assert "0.123456789012345678" in refusal_text(r.json()["detail"])
+    assert (await client.get("/companies/me/price-lists", headers=h)).json() == before
+
+
+@pytest.mark.asyncio
 async def test_patch_item_rejects_non_numeric_price(client):
     h = _auth(await _register(client))
     item_id = await _create_item(client, h, retail_price=100)
