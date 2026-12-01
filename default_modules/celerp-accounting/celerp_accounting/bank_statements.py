@@ -464,14 +464,11 @@ async def _carried_in(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount
     before ``start`` (the opening entry counted in the balance but never listed: every statement
     counts it already), and whether that balance is the statement's opening, when those
     entries cleared before it."""
-    from celerp_accounting.routes import _je_entries_for_account, _opening_je_id
-    total, ids = Decimal(0), []
-    for e in await _je_entries_for_account(db, company_id, bank):
-        if str(e["ts"])[:10] < start and e["amount"] is not None and e["je_id"] not in matched:
-            total += to_decimal(e["amount"])
-            if e["je_id"] != _opening_je_id(bank.id) and e["je_id"] not in ids:  # one id per entry, not per row
-                ids.append(e["je_id"])
-    book = round_money(total, bank.currency)
+    from celerp_accounting.routes import _je_entries_for_account, _opening_je_id, entries_total
+    before = [e for e in await _je_entries_for_account(db, company_id, bank)
+              if str(e["ts"])[:10] < start and e["net"] is not None and e["je_id"] not in matched]
+    ids = list(dict.fromkeys(e["je_id"] for e in before if e["je_id"] != _opening_je_id(bank.id)))  # one id per entry
+    book = entries_total(before, bank.currency)
     return book, ids, opening is not None and book == round_money(to_decimal(opening), bank.currency)
 
 
@@ -1601,7 +1598,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
     book = await _free_entries(db, company_id, bank)
     states = await _states(db, company_id, [e["je_id"] for e in book])
     carried = await _entry_identifiers(db, company_id, [e["je_id"] for e in book])
-    entries = [{"je_id": e["je_id"], "amount": str(e["amount"]), "date": str(e["ts"])[:10], "memo": e["memo"],
+    entries = [{"je_id": e["je_id"], "amount": str(e["amount"]), "net": str(e["net"]), "date": str(e["ts"])[:10], "memo": e["memo"],
                 "identifier": carried.get(e["je_id"]),
                 "contact": _contact(states.get(e["je_id"]) or {}, bank.chart_account_code)} for e in book]
     rules = [_rule_to_dict(r) for r in (await db.execute(select(ReconciliationRule).where(
@@ -1612,7 +1609,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
                   if l.id not in own_ids]
     base = await _base_currency(db, company_id)
     return suggest.LadderContext(
-        bank_id=str(bank.id), entries=entries, open_docs=await _open_docs(db, company_id, bank.currency, base),
+        bank_id=str(bank.id), currency=bank.currency, entries=entries, open_docs=await _open_docs(db, company_id, bank.currency, base),
         rules=rules, pair_lines=pair_lines,
         references=await _references(db, company_id, {suggest.normalised(l.reference) for l in own_lines}),
         slips=await _slips(db, company_id, bank),

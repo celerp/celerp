@@ -26,6 +26,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Callable
 
+from celerp.services.money import money_total
 from celerp_accounting import matcher
 from celerp_accounting.statement_lines import suggestion_value
 from ui.i18n import t
@@ -48,11 +49,13 @@ _HISTORY_MIN = 2
 
 @dataclass
 class LadderContext:
-    """What the rungs read: the bank's unheld book entries, open documents, active rules,
+    """What the rungs read: the bank's currency, its unheld book entries (each with its exact
+    ``net`` for totals), open documents, active rules,
     open lines on the company's other banks, the company's statement lines that carry a reference
     (``References``, what ``identified`` checks against), read receipts, history per
     counterparty key or account, the posting accounts, and the model (or None)."""
     bank_id: str
+    currency: str | None = None
     entries: list = field(default_factory=list)
     open_docs: list = field(default_factory=list)
     rules: list = field(default_factory=list)
@@ -148,7 +151,7 @@ def _matches(lines: list[dict], ctx: LadderContext) -> dict:
         for e in near:
             by_contact.setdefault(e["contact"], []).append(e)
         for group in by_contact.values():
-            if 2 <= len(group) <= 3 and sum(_amt(e["amount"]) for e in group) == _amt(line["amount"]):
+            if 2 <= len(group) <= 3 and money_total((e.get("net", e["amount"]) for e in group), ctx.currency) == _amt(line["amount"]):
                 ids = [e["je_id"] for e in group]
                 used.update(ids)
                 free = [e for e in free if e["je_id"] not in ids]

@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, require_line_amount, round_money,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_total, require_line_amount, round_money,
     split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -2762,13 +2762,13 @@ async def _bank_dicts(
 def bank_balance(bank: BankAccount, base: str, lines: list[tuple[str, dict]]) -> Decimal | None:
     """*bank*'s balance in its own currency over its *lines* (``_bank_lines``), each read by
     ``_bank_line_amounts``; None when a line has no amount in that currency."""
-    net = Decimal(0)
+    nets = []
     for je_id, entry in lines:
         amounts = _bank_line_amounts(bank, base, je_id, entry)
         if amounts is None:
             return None
-        net += amounts[0] - amounts[1]
-    return round_money(net, bank.currency)
+        nets.append(amounts[0] - amounts[1])
+    return money_total(nets, bank.currency)
 
 
 async def _company_bank(
@@ -3348,15 +3348,14 @@ def _recon_balance(
     rounded to its minor unit. None when an entry the session counts has no amount in
     that currency: the balance is then unknown, never guessed."""
     cleared = [e for e in all_entries if e["je_id"] in _cleared_je_ids(recon, bank)]
-    if any(e["amount"] is None for e in cleared):
+    matched = entries_total(cleared, bank.currency)
+    if matched is None:
         return None
-    matched = round_money(sum((to_decimal(e["amount"]) for e in cleared), Decimal(0)), bank.currency)
     if recon.status == "completed" and _stated_entries(recon, bank, all_entries):
         # Completed while an older release counted a contradicting line at its stated
         # amount: the session keeps the balance it was completed with (``_review_fields``
         # names those entries).
-        stated = round_money(sum((to_decimal(e.get("stated_amount", e["amount"])) for e in cleared), Decimal(0)),
-                             bank.currency)
+        stated = entries_total(cleared, bank.currency, "stated_net")
         if stated == round_money(recon.statement_balance, bank.currency):
             matched = stated
     return matched, round_money(to_decimal(recon.statement_balance) - matched, bank.currency)
@@ -3595,10 +3594,18 @@ def _bank_entries(bank: BankAccount, base: str, rate: Decimal | None, offsets: l
 
 
 def _shown_entry(entry: dict) -> dict:
-    """An entry of ``_je_entries_for_account`` as a response shows it: its exact amounts
-    written as JSON numbers, once every decision on them is made."""
-    return {**entry, **{k: float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount")
-                        if entry.get(k) is not None}}
+    """An entry of ``_je_entries_for_account`` as a response shows it: its rounded amounts
+    written as JSON numbers, once every decision on them is made; the exact ones stay inside."""
+    return {**{k: v for k, v in entry.items() if k not in ("net", "stated_net")},
+            **{k: float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount") if entry.get(k) is not None}}
+
+
+def entries_total(entries: list[dict], currency: str, key: str = "net") -> Decimal | None:
+    """What *entries* (rows of ``_je_entries_for_account``) move together: their exact amounts
+    (``key``) added and rounded once (money_total), as the bank balance totals the same lines;
+    None when one has no amount in the account's currency."""
+    exact = [e.get(key, e["net"]) for e in entries]
+    return None if None in exact else money_total(exact, currency)
 
 
 async def _je_entries_for_account(
@@ -3606,7 +3613,8 @@ async def _je_entries_for_account(
     entry_ids: list[str] | None = None, skip_ids=None,
 ) -> list[dict]:
     """Posted JE lines on a bank account's ledger account as {je_id, ts, memo, amount,
-    debit, credit}, the amounts exact in the bank account's currency, rounded to its minor unit (None when unknown, see
+    debit, credit, net}, the amounts in the bank account's currency rounded to its minor unit for showing and
+    matching one row, ``net`` (and ``stated_net``) exact for every total (``entries_total``) (None when unknown, see
     ``_bank_line_amounts``), only those dated within ``days``, of the entries ``entry_ids``
     and not skipped by ``skip_ids`` (see ``journal_rows``) when given. An entry's lines
     moving money the same way are one row, so an entry split by fund reads as the single
@@ -3637,10 +3645,11 @@ async def _je_entries_for_account(
     for row in rows.values():
         amounts, stated = row.pop("amounts"), row.pop("stated")
         debit, credit = (round_money(a, bank.currency) for a in amounts) if amounts else (None, None)
-        amount = None if amounts is None else round_money(amounts[0] - amounts[1], bank.currency)
-        result.append({**row, "debit": debit, "credit": credit, "amount": amount,
-                       **({"stated_amount": round_money(amount + stated, bank.currency)}
-                          if stated and amount is not None else {})})
+        net = None if amounts is None else amounts[0] - amounts[1]
+        amount = None if net is None else round_money(net, bank.currency)
+        result.append({**row, "debit": debit, "credit": credit, "amount": amount, "net": net,
+                       **({"stated_amount": round_money(net + stated, bank.currency), "stated_net": net + stated}
+                          if stated and net is not None else {})})
     refs = await _je_doc_refs(session, company_id, sorted({r["je_id"] for r in result}))
     for r in result:
         r["memo"] = _je_memo(r["memo"], refs.get(r["je_id"]))
@@ -3664,7 +3673,7 @@ async def _eligible_entries(
     for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids):
         # An entry moving money both ways is two rows: it has an amount only when every row does.
         known = amounts.get(e["je_id"], Decimal(0))
-        amounts[e["je_id"]] = None if known is None or e["amount"] is None else known + e["amount"]
+        amounts[e["je_id"]] = None if known is None or e["net"] is None else known + e["net"]
     amounts.pop(_opening_je_id(bank.id), None)
     taken: set[str] = set()
     if line_ids is not None:
@@ -3765,7 +3774,7 @@ async def get_reconciliation(
     unreconciled = [e for e in all_entries if e["je_id"] not in cleared]
     reconciled = [e for e in all_entries if e["je_id"] in cleared]
     balance = _recon_balance(recon, bank, all_entries)
-    book = [e["amount"] for e in all_entries]
+    book = entries_total(all_entries, bank.currency)
 
     d = _recon_to_dict(recon)
     d.update({
@@ -3773,8 +3782,7 @@ async def get_reconciliation(
         "all_entries": [_shown_entry(e) for e in all_entries],
         "unreconciled_entries": [_shown_entry(e) for e in unreconciled],
         "reconciled_entries": [_shown_entry(e) for e in reconciled],
-        "book_balance": None if None in book else float(
-            round_money(sum((to_decimal(a) for a in book), Decimal(0)), bank.currency)),
+        "book_balance": None if book is None else float(book),
         "matched_balance": None if balance is None else float(balance[0]),
         **_difference_fields(balance),
         **_review_fields(recon, bank, all_entries),

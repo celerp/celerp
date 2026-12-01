@@ -402,12 +402,12 @@ async def match_lines(db: AsyncSession, *, company_id: uuid.UUID, bank: BankAcco
                       je_ids: list[str]) -> None:
     """Match ``lines`` (one or several) to book entries on the bank (one or several) whose
     bank-side total equals theirs. An entry another line already holds is refused."""
-    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _money_text, _refuse_ineligible
+    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _money_text, _refuse_ineligible, entries_total
 
     if not je_ids:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_recon_match_needs_entry"))
-    booked = sum((Decimal(str(e["amount"])) for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)
-                  if e["amount"] is not None), Decimal(0))
+    booked = entries_total([e for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)
+                            if e["net"] is not None], bank.currency)
     stated = sum((Decimal(str(l.amount)) for l in lines), Decimal(0))
     if booked != stated:
         raise HTTPException(status_code=422, detail=catalog_refusal(
