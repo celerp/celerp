@@ -4,8 +4,11 @@
 moves and Celerp Connect's reports come in. A seeded run of random steps drives the real
 imports: payments, refunds and their fee reports, dispute steps and fee reports delivered by
 the relay, payouts and every other balance move read by the journals sync, cross-currency
-payments refunded or disputed at another rate, re-syncs, a ledger rebuild, and a person who
-records a listed move by hand and marks it reconciled. Between every two steps one journals
+payments refunded or disputed at another rate, charges whose fee comes in a currency the
+payment's books cannot take or that are older than the import-from day, payouts turned off and
+on, the first sync back to not completed and completed again, re-syncs, a ledger rebuild, and a
+person who records a listed move by hand and marks it reconciled, and records every fee notice
+by hand as it asks. Between every two steps one journals
 sync fails: the Stripe balance bank setting is cleared, Accounting is off, or recording a move
 raises.
 
@@ -14,12 +17,14 @@ Stripe's balance less what the books hold on the Stripe balance bank is exactly 
 what the sync lists as missing, over the moves no one marked reconciled. A move fully in the
 books is not listed, and a listed move posts nothing of what it lists. A failed sync keeps
 what each listed move's entry holds of its watch (recorded, the reconciled mark, the missing
-amount and its signature), so the next sync judges it as if the failure never happened."""
+amount and its signature), so the next sync judges it as if the failure never happened. While
+no sync runs, every fee the books cannot take was told or posted; a told fee is never posted."""
 
 from __future__ import annotations
 
 import random
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -27,7 +32,7 @@ import pytest
 from company_backup_support import token
 from connector_test_support import connected
 from migration_support import auth, code_config, maker, real_client, real_engine  # noqa: F401
-from stripe_connector_support import IMPORT_FROM, StripeRelay, sync
+from stripe_connector_support import IMPORT_FROM, StripeRelay, epoch, sync
 from test_company_reset_payments import BOOKS, _add_account, _company_settings, _harbor, _invoice, _paid
 from test_helpers import mark_not_running, mark_running
 from test_payment_disputes import BANK, _at, _DisputeCloud
@@ -62,17 +67,22 @@ class World:
         self.paid: list[dict] = []  # {inv, pi, currency, minor, rate, refunded, disputed}
         self.payouts: list[dict] = []
         self.log: list[str] = []
+        self.payouts_on = True  # the connection's payouts direction (the balance sync with it)
+        self.first_sync_done = True
+        self.fee_of: dict[str, int] = {}  # charge balance transaction: its fee, minor units
+        self.foreign: list[tuple[str, dict]] = []  # fee reports in a currency the books cannot take
+        self.by_hand: set[str] = set()  # transactions whose fee notice a person recorded by hand
 
     def _id(self, prefix: str) -> str:
         self.n += 1
         return f"{prefix}{self.n}"
 
-    def _txn(self, kind: str, source: str, amount: int, fee: int, **extra) -> str:
+    def _txn(self, kind: str, source: str, amount: int, fee: int, created: int | None = None, **extra) -> str:
         import time
         tid = self._id("txn_")
         self.relay.balance_transactions.append({
             "id": tid, "object": "balance_transaction", "type": kind, "source": source, "amount": amount,
-            "fee": fee, "net": amount - fee, "currency": "usd", "created": int(time.time()), **extra})
+            "fee": fee, "net": amount - fee, "currency": "usd", "created": created or int(time.time()), **extra})
         return tid
 
     def _report(self, *, later: bool) -> None:
@@ -85,8 +95,12 @@ class World:
         return _at(self.day)
 
     async def charge(self, *, currency: str = "USD", stripe_rate: str = "1.1", later: bool = False,
-                     fee_later: bool = False, inv: str | None = None, pi: str | None = None) -> None:
-        """A customer pays an invoice; Stripe settles it into the USD balance at its rate."""
+                     fee_later: bool = False, inv: str | None = None, pi: str | None = None,
+                     foreign_fee: bool = False, before_import: bool = False) -> None:
+        """A customer pays an invoice; Stripe settles it into the USD balance at its rate. Its
+        fee report may come in a currency the payment's books cannot take (*foreign_fee*), and
+        the charge may be older than the connection's import-from day, so the balance sync
+        never reads it (*before_import*)."""
         rate = "1.1" if currency == "EUR" else "1"
         if inv is None:
             inv = await _invoice(self.client, self.engine, self.boss, self.a, currency=currency,
@@ -98,12 +112,18 @@ class World:
             self._report(later=later)
         settled = round(107000 * Decimal(stripe_rate if currency == "EUR" else "1"))
         fee = 3133
-        tid = self._txn("charge", self._id("ch_"), settled, fee, payment_intent=pi)
+        created = epoch(f"{IMPORT_FROM - timedelta(days=10)}T12:00:00") if before_import else None
+        tid = self._txn("charge", self._id("ch_"), settled, fee, created=created, payment_intent=pi)
+        self.fee_of[tid] = fee
         self.cloud.fees(self.a, inv, tid, self._when(), processor_minor=fee, platform_minor=0, reference=pi)
+        if foreign_fee:
+            self.cloud.deliveries[-1]["fees"]["currency"] = "gbp"
+            self.foreign.append((tid, self.cloud.deliveries[-1]))
         self._report(later=fee_later)
         self.paid.append({"inv": inv, "pi": pi, "currency": currency, "rate": Decimal(rate), "left": 107000,
                           "refunds": [], "disputed": None})
-        self.log.append(f"charge {currency} @{stripe_rate} later={later} fee_later={fee_later}")
+        self.log.append(f"charge {currency} @{stripe_rate} later={later} fee_later={fee_later} "
+                        f"foreign_fee={foreign_fee} before_import={before_import} {tid}")
 
     async def refund(self, p: dict, *, minor: int, fee: int, stripe_rate: str = "1.1", later: bool = False,
                      fee_later: bool = False, refund_id: str | None = None) -> None:
@@ -193,33 +213,112 @@ class World:
             await s.commit()
         self.log.append("rebuild")
 
-    async def mark(self, entry: dict) -> None:
-        """A person records a listed move by hand on the Stripe balance bank, then marks it."""
-        missing = int(entry["missing"])
+    async def _by_hand(self, missing: int, memo: str) -> None:
+        """A person records *missing* (minor units, signed as the bank moves) by hand between
+        the Stripe balance bank and Online payment fees."""
         amount = float(Decimal(abs(missing)) / 100)
         other = await _fees(self.engine, self.a)
         lines = [{"account": BANK, "debit": amount, "credit": 0}, {"account": other, "debit": 0, "credit": amount}]
         if missing < 0:
             lines = [{**line, "debit": line["credit"], "credit": line["debit"]} for line in lines]
         r = await self.client.post("/accounting/journal-entries", headers=self.headers, json={
-            "ts": "2026-12-01", "memo": f"Stripe {entry['id']}", "idempotency_token": uuid.uuid4().hex,
-            "entries": lines})
+            "ts": "2026-12-01", "memo": memo, "idempotency_token": uuid.uuid4().hex, "entries": lines})
         assert r.status_code == 200, r.text
+
+    def _unrecorded(self, entry: dict) -> int:
+        """What a listed move's missing amount holds that no one recorded by hand yet: a fee
+        recorded from its notice is in the books already."""
+        return int(entry["missing"]) + (self.fee_of[entry["id"]] if entry["id"] in self.by_hand else 0)
+
+    async def mark(self, entry: dict) -> None:
+        """A person records what a listed move still misses by hand on the Stripe balance
+        bank, then marks it."""
+        missing = self._unrecorded(entry)
+        if missing:
+            await self._by_hand(missing, f"Stripe {entry['id']}")
         r = await self.client.post(f"/connectors/stripe/balance-moves/{entry['id']}/reconciled",
                                    headers=self.headers, json={"signature": entry["signature"]})
         assert r.status_code == 200, r.text
         self.log.append(f"mark {entry['id']} {missing}")
 
+    @property
+    def sync_runs(self) -> bool:
+        """Whether a journals sync runs: payouts on and the first sync completed."""
+        return self.payouts_on and self.first_sync_done
+
+    async def follow_notices(self) -> None:
+        """A person records every fee notice by hand, once, from the Stripe balance bank to
+        Online payment fees, as the notice asks."""
+        from sqlalchemy import select
+
+        from celerp.models.notification import Notification
+        async with maker(self.engine)() as s:
+            told = [(n.i18n or {}).get("params", {}).get("transaction") for n in (await s.execute(
+                select(Notification).where(Notification.company_id == self.a))).scalars()
+                if (n.i18n or {}).get("title") == "notice.online_fee_failed.title"]
+        for tid in told:
+            if tid not in self.by_hand:
+                assert tid in self.fee_of, (tid, self.log)
+                await self._by_hand(-self.fee_of[tid], f"Stripe fee {tid}")
+                self.by_hand.add(tid)
+                self.log.append(f"fee notice {tid} recorded by hand")
+
+    async def _posted(self, tid: str) -> bool:
+        from celerp.events.engine import find_event_by_idempotency
+        from celerp.services.je_keys import je_idempotency_key
+        async with maker(self.engine)() as s:
+            return await find_event_by_idempotency(
+                s, self.a, je_idempotency_key("stripe-balance", tid, "c")) is not None
+
+    async def set_payouts(self, on: bool) -> None:
+        from celerp.models.connector_config import ConnectorConfig
+        from sqlalchemy import select
+        async with maker(self.engine)() as s:
+            cfg = await s.scalar(select(ConnectorConfig).where(ConnectorConfig.company_id == self.cid,
+                                                               ConnectorConfig.connector == "stripe"))
+            cfg.entity_directions = {**(cfg.entity_directions or {}), "payouts": "inbound" if on else "off"}
+            await s.commit()
+        self.payouts_on = on
+        self.log.append(f"payouts {'on' if on else 'off'}")
+
+    async def set_first_sync(self, done: bool) -> None:
+        """The connection's first sync is completed, or back to not completed."""
+        from sqlalchemy import delete, select
+
+        from celerp.models.connector_config import ConnectorConfig
+        from celerp.models.connector_first_sync import ConnectorFirstSync
+        from connector_test_support import record_first_sync
+        async with maker(self.engine)() as s:
+            await s.execute(delete(ConnectorFirstSync).where(ConnectorFirstSync.company_id == self.cid,
+                                                             ConnectorFirstSync.connector == "stripe"))
+            cfg = await s.scalar(select(ConnectorConfig).where(ConnectorConfig.company_id == self.cid,
+                                                               ConnectorConfig.connector == "stripe"))
+            await record_first_sync(s, cfg, "completed" if done else "pending")
+            await s.commit()
+        self.first_sync_done = done
+        self.log.append(f"first sync {'completed' if done else 'not completed'}")
+
     async def check(self) -> list[dict]:
-        """Deliver what has arrived, run the journals sync and hold the books to Stripe."""
+        """Deliver what has arrived, run the journals sync and hold the books to Stripe. A fee
+        the payment's books cannot take is booked once or reaches a person with its exact
+        amount, whatever the payouts and first sync settings were when it arrived: told by a
+        notice (then the sync, when it judges the charge, lists it and never posts it) or,
+        delivered after the sync posted it, already in the books."""
         await self.cloud.deliver()
+        await self.follow_notices()
+        for tid, report in self.foreign:
+            if report["acked"]:
+                assert tid in self.by_hand or await self._posted(tid), "\n".join(
+                    [f"fee of {tid} neither told nor posted", *self.log])
+        if not self.sync_runs:
+            return []
         result = await sync(self, "journals")
         assert result.ok, (result.errors, self.log)
         listed = [e for e in result.attention or [] if str(e.get("id", "")).startswith("txn_")]
         self.listed = listed
         open_ = [e for e in listed if not e.get("reconciled")]
         books = await _balance(self.client, self.headers, BANK)
-        missing = sum(int(e["missing"]) for e in open_)
+        missing = sum(self._unrecorded(e) for e in open_)
         assert Decimal(self.stripe_balance() - missing) / 100 == books, "\n".join([
             f"stripe {self.stripe_balance()} books {books}",
             *(f"listed {e['id']} missing={e.get('missing')} reason={e.get('reason')} move={e['move']}"
@@ -232,6 +331,8 @@ class World:
         from celerp.connectors import upsert
         from test_company_reset_payments import _company_settings
 
+        if not self.sync_runs:
+            return
         before = _watch(self.listed)
         with self.mp.context() as mp:
             if kind == "bank_cleared":
@@ -301,9 +402,18 @@ async def _step(w: World, open_: list[dict]) -> None:
     choices += ["dispute"] * bool(disputable) + ["dispute_next"] * 2 * bool(disputes)
     choices += ["payout"] * (w.stripe_balance() > 60000) + ["payout_back"] * bool(paid_out)
     choices += ["mark"] * bool(open_)
+    choices += ["charge_foreign_fee", "charge_before_import", "payouts", "first_sync"]
     act = rng.choice(choices)
     if act == "charge":
         await w.charge(later=later, fee_later=fee_later)
+    elif act == "charge_foreign_fee":
+        await w.charge(later=later, fee_later=fee_later, foreign_fee=True)
+    elif act == "charge_before_import":
+        await w.charge(later=later, fee_later=fee_later, foreign_fee=rng.random() < 0.7, before_import=True)
+    elif act == "payouts":
+        await w.set_payouts(not w.payouts_on)
+    elif act == "first_sync":
+        await w.set_first_sync(not w.first_sync_done)
     elif act == "charge_eur":
         await w.charge(currency="EUR", stripe_rate=rng.choice(["1.1", "1.12"]), later=later, fee_later=fee_later)
     elif act == "refund":
@@ -347,6 +457,8 @@ async def test_the_stripe_bank_follows_stripe_through_random_steps(seed, real_en
             await w.fail(failures.choice(FAILURES))
             await _step(w, open_)
             open_ = await w.check()
+        await w.set_payouts(True)
+        await w.set_first_sync(True)
         await w.arrive()
         open_ = await w.check()
         # Every report delivered: nothing in the books' own reach stays listed but a move
@@ -404,5 +516,86 @@ async def test_a_marked_move_whose_source_posts_afterwards_is_listed_again(real_
         await w.arrive()
         again = await w.check()
         assert [int(e["missing"]) for e in again] == [20000]
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+async def _foreign_fee_charge(w: World, **kw) -> str:
+    """A charge whose fee report, in a currency the payment's books cannot take, is held back."""
+    await w.charge(fee_later=True, foreign_fee=True, **kw)
+    return w.foreign[-1][0]
+
+
+async def test_a_fee_told_while_payouts_are_off_is_listed_not_posted_when_they_come_back(
+        real_engine, real_client, monkeypatch):
+    # Told while payouts are off and recorded by hand from the notice; when payouts come
+    # back the sync judges the charge from its last good run and lists the fee, never
+    # posting it a second time.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.set_payouts(False)
+        tid = await _foreign_fee_charge(w)
+        await w.arrive()
+        assert await w.check() == []
+        assert tid in w.by_hand
+        await w.set_payouts(True)
+        open_ = await w.check()
+        assert [(e["id"], int(e["missing"])) for e in open_] == [(tid, -3133)]
+        assert not await w._posted(tid)
+        await w.mark(open_[0])
+        assert await w.check() == []
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("back_on", [False, True])
+async def test_a_fee_delivered_while_payouts_are_on_is_told_when_they_then_go_off(
+        back_on, real_engine, real_client, monkeypatch):
+    # Delivered while the balance sync runs, then payouts go off before it judges the
+    # charge: the fee is told all the same, and listed once payouts come back.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        tid = await _foreign_fee_charge(w)
+        await w.arrive()
+        await w.cloud.deliver()
+        await w.set_payouts(False)
+        assert await w.check() == []
+        assert tid in w.by_hand
+        if back_on:
+            await w.set_payouts(True)
+            assert [(e["id"], int(e["missing"])) for e in await w.check()] == [(tid, -3133)]
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+async def test_a_fee_on_a_charge_before_the_import_from_day_is_told(real_engine, real_client, monkeypatch):
+    # The balance sync never reads a move older than the import-from day, so it never judges
+    # the charge: its fee is told, and the books follow Stripe once it is recorded by hand.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        tid = await _foreign_fee_charge(w, before_import=True)
+        await w.arrive()
+        assert await w.check() == []
+        assert tid in w.by_hand and not await w._posted(tid)
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+async def test_a_fee_delivered_before_the_first_sync_completes_is_told(real_engine, real_client, monkeypatch):
+    # No sync runs before the first sync is completed: the fee is told, and listed when the
+    # first sync completes and the sync judges the charge.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.set_first_sync(False)
+        tid = await _foreign_fee_charge(w)
+        await w.arrive()
+        assert await w.check() == []
+        assert tid in w.by_hand
+        await w.set_first_sync(True)
+        assert [(e["id"], int(e["missing"])) for e in await w.check()] == [(tid, -3133)]
     finally:
         w.relay.__exit__(None, None, None)
