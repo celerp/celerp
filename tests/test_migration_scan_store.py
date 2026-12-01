@@ -379,6 +379,20 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
             await store.scan_reserved(token, "Invoices.json", owner=owner)
     assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
     assert not (store._scans_root() / token).exists()
+    token = store.reserve(owner)  # the scan is read, then recording it fails: refused, nothing kept
+    store.write_part(token, "books.fake", fake_bytes(), owner=owner)
+    real_write_json = store._write_json
+
+    def scan_json_fails(path, payload):
+        if path.name == "scan.json":
+            raise OSError(28, "No space left on device")
+        real_write_json(path, payload)
+    with monkeypatch.context() as mp:
+        mp.setattr(store, "_write_json", scan_json_fails)
+        with pytest.raises(store.ScanStoreError) as exc:
+            await store.scan_reserved(token, "books.fake", owner=owner)
+    assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
+    assert not (store._scans_root() / token).exists()
 
     damaged, sound = store.reserve(owner), store.reserve(owner)
     (store._scans_root() / damaged / "reserved.json").write_text("not a reservation")

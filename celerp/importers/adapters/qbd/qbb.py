@@ -65,7 +65,6 @@ class _Compound:
             raise _damaged()
         self._owner = array("I", bytes(4 * self._count))  # 0: unclaimed, else the part that holds it
         self._parts: dict[str, int] = {}
-        self._streams: dict[str, bytearray] = {}
         where = _u32s(data[0x4C:HEAD])
         for _ in range(ndifat):
             where.extend(_u32s(self._claim(difat, "difat")))
@@ -100,10 +99,8 @@ class _Compound:
         return self._mini[n * 64:(n + 1) * 64]
 
     def _chain(self, part: str, start: int, size: int | None = None, mini: bool = False) -> bytearray:
-        """The chain of `part` from `start`, cut to `size` when given, read once. A chain that
+        """The chain of `part` from `start`, cut to `size` when given. A chain that
         leaves its table, meets a sector already read, or is shorter than `size` is damage."""
-        if part in self._streams:
-            return self._streams[part]
         table, owner, read = ((self._minifat, self._mini_owner, self._mini_sector) if mini
                               else (self._fat, self._owner, self._sector))
         out, n = bytearray(), start
@@ -116,7 +113,6 @@ class _Compound:
             if size > len(out):
                 raise _damaged()
             del out[size:]
-        self._streams[part] = out
         return out
 
     def _directory(self, raw: bytes) -> dict[str | None, tuple[int, int]]:

@@ -328,6 +328,7 @@ def test_ptb_credit_memo_settles_the_invoice_it_applies_to(tmp_path):
     invoice, memo = book.documents["S:1002"], book.documents["S:CM1"]
     assert (invoice.paid, invoice.amount_due) == (Decimal("23.00"), Decimal("207.00"))
     assert (memo.doc_type, memo.total, memo.paid, memo.amount_due) == ("credit_note", Decimal("23.00"), Decimal("23.00"), 0)
+    assert memo.applied == {"S:1002": Decimal("23.00")}  # the ledger links the memo to the invoice it credits
     assert book.aged["receivable"][1]["Bole Cafe"] == Decimal("207.00")
     _ties(book)
 

@@ -346,6 +346,18 @@ def test_qbb_damage_refused(tmp_path, damage):
     assert str(refused.value) == t("migration.err_qbb_damaged")
 
 
+def test_qbb_stream_longer_than_its_chain_refused():
+    """A company file whose stated size runs past the end of its sector chain is damage, never
+    a shorter file read as whole."""
+    from celerp.importers.adapters.qbd import qbb
+
+    at = SYNTHETIC_QBB.index(COMPANY_STREAM) + 120
+    size = struct.unpack_from("<I", SYNTHETIC_QBB, at)[0]
+    with pytest.raises(ScanError) as refused:
+        qbb._Compound(_with(SYNTHETIC_QBB, at, "<I", size + 2 * SECTOR)).read(qbb.COMPANY)
+    assert str(refused.value) == t("migration.err_qbb_damaged")
+
+
 BOOKKEEPING = 16 << 10  # the reader's own objects, whatever the file's size
 
 
