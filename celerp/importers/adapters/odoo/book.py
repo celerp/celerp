@@ -533,7 +533,7 @@ class _Reader:
         book = self.book
         move_type = self._move_type(move)
         parties = book.controlled("receivable", "payable")
-        merged: dict[tuple[str, str | None], GLLine] = {}
+        merged: dict[tuple[str, str | None, str], GLLine] = {}
         out: list[GLLine] = []
         for r in sorted(rows, key=lambda r: int(r["id"])):
             if r["account_id"] not in self.accounts:
@@ -542,20 +542,20 @@ class _Reader:
                 continue
             account = self.accounts[r["account_id"]]
             amount = _dec(r["debit"]) - _dec(r["credit"])
-            currency = self.currency(r["currency_id"])
+            currency = self.currency(r["currency_id"]) or book.base
             foreign = _dec(r["amount_currency"]) if book.is_foreign(currency) else None
             contact = self.partners.get(r["partner_id"] or "")
             if account in parties:
-                held = merged.get((account, contact))
+                held = merged.get((account, contact, currency))
                 if held is not None:
                     held.amount += amount
                     held.foreign = None if held.foreign is None or foreign is None else held.foreign + foreign
                     continue
             line = GLLine(account, amount, foreign, r["name"] or "", self._tracking(r),
-                          contact=contact if account in parties else None)
+                          contact=contact if account in parties else None, currency=currency)
             out.append(line)
             if account in parties:
-                merged[(account, contact)] = line
+                merged[(account, contact, currency)] = line
         out = [ln for ln in out if ln.amount or ln.foreign]
         if not out:
             return None

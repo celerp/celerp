@@ -35,8 +35,8 @@ def _ledger_case(rng: random.Random, stated: bool = True) -> tuple[Book, dict[st
         nonlocal n
         n += 1
         journals.append(GLJournal(f"J:{n}", str(n), on, "Manual Journal", "manual journal", "", str(n), "", currency,
-                                  [GLLine(code, base, foreign, ""),
-                                   GLLine("300", -base, -foreign if foreign is not None else None, "")]))
+                                  [GLLine(code, base, foreign, "", currency=currency),
+                                   GLLine("300", -base, -foreign if foreign is not None else None, "", currency=currency)]))
         if on <= CUTOVER:
             expected[code][0] += base
             if foreign is not None and currency == BANKS[code]:
@@ -122,7 +122,7 @@ def test_the_owners_example_refuses_naming_the_bank():
     book.accounts["300"] = Account("300", "Capital", "equity")
     D = Decimal
     book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
-                               [GLLine("090", D(b), f, ""), GLLine("300", -D(b), -f if f is not None else None, "")])
+                               [GLLine("090", D(b), f, "", currency="EUR"), GLLine("300", -D(b), -f if f is not None else None, "", currency="EUR")])
                      for n, on, b, f in (("A", date(2025, 1, 5), "110", D(100)), ("W", date(2025, 1, 6), "-110", None))]
     with pytest.raises(ScanError) as refused:
         build_ledger(book, MigrationDecisions(mode=CIFMode.CUTOVER, cutover_date=CUTOVER))
@@ -149,7 +149,7 @@ def test_the_owners_example_read_from_the_ledger_asks_the_bank_currency():
     book.accounts["300"] = Account("300", "Capital", "equity")
     D = Decimal
     book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
-                               [GLLine("090", D(b), f, ""), GLLine("300", -D(b), -f if f is not None else None, "")])
+                               [GLLine("090", D(b), f, "", currency="EUR"), GLLine("300", -D(b), -f if f is not None else None, "", currency="EUR")])
                      for n, on, b, f in (("A", date(2025, 1, 5), "110", D(100)), ("W", date(2025, 1, 6), "-110", None))]
     steps.bank_currencies(book)
     assert book.accounts["090"].currency is None

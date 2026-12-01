@@ -63,7 +63,7 @@ def bank_currencies(book: Book) -> None:
     seen: dict[str, set[str]] = defaultdict(set)
     for j in book.journals:
         for ln in j.lines:
-            seen[ln.account].add(j.currency or book.base)
+            seen[ln.account].add(ln.currency or j.currency or book.base)
     for code, account in book.accounts.items():
         if account.control == "bank" and not account.currency:
             shown = seen.get(code, set())
@@ -171,7 +171,7 @@ def check_precision(book: Book) -> None:
         where = " ".join(filter(None, (j.source, j.reference or j.number)))
         for ln in j.lines:
             fits(ln.amount, book.base, where)
-            fits(ln.foreign, j.currency, where)
+            fits(ln.foreign, ln.currency, where)
     for on, balances in book.trial_balances.items():
         for code, value in balances.items():
             fits(value, book.base, f"{book.accounts[code].label}, {show(on)}")

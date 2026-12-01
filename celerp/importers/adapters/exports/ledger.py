@@ -160,14 +160,19 @@ def _party(book: Book, doc_type: str) -> frozenset[str]:
 
 def _actual(book: Book, j: GLJournal, record: str, part: str, document: str | None = None) -> list[Posting]:
     """A journal's own lines; a customer or supplier balance line names its own contact, else the journal's.
-    A line's amount in the journal's currency is the one the source states; a journal kept in the
-    books' currency states it by its base amount, and a foreign line stating none states no currency."""
+    A line's amount in its own currency is the one the source states; a line in the books' currency
+    states it by its base amount, and a foreign line stating none states no currency."""
     parties = book.controlled("receivable", "payable")
-    currency = j.currency if book.is_foreign(j.currency) else book.base
+
+    def native(ln: GLLine) -> tuple[Decimal, str | None]:
+        currency = ln.currency if book.is_foreign(ln.currency) else book.base
+        if ln.foreign is not None:
+            return ln.foreign, currency
+        return (ln.amount, currency) if currency == book.base else (ZERO, None)
+
     return [Posting(record, part, j.date, ln.account, ln.amount,
                     (ln.contact or j.contact) if ln.account in parties else None, ln.description or None, document,
-                    *((ln.foreign, currency) if ln.foreign is not None
-                      else (ln.amount, currency) if currency == book.base else (ZERO, None)))
+                    *native(ln))
             for ln in j.lines]
 
 
@@ -290,7 +295,10 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
     party = [ln for ln in j.lines if ln.account in _party(book, doc.doc_type)]
     if len(party) != 1:
         return None
-    rate = _rate(party[0].amount, party[0].foreign) if book.is_foreign(doc.currency) else Decimal(1)
+    if not book.is_foreign(doc.currency):
+        rate = Decimal(1)
+    else:
+        rate = _rate(party[0].amount, party[0].foreign) if party[0].currency == doc.currency else None
     if rate is None:
         return None
     doc.rate, doc.journal = rate, j.key
@@ -321,17 +329,18 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
     if bank_currency not in (book.base, currency):
         return None
     foreign = book.is_foreign(currency)
-    # A line's foreign amount is stated in the journal's currency: read only for a journal kept in the
-    # documents' currency. A foreign bank moves only by the amount the source states on it, never one
-    # derived from the allocation; else the journal is carried as the journal it is.
-    stated = foreign and j.currency == currency
-    if book.is_foreign(bank_currency) and not (stated and bank.foreign is not None):
+    # A line's foreign amount is read only in the currency the line states. A foreign bank moves only by
+    # the amount the source states on it in its own currency, never one derived from the allocation;
+    # else the journal is carried as the journal it is.
+    bank_stated = bank.currency == bank_currency and bank.foreign is not None
+    party_stated = foreign and party[0].currency == currency and party[0].foreign is not None
+    if book.is_foreign(bank_currency) and not bank_stated:
         return None
     allocations = []
     for doc, amount in zip(docs, j.settles.values()):
         if amount is None:
             # The whole customer or supplier line, which then settles one document only.
-            if len(docs) != 1 or (foreign and (not stated or party[0].foreign is None)):
+            if len(docs) != 1 or (foreign and not party_stated):
                 return None
             amount = abs(party[0].foreign if foreign else party[0].amount)
         if not 0 < amount <= owing[doc.key]:
@@ -340,7 +349,7 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
     total = sum((a for _, a in allocations), ZERO)
     if not foreign:
         rate = Decimal(1)
-    elif stated and bank.foreign is not None:
+    elif bank.currency == currency and bank.foreign is not None:
         rate = _rate(bank.amount, bank.foreign)
     elif j.settled_base is not None:
         # A base currency bank line can differ from what the source applied: an amount left on the
@@ -369,7 +378,7 @@ def _transfer(book: Book, j: GLJournal) -> Transfer | None:
         currency = book.accounts[ln.account].currency
         if not book.is_foreign(currency):
             return abs(ln.amount)
-        return abs(ln.foreign) if currency == j.currency and ln.foreign is not None else ZERO
+        return abs(ln.foreign) if currency == ln.currency and ln.foreign is not None else ZERO
 
     currencies = [book.accounts[ln.account].currency or book.base for ln in (out, into)]
     if book.base not in currencies or not (native(out) and native(into)):

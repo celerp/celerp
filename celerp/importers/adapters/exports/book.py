@@ -157,10 +157,13 @@ class Document:
 class GLLine:
     account: str
     amount: Decimal                             # base, debit positive
-    foreign: Decimal | None                     # the same line in the journal's currency, when stated
+    foreign: Decimal | None                     # the same line in `currency`, when stated
     description: str
     tracking: dict[str, str] = field(default_factory=dict)
     contact: str | None = None                  # the line's own contact, where it names one other than its journal's
+    # The currency the source states the line in. A reader whose source states none per line (Sage 50,
+    # whose lines are all in the books' currency) gives the journal's.
+    currency: str = field(kw_only=True)
 
 
 @dataclass

@@ -539,13 +539,13 @@ def _eur_receipt_book(bank_eur: Decimal | None):
         Decimal(100), Decimal(0), Decimal(100), Decimal(0))
     book.journals = [
         GLJournal("J:1", "1", date(2025, 1, 5), "Invoice", "receivable invoice", "", "INV-1", "Ann", "EUR",
-                  [GLLine("610", Decimal("110.00"), Decimal(100), ""), GLLine("200", Decimal("-110.00"), Decimal(-100), "")]),
+                  [GLLine("610", Decimal("110.00"), Decimal(100), "", currency="EUR"), GLLine("200", Decimal("-110.00"), Decimal(-100), "", currency="EUR")]),
         GLJournal("J:2", "2", date(2025, 1, 9), "Receipt", "receivable payment", "", "INV-1", "Ann", "EUR",
-                  [GLLine("090", Decimal("108.90"), bank_eur, ""), GLLine("404", Decimal("1.10"), Decimal(1), ""),
-                   GLLine("610", Decimal("-110.00"), Decimal(-100), "")],
+                  [GLLine("090", Decimal("108.90"), bank_eur, "", currency="EUR"), GLLine("404", Decimal("1.10"), Decimal(1), "", currency="EUR"),
+                   GLLine("610", Decimal("-110.00"), Decimal(-100), "", currency="EUR")],
                   settles={"S:INV-1": Decimal(100)}, settled_base=Decimal("110.00")),
         GLJournal("J:3", "3", date(2025, 1, 10), "Manual Journal", "manual journal", "", "", "", "EUR",
-                  [GLLine("404", Decimal("2.20"), None, ""), GLLine("200", Decimal("-2.20"), Decimal(-2), "")]),
+                  [GLLine("404", Decimal("2.20"), None, "", currency="EUR"), GLLine("200", Decimal("-2.20"), Decimal(-2), "", currency="EUR")]),
     ]
     return book
 
@@ -575,8 +575,8 @@ def test_a_foreign_line_carries_the_amount_the_source_states_in_its_currency_and
 def test_a_settlement_never_derives_a_foreign_bank_amount_the_source_does_not_state(bank_base, fee, journal_currency):
     """A receipt on a EUR bank whose bank line states no EUR amount is never carried as a settlement
     moving the bank by EUR derived from the invoice allocation and the base amount, even when the base
-    posting it rebuilds matches the source. Nor is a journal's foreign column read as EUR unless the
-    journal is kept in EUR. The receipt is carried as the journal it is: its bank line states no EUR,
+    posting it rebuilds matches the source. Nor is a line's foreign column read as EUR unless the
+    line states EUR. The receipt is carried as the journal it is: its bank line states no EUR,
     so the journal boundary refuses it by name and no unknown EUR becomes money."""
     from celerp.importers.adapters.exports.bundle import Source, _journals
     from celerp.importers.adapters.exports.ledger import build_ledger
@@ -584,6 +584,8 @@ def test_a_settlement_never_derives_a_foreign_bank_amount_the_source_does_not_st
     book = _eur_receipt_book(None if journal_currency == "EUR" else Decimal(100))
     receipt = book.journals[1]
     receipt.currency = journal_currency
+    for ln in receipt.lines:  # a journal kept in USD states its lines' foreign column in USD
+        ln.currency = journal_currency
     receipt.lines[0].amount = bank_base
     if not fee:
         del receipt.lines[1]
@@ -611,7 +613,7 @@ def _eur_bank_book(stated: bool):
 
     def journal(n: str, on: date, currency: str, lines: list, kind: str = "manual journal") -> GLJournal:
         return GLJournal(f"J:{n}", n, on, "Manual Journal", kind, "", n, "", currency,
-                         [GLLine(a, D(base), None if fx is None else D(fx), "") for a, base, fx in lines])
+                         [GLLine(a, D(base), None if fx is None else D(fx), "", currency=currency) for a, base, fx in lines])
 
     D = Decimal
     book.journals = [
@@ -681,7 +683,7 @@ def test_an_opening_keeps_a_foreign_bank_balance_whose_books_amount_nets_to_zero
         book.accounts[a.code] = a
     D = Decimal
     book.journals = [GLJournal(f"J:{n}", n, on, "Manual Journal", "manual journal", "", n, "", "EUR",
-                               [GLLine("090", D(b), D(f), ""), GLLine("300", -D(b), -D(f), "")])
+                               [GLLine("090", D(b), D(f), "", currency="EUR"), GLLine("300", -D(b), -D(f), "", currency="EUR")])
                      for n, on, b, f in (("A", date(2025, 1, 5), "110", "100"), ("W", date(2025, 1, 6), "-110", "-110"))]
     from celerp.importers.adapters.exports.ledger import _net
 
@@ -970,6 +972,6 @@ def test_a_bank_is_asked_when_only_metadata_names_another_currency(evidence):
     else:
         book.contacts["Owner A"] = Contact("Owner A", currency="USD")
     book.journals.append(GLJournal("J:1", "1", date(2024, 6, 15), "Receive Money", "bank receipt", "", "", "Owner A", "GBP", [
-        GLLine("090", Decimal("100"), None, "in"), GLLine("970", Decimal("-100"), None, "in")]))
+        GLLine("090", Decimal("100"), None, "in", currency="GBP"), GLLine("970", Decimal("-100"), None, "in", currency="GBP")]))
     steps.bank_currencies(book)
     assert book.undecided_banks == {"090": "GBP"}

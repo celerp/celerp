@@ -387,7 +387,7 @@ def _merged(lines: list[GLLine]) -> list[GLLine]:
         if key in out:
             out[key].amount += ln.amount
         else:
-            out[key] = GLLine(ln.account, ln.amount, None, ln.description, contact=ln.contact)
+            out[key] = GLLine(ln.account, ln.amount, None, ln.description, contact=ln.contact, currency=ln.currency)
     return [ln for ln in out.values() if ln.amount]
 
 
@@ -544,7 +544,7 @@ class _Reader:
                 on = self.read_date(tb.value(first, "date"), where)
                 party_account = self.account(tb.value(first, f"accounts {side} account"))
                 distributions = [GLLine(self.account(tb.value(row, "g/l account")), money(tb.value(row, "amount"), where),
-                                        None, tb.value(row, "description")) for row in rows]
+                                        None, tb.value(row, "description"), currency=self.book.base) for row in rows]
                 # The customer or vendor line balances the distributions. Its stated amount, where the
                 # template has it, is checked by size: the distributions carry the sign.
                 party_line = -sum((ln.amount for ln in distributions), ZERO)
@@ -556,7 +556,7 @@ class _Reader:
                     self.book.skipped[BEGINNING] += 1
                     self.carried[(sales, number, contact)] = party_account
                     continue
-                posted = [GLLine(party_account, party_line, None, number, contact=contact), *distributions]
+                posted = [GLLine(party_account, party_line, None, number, contact=contact, currency=self.book.base), *distributions]
                 unsupported = self.unsupported(tb, rows, where)
                 if unsupported:
                     self.carried[(sales, number, contact)] = party_account
@@ -695,7 +695,7 @@ class _Reader:
                 ident = (tb.value(first, other) or tb.value(first, party)) if refund else tb.value(first, party)
                 contact = self.contact(ident, side, layout.label)
                 lines = [GLLine(self.account(tb.value(first, "cash account")), money(tb.value(first, "cash amount"), where),
-                                None, "")]
+                                None, "", currency=self.book.base)]
                 settles: dict[str, Decimal | None] = defaultdict(lambda: ZERO)
                 applied = discounts = ZERO               # what the lines apply to invoices, and the discounts taken
                 unmatched = False
@@ -714,11 +714,11 @@ class _Reader:
                         # it posts to is that record's, which nothing here states, so none is guessed.
                         raise ScanError(t("migration.err_sage50_unmatched_account", where=where, paid=paid,
                                           label=layout.label))
-                    lines.append(GLLine(self.account(account), posted, None, tb.value(row, "description")))
+                    lines.append(GLLine(self.account(account), posted, None, tb.value(row, "description"), currency=self.book.base))
                     discount = money(tb.value(row, "discount amount"), where)
                     if discount:
                         lines.append(GLLine(self.account(tb.value(first, "discount account")), discount_sign * discount,
-                                            None, tb.value(row, "description")))
+                                            None, tb.value(row, "description"), currency=self.book.base))
                     if doc is not None:
                         settles[doc.key] += -discount_sign * posted
                 _balanced(where, layout.label, lines)
@@ -751,7 +751,7 @@ class _Reader:
             for where, rows in _transactions(tb, ("date", "reference")):
                 first = rows[0]
                 lines = [GLLine(self.account(tb.value(r, "g/l account")), money(tb.value(r, "amount"), where), None,
-                                tb.value(r, "description")) for r in rows]
+                                tb.value(r, "description"), currency=self.book.base) for r in rows]
                 _balanced(where, GENERAL.label, lines)
                 self.unsupported(tb, rows, where)       # already the journal it posted: only listed
                 lines = [ln for ln in lines if ln.amount]
@@ -797,7 +797,7 @@ class _Reader:
         first = journals[0].date if journals else date.max
         opening = max((on for on in seen if on < first), default=None)
         if opening is not None:
-            lines = [GLLine(code, value, None, "") for code, value in self.book.trial_balances[opening].items() if value]
+            lines = [GLLine(code, value, None, "", currency=self.book.base) for code, value in self.book.trial_balances[opening].items() if value]
             if lines:
                 journals.insert(0, GLJournal("J:opening", "0", opening, "Beginning balances", "beginning balances",
                                              "", "", "", self.book.base, lines))

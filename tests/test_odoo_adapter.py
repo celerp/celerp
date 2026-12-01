@@ -2934,3 +2934,45 @@ async def test_an_odoo_backup_migrates_and_reconciles(real_engine, monkeypatch, 
     async with maker(real_engine)() as s:
         report = await migrations.run_view(s, again)
     assert all(e["coverage_class"] != "unsupported_financial_blocker" for e in report["coverage"])
+
+
+# ── A line in a currency other than its journal's ────────────────────────────
+
+def _eur_bank_in_a_usd_move(monkeypatch) -> build.Tables:
+    """The fixture with an EUR bank account (Odoo's account record states EUR) and one USD move that
+    moves EUR 100 (USD 110) onto it from capital: the bank line states its own currency, EUR."""
+    monkeypatch.setattr(build, "ACCOUNTS", [*build.ACCOUNTS, (20, "101100", "Bank EUR", "asset_cash", False)])
+    moves = build.moves
+    monkeypatch.setattr(build, "moves", lambda bulk_lines=0: [*moves(bulk_lines), build._entry(
+        27, "MISC/2024/04/0002", "2024-04-21",
+        [(20, D(110), None, None, build.EUR, D(100)), (14, D(-110))], ref="Euro float")])
+    tables = build.tables(17)
+    cols, accounts = tables.rows["account_account"]
+    next(r for r in accounts if r[cols.index("id")] == 20)[cols.index("currency_id")] = build.EUR
+    return tables
+
+
+def test_a_line_keeps_the_currency_its_source_states_not_its_journals(tmp_path, monkeypatch):
+    """The EUR bank line of a USD move is read in EUR: the bank's balance in its own currency is the
+    EUR 100 Odoo states, and its journal carries EUR 100 on the bank."""
+    tables = _eur_bank_in_a_usd_move(monkeypatch)
+    adapter, files = _adapter(), _file(tmp_path, build.backup(17, tables))
+    expectations = adapter.source_expectations(files, FULL).expectations
+    native = {e.key: (e.currency, e.expected) for e in expectations if e.measure == M.BANK_NATIVE}
+    assert native["101100"] == ("EUR", D(100))
+    entry = next(j for j in adapter.build_manifest(files, FULL).bundle.journals if j.source_external_id.startswith("J:27"))
+    bank = next(ln for ln in entry.lines if ln.account_external_id == "101100")
+    assert (bank.debit, bank.fx_debit, bank.fx_currency) == (D(110), D(100), "EUR")
+
+
+@pytest.mark.asyncio
+async def test_a_usd_move_with_an_eur_bank_line_migrates_with_both_bank_checks_exact(real_engine, monkeypatch,
+                                                                                    tmp_path):
+    tables = _eur_bank_in_a_usd_move(monkeypatch)
+    run, rejected = await migrate_set(real_engine, [("harbour.zip", build.backup(17, tables))],
+                                      {"mode": "full_history"}, monkeypatch, tmp_path)
+    assert rejected == []
+    _passing(run)
+    rows = {(r["check"], r["key"]): r for r in run.reconciliation["rows"]}
+    assert (rows[("bank_native", "101100")]["currency"], rows[("bank_native", "101100")]["result"]) == ("EUR", "pass")
+    assert rows[("bank_cash", "101100")]["result"] == "pass"

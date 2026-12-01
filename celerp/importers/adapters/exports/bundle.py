@@ -182,8 +182,7 @@ def _journals(ledger: Ledger, src: Source) -> list[CIFJournalEntry]:
     for (record, part), postings in groups.items():
         journal = ledger.journals.get(record)
         if part == "journal":
-            foreign = journal.currency if book.is_foreign(journal.currency) else None
-            lines = _lines(postings, lambda p: foreign)
+            lines = _lines(postings, lambda p: p.currency if book.is_foreign(p.currency) else None)
             source_type, ref = journal.source, journal.reference
             narration = next((ln.description for ln in journal.lines if ln.description), None) or journal.reference
         else:

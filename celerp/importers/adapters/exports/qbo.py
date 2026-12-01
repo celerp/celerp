@@ -205,7 +205,7 @@ def _journal(book: Book, tables: list[Table], read_date: DateReader, account: _A
         foreign = tb.value(row, "foreign amount")
         fx = abs(money(foreign, where)) * (1 if base >= 0 else -1) if foreign else None
         if base or fx:
-            current.lines.append(GLLine(code, base, fx, tb.value(row, "memo/description")))
+            current.lines.append(GLLine(code, base, fx, tb.value(row, "memo/description"), currency=tb.value(row, "currency").upper()))
     if missing:
         raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(sorted(missing))))
     book.journals.sort(key=lambda j: (j.date, int(j.number)))
@@ -396,6 +396,8 @@ def read_qbo(artifacts: ArtifactSet, currency: str | None) -> Book:
     book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
+        for ln in j.lines:
+            ln.currency = ln.currency or j.currency
     _documents(book, tables, read_date, account, items)
     for doc in book.documents.values():
         doc.currency = doc.currency or book.base

@@ -228,7 +228,7 @@ def _ledger(book: Book, tables: list[Table], read_date: DateReader) -> None:
             tracking = {k: v for k, v in tracking.items()}
             book.tracking |= set(tracking)
             if base or fx:
-                lines.append(GLLine(code, base, fx, tb.value(row, "description"), tracking))
+                lines.append(GLLine(code, base, fx, tb.value(row, "description"), tracking, currency=tb.value(row, "currency").upper()))
         source = tb.value(first, "source")
         book.journals.append(GLJournal(
             f"J:{number}", number, read_date(tb.value(first, "date"), where), source, source.lower(),
@@ -336,6 +336,8 @@ def read_xero(artifacts: ArtifactSet, currency: str | None) -> Book:
     book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
+        for ln in j.lines:
+            ln.currency = ln.currency or j.currency
     _documents(book, tables, read_date)
     for doc in book.documents.values():
         doc.currency = doc.currency or book.base
