@@ -150,7 +150,8 @@ async def test_the_bank_guard_is_handed_the_lines_as_they_will_be_stored(client,
 
 # Every function in the accounting module that reads a journal line's amounts, and why
 # it reads them as it does. Reading through ``_bank_amounts`` (or ``_bank_line_amounts``,
-# which calls it) needs no entry: that is the bank-currency reading.
+# which calls it, or ``bank_balance``, which sums lines read by that) needs no entry: that is
+# the bank-currency reading. A listed function may also read through it beside its own reading.
 BOOKS_CURRENCY_READERS = {
     ("routes.py", "_line_amounts"): "the books-currency reading itself, under the one empty-line rule",
     ("routes.py", "_bank_amounts"): "the bank-currency reading itself",
@@ -177,7 +178,7 @@ BOOKS_CURRENCY_READERS = {
     ("recognition.py", "roll_forward"): "the deferred revenue accounts, books currency",
 }
 _AMOUNTS = {"debit", "credit", "fx_debit", "fx_credit"}
-_BANK_READING = {"_bank_amounts", "_bank_line_amounts"}
+_BANK_READING = {"_bank_amounts", "_bank_line_amounts", "bank_balance"}
 
 
 def _reads_line_amounts(fn: ast.AST) -> bool:
@@ -211,7 +212,7 @@ def test_every_reader_of_journal_line_amounts_is_reviewed():
     assert not unreviewed, (
         "These read journal line amounts without _bank_amounts. A reader of a bank account's lines must "
         f"use it; a books-currency reader goes in BOOKS_CURRENCY_READERS with its reason: {unreviewed}")
-    stale = sorted(set(BOOKS_CURRENCY_READERS) - {k for k, by_bank in readers.items() if not by_bank})
-    assert not stale, f"No longer books-currency readers, remove them from the list: {stale}"
+    stale = sorted(set(BOOKS_CURRENCY_READERS) - set(readers))
+    assert not stale, f"No longer readers of journal line amounts, remove them from the list: {stale}"
     assert {k for k, by_bank in readers.items() if by_bank} >= {
         ("routes.py", "_bank_dicts"), ("routes.py", "_je_entries_for_account"), ("recon_guard.py", "_bank_rows")}
