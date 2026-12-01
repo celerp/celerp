@@ -567,6 +567,9 @@ async def _acquire(ex: Execution, connector) -> None:
             "WHERE company_id = :c AND connector = :k AND resource IN :r "
             "RETURNING expires_at, now() AS db_now").bindparams(_IN),
             {**key, "h": ex.holder, "ttl": TTL})).first()
+        # This holder now owns the resources: a run of them still shown running has none.
+        from celerp.connectors.sync_runner import end_orphaned_runs
+        await end_orphaned_runs(s, company_id=ex.company_id, connector=ex.connector, resources=ex.resources)
         await s.commit()
     _confirm(ex, row.expires_at, row.db_now)
 
@@ -884,7 +887,8 @@ async def _rerun(connector, ex: Execution, resource: str) -> None:
 
 
 async def sweep_reruns() -> None:
-    """Start an execution for each recorded rerun, and each connection whose webhooks
+    """End every sync run no live execution holds (end_orphaned_runs), then start an
+    execution for each recorded rerun, and each connection whose webhooks
     are marked dirty, that no live execution holds, whose connection may run it and that is past any retry time a failed
     attempt set; the execution runs it as it releases. A busy one waits for the next
     tick; a refused or failed one is paced by settle_unrun. A first sync left starting or running, unchanged for longer than a lease
@@ -892,8 +896,15 @@ async def sweep_reruns() -> None:
     process: it is run again with the choices saved when it started, and so is one past
     the retry time its last refused attempt set (execute_first_sync paces it). Runs in a task of
     its own, outside any execution."""
-    from celerp.connectors.sync_runner import execute_first_sync
+    from celerp.connectors.sync_runner import end_orphaned_runs, execute_first_sync
 
+    try:
+        with _internal():
+            async with _sessions()() as s:
+                await end_orphaned_runs(s)
+                await s.commit()
+    except Exception as exc:
+        log.warning("sync runs with no live holder not ended: %s", exc)
     with _internal():
         async with _sessions()() as s:
             abandoned = (await s.execute(sa.text(

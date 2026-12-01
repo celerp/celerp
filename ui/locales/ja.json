@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "別の同期がすでに実行中だったため、今回の同期は開始されませんでした。1 分ほど待ってから「今すぐ同期」を使ってください。",
   "connectors.sync_lease_lost": "Celerp が接続を保持できなくなったため、{service} の同期が途中で止まりました。同期中にコンピューターがスリープすると起こることがあります。「今すぐ同期」で完了させてください。",
   "connectors.sync_interrupted": "Celerp が終了中だったため、{service} の同期が途中で止まりました。「今すぐ同期」で完了させてください。",
+  "connectors.sync_app_stopped": "Celerp が実行中に停止したため、{service} の同期は完了しませんでした。今すぐ同期 を使って再実行してください。",
   "connectors.sync_stopped": "Celerp 内部の問題により {service} の同期が途中で止まりました（{detail}）。「今すぐ同期」でもう一度お試しください。同じように止まる場合はサポートにお問い合わせください。",
   "connectors.fail_connection_changed": "同期中に {service} の接続が変更されたため、同期は停止しました。「今すぐ同期」でもう一度同期してください。",
   "connectors.fail_direction": "上の同期方向ではこれが対象外です。方向を変更してから「今すぐ同期」を使ってください。",

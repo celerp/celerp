@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "Une autre synchronisation était déjà en cours, celle-ci n'a donc pas démarré. Attendez une minute, puis utilisez Synchroniser maintenant.",
   "connectors.sync_lease_lost": "La synchronisation {service} s'est arrêtée en cours de route, car Celerp a perdu la main sur la connexion, ce qui peut arriver quand l'ordinateur se met en veille pendant une synchronisation. Utilisez Synchroniser maintenant pour la terminer.",
   "connectors.sync_interrupted": "La synchronisation {service} s'est arrêtée en cours de route, car Celerp était en train de se fermer. Utilisez Synchroniser maintenant pour la terminer.",
+  "connectors.sync_app_stopped": "La synchronisation {service} ne s'est pas terminée car Celerp s'est arrêté pendant son exécution. Utilisez Synchroniser maintenant pour la relancer.",
   "connectors.sync_stopped": "La synchronisation {service} s'est arrêtée en cours de route à cause d'un problème dans Celerp ({detail}). Utilisez Synchroniser maintenant pour réessayer ; si elle s'arrête de la même façon, contactez le support.",
   "connectors.fail_connection_changed": "La connexion {service} a changé pendant cette synchronisation, elle s'est donc arrêtée. Utilisez Synchroniser maintenant pour relancer.",
   "connectors.fail_direction": "Le sens de synchronisation ci-dessus exclut ceci. Changez le sens, puis utilisez Synchroniser maintenant.",

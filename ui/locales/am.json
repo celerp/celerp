@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "ሌላ ማመሳሰል አስቀድሞ እየሰራ ስለነበር ይህኛው አልጀመረም። አንድ ደቂቃ ይጠብቁ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
   "connectors.sync_lease_lost": "Celerp ግንኙነቱን መያዝ ስላቃተው የ{service} ማመሳሰል በመሃል ቆሟል፤ ይህ ኮምፒውተሩ በማመሳሰል ጊዜ ሲተኛ ሊከሰት ይችላል። ለማጠናቀቅ አሁን አመሳስል ይጠቀሙ።",
   "connectors.sync_interrupted": "Celerp እየተዘጋ ስለነበር የ{service} ማመሳሰል በመሃል ቆሟል። ለማጠናቀቅ አሁን አመሳስል ይጠቀሙ።",
+  "connectors.sync_app_stopped": "Celerp በሂደት ላይ እያለ ስለቆመ የ{service} ማመሳሰል አልተጠናቀቀም። እንደገና ለማሄድ አሁን አመሳስል ይጠቀሙ።",
   "connectors.sync_stopped": "በCelerp ውስጥ በተፈጠረ ችግር ምክንያት የ{service} ማመሳሰል በመሃል ቆሟል ({detail})። እንደገና ለመሞከር አሁን አመሳስል ይጠቀሙ፤ በተመሳሳይ መንገድ ከቆመ ድጋፍን ያግኙ።",
   "connectors.fail_connection_changed": "ይህ ማመሳሰል እየሰራ ሳለ የ{service} ግንኙነት ስለተቀየረ ቆሟል። እንደገና ለማመሳሰል አሁን አመሳስልን ይጠቀሙ።",
   "connectors.fail_direction": "ከላይ ያለው የማመሳሰል አቅጣጫ ይህንን አያካትትም። አቅጣጫውን ይቀይሩ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",

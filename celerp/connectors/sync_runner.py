@@ -567,32 +567,72 @@ async def _begin_run(company_id: str, connector: str, entity: str, direction_str
         return run.id
 
 
-async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status):
-    """Update the in-progress row with the final outcome, written after a lost lease too
-    so no run stays shown as running."""
+async def _end_runs(session, where, status: str, errors: list[str] | None, finished_at,
+                   result: SyncResult | None = None) -> None:
+    """The one writer that ends a run: every way a run ends (its holder finishing or
+    stopping, the next sync taking over a lease its holder lost, the sweeper finding a run
+    no live lease holds) writes its status and end here. ``result`` carries the counts
+    and direction its holder measured."""
     import sqlalchemy as sa
 
+    values = {"status": status, "finished_at": finished_at, "errors_json": dump_json(errors) if errors else None}
+    if result is not None:
+        values.update(
+            direction=result.direction.value if hasattr(result.direction, "value") else str(result.direction),
+            created_count=result.created, updated_count=result.updated, skipped_count=result.skipped,
+            attention_json=dump_json(result.attention) if result.attention is not None else None)
+    await session.execute(sa.update(SyncRun).where(*where).values(**values))
+
+
+async def _finish_run(run_id, company_id, result: SyncResult, finished_at, status: str) -> None:
+    """End the holder's own run with its outcome, written after a lost lease too so no
+    run stays shown as running."""
     from celerp.connectors.execution import unfenced_record
     from celerp.db import get_session_ctx
 
-    direction_str = result.direction.value if hasattr(result.direction, "value") else str(result.direction)
-    errors_json = dump_json(result.errors) if result.errors else None
-    attention_json = dump_json(result.attention) if result.attention is not None else None
     try:
         with unfenced_record():
             async with get_session_ctx() as session:
                 await lock_company(session, uuid.UUID(str(company_id)))
-                await session.execute(
-                    sa.update(SyncRun).where(SyncRun.id == run_id).values(
-                        direction=direction_str, finished_at=finished_at,
-                        created_count=result.created, updated_count=result.updated,
-                        skipped_count=result.skipped, errors_json=errors_json,
-                        attention_json=attention_json, status=status,
-                    )
-                )
+                await _end_runs(session, [SyncRun.id == run_id], status, result.errors, finished_at, result)
                 await session.commit()
     except Exception as exc:
         log.warning("Failed to record SyncRun: %s", exc)
+
+
+async def end_orphaned_runs(session, *, company_id=None, connector: str | None = None,
+                            resources: list[str] | None = None) -> None:
+    """End as interrupted every run still shown running that no live holder owns: a
+    run is running only while a live holder owns its resource's execution lease. With
+    ``resources`` the caller has just taken their lease for ``connector`` of
+    ``company_id``, so no run of them has a live holder. Without, a run ends once no
+    unexpired lease holds its resource (the sweeper, so a run left by a process that
+    stopped ends within the lease's TTL of the app starting again)."""
+    import sqlalchemy as sa
+
+    from celerp.connectors.registry import service_name
+    from ui.i18n import t
+
+    where = [SyncRun.finished_at.is_(None)]
+    if company_id is not None:
+        where += [SyncRun.company_id == str(company_id), SyncRun.connector == connector]
+    runs = (await session.execute(sa.select(SyncRun.id, SyncRun.company_id, SyncRun.connector, SyncRun.entity)
+                                  .where(*where))).all()
+    if resources is not None:
+        held = {(str(company_id), connector, resource) for resource in resources}
+        ended = [run for run in runs if (run.company_id, run.connector, _resource_of(run.entity)) in held]
+    else:
+        live = {(str(c), k, r) for c, k, r in (await session.execute(sa.text(
+            "SELECT company_id, connector, resource FROM connector_execution_heartbeats "
+            "WHERE holder IS NOT NULL AND expires_at > now()"))).all()}
+        ended = [run for run in runs if (run.company_id, run.connector, _resource_of(run.entity)) not in live]
+    by_connector: dict[str, list[int]] = {}
+    for run in ended:
+        by_connector.setdefault(run.connector, []).append(run.id)
+    for name, ids in sorted(by_connector.items()):
+        log.warning("%s sync runs %s had no live holder: ended as interrupted", name, ids)
+        await _end_runs(session, [SyncRun.id.in_(ids), SyncRun.finished_at.is_(None)], "failed",
+                        [t("connectors.sync_app_stopped", service=service_name(name))], datetime.now(timezone.utc))
 
 
 async def record_refused_run(company_id, connector_name: str, entity: str, exc: Exception) -> None:
@@ -729,9 +769,9 @@ async def run_sync(
                     result = await sync_method(ex.ctx, since=since, **options)
         except (ExecutionError, asyncio.CancelledError) as exc:
             # The run stops here: its row says why, never left running.
-            await _finish_run(run_id, company_id, connector.name, entity, SyncResult(
+            await _finish_run(run_id, company_id, SyncResult(
                 entity=entity, direction=effective_direction, errors=[stop_reason(connector, exc)]),
-                started_at, datetime.now(timezone.utc), "failed")
+                datetime.now(timezone.utc), "failed")
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
             result = SyncResult(entity=entity, direction=effective_direction, errors=[str(exc)],
@@ -759,16 +799,7 @@ async def run_sync(
         else:
             status = "success"
 
-        await _finish_run(
-            run_id,
-            company_id,
-            connector.name,
-            entity,
-            result,
-            started_at,
-            finished_at,
-            status,
-        )
+        await _finish_run(run_id, company_id, result, finished_at, status)
 
         log.info(
             "sync_run %s.%s company=%s status=%s created=%d updated=%d skipped=%d errors=%d",

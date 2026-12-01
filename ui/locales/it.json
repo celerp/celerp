@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "Era già in corso un'altra sincronizzazione, quindi questa non è partita. Attendi un minuto, poi usa Sincronizza ora.",
   "connectors.sync_lease_lost": "La sincronizzazione di {service} si è interrotta a metà perché Celerp ha perso il controllo della connessione, cosa che può succedere se il computer va in sospensione durante una sincronizzazione. Usa Sincronizza ora per completarla.",
   "connectors.sync_interrupted": "La sincronizzazione di {service} si è interrotta a metà perché Celerp si stava chiudendo. Usa Sincronizza ora per completarla.",
+  "connectors.sync_app_stopped": "La sincronizzazione di {service} non è terminata perché Celerp si è fermato durante l'esecuzione. Usa Sincronizza ora per eseguirla di nuovo.",
   "connectors.sync_stopped": "La sincronizzazione di {service} si è interrotta a metà per un problema interno a Celerp ({detail}). Usa Sincronizza ora per riprovare; se si interrompe allo stesso modo, contatta l'assistenza.",
   "connectors.fail_connection_changed": "La connessione {service} è cambiata durante la sincronizzazione, quindi si è fermata. Usa Sincronizza ora per sincronizzare di nuovo.",
   "connectors.fail_direction": "La direzione di sincronizzazione qui sopra esclude questo. Cambia la direzione, poi usa Sincronizza ora.",

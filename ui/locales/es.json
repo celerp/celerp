@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "Ya había otra sincronización de esto en curso, así que esta no empezó. Espere un minuto y use Sincronizar ahora.",
   "connectors.sync_lease_lost": "La sincronización de {service} se detuvo a mitad porque Celerp perdió el control de la conexión, algo que puede ocurrir si el equipo entra en reposo durante una sincronización. Usa Sincronizar ahora para terminarla.",
   "connectors.sync_interrupted": "La sincronización de {service} se detuvo a mitad porque Celerp se estaba cerrando. Usa Sincronizar ahora para terminarla.",
+  "connectors.sync_app_stopped": "La sincronización de {service} no terminó porque Celerp se detuvo mientras se ejecutaba. Usa Sincronizar ahora para ejecutarla de nuevo.",
   "connectors.sync_stopped": "La sincronización de {service} se detuvo a mitad por un problema dentro de Celerp ({detail}). Usa Sincronizar ahora para volver a intentarlo; si se detiene igual, contacta con soporte.",
   "connectors.fail_connection_changed": "La conexión de {service} cambió mientras se sincronizaba, así que se detuvo. Use Sincronizar ahora para sincronizar de nuevo.",
   "connectors.fail_direction": "La dirección de sincronización de arriba deja esto fuera. Cambie la dirección y use Sincronizar ahora.",

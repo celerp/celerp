@@ -3729,6 +3729,7 @@
   "connectors.fail_busy": "Sinkronisasi lain untuk ini sudah berjalan, jadi yang ini tidak dimulai. Tunggu sebentar, lalu gunakan Sinkronkan sekarang.",
   "connectors.sync_lease_lost": "Sinkronisasi {service} berhenti di tengah jalan karena Celerp kehilangan pegangan atas koneksi, yang bisa terjadi saat komputer tidur selama sinkronisasi. Gunakan Sinkronkan sekarang untuk menyelesaikannya.",
   "connectors.sync_interrupted": "Sinkronisasi {service} berhenti di tengah jalan karena Celerp sedang ditutup. Gunakan Sinkronkan sekarang untuk menyelesaikannya.",
+  "connectors.sync_app_stopped": "Sinkronisasi {service} tidak selesai karena Celerp berhenti saat sinkronisasi berjalan. Gunakan Sinkronkan sekarang untuk menjalankannya lagi.",
   "connectors.sync_stopped": "Sinkronisasi {service} berhenti di tengah jalan karena masalah di dalam Celerp ({detail}). Gunakan Sinkronkan sekarang untuk mencoba lagi; jika berhenti dengan cara yang sama, hubungi dukungan.",
   "connectors.fail_connection_changed": "Koneksi {service} berubah saat sinkronisasi berjalan, jadi sinkronisasi berhenti. Gunakan Sinkronkan sekarang untuk menyinkronkan lagi.",
   "connectors.fail_direction": "Arah sinkronisasi di atas tidak mencakup ini. Ubah arahnya, lalu gunakan Sinkronkan sekarang.",

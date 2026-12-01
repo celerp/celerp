@@ -3798,6 +3798,7 @@
   "connectors.fail_busy": "Another sync of this was already running, so this one did not start. Wait a minute, then use Sync now.",
   "connectors.sync_lease_lost": "The {service} sync stopped part-way because Celerp lost its hold on the connection, which can happen when the computer sleeps during a sync. Use Sync now to finish it.",
   "connectors.sync_interrupted": "The {service} sync stopped part-way because Celerp was closing. Use Sync now to finish it.",
+  "connectors.sync_app_stopped": "The {service} sync did not finish because Celerp stopped while it was running. Use Sync now to run it again.",
   "connectors.sync_stopped": "The {service} sync stopped part-way because of a problem inside Celerp ({detail}). Use Sync now to try again; if it stops the same way, contact support.",
   "connectors.fail_connection_changed": "The {service} connection changed while this sync was running, so it stopped. Use Sync now to sync again.",
   "connectors.fail_direction": "The sync direction above leaves this out. Change the direction, then use Sync now.",
