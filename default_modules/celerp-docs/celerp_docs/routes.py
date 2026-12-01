@@ -89,7 +89,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, require_doc_rate, received_share, round_basis, round_money, round_rate, to_base, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, coerce_price, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -3530,7 +3530,7 @@ async def credit_applications(session, company_id, invoices: dict[str, dict]) ->
         for p in state.get("payments") or []:
             if (isinstance(p, dict) and p.get("method") == _NOTE_APPLICATIONS["credit_note"].target_method
                     and p.get("status") != "voided" and p.get("source_doc_id")):
-                applied[doc_id][p["source_doc_id"]] = applied[doc_id].get(p["source_doc_id"], 0.0) + float(p["amount"])
+                applied[doc_id].setdefault(p["source_doc_id"], []).append(p["amount"])
     wanted = {n for by_note in applied.values() for n in by_note}
     notes = dict((await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_id.in_(wanted)))).all()) if wanted else {}
@@ -3541,9 +3541,9 @@ async def credit_applications(session, company_id, invoices: dict[str, dict]) ->
     for doc_id, by_note in applied.items():
         for note_id, amount in by_note.items():
             note = notes.get(note_id) or {}
-            total = float(note.get("total") or 0)
+            total = to_decimal(note.get("total"))
             if note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void") and total > 0:
-                out[doc_id].append((note, amount / total))
+                out[doc_id].append((note, float(money_total(amount) / total)))
     return out
 
 
@@ -5139,18 +5139,18 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     # entry. If no unambiguous owner is found, nothing is voided - leaving a
     # posted entry beats voiding the wrong one.
     _p_date = str(payment.get("payment_date") or "")[:10]
-    _p_rate = float((payment.get("books") or {}).get("settlement_rate") or payment.get("conversion_rate")
-                    or row.state.get("conversion_rate") or 1)
-    _p_base = round(float(payment.get("amount") or 0) * _p_rate, 2)
+    _p_rate = to_decimal((payment.get("books") or {}).get("settlement_rate") or payment.get("conversion_rate")
+                         or row.state.get("conversion_rate") or 1)
+    _p_books = await auto_je.company_currency(session, company_id)
+    _p_base = round_money(to_decimal(payment.get("amount")) * _p_rate, _p_books)
 
     def _owns(state: dict) -> bool:
         if state.get("status") != "posted":
             return False
         if _p_date and str(state.get("ts") or "")[:10] != _p_date:
             return False
-        magnitudes = [round(float(e.get("debit") or 0), 2) for e in state.get("entries", [])] \
-            + [round(float(e.get("credit") or 0), 2) for e in state.get("entries", [])]
-        return any(abs(m - _p_base) < 0.02 for m in magnitudes)
+        magnitudes = [round_money(e.get(side), _p_books) for e in state.get("entries", []) for side in ("debit", "credit")]
+        return any(abs(m - _p_base) < Decimal("0.02") for m in magnitudes)
 
     # A payment an imported snapshot carried has no payment entry of its own: what
     # it settled is reversed against retained earnings below.
@@ -5743,7 +5743,7 @@ async def _received_goods_cost(session: AsyncSession, company_id, doc: dict, it:
     amount = unit * to_decimal(it.quantity_received)
     cost = to_base(amount, rate, base_currency)
     if it.cost_price is not None:
-        given, priced = (round_money(v, base_currency) for v in (float(it.cost_price) * stock_qty, cost))
+        given, priced = (round_money(v, base_currency) for v in (to_decimal(it.cost_price) * to_decimal(stock_qty), cost))
         if given != priced:
             doc_label = _RECEIVING_DOC_LABEL.get(doc.get("doc_type"), "document")
             raise HTTPException(
@@ -5962,7 +5962,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 cost = await _received_goods_cost(session, company_id, row.state, it.model_copy(update={"cost_price": None}), stock_qty,
                                                   before)
             if it.cost_price is not None:
-                given = float(it.cost_price) * stock_qty
+                given = to_decimal(it.cost_price) * to_decimal(stock_qty)
                 if cost is None or round_money(given, base_currency) != round_money(cost, base_currency):
                     reject_price_change({"cost_price"}, role, settings)
                     cost = given
@@ -6685,7 +6685,7 @@ def _landed_held(doc_id: str, lots: Iterable[dict]) -> dict[str, float]:
         for pool, amount in (lot_state.get("landed_costs") or {}).items():
             if pool.partition("::")[0] == doc_id and amount:
                 code = lot_account(lot_state)
-                held[code] = held.get(code, 0.0) + float(amount)
+                held[code] = round_basis(to_decimal(held.get(code)) + to_decimal(amount))
     return held
 
 
@@ -6828,7 +6828,7 @@ def _line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]
             by_line = added.setdefault(x["item_id"], {})
             index = received_line_index(lines, x)
             qty, cost = by_line.get(index, (0.0, 0.0))
-            by_line[index] = (qty + float(x["lot_quantity_added"]), cost + float(x["lot_cost_added"] or 0))
+            by_line[index] = (qty + float(x["lot_quantity_added"]), round_basis(to_decimal(cost) + to_decimal(x["lot_cost_added"])))
     for x in doc.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in added and "lot_quantity_taken" in x:
             _take_off_lines(added[lot], float(x["lot_quantity_taken"]), float(x["lot_cost_taken"] or 0),
@@ -6849,7 +6849,8 @@ def _take_off_lines(by_line: dict[int | None, tuple[float, float]], units: float
         take = left if n == len(order) - 1 else min(left, max(0.0, qty))
         if take <= 1e-12:
             continue
-        by_line[index] = (qty - take, line_cost - (cost * take / units if units > 1e-12 else 0.0))
+        by_line[index] = (qty - take, round_basis(to_decimal(line_cost) - (
+            to_decimal(cost) * to_decimal(take) / to_decimal(units) if units > 1e-12 else 0)))
         left -= take
 
 
@@ -7000,7 +7001,8 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
             "fulfilled_by": str(actor_id), "fulfilled_at": max(m["date"] for m in lines),
             "strategy": "per_line", "ts": max(m["date"] for m in lines)}
     if all(i in full for i in stock_lines):
-        event_type, data = "doc.fulfilled", {**data, "total_cogs": sum(float(m["cost"]) for m in lines)}
+        event_type, data = "doc.fulfilled", {**data, "total_cogs": to_stored_float(money_total(
+            (m["cost"] for m in lines), await auto_je.company_currency(session, company_id)))}
     else:
         event_type = "doc.partially_fulfilled"
         data["unfulfilled_items"] = _line_item_brief(
@@ -7121,7 +7123,7 @@ async def _parcels_made(session: AsyncSession, company_id, doc: dict) -> dict[st
             qty, cost = made.get(entry.entity_id, (0.0, 0.0))
             made[entry.entity_id] = (qty + float(data.get("quantity") or 0),
                                      None if cost is None or data.get("cost_total") is None
-                                     else cost + float(data["cost_total"]))
+                                     else round_basis(to_decimal(cost) + to_decimal(data["cost_total"])))
     return made
 
 
@@ -9282,12 +9284,12 @@ async def get_list_summary(
     )).all()
     count_by_status: dict[str, int] = {}
     total_count = 0
-    total_value = 0.0
+    values = []
     for st, n, value_sum in grouped:
         count_by_status[st] = n
         total_count += n
         if st != VOID:
-            total_value += float(value_sum or 0)
+            values.append(value_sum)
     all_issued_count = sum(v for k, v in count_by_status.items() if k not in (DRAFT, VOID))
     draft_count = (await session.execute(
         select(_func.count()).select_from(Projection)
@@ -9307,7 +9309,7 @@ async def get_list_summary(
         "total_count": total_count,
         "draft_count": draft_count,
         "all_issued_count": all_issued_count,
-        "total_value": total_value,
+        "total_value": float(money_total(values)),
         "converted_to_memo_count": converted_by_type.get("memo", 0),
         "converted_to_invoice_count": converted_by_type.get("invoice", 0),
         "count_by_status": count_by_status,
@@ -11517,7 +11519,7 @@ async def _fulfill_lines_impl(
     children = iter(await _apply_split_plan(
         session, company_id=company_id, uid=uid, owner=row, splits=splits, source="fulfillment", action="ship"))
 
-    total_cogs = 0.0
+    total_cogs = Decimal(0)
     shipped: list[str] = []
     for idx, proj, take, full in shipments:
         lot_id = proj.entity_id if full else next(children)
@@ -11567,7 +11569,7 @@ async def _fulfill_lines_impl(
             "fulfilled_by": str(uid),
             "fulfilled_at": now,
             "strategy": "per_line",
-            "total_cogs": total_cogs,
+            "total_cogs": to_stored_float(round_money(total_cogs, await auto_je.company_currency(session, company_id))),
             "ts": fulfillment_date,
         }
     else:
@@ -13002,7 +13004,7 @@ def _shipped_unit_cost(lot: dict) -> float:
     from celerp.services import auto_je
 
     quantity = float(lot.get("quantity") or 0)
-    return auto_je.lot_cost_of_sale(lot) / quantity if quantity > 0 else float(lot.get("cost_price") or 0)
+    return round_basis(auto_je.lot_cost_of_sale(lot) / to_decimal(quantity) if quantity > 0 else lot.get("cost_price"))
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
@@ -14800,8 +14802,8 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
     shrink_val = Decimal(0)
     over_val = Decimal(0)
     # Value lost and gained per inventory account of the lots counted.
-    shrink_by: dict[str, float] = {}
-    over_by: dict[str, float] = {}
+    shrink_by: dict[str, Decimal] = {}
+    over_by: dict[str, Decimal] = {}
     adjusted = 0
     skipped = 0
     for l in lines:
@@ -14837,7 +14839,7 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         if value:
             bucket = shrink_by if cqf < live else over_by
             origin = lot_account(item.state)
-            bucket[origin] = bucket.get(origin, 0.0) + float(value)
+            bucket[origin] = to_decimal(bucket.get(origin)) + to_decimal(value)
         if cqf < live:
             shrink_val += value
         else:
@@ -14850,7 +14852,7 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
             metadata_={"audit_id": entity_id},
         )
         l["prior_qty"] = live
-        l["adjustment_unit_cost"] = auto_je.lot_unit_cost(after)
+        l["adjustment_unit_cost"] = round_basis(auto_je.lot_unit_cost(after))
         l["adjusted"] = True
         adjusted += 1
     await auto_je.create_for_audit_adjustment(
@@ -14922,8 +14924,8 @@ async def undo_audit_adjust(
                 detail=t("documents.err_audit_undo_legacy", sku=l.get("sku") or item_id),
             )
         current_cost = auto_je.lot_unit_cost(item.state)
-        tolerance = 1e-9 * max(1.0, abs(float(recorded_cost)))
-        if abs(current_cost - float(recorded_cost)) > tolerance:
+        tolerance = Decimal("1e-9") * max(Decimal(1), abs(to_decimal(recorded_cost)))
+        if abs(current_cost - to_decimal(recorded_cost)) > tolerance:
             raise HTTPException(
                 status_code=409,
                 detail=t("documents.err_audit_undo_cost", sku=l.get("sku") or item_id),
@@ -15184,7 +15186,7 @@ async def write_off_stock(
         if item is None or item.entity_type != "item" or (item.state.get("status") or "available") != "available":
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
-        unit_cost_by_item.setdefault(item.entity_id, auto_je.lot_unit_cost(item.state))
+        unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state)))
         prepared.append((l, item, float(l.get("qty_out"))))
     # Aggregate availability: the same item can appear on several lines (two destination accounts), so
     # validate the SUM of its write-off quantities against live stock, not each line on its own.

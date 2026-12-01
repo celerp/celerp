@@ -9,9 +9,10 @@ recursively for nested sub-assemblies.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Callable
 
-from celerp.services.money import round_money, round_rate, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, round_rate, to_decimal, to_stored_float
 from celerp_inventory.services import goods_cost_known
 
 MAX_RECIPE_DEPTH = 32
@@ -78,14 +79,14 @@ def component_quantity(comp: dict, lookup: ItemLookup) -> float:
     return qty
 
 
-def _labor_line_cost(line: dict) -> float:
-    """A labor line is either a flat fixed amount or hours × rate."""
+def _labor_line_cost(line: dict) -> Decimal:
+    """A labor line is either a flat fixed amount or hours × rate, exact."""
     if (line.get("kind") or "hourly") == "fixed":
-        return float(line.get("amount") or 0)
-    return float(line.get("hours") or 0) * float(line.get("rate") or 0)
+        return to_decimal(line.get("amount"))
+    return to_decimal(line.get("hours")) * to_decimal(line.get("rate"))
 
 
-def _leaf_unit_cost(item_state: dict) -> float | None:
+def _leaf_unit_cost(item_state: dict) -> Decimal | None:
     """Unit cost of a non-manufactured (raw / purchased) item, from its lot value.
 
     cost_total is the canonical lot cost; unit = total / qty, else the unit cost a lot without
@@ -95,11 +96,11 @@ def _leaf_unit_cost(item_state: dict) -> float | None:
     if not goods_cost_known(item_state):
         return None
     cost_total = item_state.get("cost_total")
-    qty = float(item_state.get("quantity") or 0)
+    qty = to_decimal(item_state.get("quantity"))
     if cost_total is not None and qty:
-        return float(cost_total) / qty
+        return to_decimal(cost_total) / qty
     cost_price = item_state.get("cost_price")
-    return float(cost_price) if cost_price is not None else None
+    return to_decimal(cost_price) if cost_price is not None else None
 
 
 def unit_cost(item_state: dict | None, lookup: ItemLookup, *, currency: str = "USD", _path: frozenset[str] = frozenset(), _depth: int = 0) -> float | None:
@@ -124,7 +125,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
     if _depth > MAX_RECIPE_DEPTH:
         raise too_deep()
 
-    materials: float | None = 0.0
+    materials: Decimal | None = Decimal(0)
     for comp in recipe.get("components", []):
         cid = comp["item_id"]
         if cid in _path:
@@ -135,7 +136,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
             comp["unit_cost"] = comp["line_cost"] = None
             materials = None
             continue
-        line = qty * child_cost
+        line = to_decimal(qty) * to_decimal(child_cost)
         # Annotate the line in-place so the UI can show each component's catalog unit cost (a rate)
         # and extended cost (an amount) without re-deriving any cost logic (single source = this module).
         comp["unit_cost"] = to_stored_float(round_rate(child_cost, currency), what="field.unit_cost")
@@ -143,10 +144,10 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         if materials is not None:
             materials += line
 
-    labor = sum(_labor_line_cost(l) for l in recipe.get("labor", []))
-    overhead = sum(float(o.get("amount") or 0) for o in recipe.get("overhead", []))
+    labor = sum((_labor_line_cost(l) for l in recipe.get("labor", [])), Decimal(0))
+    overhead = money_total(o.get("amount") for o in recipe.get("overhead", []))
     output_qty = output_quantity(recipe)
-    total = None if materials is None else to_decimal(materials + labor + overhead)
+    total = None if materials is None else materials + labor + overhead
     # Extras carry their cost share of the batch on their own line; the product the rest.
     main_share = to_decimal(100)
     for line in recipe.get("also_produces") or []:
