@@ -295,18 +295,24 @@ async def trigger_sync_plan(
 
     await _ready_config(session, company_id, connector)
 
-    from celerp.connectors.execution import ExecutionError
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
-    from celerp.connectors.sync_runner import run_connector_sync
+    from celerp.connectors.execution import STORE_REFUSALS, ExecutionRefused
+    from celerp.connectors.sync_runner import record_plan_refused, run_connector_sync
     from celerp.services.background import spawn_background
 
     async def _run() -> None:
+        # The person was told the sync started: one refused or broken in the background
+        # says why on each entity's sync history (a store refusal already has).
         try:
-            await run_connector_sync(connector, company_id, purpose="manual_sync")
-        except (ExecutionError, ConnectRequired, ConnectorUpgradeRequired) as exc:
-            log.info("connector sync plan not run: %s: %s", connector_name, exc)
-        except Exception:
+            with _execution_refusals(connector):
+                await run_connector_sync(connector, company_id, purpose="manual_sync")
+        except HTTPException as exc:
+            cause = exc.__cause__
+            if not (isinstance(cause, ExecutionRefused) and cause.reason in STORE_REFUSALS):
+                await record_plan_refused(connector, company_id, refusal_text(exc.detail))
+        except Exception as exc:
             log.exception("connector sync plan failed: %s", connector_name)
+            await record_plan_refused(connector, company_id, t(
+                "error.connector_sync_error", service=connector.display_name, detail=exc))
 
     spawn_background(_run())
     return {"ok": True}

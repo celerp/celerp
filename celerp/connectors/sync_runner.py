@@ -560,6 +560,15 @@ async def record_refused_run(company_id, connector_name: str, entity: str, exc: 
         final=not isinstance(exc, ModuleBusy)))
 
 
+async def record_plan_refused(connector: ConnectorBase, company_id, reason: str) -> None:
+    """Record on the sync history of every entity the connection's directions sync a run
+    that *reason* stopped, so a person who started the whole sync in the background sees
+    why it did not run."""
+    for entity in sync_plan(connector, await _directions(company_id, connector.name)):
+        await _record_refusal(company_id, connector.name, SyncResult(
+            entity=entity, direction=entity_direction(entity), errors=[reason], final=True))
+
+
 async def _record_refusal(company_id, connector_name: str, result: SyncResult) -> None:
     """Record a refused run (``result``, with its reason) on the entity's sync history."""
     started_at = datetime.now(timezone.utc)
