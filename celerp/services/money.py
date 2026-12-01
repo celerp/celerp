@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
+from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
 from typing import Union
 
 # ISO 4217 minor units (the digits after the point) of every currency that does not use 2,
@@ -236,6 +236,19 @@ def to_stored_float(v: Decimal, shown: _MoneyInput = None, what: str | tuple[str
     if not d.is_finite() or (not posted and d.copy_abs() >= MAX_AMOUNT) or not _float_keeps(d):
         raise unstorable_refusal(v, what) if shown is None else unstorable_refusal(shown)
     return float(d)
+
+
+def stored_parts(v: _MoneyInput, what: str | tuple[str, dict] = "label.amount") -> list[float]:
+    """An amount as the stored floats that together hold it exactly: itself when a float keeps
+    it (to_stored_float), else its whole units and its fraction, each a figure a float keeps.
+    A sum of keepable amounts (two lots' costs) need not be keepable itself; written as these
+    parts it is posted to its last unit instead of refused. Anything to_stored_float refuses
+    for another reason (not finite, not below MAX_AMOUNT) is still refused."""
+    d = to_decimal(v)
+    if not d.is_finite() or d.copy_abs() >= MAX_AMOUNT or _float_keeps(d):
+        return [to_stored_float(d, what=what)]
+    whole = d.to_integral_value(rounding=ROUND_DOWN)
+    return [to_stored_float(part, what=what) for part in (whole, d - whole) if part]
 
 
 # A journal line's sides, and its amount keys: the books' own (``debit``) and its own

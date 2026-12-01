@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -280,13 +280,20 @@ async def _emit_auto_posted_je(
     # boundary to judge, which refuses rounding what it carries; any other line is rounded.
     copies = await posted_copies(session, company_id, entries, currency)
 
-    def kept(e: dict, side: str, copy: bool) -> float:
-        amount = e.get(side) or 0
-        return to_stored_float(to_decimal(amount) if copy or e.get("posted_from") else round_money(amount, currency),
-                               posted=copy)
+    def kept(e: dict, copy: bool) -> list[dict]:
+        if copy or e.get("posted_from") or any(e.get(key) for key in SIDE_PAIRS[1]):
+            return [{**e, **{side: to_stored_float(to_decimal(e.get(side) or 0) if copy or e.get("posted_from")
+                                                   else round_money(e.get(side) or 0, currency), posted=copy)
+                             for side in SIDES}}]
+        # A computed amount in the books' currency is written as the parts a stored float keeps
+        # (money.stored_parts), one line each, so a sum of keepable amounts posts exactly. A line
+        # with a foreign amount is one line, as its two currencies must say the same move.
+        parts = {side: stored_parts(round_money(e.get(side) or 0, currency)) for side in SIDES}
+        if all(len(p) == 1 for p in parts.values()):
+            return [{**e, "debit": parts["debit"][0], "credit": parts["credit"][0]}]
+        return [{**e, "debit": 0.0, "credit": 0.0, side: part} for side in SIDES for part in parts[side]]
 
-    rounded = [({**e, "debit": kept(e, "debit", copy), "credit": kept(e, "credit", copy)}, copy)
-               for e, copy in zip(entries, copies)]
+    rounded = [(line, copy) for e, copy in zip(entries, copies) for line in kept(e, copy)]
     entries = [e for e, copy in rounded if copy or line_moves(e)]
     debits = money_total(e["debit"] for e in entries)
     credits = money_total(e["credit"] for e in entries)
@@ -3411,11 +3418,9 @@ def _cogs_lines(settings: dict, cogs_code: str, by_account: dict[str, float], cu
     total = sum(amounts.values(), _Dec(0))
     lines = []
     if total != 0:
-        lines.append(_line(cogs_code, R.COGS, debit=to_stored_float(max(total, _Dec(0))),
-                           credit=to_stored_float(max(-total, _Dec(0)))))
+        lines.append(_line(cogs_code, R.COGS, debit=max(total, _Dec(0)), credit=max(-total, _Dec(0))))
     for code, a in amounts.items():
-        lines.append(_lot_line(settings, code, debit=to_stored_float(max(-a, _Dec(0))),
-                               credit=to_stored_float(max(a, _Dec(0)))))
+        lines.append(_lot_line(settings, code, debit=max(-a, _Dec(0)), credit=max(a, _Dec(0))))
     return lines
 
 
@@ -3447,8 +3452,8 @@ async def stock_relief_lines(session, company_id, by_account: dict[str, float]) 
     """The inventory credits that take goods off the books, each on the account the
     goods are valued in."""
     settings = await current_settings(session, company_id)
-    return [_lot_line(settings, code, credit=to_float(amount))
-            for code, amount in sorted(by_account.items()) if amount]
+    return [_lot_line(settings, code, credit=to_decimal(amount))
+            for code, amount in sorted(by_account.items()) if to_decimal(amount)]
 
 
 async def create_for_doc_cogs_backfill(session, *, company_id, user_id, doc_id: str, by_account: dict[str, float], ts: str | None) -> None:

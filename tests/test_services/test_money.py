@@ -24,6 +24,7 @@ from celerp.services.money import (
     round_exchange_rate,
     round_money,
     round_rate,
+    stored_parts,
     to_decimal,
     to_base,
     to_stored_float,
@@ -212,6 +213,26 @@ def test_to_stored_float_preserves_value():
 
 def test_to_stored_float_zero():
     assert to_stored_float(Decimal(0)) == 0.0
+
+
+@pytest.mark.parametrize("value, parts", [
+    ("1.23", [1.23]),
+    ("900000000000000.12", [900000000000000.0, 0.12]),
+    ("-900000000000000.12", [-900000000000000.0, -0.12]),
+    ("12345678901234.56", [12345678901234.56]),
+])
+def test_stored_parts_hold_the_amount_exactly(value, parts):
+    """A sum no float keeps is written as its whole units and fraction, each kept, adding to it."""
+    got = stored_parts(Decimal(value))
+    assert got == parts
+    assert sum((to_decimal(p) for p in got), Decimal(0)) == Decimal(value)
+
+
+@pytest.mark.parametrize("value", ["1000000000000000", "NaN", "0.123456789012345678"])
+def test_stored_parts_refuse_what_no_parts_can_hold(value):
+    with pytest.raises(HTTPException) as refused:
+        stored_parts(Decimal(value))
+    assert refused.value.status_code == 422
 
 
 def _unstorable(call, key: str = "money.err_amount_unstorable") -> dict:

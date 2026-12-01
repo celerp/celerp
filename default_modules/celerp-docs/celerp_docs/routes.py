@@ -15263,12 +15263,11 @@ async def write_off_stock(
         l["adjusted"] = True
         written_off += 1
         remaining[item.entity_id] = round(rem - qty_out, 10)
-    total_value = to_stored_float(sum(debits.values(), Decimal(0)))
     # Goods that carried no cost leave no value to move: no line, and no entry when none is left.
-    entries = [{"account": acct, "debit": to_stored_float(val), "credit": 0.0} for acct, val in debits.items() if val]
+    # The amounts stay exact to the posting boundary, which writes each as stored (stored_parts).
+    entries = [{"account": acct, "debit": val, "credit": 0.0} for acct, val in debits.items() if val]
     if entries:
-        entries += await auto_je.stock_relief_lines(
-            session, company_id, {code: to_stored_float(v) for code, v in credits.items()})
+        entries += await auto_je.stock_relief_lines(session, company_id, credits)
     await auto_je.create_for_line_adjustment(
         session, company_id=company_id, user_id=user.id, list_id=entity_id,
         kind="writeoff", entries=entries, cycle=cycle, recorded=at,
@@ -15276,7 +15275,7 @@ async def write_off_stock(
     await _emit_list(session, company_id, entity_id, "list.closed",
                      {"result": "written_off", "line_items": lines, "adjust_count": cycle + 1}, user)
     await session.commit()
-    return {"written_off": written_off, "skipped": skipped, "value": total_value}
+    return {"written_off": written_off, "skipped": skipped, "value": to_float(money_total(debits.values()))}
 
 
 @lists_router.post("/{entity_id}/undo-write-off", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Undo a write-off, voiding its entry and putting the stock back.")

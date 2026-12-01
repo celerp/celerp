@@ -2334,6 +2334,38 @@ async def test_cogs_posts_at_finalize(client, session, auth, _setup_ids):
 
 
 @pytest.mark.asyncio
+async def test_cogs_of_lots_whose_sum_no_float_keeps_posts_exactly(client, session, auth, _setup_ids):
+    """Two lots each costing 450,000,000,000,000.06 (a float keeps each) sold on one invoice:
+    their cost, 900,000,000,000,000.12, is a figure no float keeps, yet the books relieve it to
+    the cent instead of refusing the invoice (or, earlier, storing 900,000,000,000,000.1)."""
+    from decimal import Decimal
+    tag = uuid.uuid4().hex[:6]
+    ids = []
+    for n in "AB":
+        r = await client.post("/items", headers=auth["headers"], json={
+            "sku": f"COGSSUM-{tag}-{n}", "name": n, "quantity": 1, "sell_by": "piece", "status": "available",
+            "cost_price": "450000000000000.06"})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["id"])
+    r = await client.post("/docs", headers=auth["headers"], json={"doc_type": "invoice", "line_items": [
+        {"entity_id": i, "sku": f"COGSSUM-{tag}-{n}", "name": n, "quantity": 1, "unit_price": 1, "sell_by": "piece"}
+        for i, n in zip(ids, "AB")]})
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    led = (await client.get("/ledger?entity_type=journal_entry", headers=auth["headers"])).json()["items"]
+    lines = [x for e in led if e["entity_id"].startswith(f"je:auto:{doc_id}") and e["event_type"].endswith(".created")
+             for x in (e.get("data") or {}).get("entries", [])]
+    def net(code):
+        return sum((Decimal(str(x.get("debit") or 0)) - Decimal(str(x.get("credit") or 0))
+                    for x in lines if x["account"] == code), Decimal(0))
+    want = Decimal("900000000000000.12")
+    assert net("5100") == want, lines
+    assert net("1130-OB") == -want, lines
+
+
+@pytest.mark.asyncio
 async def test_cogs_not_double_posted_on_fulfill(client, session, auth, _setup_ids):
     """COGS is recognized once, at finalize. Physically fulfilling the issued invoice
     posts no NEW 5100 entry. At merge-base COGS posts at fulfill instead, so the 5100
