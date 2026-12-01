@@ -141,30 +141,30 @@ async def test_a_carried_move_without_a_fee_neither_posts_nor_lists(real_engine,
     assert await _balance(real_client, headers, BANK) == refunded
 
 
-async def test_each_dispute_step_is_listed_until_its_source_posts_and_its_asked_fee_is_never_posted(
-        real_engine, real_client, monkeypatch):
+async def test_each_dispute_step_is_carried_only_once_it_posted_its_own_amount(real_engine, real_client,
+                                                                              monkeypatch):
     # The dispute opened and took the money; its reinstatement is still to come, so the move
     # that gives the money back (with its fee) is listed, not carried by the earlier steps.
-    # A listing asked the person for each step's fee, so once the step's source posts the
-    # listing keeps only that fee and the sync never posts it (it is the person's to record).
+    # While a step's source is not in the books its fee is not asked of anyone, so once the
+    # source posts the sync posts the fee.
     from celerp_accounting.stripe_payouts import record_stripe_balance_move
     headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
     withdrawn = _move("txn_w", "adjustment", "dp_1", -107000, 1500, 4)
     reinstated = _move("txn_r", "adjustment", "dp_1", 107000, -1500, 9)
     before = await _balance(real_client, headers, BANK)
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, -1500)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, 0)
 
     cloud.dispute(a, invoice, "created", _at(3))
     await cloud.deliver()
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, -1500)
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -108500, 0)
     await _dispute(a, cloud, invoice)
-    assert await record_stripe_balance_move(str(a), withdrawn) == ("listed", "2026-09-05", -1500, -1500)
-    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 108500, 1500)
-    assert await _balance(real_client, headers, BANK) - before == Decimal("-1070")
+    assert await record_stripe_balance_move(str(a), withdrawn) == ("created", "2026-09-05", None, 0)
+    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 108500, 0)
+    assert await _balance(real_client, headers, BANK) - before == Decimal("-1085")
 
     cloud.dispute(a, invoice, "funds_reinstated", _at(9))
     await cloud.deliver()
-    assert await record_stripe_balance_move(str(a), reinstated) == ("listed", "2026-09-10", 1500, 1500)
+    assert await record_stripe_balance_move(str(a), reinstated) == ("created", "2026-09-10", None, 0)
     assert await _balance(real_client, headers, BANK) == before
 
 

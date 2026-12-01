@@ -189,8 +189,10 @@ async def record_stripe_balance_move(company_id: str, move: dict,
     move's part, or a person was asked to record its fee by hand (auto_je.ask_about_fee), the
     missing amount is never guessed into an account: ("listed", day, missing, fee) for a person
     to record, with missing in minor units signed as the bank should move and fee the part of it
-    that is the move's fee not yet in the books (0 for none). A listed fee is asked of the person
-    once (auto_je.ask_about_fee), so no notice asks for it again; ("told", day, missing, fee)
+    that is the move's fee not yet in the books (0 for none). A listed fee whose source is in the
+    books is asked of the person once (auto_je.ask_about_fee), so no notice asks for it again;
+    one whose source has not posted is not asked (fee 0 unless someone asked already), so its
+    fee report can still book it; ("told", day, missing, fee)
     when a notice asked for it first, so the listing names the fee as the notice's. *recorded* (minor
     units, signed the same way) is what a person already recorded by hand for it when they
     marked it reconciled: the books hold that too, and with it nothing posts, so a source
@@ -235,9 +237,13 @@ async def record_stripe_balance_move(company_id: str, move: dict,
             asked = await fee_asked(session, cid, tid) if fee else None
 
             async def listed(missing: int) -> tuple[str, str, int, int]:
-                by = await ask_about_fee(session, cid, tid, "listing") if fee else None
+                # A move whose source is not in the books yet asks nothing of its fee: its
+                # fee report may still book it once the source posts. It names only a fee
+                # someone already asked about.
+                by = (await ask_about_fee(session, cid, tid, "listing") if sources is not None
+                      else asked) if fee else None
                 await session.commit()
-                return ("told" if by == "notice" else "listed"), day, missing, fee
+                return ("told" if by == "notice" else "listed"), day, missing, fee if by else 0
 
             sources = await _source_entries(session, cid, move)
             source = None if sources is None else await _held(session, cid, bank, sources, currency)
