@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_basis, round_money, to_base, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -346,22 +346,23 @@ class CogsResult:
     """
     total: float = 0.0
     allocations: dict[str, dict] = field(default_factory=dict)
-    by_account: dict[str, float] = field(default_factory=dict)
+    by_account: dict[str, _Dec] = field(default_factory=dict)
     ambiguous: bool = False
     payables: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 
-def lot_unit_cost(state: dict) -> float:
-    """A lot's per-unit cost: cost_total spread over its own quantity when that
+def lot_unit_cost(state: dict) -> _Dec:
+    """A lot's per-unit cost, exact: cost_total spread over its own quantity when that
     quantity is positive; otherwise the unit cost a zero-quantity lot keeps
     (cost_price, landed cost included), which is what each unit that arrives will be
-    costed at."""
+    costed at. It stays a Decimal until it is stored (round_basis) or becomes money
+    (round_money)."""
     cost_total = state.get("cost_total")
-    qty = float(state.get("quantity") or 0)
+    qty = to_decimal(state.get("quantity"))
     if cost_total is not None and qty > 0:
-        return float(cost_total) / qty
-    return float(state.get("cost_price") or 0)
+        return to_decimal(cost_total) / qty
+    return to_decimal(state.get("cost_price"))
 
 
 async def doc_lot_pool(session, company_id, doc_id: str | None, line_items: list[dict]):
@@ -408,9 +409,10 @@ def _span_line_lots(
         primary = lots.get(bound) or as_lot(bound, primary_proj.created_at, primary_proj.state or {}, None)
     draws, short_qty = plan_line_draws(needed, own=own, primary=primary, free=free,
                                        method=method, remaining=remaining)
-    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": lot_unit_cost(lot["state"]),
-            "state": lot["state"]} for lot, take, _is_full in draws]
-    amount = sum(row["qty"] * row["unit_cost"] for row in out)
+    units = [lot_unit_cost(lot["state"]) for lot, _take, _is_full in draws]
+    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit),
+            "state": lot["state"]} for (lot, take, _is_full), unit in zip(draws, units)]
+    amount = sum((to_decimal(take) * unit for (_lot, take, _is_full), unit in zip(draws, units)), _Dec(0))
     return out, short_qty, amount
 
 
@@ -514,17 +516,18 @@ async def compute_doc_cogs(
                 pool[0], pool[1], line_items, index, proj, line_qty,
                 resolve_pick_method(state, settings), remaining)
         elif span_lots and line_qty > free + 1e-9:
-            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": unit_cost, "state": state}
-                    ] if free > 1e-9 else []
+            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": round_basis(unit_cost),
+                     "state": state}] if free > 1e-9 else []
             provisional_qty = line_qty - free
-            amount = unit_cost * free
+            amount = unit_cost * to_decimal(free)
         else:
-            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": unit_cost, "state": state}]
+            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": round_basis(unit_cost),
+                     "state": state}]
             provisional_qty = 0.0
-            amount = unit_cost * line_qty
+            amount = unit_cost * to_decimal(line_qty)
         # The line's cost is money from here on: rounded once to the cent, and every
         # posting, claim, release and reversal of it uses that figure (_shares).
-        amount = to_stored_float(round_money(max(0.0, amount), currency))
+        amount = to_stored_float(round_money(max(_Dec(0), amount), currency))
         states = {lot["lot_entity_id"]: lot.pop("state") for lot in lots}
         states.setdefault(str(item_id), state)
         for lot_id, lot_state in states.items():
@@ -535,12 +538,12 @@ async def compute_doc_cogs(
         for lot in lots:
             lot["account"] = await sold_account(lot["lot_entity_id"], states[lot["lot_entity_id"]]) if amount > 0 else None
         if amount > 0:
-            parts = {lot["lot_entity_id"]: lot["qty"] * lot["unit_cost"] for lot in lots}
+            parts = {lot["lot_entity_id"]: to_decimal(lot["qty"]) * to_decimal(lot["unit_cost"]) for lot in lots}
             for lot_id, share in _shares(parts, amount, currency).items():
                 code = await sold_account(lot_id, states[lot_id])
                 if is_consigned(states[lot_id]):
                     code = party_key(code, await consignor_of(session, company_id, lot_id, states[lot_id]))
-                result.by_account[code] = result.by_account.get(code, 0.0) + share
+                result.by_account[code] = result.by_account.get(code, _Dec(0)) + to_decimal(share)
         result.allocations[str(index)] = {
             "lots": lots, "provisional_qty": provisional_qty, "amount": amount}
         result.total += amount
@@ -3428,16 +3431,16 @@ async def _cogs_entries(session, company_id, by_account: dict[str, float], *, ex
                        await company_currency(session, company_id))
 
 
-async def lots_by_account(session, company_id, amounts: dict[str, float]) -> dict[str, float]:
-    """{lot entity id: amount} summed onto the account each lot is costed against
+async def lots_by_account(session, company_id, amounts: Mapping) -> dict[str, _Dec]:
+    """{lot entity id: amount} summed exactly onto the account each lot is costed against
     (sold_lot_key)."""
-    out: dict[str, float] = {}
+    out: dict[str, _Dec] = {}
     for lot_id, amount in amounts.items():
         if not amount:
             continue
         row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
         code = await sold_lot_key(session, company_id, lot_id, (row.state or {}) if row is not None else {})
-        out[code] = out.get(code, 0.0) + amount
+        out[code] = out.get(code, _Dec(0)) + to_decimal(amount)
     return out
 
 
@@ -3624,17 +3627,17 @@ def _less_moved(allocations: dict, moves: list[dict]) -> dict:
                 left -= take
         alloc["lots"] = [lot for lot in alloc["lots"] if float(lot.get("qty") or 0) > 1e-9]
         alloc["provisional_qty"] = float(alloc.get("provisional_qty") or 0) + float(move["qty"]) - left
-        alloc["amount"] = max(0.0, float(alloc.get("amount") or 0) - float(move["amount"]))
+        alloc["amount"] = max(_Dec(0), to_decimal(alloc.get("amount")) - to_decimal(move["amount"]))
     return out
 
 
-def lot_cost_of_sale(state: dict) -> float:
-    """What a lot costs when it leaves on a sale: its cost_total, or its unit
+def lot_cost_of_sale(state: dict) -> _Dec:
+    """What a lot costs when it leaves on a sale, exact: its cost_total, or its unit
     cost_price times its quantity when it carries no total."""
     cost_total = state.get("cost_total")
     if cost_total is not None:
-        return float(cost_total)
-    return float(state.get("cost_price") or 0) * float(state.get("quantity") or 0)
+        return to_decimal(cost_total)
+    return to_decimal(state.get("cost_price")) * to_decimal(state.get("quantity"))
 
 
 @dataclass(frozen=True)
@@ -3674,7 +3677,7 @@ def merge_reclassification(survivor: dict, sources: list[dict], currency: str) -
     for state in sources:
         code = lot_account(state)
         if code != destination:
-            by_account[code] = by_account.get(code, _Dec(0)) + to_decimal(lot_cost_of_sale(state))
+            by_account[code] = by_account.get(code, _Dec(0)) + lot_cost_of_sale(state)
     rounded = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
     moves = {code: amount for code, amount in rounded.items() if amount != 0}
     return MergeReclassification(destination, moves, currency)
@@ -3861,11 +3864,11 @@ async def _repricings(session, company_id) -> dict[tuple[str, str], dict[int, fl
             cast(LedgerEntry.metadata_, Text).contains("cogs_repriced", autoescape=True),
         )
     )).scalars().all()
-    out: dict[tuple[str, str], dict[int, float]] = {}
+    out: dict[tuple[str, str], dict[int, _Dec]] = {}
     for metadata_ in rows:
         for rec in (metadata_ or {}).get("cogs_repriced") or []:
             by_line = out.setdefault((rec.get("doc_id"), rec.get("cycle")), {})
-            by_line[int(rec["line"])] = by_line.get(int(rec["line"]), 0.0) + float(rec["amount"])
+            by_line[int(rec["line"])] = by_line.get(int(rec["line"]), _Dec(0)) + to_decimal(rec["amount"])
     return out
 
 
@@ -4014,11 +4017,11 @@ def _less_credited(allocations: dict, credited: dict[int, float]) -> dict:
         cut = min(provisional, qty)
         provisional, left = provisional - cut, qty - cut
 
-        def weight(lot: dict, q: float) -> float:
-            return q * float(lot.get("unit_cost") or 0)
+        def weight(lot: dict, q: float) -> _Dec:
+            return to_decimal(q) * to_decimal(lot.get("unit_cost"))
 
-        total = sum(weight(lot, float(lot.get("qty") or 0)) for lot in lots)
-        cut_weight = 0.0
+        total = sum((weight(lot, float(lot.get("qty") or 0)) for lot in lots), _Dec(0))
+        cut_weight = _Dec(0)
         for lot in reversed(lots):
             take = min(float(lot.get("qty") or 0), left)
             if take <= 1e-9:
@@ -4026,10 +4029,10 @@ def _less_credited(allocations: dict, credited: dict[int, float]) -> dict:
             lot["qty"] = float(lot.get("qty") or 0) - take
             left -= take
             cut_weight += weight(lot, take)
-        amount = float(alloc.get("amount") or 0)
+        amount = to_decimal(alloc.get("amount"))
         out[str(idx)] = {**alloc, "lots": [lot for lot in lots if float(lot.get("qty") or 0) > 1e-9],
                          "provisional_qty": provisional,
-                         "amount": max(0.0, amount - amount * cut_weight / total) if total > 0 else amount}
+                         "amount": max(_Dec(0), amount - amount * cut_weight / total) if total > 0 else amount}
     return out
 
 
@@ -4131,13 +4134,13 @@ async def _recognized_by_account(
     Raises Refused when a lot shipped or returned in this issue cannot be matched to one
     of the invoice's lines."""
     recognized = books.recognized[doc_id]
-    shipped: dict[str, float] = {}
-    held: dict[int, dict[str, float]] = {}
+    shipped: dict[str, _Dec] = {}
+    held: dict[int, dict[str, _Dec]] = {}
     unshipped_qty: dict[int, float] = {}
 
-    def _add(into: dict[str, float], by_account: dict[str, float]) -> None:
+    def _add(into: dict[str, _Dec], by_account: Mapping) -> None:
         for code, amount in by_account.items():
-            into[code] = into.get(code, 0.0) + amount
+            into[code] = into.get(code, _Dec(0)) + to_decimal(amount)
 
     # Every lot shipped or returned must be on exactly one line; the refusal names them all.
     out, back = _placed(books.shipments, doc_id, doc_state)
@@ -4157,20 +4160,20 @@ async def _recognized_by_account(
         back_qty[idx] = back_qty.get(idx, 0.0) + qty
     repriced = books.repriced.get((doc_id, recognized.cycle), {})
     for idx, alloc in recognized.allocations.items():
-        amount = float(alloc.get("amount") or 0)
+        amount = to_decimal(alloc.get("amount"))
         allocated = sum(float(lot.get("qty") or 0) for lot in alloc.get("lots", [])) + float(
             alloc.get("provisional_qty") or 0)
         if int(idx) not in shipped_qty and int(idx) not in back_qty:
             _add(held.setdefault(int(idx), {}), await _allocation_by_account(
-                session, company_id, alloc, amount + repriced.get(int(idx), 0.0), books, doc_id))
+                session, company_id, alloc, amount + repriced.get(int(idx), _Dec(0)), books, doc_id))
             unshipped_qty[int(idx)] = allocated
             continue
         if int(idx) not in shipped_qty:
-            amount += repriced.get(int(idx), 0.0)
+            amount += repriced.get(int(idx), _Dec(0))
         unshipped = allocated - shipped_qty.get(int(idx), 0.0) - back_qty.get(int(idx), 0.0)
         if allocated > 0 and unshipped > 1e-9:
             _add(held.setdefault(int(idx), {}), await _allocation_by_account(
-                session, company_id, alloc, amount * unshipped / allocated, books, doc_id))
+                session, company_id, alloc, amount * to_decimal(unshipped) / to_decimal(allocated), books, doc_id))
             unshipped_qty[int(idx)] = unshipped
     return shipped, held, unshipped_qty
 
@@ -4389,7 +4392,8 @@ async def unshipped_claims(session, company_id, *, exclude: str | None = None,
                     used[member.entity_id] = used.get(member.entity_id, 0.0) + qty
                     if costed:
                         key = key or await _allocated_lot_key(session, company_id, lot, books, doc_id)
-                    taken.append((member.entity_id, qty, key, qty * float(lot.get("unit_cost") or 0), float(value)))
+                    taken.append((member.entity_id, qty, key, to_decimal(qty) * to_decimal(lot.get("unit_cost")),
+                                  float(value)))
             # A lot set aside at no cost still holds its claim: the goods move with it
             # when another invoice ships them, at a cost of nothing.
             for key in dict.fromkeys(t[2] for t in taken):
@@ -4752,7 +4756,7 @@ async def reconcile_doc_cogs(
         Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
     live = [r for r in jes if (r.state or {}).get("status") == "posted"]
     standing = any(_finalize_root(doc_id, r.entity_id) for r in live)
-    truth: dict[str, float] = {}
+    truth: dict[str, _Dec] = {}
     if standing:
         books = await _read_books(session, company_id, [doc_id])
         if doc_id in books.recognized:
@@ -4765,7 +4769,7 @@ async def reconcile_doc_cogs(
     # Booked lines name the consignor they were posted for; one merged since is owed as
     # the contact that survives it, which is who the truth names.
     survivors = await merge_survivors(session, company_id)
-    booked: dict[str, float] = {}
+    booked: dict[str, _Dec] = {}
     for row in live:
         suffix = row.entity_id[len(prefix):]
         if _recognition_root(suffix) is None and not suffix.startswith("cost-settle:"):
@@ -4776,19 +4780,19 @@ async def reconcile_doc_cogs(
                 # The consignor payable is owed per consignor, so each is trued up apart.
                 key = surviving_key(party_key(e["account"], e.get("contact")), survivors) if line_has_role(
                     settings, e, R.CONSIGNOR_PAYABLE) else e["account"]
-                booked[key] = booked.get(key, 0.0) + float(e.get("credit") or 0) - float(e.get("debit") or 0)
+                booked[key] = booked.get(key, _Dec(0)) + to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
     for move in await _cost_moves(session, company_id, doc_id=doc_id):
-        sign = 1.0 if move.get("doc_id") == doc_id else -1.0
+        sign = 1 if move.get("doc_id") == doc_id else -1
         for m in move.get("moves") or []:
             key = surviving_key(m["key"], survivors)
-            booked[key] = booked.get(key, 0.0) + sign * float(m["amount"])
+            booked[key] = booked.get(key, _Dec(0)) + sign * to_decimal(m["amount"])
     # Booked amounts are already money, so the truth is compared once it is money too:
     # half a cent of cost recognized at finalize is not given back at fulfillment.
     currency = await company_currency(session, company_id)
-    truth = {code: to_stored_float(round_money(amount, currency)) for code, amount in truth.items()}
+    truth = {code: round_money(amount, currency) for code, amount in truth.items()}
     await create_for_doc_cogs_adjustment(
         session, company_id=company_id, user_id=user_id, doc_id=doc_id,
-        delta={code: truth.get(code, 0.0) - booked.get(code, 0.0) for code in truth.keys() | booked.keys()},
+        delta={code: truth.get(code, _Dec(0)) - booked.get(code, _Dec(0)) for code in truth.keys() | booked.keys()},
         cycle_tag=cycle_tag, doc_number=doc_state.get("doc_number") or doc_state.get("ref_id") or doc_id,
         ts=ts, trigger=trigger, memo=memo, context=context, family="cogs-adj" if standing else "cost-settle",
     )
@@ -4800,18 +4804,18 @@ async def _recognized_total(session, company_id, doc_id: str, doc_state: dict, b
     truth, held, _unshipped = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
     for by_account in held.values():
         for code, amount in by_account.items():
-            truth[code] = truth.get(code, 0.0) + amount
+            truth[code] = truth.get(code, _Dec(0)) + amount
     return truth
 
 
-def _inventory_relief(settings: dict, rows) -> dict[str, float]:
-    """Net credit to each inventory account over the given posted JE projections."""
-    relief: dict[str, float] = {}
+def _inventory_relief(settings: dict, rows) -> dict[str, _Dec]:
+    """Net credit to each inventory account over the given posted JE projections, exact."""
+    relief: dict[str, _Dec] = {}
     for row in rows:
         for e in (row.state or {}).get("entries", []):
             if any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
-                relief[e["account"]] = relief.get(e["account"], 0.0) + float(e.get("credit") or 0) - float(
-                    e.get("debit") or 0)
+                relief[e["account"]] = relief.get(e["account"], _Dec(0)) + to_decimal(e.get("credit")) - to_decimal(
+                    e.get("debit"))
     return relief
 
 
@@ -4870,14 +4874,14 @@ async def _legacy_cogs_truth(
         return await _recognized_total(session, company_id, doc_id, doc_state, books)
     covered = await _lots_booked_at_fulfilment(
         session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
-    booked_lots: dict[str, float] = {}
-    truth: dict[str, float] = {}
+    booked_lots: dict[str, _Dec] = {}
+    truth: dict[str, _Dec] = {}
     out_ids = {lot.entity_id for lot in out}
     for lot in covered:
         code, cost = lot_account(lot.state or {}), lot_cost_of_sale(lot.state or {})
-        booked_lots[code] = booked_lots.get(code, 0.0) + cost
+        booked_lots[code] = booked_lots.get(code, _Dec(0)) + cost
         if lot.entity_id in out_ids:
-            truth[code] = truth.get(code, 0.0) + cost
+            truth[code] = truth.get(code, _Dec(0)) + cost
     if _money(booked_lots) != basis:
         raise CogsShareUnknown()
     return truth
@@ -4905,7 +4909,7 @@ async def _lots_booked_at_fulfilment(
     return [lot for lot in lots if lot.entity_id in shipped]
 
 
-async def _allocation_by_account(session, company_id, alloc: dict, amount: float, books: _Books,
+async def _allocation_by_account(session, company_id, alloc: dict, amount: _Dec, books: _Books,
                                  doc_id: str) -> dict[str, float]:
     """``amount`` of a line's finalize allocation, split over the accounts its lots are
     costed against (sold_lot_key), by each lot's share of the allocated cost. A lot
@@ -4914,10 +4918,10 @@ async def _allocation_by_account(session, company_id, alloc: dict, amount: float
     lots = alloc.get("lots") or []
     if not amount or not lots:
         return {}
-    parts: dict[str, float] = {}
+    parts: dict[str, _Dec] = {}
     for lot in lots:
         code = await _allocated_lot_key(session, company_id, lot, books, doc_id)
-        parts[code] = parts.get(code, 0.0) + float(lot.get("qty") or 0) * float(lot.get("unit_cost") or 0)
+        parts[code] = parts.get(code, _Dec(0)) + to_decimal(lot.get("qty")) * to_decimal(lot.get("unit_cost"))
     return _shares(parts, amount, await company_currency(session, company_id))
 
 
@@ -4985,10 +4989,11 @@ async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) 
     claimed: dict[str, float] = {}
     for claim in await unshipped_claims(session, company_id, exclude=doc_id, costed=False):
         claimed[claim.lot_id] = claimed.get(claim.lot_id, 0.0) + claim.qty
+    currency = await company_currency(session, company_id)
     out: dict = {}
     for idx in sorted(allocations, key=int):
         alloc = allocations[idx]
-        lots, cut, cost, kept_cost = [], 0.0, 0.0, 0.0
+        lots, cut, cost, kept_cost = [], 0.0, _Dec(0), _Dec(0)
         for lot in alloc.get("lots") or []:
             row = await session.get(Projection, {"company_id": company_id, "entity_id": lot["lot_entity_id"]})
             free = 0.0
@@ -4997,14 +5002,15 @@ async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) 
             qty = float(lot.get("qty") or 0)
             keep = min(qty, free)
             claimed[lot["lot_entity_id"]] = claimed.get(lot["lot_entity_id"], 0.0) + keep
-            cost += qty * float(lot.get("unit_cost") or 0)
-            kept_cost += keep * float(lot.get("unit_cost") or 0)
+            cost += to_decimal(qty) * to_decimal(lot.get("unit_cost"))
+            kept_cost += to_decimal(keep) * to_decimal(lot.get("unit_cost"))
             cut += qty - keep
             if keep > 1e-9:
                 lots.append({**lot, "qty": keep})
-        amount = float(alloc.get("amount") or 0)
+        amount = to_decimal(alloc.get("amount"))
         out[idx] = {**alloc, "lots": lots, "provisional_qty": float(alloc.get("provisional_qty") or 0) + cut,
-                    "amount": amount * kept_cost / cost if cut > 1e-9 and cost else (amount if not cut else 0.0)}
+                    "amount": to_stored_float(round_money(
+                        amount * kept_cost / cost if cut > 1e-9 and cost else (amount if not cut else 0), currency))}
     return out
 
 

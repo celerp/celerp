@@ -344,6 +344,22 @@ async def test_small_corrections_on_two_lines_round_once_for_the_invoice(client,
     assert await _doc_cogs(session, auth, doc) == 2.01
 
 
+# Two stored costs near the largest amount the books take sit 0.125 apart as binary floats,
+# so a difference worked out in floats adjusts by 0.13 where the true difference is 0.10.
+BIG, BIGGER = 900000000000000.10, 900000000000000.20
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ship, qty, expected", [(True, 1, 0.10), (False, 1, 0.10), (False, 3, 0.10)])
+async def test_a_correction_adjusts_cogs_by_the_exact_difference_of_the_stored_costs(
+        client, session, auth, ship, qty, expected):
+    item = await _item(client, auth, BIG, qty=qty)
+    doc = await (_sell if ship else _invoice)(client, session, auth, item)
+    assert (await _set_cost(client, auth, item, BIGGER)).status_code == 200
+    adjustments = await _cogs_adjustments(session, auth, doc)
+    assert round(sum(_cogs(je) for je in adjustments.values()), 2) == expected
+
+
 # -- Fail closed: nothing changes when the consequence is not exact ---------
 
 async def _assert_refused(client, session, auth, root: str, watch: list[str], *, new_cost=120.0, fragment: str):

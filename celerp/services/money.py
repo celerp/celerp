@@ -14,7 +14,7 @@ Usage pattern:
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Context, Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
 from typing import Union
 
@@ -145,6 +145,15 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
     if not d.is_finite():
         raise unstorable_refusal(v)
     return _quantized(d, currency_dp(currency))
+
+
+def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> Decimal:
+    """The one sum of amounts: each read exactly (to_decimal), added as Decimals, and rounded
+    once to ``currency`` when one is given. Every total, balance and difference of stored
+    amounts is taken here, never as a sum of floats or of separately rounded parts, so two
+    readers of the same rows always show the same figure."""
+    total = sum((to_decimal(v) for v in values), Decimal(0))
+    return total if currency is None else round_money(total, currency)
 
 
 def money_text(v: _MoneyInput, currency: str) -> str:
