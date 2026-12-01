@@ -1282,6 +1282,20 @@ async def test_fee_report_the_books_cannot_take_is_asked_once_by_notice(real_eng
     assert await _all_books(real_engine, invoice) == before
 
 
+async def test_an_asker_that_is_not_a_notice_or_a_listing_is_refused_even_once_the_fee_is_asked(
+        real_engine, real_client, monkeypatch):
+    """ask_about_fee refuses any asker but a notice or a listing before it reads anything, so a
+    misspelt asker never comes back with the earlier asker's answer once the fee is asked."""
+    from celerp.services.auto_je import ask_about_fee
+    _boss, a, _b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
+    cloud.fees(a, invoice, "txn_eur", _at(0), processor_minor=270, platform_minor=250, currency="eur")
+    await cloud.deliver()
+    async with maker(real_engine)() as s:
+        assert await ask_about_fee(s, a, "txn_eur", "listing") == "notice"
+        with pytest.raises(ValueError):
+            await ask_about_fee(s, a, "txn_eur", "listng")
+
+
 @pytest.mark.parametrize("processor_returned", [0, -270])
 async def test_refund_keeps_celerp_fee_end_to_end(real_engine, real_client, monkeypatch, processor_returned):
     """A paid invoice with its fees booked, then refunded in full: the payment is
