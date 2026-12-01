@@ -26,7 +26,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Callable
 
-from celerp.services.money import money_total, to_decimal
+from celerp.services.money import money_text, money_total, to_decimal
 from celerp_accounting import matcher
 from celerp_accounting.statement_lines import suggestion_value
 from ui.i18n import t
@@ -86,10 +86,6 @@ def _key(line: dict) -> str:
 
 def direction(amount) -> str:
     return "in" if to_decimal(amount) > 0 else "out"
-
-
-def _money(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01'))}"
 
 
 def _reversals(lines: list[dict]) -> dict:
@@ -161,7 +157,7 @@ def _matches(lines: list[dict], ctx: LadderContext) -> dict:
     for group in by_group.values():
         if not 2 <= len(group) <= 3 or _key(group[0]).startswith("SPARSE:"):
             continue
-        total = sum(to_decimal(l["amount"]) for l in group)
+        total = money_total(l["amount"] for l in group)
         for e in free:
             if to_decimal(e["amount"]) == total and all(_days(e.get("date"), l["line_date"]) <= _COMBO_DAYS for l in group):
                 free = [x for x in free if x["je_id"] != e["je_id"]]
@@ -185,7 +181,7 @@ def _document(line: dict, ctx: LadderContext) -> dict | None:
                       ctx.references.elsewhere({str(line["id"])}))
     doc = docs[0] if pick is None else docs[pick]
     return {"kind": "pay_doc", "source": "document_amount" if pick is None else "document",
-            "contact_id": doc.get("contact_id"), "docs": [{"doc_id": doc["doc_id"], "amount": _money(money)}],
+            "contact_id": doc.get("contact_id"), "docs": [{"doc_id": doc["doc_id"], "amount": money_text(money, ctx.currency)}],
             "evidence": {"names_contact": True, "doc_id": doc["doc_id"]},
             "reason": t("acct.recon_reason_document", ref=doc.get("ref") or doc["doc_id"])}
 
@@ -319,7 +315,7 @@ def _slip(line: dict, ctx: LadderContext) -> dict | None:
              "reason": t("acct.recon_reason_slip", date=str(slip.get("date") or "")[:10])}
         tax = to_decimal(slip["tax"]) if slip.get("tax") not in (None, "") else Decimal(0)
         if slip.get("tax_id") and slip.get("is_tax_invoice") and Decimal(0) < tax < amount:
-            s["vat"] = {"tax": _money(tax), "net": _money(amount - tax)}
+            s["vat"] = {"tax": money_text(tax, ctx.currency), "net": money_text(amount - tax, ctx.currency)}
         else:
             s["reason"] = f"{s['reason']} {t('acct.recon_reason_no_vat')}"
         return s
@@ -394,9 +390,9 @@ def ladder_rungs(lines: list[dict], ctx: LadderContext) -> tuple[dict, list[dict
     return out, list(residue.values())
 
 
-def model_batches(residue: list[dict]) -> list[list[dict]]:
-    """The residue groups the model sees, at most ``MODEL_BATCH`` per call."""
-    shown = [{"key": g["key"], "direction": g["direction"], "count": g["count"], "total": _money(g["total"]),
+def model_batches(residue: list[dict], currency: str | None) -> list[list[dict]]:
+    """The residue groups the model sees, at most ``MODEL_BATCH`` per call, totals in ``currency``."""
+    shown = [{"key": g["key"], "direction": g["direction"], "count": g["count"], "total": money_text(g["total"], currency),
               "sample": g["sample"], **({"client_said": g["answer"]} if g.get("answer") else {})} for g in residue]
     return [shown[i:i + MODEL_BATCH] for i in range(0, len(shown), MODEL_BATCH)]
 
@@ -428,7 +424,7 @@ def run_ladder(lines: list[dict], ctx: LadderContext) -> dict:
     out, residue = ladder_rungs(lines, ctx)
     replies: dict = {}
     if ctx.model is not None and residue:
-        for batch in model_batches(residue):
+        for batch in model_batches(residue, ctx.currency):
             replies.update(ctx.model(batch, ctx.accounts) or {})
     apply_model(out, residue, replies, ctx.accounts)
     return finish(out)

@@ -1618,7 +1618,7 @@ async def _ladder_context(db: AsyncSession, company_id: uuid.UUID, bank: BankAcc
         general_expense=await resolve_role(db, company_id, AccountRole.GENERAL_EXPENSE))
 
 
-async def _model_replies(residue: list[dict], accounts: list[str], call) -> dict | None:
+async def _model_replies(residue: list[dict], accounts: list[str], currency: str | None, call) -> dict | None:
     """The model's replies for the residue groups; None when the model cannot run."""
     import inspect
 
@@ -1631,7 +1631,7 @@ async def _model_replies(residue: list[dict], accounts: list[str], call) -> dict
         rung = suggest.model_rung
         if rung is None:
             return None
-        for batch in suggest.model_batches(residue):
+        for batch in suggest.model_batches(residue, currency):
             reply = rung(batch, accounts)
             replies.update((await reply if inspect.isawaitable(reply) else reply) or {})
     except suggest.ModelStepRunning:  # the first run of the request still asks: no write, no failure
@@ -1687,7 +1687,7 @@ async def suggest_lines(bank_id: uuid.UUID, payload: Keyed, company_id: uuid.UUI
         return first
     _rows, lines, ctx, out, residue = await _suggest_input(db, company_id, bank_id)
     await db.rollback()  # a read: nothing it took is held while the model runs
-    replies = await _model_replies(residue, ctx.accounts, suggest.ModelCall(company_id, actor_id, key)) \
+    replies = await _model_replies(residue, ctx.accounts, ctx.currency, suggest.ModelCall(company_id, actor_id, key)) \
         if residue else {}
     await lock_company(db, company_id)
     if (first := await _replayed(db, company_id, key, request, "suggest")) is not None:

@@ -6576,10 +6576,7 @@ def _extras_entered(form) -> tuple[list[dict], tuple[str, bool] | None]:
 def _recipe_api_payload(recipe: dict) -> dict:
     """The persisted recipe, shaped for the manufacturing API (derived costs recomputed there)."""
     def _num(v):
-        try:
-            return float(v or 0)
-        except (TypeError, ValueError):
-            return 0.0
+        return to_float(v, tolerant=True) or 0.0
     return {
         # Sent as stored: a recipe saved with nothing as its output is refused until it is
         # corrected, never quietly changed to 1.

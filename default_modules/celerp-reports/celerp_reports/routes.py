@@ -34,15 +34,6 @@ def _line_amount(line: dict, doc: dict) -> Decimal:
     return Decimal(0) if amount is None else amount
 
 
-def _parse_d(val: str | None) -> Decimal:
-    if val is None:
-        return Decimal(0)
-    try:
-        return Decimal(str(val))
-    except Exception:
-        return Decimal(0)
-
-
 def _aged_balance(state: dict, doc_types: tuple[str, ...], credit_types: tuple[str, ...]) -> Decimal | None:
     """What a document of one of ``doc_types`` awaiting payment still owes, or, negative, what an
     open credit of one of ``credit_types`` still has to apply or refund. None when it is not
@@ -61,9 +52,9 @@ def _doc_cogs(inv: dict) -> Decimal:
     Falls back to cost_total field if present (legacy/future use).
     """
     if inv.get("cost_total"):
-        return _parse_d(inv["cost_total"])
+        return to_decimal(inv["cost_total"], tolerant=True) or Decimal(0)
     return sum(
-        _parse_d(li.get("cost_price") or 0) * _parse_d(li.get("quantity") or 0)
+        (to_decimal(li.get("cost_price") or 0, tolerant=True) or Decimal(0)) * (to_decimal(li.get("quantity") or 0, tolerant=True) or Decimal(0))
         for li in (inv.get("line_items") or [])
     )
 
@@ -207,7 +198,7 @@ async def sales_report(
             cid = inv.get("contact_id") or inv.get("customer_id") or "Unlinked"
             data[cid]["name"] = "Unlinked" if cid == "Unlinked" else (inv["_party_shown"] or EMPTY)
             data[cid]["invoice_count"] += 1
-            data[cid]["total_revenue"] += _parse_d(inv.get("total"))
+            data[cid]["total_revenue"] += to_decimal(inv.get("total"), tolerant=True) or Decimal(0)
             data[cid]["total_cost"] += _doc_cogs(inv)
         lines = []
         for cid, d in sorted(data.items(), key=lambda x: -x[1]["total_revenue"]):
@@ -233,9 +224,9 @@ async def sales_report(
             for line in inv.get("line_items", inv.get("items", [])):
                 iid = line.get("item_id") or line.get("entity_id") or "Unlinked"
                 data[iid]["name"] = line.get("name") or line.get("description") or iid
-                data[iid]["qty_sold"] += _parse_d(line.get("quantity") or 1)
+                data[iid]["qty_sold"] += to_decimal(line.get("quantity") or 1, tolerant=True) or Decimal(0)
                 data[iid]["total_revenue"] += _line_amount(line, inv)
-                data[iid]["total_cost"] += _parse_d(line.get("cost_price") or 0) * _parse_d(line.get("quantity") or 0)
+                data[iid]["total_cost"] += (to_decimal(line.get("cost_price") or 0, tolerant=True) or Decimal(0)) * (to_decimal(line.get("quantity") or 0, tolerant=True) or Decimal(0))
         lines = []
         for iid, d in sorted(data.items(), key=lambda x: -x[1]["qty_sold"]):
             rev = to_float(d["total_revenue"])
@@ -273,10 +264,10 @@ async def sales_report(
                 item_id = li.get("item_id") or ""
                 item_name = li.get("item_name") or li.get("description") or li.get("name") or ""
                 key = item_id or item_name or "__unknown__"
-                unit_price = _parse_d(li.get("unit_price") or li.get("price") or 0)
-                qty = _parse_d(li.get("quantity") or 1)
-                line_total = _parse_d(li.get("total") or (unit_price * qty))
-                cost_price = _parse_d(li.get("cost_price") or 0)
+                unit_price = to_decimal(li.get("unit_price") or li.get("price") or 0, tolerant=True) or Decimal(0)
+                qty = to_decimal(li.get("quantity") or 1, tolerant=True) or Decimal(0)
+                line_total = to_decimal(li.get("total") or (unit_price * qty), tolerant=True) or Decimal(0)
+                cost_price = to_decimal(li.get("cost_price") or 0, tolerant=True) or Decimal(0)
                 bucket = _BUCKETS[-1][2]
                 for _lo, hi, lbl in _BUCKETS:
                     if hi is None or unit_price <= hi:
@@ -323,7 +314,7 @@ async def sales_report(
             ts = inv.get("date") or inv.get("created_at") or ""
             key = _period_key(ts, period)
             data[key]["invoice_count"] += 1
-            data[key]["total_revenue"] += _parse_d(inv.get("total"))
+            data[key]["total_revenue"] += to_decimal(inv.get("total"), tolerant=True) or Decimal(0)
             data[key]["total_cost"] += _doc_cogs(inv)
         lines = []
         for key in sorted(data):
@@ -388,7 +379,7 @@ async def purchases_report(
             sid = po.get("contact_id") or po.get("supplier_id") or "Unlinked"
             data[sid]["name"] = "Unlinked" if sid == "Unlinked" else (po["_party_shown"] or EMPTY)
             data[sid]["po_count"] += 1
-            data[sid]["total_spend"] += _parse_d(po.get("total"))
+            data[sid]["total_spend"] += to_decimal(po.get("total"), tolerant=True) or Decimal(0)
         lines = [
             {
                 "supplier_id": sid,
@@ -407,7 +398,7 @@ async def purchases_report(
             for line in po.get("line_items", po.get("items", [])):
                 iid = line.get("item_id") or line.get("entity_id") or "Unlinked"
                 data[iid]["name"] = line.get("name") or line.get("description") or iid
-                data[iid]["qty_purchased"] += _parse_d(line.get("quantity") or 1)
+                data[iid]["qty_purchased"] += to_decimal(line.get("quantity") or 1, tolerant=True) or Decimal(0)
                 data[iid]["total_spend"] += _line_amount(line, po)
         lines = [
             {
@@ -442,10 +433,10 @@ async def purchases_report(
                 item_id = li.get("item_id") or ""
                 item_name = li.get("item_name") or li.get("description") or li.get("name") or ""
                 key = item_id or item_name or "__unknown__"
-                unit_price = _parse_d(li.get("unit_price") or li.get("price") or 0)
-                qty = _parse_d(li.get("quantity") or 1)
-                line_total = _parse_d(li.get("total") or (unit_price * qty))
-                cost_price = _parse_d(li.get("cost_price") or 0)
+                unit_price = to_decimal(li.get("unit_price") or li.get("price") or 0, tolerant=True) or Decimal(0)
+                qty = to_decimal(li.get("quantity") or 1, tolerant=True) or Decimal(0)
+                line_total = to_decimal(li.get("total") or (unit_price * qty), tolerant=True) or Decimal(0)
+                cost_price = to_decimal(li.get("cost_price") or 0, tolerant=True) or Decimal(0)
                 bucket = _BUCKETS_PO[-1][2]
                 for _lo, hi, lbl in _BUCKETS_PO:
                     if hi is None or unit_price <= hi:
@@ -482,7 +473,7 @@ async def purchases_report(
             ts = po.get("date") or po.get("created_at") or ""
             key = _period_key(ts, period)
             data[key]["po_count"] += 1
-            data[key]["total_spend"] += _parse_d(po.get("total"))
+            data[key]["total_spend"] += to_decimal(po.get("total"), tolerant=True) or Decimal(0)
         lines = [
             {
                 "period": key,

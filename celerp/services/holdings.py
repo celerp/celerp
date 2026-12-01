@@ -39,19 +39,9 @@ from celerp.services.money import (document_discount_amount, document_line_amoun
                                    round_money, round_rate, to_decimal, to_float)
 
 
-def _dec(value: object) -> Decimal | None:
-    """A stored number as Decimal, or None when absent, blank or not a number."""
-    if value in (None, ""):
-        return None
-    try:
-        return to_decimal(value)  # type: ignore[arg-type]
-    except (ArithmeticError, TypeError, ValueError):
-        return None
-
-
 def _header_factor(state: dict, base_currency: str) -> Decimal | None:
     currency = str(state.get("currency") or base_currency)
-    subtotal = _dec(state.get("subtotal"))
+    subtotal = to_decimal(state.get("subtotal"), tolerant=True)
     if subtotal is None:
         amounts = [document_line_amount(line, currency) for line in state.get("line_items", []) or []]
         if any(amount is None for amount in amounts):
@@ -147,7 +137,7 @@ def memo_holdings(
         for doc_id in sorted(member_docs):
             unit = lines.unit_value(doc_id, item_id, state.get("sku"))
             if unit is not None:
-                qty = _dec(state.get("quantity")) or Decimal(0)
+                qty = to_decimal(state.get("quantity"), tolerant=True) or Decimal(0)
                 value = float(round_money(unit * qty, base_currency))
                 break
         out[item_id] = value
@@ -193,10 +183,10 @@ def consignment_holdings(
     for item_id, state in items:
         if state.get("consignment_flag") != "in" or not came_from_received(item_id):
             continue
-        cost = _dec(state.get("cost_total"))
+        cost = to_decimal(state.get("cost_total"), tolerant=True)
         if cost is None:
-            unit = _dec(state.get("cost_price"))
-            cost = unit * (_dec(state.get("quantity")) or Decimal(0)) if unit is not None else None
+            unit = to_decimal(state.get("cost_price"), tolerant=True)
+            cost = unit * (to_decimal(state.get("quantity"), tolerant=True) or Decimal(0)) if unit is not None else None
         out[item_id] = to_float(round_money(cost, base_currency)) if cost is not None else None
     return out
 
@@ -246,6 +236,6 @@ def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base
         price = prices.get(r.get("id"))
         if price is None:
             return None
-        qty = _dec(r.get("quantity"))
+        qty = to_decimal(r.get("quantity"), tolerant=True)
         return float(round_money(to_decimal(price) * (qty if qty is not None else 1), base_currency))
     return value_total((row_value(r) for r in rows), base_currency)
