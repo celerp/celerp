@@ -134,7 +134,7 @@ class _Reader:
         self.codes: dict[int, str] = {}                  # GLAcntNumber -> AccountID
         self.people: dict[bool, dict[int, str]] = {}      # sales side -> RecordNumber -> contact
         self.item_codes: dict[int, str] = {}
-        self.documents: dict[str, str] = {}               # S:/P: and Reference -> document key
+        self.documents: dict[tuple[str, str, str], list[str]] = {}  # (S/P, Reference, contact) -> invoice/bill keys
         self.carried: set[str] = set()                    # S:/P: and Reference of a sale or purchase not a document
 
     def rows(self, name: str) -> list[dict]:
@@ -203,7 +203,7 @@ class _Reader:
             for key, amount in j.settles.items():
                 settled[key] += amount or ZERO
         for doc in self.book.documents.values():
-            target = self.documents.get(f"{doc.key[0]}:{doc.reference}") if doc.reference else None
+            target = self.resolve(doc.key[0], doc.reference, doc.contact) if doc.reference else None
             if target is not None:
                 settled[target] += doc.total
                 settled[doc.key] += doc.total
@@ -296,20 +296,31 @@ class _Reader:
             reference=h["ApplyToInvoice"] if credit else "", date=h["TransactionDate"], due=h["DateDue"],
             currency=book.base, status="posted", lines=lines, total=total,
             tax_total=sum((ln.tax for ln in lines), ZERO), paid=ZERO, amount_due=total)
-        self.documents.setdefault(f"{letter}:{number}", key)
+        if not credit:
+            self.documents.setdefault((letter, number, contact), []).append(key)
         side = "receivable" if sales else "payable"
         self.journal(h, source, f"{side} {'credit note' if credit else 'invoice'}", contact, posted,
                      invoice=number, document=key)
 
+    def resolve(self, letter: str, number: str, contact: str) -> str | None:
+        """The one invoice or bill `letter`, `number` and `contact` names, or None when there is
+        no such document. Refused when more than one matches: nothing in the backup tells them
+        apart, so settling or crediting either would be a guess."""
+        keys = self.documents.get((letter, number, contact))
+        if keys and len(keys) > 1:
+            raise ScanError(t("migration.err_source_document_number_repeated", source=SOURCE_NAME,
+                              number=number, contact=contact))
+        return keys[0] if keys else None
+
     def cash(self, h: dict, rows: list[dict], posted: list[GLLine], contact: str, sales: bool, voided: bool) -> None:
         """A receipt or payment settles the document its header applies it to, by what it moved on
         the customer or vendor; a prepayment, a voided one or one applied to nothing settles nothing."""
-        applied = f"{'S' if sales else 'P'}:{h['ApplyToInvoice']}" if h["ApplyToInvoice"] else ""
-        doc = self.documents.get(applied)
+        letter, ref = "S" if sales else "P", h["ApplyToInvoice"]
+        doc = self.resolve(letter, ref, contact) if ref else None
         settles: dict[str, Decimal | None] = {}
         if h["Prepayment"]:
             self.book.skipped[PREPAYMENT] += 1
-        elif applied and doc is None and applied not in self.carried:
+        elif ref and doc is None and f"{letter}:{ref}" not in self.carried:
             self.book.skipped[UNMATCHED] += 1
         elif doc is not None and not voided:
             moved = abs(sum((ln.amount for r, ln in zip(rows, posted) if r["RowType"] == PARTY), ZERO))

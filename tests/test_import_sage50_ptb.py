@@ -349,6 +349,23 @@ def test_ptb_invoice_numbers_used_twice_are_kept_apart(tmp_path):
         f"S:1002|Bole Cafe|{orders[1]}": ("Bole Cafe", Decimal("11.50"))}
 
 
+def test_ptb_credit_memo_applied_to_a_number_repeated_for_one_customer_is_refused(tmp_path):
+    """A second invoice numbered 1002 for Bole Cafe, besides the one credit memo CM1 applies to:
+    nothing in the backup says which 1002 CM1 settles, so Celerp refuses rather than guessing."""
+    tables = build.company()
+    build.add_journal(tables, dict(TransactionDate=date(2025, 2, 5), JournalEx=build.SALES, Reference="1002",
+                                   CustVendId=2, DateDue=date(2025, 3, 5), Description="More pens"),
+                      [("11000", "11.50", build.PARTY, 0, "0", "Bole Cafe"),
+                       ("40000", "-10.00", build.LINE, 2, "8", "Blue pen"),
+                       ("23100", "-1.50", build.TAX, 0, "0", "Sales tax")])
+    data = build.ptb(build.credit_memo(tables))
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, data)
+    from celerp.importers.adapters.sage50.book import SOURCE_NAME
+    assert str(refused.value) == t("migration.err_source_document_number_repeated", source=SOURCE_NAME,
+                                   number="1002", contact="Bole Cafe")
+
+
 def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_customer(tmp_path):
     """Sage 50 keeps a customer's beginning balance outside the general ledger, whose beginning
     balances carry it: invoice 1001 posts nothing, and receipt R1 takes 115.00 off the customer."""
