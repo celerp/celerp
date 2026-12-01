@@ -48,6 +48,15 @@ FAILURES = ("bank_cleared", "accounting_off", "raises")
 WATCH = ("recorded", "reconciled", "missing", "signature")
 
 
+# What a person reads in a listed balance move's reason: a line naming an amount to record,
+# a reason asking for the amount the move is listed with, and lines with no amount to record.
+RECORD_LINE = frozenset({"connectors.stripe_balance_fee_record", "connectors.stripe_balance_rest_record"})
+RECORD_LISTED = frozenset({"connectors.stripe_balance_unposted", "connectors.stripe_balance_posted_after_mark"})
+NO_AMOUNT = frozenset({"connectors.stripe_balance_fee_noticed", "connectors.stripe_balance_then_mark"})
+# The lines that ask about a move's fee: to record it, or that a notice asked for it.
+FEE_LINE = frozenset({"connectors.stripe_balance_fee_record", "connectors.stripe_balance_fee_noticed"})
+
+
 def _watch(attention) -> dict[str, tuple]:
     return {e["id"]: tuple(e.get(k) for k in WATCH)
             for e in attention or [] if str(e.get("id", "")).startswith("txn_")}
@@ -72,6 +81,7 @@ class World:
         self.fee_of: dict[str, int] = {}  # charge balance transaction: its fee, minor units
         self.foreign: list[tuple[str, dict]] = []  # fee reports in a currency the books cannot take
         self.by_hand: set[str] = set()  # transactions whose fee notice a person recorded by hand
+        self.fee_asked: dict[str, set[str]] = {}  # transaction: the listing lines that named its fee
 
     def _id(self, prefix: str) -> str:
         self.n += 1
@@ -225,15 +235,33 @@ class World:
             "ts": "2026-12-01", "memo": memo, "idempotency_token": uuid.uuid4().hex, "entries": lines})
         assert r.status_code == 200, r.text
 
-    def _unrecorded(self, entry: dict) -> int:
-        """What a listed move's missing amount holds that no one recorded by hand yet: a fee
-        recorded from its notice is in the books already."""
-        return int(entry["missing"]) + (self.fee_of[entry["id"]] if entry["id"] in self.by_hand else 0)
+    def _to_record(self, entry: dict) -> int:
+        """What a person records by hand for a listed move, doing exactly what its reason
+        says and nothing it does not: each line naming an amount to record, that amount; a
+        line naming a fee told by a notice, nothing (the notice asked for it); a reason with
+        no line of its own, the amount the move is listed with. A reason the person cannot
+        follow fails the run."""
+        reasons = entry["reason"] if isinstance(entry["reason"], list) else [entry["reason"]]
+        total = 0
+        for reason in reasons:
+            key, params = reason.get("message_key"), reason.get("params") or {}
+            if key in RECORD_LINE:
+                total += round(Decimal(params["amount"]) * 100)
+            elif key in RECORD_LISTED:
+                total += int(entry["missing"])
+            elif key == "connectors.stripe_balance_fee_told":
+                # "If you recorded it from the notice, mark it reconciled; if not, record it"
+                total += 0 if entry["id"] in self.by_hand else int(entry["missing"])
+            else:
+                assert key in NO_AMOUNT, (key, self.log)
+            if key in FEE_LINE:
+                self.fee_asked.setdefault(entry["id"], set()).add(key)
+        return total
 
     async def mark(self, entry: dict) -> None:
-        """A person records what a listed move still misses by hand on the Stripe balance
-        bank, then marks it."""
-        missing = self._unrecorded(entry)
+        """A person records by hand on the Stripe balance bank what a listed move's reason
+        asks them to record, then marks it."""
+        missing = self._to_record(entry)
         if missing:
             await self._by_hand(missing, f"Stripe {entry['id']}")
         r = await self.client.post(f"/connectors/stripe/balance-moves/{entry['id']}/reconciled",
@@ -259,6 +287,8 @@ class World:
         for tid in told:
             if tid not in self.by_hand:
                 assert tid in self.fee_of, (tid, self.log)
+                assert "connectors.stripe_balance_fee_record" not in self.fee_asked.get(tid, ()), "\n".join(
+                    [f"fee of {tid} asked by a notice after a listing asked to record it", *self.log])
                 await self._by_hand(-self.fee_of[tid], f"Stripe fee {tid}")
                 self.by_hand.add(tid)
                 self.log.append(f"fee notice {tid} recorded by hand")
@@ -301,13 +331,15 @@ class World:
         """Deliver what has arrived, run the journals sync and hold the books to Stripe. A fee
         the payment's books cannot take is booked once or reaches a person with its exact
         amount, whatever the payouts and first sync settings were when it arrived: told by a
-        notice (then the sync, when it judges the charge, lists it and never posts it) or,
-        delivered after the sync posted it, already in the books."""
+        notice (then the sync, when it judges the charge, names it as the notice's and never
+        posts it), listed by the sync with its own amount (then no notice asks for it again)
+        or, delivered after the sync posted it, already in the books. The person follows what
+        each notice and listing says, literally."""
         await self.cloud.deliver()
         await self.follow_notices()
         for tid, report in self.foreign:
             if report["acked"]:
-                assert tid in self.by_hand or await self._posted(tid), "\n".join(
+                assert tid in self.by_hand or tid in self.fee_asked or await self._posted(tid), "\n".join(
                     [f"fee of {tid} neither told nor posted", *self.log])
         if not self.sync_runs:
             return []
@@ -317,7 +349,10 @@ class World:
         self.listed = listed
         open_ = [e for e in listed if not e.get("reconciled")]
         books = await _balance(self.client, self.headers, BANK)
-        missing = sum(self._unrecorded(e) for e in open_)
+        missing = sum(self._to_record(e) for e in open_)
+        for tid, lines in self.fee_asked.items():
+            assert not (tid in self.by_hand and "connectors.stripe_balance_fee_record" in lines), "\n".join(
+                [f"fee of {tid} told by a notice and listed to record again", *self.log])
         assert Decimal(self.stripe_balance() - missing) / 100 == books, "\n".join([
             f"stripe {self.stripe_balance()} books {books}",
             *(f"listed {e['id']} missing={e.get('missing')} reason={e.get('reason')} move={e['move']}"
@@ -401,7 +436,7 @@ async def _step(w: World, open_: list[dict]) -> None:
     choices += ["dispute"] * bool(disputable) + ["dispute_next"] * 2 * bool(disputes)
     choices += ["payout"] * (w.stripe_balance() > 60000) + ["payout_back"] * bool(paid_out)
     choices += ["mark"] * bool(open_)
-    choices += ["charge_foreign_fee", "charge_before_import", "payouts", "first_sync"]
+    choices += ["charge_foreign_fee", "charge_eur_foreign_fee", "charge_before_import", "payouts", "first_sync"]
     act = rng.choice(choices)
     if act == "charge":
         await w.charge(later=later, fee_later=fee_later)
@@ -415,8 +450,9 @@ async def _step(w: World, open_: list[dict]) -> None:
         await w.set_payouts(not w.payouts_on)
     elif act == "first_sync":
         await w.set_first_sync(not w.first_sync_done)
-    elif act == "charge_eur":
-        await w.charge(currency="EUR", stripe_rate=rng.choice(["1.1", "1.12"]), later=later, fee_later=fee_later)
+    elif act in ("charge_eur", "charge_eur_foreign_fee"):
+        await w.charge(currency="EUR", stripe_rate=rng.choice(["1.1", "1.12"]), later=later, fee_later=fee_later,
+                       foreign_fee=act == "charge_eur_foreign_fee")
     elif act == "refund":
         await w.refund(rng.choice(refundable), minor=rng.choice([20000, 5000]), fee=rng.choice([0, 150]),
                        stripe_rate=rng.choice(["1.1", "1.08"]), later=later, fee_later=fee_later)
@@ -642,5 +678,41 @@ async def test_a_charge_fee_is_recorded_once_whatever_its_currency_payouts_and_o
         for entry in open_:
             await w.mark(entry)
         assert await w.check() == []
+    finally:
+        w.relay.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("payouts_at_arrival", [True, False])
+@pytest.mark.parametrize("order", ["fee_first", "listed_first", "listed_and_marked_first", "posted_first"])
+async def test_a_fee_the_books_cannot_take_on_a_charge_in_another_currency_is_asked_once_with_its_amount(
+        order, payouts_at_arrival, real_engine, real_client, monkeypatch):
+    # A EUR payment settled at Stripe's rate, its fee reported in a currency its books cannot
+    # take. The fee report arrives before the sync judges the charge, after it listed it (the
+    # person recording what the listing asks and marking it, or not yet), or after it posted
+    # the fee (Stripe's rate equal to the books'), with payouts on or off when it arrives. The
+    # fee is posted, told by a notice or listed with its own amount, exactly one of these, and
+    # a person who does what each notice and listing says ends with the books equal to Stripe.
+    w = await _world(0, real_client, real_engine, monkeypatch)
+    try:
+        await w.check()
+        await w.charge(currency="EUR", stripe_rate="1.1" if order == "posted_first" else "1.12",
+                       fee_later=True, foreign_fee=True)
+        tid = list(w.fee_of)[-1]
+        if order != "fee_first":
+            open_ = await w.check()
+            assert [e["id"] for e in open_] == ([] if order == "posted_first" else [tid]), w.log
+            if order == "listed_and_marked_first":
+                await w.mark(open_[0])
+        await w.set_payouts(payouts_at_arrival)
+        await w.arrive()
+        await w.cloud.deliver()
+        await w.follow_notices()
+        await w.set_payouts(True)
+        for entry in await w.check():
+            await w.mark(entry)
+        assert await w.check() == []
+        ways = {"posted": await w._posted(tid), "told": tid in w.by_hand,
+                "listed": "connectors.stripe_balance_fee_record" in w.fee_asked.get(tid, ())}
+        assert sum(ways.values()) == 1, (ways, w.log)
     finally:
         w.relay.__exit__(None, None, None)
