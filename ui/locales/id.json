@@ -9331,5 +9331,6 @@
   "migration.express_line_account_note": "Express tidak mencatat akun tempat setiap baris faktur ini dibukukan, dan jurnalnya membukukan ke lebih dari satu akun. Setiap baris menampilkan akun yang paling banyak dibukukan oleh jurnalnya. Buku besar tetap memuat setiap akun persis seperti yang dibukukan Express.",
   "migration.xero_read_unusable": "Xero mengirim {part} dalam bentuk yang tidak dapat dibaca Celerp, jadi Celerp menghentikan pembacaan agar tidak ada catatan yang terlewat. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp.",
   "migration.xero_read_no_answer": "Xero atau relay Celerp tidak menjawab selama {hours} jam saat membaca {part}, jadi Celerp menghentikan pembacaan. Mulai lagi dengan tombol di bawah setelah Xero berfungsi.",
-  "migration.xero_att_import_ended": "Impor tidak lagi selesai, jadi Celerp berhenti melampirkan file. File yang sudah dilampirkan tetap ada. Selesaikan impor, lalu mulai lagi dengan tombol di bawah."
+  "migration.xero_att_import_ended": "Impor tidak lagi selesai, jadi Celerp berhenti melampirkan file. File yang sudah dilampirkan tetap ada. Selesaikan impor, lalu mulai lagi dengan tombol di bawah.",
+  "migration.xero_read_failed": "Celerp mengalami masalah yang tidak terduga saat membaca dari Xero, jadi Celerp menghentikan pembacaan. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp."
 }

@@ -9331,5 +9331,6 @@
   "migration.express_line_account_note": "Express không ghi lại tài khoản mà từng dòng của các hóa đơn này được hạch toán, và bút toán của chúng dùng nhiều hơn một tài khoản. Mỗi dòng hiển thị tài khoản mà bút toán của nó hạch toán nhiều nhất. Sổ cái vẫn giữ mọi tài khoản đúng như Express đã hạch toán.",
   "migration.xero_read_unusable": "Xero gửi {part} ở dạng Celerp không đọc được, nên Celerp đã dừng việc đọc thay vì bỏ sót bản ghi. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
   "migration.xero_read_no_answer": "Xero hoặc relay Celerp không trả lời trong {hours} giờ khi đọc {part}, nên Celerp đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới khi Xero hoạt động trở lại.",
-  "migration.xero_att_import_ended": "Lần nhập không còn ở trạng thái hoàn tất, nên Celerp đã dừng đính kèm tệp. Các tệp đã đính kèm vẫn được giữ. Hãy hoàn tất lần nhập, rồi bắt đầu lại bằng nút bên dưới."
+  "migration.xero_att_import_ended": "Lần nhập không còn ở trạng thái hoàn tất, nên Celerp đã dừng đính kèm tệp. Các tệp đã đính kèm vẫn được giữ. Hãy hoàn tất lần nhập, rồi bắt đầu lại bằng nút bên dưới.",
+  "migration.xero_read_failed": "Celerp gặp sự cố không lường trước khi đọc từ Xero, nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp."
 }

@@ -9331,5 +9331,6 @@
   "migration.express_line_account_note": "Express does not record which account each line of these invoices and bills was booked to, and their journals book more than one. Each line shows the account its journal booked the most to. The general ledger still carries every account exactly as Express posted it.",
   "migration.xero_read_unusable": "Xero sent {part} in a form Celerp cannot read, so Celerp stopped the read rather than miss records. Start again with the button below. If this keeps happening, update Celerp.",
   "migration.xero_read_no_answer": "Xero or the Celerp relay did not answer for {hours} hours while reading {part}, so Celerp stopped the read. Start again with the button below once Xero is working.",
-  "migration.xero_att_import_ended": "The import is no longer finished, so Celerp stopped attaching files. Files already attached stay. Finish the import, then start again with the button below."
+  "migration.xero_att_import_ended": "The import is no longer finished, so Celerp stopped attaching files. Files already attached stay. Finish the import, then start again with the button below.",
+  "migration.xero_read_failed": "Celerp ran into a problem it did not expect while reading from Xero, so it stopped the read. Start again with the button below. If this keeps happening, update Celerp."
 }

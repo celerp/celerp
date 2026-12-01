@@ -1812,3 +1812,24 @@ def test_xero_overpayment_allocations_are_named_in_coverage(tmp_path, books):
         (2, "mapped_with_loss", t(xero.ALLOCATED_NOTE))]
     assert xero.ALLOCATED not in {r.source_type for r in XeroAdapter().inspect(
         _artifacts(tmp_path, build.snapshot(books))).coverage}
+
+
+async def test_xero_read_that_breaks_unexpectedly_ends_with_its_reason(real_engine, real_client, relay, data_dir,
+                                                                       monkeypatch):
+    """A round that fails in a way Celerp did not foresee is never retried silently every
+    minute: the read ends saying so and how to start again, and Xero is not asked again."""
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+
+    async def broken(self) -> None:
+        raise KeyError("Invoices")
+    monkeypatch.setattr(fetching._Fetch, "read_snapshot", broken)
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    view = await _view(real_client, fetch_id, headers)
+    assert (view["status"], view["error"], view["next_action"]) == \
+        ("failed", t("migration.xero_read_failed"), "connect"), view
+    asked = len(relay.calls)
+    await _advance(fetch_id, now + timedelta(days=1))
+    assert len(relay.calls) == asked

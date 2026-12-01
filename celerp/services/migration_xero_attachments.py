@@ -882,7 +882,7 @@ def _detail(response: httpx.Response) -> str | None:
 
 async def advance(fetch_id: uuid.UUID, *, now: datetime | None = None) -> None:
     """Take one fetch as far as it can go now: check the sign-in, then read (and for the
-    attachments job attach) until done, paused by a Xero limit, or stopped. A second call
+    attachments job attach) until done, paused by a Xero limit, stopped, or ended with its reason. A second call
     for the same fetch while one is running returns at once."""
     import celerp.db
 
@@ -901,10 +901,17 @@ async def advance(fetch_id: uuid.UUID, *, now: datetime | None = None) -> None:
                 return
             if row.next_attempt_at is not None and row.next_attempt_at > now:
                 return
+            fetch = _Fetch(run, row, now)
             try:
-                await _Fetch(run, row, now).run()
+                await fetch.run()
             except _Pause:
                 pass
+            except Exception:  # never foreseen, so asking again will not lift it: end with the reason
+                logger.exception("Xero fetch %s failed", fetch_id)
+                try:
+                    await fetch.fail(t("migration.xero_read_failed"))
+                except _Pause:
+                    pass
         finally:
             await holder.execute(text("SELECT pg_advisory_unlock(hashtext(:k))"), key)
             await holder.commit()
@@ -929,7 +936,7 @@ async def fetch_loop() -> None:
                 try:
                     await advance(fetch_id)
                 except Exception:
-                    logger.exception("Xero fetch %s failed; retried next round", fetch_id)
+                    logger.exception("Xero fetch %s round could not run; tried again next round", fetch_id)
         except asyncio.CancelledError:
             raise
         except Exception:
