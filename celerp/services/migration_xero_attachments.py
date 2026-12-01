@@ -162,8 +162,8 @@ async def view(session: AsyncSession, run: MigrationRun) -> dict:
         return {"status": "none", "organisation": "", "error": "", "attached": 0, "total": 0, "unmatched": [],
                 "resume_at": None}
     progress = row.progress or {}
-    out = {"status": row.status, "organisation": row.organisation, "error": row.error,
-           "attached": int(progress.get("attached", 0)), "total": int(progress.get("total", 0)),
+    out = {"status": row.status, "operation_id": str(row.operation_id), "organisation": row.organisation,
+           "error": row.error, "attached": int(progress.get("attached", 0)), "total": int(progress.get("total", 0)),
            "unmatched": list(progress.get("unmatched", [])), "resume_at": _resume_at(row)}
     return await _with_authorize_url(row, out)
 
@@ -182,9 +182,20 @@ async def _with_authorize_url(row: MigrationAttachmentFetch, out: dict) -> dict:
     return out
 
 
-async def _confirm_row(session: AsyncSession, row: MigrationAttachmentFetch | None) -> None:
-    """Bind the fetch to the organisation its sign-in chose, as the owner saw it, and
-    start reading. Refused when no sign-in is waiting for it."""
+def _reviewed(row: MigrationAttachmentFetch | None, operation: uuid.UUID) -> MigrationAttachmentFetch | None:
+    """*row* when it still holds the operation the person reviewed. Every start after a fetch
+    ended, and every sign-in to another organisation, is a new operation in the same row, and
+    an operation's organisation is written once, by its sign-in. So a confirm or stop from a
+    page showing an earlier operation is refused, never applied to the one that replaced it."""
+    if row is not None and row.operation_id != operation:
+        raise HTTPException(status_code=409, detail=t("migration.xero_att_operation_changed"))
+    return row
+
+
+async def _confirm_row(session: AsyncSession, row: MigrationAttachmentFetch | None, operation: uuid.UUID) -> None:
+    """Bind the fetch to the organisation its sign-in chose, as the owner saw it in
+    *operation*, and start reading. Refused when no sign-in is waiting for it."""
+    row = _reviewed(row, operation)
     if row is None or row.status != "confirming" or not row.tenant_id:
         raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
     row.bound_tenant_id, row.bound_organisation = row.tenant_id, row.organisation
@@ -192,8 +203,9 @@ async def _confirm_row(session: AsyncSession, row: MigrationAttachmentFetch | No
     await session.commit()
 
 
-async def _stop_row(session: AsyncSession, row: MigrationAttachmentFetch | None) -> None:
-    """End an open fetch, close its Xero access and delete what a snapshot stored."""
+async def _stop_row(session: AsyncSession, row: MigrationAttachmentFetch | None, operation: uuid.UUID) -> None:
+    """End the open fetch of *operation*, close its Xero access and delete what a snapshot stored."""
+    row = _reviewed(row, operation)
     if row is not None and row.status in OPEN:
         row.status, row.next_attempt_at = "stopped", None
         cloud_id, token = row.cloud_id, row.scan_token
@@ -242,17 +254,17 @@ async def start(session: AsyncSession, run: MigrationRun, user_id: uuid.UUID) ->
     return out
 
 
-async def confirm(session: AsyncSession, run: MigrationRun) -> dict:
+async def confirm(session: AsyncSession, run: MigrationRun, operation: uuid.UUID) -> dict:
     """The owner saw the organisation the sign-in chose and starts fetching from it, which
     binds these books to it. Refused when no sign-in is waiting for it."""
     _require_xero(run)
-    await _confirm_row(session, await _locked_row(session, run))
+    await _confirm_row(session, await _locked_row(session, run), operation)
     return await view(session, run)
 
 
-async def stop(session: AsyncSession, run: MigrationRun) -> dict:
+async def stop(session: AsyncSession, run: MigrationRun, operation: uuid.UUID) -> dict:
     """End a fetch in progress and close its Xero access. Files already attached stay."""
-    await _stop_row(session, await _locked_row(session, run))
+    await _stop_row(session, await _locked_row(session, run), operation)
     return await view(session, run)
 
 
@@ -284,7 +296,7 @@ async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
     """The snapshot fetch as the owner sees it: its status, the organisation, the pages
     read of each resource, once done the scan it opened, and after a failure what to do."""
     progress = row.progress or {}
-    out = {"fetch_id": str(row.id), "status": row.status, "organisation": row.organisation, "error": row.error,
+    out = {"fetch_id": str(row.id), "operation_id": str(row.operation_id), "status": row.status, "organisation": row.organisation, "error": row.error,
            "pages": {r: int(progress[r]) for r in SNAPSHOT_RESOURCES if progress.get(r)},
            "resume_at": _resume_at(row), "scan_token": row.scan_token if row.status == "done" else None,
            "next_action": progress.get("next_action", "connect") if row.status == "failed" else None}
@@ -357,17 +369,19 @@ async def snapshot_view(session: AsyncSession, fetch_id: uuid.UUID, owner: store
     return await _snapshot_view(await _owned_snapshot(session, fetch_id, owner))
 
 
-async def confirm_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
+async def confirm_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
+                           operation: uuid.UUID) -> dict:
     """The owner saw the organisation the sign-in chose and starts reading from it."""
     row = await _owned_snapshot(session, fetch_id, owner, lock=True)
-    await _confirm_row(session, row)
+    await _confirm_row(session, row, operation)
     return await _snapshot_view(row)
 
 
-async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
+async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
+                        operation: uuid.UUID) -> dict:
     """End the fetch, close its Xero access and delete the pages read so far."""
     row = await _owned_snapshot(session, fetch_id, owner, lock=True)
-    await _stop_row(session, row)
+    await _stop_row(session, row, operation)
     return await _snapshot_view(row)
 
 

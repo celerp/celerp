@@ -4824,30 +4824,34 @@ async def migration_withdraw_move_request(token: str, request_id: str) -> dict:
     return _raise(r).json()
 
 
-async def migration_xero_attachments(token: str, run_id: str, action: str = "") -> dict:
+async def migration_xero_attachments(token: str, run_id: str, action: str = "", operation: str = "") -> dict:
     """The Xero attachment fetch of a migration; ``action`` "start", "confirm" or "stop" acts
-    on it first. Starting and stopping reach the cloud, so they get the cloud's time to answer."""
-    path = f"/migrations/{run_id}/xero-attachments" + (f"/{action}" if action in ("confirm", "stop") else "")
+    on it first, confirm and stop on the ``operation`` the person saw. Starting and stopping
+    reach the cloud, so they get the cloud's time to answer."""
+    acts = action in ("confirm", "stop")
+    path = f"/migrations/{run_id}/xero-attachments" + (f"/{action}" if acts else "")
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
-            r = await (c.post(path) if action else c.get(path))
+            r = await (c.post(path, json={"operation_id": operation} if acts else None) if action else c.get(path))
     return _raise(r).json()
 
 
-async def migration_xero_snapshot(token: str | None, fetch_id: str = "", action: str = "", *,
+async def migration_xero_snapshot(token: str | None, fetch_id: str = "", action: str = "", operation: str = "", *,
                                   credentials: tuple[str, str] | None = None) -> dict:
     """Reading the books from Xero by signing in. With no ``fetch_id`` it starts the read
     (or returns the one under way); with one it shows it, or acts on it first when
-    ``action`` is "confirm" or "stop". A login with no company signs every call with its
+    ``action`` is "confirm" or "stop", on the ``operation`` the person saw. A login with no company signs every call with its
     ``credentials`` (email, password); starting and stopping reach the cloud, so they get
     the cloud's time to answer."""
+    acts = bool(fetch_id) and action in ("confirm", "stop")
     path = "/migrations/xero-snapshot" if token else "/migrations/start-company/xero-snapshot"
     if fetch_id:
-        path += f"/{fetch_id}" + (f"/{action}" if action in ("confirm", "stop") else "")
+        path += f"/{fetch_id}" + (f"/{action}" if acts else "")
     auth = httpx.BasicAuth(*credentials) if credentials else httpx.USE_CLIENT_DEFAULT
+    body = {"operation_id": operation} if acts else None
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
-            r = await (c.get(path, auth=auth) if fetch_id and not action else c.post(path, auth=auth))
+            r = await (c.get(path, auth=auth) if fetch_id and not action else c.post(path, auth=auth, json=body))
     return _raise(r).json()
 
 

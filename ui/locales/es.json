@@ -6473,6 +6473,7 @@
   "migration.xero_att_not_imported_doc": "Este documento no se importó a Celerp.",
   "migration.xero_att_doc_gone": "{file}: el documento ya no existe en Celerp.",
   "migration.xero_att_confirm_gone": "Este inicio de sesión de Xero ya no está esperando confirmación. Vuelva a obtenerlos para iniciar sesión.",
+  "migration.xero_att_operation_changed": "Esta página mostraba un inicio de sesión de Xero anterior que ya fue reemplazado, así que no se cambió nada. Revise la organización que se muestra ahora y confirme o detenga esa.",
   "migration.xero_att_other_org": "Los archivos de estos libros se obtuvieron de {bound}, pero este inicio de sesión eligió {organisation}, así que no se obtuvo nada. Vuelva a obtenerlos y elija {bound}.",
   "migration.xero_att_mismatch": "No adjuntado: estos datos en Xero no coinciden con el documento importado: {fields}. Si inició sesión en la organización equivocada, vuelva a obtenerlos y elija aquella de la que provienen estos libros.",
   "migration.xero_att_field_date": "fecha",

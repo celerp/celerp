@@ -21,7 +21,7 @@ from company_backup_support import token
 from fixtures.xero_snapshot import build
 from migration_support import auth, load_run, maker, real_client, real_engine  # noqa: F401
 from test_migration_e2e import migrate_set
-from ui.i18n import refusal_text
+from ui.i18n import refusal_text, t
 
 pytestmark = pytest.mark.timeout(240)  # each test imports three years of the demo company
 
@@ -140,6 +140,11 @@ async def _doc_files(engine, run, number_key: str) -> list[dict]:
         return row.state.get("files") or []
 
 
+async def _reviewed(client, base: str, headers: dict) -> dict:
+    """The body of a confirm or stop: the operation the fetch shows now."""
+    return {"operation_id": (await client.get(base, headers=headers)).json()["operation_id"]}
+
+
 async def _advance(run, now: datetime | None = None) -> None:
     from celerp.models.migration import MigrationAttachmentFetch
     from celerp.services import migration_xero_attachments as fetching
@@ -199,7 +204,7 @@ async def test_files_in_xero_are_attached_to_the_imported_documents(real_engine,
     assert (confirming["status"], confirming["organisation"]) == ("confirming", "Demo Trading Ltd")
     await _advance(run)
     assert relay.reads() == []
-    assert (await real_client.post(f"{base}/confirm", headers=headers)).json()["status"] == "fetching"
+    assert (await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))).json()["status"] == "fetching"
     await _advance(run)
     done = (await real_client.get(base, headers=headers)).json()
     assert done["status"] == "done", done
@@ -226,7 +231,7 @@ async def test_files_in_xero_are_attached_to_the_imported_documents(real_engine,
     assert again.json()["status"] == "signing_in" and len(relay.fetches) == 2
     relay.connect(again.json()["authorize_url"].rsplit("=", 1)[1])
     await _advance(run)
-    await real_client.post(f"{base}/confirm", headers=headers)
+    await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))
     await _advance(run)
     assert len(relay.reads()) > reads
     assert (await real_client.get(base, headers=headers)).json()["attached"] == 4
@@ -255,7 +260,7 @@ async def test_xero_limits_pause_the_fetch_and_stop_ends_it(real_engine, real_cl
     started = (await real_client.post(base, headers=headers)).json()
     relay.connect(next(iter(relay.fetches)))
     await _advance(run)
-    await real_client.post(f"{base}/confirm", headers=headers)
+    await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))
     relay.limited = httpx.Response(429, headers={"retry-after": "7200", "x-rate-limit-problem": "day"},
                                    json={"Title": "Rate limit exceeded"})
     now = datetime.now(timezone.utc)
@@ -278,7 +283,7 @@ async def test_xero_limits_pause_the_fetch_and_stop_ends_it(real_engine, real_cl
     # Stop ends a fetch in progress and closes its Xero access; nothing more is read.
     relay.document("Invoices", "INV-0002", "ACCREC", invoice.contact, ("second.pdf", "application/pdf", PDF))
     second = (await real_client.post(base, headers=headers)).json()
-    stopped = await real_client.post(f"{base}/stop", headers=headers)
+    stopped = await real_client.post(f"{base}/stop", headers=headers, json=await _reviewed(real_client, base, headers))
     assert stopped.status_code == 200 and stopped.json()["status"] == "stopped"
     assert relay.calls[-1][0] == "DELETE" and second["status"] == "signing_in"
     reads = len(relay.reads())
@@ -313,10 +318,37 @@ async def _fetch_from(client, run, headers, relay, organisation: str, tenant_id:
     started = (await client.post(base, headers=headers)).json()
     relay.connect(started["authorize_url"].rsplit("=", 1)[1], organisation, tenant_id)
     await _advance(run)
-    confirm = await client.post(f"{base}/confirm", headers=headers)
+    confirm = await client.post(f"{base}/confirm", headers=headers, json={"operation_id": started["operation_id"]})
     if confirm.status_code == 200:
         await _advance(run)
     return (await client.get(base, headers=headers)).json()
+
+
+async def test_confirm_and_stop_act_only_on_the_organisation_reviewed(real_engine, real_client, relay, monkeypatch,
+                                                                        tmp_path):
+    """Signing in to another organisation is a new operation: a confirm or stop still carrying
+    the operation of the organisation the person saw first is refused with what to do next,
+    so it never binds these books to, or stops, the organisation chosen after it."""
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    base = f"/migrations/{run.id}/xero-attachments"
+    first = (await real_client.post(base, headers=headers)).json()
+    relay.connect(first["authorize_url"].rsplit("=", 1)[1], "Demo Trading Ltd", DEMO_TENANT)
+    await _advance(run)
+    seen = (await real_client.get(base, headers=headers)).json()
+    assert (seen["status"], seen["organisation"]) == ("confirming", "Demo Trading Ltd")
+    other = (await real_client.post(base, headers=headers)).json()  # "another organisation", in a second tab
+    assert other["operation_id"] != seen["operation_id"]
+    relay.connect(other["authorize_url"].rsplit("=", 1)[1], "Other Trading Ltd", OTHER_TENANT)
+    await _advance(run)
+    for action in ("confirm", "stop"):
+        late = await real_client.post(f"{base}/{action}", headers=headers, json={"operation_id": seen["operation_id"]})
+        assert late.status_code == 409, late.text
+        assert refusal_text(late.json()["detail"]) == t("migration.xero_att_operation_changed")
+        now = (await real_client.get(base, headers=headers)).json()
+        assert (now["status"], now["organisation"], now["operation_id"]) == (
+            "confirming", "Other Trading Ltd", other["operation_id"])
+    stopped = await real_client.post(f"{base}/stop", headers=headers, json={"operation_id": other["operation_id"]})
+    assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
 
 
 async def test_files_of_another_organisation_with_the_same_numbers_are_never_attached(
@@ -387,7 +419,7 @@ async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refu
     assert len(relay.reads()) == reads
     assert relay.calls[-1][0] == "DELETE"
     # Confirming a sign-in that is no longer waiting for it is refused too.
-    assert (await real_client.post(f"{base}/confirm", headers=headers)).status_code == 409
+    assert (await real_client.post(f"{base}/confirm", headers=headers, json=await _reviewed(real_client, base, headers))).status_code == 409
 
     again = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
     assert (again["status"], again["attached"]) == ("done", 1)

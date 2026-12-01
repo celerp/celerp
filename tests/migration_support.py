@@ -57,6 +57,13 @@ RUN_ROUTES = (("get", ""), ("get", "/reconciliation"), ("get", "/reconciliation/
               ("post", "/start"), ("post", "/cancel"), ("post", "/finalize"), ("post", "/discard"),
               ("get", "/xero-attachments"), ("post", "/xero-attachments"), ("post", "/xero-attachments/stop"))
 
+
+def run_route(client, method: str, url: str, headers: dict):
+    """Call a RUN_ROUTES endpoint with the body it needs to reach its owner check: a stop
+    names the operation it acts on."""
+    body = {"json": {"operation_id": str(uuid.uuid4())}} if url.endswith("/xero-attachments/stop") else {}
+    return getattr(client, method)(url, headers=headers, **body)
+
 FAKE_MAGIC = b"FAKESRC1\n"
 FAKE_KEY = "fake_source"
 OWNER_EMAIL = "owner@example.com"

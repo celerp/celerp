@@ -101,6 +101,12 @@ class StartFromScanIn(BaseModel):
     timezone: str = ""  # unset is the default business timezone, as at setup
 
 
+class XeroFetchActionIn(BaseModel):
+    """The operation of the Xero fetch the person reviewed, as its view gave it: confirm and
+    stop act on that operation only (migration_xero_attachments._reviewed)."""
+    operation_id: uuid.UUID
+
+
 class StartCompanyStartIn(BaseModel):
     email: str
     password: str
@@ -767,17 +773,18 @@ async def start_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(g
 
 
 @router.post("/{run_id}/xero-attachments/confirm", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company", "x-celerp-agent-any-role": OWN_RUNS, "x-celerp-agent-result-permissions": ["manage_company_lifecycle"]}, summary="Confirm which Xero organisation to fetch the attached files from.")
-async def confirm_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
+async def confirm_xero_attachments(run_id: uuid.UUID, body: XeroFetchActionIn,
+                                   ctx: AuthContext = Depends(get_auth_context),
                                    session: AsyncSession = Depends(get_session)) -> dict:
     """Fetch from the organisation the Xero sign-in chose, as the owner saw it."""
-    return await xero_attachments.confirm(session, await _owned_run(session, run_id, ctx))
+    return await xero_attachments.confirm(session, await _owned_run(session, run_id, ctx), body.operation_id)
 
 
 @router.post("/{run_id}/xero-attachments/stop", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/setup/new-company", "x-celerp-agent-any-role": OWN_RUNS, "x-celerp-agent-result-permissions": ["manage_company_lifecycle"]}, summary="Stop fetching files from Xero for a migration, keeping the files already attached.")
-async def stop_xero_attachments(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
+async def stop_xero_attachments(run_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(get_auth_context),
                                 session: AsyncSession = Depends(get_session)) -> dict:
     """End the fetch and close its Xero access; files already attached stay."""
-    return await xero_attachments.stop(session, await _owned_run(session, run_id, ctx))
+    return await xero_attachments.stop(session, await _owned_run(session, run_id, ctx), body.operation_id)
 
 
 # ── Xero snapshot ────────────────────────────────────────────────────────────
@@ -809,15 +816,15 @@ async def get_xero_snapshot(fetch_id: uuid.UUID, ctx: AuthContext = Depends(user
 
 
 @router.post("/xero-snapshot/{fetch_id}/confirm", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Confirm which Xero organisation to read the books from.")
-async def confirm_xero_snapshot(fetch_id: uuid.UUID, ctx: AuthContext = Depends(user_owner),
+async def confirm_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(user_owner),
                                 session: AsyncSession = Depends(get_session)) -> dict:
-    return await xero_attachments.confirm_snapshot(session, fetch_id, ("user", ctx.user.id))
+    return await xero_attachments.confirm_snapshot(session, fetch_id, ("user", ctx.user.id), body.operation_id)
 
 
 @router.post("/xero-snapshot/{fetch_id}/stop", openapi_extra=_XERO_SNAPSHOT_AGENT, summary="Stop reading the books from Xero and delete what was read.")
-async def stop_xero_snapshot(fetch_id: uuid.UUID, ctx: AuthContext = Depends(user_owner),
+async def stop_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, ctx: AuthContext = Depends(user_owner),
                              session: AsyncSession = Depends(get_session)) -> dict:
-    return await xero_attachments.stop_snapshot(session, fetch_id, ("user", ctx.user.id))
+    return await xero_attachments.stop_snapshot(session, fetch_id, ("user", ctx.user.id), body.operation_id)
 
 
 async def _companyless_owner(request: Request, credentials: HTTPBasicCredentials | None,
@@ -843,16 +850,16 @@ async def get_start_company_xero_snapshot(fetch_id: uuid.UUID, request: Request,
 
 
 @router.post("/start-company/xero-snapshot/{fetch_id}/confirm", openapi_extra=agent_excluded("no_company"))
-async def confirm_start_company_xero_snapshot(fetch_id: uuid.UUID, request: Request,
+async def confirm_start_company_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, request: Request,
                                               credentials: HTTPBasicCredentials | None = Depends(_basic),
                                               session: AsyncSession = Depends(get_session)) -> dict:
     owner = await _companyless_owner(request, credentials, session)
-    return await xero_attachments.confirm_snapshot(session, fetch_id, owner)
+    return await xero_attachments.confirm_snapshot(session, fetch_id, owner, body.operation_id)
 
 
 @router.post("/start-company/xero-snapshot/{fetch_id}/stop", openapi_extra=agent_excluded("no_company"))
-async def stop_start_company_xero_snapshot(fetch_id: uuid.UUID, request: Request,
+async def stop_start_company_xero_snapshot(fetch_id: uuid.UUID, body: XeroFetchActionIn, request: Request,
                                            credentials: HTTPBasicCredentials | None = Depends(_basic),
                                            session: AsyncSession = Depends(get_session)) -> dict:
     owner = await _companyless_owner(request, credentials, session)
-    return await xero_attachments.stop_snapshot(session, fetch_id, owner)
+    return await xero_attachments.stop_snapshot(session, fetch_id, owner, body.operation_id)

@@ -19,6 +19,7 @@ from sqlalchemy import select, text
 from fixtures.manager_io.support import BASIC, FX, artifact
 from migration_support import (
     RUN_ROUTES,
+    run_route,
     creator_run,
     auth,
     count,
@@ -236,7 +237,7 @@ async def test_migration_run_company_isolation(client, session, migration_env):
     # Another owner of the creator's working company cannot see or touch the run.
     co_owner_token = await _member_token(session, admin_company_id, "owner", "co-owner@example.com")
     for method, path in RUN_ROUTES:
-        r = await getattr(client, method)(f"/migrations/{run_id}{path}", headers=auth(co_owner_token))
+        r = await run_route(client, method, f"/migrations/{run_id}{path}", auth(co_owner_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     run = await session.get(MigrationRun, uuid.UUID(run_id))
     await session.refresh(run)
@@ -259,7 +260,7 @@ async def test_migration_run_company_isolation(client, session, migration_env):
     await session.commit()
     member_token = await _member_token(session, run.company_id, "admin", "member@example.com")
     for method, path in RUN_ROUTES:
-        r = await getattr(client, method)(f"/migrations/{run_id}{path}", headers=auth(member_token))
+        r = await run_route(client, method, f"/migrations/{run_id}{path}", auth(member_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     assert (await client.get(f"/migrations/{run_id}", headers=auth(admin_token))).status_code == 200
     r = await client.get(f"/migrations/{run_id}/reconciliation", headers=auth(admin_token))

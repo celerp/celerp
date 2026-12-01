@@ -198,6 +198,11 @@ async def _view(client, fetch_id: str, headers: dict, base: str = BASE) -> dict:
     return r.json()
 
 
+async def _reviewed(client, fetch_id: str, headers: dict, base: str = BASE) -> dict:
+    """The body of a confirm or stop: the operation the fetch shows now."""
+    return {"operation_id": (await _view(client, fetch_id, headers, base))["operation_id"]}
+
+
 async def _confirmed(client, relay, headers: dict, base: str = BASE) -> str:
     """Start, sign in at Xero, see the organisation and confirm: the fetch is reading."""
     started = await client.post(base, headers=headers)
@@ -209,7 +214,7 @@ async def _confirmed(client, relay, headers: dict, base: str = BASE) -> str:
     await _advance(fetch_id)
     seen = await _view(client, fetch_id, headers, base)
     assert seen["status"] == "confirming" and seen["organisation"] == build.COMPANY
-    confirmed = await client.post(f"{base}/{fetch_id}/confirm", headers=headers)
+    confirmed = await client.post(f"{base}/{fetch_id}/confirm", headers=headers, json={"operation_id": seen["operation_id"]})
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "fetching", confirmed.text
     return fetch_id
 
@@ -270,6 +275,7 @@ async def test_xero_snapshot_start_refusals(real_engine, real_client, relay, dat
                                          real_client.post(BASE, headers=headers))
     assert first.status_code in (200, 201) and second.status_code in (200, 201), (first.text, second.text)
     assert first.json()["fetch_id"] == second.json()["fetch_id"]
+    assert first.json()["operation_id"] == second.json()["operation_id"]  # one operation, so one sign-in to act on
     assert await count(real_engine, "migration_attachment_fetches") == 1
 
 
@@ -293,10 +299,40 @@ async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, dat
     started = (await real_client.post(BASE, headers=headers)).json()
     _, _, stranger = await _company_owner(real_engine, "other@example.com")
     for method, suffix in (("GET", ""), ("POST", "/confirm"), ("POST", "/stop")):
-        r = await real_client.request(method, f"{BASE}/{started['fetch_id']}{suffix}", headers=stranger)
+        r = await real_client.request(method, f"{BASE}/{started['fetch_id']}{suffix}", headers=stranger,
+                                      json={"operation_id": started["operation_id"]} if suffix else None)
         assert r.status_code == 404, (suffix, r.text)
     assert (await real_client.get(f"{BASE}/{uuid.uuid4()}", headers=headers)).status_code == 404
     assert (await _view(real_client, started["fetch_id"], headers))["status"] == "signing_in"
+
+
+async def test_xero_snapshot_confirm_and_stop_act_only_on_the_read_reviewed(real_engine, real_client, relay, data_dir):
+    """Confirm and Stop carry the operation the person reviewed. A tab left open on a read
+    that was stopped and started again (same fetch, new operation) is refused with what to
+    do next, and the read that replaced it is left exactly as it was."""
+    _, _, headers = await _company_owner(real_engine)
+    first = (await real_client.post(BASE, headers=headers)).json()
+    fetch_id, reviewed = first["fetch_id"], first["operation_id"]
+    relay.connect()
+    await _advance(fetch_id)
+    assert (await _view(real_client, fetch_id, headers))["status"] == "confirming"
+    for action in ("confirm", "stop"):  # an action that names no operation is refused
+        assert (await real_client.post(f"{BASE}/{fetch_id}/{action}", headers=headers)).status_code == 422
+    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json={"operation_id": reviewed})
+    assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
+    second = (await real_client.post(BASE, headers=headers)).json()
+    assert second["fetch_id"] == fetch_id and second["operation_id"] != reviewed
+    relay.connect()
+    await _advance(fetch_id)
+    for action in ("confirm", "stop"):
+        late = await real_client.post(f"{BASE}/{fetch_id}/{action}", headers=headers, json={"operation_id": reviewed})
+        assert late.status_code == 409, late.text
+        assert refusal_text(late.json()["detail"]) == t("migration.xero_att_operation_changed")
+        row = await _row(real_engine, fetch_id)
+        assert (str(row.operation_id), row.status, row.bound_tenant_id) == (second["operation_id"], "confirming", None)
+    confirmed = await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers,
+                                       json={"operation_id": second["operation_id"]})
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "fetching", confirmed.text
 
 
 async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_dir):
@@ -323,9 +359,10 @@ async def test_xero_routes_by_wizard_mode(real_engine, real_client, relay, data_
     assert (await real_client.post("/migrations/several/xero-snapshot", headers=company_headers)).status_code in (
         404, 405)
     # A company-less login stops its own read; a stop by the company owner finds nothing.
-    assert (await real_client.post(f"{BASE}/{fetch_id}/stop", headers=company_headers)).status_code == 404
-    assert (await real_client.post(f"{R2}/{fetch_id}/stop")).status_code == 401
-    stopped = await real_client.post(f"{R2}/{fetch_id}/stop", headers=_basic())
+    reviewed = await _reviewed(real_client, fetch_id, _basic(), R2)
+    assert (await real_client.post(f"{BASE}/{fetch_id}/stop", headers=company_headers, json=reviewed)).status_code == 404
+    assert (await real_client.post(f"{R2}/{fetch_id}/stop", json=reviewed)).status_code == 401
+    stopped = await real_client.post(f"{R2}/{fetch_id}/stop", headers=_basic(), json=reviewed)
     assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
     assert (await _row(real_engine, fetch_id)).status == "stopped"
 
@@ -459,7 +496,7 @@ async def test_snapshot_trial_balance_per_date(real_engine, real_client, relay, 
     assert relay.reads[-1] == ("Reports/TrialBalance", {"date": "2023-12-31"})
     assert (await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=31)))["status"] == "done"
     dates = [p for r, p in relay.reads if r == "Reports/TrialBalance"]
-    assert dates == [{"date": on.isoformat()} for on in (*build.YEAR_ENDS, now.date())]
+    assert dates == [page["params"] for page in build.pages(books, now.date())["Reports/TrialBalance"]]
 
 
 async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, real_client, relay, data_dir, books):
@@ -713,7 +750,7 @@ async def test_xero_snapshot_stop_deletes_parts(real_engine, real_client, relay,
         token = (await _row(real_engine, fetch_id)).scan_token
         assert _snapshot_files(data_dir), "pages were stored before the pause"
         relay.close_fails = close_fails
-        stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+        stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
         assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
         assert relay.calls[-1][0] == "DELETE"
         _parts_gone(token)
@@ -738,7 +775,7 @@ async def test_xero_snapshot_stopped_as_the_last_page_is_read_ends_cleanly(real_
     async def stop_first(cloud_id):
         if not stopped:
             stopped.append(cloud_id)
-            r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+            r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
             assert r.json()["status"] == "stopped"
         await real_close(cloud_id)
     monkeypatch.setattr(fetching, "close_at_relay", stop_first)
@@ -774,7 +811,7 @@ async def test_xero_snapshot_consent_declined_or_expired(real_engine, real_clien
     relay.connect()
     await _advance(fetch_id)
     relay.expire()
-    await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers)
+    await real_client.post(f"{BASE}/{fetch_id}/confirm", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
     await _advance(fetch_id, datetime.now(timezone.utc))
     view = await _view(real_client, fetch_id, headers)
     assert view["status"] == "failed" and NOT_GRANTED in view["error"] and view["next_action"] == "connect"
@@ -1368,7 +1405,7 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     token = (await _row(real_engine, fetch_id)).scan_token
 
     async def stop_now():
-        r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+        r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
         assert r.json()["status"] == "stopped"
     relay.on_read[("Invoices", "2")] = stop_now
     await _advance(fetch_id, now)
@@ -1470,7 +1507,7 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
     assert started.json()["authorize_url"].endswith(f"state={relay.last}")
     assert relay.fetches[earlier]["status"] == "closed" and relay.fetches[relay.last]["status"] == "signing_in"
     _parts_gone(left)
-    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers)
+    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
     assert stopped.json()["status"] == "stopped", stopped.text
 
     # Another start takes the fetch while ours asks the relay: ours closes the Xero access

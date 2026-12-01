@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from migration_support import (
     RUN_ROUTES,
+    run_route,
     OWNER_EMAIL,
     OWNER_PASSWORD,
     auth,
@@ -159,7 +160,7 @@ async def test_only_the_creator_controls_a_run(real_client, real_engine, migrati
     other_token = await _token(real_engine, other.id, run.company_id)
 
     for method, path in RUN_ROUTES:
-        r = await getattr(real_client, method)(f"/migrations/{run_id}{path}", headers=auth(other_token))
+        r = await run_route(real_client, method, f"/migrations/{run_id}{path}", auth(other_token))
         assert r.status_code == 404 and refusal_text(r.json()["detail"]) == NOT_FOUND, (path, r.text)
     # The same answer for a run that is gone and one that is someone else's, so it names
     # both and gives no advice another user cannot follow.

@@ -6473,6 +6473,7 @@
   "migration.xero_att_not_imported_doc": "このドキュメントはCelerpにインポートされていません。",
   "migration.xero_att_doc_gone": "{file}: このドキュメントはCelerpにもう存在しません。",
   "migration.xero_att_confirm_gone": "このXeroのサインインは確認待ちではなくなりました。もう一度取得してサインインしてください。",
+  "migration.xero_att_operation_changed": "このページには、すでに置き換えられた以前の Xero サインインが表示されていたため、何も変更されていません。現在表示されている組織を確認してから、確定または停止してください。",
   "migration.xero_att_other_org": "この帳簿のファイルは{bound}から取得されましたが、今回のサインインでは{organisation}が選ばれたため、何も取得していません。もう一度取得して{bound}を選んでください。",
   "migration.xero_att_mismatch": "添付していません: Xeroの次の項目がインポートした書類と異なります: {fields}。別の組織にサインインした場合は、もう一度取得して、この帳簿の元の組織を選んでください。",
   "migration.xero_att_field_date": "日付",

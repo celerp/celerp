@@ -348,6 +348,12 @@ FETCHED_AT = "2026-01-05T09:00:00+00:00"
 KIND = "xero-snapshot"
 PAGE_SIZE = 100  # Xero's paged lists give at most this many records a read
 YEAR_ENDS = [date(y, 12, 31) for y in YEARS]
+
+
+def year_ends(last: date) -> list[date]:
+    """Each financial year end from the books' first year through `last`, as a fetch on or
+    after it reads them: a read in a later year also asks for the year ends since the books."""
+    return [end for end in (date(y, 12, 31) for y in range(YEARS[0], last.year + 1)) if end <= last]
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
 # The order a fetch reads them in.
@@ -603,7 +609,7 @@ def pages(books: Books | None = None, read_on: date | None = None) -> dict[str, 
     out: dict[str, list[dict]] = {}
     for resource in RESOURCES:
         if resource == "Reports/TrialBalance":
-            reads = [{"date": on.isoformat()} for on in sorted({*(e for e in YEAR_ENDS if e <= last), read_on, last})]
+            reads = [{"date": on.isoformat()} for on in sorted({*year_ends(last), read_on, last})]
         elif resource in PAGED:
             reads, page = [], 1
             while True:

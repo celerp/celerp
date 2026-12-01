@@ -6576,6 +6576,7 @@
   "migration.xero_att_not_imported_doc": "This document was not imported into Celerp.",
   "migration.xero_att_doc_gone": "{file}: the document no longer exists in Celerp.",
   "migration.xero_att_confirm_gone": "This Xero sign-in is no longer waiting to be confirmed. Fetch again to sign in.",
+  "migration.xero_att_operation_changed": "This page showed an earlier Xero sign-in that has since been replaced, so nothing was changed. Check the organisation shown now, then confirm or stop that one.",
   "migration.xero_att_other_org": "These books' files were fetched from {bound}, but this sign-in chose {organisation}, so nothing was fetched. Fetch again and choose {bound}.",
   "migration.xero_att_mismatch": "Not attached: these details in Xero differ from the document imported: {fields}. If you signed in to the wrong organisation, fetch again and choose the one these books came from.",
   "migration.xero_att_field_date": "date",

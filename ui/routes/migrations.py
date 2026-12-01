@@ -41,6 +41,7 @@ from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
 from ui.components.shell import auth_shell, client_scripts, flash, page_title, sign_in_fields, toast_header, error_flash
 from ui.components.activity import fmt_qty
+from ui.components.attrs import hx_vals
 from ui.components.currency import currency_label
 from ui.components.files import fmt_size
 from ui.components.table import EMPTY, display_enum, fmt_money, format_value, searchable_select
@@ -2023,15 +2024,16 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
                 progress: list, error: str | None = None, account: bool = False, include: str = "") -> FT:
     """A Xero fetch, swapped in place by every action on it and refreshed every few seconds
     while it is under way. ``start_url`` starts or restarts it, ``view_url`` shows it and
-    takes /confirm and /stop; ``include`` names inputs every request carries (the sign-in of
-    a login with no company)."""
+    takes /confirm and /stop, each carrying the operation shown here so it acts on no other;
+    ``include`` names inputs every request carries (the sign-in of a login with no company)."""
     status = fetch.get("status") or "none"
     panel_id = f"xero-{kind.part}"
     swap = {"hx_target": f"#{panel_id}", "hx_swap": "outerHTML", **({"hx_include": include} if include else {})}
+    reviewed = {"hx_vals": hx_vals({"operation_id": fetch.get("operation_id") or ""})}
     organisation = fetch.get("organisation") or "Xero"
     counts = {"attached": fetch.get("attached", 0), "total": fetch.get("total", 0), "organisation": organisation}
     stop = Button(t("migration.xero_attachments_stop"), type="button", hx_post=f"{view_url}/stop",
-                  cls="btn btn--secondary btn--sm", **swap)
+                  cls="btn btn--secondary btn--sm", **swap, **reviewed)
 
     def start(label: str) -> FT:
         return Form(Button(t(label), type="submit", cls="btn btn--secondary btn--full"),
@@ -2048,7 +2050,7 @@ def _xero_panel(request: Request, kind: _XeroFetch, fetch: dict, *, start_url: s
     elif status == "confirming":
         body = [P(t(kind.confirm_hint, **counts)),
                 Div(Button(t(kind.confirm), type="button", hx_post=f"{view_url}/confirm",
-                           cls="btn btn--primary btn--sm", **swap),
+                           cls="btn btn--primary btn--sm", **swap, **reviewed),
                     Button(t("migration.xero_attachments_other_org"), type="button", hx_post=start_url,
                            cls="btn btn--secondary btn--sm", **swap),
                     stop, cls="form-actions")]
@@ -2102,8 +2104,10 @@ async def _xero_attachments(request: Request, run_id: str, action: str = "") -> 
     token = get_token(request)
     error, account = None, False
     if action:
+        operation = str((await request.form()).get("operation_id", ""))
         try:
-            return _xero_attachments_panel(request, run_id, await api.migration_xero_attachments(token, run_id, action))
+            return _xero_attachments_panel(request, run_id,
+                                           await api.migration_xero_attachments(token, run_id, action, operation))
         except APIError as e:
             error, account = str(e.detail), e.status == 428
     try:
@@ -2153,13 +2157,15 @@ async def _xero_snapshot(request: Request, mode: WizardMode, action: str) -> Res
     if (denied := await gate(request, mode)) is not None:
         return denied
     fetch_id = request.path_params.get("fetch_id", "")
-    credentials = _credentials(await request.form()) if mode.start_company else None
+    form = await request.form()
+    credentials = _credentials(form) if mode.start_company else None
     if mode.start_company and credentials is None:
         return html_response(_snapshot_panel(request, mode, {}, error=t("auth.email_password_required")))
     token = api_token(request, mode)
     error, account, fetch = None, False, {}
     try:
-        fetch = await api.migration_xero_snapshot(token, fetch_id, action, credentials=credentials)
+        fetch = await api.migration_xero_snapshot(token, fetch_id, action, str(form.get("operation_id", "")),
+                                                  credentials=credentials)
     except APIError as e:
         error, account = str(e.detail), e.status == 428 and not mode.start_company
         if fetch_id and action:
