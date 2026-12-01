@@ -39,19 +39,25 @@ def _status(doc: Document) -> str:
     return "paid" if doc.amount_due == 0 else "awaiting_payment"
 
 
+def _total(balances) -> Decimal | None:
+    """The sum of trial balance figures, or None when the source does not state one of them."""
+    balances = list(balances)
+    return None if None in balances else sum(balances, ZERO)
+
+
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     """Every figure the source's reports state about the books after the migration."""
     exact = CIFTolerance(kind="exact")
     base = book.base
     rows: list[ReconciliationExpectation] = []
 
-    def add(measure: M, key: str, currency: str | None, expected: Decimal, label: str = "",
+    def add(measure: M, key: str, currency: str | None, expected: Decimal | None, label: str = "",
             credit_normal: bool = False) -> None:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
     end = book.trial_balances[max(book.trial_balances)] if book.trial_balances else {}
-    add(M.DEBITS_EQUAL_CREDITS, "", base, sum(end.values(), ZERO))
+    add(M.DEBITS_EQUAL_CREDITS, "", base, _total(end.values()))
     for code, account in sorted(book.accounts.items()):
         balance = end.get(code, ZERO)
         credit = account.account_type in CREDIT_TYPES
@@ -99,10 +105,10 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1
         if doc.status == "posted":
             owed.append(doc)
-    ar = sum((end.get(code, ZERO) for code in book.control("receivable")), ZERO)
-    ap = sum((end.get(code, ZERO) for code in book.control("payable")), ZERO)
-    add(M.AR_DOCUMENT_RESIDUAL, "", base, ar - open_side[True])
-    add(M.AP_DOCUMENT_RESIDUAL, "", base, ap + open_side[False])
+    ar = _total(end.get(code, ZERO) for code in book.control("receivable"))
+    ap = _total(end.get(code, ZERO) for code in book.control("payable"))
+    add(M.AR_DOCUMENT_RESIDUAL, "", base, None if ar is None else ar - open_side[True])
+    add(M.AP_DOCUMENT_RESIDUAL, "", base, None if ap is None else ap + open_side[False])
     for (doc_type, currency), count in sorted(counts.items()):
         add(M.DOCUMENT_COUNT, doc_type, currency, Decimal(count))
         add(M.DOCUMENT_TOTAL, doc_type, currency, totals[(doc_type, currency)])

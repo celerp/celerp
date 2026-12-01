@@ -195,11 +195,14 @@ class Book:
     tax_codes: dict[str, TaxCode] = field(default_factory=dict)
     documents: dict[str, Document] = field(default_factory=dict)
     journals: list[GLJournal] = field(default_factory=list)
-    # Month end -> account code -> balance from the first record, debit positive.
-    trial_balances: dict[date, dict[str, Decimal]] = field(default_factory=dict)
+    # Month end -> account code -> balance from the first record, debit positive; None when the
+    # source does not state that account's balance (missing evidence, never a zero).
+    trial_balances: dict[date, dict[str, Decimal | None]] = field(default_factory=dict)
     # receivable / payable -> (as-at date, contact -> base balance, debit positive)
     aged: dict[str, tuple[date, dict[str, Decimal]]] = field(default_factory=dict)
     skipped: Counter = field(default_factory=Counter)       # coverage label -> count of records not carried
+    # Coverage labels of records the source would not let be read: named without a count, never as 0.
+    unreadable: list[str] = field(default_factory=list)
     tracking: set[str] = field(default_factory=set)          # tracking category names
     year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no

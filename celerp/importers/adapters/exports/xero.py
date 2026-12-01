@@ -21,6 +21,7 @@ balance there.
 
 from __future__ import annotations
 
+import calendar
 import json
 import math
 import re
@@ -47,6 +48,20 @@ SNAPSHOT = "migration.err_xero_snapshot_unreadable"
 FIELD = "migration.err_xero_snapshot_field"
 PAGES = "migration.err_xero_snapshot_pages"
 TOTAL = "migration.err_xero_snapshot_total"
+BALANCES = "migration.err_xero_snapshot_balances"
+# What a snapshot holds, in the order the fetch reads it: the trial balance dates come from the
+# records before it. The fetch (services/migration_xero_attachments.py) reads these and no others.
+SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
+                      "Payments", "BankTransactions", "ManualJournals", "Overpayments", "Prepayments",
+                      "Reports/TrialBalance")
+PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
+         "Prepayments")
+# Xero may refuse these under the granted access; the trial balance adjustment then covers them.
+REFUSABLE = ("Overpayments", "Prepayments")
+TRIAL_BALANCE = "Reports/TrialBalance"
+REFUSED_NOTE = "migration.coverage_xero_refused_note"
+# The name a part's records go by in the coverage and the counts.
+RECORD_NAMES = {"Overpayments": "Overpayment", "Prepayments": "Prepayment"}
 DELETED = "Deleted invoice or bill"
 
 # Xero account type -> account type
@@ -79,19 +94,42 @@ YEAR_END_NOTE = "migration.coverage_xero_year_end_note"
 _CODE = re.compile(r"\(([^()]*)\)\s*$")
 
 
+def _body_key(resource: str) -> str:
+    return {"Organisation": "Organisations", TRIAL_BALANCE: "Reports"}.get(resource, resource)
+
+
+def collection(resource: str, body) -> list | None:
+    """The records one read of *resource* gave: its list, empty when Xero sent the list as null
+    (Xero's way of giving none), and None when the body holds no such list. None is missing
+    evidence, never no records: the fetch reads that page again and the reader refuses it."""
+    key = _body_key(resource)
+    if not isinstance(body, dict) or key not in body:
+        return None
+    value = body[key]
+    if value is None:
+        return []
+    return value if isinstance(value, list) else None
+
+
+def year_ends(ends: tuple[int, int], first: date, last: date) -> list[date]:
+    """Each financial year end (month, day) from *first* through *last*; a day past the month's
+    end means its last day."""
+    month, day = ends
+    dates = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, last.year + 1))
+    return [on for on in dates if first <= on <= last]
+
+
 class _Records:
     """One resource's records across its stored reads, each read by a typed accessor that refuses
     a missing or mistyped field naming the resource and the record's 1-based position."""
 
-    def __init__(self, snapshot: dict, resource: str, body_key: str | None = None) -> None:
+    def __init__(self, snapshot: dict, resource: str) -> None:
         self.resource = resource
-        key = body_key or resource
         self.rows: list[dict] = []
         for page in snapshot["pages"].get(resource, []):
-            body = page.get("body") if isinstance(page, dict) else None
-            rows = body.get(key, []) if isinstance(body, dict) else None
-            if not isinstance(rows, list):
-                raise ScanError(t(FIELD, resource=resource, index=len(self.rows) + 1, field=key))
+            rows = collection(resource, page.get("body") if isinstance(page, dict) else None)
+            if rows is None:
+                raise ScanError(t(FIELD, resource=resource, index=len(self.rows) + 1, field=_body_key(resource)))
             self.rows += rows
 
     def __iter__(self):
@@ -191,11 +229,23 @@ def _load(artifacts: ArtifactSet) -> dict | None:
     return data
 
 
+def unreadable(snapshot: dict) -> list[str]:
+    """The parts Xero refused to share, as the fetch recorded them."""
+    refused = snapshot.get("unreadable") or []
+    return [r for r in SNAPSHOT_RESOURCES if r in refused] if isinstance(refused, list) else list(SNAPSHOT_RESOURCES)
+
+
 def _check_pages(snapshot: dict) -> None:
-    """Every resource the fetch read is stored, one page per read its progress counted."""
-    for resource, reads in snapshot["progress"].items():
-        stored = snapshot["pages"].get(resource)
-        if not isinstance(stored, list) or isinstance(reads, bool) or len(stored) != reads:
+    """Every part of a snapshot was read, one stored page per read its progress counted, unless
+    Xero refused one it may refuse and nothing of it is stored. A part never read, or refused when
+    Xero must share it, is not evidence of no records: the snapshot is refused naming it."""
+    refused = unreadable(snapshot)
+    for resource in SNAPSHOT_RESOURCES:
+        stored, reads = snapshot["pages"].get(resource), snapshot["progress"].get(resource)
+        if resource in refused and resource in REFUSABLE and not stored and not reads:
+            continue
+        if resource in refused or not isinstance(stored, list) or not stored or isinstance(reads, bool) \
+                or len(stored) != reads:
             raise ScanError(t(PAGES, resource=resource))
 
 
@@ -471,17 +521,20 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     """One trial balance at each financial year end, at the read's date and at the latest
     record's date: profit and loss for the financial year so far (the organisation's year
     end sets which year a date falls in, else the company's fiscal year start the read used),
-    earlier years' profit carried in retained earnings."""
-    pages = snapshot["pages"].get("Reports/TrialBalance", [])
+    earlier years' profit carried in retained earnings. Each balance is evidence the records are
+    checked against: a snapshot without one at or after the latest record, or at a financial year
+    end the records span, is refused naming the day."""
+    pages = snapshot["pages"][TRIAL_BALANCE]
     ends, assumed = year_end(organisation.row, snapshot.get("fiscal_year_start"))
-    if pages:
-        book.year_start_assumed = assumed
+    book.year_start_assumed = assumed
     years: dict[int, dict[date, dict[str, Decimal]]] = defaultdict(dict)
     missing: dict[str, str] = {}
     for index, page in enumerate(pages, 1):
-        read = _Row("Reports/TrialBalance", index, page if isinstance(page, dict) else {})
+        read = _Row(TRIAL_BALANCE, index, page if isinstance(page, dict) else {})
         on = _Row(read.resource, index, read.child("params").row).date("date")
         balances: dict[str, Decimal] = {}
+        if collection(TRIAL_BALANCE, read.get("body")) is None:
+            raise read.fail(_body_key(TRIAL_BALANCE))
         for report in read.child("body").children("Reports"):
             for section in report.children("Rows"):
                 for cells_row in section.children("Rows"):
@@ -501,6 +554,14 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
                     debit, credit = (money(c.text("Value"), label) for c in cells[3:5])
                     balances[code] = balances.get(code, ZERO) + debit - credit
         years[on.year + ((on.month, on.day) > ends)][on] = balances
+    held = sorted(on for year in years.values() for on in year)
+    dated = [j.date for j in book.journals]
+    if dated:
+        if held[-1] < max(dated):
+            raise ScanError(t(BALANCES, date=max(dated).isoformat()))
+        for on in year_ends(ends, min(dated), held[-1]):
+            if on not in held:
+                raise ScanError(t(BALANCES, date=on.isoformat()))
     if missing:
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t("migration.err_export_account_missing", accounts=listed))
@@ -559,8 +620,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     if snapshot is None:
         raise ScanError(t(SNAPSHOT))
     _check_pages(snapshot)
-    book = Book(SOURCE_SYSTEM)
-    organisation = next(iter(_Records(snapshot, "Organisation", "Organisations")), None)
+    book = Book(SOURCE_SYSTEM, unreadable=[RECORD_NAMES.get(r, r) for r in unreadable(snapshot)])
+    organisation = next(iter(_Records(snapshot, "Organisation")), None)
     if organisation is None:
         raise ScanError(t(FIELD, resource="Organisation", index=1, field="Organisations"))
     book.company_name = organisation.text("Name")
@@ -590,8 +651,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents) + book.skipped[DELETED],
                                "Journal": len(book.journals),
-                               "Overpayment": len(_Records(snapshot, "Overpayments").rows),
-                               "Prepayment": len(_Records(snapshot, "Prepayments").rows)})
+                               **{name: len(_Records(snapshot, resource).rows) for resource, name in RECORD_NAMES.items()
+                                  if name not in book.unreadable}})
     return book
 
 

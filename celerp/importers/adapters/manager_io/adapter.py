@@ -28,6 +28,7 @@ from celerp.importers.schema import (
     CIFMode,
     CoverageClass,
     ReconciliationExpectations,
+    shown_count,
 )
 from ui.i18n import t
 
@@ -89,7 +90,7 @@ def _refuse_gaps(book: Book, ledger: Ledger, bundle: CIFImportBundle) -> None:
 def _refuse_blockers(book: Book) -> None:
     blocking = book.blocking_rows
     if blocking:
-        listed = ", ".join(f"{row.source_type} ({row.count})" for row in blocking)
+        listed = ", ".join(f"{row.source_type} ({shown_count(row.count)})" for row in blocking)
         raise ScanError(t("migration.err_blocked", listed=listed))
 
 

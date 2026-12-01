@@ -1581,3 +1581,111 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
     assert relay.fetches[winner.cloud_id]["status"] == "signing_in"
     _parts_gone(ours)
     assert winner.scan_token == theirs and store.read_parts(theirs, owner=owner_key) == {}
+
+
+# Evidence, never assumed: what Xero did not give is refused or named, never read as nothing.
+
+async def test_xero_page_missing_its_list_is_read_again_later(real_engine, real_client, relay, data_dir, books):
+    """A page whose body lacks the list it was asked for is not evidence of an empty list: it is
+    not stored, and the fetch asks for the same page again later."""
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.body_for["Payments"] = lambda body: {"Status": "OK"}
+    now = datetime.now(timezone.utc)
+    await _advance(fetch_id, now)
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "fetching" and not view["pages"].get("Payments"), view
+    del relay.body_for["Payments"]
+    done = await _run_out(real_client, fetch_id, headers, now + timedelta(seconds=fetching.RETRY_S + 1))
+    assert done["status"] == "done", done
+
+
+def test_xero_collection_tells_missing_from_empty():
+    from celerp.importers.adapters.exports.xero import collection
+    assert collection("Payments", {"Payments": [{"a": 1}]}) == [{"a": 1}]
+    assert collection("Payments", {"Payments": None}) == []
+    assert collection("Payments", {"Status": "OK"}) is None
+    assert collection("Payments", {"Payments": 5}) is None
+    assert collection("Organisation", {"Organisations": []}) == []
+    assert collection("Reports/TrialBalance", {"Reports": [{}]}) == [{}]
+    assert collection("Reports/TrialBalance", {}) is None
+
+
+@pytest.mark.parametrize("resource, key", [("Payments", "Payments"), ("Reports/TrialBalance", "Reports")])
+def test_xero_snapshot_page_missing_its_list_refused(tmp_path, books, resource, key):
+    """A stored page without its list is refused naming the part, never read as no records."""
+    payload = build.snapshot(books)
+    payload["pages"][resource][0]["body"].pop(key)
+    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_field", resource=resource, index=1, field=key)
+
+
+def test_xero_snapshot_page_with_a_null_list_reads_as_empty(tmp_path, books):
+    """Xero sends an empty list as null: the reader takes it as the fetch does, no records."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    payload["pages"]["Prepayments"][0]["body"]["Prepayments"] = None
+    assert read_xero(_artifacts(tmp_path, payload)).object_counts["Prepayment"] == 0
+
+
+@pytest.mark.parametrize("unreadable", [[], ["Payments"]])
+def test_xero_snapshot_lacking_a_resource_refused(tmp_path, books, unreadable):
+    """Every part of a snapshot was read, or Xero refused one it may refuse: a part with no read,
+    or listed unreadable when Xero must share it, refuses the snapshot naming the part."""
+    payload = build.snapshot(books)
+    payload["pages"]["Payments"], payload["progress"]["Payments"] = [], 0
+    payload["unreadable"] = unreadable
+    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_pages", resource="Payments")
+
+
+def _without_balances(payload: dict, dropped) -> dict:
+    tb = "Reports/TrialBalance"
+    payload["pages"][tb] = [p for p in payload["pages"][tb] if not dropped(date.fromisoformat(p["params"]["date"]))]
+    payload["progress"][tb] = len(payload["pages"][tb])
+    return payload
+
+
+def test_xero_snapshot_without_a_trial_balance_at_the_latest_record_refused(tmp_path, books):
+    """The records up to the latest one are checked against a trial balance at or after it: a
+    snapshot whose trial balances stop before it is refused naming the day."""
+    payload = build.snapshot(books)
+    last = max(j.on for j in books.journals)
+    _without_balances(payload, lambda on: on >= last)
+    refusal = _refused(tmp_path, payload)
+    assert refusal.startswith(t("migration.err_xero_snapshot_balances", date="X").split("X")[0]), refusal
+    assert last.isoformat() in refusal
+
+
+def test_xero_snapshot_without_a_year_end_trial_balance_refused(tmp_path, books):
+    end = date(build.YEARS[0], 12, 31)
+    payload = _without_balances(build.snapshot(books), lambda on: on == end)
+    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_balances", date=end.isoformat())
+
+
+def test_xero_snapshot_with_no_trial_balance_refused(tmp_path, books):
+    payload = _without_balances(build.snapshot(books), lambda on: True)
+    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_pages", resource="Reports/TrialBalance")
+
+
+def test_xero_trial_balance_read_at_the_read_date_without_dated_records():
+    """A read whose records carry no date still asks for the trial balance at the read's date:
+    the balances are evidence of their own, never left unread."""
+    from types import SimpleNamespace
+    from celerp.services.migration_xero_attachments import _Fetch
+    fetch = SimpleNamespace(progress={"year_end": [12, 31]}, now=datetime(2025, 12, 15, 12, tzinfo=timezone.utc))
+    assert [on.isoformat() for on in _Fetch._balance_dates(fetch)] == ["2025-12-15"]
+
+
+def test_xero_refused_resource_named_in_coverage_without_a_count(tmp_path, books):
+    """Overpayments Xero would not share are named in the coverage as not counted, never as 0,
+    and the books still tie to Xero's trial balance through the adjustment."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.schema import CoverageClass
+    payload = build.snapshot(books)
+    payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
+    payload["unreadable"] = ["Overpayments"]
+    scan = XeroAdapter().inspect(_artifacts(tmp_path, payload))
+    row = next(r for r in scan.coverage if r.source_type == "Overpayment")
+    assert (row.count, row.coverage_class) == (None, CoverageClass.MAPPED_WITH_LOSS)
+    assert row.note == t("migration.coverage_xero_refused_note")
+    assert "Overpayment" not in scan.object_counts and scan.object_counts["Prepayment"] == 0

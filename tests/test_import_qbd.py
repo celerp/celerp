@@ -471,12 +471,13 @@ def test_qbd_rejected_records_in_coverage(tmp_path, monkeypatch):
 
 def test_qbd_undecoded_pages_in_coverage(tmp_path, monkeypatch):
     """Row pages openqbw could not decode may hold records of any table: they are listed as one
-    note with the number of pages, and the books still read when every balance ties."""
+    row with the number of pages, as carried with loss (what they held is not proven to post
+    nothing), and the books still read when every balance ties."""
     _serve(monkeypatch, unresolved=[7, 9])
     coverage = _coverage(tmp_path, QBW, SYNTHETIC_QBW)
     assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
     note = coverage[t("migration.qbd_unread_pages_label")]
-    assert (note.count, note.coverage_class) == (2, CoverageClass.UNSUPPORTED_NONFINANCIAL)
+    assert (note.count, note.coverage_class) == (2, CoverageClass.MAPPED_WITH_LOSS)
     assert note.note == t("migration.qbd_unread_pages_note")
 
 
@@ -626,6 +627,34 @@ def test_qbd_balance_not_matching_file_refused(tmp_path, monkeypatch):
     assert "https://github.com/celerp/celerp/issues" in refusal, "a misread record is not something Verify Data can fix"
 
 
+@pytest.mark.parametrize("unstated", ["null balance", "no balance row"])
+def test_qbd_account_without_a_stated_balance_blocks_and_fails_its_check(tmp_path, monkeypatch, unstated):
+    """An account whose balance the file does not state is never read as a zero balance: the
+    coverage names it as a blocker with the next step, and its checks fail without the source's
+    figure, so they cannot be accepted on review."""
+    from celerp.importers.schema import ReconciliationMeasure as M
+    from celerp.services.migrations import _measured, _row
+
+    tables = company_rows()
+    if unstated == "null balance":
+        tables["abmc_account_internal"][5]["ending_balance_amt"] = None
+    else:
+        del tables["abmc_account_internal"][5]
+    _serve(monkeypatch, tables)
+    row = _coverage(tmp_path, QBW, SYNTHETIC_QBW)[t("migration.qbd_unstated_label")]
+    assert (row.count, row.coverage_class) == (1, BLOCKER)
+    assert row.note == t("migration.qbd_unstated_note", accounts="4000 Sales")
+    (tmp_path / "x").mkdir()
+    expected = _adapter().source_expectations([_copy(tmp_path / "x", QBW, SYNTHETIC_QBW)], USD).expectations
+    unknown = {(e.measure, e.key) for e in expected if e.expected is None}
+    assert {(M.TRIAL_BALANCE, "4000"), (M.DEBITS_EQUAL_CREDITS, "")} <= unknown
+    assert (M.TRIAL_BALANCE, "1000") not in unknown, "a stated balance keeps its figure"
+    check = _row(next(e for e in expected if (e.measure, e.key) == (M.TRIAL_BALANCE, "4000")), Decimal("-500"))
+    assert (check["result"], check["source"]) == ("fail", None)
+    assert check["rule"].endswith("; the source does not state this figure")
+    assert not _measured(check), "a figure the source does not state is never accepted on review"
+
+
 def test_qbd_accounts_named_alike_keep_separate_codes(tmp_path, monkeypatch):
     """Two unnumbered accounts with one name stay two accounts: the second takes its file id in
     its code, so neither absorbs the other's postings."""
@@ -715,7 +744,7 @@ def test_qbd_real_company_ties_to_its_trial_balance(tmp_path):
     coverage = _coverage(tmp_path)
     assert not [r for r in coverage.values() if r.coverage_class == BLOCKER]
     note = coverage[t("migration.qbd_unread_pages_label")]
-    assert (note.count, note.coverage_class) == (89, CoverageClass.UNSUPPORTED_NONFINANCIAL)
+    assert (note.count, note.coverage_class) == (89, CoverageClass.MAPPED_WITH_LOSS)
 
 
 @real_company

@@ -80,6 +80,8 @@ class QbdBook(Book):
     rejected: dict[str, int] = field(default_factory=dict)
     # row pages of the file that did not decode: the records they hold, of any table, are not read
     unread_pages: int = 0
+    # labels of carried accounts whose balance the file does not state: never read as zero
+    unstated: list[str] = field(default_factory=list)
 
 
 def matches(artifact: Artifact) -> bool:
@@ -200,14 +202,15 @@ class _Reader:
         self.check(ending)
         if book.journals:
             book.trial_balances[max(j.date for j in book.journals)] = {
-                code: -ending[account_id] for account_id, code in self.codes.items()}
+                code: None if (balance := ending[account_id]) is None else -balance
+                for account_id, code in self.codes.items()}
         book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts),
                                    "Item": len(book.items), "Journal": len(book.journals)})
         return book
 
-    def read_chart(self) -> dict[int, Decimal]:
+    def read_chart(self) -> dict[int, Decimal | None]:
         """The chart, and each carried account's balance over all its postings as the file states
-        it (credit positive)."""
+        it (credit positive), or None where the file states none."""
         accounts = self.rows(ACCOUNTS)
         internal = {r["account_id"]: r for r in self.rows(BALANCES)}
         self.listed = _named(accounts, "account_id")
@@ -215,7 +218,7 @@ class _Reader:
         for r in accounts:
             if r.get("account_num"):
                 numbers[r["account_num"]] += 1
-        ending: dict[int, Decimal] = {}
+        ending: dict[int, Decimal | None] = {}
         for r in accounts:
             account_id, name, num = r["account_id"], self.listed[r["account_id"]], r.get("account_num")
             label = f"{num} {name}" if num else name
@@ -234,7 +237,9 @@ class _Reader:
                                                active=not r.get("is_hidden_bool"))
             self.codes[account_id], self.labels[account_id] = code, label
             balance = extra.get("ending_balance_amt")
-            ending[account_id] = ZERO if balance is None else money(str(balance), label)
+            ending[account_id] = None if balance is None else money(str(balance), label)
+            if balance is None:
+                self.book.unstated.append(label)
         return ending
 
     def read_lists(self) -> None:
@@ -304,9 +309,10 @@ class _Reader:
             del book.skipped[NON_POSTING]
         book.journals = [j for _, j in sorted(journals.items(), key=lambda kv: (kv[1].date, kv[0]))]
 
-    def check(self, ending: dict[int, Decimal]) -> None:
+    def check(self, ending: dict[int, Decimal | None]) -> None:
         """Refuses the books unless every transaction nets to zero and every account's postings
-        come to the balance the file states for it."""
+        come to the balance the file states for it. An account with no stated balance is not
+        compared here: the coverage blocks it and its checks fail without the source's figure."""
         unbalanced = [(j, total) for j in self.book.journals if (total := sum(ln.amount for ln in j.lines))]
         if unbalanced:
             raise ScanError(t("migration.err_qbd_unbalanced", transactions="; ".join(
@@ -316,7 +322,8 @@ class _Reader:
             for ln in j.lines:
                 posted[ln.account] += ln.amount
         missed = [(self.labels[account_id], posted[code], -balance)
-                  for account_id, code in self.codes.items() if posted[code] != -(balance := ending[account_id])]
+                  for account_id, code in self.codes.items()
+                  if (balance := ending[account_id]) is not None and posted[code] != -balance]
         if missed:
             raise ScanError(t("migration.err_qbd_balance_mismatch", accounts="; ".join(
                 f"{label} (posted {p + 0:.2f}, QuickBooks {e + 0:.2f})" for label, p, e in missed)))

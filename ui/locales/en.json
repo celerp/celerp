@@ -4276,7 +4276,7 @@
   "migration.qbd_rejected_label": "Unreadable records in {table}",
   "migration.qbd_rejected_note": "Celerp could not read these records from the QuickBooks company file, so they are not imported.",
   "migration.qbd_unread_pages_label": "Unreadable pages of the company file",
-  "migration.qbd_unread_pages_note": "Celerp could not read these pages of the QuickBooks company file. Customers, vendors, items and documents that do not post to the books may be missing records that sat on them. Every account's balance was still checked against the balance the file states. The file does not state each customer's or vendor's balance, so those balances could not be checked.",
+  "migration.qbd_unread_pages_note": "Celerp could not read these pages of the QuickBooks company file. Customers, vendors, items and documents that do not post to the books may be missing records that sat on them. Every transaction that was read balances, and every account's balance matches the balance the file states, so a transaction that posts to the books can be missing only if all of its lines sat on these pages and the missing transactions together come to zero on every account. The file does not state each customer's or vendor's balance, so those balances could not be checked.",
   "migration.qbd_non_posting_note": "Estimates, purchase orders, sales orders and other transactions that post nothing in QuickBooks are not imported.",
   "migration.err_express_not_backup": "This file is not an Express backup. In Express, use the backup command and upload the .5 file it makes, or upload a zip of the company folder.",
   "migration.err_express_entry": "The file {name} in this Express backup is damaged or cut short. Make a new backup in Express and upload it.",
@@ -9320,5 +9320,9 @@
   "migration.xero_snapshot_stopped": "Reading stopped and the pages read were deleted. Connect to Xero to start over.",
   "migration.xero_snapshot_bootstrap": "Xero needs a Celerp login: finish setup, then choose New company from import, then Xero.",
   "account.gate_xero_snapshot_benefit": "Sign in with your Celerp account to read the books from Xero.",
-  "migration.coverage_xero_year_end_note": "Xero did not give a financial year end, so the trial balances were read with a fiscal year that starts on {start}. If yours starts in another month, change Fiscal year start in Settings after the import, then read the books from Xero again."
+  "migration.coverage_xero_year_end_note": "Xero did not give a financial year end, so the trial balances were read with a fiscal year that starts on {start}. If yours starts in another month, change Fiscal year start in Settings after the import, then read the books from Xero again.",
+  "migration.err_xero_snapshot_balances": "Celerp could not read the books from Xero: Xero gave no trial balance at {date}, so the records up to that day cannot be checked against it. Connect to Xero again to start over.",
+  "migration.coverage_xero_refused_note": "Xero would not share these records with the Xero user who signed in, so Celerp could not read or count them. Their effect on each account's balance is carried in the year end adjustment, not the records themselves or what they settle.",
+  "migration.qbd_unstated_label": "Accounts with no balance in the company file",
+  "migration.qbd_unstated_note": "The QuickBooks company file does not state a balance for these accounts, so Celerp cannot check their records against it: {accounts}. In QuickBooks, choose File > Utilities > Rebuild Data, then save a new backup and upload it again."
 }

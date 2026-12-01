@@ -60,6 +60,7 @@ from celerp.importers.schema import (
     CoverageClass,
     ReconciliationExpectation,
     ToleranceKind,
+    shown_count,
 )
 from celerp.importers.sinks import (
     SINK_MODULES,
@@ -261,7 +262,7 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     if mode is not None:
         blocked = _blockers(scan.scan.coverage, mode)
         if blocked:
-            listed = ", ".join(f"{c.source_type} ({c.count})" for c in blocked)
+            listed = ", ".join(f"{c.source_type} ({shown_count(c.count)})" for c in blocked)
             errors.append(field_refusal("mode", t("migration.err_mode_blocked", mode=t(_MODE_LABELS[mode]),
                                                   records=listed)))
     cutover = None
@@ -366,7 +367,7 @@ def scan_view(scan: store.ScanSession) -> dict:
         "coverage": [c.model_dump(mode="json") for c in s.coverage],
         "blockers": [{"source_type": c.source_type, "count": c.count,
                       "reason": c.note or _BLOCKER_REASONS[c.coverage_class]} for c in _blockers(s.coverage)],
-        "warnings": [f"{c.source_type} ({c.count}): {c.note or 'not imported'}" for c in s.coverage
+        "warnings": [f"{c.source_type} ({shown_count(c.count)}): {c.note or 'not imported'}" for c in s.coverage
                      if c.coverage_class == CoverageClass.UNSUPPORTED_NONFINANCIAL],
         "questions": [{"key": q.key, "source_type": q.source_type, "source_external_id": q.source_external_id,
                        "label": q.label, "options": list(q.options), "suggested": q.suggested}
@@ -936,19 +937,27 @@ def _same_places(*figures: Decimal) -> list[str]:
 
 
 def _row(expectation: ReconciliationExpectation, actual: Decimal | None) -> dict:
+    """One check: the source's figure beside Celerp's. A figure the source does not state fails and
+    cannot be accepted on review; only a zero in the source with nothing in Celerp is not applicable."""
     rule, allowance = _rule(expectation)
+    expected = expectation.expected
     row = {"check": str(expectation.measure), "key": expectation.key, "currency": expectation.currency,
            "label": expectation.label, "credit_normal": expectation.credit_normal,
-           "source": str(expectation.expected), "celerp": None, "difference": None, "rule": rule, "result": "fail"}
+           "source": None if expected is None else str(expected),
+           "celerp": None if actual is None else str(actual),
+           "difference": None, "rule": rule, "result": "fail"}
+    if expected is None:
+        row["rule"] = f"{rule}; the source does not state this figure"
+        return row
     if actual is None:
-        if expectation.expected == 0:
+        if expected == 0:
             row.update(celerp="0", difference="0", result="n-a",
                        rule="No figure in the source and none in Celerp")
         else:
             row["rule"] = f"{rule}; Celerp cannot measure this figure"
         return row
-    difference = actual - expectation.expected
-    source, celerp, shown = _same_places(expectation.expected, actual, difference)
+    difference = actual - expected
+    source, celerp, shown = _same_places(expected, actual, difference)
     row.update(source=source, celerp=celerp, difference=shown)
     if difference == 0:
         row["result"] = "pass"
@@ -1480,7 +1489,7 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
     if losses:
         writer.writerow(["Source type", "Count", "Carried", "Note"])
         for entry in losses:
-            writer.writerow([csv_safe(entry["source_type"]), entry["count"], _PACK_LOSSES[entry["coverage_class"]],
+            writer.writerow([csv_safe(entry["source_type"]), shown_count(entry["count"]), _PACK_LOSSES[entry["coverage_class"]],
                              csv_safe(entry.get("note") or "--")])
         writer.writerow([])
     writer.writerow(["Check", "Key", "Name", "Currency", "Source", "Celerp", "Difference", "Rule", "Result"])
@@ -1488,7 +1497,8 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
         # Figures are Celerp-formatted decimals; only the text columns can carry a formula.
         writer.writerow([csv_safe(row["check"]), csv_safe(row["key"]), csv_safe(row.get("label") or ""),
                          csv_safe(row["currency"] or ""),
-                         row["source"], row["celerp"] if row["celerp"] is not None else "--",
+                         row["source"] if row["source"] is not None else "--",
+                         row["celerp"] if row["celerp"] is not None else "--",
                          row["difference"] if row["difference"] is not None else "--",
                          csv_safe(row["rule"]), csv_safe(row["result"])])
     return buf.getvalue()

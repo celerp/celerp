@@ -25,7 +25,6 @@ Finishing or stopping closes the Xero access at the relay."""
 from __future__ import annotations
 
 import asyncio
-import calendar
 import json
 import logging
 import mimetypes
@@ -40,7 +39,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
-from celerp.importers.adapters.exports.xero import year_end
+from celerp.importers.adapters.exports.xero import (PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE, collection,
+                                                     year_end, year_ends)
 from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
@@ -68,15 +68,6 @@ KINDS = ("Invoices", "CreditNotes")
 PAGE_SIZE = 100  # Xero's page size for its paged lists
 ATTACHMENTS, SNAPSHOT = "attachments", "snapshot"
 SNAPSHOT_FILE = "xero-snapshot.json"
-# The order a snapshot reads them in: the trial balance dates come from the records before it.
-SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
-                      "Payments", "BankTransactions", "ManualJournals", "Overpayments", "Prepayments",
-                      "Reports/TrialBalance")
-PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
-         "Prepayments")
-# Xero may refuse these under the granted access; the trial balance adjustment then covers them.
-REFUSABLE = ("Overpayments", "Prepayments")
-TRIAL_BALANCE = "Reports/TrialBalance"
 LIVE = ("signing_in", "fetching", "waiting")
 OPEN = (*LIVE, "confirming")  # holds Xero access at the relay; "confirming" waits for the owner
 LOOP_S = 60
@@ -600,8 +591,7 @@ class _Fetch:
         a paged list ends at the first read short of PAGE_SIZE. The organisation sets the
         financial year end (xero.year_end), and the earliest and latest record dates seen set
         the first and last trial balance dates."""
-        rows = body.get("Organisations" if resource == "Organisation" else resource)
-        rows = rows if isinstance(rows, list) else []
+        rows = collection(resource, body) or []
         if resource == "Organisation":
             organisation = rows[0] if rows and isinstance(rows[0], dict) else {}
             self.progress["year_end"] = list(year_end(organisation, self.progress.get("fiscal_year_start"))[0])
@@ -621,15 +611,15 @@ class _Fetch:
         is corrected up to each. The read's date is the day the trial balances were first asked
         for, kept so a read resumed after midnight asks for the same dates. The last date is the
         latest record's when a record is dated after the read (Xero's trial balance at a date
-        counts only records up to it)."""
-        year_end, first = self.progress.get("year_end"), self.progress.get("first_date")
-        if not year_end or not first:
+        counts only records up to it). Records with no date still get the read's date: the
+        balances are evidence of their own."""
+        ends = self.progress.get("year_end")
+        if not ends:
             return []
-        (month, day), first = year_end, date.fromisoformat(first)
         today = date.fromisoformat(self.progress.setdefault("read_on", self.now.date().isoformat()))
-        last = max(today, date.fromisoformat(self.progress.get("last_date") or first))
-        ends = (date(y, month, min(day, calendar.monthrange(y, month)[1])) for y in range(first.year, last.year + 1))
-        return sorted({on for on in (*ends, today, last) if first <= on <= last})
+        first = date.fromisoformat(self.progress.get("first_date") or today.isoformat())
+        last = max(today, date.fromisoformat(self.progress.get("last_date") or first.isoformat()))
+        return sorted({*year_ends(tuple(ends), first, last), *(on for on in (today, last) if on >= first)})
 
     async def read_snapshot(self) -> None:
         """Read each resource page by page into the reserved scan, saving the cursor after
@@ -655,7 +645,7 @@ class _Fetch:
                 body = response.json()
             except ValueError:
                 body = None
-            if not isinstance(body, dict):
+            if collection(resource, body) is None:  # no list is missing evidence, never no records
                 await self.retry_later()
             reads = int(self.progress.get(resource, 0)) + 1
             await self.store(_part_name(resource, reads), {"params": params, "body": body})

@@ -186,7 +186,8 @@ class XeroAdapter(BookSourceAdapter):
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         """The adjustment row names every account it brings to Xero's trial balance, by date and
         amount. When Xero gave no financial year end, a row says which fiscal year start the trial
-        balances were read under and how to change it."""
+        balances were read under and how to change it. Records Xero would not share are named
+        without a count."""
         accounts = ledger.book.accounts
         lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
                           for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
@@ -198,6 +199,8 @@ class XeroAdapter(BookSourceAdapter):
             rows.append(CIFCoverageEntry(source_type=xero.YEAR_END, count=1,
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                          note=t(xero.YEAR_END_NOTE, start=label)))
+        rows += [CIFCoverageEntry(source_type=name, count=None, coverage_class=CoverageClass.MAPPED_WITH_LOSS,
+                                  note=t(xero.REFUSED_NOTE)) for name in ledger.book.unreadable]
         return sorted(rows, key=lambda r: r.source_type)
 
 

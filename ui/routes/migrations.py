@@ -36,6 +36,7 @@ from starlette.responses import RedirectResponse, Response
 
 from celerp.accounting_roles import account_label
 from celerp.importers.adapters.base import COMPANY_QUESTION
+from celerp.importers.schema import shown_count
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
@@ -1073,7 +1074,7 @@ def _coverage_table(scan: dict) -> FT:
         Tbody(*[
             Tr(
                 Td(row.get("source_type", "")),
-                Td(str(row.get("count", 0)), cls="cell--number"),
+                Td(shown_count(row.get("count")), cls="cell--number"),
                 Td(_badge(_coverage_label(row.get("coverage_class", "unclassified")),
                           _COVERAGE_BADGE.get(row.get("coverage_class"), "badge--danger"))),
                 Td(row.get("note") or "--"),
@@ -1088,7 +1089,7 @@ def _issues(scan: dict) -> FT:
     warnings = scan.get("warnings") or []
     return Div(
         H3(t("migration.blocking_issues")),
-        Ul(*[Li(t("migration.blocker_line", type=b.get("source_type", ""), count=b.get("count", 0),
+        Ul(*[Li(t("migration.blocker_line", type=b.get("source_type", ""), count=shown_count(b.get("count")),
                    reason=b.get("reason", ""))) for b in blockers])
         if blockers else P(t("migration.no_blockers"), cls="form-hint"),
         Div(H3(t("migration.warnings")), Ul(*[Li(w) for w in warnings])) if warnings else "",

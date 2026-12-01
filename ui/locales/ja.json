@@ -9316,9 +9316,13 @@
   "migration.qbd_rejected_label": "{table}内の読み取り不能なレコード",
   "migration.qbd_rejected_note": "CelerpはQuickBooks会社ファイルからこれらのレコードを読み取れなかったため、インポートしません。",
   "migration.qbd_unread_pages_label": "会社ファイルの読み取り不能なページ",
-  "migration.qbd_unread_pages_note": "CelerpはQuickBooks会社ファイルのこれらのページを読み取れませんでした。そのページに保存されていた顧客、仕入先、商品、および帳簿に仕訳を計上しない伝票のレコードが欠落している可能性があります。ただし、各勘定科目の残高はファイルに記載された残高と照合済みです。このファイルには顧客別・仕入先別の残高が記載されていないため、それらの残高は検証できませんでした。",
+  "migration.qbd_unread_pages_note": "Celerp は QuickBooks 会社ファイルのこれらのページを読み取れませんでした。そのページに保存されていた顧客、仕入先、商品、および帳簿に仕訳を計上しない伝票のレコードが欠落している可能性があります。読み取った各取引は貸借が一致し、各勘定科目の残高もファイルに記載された残高と一致しています。そのため、帳簿に計上される取引が欠落しうるのは、その取引のすべての明細がこれらのページにあり、かつ欠落した取引の合計がどの勘定科目でもゼロになる場合に限られます。このファイルには顧客別・仕入先別の残高が記載されていないため、それらの残高は検証できませんでした。",
   "migration.qbd_non_posting_note": "見積書、発注書、受注書など、QuickBooksで会計仕訳を計上しない取引はインポートされません。",
   "migration.coverage_xero_adjustment_note": "Xeroは、為替再評価額、過入金や前払金、移行時の残高、システム仕訳など、一部の金額をAPI経由で提供していません。Celerpは各年度末の日付で調整仕訳を1件作成し、各勘定科目の残高をその年度末のXeroの試算表に合わせます：{lines}。",
   "migration.coverage_xero_transfer_note": "Xeroは銀行口座間の振替をそれぞれの口座側で個別に表示し、相手口座を示しません。Celerpは各年度末の調整仕訳にこれらの振替を含めます。",
-  "migration.coverage_xero_year_end_note": "Xero から会計年度末が返されなかったため、試算表は {start} に始まる会計年度で読み込みました。別の月に始まる場合は、インポート後に設定で会計年度開始を変更し、Xero から帳簿をもう一度読み込んでください。"
+  "migration.coverage_xero_year_end_note": "Xero から会計年度末が返されなかったため、試算表は {start} に始まる会計年度で読み込みました。別の月に始まる場合は、インポート後に設定で会計年度開始を変更し、Xero から帳簿をもう一度読み込んでください。",
+  "migration.err_xero_snapshot_balances": "Xero から帳簿を読み込めませんでした。Xero から {date} 時点の試算表が返されなかったため、その日までの記録を試算表と照合できません。最初からやり直すには、Xero にもう一度接続してください。",
+  "migration.coverage_xero_refused_note": "サインインした Xero ユーザーに対して Xero がこれらの記録を共有しなかったため、Celerp は読み込むことも件数を数えることもできませんでした。各勘定科目の残高への影響は年度末調整に含まれますが、記録そのものや、それらが消し込む対象は含まれません。",
+  "migration.qbd_unstated_label": "会社ファイルに残高がない勘定科目",
+  "migration.qbd_unstated_note": "QuickBooks 会社ファイルに次の勘定科目の残高が記載されていないため、Celerp はその記録を残高と照合できません：{accounts}。QuickBooks で File > Utilities > Rebuild Data を選択してから、新しいバックアップを保存して再度アップロードしてください。"
 }
