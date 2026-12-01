@@ -10,6 +10,7 @@ import uuid
 from datetime import date
 
 import pytest
+from fastapi import HTTPException
 
 import bank_statement_helpers as B
 from test_recon_bank_writer_guard import DAY, _fund_bank
@@ -106,7 +107,10 @@ async def test_a_fund_reversal_on_a_foreign_bank_keeps_the_amount_in_the_bank_cu
 
 
 @pytest.mark.parametrize("named", ["stored", "absent"])
-async def test_a_line_naming_a_posted_entry_it_does_not_copy_is_kept_at_the_books_precision(client, session, named):
+async def test_a_line_naming_a_posted_entry_it_does_not_copy_is_refused_not_rounded(client, session, named):
+    """A line naming an entry it neither copies nor conserves cannot be kept as posted, and
+    rounding it would change what it claims to carry: the journal boundary refuses it,
+    nothing written (round 34: conservation judged on the entry as stored)."""
     from celerp.events.engine import emit_event
 
     co = await B.company(client)
@@ -118,15 +122,18 @@ async def test_a_line_naming_a_posted_entry_it_does_not_copy_is_kept_at_the_book
     await _books_in(session, co, "JPY")
     source = r.json()["je_id"] if named == "stored" else "je:none"
     je_id = f"je:{uuid.uuid4()}"
-    await emit_event(session, company_id=uuid.UUID(co["company_id"]), entity_id=je_id, entity_type="journal_entry",
-                     event_type="acc.journal_entry.created",
-                     data={"ts": DAY, "memo": "claims a copy", "status": "posted", "entries": [
-                         {"account": "6200", "debit": 0.0, "credit": 10.45, "posted_from": source},
-                         {"account": "4100", "debit": 10.45, "credit": 0.0, "posted_from": source}]},
-                     actor_id=None, location_id=None, source="test", idempotency_key=uuid.uuid4().hex, metadata_={})
-    await session.commit()
-    stored = await _state(session, co, je_id)
-    assert sorted((e["debit"], e["credit"]) for e in stored["entries"]) == [(0.0, 10.0), (10.0, 0.0)]
+    with pytest.raises(HTTPException) as refused:
+        await emit_event(session, company_id=uuid.UUID(co["company_id"]), entity_id=je_id, entity_type="journal_entry",
+                         event_type="acc.journal_entry.created",
+                         data={"ts": DAY, "memo": "claims a copy", "status": "posted", "entries": [
+                             {"account": "6200", "debit": 0.0, "credit": 10.45, "posted_from": source},
+                             {"account": "4100", "debit": 10.45, "credit": 0.0, "posted_from": source}]},
+                         actor_id=None, location_id=None, source="test", idempotency_key=uuid.uuid4().hex, metadata_={})
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message_key"] == "posting.split_not_conserved"
+    await session.rollback()
+    from celerp.models.projections import Projection
+    assert await session.get(Projection, (uuid.UUID(co["company_id"]), je_id)) is None
 
 
 async def test_an_automatic_copy_of_posted_lines_keeps_their_cents_after_the_books_move_to_yen(client, session):
@@ -271,8 +278,6 @@ async def _claimed(session, co, lines: list[dict]):
 
 async def test_a_line_of_no_amount_naming_an_entry_that_does_not_exist_is_refused(client, session):
     """Only a copy of a posted line may move nothing; naming a missing entry makes no copy."""
-    from fastapi import HTTPException
-
     co = await B.company(client)
     with pytest.raises(HTTPException) as refused:
         await _claimed(session, co, [{"account": "6200", "debit": 10.55, "credit": 0.0, "posted_from": "je:none"},
@@ -281,9 +286,10 @@ async def test_a_line_of_no_amount_naming_an_entry_that_does_not_exist_is_refuse
     assert refused.value.status_code == 422 and refused.value.detail["message_key"] == "acct.err_je_no_amount"
 
 
-async def test_a_line_pairing_amounts_of_its_source_that_no_line_held_together_is_judged(client, session):
-    """A copy is a line its source held, every amount together: euros the source held at a
-    rate, claimed again with no rate, are a new line and kept to the cent."""
+async def test_a_line_carrying_its_sources_amounts_on_the_same_accounts_is_kept_as_posted(client, session):
+    """Lines that together move each account in each currency exactly as their source did
+    are kept as posted, whichever line held each amount: euros the source held at a rate,
+    claimed again with no rate, keep their sub-cent figure instead of being rounded away."""
     co = await B.company(client)
     h = co["h"]
     r = await client.post("/accounting/journal-entries", headers=h, json={
@@ -297,7 +303,7 @@ async def test_a_line_pairing_amounts_of_its_source_that_no_line_held_together_i
         {"account": "6200", "debit": 11.0, "credit": 0.0, "fx_currency": "EUR", "fx_debit": 10.004, "posted_from": source},
         {"account": "4100", "debit": 0.0, "credit": 11.0, "posted_from": source}])
     line = next(e for e in (await _state(session, co, je_id))["entries"] if e["account"] == "6200")
-    assert line["fx_debit"] == 10.0, line
+    assert line["fx_debit"] == 10.004, line
 
 
 # An entry an older release stored past today's ceiling (money.MAX_AMOUNT): a copy of its lines

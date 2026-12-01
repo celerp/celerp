@@ -275,13 +275,15 @@ async def _emit_auto_posted_je(
     once rounded (``line_moves``) is not written, so no producer can post one; a copy of a
     posted line is written as posted, so its line numbers and amounts are its source's."""
     currency = currency or await company_currency(session, company_id)
-    # A copy of a posted line is left as posted, as the boundary keeps it (posted_copies); any
-    # other line is rounded, a line naming an entry it does not copy included.
-    copies = await posted_copies(session, company_id, entries)
+    # A copy or part of a posted entry is left as posted, as the boundary keeps it
+    # (posted_copies); a line naming an entry it does not conserve is left as given for the
+    # boundary to judge, which refuses rounding what it carries; any other line is rounded.
+    copies = await posted_copies(session, company_id, entries, currency)
 
     def kept(e: dict, side: str, copy: bool) -> float:
         amount = e.get(side) or 0
-        return to_stored_float(to_decimal(amount) if copy else round_money(amount, currency), posted=copy)
+        return to_stored_float(to_decimal(amount) if copy or e.get("posted_from") else round_money(amount, currency),
+                               posted=copy)
 
     rounded = [({**e, "debit": kept(e, "debit", copy), "credit": kept(e, "credit", copy)}, copy)
                for e, copy in zip(entries, copies)]

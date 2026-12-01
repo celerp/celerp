@@ -675,8 +675,8 @@ _LEG_AMOUNTS = ("debit", "credit", "fx_debit", "fx_credit")
 
 def _merged_legs(legs: list[dict], key) -> list[dict]:
     """``legs`` merged where ``key`` is the same, in first-seen order: debit and credit (and
-    the fx pair) netted, ``source_lines`` joined. A leg merged from several holds new amounts,
-    so it names no entry it copies."""
+    the fx pair) netted, ``source_lines`` joined. A leg merged from several names the entry they
+    copy only when they all name that one (``posted_from``)."""
     from decimal import Decimal
 
     from celerp.services.money import to_decimal, to_stored_float
@@ -687,7 +687,8 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
     out = []
     for same in groups.values():
         line = {k: v for k, v in same[0].items()
-                if k not in (*_LEG_AMOUNTS, "source_lines", *(("posted_from",) if len(same) > 1 else ()))}
+                if k not in (*_LEG_AMOUNTS, "source_lines",
+                             *(("posted_from",) if len({leg.get("posted_from") for leg in same}) > 1 else ()))}
         for dr, cr in (("debit", "credit"), ("fx_debit", "fx_credit")):
             if any(dr in leg or cr in leg for leg in same):
                 net = sum((to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same), Decimal(0))

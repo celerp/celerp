@@ -10,15 +10,18 @@ of a second generator: the historical/current split mirrors the signed-amount sh
 line_sides already normalizes (round 32/33), and allocate_pro_rata's own residue rule
 (money.allocate_pro_rata) is exercised through _fund_parts, never re-implemented here."""
 import random
-from datetime import date
+import uuid
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
+from celerp.models.projections import Projection
 from celerp.services import peer_journals
-from celerp.services.journal_accounts import split_lines_by_fund
+from celerp.services.journal_accounts import normalize_journal_entry, split_lines_by_fund
 from celerp.services.money import to_decimal, to_stored_float
 from celerp.services.peer_lines import copy_posted_lines
 
@@ -131,3 +134,92 @@ def test_a_banks_currency_traces_only_to_metadata_or_a_persons_answer(seed):
     answer = rng.choice(CODES)
     steps.decide_banks(book, {steps.bank_question_key("090"): answer})
     assert book.accounts["090"].currency == answer, (seed, "the answer, not the lines, decides")
+
+
+# The persisted level (round 34): the same invariant judged on the entry as the journal
+# boundary keeps it (normalize_journal_entry), called directly as any writer reaches it.
+
+async def _company(client) -> uuid.UUID:
+    r = await client.post("/auth/register", json={
+        "company_name": "Conserved Co", "email": f"pc-{uuid.uuid4().hex[:8]}@test.example",
+        "name": "Admin", "password": "pwvalid1"})
+    assert r.status_code == 200, r.text
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return uuid.UUID((await client.get("/companies/me", headers=h)).json()["id"])
+
+
+async def _posted(session, company_id, entries: list[dict]) -> str:
+    """A journal entry an older release posted, stored as it was kept then."""
+    je_id = f"je:hist:{uuid.uuid4().hex[:10]}"
+    session.add(Projection(company_id=company_id, entity_id=je_id, entity_type="journal_entry", version=1,
+                           state={"status": "posted", "entries": entries, "memo": "Older entry"},
+                           updated_at=datetime.now(timezone.utc)))
+    await session.flush()
+    return je_id
+
+
+def _by_account(lines: list[dict], base: str) -> dict:
+    """What ``lines`` move per account, each per currency (_moved)."""
+    return {account: moved for account in {line["account"] for line in lines}
+            if (moved := _moved([line for line in lines if line["account"] == account], base))}
+
+
+def _historical(books: Decimal, foreign: Decimal, signed: bool) -> list[dict]:
+    """An older entry moving ``books`` USD and ``foreign`` EUR from 4000 to 1010, the second
+    line signed on one side (an older batch import) or sided."""
+    def amount(value: Decimal, on: bool) -> float:
+        return to_stored_float(value if on else Decimal(0))
+    return [{"account": "1010", "debit": to_stored_float(books), "credit": 0.0, "fx_currency": "EUR",
+             "fx_debit": to_stored_float(foreign), "fx_credit": 0.0},
+            {"account": "4000", "debit": amount(-books, signed), "credit": amount(books, not signed),
+             "fx_currency": "EUR", "fx_debit": amount(-foreign, signed), "fx_credit": amount(foreign, not signed)}]
+
+
+_TWO_FUNDS = [("fund:a", Decimal(1)), ("fund:b", Decimal(1))]
+
+
+@pytest.mark.asyncio
+async def test_a_sub_cent_foreign_amount_split_over_two_funds_is_stored_as_posted(client, session):
+    """The owner's case: EUR 100.004 split 50.004 + 50.000 is stored 100.004, not 100.00."""
+    company_id = await _company(client)
+    historical = _historical(Decimal("110"), Decimal("100.004"), signed=False)
+    source = await _posted(session, company_id, historical)
+    data = {"entries": split_lines_by_fund(copy_posted_lines(source, historical, reverse=False), _TWO_FUNDS, "USD")}
+    await normalize_journal_entry(session, company_id, data, books_currency="USD")
+    assert _by_account(data["entries"], "USD") == _by_account(historical, "USD")
+
+
+@pytest.mark.asyncio
+async def test_a_line_naming_a_posted_entry_it_does_not_conserve_is_refused_not_rounded(client, session):
+    """Parts of a posted entry that move another account than it did cannot keep the sub-cent
+    figure they carry: the boundary refuses them instead of storing a rounded one."""
+    company_id = await _company(client)
+    historical = _historical(Decimal("110"), Decimal("100.004"), signed=False)
+    source = await _posted(session, company_id, historical)
+    parts = split_lines_by_fund(copy_posted_lines(source, historical, reverse=True), _TWO_FUNDS, "USD")
+    moved = [{**line, "account": "6000"} if line["account"] == "4000" else line for line in parts]
+    with pytest.raises(HTTPException) as refused:
+        await normalize_journal_entry(session, company_id, {"entries": moved}, books_currency="USD")
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message_key"] == "posting.split_not_conserved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(40))
+async def test_persisted_rows_conserve_what_the_posted_entry_moved(client, session, seed):
+    """A generated older entry (sub-cent residues, signed or sided) copied forward, reversed
+    and split over generated funds is stored moving exactly what it posted, per account and
+    currency, each way round."""
+    rng = random.Random(seed)
+    company_id = await _company(client)
+    historical = _historical(abs(_figure(rng)) + Decimal("0.01"), abs(_figure(rng)) + Decimal("0.01"),
+                             signed=rng.random() < 0.5)
+    source = await _posted(session, company_id, historical)
+    expected = _by_account(historical, "USD")
+    for reverse in (False, True):
+        shares = [(f"fund:{i}", Decimal(rng.randint(1, 9))) for i in range(rng.randint(1, 4))]
+        data = {"entries": split_lines_by_fund(copy_posted_lines(source, historical, reverse=reverse), shares, "USD")}
+        await normalize_journal_entry(session, company_id, data, books_currency="USD")
+        assert _by_account(data["entries"], "USD") == {
+            account: {c: -n if reverse else n for c, n in moved.items()} for account, moved in expected.items()
+        }, (seed, reverse)
