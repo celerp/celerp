@@ -1987,11 +1987,10 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
     ap = await party_origin(session, company_id, po_id, R.PAYABLE, settings)
     roles = [k for k, amt in rounded.items() if amt and isinstance(k, AccountRole)]
     acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE])])
-    entries = [_line(acc[k], k, debit=to_stored_float(amt)) if isinstance(k, AccountRole)
-               else _lot_line(settings, k, debit=to_stored_float(amt))
+    entries = [_line(acc[k], k, debit=amt) if isinstance(k, AccountRole) else _lot_line(settings, k, debit=amt)
                for k, amt in rounded.items() if amt]
-    entries.append(_origin_line(settings, ap, R.PAYABLE, credit=to_stored_float(total)) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, credit=to_stored_float(total)))
+    entries.append(_origin_line(settings, ap, R.PAYABLE, credit=total) if ap
+                   else _line(acc[R.PAYABLE], R.PAYABLE, credit=total))
     if funds_enabled(settings):
         order = await session.get(Projection, {"company_id": company_id, "entity_id": po_id})
         bases = [{n: cost for n, cost in by_line.items() if n is not None}
@@ -2980,11 +2979,11 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
             continue
         amount = round_money(d * received_fraction(s), base_currency)
         if amount:
-            carried.append(({**e, "debit": to_stored_float(amount)}, s, basis))
+            carried.append(({**e, "debit": amount}, s, basis))
     if not carried:
         return []
     total = money_total(e["debit"] for e, _, _ in carried)
-    return [*carried, ({**entries[-1], "credit": to_stored_float(total)}, None, CONTROL)]
+    return [*carried, ({**entries[-1], "credit": total}, None, CONTROL)]
 
 
 @dataclass(frozen=True)
@@ -4688,7 +4687,7 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
             continue
         from_state = (rows[from_doc].state or {}) if from_doc in rows else {}
         from_number = from_state.get("doc_number") or from_state.get("ref_id") or from_doc
-        amount = to_stored_float(money_total((c.amount for c in claims), currency))
+        amount = money_total((c.amount for c in claims), currency)
         skus = sorted({str((rows[c.lot_id].state or {}).get("sku") or "") for c in claims if c.lot_id in rows})
         if post:
             await _emit_auto_posted_je(
