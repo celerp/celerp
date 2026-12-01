@@ -424,7 +424,10 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}
-    assert {"trial_balance_at", "ar_by_customer", "ap_by_supplier", "bank_cash"} <= measures
+    assert {"trial_balance_at", "ar_by_customer", "ap_by_supplier", "bank_cash", "bank_native"} <= measures
+    # Each bank is checked in its own currency too, measured from the persisted bank account.
+    native = {r["key"]: r["currency"] for r in run.reconciliation["rows"] if r["check"] == "bank_native"}
+    assert "USD" in native.values()
     async with maker(real_engine)() as s:
         report = await migrations.run_view(s, run)
     coverage = {(e["source_type"], e["coverage_class"]) for e in report["coverage"]}
@@ -436,12 +439,14 @@ async def test_quickbooks_and_xero_adapters(real_engine, monkeypatch, tmp_path, 
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(180)
-async def test_a_bank_its_export_leaves_open_is_asked_and_migrated_in_the_currency_chosen(real_engine, monkeypatch,
-                                                                                          tmp_path):
+async def test_a_bank_its_export_leaves_open_is_asked_and_kept_in_the_currency_chosen(real_engine, monkeypatch,
+                                                                                      tmp_path):
     """Xero's chart states no bank currency. One receipt on the USD bank (091) has its USD amount left
     out: that line is no evidence of the books' currency, so the scan asks 091's currency (the USD its
-    other lines show suggested) and an import is refused until it is answered; answered, the real runner
-    keeps the bank in USD."""
+    other lines show suggested) and an import is refused until it is answered. Answered, the real runner
+    keeps the bank in USD; the receipt still states no USD amount, so it is carried as the journal it is
+    and the journal boundary refuses it by naming the bank: the run stops before verification, never
+    holding that line on the USD bank at zero."""
     from sqlalchemy import select
 
     from celerp_accounting.models import BankAccount
@@ -454,13 +459,39 @@ async def test_a_bank_its_export_leaves_open_is_asked_and_migrated_in_the_curren
     assert asked[key].suggested == "USD"
     with pytest.raises(ScanError):
         adapter.build_manifest(artifacts, FULL)
-    run, rejected = await migrate_set(real_engine, files, {"mode": "full_history", "mappings": {**MAPPINGS, key: "USD"}},
-                                      monkeypatch, tmp_path)
+    run, _ = await migrate_set(real_engine, files, {"mode": "full_history", "mappings": {**MAPPINGS, key: "USD"}},
+                               monkeypatch, tmp_path)
     async with maker(real_engine)() as s:
         banks = {b.chart_account_code: b.currency for b in (await s.execute(
             select(BankAccount).where(BankAccount.company_id == run.company_id))).scalars()}
-    assert banks["091"] == "USD", (banks, run.status, rejected)
+    assert banks["091"] == "USD", (banks, run.status)
+    assert not run.reconciliation and "091" in str(run.error_summary) and "USD" in str(run.error_summary), \
+        run.error_summary
 
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(180)
+async def test_a_bank_migrated_in_another_currency_fails_its_own_currency_check(real_engine, monkeypatch, tmp_path):
+    """A migrated USD bank (091) whose persisted account is then held in the books' currency still carries
+    the source's base balance, so only the check of its balance in its own currency can see it: that
+    check fails, unmeasured, and cannot be accepted on review."""
+    from sqlalchemy import update
+
+    from celerp_accounting.models import BankAccount
+    from celerp.services import migrations
+
+    run, _ = await migrate_set(real_engine, list(_xero()), {"mode": "full_history", "mappings": MAPPINGS},
+                               monkeypatch, tmp_path)
+    _passing(run)
+    async with maker(real_engine)() as s:
+        await s.execute(update(BankAccount).where(BankAccount.company_id == run.company_id,
+                                                  BankAccount.chart_account_code == "091").values(currency=build.BASE))
+        report = await migrations._verification(s, run)
+    rows = {(r["check"], r["key"]): r for r in report["rows"]}
+    assert rows[("bank_cash", "091")]["result"] == "pass"
+    assert (rows[("bank_native", "091")]["currency"], rows[("bank_native", "091")]["celerp"],
+            rows[("bank_native", "091")]["result"]) == ("USD", None, "fail")
+    assert not migrations.reviewable_differences(report)
 
 @pytest.mark.parametrize("source", ["quickbooks_online", "xero"])
 def test_a_cutover_opening_carries_each_balance_in_its_own_currency_too(tmp_path, source):

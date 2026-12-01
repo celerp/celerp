@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Utang per pemasok",
   "migration.check.ap_document_residual": "Sisa utang per tagihan pemasok",
   "migration.check.bank_cash": "Bank dan kas",
+  "migration.check.bank_native": "Saldo bank dalam mata uangnya sendiri",
   "migration.check.inventory_quantity": "Kuantitas persediaan",
   "migration.check.inventory_value": "Nilai persediaan",
   "migration.check.tax_control": "Kontrol pajak",

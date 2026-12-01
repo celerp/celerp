@@ -39,13 +39,22 @@ def _status(doc: Document) -> str:
     return "paid" if doc.amount_due == 0 else "awaiting_payment"
 
 
+def _native_balance(ledger: Ledger, code: str, currency: str) -> Decimal | None:
+    """A foreign bank's balance in its own currency, from the amounts the source's ledger states on it:
+    unknown (None) when any posting on it states none in that currency."""
+    postings = [p for p in ledger.postings if p.account == code]
+    if any(p.currency != currency for p in postings):
+        return None
+    return sum((p.native for p in postings), ZERO)
+
+
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     """Every figure the source's reports state about the books after the migration."""
     exact = CIFTolerance(kind="exact")
     base = book.base
     rows: list[ReconciliationExpectation] = []
 
-    def add(measure: M, key: str, currency: str | None, expected: Decimal, label: str = "",
+    def add(measure: M, key: str, currency: str | None, expected: Decimal | None, label: str = "",
             credit_normal: bool = False) -> None:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
@@ -60,6 +69,9 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             add(CONTROL_MEASURES[account.control], code, base, balance, account.label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, code, base, balance, account.label, credit)
+            currency = account.currency or base
+            add(M.BANK_NATIVE, code, currency,
+                _native_balance(ledger, code, currency) if book.is_foreign(currency) else balance, account.label)
     for on, balances in sorted(book.trial_balances.items()):
         if ledger.cutover is not None and on < ledger.cutover:
             continue

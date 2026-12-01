@@ -935,13 +935,21 @@ def _same_places(*figures: Decimal) -> list[str]:
     return [str(f.quantize(Decimal(1).scaleb(-places))) for f in figures]
 
 
-def _row(expectation: ReconciliationExpectation, actual: Decimal | None) -> dict:
+def _row(expectation: ReconciliationExpectation, actual: Decimal | None, reported: bool = False) -> dict:
+    """One check: the source's figure beside Celerp's. A figure either side cannot state fails and
+    cannot be accepted on review; only a zero in the source with no record in Celerp (*reported*
+    false) is not applicable."""
     rule, allowance = _rule(expectation)
+    expected = expectation.expected
     row = {"check": str(expectation.measure), "key": expectation.key, "currency": expectation.currency,
            "label": expectation.label, "credit_normal": expectation.credit_normal,
-           "source": str(expectation.expected), "celerp": None, "difference": None, "rule": rule, "result": "fail"}
+           "source": None if expected is None else str(expected), "celerp": None if actual is None else str(actual),
+           "difference": None, "rule": rule, "result": "fail"}
+    if expected is None:
+        row["rule"] = f"{rule}; the source does not state this figure"
+        return row
     if actual is None:
-        if expectation.expected == 0:
+        if expected == 0 and not reported:
             row.update(celerp="0", difference="0", result="n-a",
                        rule="No figure in the source and none in Celerp")
         else:
@@ -986,11 +994,12 @@ async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
     expectations = await asyncio.to_thread(adapter.source_expectations, artifacts, decisions)
     context = SinkContext(session=session, company_id=run.company_id, user_id=run.created_by_user_id, run_id=run.id,
                           read_attachment=partial(adapter.read_attachment, artifacts, decisions))
-    measured: dict[tuple, Decimal] = {}
+    measured: dict[tuple, Decimal | None] = {}
     for sink in _registered_sinks():
         for m in await sink.reconcile(context, expectations):
             measured[(str(m.measure), m.key, m.currency)] = m.actual
-    rows = [_row(e, measured.get((str(e.measure), e.key, e.currency))) for e in expectations.expectations]
+    rows = [_row(e, measured.get(k), k in measured) for e in expectations.expectations
+            for k in [(str(e.measure), e.key, e.currency)]]
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "rows": rows,
             "blockers": sum(1 for r in rows if r["result"] == "fail")}
 
@@ -1479,7 +1488,7 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
         # Figures are Celerp-formatted decimals; only the text columns can carry a formula.
         writer.writerow([csv_safe(row["check"]), csv_safe(row["key"]), csv_safe(row.get("label") or ""),
                          csv_safe(row["currency"] or ""),
-                         row["source"], row["celerp"] if row["celerp"] is not None else "--",
+                         row["source"] if row["source"] is not None else "--", row["celerp"] if row["celerp"] is not None else "--",
                          row["difference"] if row["difference"] is not None else "--",
                          csv_safe(row["rule"]), csv_safe(row["result"])])
     return buf.getvalue()

@@ -103,7 +103,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     base = book.base_code
     rows: list[ReconciliationExpectation] = []
 
-    def add(measure: M, key: str, currency: str | None, expected: Decimal, label: str = "",
+    def add(measure: M, key: str, currency: str | None, expected: Decimal | None, label: str = "",
             credit_normal: bool = False) -> None:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
@@ -123,6 +123,10 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             add(CONTROL_MEASURES[account.control], key, base, balance, label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, key, base, balance, label, credit)
+            # A posting's native amount is in the currency of the account it posts to.
+            native = sum((p.native for p in ledger.postings if p.account == key), ZERO)
+            add(M.BANK_NATIVE, key, book.currency_code(account.currency),
+                native if book.is_foreign(account.currency) else balance, label)
     # The portion of a control balance not represented by currently open documents
     # is a legitimate source opening/journal amount. Verify that residual as well as
     # the control itself: together they prove open-document totals reconcile without

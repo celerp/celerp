@@ -52,8 +52,11 @@ from celerp_accounting import import_service
 from celerp_accounting.import_service import JOURNAL_CREATED, AccImportRecord
 from celerp_accounting.models import Account, BankAccount
 from celerp_accounting.routes import (
+    _bank_lines,
     _base_currency,
     _build_balances,
+    bank_balance,
+    bank_peers,
     _je_doc_refs,
     _line_amounts,
     _line_party,
@@ -117,7 +120,8 @@ class AccountingMigrationSink:
         wanted = [e for e in expectations.expectations if e.measure in (
             _ACCOUNT_MEASURES | _CONTROL_MEASURES.keys() | _PARTY_MEASURES.keys()
             | _DOCUMENT_RESIDUALS.keys()
-            | {ReconciliationMeasure.DEBITS_EQUAL_CREDITS, ReconciliationMeasure.TRIAL_BALANCE_AT}
+            | {ReconciliationMeasure.DEBITS_EQUAL_CREDITS, ReconciliationMeasure.TRIAL_BALANCE_AT,
+               ReconciliationMeasure.BANK_NATIVE}
         )]
         if not wanted:
             return []
@@ -125,6 +129,15 @@ class AccountingMigrationSink:
         balances = _build_balances(posted, None, None)
         codes = await mapped_targets(context, ACCOUNT, [_account_key(e) for e in wanted])
         dated: dict[str, dict[str, Decimal]] = {}
+        native: dict[str, tuple[str, Decimal | None]] = {}
+        if any(e.measure == ReconciliationMeasure.BANK_NATIVE for e in wanted):
+            # Each migrated bank as the bank screen reads it: its currency and its balance in it.
+            books = await _base_currency(context.session, context.company_id)
+            peers = await bank_peers(context.session, context.company_id)
+            for bank in (await context.session.execute(
+                    select(BankAccount).where(BankAccount.company_id == context.company_id))).scalars():
+                native[bank.chart_account_code] = (bank.currency, bank_balance(
+                    bank, books, _bank_lines(posted, bank, books, peers)))
         settings = await current_settings(context.session, context.company_id)
         contacts = await mapped_targets(context, CONTACT, [e.key for e in wanted if e.measure in _PARTY_MEASURES])
         party_totals: dict[tuple[str, str], Decimal] = {}
@@ -177,6 +190,13 @@ class AccountingMigrationSink:
         for e in wanted:
             if e.measure == ReconciliationMeasure.DEBITS_EQUAL_CREDITS:
                 actual = sum(balances.values(), Decimal(0))
+            elif e.measure == ReconciliationMeasure.BANK_NATIVE:
+                if e.key not in codes:
+                    continue
+                # Held in another currency, or with a line stating no amount in its own: not measurable.
+                currency, actual = native.get(codes[e.key], (None, None))
+                if currency != e.currency:
+                    actual = None
             elif e.measure in _ACCOUNT_MEASURES:
                 if e.key not in codes:
                     continue

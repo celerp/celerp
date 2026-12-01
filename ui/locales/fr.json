@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Dettes fournisseurs par fournisseur",
   "migration.check.ap_document_residual": "Solde dû de chaque facture fournisseur",
   "migration.check.bank_cash": "Banque et caisse",
+  "migration.check.bank_native": "Solde bancaire dans sa propre devise",
   "migration.check.inventory_quantity": "Quantité en stock",
   "migration.check.inventory_value": "Valeur du stock",
   "migration.check.tax_control": "Contrôle des taxes",

@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "በአቅራቢ የሚከፈል ሂሳብ",
   "migration.check.ap_document_residual": "በሰነድ የሚከፈል ቀሪ ሂሳብ",
   "migration.check.bank_cash": "ባንክ እና ጥሬ ገንዘብ",
+  "migration.check.bank_native": "የባንክ ሂሳብ ቀሪ በራሱ ምንዛሬ",
   "migration.check.inventory_quantity": "የክምችት መጠን",
   "migration.check.inventory_value": "የክምችት ዋጋ",
   "migration.check.tax_control": "የግብር ቁጥጥር",

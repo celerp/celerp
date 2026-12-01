@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "仕入先別買掛金",
   "migration.check.ap_document_residual": "仕入請求書ごとの未払残高",
   "migration.check.bank_cash": "預金と現金",
+  "migration.check.bank_native": "口座通貨での銀行残高",
   "migration.check.inventory_quantity": "在庫数量",
   "migration.check.inventory_value": "在庫評価額",
   "migration.check.tax_control": "税金の統制",

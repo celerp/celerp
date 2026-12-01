@@ -2747,19 +2747,28 @@ async def _bank_dicts(
         select(BankAccount.id, BankAccount.bank_name).where(BankAccount.company_id == company_id))).all()}
     out = []
     for b in banks:
-        net: Decimal | None = Decimal(0)
         lines = _bank_lines(rows, b, base, peers)
-        for je_id, entry in lines:
-            amounts = _bank_line_amounts(b, base, je_id, entry)
-            net = None if net is None or amounts is None else net + amounts[0] - amounts[1]
+        net = bank_balance(b, base, lines)
         d = _bank_to_dict(b)
-        d["balance"] = None if net is None else float(round_money(net, b.currency))
+        d["balance"] = None if net is None else float(net)
         d["opening_unbacked"] = bool(b.opening_balance) and _opening_je_id(b.id) not in posted_ids
         d["relabel_to"] = _mislabelled_as(b, base, lines)
         d["shares_with"] = sorted(names[i] for i, _ in peers.get(b.chart_account_code, []) if i != b.id)
         d["books_currency"] = base
         out.append(d)
     return out
+
+
+def bank_balance(bank: BankAccount, base: str, lines: list[tuple[str, dict]]) -> Decimal | None:
+    """*bank*'s balance in its own currency over its *lines* (``_bank_lines``), each read by
+    ``_bank_line_amounts``; None when a line has no amount in that currency."""
+    net = Decimal(0)
+    for je_id, entry in lines:
+        amounts = _bank_line_amounts(bank, base, je_id, entry)
+        if amounts is None:
+            return None
+        net += amounts[0] - amounts[1]
+    return round_money(net, bank.currency)
 
 
 async def _company_bank(

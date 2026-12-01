@@ -199,3 +199,19 @@ def test_a_verify_row_writes_its_three_figures_to_the_same_decimal_places(expect
                                          currency="USD", expected=Decimal(expected),
                                          tolerance=CIFTolerance(kind="exact")), Decimal(actual))
     assert (row["source"], row["celerp"], row["difference"]) == shown
+
+
+@pytest.mark.parametrize("expected,actual,reported", [
+    (None, Decimal("10"), True),    # the source does not state the figure
+    (None, None, False),
+    (Decimal("0"), None, True),     # Celerp holds the record but cannot state the figure
+    (Decimal("10"), None, True),
+])
+def test_a_figure_either_side_cannot_state_fails_and_cannot_be_accepted(expected, actual, reported):
+    """An unknown figure is never a pass, never not-applicable, and never a difference a person may accept."""
+    from celerp.services.migrations import _row, reviewable_differences
+
+    row = _row(ReconciliationExpectation(measure=ReconciliationMeasure.BANK_NATIVE, key="bank-1", currency="EUR",
+                                         expected=expected, tolerance=CIFTolerance(kind="exact")), actual, reported)
+    assert row["result"] == "fail"
+    assert not reviewable_differences({"rows": [row], "blockers": 1})

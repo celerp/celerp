@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Cuentas por pagar por proveedor",
   "migration.check.ap_document_residual": "Saldo pendiente de cada factura de proveedor",
   "migration.check.bank_cash": "Banco y caja",
+  "migration.check.bank_native": "Saldo bancario en su propia moneda",
   "migration.check.inventory_quantity": "Cantidad de inventario",
   "migration.check.inventory_value": "Valor del inventario",
   "migration.check.tax_control": "Control de impuestos",

@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Verbindlichkeiten je Lieferant",
   "migration.check.ap_document_residual": "Offener Betrag je Eingangsrechnung",
   "migration.check.bank_cash": "Bank und Kasse",
+  "migration.check.bank_native": "Bankguthaben in eigener Währung",
   "migration.check.inventory_quantity": "Lagermenge",
   "migration.check.inventory_value": "Lagerwert",
   "migration.check.tax_control": "Kontrolle Steuern",

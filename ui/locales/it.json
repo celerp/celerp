@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Debiti per fornitore",
   "migration.check.ap_document_residual": "Importo da pagare per fattura fornitore",
   "migration.check.bank_cash": "Banca e cassa",
+  "migration.check.bank_native": "Saldo bancario nella propria valuta",
   "migration.check.inventory_quantity": "Quantità di magazzino",
   "migration.check.inventory_value": "Valore di magazzino",
   "migration.check.tax_control": "Controllo imposte",

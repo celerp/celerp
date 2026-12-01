@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Contas a pagar por fornecedor",
   "migration.check.ap_document_residual": "Saldo em aberto de cada conta a pagar",
   "migration.check.bank_cash": "Banco e caixa",
+  "migration.check.bank_native": "Saldo bancário na própria moeda",
   "migration.check.inventory_quantity": "Quantidade em estoque",
   "migration.check.inventory_value": "Valor do estoque",
   "migration.check.tax_control": "Controle de impostos",

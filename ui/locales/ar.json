@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "الذمم الدائنة حسب المورد",
   "migration.check.ap_document_residual": "الرصيد المستحق لكل فاتورة مشتريات",
   "migration.check.bank_cash": "البنك والنقدية",
+  "migration.check.bank_native": "رصيد البنك بعملته الخاصة",
   "migration.check.inventory_quantity": "كمية المخزون",
   "migration.check.inventory_value": "قيمة المخزون",
   "migration.check.tax_control": "ضبط الضرائب",

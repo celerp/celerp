@@ -591,6 +591,7 @@ class ReconciliationMeasure(StrEnum):
     AR_DOCUMENT_RESIDUAL = "ar_document_residual"
     AP_DOCUMENT_RESIDUAL = "ap_document_residual"
     BANK_CASH = "bank_cash"
+    BANK_NATIVE = "bank_native"               # key: a bank account; the figure is in the account's own currency
     INVENTORY_QUANTITY = "inventory_quantity"
     INVENTORY_VALUE = "inventory_value"
     TAX_CONTROL = "tax_control"
@@ -612,7 +613,7 @@ class ReconciliationExpectation(BaseModel):
     measure: ReconciliationMeasure
     key: str = ""                             # account, contact, item/location, doc type, ...
     currency: str | None = None
-    expected: CIFDecimal
+    expected: CIFDecimal | None               # None: the source does not state this figure
     tolerance: CIFTolerance
     label: str = ""                           # display only: the source's own name for the keyed record
     credit_normal: bool = False               # display only: a credit balance is this figure's normal side

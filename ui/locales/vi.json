@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "Phải trả theo nhà cung cấp",
   "migration.check.ap_document_residual": "Số còn phải trả của từng hóa đơn mua",
   "migration.check.bank_cash": "Ngân hàng và tiền mặt",
+  "migration.check.bank_native": "Số dư ngân hàng theo đơn vị tiền tệ của tài khoản",
   "migration.check.inventory_quantity": "Số lượng tồn kho",
   "migration.check.inventory_value": "Giá trị tồn kho",
   "migration.check.tax_control": "Kiểm soát thuế",

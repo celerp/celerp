@@ -4071,6 +4071,7 @@
   "migration.check.ap_by_supplier": "Payables by supplier",
   "migration.check.ap_document_residual": "Amount owed on each bill",
   "migration.check.bank_cash": "Bank and cash",
+  "migration.check.bank_native": "Bank balance in its own currency",
   "migration.check.inventory_quantity": "Inventory quantity",
   "migration.check.inventory_value": "Inventory value",
   "migration.check.tax_control": "Tax control",

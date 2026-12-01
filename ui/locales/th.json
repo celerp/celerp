@@ -4002,6 +4002,7 @@
   "migration.check.ap_by_supplier": "เจ้าหนี้การค้าแยกตามผู้จำหน่าย",
   "migration.check.ap_document_residual": "ยอดค้างจ่ายของใบแจ้งหนี้ผู้ขายแต่ละใบ",
   "migration.check.bank_cash": "ธนาคารและเงินสด",
+  "migration.check.bank_native": "ยอดเงินในบัญชีธนาคารตามสกุลเงินของบัญชี",
   "migration.check.inventory_quantity": "ปริมาณสินค้าคงคลัง",
   "migration.check.inventory_value": "มูลค่าสินค้าคงคลัง",
   "migration.check.tax_control": "การควบคุมภาษี",
