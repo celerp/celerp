@@ -152,6 +152,21 @@ async def test_source_correction_moves_merge_result_by_the_same_delta(client, se
 
 
 @pytest.mark.asyncio
+async def test_a_merge_result_is_never_restated_to_a_figure_the_books_cannot_hold(client, session, auth):
+    """A part at 0.50 merged with one at 300,000,000,000,000.00 makes 300,000,000,000,000.50. Correcting the part
+    to 0.45 would put the result at 300,000,000,000,000.45, a figure no stored float reads back as (it would
+    store .4375 and read as .44): the correction is refused naming the figure and neither cost moves."""
+    a, b = await _item(client, auth, 0.5), await _item(client, auth, 300000000000000.0)
+    c = await _merge(client, auth, [a, b])
+    assert await _cost(session, auth, c) == 300000000000000.5
+    r = await _set_cost(client, auth, a, 0.45)
+    assert r.status_code == 422, r.text
+    assert (r.json()["detail"]["message_key"], r.json()["detail"]["params"]["amount"]) == (
+        "money.err_total_unstorable", "300000000000000.45")
+    assert (await _cost(session, auth, a), await _cost(session, auth, c)) == (0.5, 300000000000000.5)
+
+
+@pytest.mark.asyncio
 async def test_correction_flows_through_two_generations_exactly_once(client, session, auth):
     a, b, d = (await _item(client, auth, 100.0), await _item(client, auth, 50.0),
                await _item(client, auth, 30.0))

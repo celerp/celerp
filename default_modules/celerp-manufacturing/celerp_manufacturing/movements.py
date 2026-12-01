@@ -952,7 +952,8 @@ async def _restate(op: _Op, lot_id: str, delta: Decimal, key: str, action: str) 
     try:
         await restate_item_cost(
             op.session, op.company_id, lot_id, event_type="item.cost_adjusted",
-            data={"cost_total": float(to_decimal(goods_basis(lot.state or {})) + delta), _ORDER_MARK: op.order_id},
+            data={"cost_total": to_stored_float(to_decimal(goods_basis(lot.state or {})) + delta, what="field.cost_total"),
+                  _ORDER_MARK: op.order_id},
             actor_id=op.user_id, source="api", idempotency_key=key, day=op.day)
     except CostRestatementConflict as exc:
         raise _recost_refusal(action, str(exc)) from exc

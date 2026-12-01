@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import allocate_pro_rata, round_basis, to_decimal
+from celerp.services.money import allocate_pro_rata, round_basis, to_decimal, to_stored_float
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
@@ -769,7 +769,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
         # are refused because their financial counterparty is not a write-off list.
         # A lot that left with no cost left at cost 0, so adding or clearing a cost
         # moves everything downstream by the whole amount.
-        delta = round_basis((new_basis or 0) - _basis_or_conflict(old, label))
+        delta = to_decimal(new_basis or 0) - to_decimal(_basis_or_conflict(old, label))
         if status == "merged" and new_basis is None:
             raise CostRestatementConflict(
                 "inventory.err_restate_merged_part",
@@ -804,7 +804,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                     f"{label}'s cost went into {current}, which was later split, transformed, used, or "
                     "written off, so the correction cannot be carried through it automatically",
                     lot=label, successor=current)
-            basis = _basis_or_conflict(state, current)
+            basis = to_decimal(_basis_or_conflict(state, current))
             if basis + delta < 0:
                 raise CostRestatementConflict(
                     "inventory.err_restate_successor_negative",
@@ -813,7 +813,8 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             # The value follows the part, generation after generation. While the result's
             # cost is still the merge's own, its goods cost is known when every part that
             # holds units or goods value is known; once a cost was set on it, its own stands.
-            adjusted: dict = {"cost_total": round_basis(basis + delta)}
+            # The exact sum is stored, or refused when no float reads back as it.
+            adjusted: dict = {"cost_total": to_stored_float(basis + delta, what="field.cost_total")}
             parts = await _merge_parts(session, company_id, next_id)
             if parts is not None:
                 known = True

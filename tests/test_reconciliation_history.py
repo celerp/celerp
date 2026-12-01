@@ -665,3 +665,22 @@ async def test_a_zero_decimal_currency_steps_in_whole_units():
     form = to_xml(split_form({"id": "b1", "currency": "JPY"}, [("post:6100", "6100 Bank fees")], line_id="l1"))
     assert 'step="1"' in form and 'step="0.01"' not in form
     assert 'step="0.001"' in to_xml(split_form({"id": "b1", "currency": "KWD"}, [("post:6100", "6100 Bank fees")]))
+
+
+async def test_completion_judges_the_exact_sum_of_a_journals_bank_lines(client, session):
+    """Two bank lines of one journal each storable, their sum (900,000,000,000,000.12) not:
+    a statement of 900,000,000,000,000.10 is 0.02 short and completion stops on it, the
+    balance judged from the exact sum, never from a float that reads as the statement."""
+    _, h = await admin(client)
+    b = await bank(client, h, opening=0.0)
+    leg = 450000000000000.06
+    je = await post_je(client, h, "2026-01-10", [(b["chart_account_code"], leg, 0.0), (b["chart_account_code"], leg, 0.0),
+                                                  ("4100", 0.0, leg), ("4100", 0.0, leg)])
+    r = await start(client, h, b["id"], "2026-01-31", 900000000000000.10)
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert (await match(client, h, sid, [je])).status_code == 200
+    body = await bank_complete(client, h, sid)
+    assert body["stopped_at"], body
+    got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
+    assert got["status"] != "completed"

@@ -3401,7 +3401,7 @@ def _review_fields(recon: ReconciliationSession, bank: BankAccount, all_entries:
     balance = _recon_balance(recon, bank, all_entries)
     return {"needs_review": bool(set(recon.reconciled_je_ids or []) - posted or stated) or (
                 recon.status == "completed" and (balance is None or balance[1] != 0)),
-            "stated_entries": [{k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")}
+            "stated_entries": [_shown_entry({k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")})
                                for e in all_entries if e["je_id"] in stated]}
 
 
@@ -3592,12 +3592,19 @@ def _bank_entries(bank: BankAccount, base: str, rate: Decimal | None, offsets: l
     ]
 
 
+def _shown_entry(entry: dict) -> dict:
+    """An entry of ``_je_entries_for_account`` as a response shows it: its exact amounts
+    written as JSON numbers, once every decision on them is made."""
+    return {**entry, **{k: float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount")
+                        if entry.get(k) is not None}}
+
+
 async def _je_entries_for_account(
     session: AsyncSession, company_id: uuid.UUID, bank: BankAccount, *, days: tuple[str, str] | None = None,
     entry_ids: list[str] | None = None, skip_ids=None,
 ) -> list[dict]:
     """Posted JE lines on a bank account's ledger account as {je_id, ts, memo, amount,
-    debit, credit}, the amounts in the bank account's currency (None when unknown, see
+    debit, credit}, the amounts exact in the bank account's currency, rounded to its minor unit (None when unknown, see
     ``_bank_line_amounts``), only those dated within ``days``, of the entries ``entry_ids``
     and not skipped by ``skip_ids`` (see ``journal_rows``) when given. An entry's lines
     moving money the same way are one row, so an entry split by fund reads as the single
@@ -3627,10 +3634,10 @@ async def _je_entries_for_account(
     result = []
     for row in rows.values():
         amounts, stated = row.pop("amounts"), row.pop("stated")
-        debit, credit = (float(round_money(a, bank.currency)) for a in amounts) if amounts else (None, None)
+        debit, credit = (round_money(a, bank.currency) for a in amounts) if amounts else (None, None)
         amount = None if amounts is None else round_money(amounts[0] - amounts[1], bank.currency)
-        result.append({**row, "debit": debit, "credit": credit, "amount": None if amount is None else float(amount),
-                       **({"stated_amount": float(round_money(amount + stated, bank.currency))}
+        result.append({**row, "debit": debit, "credit": credit, "amount": amount,
+                       **({"stated_amount": round_money(amount + stated, bank.currency)}
                           if stated and amount is not None else {})})
     refs = await _je_doc_refs(session, company_id, sorted({r["je_id"] for r in result}))
     for r in result:
@@ -3725,7 +3732,7 @@ async def start_reconciliation(
         company_id=company_id,
         bank_account_id=bank.id,
         statement_date=statement_date,
-        statement_balance=payload.statement_balance,
+        statement_balance=to_decimal(payload.statement_balance),
         status="open",
         reconciled_je_ids=[],
     )
@@ -3757,9 +3764,9 @@ async def get_reconciliation(
     d = _recon_to_dict(recon)
     d.update({
         "bank_account": (await _bank_dicts(db, company_id, [bank]))[0],
-        "all_entries": all_entries,
-        "unreconciled_entries": unreconciled,
-        "reconciled_entries": reconciled,
+        "all_entries": [_shown_entry(e) for e in all_entries],
+        "unreconciled_entries": [_shown_entry(e) for e in unreconciled],
+        "reconciled_entries": [_shown_entry(e) for e in reconciled],
         "book_balance": None if None in book else float(
             round_money(sum((to_decimal(a) for a in book), Decimal(0)), bank.currency)),
         "matched_balance": None if balance is None else float(balance[0]),
