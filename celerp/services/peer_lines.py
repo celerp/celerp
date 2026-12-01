@@ -852,8 +852,10 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
                 session, company_id=company_id, entity_id=record_id, entity_type="journal_entry",
                 event_type="acc.journal_entry.voided", data={**je_void_data(reason, state), "replaced_by": copy_id},
                 actor_id=actor, location_id=None, source="fund_change", idempotency_key=f"{key}:void")
-            lines = [{k: v for k, v in line.items() if k not in FUND_KEYS} | chosen
-                     for line, chosen in zip(copy_posted_lines(record_id, bare, reverse=False), keys)]
+            # Each posted line is copied with its own choice: a line kept as two legs gives both.
+            lines = [{k: v for k, v in leg.items() if k not in FUND_KEYS} | chosen
+                     for line, chosen in zip(bare, keys)
+                     for leg in copy_posted_lines(record_id, [line], reverse=False)]
             data = {k: state[k] for k in ("memo", "ts", "je_type", "peer_origin", "peer_source", "reverses",
                                           "source", "origin") if state.get(k) is not None}
             await emit_event(

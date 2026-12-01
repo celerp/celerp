@@ -692,6 +692,27 @@ async def test_change_fund_copies_an_older_outside_journal_exactly(client, sessi
     assert await _eur_balance(client, auth, code) == before
 
 
+async def test_change_fund_copies_an_older_journal_line_kept_as_two_signed_legs(client, session, auth):
+    """An outside journal an older release stored with each line as two signed amounts whose net
+    no stored figure keeps: Change fund posts every leg of every line again, each as stored, with
+    the new fund on each."""
+    from celerp.services.money import line_sides
+
+    f = await _setup(client, auth)
+    je = await _outside_journal(client, auth, [("1111", 110, 0), ("4100", 0, 110)], "unrestricted")
+
+    def legs(e: dict) -> dict:
+        side, other = ("debit", "credit") if e.get("debit") else ("credit", "debit")
+        return {**e, side: 123456789012345.0, other: -0.01}
+
+    older = await _stored_before(session, {"company_id": str(auth["company_id"])}, je, legs)
+    r = await _change_journal(client, session, auth, je, all=f["U1"])
+    assert r.status_code == 200, r.text
+    copy = await _state(session, auth, r.json()["copies"][je])
+    assert _moved(copy["entries"]) == _moved([leg for line in older for leg in line_sides(line)])
+    assert len(copy["entries"]) == 4 and _funds_of(copy["entries"]) == {f["U1"]}
+
+
 async def test_change_fund_copies_an_older_outside_document_leg_exactly(client, session, auth):
     """An outside invoice whose receivable leg an older release stored in euros finer than a
     cent: Change fund to one fund posts that leg again with both its amounts unchanged."""
