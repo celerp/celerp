@@ -17,6 +17,7 @@ import pathlib
 import re
 import struct
 import types
+import zlib
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -343,6 +344,49 @@ def test_qbb_damage_refused(tmp_path, damage):
     with pytest.raises(ScanError) as refused:
         _unpack(tmp_path, damage(SYNTHETIC_QBB))
     assert str(refused.value) == t("migration.err_qbb_damaged")
+
+
+BOOKKEEPING = 16 << 10  # the reader's own objects, whatever the file's size
+
+
+def _table_repeating_one_sector(data: bytes) -> bytes:
+    """Every one of the header's 109 listings names the same allocation-table sector, so one
+    physical sector stands for 109 table sectors, over a company chain that loops."""
+    out = _looped(data)
+    out += b"\0" * (SECTOR * max(0, 110 - _count(out)))
+    out = _with(out, 0x2C, "<I", 109)
+    return _with(out, 0x4C, "<109I", *[int.from_bytes(data[0x4C:0x50], "little")] * 109)
+
+
+@pytest.mark.parametrize("damage", [
+    pytest.param(None, id="sound"),
+    pytest.param(_table_repeating_one_sector, id="table-repeats-one-sector"),
+    pytest.param(lambda d: _looped(_table_listed_past_header(d)), id="chain-loops-over-a-long-table"),
+])
+def test_qbb_memory_bounded_by_file_size(damage):
+    """A backup is read holding no more than its own size in memory; one whose allocation table
+    lists one sector many times, or whose stream chain loops over a long table, is refused as
+    damaged within that bound: each physical sector is read at most once, whatever the tables
+    claim."""
+    import tracemalloc
+
+    from celerp.importers.adapters.qbd import qbb
+
+    data = SYNTHETIC_QBB if damage is None else damage(SYNTHETIC_QBB)
+    tracemalloc.start()
+    try:
+        try:
+            read, refused = qbb._Compound(data).read(qbb.COMPANY), None
+        except ScanError as error:
+            read, refused = None, str(error)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    if damage is None:
+        assert zlib.decompress(read) == SYNTHETIC_QBW
+    else:
+        assert refused == t("migration.err_qbb_damaged")
+    assert peak <= len(data) + BOOKKEEPING
 
 
 @pytest.mark.parametrize("ratio_bound", [True, False], ids=["past-ratio", "past-disk-cap"])

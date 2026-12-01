@@ -9,13 +9,16 @@ A compound file is cut into sectors of 512 or 4096 bytes after a 512-byte header
 lists the sectors of the allocation table (the first 109 in itself, the rest in a chain of DIFAT
 sectors); the table gives each sector's next sector, so every stream is a chain. Streams shorter
 than the header's cutoff live in the mini stream, cut into 64-byte sectors chained by the mini
-table. Every sector number, chain and size is checked against the file, so a damaged or made-up
-file is refused and never read past its end or walked in a loop."""
+table. Every sector number, chain and size is checked against the file, and every sector is read
+at most once, so a damaged or made-up file is refused, never read past its end or walked in a
+loop, and never held in memory beyond its own size."""
 
 from __future__ import annotations
 
 import struct
+import sys
 import zlib
+from array import array
 from pathlib import Path
 
 from celerp.importers.adapters.base import ScanError
@@ -35,12 +38,19 @@ def _damaged() -> ScanError:
     return ScanError(t("migration.err_qbb_damaged"))
 
 
-def _u32s(raw: bytes) -> tuple[int, ...]:
-    return struct.unpack(f"<{len(raw) // 4}I", raw)
+def _u32s(raw: bytes) -> array:
+    """Little-endian 32-bit numbers, four bytes each in memory."""
+    out = array("I", raw[:len(raw) // 4 * 4])
+    if sys.byteorder == "big":
+        out.byteswap()
+    return out
 
 
 class _Compound:
-    """The streams of one compound file, by name."""
+    """The streams of one compound file, by name. Every physical sector serves at most one part of
+    the file (a DIFAT or allocation-table sector, the directory, the mini stream, the mini table or
+    one stream) and is read once, so what is held in memory never exceeds the file's own size,
+    whatever its tables claim; a sector claimed twice is damage."""
 
     def __init__(self, data: bytes) -> None:
         if len(data) < HEAD or data[:8] != SIGNATURE:
@@ -51,49 +61,63 @@ class _Compound:
             raise _damaged()
         self._data, self._size, self._cutoff = data, 1 << shift, cutoff
         self._count = len(data) // self._size - 1
-        per = self._size // 4
         if nfat > self._count or ndifat > self._count:
             raise _damaged()
-        where = list(_u32s(data[0x4C:HEAD]))
+        self._owner = array("I", bytes(4 * self._count))  # 0: unclaimed, else the part that holds it
+        self._parts: dict[str, int] = {}
+        self._streams: dict[str, bytearray] = {}
+        where = _u32s(data[0x4C:HEAD])
         for _ in range(ndifat):
-            entries = _u32s(self._sector(difat))
-            where += entries[:-1]
-            difat = entries[-1]
+            where.extend(_u32s(self._claim(difat, "difat")))
+            difat = where.pop()
         if len(where) < nfat:
             raise _damaged()
-        self._fat = [n for s in where[:nfat] for n in _u32s(self._sector(s))]
-        self._entries = self._directory(self._stream_of(dir0, self._fat, self._sector))
+        self._fat = array("I")
+        for s in where[:nfat]:
+            self._fat.extend(_u32s(self._claim(s, "fat")))
+        del self._fat[self._count:]  # entries past the file's last sector name nothing it holds
+        self._entries = self._directory(self._chain("directory", dir0))
         root = self._entries.get(None)
-        self._mini = self._stream_of(root[0], self._fat, self._sector, root[1]) if root else b""
-        self._minifat = _u32s(self._stream_of(mini0, self._fat, self._sector)) if nmini else ()
-        if len(self._minifat) < nmini * per:
+        self._mini = self._chain("mini", *root) if root else b""
+        self._mini_owner = array("I", bytes(4 * (len(self._mini) // 64)))
+        minifat = self._chain("minifat", mini0) if nmini else b""
+        if len(minifat) < nmini * self._size:
             raise _damaged()
+        self._minifat = _u32s(minifat[:4 * len(self._mini_owner)])
+
+    def _claim(self, n: int, part: str, owner: array | None = None, read=None) -> bytes:
+        """Sector `n` read for `part`; a sector outside the file or already claimed is damage."""
+        owner = self._owner if owner is None else owner
+        if n >= len(owner) or owner[n]:
+            raise _damaged()
+        owner[n] = self._parts.setdefault(part, len(self._parts) + 1)
+        return (read or self._sector)(n)
 
     def _sector(self, n: int) -> bytes:
-        if n >= self._count:
-            raise _damaged()
         return self._data[(n + 1) * self._size:(n + 2) * self._size]
 
     def _mini_sector(self, n: int) -> bytes:
-        if (n + 1) * 64 > len(self._mini):
-            raise _damaged()
         return self._mini[n * 64:(n + 1) * 64]
 
-    def _stream_of(self, start: int, table, sector, size: int | None = None) -> bytes:
-        """The chain from `start` through `table`, cut to `size` when given. A chain that loops,
-        leaves the table or is shorter than `size` is damage."""
-        parts, n = [], start
-        while n < MARKER:
-            if n >= len(table) or len(parts) >= len(table):
+    def _chain(self, part: str, start: int, size: int | None = None, mini: bool = False) -> bytearray:
+        """The chain of `part` from `start`, cut to `size` when given, read once. A chain that
+        leaves its table, meets a sector already read, or is shorter than `size` is damage."""
+        if part in self._streams:
+            return self._streams[part]
+        table, owner, read = ((self._minifat, self._mini_owner, self._mini_sector) if mini
+                              else (self._fat, self._owner, self._sector))
+        out, n = bytearray(), start
+        while n < MARKER and (size is None or len(out) < size):
+            if n >= len(table):
                 raise _damaged()
-            parts.append(sector(n))
+            out += self._claim(n, part, owner, read)
             n = table[n]
-        out = b"".join(parts)
-        if size is None:
-            return out
-        if size > len(out):
-            raise _damaged()
-        return out[:size]
+        if size is not None:
+            if size > len(out):
+                raise _damaged()
+            del out[size:]
+        self._streams[part] = out
+        return out
 
     def _directory(self, raw: bytes) -> dict[str | None, tuple[int, int]]:
         """Each stream's first sector and size by name; the root entry (the mini stream) under None."""
@@ -109,15 +133,13 @@ class _Compound:
                 out.setdefault(raw[at:at + length - 2].decode("utf-16-le", "replace"), (start, size))
         return out
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str) -> bytearray:
         if name not in self._entries:
             raise _damaged()
         start, size = self._entries[name]
         if size > len(self._data):
             raise _damaged()
-        if size < self._cutoff:
-            return self._stream_of(start, self._minifat, self._mini_sector, size)
-        return self._stream_of(start, self._fat, self._sector, size)
+        return self._chain(f"stream {name}", start, size, mini=size < self._cutoff)
 
 
 def unpack(backup: Path, out: Path) -> None:
