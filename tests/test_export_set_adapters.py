@@ -7,6 +7,7 @@ source's export menus write it."""
 
 from __future__ import annotations
 
+import csv
 import io
 import zipfile
 from datetime import date
@@ -186,6 +187,49 @@ def test_overlapping_batches_are_refused(tmp_path):
     first = dict(_xero())["Invoices 1.csv"]
     with pytest.raises(ScanError, match="Invoices 1.csv.*Invoices 9.csv"):
         _adapter().inspect(_set(tmp_path, [*_xero(), ("Invoices 9.csv", first)]))
+
+
+def _blank_repeated_currency(name: str, data: bytes) -> bytes:
+    """The journal report with the currency cell left blank on every line after a journal's first."""
+    if name == "General Ledger.txt":
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8")), delimiter="\t"))
+        col, seen = rows[0].index("Currency"), set()
+        for row in rows[1:]:
+            if row[0] in seen:
+                row[col] = ""
+            seen.add(row[0])
+        out = io.StringIO()
+        csv.writer(out, delimiter="\t", lineterminator="\r\n").writerows(rows)
+        return out.getvalue().encode("utf-8")
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    sheet = book.active
+    header = next(r for r in sheet.iter_rows() if r[0].value == "Date")
+    col = [c.value for c in header].index("Currency")
+    for row in sheet.iter_rows(min_row=header[0].row + 1):
+        if not row[0].value and row[5].value:  # a later line of the journal above it
+            row[col].value = None
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("source", ["xero", "quickbooks_online"])
+def test_a_journal_line_that_leaves_its_currency_blank_is_read_in_its_journals(tmp_path, source):
+    """An export may state the currency once per journal: each line that leaves it blank is read in
+    the currency of its journal, exactly as when every line states it, so a foreign journal's lines
+    are never taken as the books' own currency."""
+    adapter, files, journal = ((_adapter(), _xero(), "General Ledger.txt") if source == "xero"
+                               else (_qbo_adapter(), _qbo(), "Journal.xlsx"))
+    blanked = [(n, _blank_repeated_currency(n, d) if n == journal else d) for n, d in files]
+
+    def line_currencies(base, upload):
+        (tmp_path / base).mkdir()
+        book = adapter.read(_set(tmp_path / base, upload), None)
+        return [(j.key, ln.currency) for j in book.journals for ln in j.lines]
+
+    stated = line_currencies("stated", files)
+    assert len({c for _, c in stated}) > 1, "the set holds a foreign journal"
+    assert line_currencies("blank", blanked) == stated
 
 
 def test_a_year_without_its_trial_balance_is_refused(tmp_path):
