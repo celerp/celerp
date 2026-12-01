@@ -71,13 +71,12 @@ from celerp.services.journal_accounts import (
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
     books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_total, require_line_amount, round_money,
-    split_to_base, to_base, to_decimal, to_stored_float,
+    split_to_base, to_base, to_decimal, to_float, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
-from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -2353,36 +2352,33 @@ async def profit_and_loss(
 
     balances = _build_balances(posted, date_from, date_to)
 
-    def _section(types: list[str]) -> list[dict]:
-        lines = []
+    def _section(types: list[str]) -> tuple[list[dict], Decimal]:
+        """The section's account lines and their exact total."""
+        lines, amounts = [], []
         for code in sorted(balances):
             acc = account_map.get(code)
             if not acc or acc.account_type not in types:
                 continue
             net = balances[code]
             # Revenue is credit-normal: net = debit - credit, so revenue = -net
-            amount = to_float(-net) if acc.account_type == "revenue" else to_float(net)
-            lines.append({"code": code, "name": acc.name, "account_type": acc.account_type, "amount": amount})
-        return lines
+            amount = -net if acc.account_type == "revenue" else net
+            amounts.append(amount)
+            lines.append({"code": code, "name": acc.name, "account_type": acc.account_type, "amount": to_float(amount)})
+        return lines, money_total(amounts)
 
-    revenue_lines = _section(["revenue"])
-    cogs_lines = _section(["cogs"])
-    expense_lines = _section(["expense"])
-
-    total_revenue = sum(l["amount"] for l in revenue_lines)
-    total_cogs = sum(l["amount"] for l in cogs_lines)
-    total_expenses = sum(l["amount"] for l in expense_lines)
+    revenue_lines, total_revenue = _section(["revenue"])
+    cogs_lines, total_cogs = _section(["cogs"])
+    expense_lines, total_expenses = _section(["expense"])
     gross_profit = total_revenue - total_cogs
-    net_profit = gross_profit - total_expenses
 
     return {
         "date_from": date_from,
         "date_to": date_to,
-        "revenue": {"lines": revenue_lines, "total": total_revenue},
-        "cogs": {"lines": cogs_lines, "total": total_cogs},
-        "gross_profit": gross_profit,
-        "expenses": {"lines": expense_lines, "total": total_expenses},
-        "net_profit": net_profit,
+        "revenue": {"lines": revenue_lines, "total": to_float(total_revenue)},
+        "cogs": {"lines": cogs_lines, "total": to_float(total_cogs)},
+        "gross_profit": to_float(gross_profit),
+        "expenses": {"lines": expense_lines, "total": to_float(total_expenses)},
+        "net_profit": to_float(gross_profit - total_expenses),
     }
 
 

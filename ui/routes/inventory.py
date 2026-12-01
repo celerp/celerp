@@ -5626,9 +5626,9 @@ def _virtual_total_cell(entity_id: str, field: str, row: dict, currency: str | N
             view = _cost_total_view(row, currency)
         else:
             paired = field[: -len("_total")]
-            total = to_float(row.get(paired) or 0) * float(row.get("quantity") or 0)
+            total = to_decimal(row.get(paired)) * to_decimal(row.get("quantity"))
             view = (Span(fmt_money(total, currency), cls="cell-money") if total != 0 else Span("--"),)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, ArithmeticError):
         view = (Span("--"),)
     safe_eid = entity_id.replace(":", "-")
     attrs = {"hx_swap_oob": "true"} if oob else {}

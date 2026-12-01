@@ -607,8 +607,8 @@ async def _check_unbalanced_jes(
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total_debit = sum(to_decimal(e.get("debit", 0) or 0) for e in entries)
-        total_credit = sum(to_decimal(e.get("credit", 0) or 0) for e in entries)
+        total_debit = money_total(e.get("debit") for e in entries)
+        total_credit = money_total(e.get("credit") for e in entries)
         if abs(total_debit - total_credit) >= Decimal("0.01"):
             unbalanced.append({
                 "entity_id": je.entity_id,

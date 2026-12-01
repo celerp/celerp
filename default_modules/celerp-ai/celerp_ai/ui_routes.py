@@ -1903,7 +1903,7 @@ def _job_bubble(job: dict, conversation_id: str, lang: str = "en") -> FT:
     """
     job_id = str(job.get("id", ""))
     status = job.get("status")
-    ok, failed, total = _job_counts(job)
+    ok, failed, files = _job_counts(job)
     dom_id = f"ai-job-{job_id}"
     if status == "failed":
         return Div(
@@ -1919,27 +1919,27 @@ def _job_bubble(job: dict, conversation_id: str, lang: str = "en") -> FT:
         # Stopped by its user, or left by a runner that is gone: either continues.
         said = "ai.job_stopped" if status == "cancelled" else "ai.job_interrupted"
         return Div(
-            Div(t(said, lang, done=done, total=total), cls="ai-job__text"),
+            Div(t(said, lang, done=done, total=files), cls="ai-job__text"),
             _job_button(job_id, "resume", t("btn.continue", lang), conversation_id, target=dom_id),
             id=dom_id, cls="ai-msg ai-msg--ai ai-job", data_job_id=job_id,
         )
     if status == "completed":
         delay = 0
     else:
-        delay = 1 if total and done >= total else 5
-    pct = round(done / total * 100) if total else 0
+        delay = 1 if files and done >= files else 5
+    pct = round(done / files * 100) if files else 0
     stop = [] if status == "completed" else [
         _job_button(job_id, "cancel", t("ai.stop", lang), conversation_id, target=dom_id)]
     return _pending_bubble(
         f"/ai/proposals-ui?conversation={conversation_id}&job={job_id}", delay,
-        Div(t("ai.job_reading", lang, done=done, total=total), cls="ai-job__text"),
+        Div(t("ai.job_reading", lang, done=done, total=files), cls="ai-job__text"),
         Div(Div(cls="ai-job__bar", style=f"width:{pct}%"), cls="ai-job__track"),
         P(t("ai.job_reading_hint", lang), cls="ai-job__hint"),
         *stop,
         cls="ai-msg ai-msg--ai ai-job", also_on="celerp:job-done", method="post",
         id=dom_id,
         data_job_id=job_id,
-        data_total=str(total),
+        data_total=str(files),
         data_text=t("ai.job_reading", lang, done="{done}", total="{total}"),
     )
 

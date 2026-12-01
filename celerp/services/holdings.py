@@ -35,8 +35,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
-from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, round_money, round_rate, to_decimal)
-from celerp.services.money import money_total, to_float
+from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, money_total,
+                                   round_money, round_rate, to_decimal, to_float)
 
 
 def _dec(value: object) -> Decimal | None:

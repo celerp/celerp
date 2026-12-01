@@ -303,10 +303,9 @@ def _item(eid: str, unit: str, reorder_qty=None, **extra) -> dict:
 def _send_to_reads(items: dict, units=_UNITS):
     get_item = AsyncMock(side_effect=lambda token, eid: items[eid]) if isinstance(items, dict) else items
     get_units = AsyncMock(return_value=units) if isinstance(units, list) else units
-    return (patch("ui.api_client.get_item", new=get_item),
-            patch("ui.api_client.get_units", new=get_units),
-            patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_doc", new=AsyncMock(return_value=_PO)))
+    return patch.multiple("ui.api_client", get_item=get_item, get_units=get_units,
+                          get_document_taxes=AsyncMock(return_value=[]), get_doc=AsyncMock(return_value=_PO),
+                          get_company=AsyncMock(return_value={"currency": "USD"}))
 
 
 async def _send_to(doc_type: str, ids: list[str], target: str = ""):
@@ -319,8 +318,8 @@ async def test_reorder_refuses_items_without_reorder_quantity():
     items = {"item:a": _item("item:a", "piece", 5), "item:b": _item("item:b", "piece")}
     for target in ("", "doc:PO-1"):
         create, patch_doc = AsyncMock(return_value={"id": "doc:PO-9"}), AsyncMock(return_value={})
-        a, b, c, d = _send_to_reads(items)
-        with a, b, c, d, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
+        reads = _send_to_reads(items)
+        with reads, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
             r = await _send_to("purchase_order", ["item:a", "item:b"], target)
         body = html.unescape(r.text)
         assert (target, t("inv.reorder_needs_quantity", items="B") in body) == (target, True), body
@@ -331,8 +330,8 @@ async def test_reorder_refuses_items_without_reorder_quantity():
 async def test_reorder_uses_the_api_unit_rule():
     """A unit in the company list with no decimals key is whole units, as the API reads it."""
     from ui.routes.documents import _reorder_lines_from_inventory
-    a, b, c, d = _send_to_reads({"item:a": _item("item:a", "bag", 2.5)})
-    with a, b, c, d:
+    reads = _send_to_reads({"item:a": _item("item:a", "bag", 2.5)})
+    with reads:
         lines = await _reorder_lines_from_inventory("tok", ["item:a"])
     assert lines[0]["quantity"] == 3
 
@@ -346,8 +345,8 @@ async def test_reorder_lines_pass_the_api_quantity_rule():
     for unit in ("piece", "kg", "bag", "unknown-unit", "service"):
         for reorder_qty in (None, 0.3, 5):
             item = _item("item:q", unit, reorder_qty)
-            a, b, c, d = _send_to_reads({"item:q": item})
-            with a, b, c, d:
+            reads = _send_to_reads({"item:q": item})
+            with reads:
                 try:
                     lines = await _reorder_lines_from_inventory("tok", ["item:q"])
                 except APIError as e:
@@ -366,14 +365,14 @@ async def test_reorder_shows_a_failed_read_and_creates_nothing():
     for which, failing in failing_reads:
         for target in ("", "doc:PO-1"):
             create, patch_doc = AsyncMock(return_value={"id": "doc:PO-9"}), AsyncMock(return_value={})
-            a, b, c, d = _send_to_reads(failing if which == "item" else items, failing if which == "units" else _UNITS)
-            with a, b, c, d, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
+            reads = _send_to_reads(failing if which == "item" else items, failing if which == "units" else _UNITS)
+            with reads, patch("ui.api_client.create_doc", new=create), patch("ui.api_client.patch_doc", new=patch_doc):
                 r = await _send_to("purchase_order", ["item:a"], target)
             assert (which, target, "could not be read." in html.unescape(r.text)) == (which, target, True), r.text
             create.assert_not_called()
             patch_doc.assert_not_called()
-    a, b, c, d = _send_to_reads(items, AsyncMock(side_effect=APIError(401, "Session expired")))
-    with a, b, c, d:
+    reads = _send_to_reads(items, AsyncMock(side_effect=APIError(401, "Session expired")))
+    with reads:
         r = await _send_to("purchase_order", ["item:a"], "doc:PO-1")
     assert _signed_out(r), (r.status_code, dict(r.headers))
 
@@ -383,8 +382,8 @@ async def test_line_builder_shows_a_failed_item_read():
     failing = AsyncMock(side_effect=APIError(500, "Item could not be read."))
     for doc_type in ("invoice", "list", "memo", "purchase_order"):
         create_doc, create_list = AsyncMock(return_value={"id": "doc:X"}), AsyncMock(return_value={"id": "list:X"})
-        a, b, c, d = _send_to_reads(failing)
-        with a, b, c, d, patch("ui.api_client.create_doc", new=create_doc), \
+        reads = _send_to_reads(failing)
+        with reads, patch("ui.api_client.create_doc", new=create_doc), \
                 patch("ui.api_client.create_list", new=create_list):
             r = await _send_to(doc_type, ["item:a"])
         assert (doc_type, "Item could not be read." in html.unescape(r.text)) == (doc_type, True), r.text

@@ -224,7 +224,7 @@ def engine_movements(asset: dict, movements: list[dict], currency: str) -> list:
         else:
             left = Decimal(int(new.get("life_months") or 0) - max(month_index(on) - (start or month_index(on)), 0))
         cost = sum(by_day.get(d, Decimal(0)) for d in by_day if d <= m["effective_date"])
-        cost += sum(to_decimal(d["amounts"].get("cost")) for d in disposals if d["effective_date"] <= m["effective_date"])
+        cost += money_total(d["amounts"].get("cost") for d in disposals if d["effective_date"] <= m["effective_date"])
         if first is not None:
             cost += totals["cost"]
         out.append(EstimateChange(on, max(left, Decimal(0)), round_money(cost * to_decimal(new["residual_percent"]) / 100,

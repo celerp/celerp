@@ -20,7 +20,7 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.money import document_line_amount, round_money, to_decimal, to_float
+from celerp.services.money import document_line_amount, money_total, round_money, to_decimal, to_float
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
 
@@ -338,8 +338,8 @@ async def sales_report(
                 "gross_profit": gp,
             })
 
-    total_revenue = sum(l["total_revenue"] for l in lines)
-    total_cost = sum(l.get("total_cost", 0) for l in lines)
+    total_revenue = money_total(l["total_revenue"] for l in lines)
+    total_cost = money_total(l.get("total_cost") for l in lines)
 
     return {
         "group_by": group_by,
@@ -347,9 +347,9 @@ async def sales_report(
         "date_from": date_from,
         "date_to": date_to,
         "lines": lines,
-        "total_revenue": total_revenue,
-        "total_cost": total_cost,
-        "gross_profit": total_revenue - total_cost,
+        "total_revenue": to_float(total_revenue),
+        "total_cost": to_float(total_cost),
+        "gross_profit": to_float(total_revenue - total_cost),
     }
 
 
@@ -492,7 +492,7 @@ async def purchases_report(
             for key in sorted(data)
         ]
 
-    total_spend = sum(l["total_spend"] for l in lines)
+    total_spend = money_total(l["total_spend"] for l in lines)
 
     return {
         "group_by": group_by,

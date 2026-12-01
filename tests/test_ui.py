@@ -13404,7 +13404,7 @@ class TestReorderPurchaseLineConversion:
         item = {"entity_id": "item:x", "sku": "W", "name": "Widget", "sell_by": "piece",
                 "purchase_unit": "box", "purchase_conversion_factor": 12,
                 "reorder_qty": 24, "cost_price": 10}
-        line = _reorder_po_line(item, unit_decimals=0)
+        line = _reorder_po_line(item, "USD", unit_decimals=0)
         assert line["quantity"] == 2          # 24 sell / 12 = 2 boxes
         assert line["unit_price"] == 120       # cost 10/sell-unit x 12 = 120/box
         assert line["unit"] == "box"
@@ -13416,7 +13416,7 @@ class TestReorderPurchaseLineConversion:
     def test_reorder_po_line_blank_when_unset(self):
         from ui.routes.documents import _reorder_po_line
         line = _reorder_po_line({"entity_id": "item:y", "sku": "Z", "name": "Z",
-                                 "purchase_conversion_factor": 12, "cost_price": 10}, unit_decimals=0)
+                                 "purchase_conversion_factor": 12, "cost_price": 10}, "USD", unit_decimals=0)
         assert line["quantity"] == 0  # never fabricated; placeholder shows the suggestion
 
     @pytest.mark.asyncio

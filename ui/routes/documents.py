@@ -43,7 +43,8 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import currency_dp, document_line_amount, money_total, rate_dp, round_money, to_decimal, to_float
+from celerp.services.money import (currency_dp, document_line_amount, money_total, rate_dp, round_money, round_rate,
+                                   to_decimal, to_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
                                 matching_tax, set_new_line_taxes, tax_entries, tax_text, taxes_for, unreadable_tax)
@@ -1636,7 +1637,7 @@ def _to_purchase_qty(sell_qty: float, factor: float, decimals: int | None) -> fl
     return math.ceil(raw * q) / q
 
 
-def _reorder_po_line(item: dict, unit_decimals: int | None = None) -> dict:
+def _reorder_po_line(item: dict, currency: str, unit_decimals: int | None = None) -> dict:
     """Map an inventory item to a purchase-order line for reordering.
 
     Purchase-side (mirrors _line_items_from_inventory but for buying):
@@ -1671,7 +1672,7 @@ def _reorder_po_line(item: dict, unit_decimals: int | None = None) -> dict:
         "description": f"{sku} - {name}" if sku else name,
         "quantity": qty,
         # cost per purchase unit; unpriced when the goods cost is not known
-        **({} if cost is None else {"unit_price": round(cost * factor, 4)}),
+        **({} if cost is None else {"unit_price": to_float(round_rate(to_decimal(cost) * to_decimal(factor), currency))}),
         "unit": unit,
         "sell_by": unit,
         "sku": sku,
@@ -1694,13 +1695,14 @@ async def _reorder_lines_from_inventory(token: str, entity_ids: list[str], doc_t
     a unit the API refuses a zero quantity for, naming each such item: nothing is created.
     """
     line_taxes = await _new_line_taxes(token, doc_type, doc)
+    currency = (doc or {}).get("currency") or (await _get_company(token)).get("currency") or "USD"
     unit_map = build_unit_map(await api.get_units(token))
     lines, unset = [], []
     for eid in entity_ids:
         item = await api.get_item(token, eid)
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
         decimals = unit_decimals(pu, unit_map)
-        line = _reorder_po_line(item, unit_decimals=decimals)
+        line = _reorder_po_line(item, currency, unit_decimals=decimals)
         if not line["quantity"] and decimals is not None:
             unset.append(item.get("sku") or item.get("name") or eid)
         set_new_line_taxes(line, line_taxes)
@@ -4381,8 +4383,8 @@ def setup_routes(app):
 
         # Summary cards
         active_payments = [p for p in payments_list if p["status"] == "active"]
-        total_received = sum(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
-        total_sent = sum(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
+        total_received = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
+        total_sent = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
 
         # Build tabs
         tab_cls = lambda t: f"category-tab {'category-tab--active' if tab == t else ''}"
@@ -8489,12 +8491,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     # carrying more than currency-precision decimals (e.g. 15.285) never leaves a sub-cent residue
     # that surfaces as a phantom "discount". A line's net amount is the one every document total
     # charges it (document_line_amount).
-    def _li_gross(li: dict) -> float:
-        return float(round_money(
-            to_decimal(li.get("quantity", 0) or 0) * to_decimal(li.get("unit_price", 0) or 0), currency))
+    def _li_gross(li: dict) -> Decimal:
+        return round_money(to_decimal(li.get("quantity", 0)) * to_decimal(li.get("unit_price", 0)), currency)
 
-    def _li_net(li: dict) -> float:
-        return to_float(document_line_amount(li, currency) or to_decimal(0))
+    def _li_net(li: dict) -> Decimal:
+        return document_line_amount(li, currency) or to_decimal(0)
 
     if is_editable:
         def _sku_input(val: str = "", entity_id: str = "", barcode: str = "") -> FT:
@@ -11529,19 +11530,19 @@ async function celerpCsvImport(input, entityId) {
 
     # --- Totals ---
 
-    subtotal = to_float(subtotal_value or 0) or sum(_li_net(li) for li in line_items)
+    subtotal = to_decimal(subtotal_value) or money_total(_li_net(li) for li in line_items)
     # A discount only exists where a line actually carries a discount_pct. Summing per discounted
     # line (never gross_subtotal - subtotal) keeps rounding residue on plain lines out of the figure.
-    line_discount = sum(_li_gross(li) - _li_net(li) for li in line_items if float(li.get("discount_pct") or 0))
+    line_discount = money_total(_li_gross(li) - _li_net(li) for li in line_items if to_decimal(li.get("discount_pct")))
     gross_subtotal = subtotal + line_discount
     # Every money figure below is the stored one the document calculation produced (header discount
     # applied to the taxable base before tax, shipping in the total); the page only lays them out.
-    tax_amount = to_float(tax_value or 0)
-    shipping = float(doc.get("shipping") or 0)
+    tax_amount = to_decimal(tax_value)
+    shipping = to_decimal(doc.get("shipping"))
     discount_raw = to_float(doc.get("discount") or 0)
     discount_type = doc.get("discount_type") or "flat"
-    discount = to_float(discount_value or 0)
-    total_amount = (to_float(total_value) if total_value not in (None, "")
+    discount = to_decimal(discount_value)
+    total_amount = (to_decimal(total_value) if total_value not in (None, "")
                     else subtotal - discount + tax_amount + shipping)
 
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, can_edit_lines)
@@ -11582,7 +11583,7 @@ async function celerpCsvImport(input, entityId) {
             cls="total-row total-row--final"),
         # Conversion note: shown only when doc currency differs from company base currency
         *([Div(
-            Span(t("documents.conversion_note", amount=fmt_money(total_amount * float(doc.get('conversion_rate') or 1), company_currency), rate=doc.get('conversion_rate'), base=company_currency, currency=currency), cls="total-label total-label--conversion"),
+            Span(t("documents.conversion_note", amount=fmt_money(total_amount * to_decimal(doc.get('conversion_rate') or 1), company_currency), rate=doc.get('conversion_rate'), base=company_currency, currency=currency), cls="total-label total-label--conversion"),
             cls="total-row total-row--conversion",
         )] if currency != company_currency and doc.get("conversion_rate") else []),
         # Header-discount state (read by celerpUpdateTotals) + the inline editor popover. An anchored

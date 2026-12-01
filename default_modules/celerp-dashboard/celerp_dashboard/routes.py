@@ -45,7 +45,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         return [d for d in docs if d.state.get("doc_type") == doc_type and is_awaiting_payment(doc_type, d.state.get("status"))]
 
     def _balance(rows: list[Projection]) -> float:
-        return to_float(sum(outstanding_balance(d.state) or 0 for d in rows))
+        return to_float(money_total(outstanding_balance(d.state) for d in rows))
 
     ar_docs = _owed("invoice")
     overdue_docs = [d for d in ar_docs if is_overdue_document(d.state, now)]

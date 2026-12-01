@@ -43,7 +43,8 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import allocate_pro_rata, money_total, round_basis, to_decimal, to_float, to_stored_float
+from celerp.services.money import (allocate_pro_rata, money_number, money_total, round_basis, to_decimal, to_float,
+                                   to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
@@ -58,7 +59,6 @@ from celerp.services.lot_origin import (
 from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float, unread_number_code
 from celerp.services.item_erasure import erased_from_connector
 from celerp.services.field_schema import AMOUNT_ITEM_KEYS, reject_system_item_fields
-from celerp.services.money import money_number, to_stored_float, unit_price_from_total, unstorable_refusal
 from celerp.services.peer_import import SourceRevision
 from celerp.services.line_measures import check_sell_qty_fits_unit, validate_default_sell_qty
 from celerp.services.permissions import role_has_permission
@@ -341,10 +341,10 @@ def cost_written_back(state: dict, typed: str, *, opened: str, now: str, per_uni
     if per_unit and not qty:
         raise CostNeedsQuantity()
     total = round_basis(value * Decimal(repr(qty)) if per_unit else value)
-    landed = round_basis(sum(to_float(v or 0) for v in (state.get("landed_costs") or {}).values()))
+    landed = money_total((state.get("landed_costs") or {}).values())
     if total < landed:
-        raise CostTotalBelowLanded(landed)
-    return {"cost_total": {"new": round_basis(total - landed)}}
+        raise CostTotalBelowLanded(round_basis(landed))
+    return {"cost_total": {"new": round_basis(to_decimal(total) - landed)}}
 
 
 def recipe_standard_unit_cost(state: dict) -> float | None:
@@ -451,9 +451,10 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
     pools = {k: to_float(v or 0) for k, v in (state.get("landed_costs") or {}).items()}
     divided = {k for k in pools if landed_of is None or k.partition("::")[0] == landed_of}
     named = landed_part or {}
-    rest_landed = {k: (round_basis(v - min(v, max(to_float(named[k]), 0.0))) if k in named else kept(v))
+    rest_landed = {k: (round_basis(to_decimal(v) - min(to_decimal(v), max(to_decimal(named[k]), Decimal(0))))
+                       if k in named else kept(v))
                    if k in divided else v for k, v in pools.items()}
-    part_landed = {k: round_basis(v - rest_landed[k]) for k, v in pools.items() if k in divided}
+    part_landed = {k: round_basis(to_decimal(v) - to_decimal(rest_landed[k])) for k, v in pools.items() if k in divided}
     basis, known = goods_basis(state), goods_cost_known(state)
     if basis is None:
         return CostCarve(None, part_landed, None, rest_landed, known)
@@ -3901,9 +3902,9 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
                            {entity_id: patched})
     except CostRestatementConflict as exc:
         return _refused("cost_not_carried", exc), None
-    landed = sum(to_float(v or 0) for v in ((stored.state or {}).get("landed_costs") or {}).values())
+    landed = money_total(((stored.state or {}).get("landed_costs") or {}).values())
     return None, {"old": exported_cost_text(stored.state or {}),
-                  "new": cost_text(round_basis(cost_change["cost_total"]["new"] + landed))}
+                  "new": cost_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed))}
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:

@@ -39,6 +39,7 @@ import copy
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
@@ -57,7 +58,8 @@ from celerp.routers.auth import limiter as _limiter
 from celerp.services.auth import (
     AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user,
 )
-from celerp.services.money import money_number, typed_float
+from celerp.services.money import (currency_dp, money_number, money_text, money_total, round_money, to_decimal, to_float,
+                                   typed_float)
 from celerp.services.permissions import get_current_company_settings, require_permission
 from ui.i18n import kept, read_kept, refusal_text, t
 from ui.components.encode import inert_media_type
@@ -1643,8 +1645,9 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
     else:
         warnings.append(t("ai.receipt_no_vendor"))
 
+    currency = str(extraction.get("currency") or "").strip().upper()
+    currency = currency if len(currency) == 3 and currency.isalpha() else ""
     line_items: list[dict] = []
-    subtotal = 0.0
     for raw in extraction.get("line_items") or []:
         if not isinstance(raw, dict):
             continue
@@ -1657,28 +1660,28 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
         line = {
             "name": description, "description": description,
             "quantity": quantity, "unit_price": unit_price,
-            "line_total": round(quantity * unit_price, 2),
+            "line_total": to_float(round_money(to_decimal(quantity) * to_decimal(unit_price), currency)),
         }
         item_id = await lookups.item_id(description)
         if item_id:
             line["item_id"] = item_id
         line_items.append(line)
-        subtotal += quantity * unit_price
-    subtotal = round(subtotal, 2)
+    subtotal = money_total((to_decimal(li["quantity"]) * to_decimal(li["unit_price"]) for li in line_items), currency)
     if not line_items:
         warnings.append(t("ai.receipt_no_lines"))
 
     tax = _num(extraction.get("tax")) or 0.0
     total = _num(extraction.get("total"))
+    lines_total = round_money(subtotal + to_decimal(tax), currency)
     if total is None:
-        total = round(subtotal + tax, 2)
+        total = to_float(lines_total)
         warnings.append(t("ai.receipt_no_total"))
-    elif line_items and abs(subtotal + tax - total) > 0.01:
+    elif line_items and abs(lines_total - to_decimal(total)) > Decimal(1).scaleb(-currency_dp(currency)):
         warnings.append(t(
-            "ai.receipt_total_mismatch", lines_total=f"{subtotal + tax:.2f}", total=f"{total:.2f}",
+            "ai.receipt_total_mismatch", lines_total=money_text(lines_total, currency), total=money_text(total, currency),
         ))
     if not line_items and total:
-        subtotal = round(total - tax, 2)
+        subtotal = round_money(to_decimal(total) - to_decimal(tax), currency)
 
     issue_date = _iso_date(extraction.get("date"))
     if issue_date is None:
@@ -1693,13 +1696,12 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
         "contact_id": contact_id,
         "issue_date": issue_date,
         "line_items": line_items,
-        "subtotal": subtotal,
+        "subtotal": to_float(subtotal),
         "tax": tax,
         "total": total,
         "notes": notes,
     }
-    currency = str(extraction.get("currency") or "").strip().upper()
-    if len(currency) == 3 and currency.isalpha():
+    if currency:
         body["currency"] = currency
     body = {k: v for k, v in body.items() if v is not None}
 
@@ -1716,7 +1718,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
         title=t("ai.receipt_create_bill", label=label), warnings=warnings, file_id=file_id, now=now,
         bindings=bindings,
     ))
-    amount = f"{total:.2f} {currency}".strip()
+    amount = f"{money_text(total, currency)} {currency}".strip()
     summary = t("ai.receipt_summary_one" if len(line_items) == 1 else "ai.receipt_summary",
                 filename=filename, label=label, amount=amount, count=len(line_items))
     if vendor_unlinked:

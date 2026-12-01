@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from celerp.accounting_roles import (
     CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD)
-from celerp.services.money import round_basis, to_decimal, to_float
+from celerp.services.money import money_total, round_basis, to_decimal, to_float
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
 
@@ -365,9 +365,9 @@ def _recompute_cost(current: dict) -> None:
             return  # item has no cost set at all
         else:
             current["cost_base"] = 0.0
-    base = to_float(current.get("cost_base") or 0)
-    current["cost_landed"] = round_basis(sum(to_float(v or 0) for v in pools.values()))
-    current["cost_total"] = round_basis(base + current["cost_landed"])
+    landed = money_total(pools.values())
+    current["cost_landed"] = round_basis(landed)
+    current["cost_total"] = round_basis(to_decimal(current.get("cost_base")) + landed)
     current.pop("cost_price", None)  # always derived from cost_total at read time (flatten_item)
 
 

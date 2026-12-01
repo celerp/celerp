@@ -2031,7 +2031,7 @@ async def create_for_imported_document(
     `suffix`.
     """
     suffix = suffix or _IMPORTED_DOC_SUFFIX[doc_type]
-    gap = sum(to_decimal(e.get("debit")) for e in entries) - sum(to_decimal(e.get("credit")) for e in entries)
+    gap = money_total(e.get("debit") for e in entries) - money_total(e.get("credit") for e in entries)
     party = {"account": party_account, "debit": to_stored_float(max(-gap, _Dec(0))),
              "credit": to_stored_float(max(gap, _Dec(0)))}
     if contact_id:
@@ -4683,7 +4683,7 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
             continue
         from_state = (rows[from_doc].state or {}) if from_doc in rows else {}
         from_number = from_state.get("doc_number") or from_state.get("ref_id") or from_doc
-        amount = to_stored_float(round_money(sum(c.amount for c in claims), currency))
+        amount = to_stored_float(money_total((c.amount for c in claims), currency))
         skus = sorted({str((rows[c.lot_id].state or {}).get("sku") or "") for c in claims if c.lot_id in rows})
         if post:
             await _emit_auto_posted_je(

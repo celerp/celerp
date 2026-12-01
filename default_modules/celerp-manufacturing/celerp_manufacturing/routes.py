@@ -58,7 +58,8 @@ from .expansion import expand_recipe, explode_demand, for_product, mfg_idem_key,
 from . import movements
 from .labor import apply_labor_providers
 from .search import search_orders
-from celerp.services.money import to_float
+from celerp.services.account_roles import current_settings
+from celerp.services.money import books_currency, round_money, round_rate, to_decimal, to_float
 
 # Every endpoint, reads included, requires manage_manufacturing: work orders carry costs.
 router = APIRouter(
@@ -798,6 +799,7 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     )).scalars().all()
 
     free, held = _stock_by_product(states)
+    currency = books_currency(await current_settings(session, company_id))
     agg: dict[str, dict] = {}
     for doc, item_id, qty in await _open_demand(session, company_id, states, docs):
         if not is_manufacturable(states.get(item_id)):
@@ -839,7 +841,7 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         _peg(plan)
         to_make_qty = plan["to_make"]
         recipe = ist.get("recipe") or {}
-        unit_cost = to_float(recipe.get("unit_cost") or 0)
+        unit_cost = to_decimal(recipe.get("unit_cost"))
         try:
             hours_per_unit = labor_hours(recipe, hours_per_day) / output_quantity(recipe)
         except RecipeError:
@@ -850,8 +852,8 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
             "demand": row["demand"], "on_hand": plan["on_hand"], "in_progress": plan["in_progress"],
             "to_make": to_make_qty,
             "doc_count": len(docs_list), "docs": docs_list,
-            "est_unit_cost": round(unit_cost, 4),
-            "est_cost": round(unit_cost * to_make_qty, 2),
+            "est_unit_cost": to_float(round_rate(unit_cost, currency)),
+            "est_cost": to_float(round_money(unit_cost * to_decimal(to_make_qty), currency)),
             "est_hours": None if hours_per_unit is None else round(hours_per_unit * to_make_qty, 2),
         })
     items.sort(key=lambda r: (r["due"] is not None, r["due"] or "", (r["sku"] or r["name"] or "")))

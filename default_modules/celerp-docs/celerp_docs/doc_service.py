@@ -1,6 +1,7 @@
-from celerp.services.money import to_float
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
+
+from celerp.services.money import money_total, to_float
 
 
 def _f(v, default: float = 0.0) -> float:
@@ -992,7 +993,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 })
 
             shipping_total = _amt(
-                sum(to_decimal(x.get("total") or 0) for x in order.get("shipping_lines", [])),
+                money_total(x.get("total") for x in order.get("shipping_lines", [])),
                 currency,
             )
             tax_total = _amt(order.get("total_tax"), currency)

@@ -1706,12 +1706,12 @@ async def move_lot_accounts(session: AsyncSession, company_id, item_ids: list[st
     return await _move_lots(session, company_id, chosen, _request_id(item_ids, code), code, key, actor_id)
 
 
-def _matching_summary(lots: list[dict]) -> dict:
-    """How many lots match, their value, and the selection: a fingerprint of each lot and
-    its version with the total value, which changes when any lot leaves, joins or changes."""
-    value = round(sum(lot["value"] for lot in lots), 2)
-    selection = _hash("\n".join([*sorted(f"{lot['item_id']}:{lot['version']}" for lot in lots), f"{value:.2f}"]))
-    return {"count": len(lots), "value": value, "selection": selection}
+def _matching_summary(lots: list[dict], currency: str) -> dict:
+    """How many lots match, their value in ``currency``, and the selection: a fingerprint of each
+    lot and its version with the total value, which changes when any lot leaves, joins or changes."""
+    value = money_total((lot["value"] for lot in lots), currency)
+    selection = _hash("\n".join([*sorted(f"{lot['item_id']}:{lot['version']}" for lot in lots), str(value)]))
+    return {"count": len(lots), "value": to_float(value), "selection": selection}
 
 
 async def move_matching_lots(session: AsyncSession, company_id, account: str | None, q: str | None,
@@ -1728,11 +1728,12 @@ async def move_matching_lots(session: AsyncSession, company_id, account: str | N
 
     async def matching() -> list[str]:
         settings = await current_settings(session, company_id)
-        lots = await older_stock_lots(session, company_id, settings.get("currency", "USD"), account, q)
+        currency = settings.get("currency", "USD")
+        lots = await older_stock_lots(session, company_id, currency, account, q)
         if len(lots) > MAX_MOVE:
             raise _refused(422, "older_stock.move.too_many", f"Move at most {MAX_MOVE} lots at a time.",
                            limit=MAX_MOVE)
-        now = _matching_summary(lots)
+        now = _matching_summary(lots, currency)
         if now["selection"] != selection:
             raise _refused(409, "older_stock.move.changed",
                            f"The matching lots changed since the list was shown, so nothing was moved. "
@@ -2204,7 +2205,7 @@ async def older_stock_view(session: AsyncSession, company_id, account: str | Non
              "corrections": await _corrections_page(session, company_id, offsets.get("corrections", 0), limit)}
     return {**{name: page for name, (page, _) in lists.items()},
             "totals": {name: total for name, (_, total) in lists.items()}, "limit": limit,
-            "matching": _matching_summary(lots),
+            "matching": _matching_summary(lots, currency),
             "summary": sorted(summary.values(), key=lambda r: r["account"]),
             "accounts": sorted({lot["account"] for lot in held if lot["account"]}),
             "failed": await failed_placement(session, company_id),
