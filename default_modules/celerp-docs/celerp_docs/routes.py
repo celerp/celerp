@@ -6827,12 +6827,12 @@ def _line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]
             by_line = added.setdefault(x["item_id"], {})
             index = received_line_index(lines, x)
             qty, cost = by_line.get(index, (0.0, 0.0))
-            by_line[index] = (qty + float(x["lot_quantity_added"]), round_basis(to_decimal(cost) + to_decimal(x["lot_cost_added"])))
+            by_line[index] = (qty + float(x["lot_quantity_added"]), round_basis(to_decimal(cost) + to_decimal(x["lot_cost_added"]), refuse=False))
     for x in doc.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in added and "lot_quantity_taken" in x:
             _take_off_lines(added[lot], float(x["lot_quantity_taken"]), to_float(x["lot_cost_taken"] or 0),
                             x.get("source_line_index"))
-    return {lot: {index: (max(0.0, round_basis(qty)), max(0.0, round_basis(cost)))
+    return {lot: {index: (max(0.0, round_basis(qty, refuse=False)), max(0.0, round_basis(cost, refuse=False)))
                   for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
 
 
@@ -6849,14 +6849,14 @@ def _take_off_lines(by_line: dict[int | None, tuple[float, float]], units: float
         if take <= 1e-12:
             continue
         by_line[index] = (qty - take, round_basis(to_decimal(line_cost) - (
-            to_decimal(cost) * to_decimal(take) / to_decimal(units) if units > 1e-12 else 0)))
+            to_decimal(cost) * to_decimal(take) / to_decimal(units) if units > 1e-12 else 0), refuse=False))
         left -= take
 
 
 def _lot_additions(doc: dict) -> dict[str, tuple[float, float]]:
     """Lot id -> (stock quantity, cost) the document's receipts added to lots already on hand
     and that is still there: what came in, less what went back (_line_additions, all lines)."""
-    return {lot: (round_basis(sum(qty for qty, _ in by_line.values())), round_basis(money_total(c for _, c in by_line.values())))
+    return {lot: (round_basis(sum(qty for qty, _ in by_line.values()), refuse=False), round_basis(money_total(c for _, c in by_line.values()), refuse=False))
             for lot, by_line in _line_additions(doc).items()}
 
 
@@ -13001,7 +13001,7 @@ def _shipped_unit_cost(lot: dict) -> float:
     from celerp.services import auto_je
 
     quantity = float(lot.get("quantity") or 0)
-    return round_basis(auto_je.lot_cost_of_sale(lot) / to_decimal(quantity) if quantity > 0 else lot.get("cost_price"))
+    return round_basis(auto_je.lot_cost_of_sale(lot) / to_decimal(quantity) if quantity > 0 else lot.get("cost_price"), refuse=False)
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
@@ -13573,7 +13573,7 @@ async def _units_gone_since_receipt(session: AsyncSession, company_id, entity_id
         elif units_moved < 0 or lot in born_since:
             plain[root] -= units_moved  # units split off into a lot of the lineage are still held
     gone = {lot: plain[lot] + sum(max(0.0, units) for units in paired[lot].values()) for lot in lots}
-    return {lot: max(0.0, round_basis(units)) for lot, units in gone.items()}, split
+    return {lot: max(0.0, round_basis(units, refuse=False)) for lot, units in gone.items()}, split
 
 
 async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id: str, doc: dict) -> dict:
@@ -14848,7 +14848,7 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
             metadata_={"audit_id": entity_id},
         )
         l["prior_qty"] = live
-        l["adjustment_unit_cost"] = round_basis(auto_je.lot_unit_cost(after))
+        l["adjustment_unit_cost"] = round_basis(auto_je.lot_unit_cost(after), refuse=False)
         l["adjusted"] = True
         adjusted += 1
     await auto_je.create_for_audit_adjustment(
@@ -15182,7 +15182,7 @@ async def write_off_stock(
         if item is None or item.entity_type != "item" or (item.state.get("status") or "available") != "available":
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
-        unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state)))
+        unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state), refuse=False))
         prepared.append((l, item, float(l.get("qty_out"))))
     # Aggregate availability: the same item can appear on several lines (two destination accounts), so
     # validate the SUM of its write-off quantities against live stock, not each line on its own.

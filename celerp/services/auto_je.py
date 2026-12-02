@@ -421,7 +421,7 @@ def _span_line_lots(
     draws, short_qty = plan_line_draws(needed, own=own, primary=primary, free=free,
                                        method=method, remaining=remaining)
     units = [lot_unit_cost(lot["state"]) for lot, _take, _is_full in draws]
-    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit),
+    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit, refuse=False),
             "state": lot["state"]} for (lot, take, _is_full), unit in zip(draws, units)]
     amount = sum((to_decimal(take) * unit for (_lot, take, _is_full), unit in zip(draws, units)), _Dec(0))
     return out, short_qty, amount
@@ -527,12 +527,12 @@ async def compute_doc_cogs(
                 pool[0], pool[1], line_items, index, proj, line_qty,
                 resolve_pick_method(state, settings), remaining)
         elif span_lots and line_qty > free + 1e-9:
-            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": round_basis(unit_cost),
+            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": round_basis(unit_cost, refuse=False),
                      "state": state}] if free > 1e-9 else []
             provisional_qty = line_qty - free
             amount = unit_cost * to_decimal(free)
         else:
-            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": round_basis(unit_cost),
+            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": round_basis(unit_cost, refuse=False),
                      "state": state}]
             provisional_qty = 0.0
             amount = unit_cost * to_decimal(line_qty)

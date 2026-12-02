@@ -42,16 +42,21 @@ _MoneyInput = Union[float, str, int, Decimal, None]
 BASIS_DP: int = 10
 
 
-def round_basis(v: _MoneyInput) -> float:
+def round_basis(v: _MoneyInput, *, refuse: bool = True) -> float:
     """An internal cost basis rounded to BASIS_DP as a Decimal (round_places), then the float
     that stores it: the value is never made a float before it is rounded. The one storage
     check of a cost the books carry: the float must keep the figure to the minor unit of every
     currency, so a lot's value never changes by a cent on its way into storage and the journal
     booked beside it stays equal to the stock. A figure it would not keep (more significant
-    digits than a float holds) is refused by name (unstorable_refusal), never stored short."""
+    digits than a float holds) is refused by name (unstorable_refusal), never stored short.
+
+    ``refuse=False`` rounds without the check, for a figure that is no stored value of a lot:
+    a unit cost or quantity worked out from one, a figure shown, and a projection, which a
+    rebuild replays over history as it was written (the live write checks the value the
+    projection forms: lot_origin.value_boundary)."""
     d = round_places(v, BASIS_DP)
     stored = float(d)
-    if d.is_finite() and (back := to_decimal(stored)) != d and any(
+    if refuse and d.is_finite() and (back := to_decimal(stored)) != d and any(
             round_places(back, p) != round_places(d, p) for p in _MINOR_UNITS):
         raise unstorable_refusal(d.normalize(), "field.cost_total")
     return stored

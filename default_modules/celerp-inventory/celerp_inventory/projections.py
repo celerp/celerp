@@ -323,7 +323,7 @@ def _landed_pools_from_units(current: dict) -> None:
     pools = dict(current.get("landed_costs") or {})
     for key, unit in units.items():
         if to_decimal(unit) and qty > 0:
-            pools[key] = round_basis(to_decimal(unit) * to_decimal(qty))
+            pools[key] = round_basis(to_decimal(unit) * to_decimal(qty), refuse=False)
     if pools:
         current["landed_costs"] = pools
     else:
@@ -361,14 +361,14 @@ def _recompute_cost(current: dict) -> None:
         elif current.get("cost_price") is not None:
             if qty <= 0:
                 return  # the unit cost waits for stock
-            current["cost_base"] = round_basis(to_decimal(current["cost_price"]) * to_decimal(qty))
+            current["cost_base"] = round_basis(to_decimal(current["cost_price"]) * to_decimal(qty), refuse=False)
         elif not pools:
             return  # item has no cost set at all
         else:
             current["cost_base"] = 0.0
     landed = money_total(pools.values())
-    current["cost_landed"] = round_basis(landed)
-    current["cost_total"] = round_basis(to_decimal(current.get("cost_base")) + landed)
+    current["cost_landed"] = round_basis(landed, refuse=False)
+    current["cost_total"] = round_basis(to_decimal(current.get("cost_base")) + landed, refuse=False)
     current.pop("cost_price", None)  # always derived from cost_total at read time (flatten_item)
 
 
@@ -385,7 +385,7 @@ def _apply_goods_cost(current: dict, field: str, value, unknown=None) -> None:
         current.pop(key, None)
     if value not in (None, ""):
         if field == "cost_total":
-            current["cost_base"] = round_basis(value)
+            current["cost_base"] = round_basis(value, refuse=False)
         else:
             current["cost_price"] = to_float(value)
     _recompute_cost(current)
@@ -435,14 +435,14 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
             if qty > 0:
                 if basis is not None:
                     share = to_decimal(basis) * to_decimal(qty) / to_decimal(old_qty)
-                    current["cost_base"] = to_float(share) if qty < old_qty else round_basis(share)
+                    current["cost_base"] = to_float(share) if qty < old_qty else round_basis(share, refuse=False)
                 if landed_costs is None and qty < old_qty:
                     pools = {k: to_float(to_decimal(v) * to_decimal(qty) / to_decimal(old_qty))
                              for k, v in pools.items()}
             else:
                 for key in ("cost_base", "cost_total", "cost_landed"):
                     current.pop(key, None)
-                current["cost_price"] = round_basis((to_decimal(basis) + money_total(pools.values())) / to_decimal(old_qty))
+                current["cost_price"] = round_basis((to_decimal(basis) + money_total(pools.values())) / to_decimal(old_qty), refuse=False)
                 pools = {}
     _set_landed_pools(current, pools)
     current["quantity"] = new_qty
@@ -643,7 +643,7 @@ def _apply_item_event(state: dict, event_type: str, data: dict) -> dict:
         # Earlier releases: a per-unit amount, worth unit x the quantity the lot held then.
         pools = dict(current.get("landed_costs") or {})
         pools[f"{data['source_bill_id']}::{data['kind']}"] = (
-            round_basis(to_decimal(data.get("unit_amount")) * to_decimal(current.get("quantity"))))
+            round_basis(to_decimal(data.get("unit_amount")) * to_decimal(current.get("quantity")), refuse=False))
         _set_landed_pools(current, pools)
         _recompute_cost(current)
     elif event_type in {"item.expired", "item.disposed"}:  # item.disposed is legacy; maps to archived

@@ -3540,8 +3540,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         if carves[i].rest_goods is not None:
             detail["cost_before"] = round_basis(
                 money_total([carves[i].rest_goods, carves[i].part_goods,
-                             *carves[i].rest_landed.values(), *carves[i].part_landed.values()]))
-            detail["cost_after"] = round_basis(money_total([carves[i].rest_goods, *carves[i].rest_landed.values()]))
+                             *carves[i].rest_landed.values(), *carves[i].part_landed.values()]), refuse=False)
+            detail["cost_after"] = round_basis(money_total([carves[i].rest_goods, *carves[i].rest_landed.values()]), refuse=False)
         children_detail.append(detail)
 
         # Preserve prices from parent via pricing events (excluding cost - carved below)
@@ -3952,7 +3952,7 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         child_detail["weight_after"] = weight_after
     if carve.rest_goods is not None:
         child_detail["cost_before"] = to_float(parent.state.get("cost_total") or 0)
-        child_detail["cost_after"] = round_basis(money_total([carve.rest_goods, *carve.rest_landed.values()]))
+        child_detail["cost_after"] = round_basis(money_total([carve.rest_goods, *carve.rest_landed.values()]), refuse=False)
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
                      data={"child_ids": [child_eid], "child_skus": [child_sku], "quantities": [child_qty],
@@ -4038,7 +4038,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # transformed goods at the old price). The user sets the new sell price manually before selling.
     parent_price_keys = {k for k in parent.state if k.endswith("_price") and k != "cost_price"}
     parent_cost_total = round_basis(to_decimal(parent.state.get("cost_total")) or (
-        to_decimal(parent.state.get("cost_price")) * to_decimal(parent_qty)))
+        to_decimal(parent.state.get("cost_price")) * to_decimal(parent_qty)), refuse=False)
     # A cost that differs from the parent's is a price write, so it takes the same
     # set_inventory_prices gate as PATCH, and so is any cost sent for a parent whose goods cost
     # is not known: the page opens that box empty, so a value sent was typed and confirms it.

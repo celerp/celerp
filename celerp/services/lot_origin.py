@@ -85,7 +85,8 @@ from celerp.services.account_roles import (
     uncertain_stock_line,
 )
 from celerp.services.business_time import business_date_at, business_date_of
-from celerp.services.money import books_currency, money_text, money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import (
+    books_currency, money_text, money_total, round_basis, round_money, to_decimal, to_float, to_stored_float)
 
 logger = logging.getLogger(__name__)
 
@@ -1398,6 +1399,20 @@ class ValueChange:
     record: bool = False  # an older lot records ``code`` as its value first changes
 
 
+def _refuse_unkept_value(before: dict | None, after: dict | None) -> None:
+    """The value a live write leaves on a lot, its goods cost and landed pools as the
+    projection added them, must be a figure the books keep to the minor unit (round_basis):
+    otherwise the stored stock would differ from the journal its writer books beside it. Such
+    a write is refused by name and nothing of it is kept. A write that leaves those parts as
+    they were is not judged, so a lot written short by an earlier release is still served."""
+    def parts(state: dict | None):
+        state = state or {}
+        return state.get("cost_base"), sorted((state.get("landed_costs") or {}).items())
+
+    if after is not None and after.get("cost_base") is not None and parts(before) != parts(after):
+        round_basis(money_total([after["cost_base"], *(after.get("landed_costs") or {}).values()]))
+
+
 async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: Transition) -> ValueChange | None:
     """Whether an applied item event changed the value a lot on hand holds on the
     inventory account it recorded, read from the transition its row lock applied
@@ -1413,6 +1428,7 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     from celerp.services.auto_je import entry_day
 
     before, after = transition.before, transition.after
+    _refuse_unkept_value(before, after)
     code = (before or {}).get(LOT_ACCOUNT_FIELD)
     if before is None or not in_stock(before) or not in_stock(after):
         return None

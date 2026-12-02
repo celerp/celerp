@@ -236,3 +236,24 @@ async def test_a_journal_line_keeps_its_number_through_parts_drops_and_copies(se
     plain = await post(f"{je}:plain", [{"account": "5100", "debit": 1, "credit": 0},
                                        {"account": "2110", "debit": 0, "credit": 1}])
     assert all("line_no" not in line for line in plain)  # laid out as asked: no numbers stored
+
+
+@pytest.mark.parametrize("figure, kept", [
+    ("900000000000000.12", False),  # a float reads it back as .1: refused
+    ("123456789012.3456789", True),  # finer than any minor unit, every minor unit kept
+    ("0.1234567891", True),
+])
+def test_a_lot_value_is_stored_only_when_the_float_keeps_every_minor_unit(figure, kept):
+    from decimal import Decimal
+
+    from fastapi import HTTPException
+
+    from celerp.services.money import round_basis
+    if kept:
+        assert round_basis(figure) == float(Decimal(figure))
+        return
+    with pytest.raises(HTTPException) as refused:
+        round_basis(figure)
+    assert (refused.value.detail["message_key"], refused.value.detail["params"]["amount"]) == (
+        "money.err_total_unstorable", figure)
+    assert round_basis(figure, refuse=False) == float(Decimal(figure))

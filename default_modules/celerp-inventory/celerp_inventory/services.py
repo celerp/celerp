@@ -253,7 +253,7 @@ def goods_cost_empty(state: dict) -> bool:
     if float(state.get("quantity") or 0) != 0:
         return False
     landed = money_total((state.get("landed_costs") or {}).values())
-    return round_basis(to_decimal(recorded_value(state)) - landed) == 0
+    return round_basis(to_decimal(recorded_value(state)) - landed, refuse=False) == 0
 
 
 class CostRefused(Refused):
@@ -368,13 +368,13 @@ def shown_cost(state: dict) -> tuple[float | None, float | None]:
     recipe_unit = recipe_standard_unit_cost(state)
     if recipe_unit is not None:
         # Never let a lingering build-lot cost_total silently override the standard.
-        return (round_basis(recipe_unit * qty) if qty else 0.0), recipe_unit
+        return (round_basis(recipe_unit * qty, refuse=False) if qty else 0.0), recipe_unit
     total = state.get("cost_total")
     if total is not None:
-        return total, (round_basis(to_decimal(total) / to_decimal(qty)) if qty and not state.get(GOODS_COST_UNKNOWN) else None)
+        return total, (round_basis(to_decimal(total) / to_decimal(qty), refuse=False) if qty and not state.get(GOODS_COST_UNKNOWN) else None)
     if state.get(GOODS_COST_UNKNOWN) or state.get("cost_price") is None:
         return None, None
-    return round_basis(to_decimal(state["cost_price"]) * to_decimal(qty)), state["cost_price"]
+    return round_basis(to_decimal(state["cost_price"]) * to_decimal(qty), refuse=False), state["cost_price"]
 
 
 def exported_cost_text(state: dict, per_unit: bool = False) -> str:
@@ -2611,7 +2611,7 @@ def _connector_unit_cost(state: dict):
     """The unit cost an item shows, as a connector reports it (stored as cost_total)."""
     qty = float(state.get("quantity") or 0)
     if state.get("cost_total") is not None and qty:
-        return round_basis(to_decimal(state["cost_total"]) / to_decimal(qty))
+        return round_basis(to_decimal(state["cost_total"]) / to_decimal(qty), refuse=False)
     return state.get("cost_price")
 
 
@@ -3891,7 +3891,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
         return _refused("cost_not_carried", exc), None
     landed = money_total(((stored.state or {}).get("landed_costs") or {}).values())
     return None, {"old": exported_cost_text(stored.state or {}),
-                  "new": figure_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed))}
+                  "new": figure_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed, refuse=False))}
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:
