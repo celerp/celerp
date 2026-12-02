@@ -62,7 +62,7 @@ async def test_reimport_under_a_new_key_updates_the_contact_with_that_email(clie
 
 @pytest.mark.parametrize("first, again", [
     ({"name": "Phone Only", "phone": "+66 81 000 0000"}, {"name": "Phone Only Ltd", "phone": "+66 81 000 0000"}),
-    ({"name": "Name Only"}, {"name": "NAME ONLY", "tax_id": "TX-1"}),
+    ({"name": "Name Only"}, {"name": "NAME ONLY", "company_name": "Name Only Ltd"}),
 ])
 async def test_without_an_email_the_phone_then_the_name_is_the_contact(client, first, again):
     h = await _reg(client)

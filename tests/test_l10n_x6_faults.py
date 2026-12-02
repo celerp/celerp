@@ -87,7 +87,7 @@ async def test_x6_faults_leave_nothing_partial(client, session, zz_modules):
     assert await _by_name(client, auth) == {}
     assert (await _batch(client, auth, *lines))["created"] == 3
     found = await _by_name(client, auth)
-    assert (await contact_state(client, auth, found["Line 2"]["entity_id"]))["tax_ids"] == [_row("200000000")]
+    assert (await contact_state(client, auth, found["Line 2"]["id"]))["tax_ids"] == [_row("200000000")]
 
     # Received e-invoice: recording fails after the original is stored; the file is deleted again.
     import celerp.services.attachments as attachments

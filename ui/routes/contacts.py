@@ -969,7 +969,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
 _CONTACT_IMPORT_LABEL_KEYS = {
     "name": "field.label.name", "company_name": "label.company_name", "website": "import.field.website",
     "currency": "field.currency", "phone": "field.contact_phone", "email": "field.contact_email",
-    "billing_address": "field.contact_billing_address", "tax_id": "field.contact_tax_id",
+    "billing_address": "field.contact_billing_address", "tax_id": "field.contact_tax_id", "tax_ids": "field.contact_tax_ids",
     "credit_limit": "label.credit_limit", "contact_type": "label.contact_type", "payment_terms": "field.payment_terms",
 }
 
@@ -2212,7 +2212,7 @@ def setup_routes(app):
     )
 
     _CONTACT_IMPORT_SPEC = CsvImportSpec(
-        cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type", "payment_terms"],
+        cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "tax_ids", "credit_limit", "contact_type", "payment_terms"],
         required={"name"},
         type_map={"credit_limit": float},
     )
@@ -2244,7 +2244,7 @@ def setup_routes(app):
         output = io.StringIO()
         writer = csv.DictWriter(output, fieldnames=_CONTACT_IMPORT_SPEC.cols)
         writer.writeheader()
-        writer.writerow({"name": "", "phone": "", "email": "", "billing_address": "", "tax_id": "", "credit_limit": "", "contact_type": "customer", "payment_terms": ""})
+        writer.writerow({"name": "", "phone": "", "email": "", "billing_address": "", "tax_id": "", "tax_ids": "", "credit_limit": "", "contact_type": "customer", "payment_terms": ""})
         from starlette.responses import Response
         return Response(
             content=output.getvalue(),
@@ -2437,6 +2437,7 @@ def setup_routes(app):
                 "currency": str(r.get("currency", "")).strip() or None,
                 "billing_address": str(r.get("billing_address", "")).strip() or None,
                 "tax_id": str(r.get("tax_id", "")).strip() or None,
+                "tax_ids": str(r.get("tax_ids", "")).strip() or None,
                 "contact_type": str(r.get("contact_type", "")).strip() or None,
                 "payment_terms": str(r.get("payment_terms", "")).strip() or None,
             }

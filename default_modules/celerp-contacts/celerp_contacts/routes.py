@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from starlette.responses import FileResponse
 from celerp.accounting_roles import CONSIGNOR_FIELD, Refused, catalog_refusal, refusal, refusal_detail
 from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
-from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
+from celerp.localization.identity import checked_rows, document_day, identity_messages, printed_identity, refuse_stale
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings
@@ -797,12 +798,17 @@ async def export_contacts_csv(
         ql = q.lower()
         contacts = [c for c in contacts if ql in str(c.get("name", "")).lower() or ql in str(c.get("email", "")).lower()]
 
-    _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type"]
+    # tax_id is the number in force today; tax_ids every dated row, as JSON the import reads back.
+    _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "tax_ids", "credit_limit", "contact_type"]
+    settings = await current_settings(session, company_id)
+    today = document_day(None, settings)
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=_COLS, extrasaction="ignore")
     writer.writeheader()
     for c in contacts:
-        writer.writerow({col: c.get(col, "") for col in _COLS})
+        rows = c.get("tax_ids") or []
+        writer.writerow({col: c.get(col, "") for col in _COLS} | {
+            "tax_id": printed_identity(rows, settings, today), "tax_ids": json.dumps(rows) if rows else ""})
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue()]),

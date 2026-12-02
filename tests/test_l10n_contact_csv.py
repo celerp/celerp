@@ -50,8 +50,8 @@ async def test_contact_csv_tax_ids_roundtrip(client, session):
     result = await _batch(client, other, _record("Buyer PH", tax_ids=exported["tax_ids"]))
     assert (result["created"], result["errors"]) == (1, []), result
     [imported] = (await _by_name(client, other)).values()
-    assert (await contact_state(client, other, imported["entity_id"]))["tax_ids"] == rows
-    assert "tax_id" not in await contact_state(client, other, imported["entity_id"])
+    assert (await contact_state(client, other, imported["id"]))["tax_ids"] == rows
+    assert "tax_id" not in await contact_state(client, other, imported["id"])
 
     # Every V13 case is listed against its own line and nothing of it is written.
     bad = {
@@ -75,8 +75,8 @@ async def test_contact_csv_tax_ids_roundtrip(client, session):
                           _record("Long value", tax_id=long_value))
     assert (result["created"], result["errors"]) == (2, []), result
     found = await _by_name(client, other)
-    plain = await contact_state(client, other, found["Plain PH"]["entity_id"])
-    longer = await contact_state(client, other, found["Long value"]["entity_id"])
+    plain = await contact_state(client, other, found["Plain PH"]["id"])
+    longer = await contact_state(client, other, found["Long value"]["id"])
     assert plain["tax_ids"] == [{"scheme": "ph-tin", "number": "444444444", "label": "", "valid_from": None}]
     assert longer["tax_ids"] == [{"scheme": "other", "number": long_value, "label": "", "valid_from": None}]
     assert "tax_id" not in plain and "tax_id" not in longer
