@@ -185,6 +185,9 @@ async def _transfer_to_amount(client, h, session, tok):
     body = {"idempotency_key": uuid.uuid4().hex, "from_bank_id": usd["id"], "to_bank_id": b["id"], "amount": 54.0, "date": "2026-09-10"}
     r = await client.post("/accounting/transfers", headers=h, json=body)
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t("acct.err_transfer_to_amount", currency="EUR"), r.text
+    # A received amount no usable rate turns into what moved is refused the same way.
+    r = await client.post("/accounting/transfers", headers=h, json=body | {"to_amount": 9.99e14})
+    assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t("acct.err_transfer_to_amount", currency="EUR"), r.text
     assert (await client.post("/accounting/transfers", headers=h, json=body | {"to_amount": 50})).status_code == 200
     sid = (await start(client, h, b["id"], "2026-09-30", 50.0)).json()["id"]
     ids = [e["je_id"] for e in (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()["unreconciled_entries"]]

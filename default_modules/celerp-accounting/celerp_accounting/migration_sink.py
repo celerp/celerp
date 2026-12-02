@@ -46,7 +46,7 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import to_decimal, implied_rate, require_doc_rate, round_money, to_stored_float, money_total
+from celerp.services.money import to_decimal, require_doc_rate, round_money, to_stored_float, money_total
 from celerp.services.ledger_rows import journal_rows
 from celerp_accounting import import_service
 from celerp_accounting.import_service import JOURNAL_CREATED, AccImportRecord
@@ -427,8 +427,9 @@ def _journal_record(
             leg = {"account": codes[ext], "debit": amount if side == "debit" else 0.0,
                    "credit": amount if side == "credit" else 0.0}
             if currency != base:
-                leg |= {f"fx_{side}": to_stored_float(round_money(native, currency)), "fx_currency": currency,
-                        "fx_rate": float(implied_rate(moved, native))}
+                # No rate of its own: the journal's posting step reads the one both amounts imply,
+                # or refuses this record when they imply no usable rate.
+                leg |= {f"fx_{side}": to_stored_float(round_money(native, currency)), "fx_currency": currency}
             legs.append(leg)
         data = {
             "memo": f"Transfer {record.source_ref or record.source_external_id}",

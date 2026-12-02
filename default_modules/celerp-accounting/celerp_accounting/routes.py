@@ -3168,10 +3168,14 @@ async def transfer_entries(session: AsyncSession, company_id: uuid.UUID, from_ba
             entries[1] = _money_line(to_fields, base, None, moved, moved, debit=True)
         else:
             received = round_money(to_amount or 0, to_bank.currency)
-            if received <= 0 or moved <= 0:
-                raise HTTPException(status_code=422, detail=t("acct.err_transfer_to_amount", currency=to_bank.currency))
-            entries[1] = _money_line(to_fields, to_bank.currency, implied_rate(moved, received),
-                                     received, moved, debit=True)
+            try:
+                if received <= 0 or moved <= 0:
+                    raise ValueError("nothing received")
+                rate = implied_rate(moved, received)
+            except ValueError:
+                # Nothing received, or a received amount no usable rate turns into what moved.
+                raise HTTPException(status_code=422, detail=t("acct.err_transfer_to_amount", currency=to_bank.currency)) from None
+            entries[1] = _money_line(to_fields, to_bank.currency, rate, received, moved, debit=True)
     moved = to_decimal(entries[0]["credit"])
     return split_lines_by_fund(entries, await pooled_split(
         session, company_id, from_bank.chart_account_code, moved, base, as_of=when, allocation=allocation), base)
