@@ -6665,6 +6665,7 @@
   "connectors.stripe_adopted_elsewhere": "นำเข้าโดยการติดตั้ง Celerp อีกแห่งแล้ว",
   "connectors.stripe_adopted_for_another_destination": "นำเข้าให้บริษัทหรือเอกสารอื่นใน Celerp นี้แล้ว",
   "connectors.stripe_not_recorded": "ยังไม่ได้บันทึกการชำระเงินจาก Stripe: {code}",
+  "connectors.stripe_not_admitted": "ขณะนี้ Celerp Connect ไม่รับการชำระเงินหรือการเปลี่ยนแปลงจาก Stripe สำหรับบริษัทนี้ บัญชี Stripe อาจต้องเชื่อมต่อใหม่หรือกำลังยกเลิกการเชื่อมต่อ หรือการชำระเงินออนไลน์ของบริษัทอาจปิดอยู่ ตรวจสอบ Stripe ในตัวเชื่อมต่อ",
   "connectors.stripe_relisted": "อ่านข้อมูลทั้งหมดตั้งแต่ {date} ใหม่ เนื่องจากการซิงค์ครั้งล่าสุดผ่านไปเกิน 29 วันแล้ว",
   "connectors.stripe_relisted_all": "อ่านข้อมูลทั้งหมดใหม่ เนื่องจากการซิงค์ครั้งล่าสุดผ่านไปเกิน 29 วันแล้ว",
   "connectors.stripe_no_usable": "Stripe ไม่ให้ค่า {field} ที่ใช้งานได้",

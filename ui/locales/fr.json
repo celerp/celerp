@@ -6665,6 +6665,7 @@
   "connectors.stripe_adopted_elsewhere": "Importé par une autre installation de Celerp",
   "connectors.stripe_adopted_for_another_destination": "Importé pour une autre entreprise ou un autre document dans ce Celerp",
   "connectors.stripe_not_recorded": "Paiement Stripe non enregistré : {code}",
+  "connectors.stripe_not_admitted": "Celerp Connect n'accepte pas de paiements ni de modifications Stripe pour cette entreprise pour le moment. Son compte Stripe doit peut-être être reconnecté ou est en cours de déconnexion, ou les paiements en ligne de l'entreprise sont peut-être fermés. Vérifiez Stripe dans Connecteurs.",
   "connectors.stripe_relisted": "Relire toutes les données depuis le {date} : la dernière synchronisation remonte à plus de 29 jours",
   "connectors.stripe_relisted_all": "Relire toutes les données : la dernière synchronisation remonte à plus de 29 jours",
   "connectors.stripe_no_usable": "Stripe ne fournit aucune valeur exploitable pour {field}",

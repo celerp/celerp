@@ -6665,6 +6665,7 @@
   "connectors.stripe_adopted_elsewhere": "تم استيراده بواسطة تثبيت آخر من Celerp",
   "connectors.stripe_adopted_for_another_destination": "تم استيراده لشركة أو مستند آخر في Celerp هذا",
   "connectors.stripe_not_recorded": "لم تُسجّل دفعة Stripe: {code}",
+  "connectors.stripe_not_admitted": "لا يقبل Celerp Connect حاليًا مدفوعات Stripe أو تغييراته لهذه الشركة. قد يحتاج حساب Stripe إلى إعادة الربط أو قد يكون قيد قطع الاتصال، أو قد تكون المدفوعات الإلكترونية للشركة مغلقة. تحقّق من Stripe ضمن الموصلات.",
   "connectors.stripe_relisted": "إعادة قراءة جميع البيانات منذ {date}: مضى أكثر من 29 يومًا على آخر مزامنة",
   "connectors.stripe_relisted_all": "إعادة قراءة جميع البيانات: مضى أكثر من 29 يومًا على آخر مزامنة",
   "connectors.stripe_no_usable": "لا يوفّر Stripe قيمة قابلة للاستخدام للحقل {field}",

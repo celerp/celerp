@@ -146,8 +146,11 @@ def balance_move_skipped(move: dict[str, Any]) -> bool:
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
 # adopted_for_another_destination: this installation imported it for another company or
 # document; it stays there and moves only by allocating it in the books.
-_ADOPT_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
-                  "adopted_for_another_destination": "connectors.stripe_adopted_for_another_destination"}
+# Relay refusals a person reads, by code, each worded in their language: a payment record
+# (adopt) or a Stripe subscription change (celerp_subscriptions.takeover) refused.
+RELAY_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
+                 "adopted_for_another_destination": "connectors.stripe_adopted_for_another_destination",
+                 "payment_not_admitted": "connectors.stripe_not_admitted"}
 _ADOPT_DONE = frozenset({"celerp_payment"})
 # Invoice states that import as a Celerp invoice (a draft is not one yet).
 _ISSUED = frozenset({"open", "paid", "uncollectible"})
@@ -376,7 +379,7 @@ class StripeConnector(ConnectorBase):
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
                 result.attention.append({"id": object_id, "label": label, "reason": (
-                    catalog_refusal(_ADOPT_REFUSED[code]) if code in _ADOPT_REFUSED
+                    catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
                     else detail.get("message") or catalog_refusal("connectors.stripe_not_recorded", code=code))})
             return
         resp.raise_for_status()

@@ -936,17 +936,23 @@ async def test_invoice_payment_not_in_stripe_is_listed_with_its_reason(stripe_co
     await turned_on(co)
     outside = invoice("in_outside", number="EX-0301")
     outside["payments"]["data"] = []
-    co.relay.add(outside, invoice("in_else", number="EX-0302"), invoice("in_moved", number="EX-0303"))
+    co.relay.add(outside, invoice("in_else", number="EX-0302"), invoice("in_moved", number="EX-0303"),
+                 invoice("in_closed", number="EX-0304"))
     co.relay.adopt_answer["in_else"] = httpx.Response(
         409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
     co.relay.adopt_answer["in_moved"] = httpx.Response(
         409, json={"detail": {"code": "adopted_for_another_destination", "message": "elsewhere here"}})
+    co.relay.adopt_answer["in_closed"] = httpx.Response(
+        409, json={"detail": {"code": "payment_not_admitted", "message": "Online payment is closed for this company"}})
     result = await sync(co)
     assert result.ok, reasons(result)
     why = {a["id"]: reason_text(a) for a in result.attention}
     assert why == {"in_outside": "Paid outside Stripe. Record the payment in Celerp.",
                    "in_else": "Imported by another Celerp installation",
-                   "in_moved": "Imported for another company or document in this Celerp"}, result.attention
+                   "in_moved": "Imported for another company or document in this Celerp",
+                   "in_closed": "Celerp Connect is not taking Stripe payments or changes for this company right now. "
+                                "Its Stripe account may need reconnecting or may be disconnecting, or the company's "
+                                "online payments may be closed. Check Stripe under Connectors."}, result.attention
     assert await doc_of(co, "in_outside") is not None and await doc_of(co, "in_else") is not None
 
 

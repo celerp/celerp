@@ -6665,6 +6665,7 @@
   "connectors.stripe_adopted_elsewhere": "Von einer anderen Celerp-Installation importiert",
   "connectors.stripe_adopted_for_another_destination": "In diesem Celerp für ein anderes Unternehmen oder Dokument importiert",
   "connectors.stripe_not_recorded": "Stripe-Zahlung nicht erfasst: {code}",
+  "connectors.stripe_not_admitted": "Celerp Connect nimmt für dieses Unternehmen derzeit keine Stripe-Zahlungen oder -Änderungen an. Das Stripe-Konto muss eventuell neu verbunden werden oder wird gerade getrennt, oder die Online-Zahlungen des Unternehmens sind geschlossen. Prüfen Sie Stripe unter Connectors.",
   "connectors.stripe_relisted": "Alle Daten seit {date} erneut einlesen: Die letzte Synchronisierung liegt mehr als 29 Tage zurück",
   "connectors.stripe_relisted_all": "Alle Daten erneut einlesen: Die letzte Synchronisierung liegt mehr als 29 Tage zurück",
   "connectors.stripe_no_usable": "Stripe liefert keinen verwendbaren Wert für {field}",

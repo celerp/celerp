@@ -44,7 +44,7 @@ async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, pr
     it, read afresh by the relay: the end of the current period (epoch seconds) and whether it
     ends there. Any other answer, or none, raises the HTTPException naming its cause (409 while
     payments wait for a System Recovery restore)."""
-    from celerp.connectors.stripe import _PAUSED_CODES, set_cancel_at_period_end
+    from celerp.connectors.stripe import _PAUSED_CODES, RELAY_REFUSED, set_cancel_at_period_end
     from celerp.services.payments import CheckoutPaused
 
     try:
@@ -66,6 +66,8 @@ async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, pr
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
     if resp.status_code == 409 and detail.get("code") == "period_ends_differ":
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
+    if resp.status_code == 409 and detail.get("code") in RELAY_REFUSED:
+        raise HTTPException(status_code=409, detail=t(RELAY_REFUSED[detail["code"]]))
     if detail.get("code") == "change_not_applied":
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
     raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe", detail=(

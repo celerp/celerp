@@ -554,7 +554,10 @@ async def test_takeover_writes_nothing_when_relay_fails(stripe_company, subscrip
             (httpx.Response(409, json={"detail": {"code": "recovery_pending"}}), 409,
              "paused until Celerp Connect confirms a System Recovery restore"),
             (httpx.Response(409, json={"detail": {"code": "generation_stale"}}), 409,
-             "paused until Celerp Connect confirms a System Recovery restore")):
+             "paused until Celerp Connect confirms a System Recovery restore"),
+            (httpx.Response(409, json={"detail": {"code": "payment_not_admitted",
+                                                  "message": "Online payment is closed for this company"}}), 409,
+             "Celerp Connect is not taking Stripe payments or changes for this company")):
         co.relay.cancel_answer = answer
         r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
         assert r.status_code == status and says in _text(r), r.text
