@@ -1,0 +1,128 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Upgrading to statutory numbering keeps every counter's next number. A counter saved as one
+next number with the day it last numbered becomes a counter per period holding that number for
+that day's period; a re-run changes nothing; a fault partway through rolls the whole upgrade back
+and the next run completes. A database from either released version, on either encoding Celerp
+creates, gains the compliance tables and converts its counters."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import create_engine, text
+
+from celerp.cli import _migrate_to_head
+from .conftest import throwaway_db, upgrade_to
+from .test_r1s2t3u4v5w6_projections_canonical_number_lookup import ENCODINGS
+from .test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD, _sql
+
+B_HEAD = "u2n6p8r4s1t3"
+TABLES = ("statutory_operations", "compliance_credentials", "compliance_records")
+OLD = {
+    "invoice": {"prefix": "FACTÜRA", "pattern": "{PREFIX}-{YY}{MM}-{####}", "next": 42,
+                "year": 2026, "month": 11, "day": 5},
+    "quotation": {"prefix": "QUO", "pattern": "{PREFIX}-{####}", "next": 7, "year": 2025, "month": 3, "day": 2},
+    "bill": {"prefix": "BILL", "pattern": "{PREFIX}-{####}", "next": 9},
+}
+
+
+def _seed(sync_url: str, count: int = 2) -> list[str]:
+    return [str(_sql(sync_url, "INSERT INTO companies (id, name, slug, settings, created_at) VALUES "
+                               "(gen_random_uuid(), :n, :n, CAST(:s AS json), now()) RETURNING id",
+                     {"n": f"seq-{uuid.uuid4().hex[:6]}",
+                      "s": json.dumps({"timezone": "UTC", "fiscal_year_start": "01-01", "sequences": OLD}, ensure_ascii=False)})[0][0])
+            for _ in range(count)]
+
+
+def _sequences(sync_url: str, cid: str) -> dict:
+    return json.loads(_sql(sync_url, "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid)",
+                           {"c": cid})[0][0]).get("sequences") or {}
+
+
+def _tables(sync_url: str) -> set[str]:
+    return {r[0] for r in _sql(sync_url, "SELECT table_name FROM information_schema.tables "
+                                         "WHERE table_schema = 'public'")}
+
+
+def _assert_converted(sequences: dict, monkeypatch) -> None:
+    """Old keys gone, and each counter gives the number it gave before, in the period it last numbered."""
+    from celerp_docs.sequences import next_doc_ref
+    from company_today_support import freeze
+
+    for name, counter in sequences.items():
+        assert not {"next", "year", "month", "day"} & set(counter), (name, counter)
+        assert "period_counters" in counter, (name, counter)
+    assert sequences["invoice"]["prefix"] == "FACTÜRA"
+    freeze(monkeypatch, datetime(2026, 11, 20, 9, 0, tzinfo=timezone.utc))
+    co = SimpleNamespace(settings={"timezone": "UTC", "fiscal_year_start": "01-01", "sequences": sequences})
+    assert next_doc_ref(co, "invoice", (), day=date(2026, 11, 20)) == "FACTÜRA-2611-0042"
+    assert next_doc_ref(co, "invoice", (), day=date(2026, 12, 1)) == "FACTÜRA-2612-0001"
+    assert next_doc_ref(co, "quotation", ()) == "QUO-0007"
+    # Never numbered: the saved next number is kept.
+    assert next_doc_ref(co, "bill", ()) == "BILL-0009"
+
+
+def test_counter_conversion_from_old_shape(monkeypatch):
+    from celerp.services import counter_upgrade
+
+    converted = counter_upgrade.convert_counters(OLD)
+    assert counter_upgrade.convert_counters(converted) == converted
+    assert OLD["invoice"]["next"] == 42  # the input is not changed in place
+    _assert_converted(converted, monkeypatch)
+
+    with throwaway_db("seqconv") as (async_url, sync_url):
+        upgrade_to(sync_url, B_HEAD)
+        first, second = _seed(sync_url)
+        real = counter_upgrade.upgrade_counters_connection
+        calls = []
+
+        def faulty(conn, company_id):
+            calls.append(company_id)
+            moved = real(conn, company_id)
+            if len(calls) == 2:
+                raise RuntimeError("fault partway through the counter conversion")
+            return moved
+
+        monkeypatch.setattr(counter_upgrade, "upgrade_counters_connection", faulty)
+        with pytest.raises((Exception, SystemExit)):
+            _migrate_to_head(async_url)
+        assert len(calls) == 2
+        assert _sequences(sync_url, first) == OLD == _sequences(sync_url, second)
+        assert not set(TABLES) & _tables(sync_url)
+        assert _sql(sync_url, "SELECT version_num FROM alembic_version")[0][0] == B_HEAD
+
+        monkeypatch.setattr(counter_upgrade, "upgrade_counters_connection", real)
+        _migrate_to_head(async_url)
+        after = {cid: _sequences(sync_url, cid) for cid in (first, second)}
+        for sequences in after.values():
+            _assert_converted(sequences, monkeypatch)
+
+        engine = create_engine(sync_url)
+        try:
+            with engine.begin() as conn:
+                assert real(conn, first) == 0
+        finally:
+            engine.dispose()
+        assert _sequences(sync_url, first) == after[first]
+
+
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("start", [RELEASED_HEAD, "c4d1e7a2f9b3"])
+def test_upgrade_from_released_heads_sql_ascii_utf8(monkeypatch, encoding, start):
+    with throwaway_db("l10nc", encoding) as (async_url, sync_url):
+        upgrade_to(sync_url, start)
+        (cid,) = _seed(sync_url, 1)
+        _migrate_to_head(async_url)
+        assert set(TABLES) <= _tables(sync_url)
+        _assert_converted(_sequences(sync_url, cid), monkeypatch)
+        engine = create_engine(sync_url)
+        try:
+            with engine.connect() as conn:
+                for table in TABLES:
+                    assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+        finally:
+            engine.dispose()
