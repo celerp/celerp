@@ -67,7 +67,7 @@ async def test_every_refusal_amount_reads_in_the_document_currency(client, sessi
 
 def test_no_refusal_amount_is_formatted_by_hand():
     """No f-string in the docs routes formats a number at a fixed precision (``:.2f``): an amount
-    goes through _money_text, which takes the document currency, so a new refusal cannot skip it."""
+    goes through fmt_money, which takes the document currency, so a new refusal cannot skip it."""
     from celerp_docs import routes
 
     fixed = [node.lineno for node in ast.walk(ast.parse(inspect.getsource(routes)))
@@ -75,4 +75,3 @@ def test_no_refusal_amount_is_formatted_by_hand():
              and ast.unparse(node.format_spec).rstrip("'\"").endswith("f")
              and "." in ast.unparse(node.format_spec)]
     assert fixed == [], f"fixed-precision number formatting at routes.py lines {fixed}"
-    assert list(inspect.signature(routes._money_text).parameters) == ["amount", "currency"]

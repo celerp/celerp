@@ -1056,7 +1056,6 @@ async def _pay_doc(db: AsyncSession, company_id: uuid.UUID, actor_id, role: str,
     kept) as one entry, all together equal to the line."""
     from celerp.models.projections import Projection
     from celerp.services.permissions import admit_permission
-    from celerp_accounting.routes import _money_text as money_text
     from celerp_docs.routes import apply_doc_payment
 
     await admit_permission(db, company_id, role, "record_payments")
@@ -1749,7 +1748,7 @@ async def complete_bank(bank_id: uuid.UUID, payload: Keyed, company_id: uuid.UUI
     """Each balanced statement is completed and hands the entries it counts to the next
     one, so the next statement's balance starts where this one ended."""
     from celerp.services.journal_accounts import hold_fund_ledger
-    from celerp_accounting.routes import _je_entries_for_account, _lock_recon, _money_text as money_text, \
+    from celerp_accounting.routes import _je_entries_for_account, _lock_recon, \
         _settled_difference
 
     key = payload.idempotency_key

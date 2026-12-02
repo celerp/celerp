@@ -20,6 +20,7 @@ from ui.api_client import APIError, error_message
 from ui.components.shell import base_shell, bug_report_url, flash, page_header, page_title
 from celerp.accounting_roles import account_label
 from celerp.services.lot_origin import OLDER_STOCK_PATH
+from celerp.services.money import to_decimal
 from ui.components.table import (EMPTY, select_all_th, add_new_option, bulk_toolbar, searchable_select, display_enum, fmt_money,
                                  server_pager)
 

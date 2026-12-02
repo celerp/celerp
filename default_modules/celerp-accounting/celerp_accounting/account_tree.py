@@ -16,11 +16,12 @@ from decimal import Decimal
 from typing import Iterable
 
 from celerp_accounting.models import Account
-from celerp.services.money import to_float
+from celerp.services.money import money_text
 
 
 def account_tree_lines(
     accounts: Iterable[Account], balances: dict[str, Decimal], types: set[str], *, credit_normal: bool,
+    currency: str,
 ) -> tuple[list[dict], Decimal]:
     """The section's lines in chart order, and its total.
 
@@ -42,7 +43,7 @@ def account_tree_lines(
     def line(code: str, amount: Decimal, depth: int, **extra) -> dict:
         acc = nodes[code]
         return {"code": code, "name": acc.name, "account_type": acc.account_type,
-                "amount": to_float(amount), "depth": depth, **extra}
+                "amount": money_text(amount, currency), "depth": depth, **extra}
 
     def walk(code: str, depth: int) -> tuple[list[dict], Decimal] | None:
         seen.add(code)

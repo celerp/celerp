@@ -82,12 +82,28 @@ def _targets(node: ast.AST) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
 
-def _decimal_names(scope: ast.AST) -> set[str]:
-    """Names a scope binds to a money Decimal or to arithmetic on one."""
-    names: set[str] = set()
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _own_nodes(scope: ast.AST) -> list[ast.AST]:
+    """The nodes of ``scope`` itself: every node under it but those of a function nested in it,
+    which is its own scope."""
+    out, todo = [], list(ast.iter_child_nodes(scope))
+    while todo:
+        n = todo.pop()
+        out.append(n)
+        if not isinstance(n, _SCOPES):
+            todo.extend(ast.iter_child_nodes(n))
+    return out
+
+
+def _decimal_names(scope: ast.AST, inherited: frozenset[str] = frozenset()) -> set[str]:
+    """Names a scope binds to a money Decimal or to arithmetic on one, with those of the
+    scopes around it."""
+    names: set[str] = set(inherited)
     while True:
         before = len(names)
-        for n in ast.walk(scope):
+        for n in _own_nodes(scope):
             if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None \
                     and _is_decimal(n.value, names):
                 for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
@@ -147,14 +163,17 @@ def _format_door(node: ast.AST, decimals: set[str]) -> bool:
 
 
 def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
-    """(line, rule) of every door in ``tree``: each function judged with the names it binds to
-    money Decimals, the module level with its own."""
+    """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
+    that scope and the scopes around it bind to money Decimals."""
     found: set[tuple[int, str]] = set()
-    scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)))]
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
-    for scope in scopes:
-        decimals = _decimal_names(scope)
-        for node in ast.walk(scope):
+    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, frozenset())]
+    while todo:
+        scope, inherited = todo.pop()
+        decimals = _decimal_names(scope, inherited)
+        for node in _own_nodes(scope):
+            if isinstance(node, _SCOPES):
+                todo.append((node, frozenset(decimals)))
             if isinstance(node, ast.Call):
                 rule = _door(node, decimals, id(node) in operands)
                 if rule:

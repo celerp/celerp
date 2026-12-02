@@ -1517,7 +1517,7 @@ def _doc_net_posted(doc: dict, base: str) -> Decimal:
     return split_to_base([round_money(net, currency)], rate, base)[0]  # a read: converted, never refused
 
 
-def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal) -> dict:
+def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal, base: str) -> dict:
     """One extended-journal row: the posting, narrowed to the one item it is for.
 
     The foreign figure is the document line's own total, which is the figure the
@@ -1526,7 +1526,7 @@ def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal) -> dict:
     other = "credit" if side == "debit" else "debit"
     return {
         **line,
-        side: to_float(amount),
+        side: money_text(amount, base),
         other: 0.0,
         f"fx_{side}": doc_line["fx_amount"] if line.get("fx_currency") else None,
         f"fx_{other}": None,
@@ -1604,7 +1604,7 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
         for i, line in enumerate(lines):
             if to_decimal(line.get(side) or 0) == posted and not to_decimal(line.get(other) or 0):
                 amounts[-1] += residual
-                rows = [_item_row(line, side, d, a) for d, a in zip(doc_lines, amounts)]
+                rows = [_item_row(line, side, d, a, base) for d, a in zip(doc_lines, amounts)]
                 return lines[:i] + rows + lines[i + 1:], "expanded"
 
     on_side = [l for l in lines if to_decimal(l.get(side) or 0) > 0]
@@ -1612,7 +1612,7 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
     if len(head) == len(doc_lines) and all(
             to_decimal(h.get(side) or 0) == d["amount"] for h, d in zip(head, doc_lines)):
         paired = {id(h): d for h, d in zip(head, doc_lines)}
-        return [_item_row(l, side, paired[id(l)], paired[id(l)]["amount"]) if id(l) in paired else l
+        return [_item_row(l, side, paired[id(l)], paired[id(l)]["amount"], base) if id(l) in paired else l
                 for l in lines], "expanded"
 
     return lines, "untied"
@@ -2042,6 +2042,7 @@ async def account_ledger(
     ).scalar_one_or_none()
 
     posted = await journal_rows(session, company_id)
+    base = await _base_currency(session, company_id)
 
     # Lines are matched by the literal account code, exactly like the trial
     # balance, journal, and general ledger bucket them, so the drilldown always
@@ -2117,7 +2118,6 @@ async def account_ledger(
         running += _signed(d, c)
         line["balance"] = money_text(running, base)
 
-    base = await _base_currency(session, company_id)
     return {
         "account_code": account_code,
         "account_name": account.name if account else account_code,
@@ -2152,6 +2152,7 @@ async def trial_balance(
     """
     _require_date_range(date_from, date_to)
     posted = await journal_rows(session, company_id)
+    base = await _base_currency(session, company_id)
     accounts = (
         await session.execute(
             select(Account).where(Account.company_id == company_id).order_by(Account.code)
@@ -2186,17 +2187,17 @@ async def trial_balance(
             "code": code,
             "name": acc.name if acc else code,
             "account_type": acc.account_type if acc else "unknown",
-            "total_debit": to_float(d),
-            "total_credit": to_float(c),
-            "net": to_float(d - c),
+            "total_debit": money_text(d, base),
+            "total_credit": money_text(c, base),
+            "net": money_text(d - c, base),
         })
 
     return {
         "date_from": date_from,
         "date_to": date_to,
         "lines": lines,
-        "total_debit": to_float(total_debit),
-        "total_credit": to_float(total_credit),
+        "total_debit": money_text(total_debit, base),
+        "total_credit": money_text(total_credit, base),
         "balanced": abs(total_debit - total_credit) < Decimal("0.01"),
     }
 
@@ -2225,6 +2226,7 @@ async def general_ledger(
     _require_date_range(date_from, date_to)
     await _require_contact_filter(session, company_id, contact_id)
     posted = await journal_rows(session, company_id)
+    base = await _base_currency(session, company_id)
     # The party filter resolves every entry before the scan; unfiltered runs
     # never pay for the doc lookup.
     party_refs = (
@@ -2277,7 +2279,6 @@ async def general_ledger(
                 line["source_ref"] = ref.get("doc_ref")
                 line["memo"] = _je_memo(line["memo"], ref)
 
-    base = await _base_currency(session, company_id)
     rows_out = []
     tot_debit = tot_credit = Decimal(0)
     raw_closing_total = Decimal(0)
@@ -2341,6 +2342,7 @@ async def profit_and_loss(
     """
     _require_date_range(date_from, date_to)
     posted = await journal_rows(session, company_id)
+    base = await _base_currency(session, company_id)
     accounts = (
         await session.execute(
             select(Account).where(Account.company_id == company_id).order_by(Account.code)
@@ -2361,7 +2363,7 @@ async def profit_and_loss(
             # Revenue is credit-normal: net = debit - credit, so revenue = -net
             amount = -net if acc.account_type == "revenue" else net
             amounts.append(amount)
-            lines.append({"code": code, "name": acc.name, "account_type": acc.account_type, "amount": to_float(amount)})
+            lines.append({"code": code, "name": acc.name, "account_type": acc.account_type, "amount": money_text(amount, base)})
         return lines, money_total(amounts)
 
     revenue_lines, total_revenue = _section(["revenue"])
@@ -2376,7 +2378,7 @@ async def profit_and_loss(
         "cogs": {"lines": cogs_lines, "total": to_float(total_cogs)},
         "gross_profit": to_float(gross_profit),
         "expenses": {"lines": expense_lines, "total": to_float(total_expenses)},
-        "net_profit": to_float(gross_profit - total_expenses),
+        "net_profit": money_text(gross_profit - total_expenses, base),
     }
 
 
@@ -2393,6 +2395,7 @@ async def balance_sheet(
     _require_iso_date(as_of, t("acct.field_as_of_date"))
 
     posted = await journal_rows(session, company_id)
+    base = await _base_currency(session, company_id)
     accounts = (
         await session.execute(
             select(Account).where(Account.company_id == company_id).order_by(Account.code)
@@ -2402,9 +2405,8 @@ async def balance_sheet(
     # Balance sheet uses all entries up to as_of
     balances = _build_balances(posted, date_from=None, date_to=as_of)
 
-    def _section(types: set[str], credit_normal: bool) -> tuple[list[dict], float]:
-        lines, total = account_tree_lines(accounts, balances, types, credit_normal=credit_normal)
-        return lines, to_float(total)
+    def _section(types: set[str], credit_normal: bool) -> tuple[list[dict], Decimal]:
+        return account_tree_lines(accounts, balances, types, credit_normal=credit_normal, currency=base)
 
     asset_lines, total_assets = _section({"asset"}, credit_normal=False)
     liability_lines, total_liabilities = _section({"liability"}, credit_normal=True)
@@ -2415,12 +2417,12 @@ async def balance_sheet(
     # explicit Equity by the accounting equation. It is named apart from the retained
     # earnings account, which has its own line once a year has been closed into it.
     unclosed_income = total_assets - total_liabilities - total_equity
-    if abs(unclosed_income) >= 0.01:
+    if unclosed_income:
         equity_lines.append({
             "code": "RE",
             "name": "Net income not yet closed",
             "account_type": "equity",
-            "amount": unclosed_income,
+            "amount": money_text(unclosed_income, base),
             "synthetic": True,
             "href_pnl": True,
         })
@@ -2430,11 +2432,11 @@ async def balance_sheet(
 
     return {
         "as_of": as_of,
-        "assets": {"lines": asset_lines, "total": total_assets},
-        "liabilities": {"lines": liability_lines, "total": total_liabilities},
-        "equity": {"lines": equity_lines, "total": total_equity},
-        "total_liabilities_equity": total_l_e,
-        "balanced": abs(total_assets - total_l_e) < 0.01,
+        "assets": {"lines": asset_lines, "total": money_text(total_assets, base)},
+        "liabilities": {"lines": liability_lines, "total": money_text(total_liabilities, base)},
+        "equity": {"lines": equity_lines, "total": money_text(total_equity, base)},
+        "total_liabilities_equity": money_text(total_l_e, base),
+        "balanced": total_assets == total_l_e,
     }
 
 
@@ -2703,7 +2705,7 @@ def _bank_to_dict(b: BankAccount) -> dict:
         "account_number": b.account_number,
         "bank_type": b.bank_type,
         "currency": b.currency,
-        "opening_balance": to_float(b.opening_balance),
+        "opening_balance": money_text(b.opening_balance, b.currency),
         "is_active": b.is_active,
         "created_at": b.created_at.isoformat(),
     }
@@ -3378,11 +3380,11 @@ async def _settled_difference(
     return balance[1]
 
 
-def _difference_fields(balance: tuple[Decimal, Decimal] | None) -> dict:
+def _difference_fields(balance: tuple[Decimal, Decimal] | None, currency: str) -> dict:
     """The difference as the workspace reads it: rounded at the account currency, None
     when unknown, and whether the session balances. The screen branches on
     ``balanced`` alone, so it judges exactly as completion does."""
-    return {"difference": None if balance is None else to_float(balance[1]),
+    return {"difference": None if balance is None else money_text(balance[1], currency),
             "balanced": balance is not None and balance[1] == 0}
 
 
@@ -3397,7 +3399,7 @@ def _review_fields(recon: ReconciliationSession, bank: BankAccount, all_entries:
     balance = _recon_balance(recon, bank, all_entries)
     return {"needs_review": bool(set(recon.reconciled_je_ids or []) - posted or stated) or (
                 recon.status == "completed" and (balance is None or balance[1] != 0)),
-            "stated_entries": [_shown_entry({k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")})
+            "stated_entries": [_shown_entry({k: e[k] for k in ("je_id", "ts", "memo", "amount", "stated_amount")}, bank.currency)
                                for e in stated]}
 
 
@@ -3428,15 +3430,15 @@ def _line_attachment(company_id, url: str) -> dict:
     return {"id": name or url, "url": url if name else None}
 
 
-def _stmt_line_to_dict(l: BankStatementLine) -> dict:
+def _stmt_line_to_dict(l: BankStatementLine, currency: str) -> dict:
     return {
         "id": str(l.id),
         "reconciliation_id": str(l.reconciliation_id),
         "company_id": str(l.company_id),
         "line_date": l.line_date,
         "description": l.description,
-        "amount": to_float(l.amount),
-        "raw_balance": to_float(l.raw_balance) if l.raw_balance is not None else None,
+        "amount": money_text(l.amount, currency),
+        "raw_balance": money_text(l.raw_balance, currency) if l.raw_balance is not None else None,
         "reference": l.reference,
         "status": l.status,
         "matched_je_ids": list(l.matched_je_ids or []),
@@ -3583,11 +3585,12 @@ def _bank_entries(bank: BankAccount, base: str, rate: Decimal | None, offsets: l
     ]
 
 
-def _shown_entry(entry: dict) -> dict:
+def _shown_entry(entry: dict, currency: str) -> dict:
     """An entry of ``_je_entries_for_account`` as a response shows it: its rounded amounts
-    written as JSON numbers, once every decision on them is made; the exact ones stay inside."""
+    leave as the exact figures in the account's currency, once every decision on them is made;
+    the unrounded ones stay inside."""
     return {**{k: v for k, v in entry.items() if k not in ("net", "stated_net")},
-            **{k: to_float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount") if entry.get(k) is not None}}
+            **{k: money_text(entry[k], currency) for k in ("debit", "credit", "amount", "stated_amount") if entry.get(k) is not None}}
 
 
 def entries_total(entries: list[dict], currency: str, key: str = "net") -> Decimal | None:
@@ -3772,12 +3775,12 @@ async def get_reconciliation(
     d = _recon_to_dict(recon, bank.currency)
     d.update({
         "bank_account": (await _bank_dicts(db, company_id, [bank]))[0],
-        "all_entries": [_shown_entry(e) for e in all_entries],
-        "unreconciled_entries": [_shown_entry(e) for e in unreconciled],
-        "reconciled_entries": [_shown_entry(e) for e in reconciled],
-        "book_balance": None if book is None else to_float(book),
-        "matched_balance": None if balance is None else to_float(balance[0]),
-        **_difference_fields(balance),
+        "all_entries": [_shown_entry(e, bank.currency) for e in all_entries],
+        "unreconciled_entries": [_shown_entry(e, bank.currency) for e in unreconciled],
+        "reconciled_entries": [_shown_entry(e, bank.currency) for e in reconciled],
+        "book_balance": None if book is None else money_text(book, bank.currency),
+        "matched_balance": None if balance is None else money_text(balance[0], bank.currency),
+        **_difference_fields(balance, bank.currency),
         **_review_fields(recon, bank, all_entries),
     })
     return d
@@ -3899,7 +3902,7 @@ async def reconciliation_workbench(
     cleared = _cleared_je_ids(recon, bank)
     balance = _recon_balance(recon, bank, all_entries)
 
-    open_lines, lines_truncated = _capped([_stmt_line_to_dict(l) for l in lines])
+    open_lines, lines_truncated = _capped([_stmt_line_to_dict(l, bank.currency) for l in lines])
     entries, entries_truncated = _capped([e for e in all_entries if e["je_id"] not in cleared])
     return {
         "session": _recon_to_dict(recon, bank.currency),
@@ -3908,7 +3911,7 @@ async def reconciliation_workbench(
         "statement_lines_truncated": lines_truncated,
         "book_entries": entries,
         "book_entries_truncated": entries_truncated,
-        **_difference_fields(balance),
+        **_difference_fields(balance, bank.currency),
     }
 
 
@@ -3971,7 +3974,7 @@ async def get_statement_lines(
     db: AsyncSession = Depends(get_session),
     _: None = require_permission("manage_accounting"),
 ) -> dict:
-    await _get_recon(db, session_id, company_id)
+    bank, _ = await _recon_bank_and_entries(db, await _get_recon(db, session_id, company_id), company_id)
 
     lines = (await db.execute(
         select(BankStatementLine).where(
@@ -3979,7 +3982,7 @@ async def get_statement_lines(
         ).order_by(BankStatementLine.line_date, BankStatementLine.created_at)
     )).scalars().all()
 
-    return {"items": [_stmt_line_to_dict(l) for l in lines], "total": len(lines)}
+    return {"items": [_stmt_line_to_dict(l, bank.currency) for l in lines], "total": len(lines)}
 
 
 @router.post("/reconciliation/{session_id}/lines/{line_id}/attach", summary="Attach a receipt or document to a "
@@ -4766,11 +4769,12 @@ async def _held_fund_lines(session: AsyncSession, company_id: uuid.UUID, items: 
         return
     types = dict((await session.execute(select(Account.code, Account.account_type).where(
         Account.company_id == company_id))).all())
-    by_account: dict[str, dict[str, float]] = {}
+    base = await _base_currency(session, company_id)
+    by_account: dict[str, dict[str, str]] = {}
     for fund, accounts in (await fund_account_balances(session, company_id)).items():
         for code, amount in accounts.items():
             normal = amount if _is_debit_normal(types.get(code, "unknown")) else -amount
-            by_account.setdefault(code, {})[fund or UNRESTRICTED] = to_float(normal)
+            by_account.setdefault(code, {})[fund or UNRESTRICTED] = money_text(normal, base)
     for item in held:
         item["fund_lines"] = [{"account": code, "balances": by_account.get(code, {}) if code else {}}
                               for code in held_accounts(item["fix"])]

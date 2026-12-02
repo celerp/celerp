@@ -269,7 +269,7 @@ async def test_an_answered_line_names_the_accounts_its_entries_went_to(client):
 
 
 async def test_signed_split_amounts_are_refused_saying_to_drop_the_sign(client):
-    from celerp_accounting.routes import _money_text
+    from celerp.services.money import money_text
     from ui.i18n import t
 
     co, bk = await _co_bank(client)
@@ -280,7 +280,7 @@ async def test_signed_split_amounts_are_refused_saying_to_drop_the_sign(client):
     res = r.json()["results"][0]
     cur = bk.get("currency")
     assert res["ok"] is False and refusal_text(res["reason"]) == t(
-        "acct.err_split_total", "en", total=_money_text(Decimal("-100"), cur), amount=_money_text(Decimal("100"), cur))
+        "acct.err_split_total", "en", total=money_text(Decimal("-100"), cur), amount=money_text(Decimal("100"), cur))
     assert "minus sign" in refusal_text(res["reason"])
     assert B.all_lines(await B.groups(client, co, bk["id"]))[0]["status"] == "unmatched"
 
