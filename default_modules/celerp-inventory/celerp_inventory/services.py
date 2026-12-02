@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_number, money_total, round_basis, to_decimal, to_float,
+from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_total, round_basis, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -265,8 +265,8 @@ class CostTotalBelowLanded(CostRefused):
 
     def __init__(self, landed: float):
         super().__init__("inventory.cost_total_below_landed",
-                         f"The cost total can't be less than the landed cost of {landed:.2f} this item carries.",
-                         landed=f"{landed:.2f}")
+                         f"The cost total can't be less than the landed cost of {money_display(landed, None)} this item carries.",
+                         landed=money_display(landed, None))
 
 
 class CostTextInvalid(CostRefused):

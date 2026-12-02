@@ -176,10 +176,10 @@ def labor_hours(recipe: dict, hours_per_day: float = 8.0) -> float:
         kind = (line.get("kind") or "hourly")
         if kind == "fixed":
             continue
-        h = float(line.get("hours") or 0)
+        hours = float(line.get("hours") or 0)
         if kind == "daily":
-            h *= float(hours_per_day or 0)
-        total += h
+            hours *= float(hours_per_day or 0)
+        total += hours
     return total
 
 

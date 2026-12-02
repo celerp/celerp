@@ -39,8 +39,9 @@ _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "perc
               "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
               "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng",
               "counted", "cq", "onhand", "hand", "stock", "avail", "at", "expires", "mins", "tolerance", "scale", "dim",
-              "after", "every", "picked", "seq", "queue", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded", "shortfall", "fingerprint", "fraction"}
+              "after", "every", "picked", "seq", "queue", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded", "shortfall", "fingerprint", "fraction", "created", "skipped"}
 _EXITS = {"float", "to_float", "round"}
+_MONEY_PY = "celerp/services/money.py"
 _NUMERIC_SCALE = max(CURRENCY_DP.values())
 
 
@@ -72,6 +73,10 @@ def _not_money(node: ast.AST) -> bool:
 def _says_not_money(words: set[str]) -> bool:
     """A word, or the singular of a plural word (counts, weights), that says not money."""
     return bool((words | {w[:-1] for w in words if w.endswith("s")}) & _NOT_MONEY)
+
+
+def _fn_words(fn: ast.AST) -> set[str]:
+    return set(fn.name.strip("_").split("_"))
 
 
 def _counting(elt: ast.AST) -> bool:
@@ -231,12 +236,13 @@ def _money_functions(tree: ast.AST) -> frozenset[str]:
             return any(figure(v, decimals) for v in value.elts)
         if isinstance(value, ast.IfExp):
             return figure(value.body, decimals) or figure(value.orelse, decimals)
-        return isinstance(value, (ast.Call, ast.BinOp, ast.UnaryOp)) and _is_decimal(value, decimals)
+        return isinstance(value, (ast.Call, ast.BinOp, ast.UnaryOp, ast.Name)) and _is_decimal(value, decimals)
 
     while True:
         before = len(fns)
         for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and f"{fn.name}()" not in fns:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and f"{fn.name}()" not in fns \
+                    and not _says_not_money(_fn_words(fn)):
                 decimals = _decimal_names(fn, frozenset(fns))
                 if any(isinstance(r, ast.Return) and r.value is not None and figure(r.value, decimals)
                        for r in _own_nodes(fn)):
@@ -247,6 +253,8 @@ def _money_functions(tree: ast.AST) -> frozenset[str]:
 
 def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
     name, arg = _name(call), (call.args[0] if call.args else None)
+    if name == "reduce" and len(call.args) >= 2:
+        return None if _constant(call.args[1]) or _not_money(call.args[1]) else "summer reduce"
     if name == "quantize":
         return None if _not_money(call.func.value) else "rounder .quantize"
     if name == "fsum":
@@ -273,15 +281,27 @@ def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
     return None
 
 
-def _format_door(node: ast.AST, decimals: set[str]) -> bool:
-    """A money Decimal written through a format spec (f"{amount:.2f}", format(amount, ",.2f"))."""
+def _formatted(node: ast.AST) -> list[ast.AST]:
+    """The values ``node`` writes through a format spec: f"{amount:.2f}", format(amount, ",.2f"),
+    "%.2f" % amount, "{:.2f}".format(amount)."""
     if isinstance(node, ast.FormattedValue):
-        value, spec = node.value, node.format_spec
-    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "format" and len(node.args) == 2:
-        value, spec = node.args
-    else:
-        return False
-    return spec is not None and _is_decimal(value, decimals) and not _not_money(value)
+        return [node.value] if node.format_spec is not None else []
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant) \
+            and isinstance(node.left.value, str) and re.search(r"%[^%a-z]*[fFeEgG]", node.left.value):
+        return list(node.right.elts) if isinstance(node.right, ast.Tuple) else [node.right]
+    if not isinstance(node, ast.Call):
+        return []
+    if isinstance(node.func, ast.Name) and node.func.id == "format" and len(node.args) == 2:
+        return node.args[:1]
+    template = node.func.value if isinstance(node.func, ast.Attribute) and node.func.attr == "format" else None
+    if isinstance(template, ast.Constant) and isinstance(template.value, str) and re.search(r"{[^{}]*:[^{}]*}", template.value):
+        return [*node.args, *(k.value for k in node.keywords)]
+    return []
+
+
+def _format_door(node: ast.AST, decimals: set[str]) -> bool:
+    """A money Decimal written through a format spec."""
+    return any(_is_decimal(value, decimals) and not _not_money(value) for value in _formatted(node))
 
 
 # Values that are no figure: a collection or text added to another.
@@ -298,26 +318,41 @@ def _collection(node: ast.AST) -> bool:
     return isinstance(node, _NOT_FIGURES)
 
 
-def _collections(scope: ast.AST) -> set[str]:
-    """Names a scope binds to a collection (``lines = []``, ``entries, bases = [], []``)."""
+def _float_zero(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and type(node.value) is float
+
+
+def _bound(scope: ast.AST, kind) -> set[str]:
+    """Names a scope binds to a value of ``kind`` (``lines = []``, ``entries, bases = [], []``)."""
     names: set[str] = set()
     for n in _own_nodes(scope):
         if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
             for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
                 pairs = zip(target.elts, n.value.elts) if isinstance(target, ast.Tuple) and isinstance(n.value, ast.Tuple) \
                     else [(target, n.value)]
-                names |= {t.id for t, v in pairs if isinstance(t, ast.Name) and _collection(v)}
+                names |= {t.id for t, v in pairs if isinstance(t, ast.Name) and kind(v)}
     return names
 
 
-def _running_sum(node: ast.AST, decimals: set[str], collections: set[str]) -> bool:
-    """A money Decimal added up in place (total += to_decimal(amount)): the ambient context holds
-    28 digits, so the total of amounts an earlier release could store depends on their order."""
+def _running_sum(node: ast.AST, decimals: set[str], collections: set[str], floats: set[str]) -> bool:
+    """Money added up in place: a Decimal (total += to_decimal(amount)), whose ambient context holds
+    28 digits, so the total of amounts an earlier release could store depends on their order; or a
+    float started at 0.0 (total += row["total"]), which loses cents past 15 digits."""
+    named = node.target.id if isinstance(getattr(node, "target", None), ast.Name) else None
     return isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Add, ast.Sub)) \
-        and not _constant(node.value) and not _collection(node.value) \
-        and not (isinstance(node.target, ast.Name) and node.target.id in collections) \
-        and (_is_decimal(node.value, decimals) or _is_decimal(node.target, decimals)) \
+        and not _constant(node.value) and not _collection(node.value) and named not in collections \
+        and (_is_decimal(node.value, decimals) or _is_decimal(node.target, decimals) or named in floats) \
         and not _not_money(node.target) and not _not_money(node.value)
+
+
+def _field_arithmetic(node: ast.AST, held: set[int]) -> bool:
+    """An answer field worked out from two stored values ({"balance": doc.debit - doc.credit}):
+    floats added or taken away lose cents past 15 digits; money_total adds them exactly."""
+    return isinstance(node, ast.Dict) and any(
+        isinstance(k, ast.Constant) and isinstance(k.value, str) and isinstance(v, ast.BinOp)
+        and isinstance(v.op, (ast.Add, ast.Sub)) and id(v) not in held and not _not_money(v)
+        and all(isinstance(side, (ast.Attribute, ast.Subscript)) for side in (v.left, v.right))
+        for k, v in zip(node.keys, node.values))
 
 
 def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
@@ -330,7 +365,7 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
     todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree) if shared is None else shared)]
     while todo:
         scope, inherited = todo.pop()
-        decimals, collections = _decimal_names(scope, inherited), _collections(scope)
+        decimals, collections, floats = _decimal_names(scope, inherited), _bound(scope, _collection), _bound(scope, _float_zero)
         for node in _own_nodes(scope):
             if isinstance(node, _SCOPES):
                 todo.append((node, frozenset(decimals)))
@@ -340,7 +375,9 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
                     found.add((node.lineno, rule))
             if _format_door(node, decimals):
                 found.add((node.lineno, "exit format spec"))
-            if _running_sum(node, decimals, collections):
+            if _field_arithmetic(node, held):
+                found.add((node.lineno, "float arithmetic in a field"))
+            if _running_sum(node, decimals, collections, floats):
                 found.add((node.lineno, "summer +="))
     return sorted(found)
 
@@ -349,17 +386,17 @@ def _declared_money(tree: ast.AST) -> set[str]:
     """Functions of ``tree`` declared to hand back a Decimal whose name does not say it is no money
     (a rate, a factor), called from anywhere."""
     return {f"{fn.name}()" for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and fn.returns is not None and ast.unparse(fn.returns) in ("Decimal", "Decimal | None")
-            and not _says_not_money(set(fn.name.strip("_").split("_")))}
+            and fn.returns is not None and re.search(r"\bDecimal\b", ast.unparse(fn.returns))
+            and not _says_not_money(_fn_words(fn))}
 
 
 def app_doors() -> list[str]:
     """Every door in the app outside money.py, as "path:line rule": a money function of any module
     is followed into every other one."""
     trees = {rel: ast.parse(path.read_text(encoding="utf-8")) for rel, path in shipped_sources(APP_ROOTS)}
-    shared = frozenset().union(*(_declared_money(t) | _money_functions(t) for t in trees.values())) \
-        - {f"{name}()" for name in _MONEY_DECIMALS}     # money.py's own, judged by what they read
-    return [f"{rel}:{line} {rule}" for rel, tree in trees.items() if rel != "celerp/services/money.py"
+    shared = frozenset().union(*(_declared_money(t) | _money_functions(t)     # money.py's own figures are
+                                 for rel, t in trees.items() if rel != _MONEY_PY))  # _MONEY_DECIMALS
+    return [f"{rel}:{line} {rule}" for rel, tree in trees.items() if rel != _MONEY_PY
             for line, rule in exit_doors(tree, shared)]
 
 
@@ -385,6 +422,12 @@ _SCRATCH = {
     "float arithmetic": "def f(row):\n    return to_float(row['amount']) * 2\n",
     "a price times a quantity": "def f(unit, qty):\n    pools = {}\n    pools['k'] = to_float(unit) * qty\n",
     "a running Decimal total": "def f(rows):\n    t = Decimal(0)\n    for r in rows:\n        t += to_decimal(r['a'])\n    return t\n",
+    "a reduce over amounts": "def f(rows):\n    return functools.reduce(operator.add, (to_decimal(r['amount']) for r in rows))\n",
+    "a float total started at zero": "def f(rows):\n    t = 0.0\n    for r in rows:\n        t += r['total']\n    return t\n",
+    "a field worked out from two stored values": "def f(doc):\n    return {'balance': doc.debit - doc.credit}\n",
+    "a Decimal total in a percent format": "def f(rows):\n    total = money_total(rows)\n    return '%.2f' % total\n",
+    "a Decimal total in a format template": "def f(rows):\n    total = money_total(rows)\n    return '{:.2f}'.format(total)\n",
+    "a total a helper hands back by name": "def _s(r):\n    t = to_decimal(r['a'])\n    return t\ndef f(r):\n    return to_float(_s(r))\n",
     "a total handed back by a helper":
         "def _s(r):\n    return [], to_decimal(r['a'])\ndef f(r):\n    _l, t = _s(r)\n    return to_float(t)\n",
 }
@@ -407,6 +450,7 @@ def test_the_guard_leaves_alone_what_the_code_shows_is_not_a_door():
             "    i = {'count': sum(counts.values()), 'files': sum(1 for r in lines)}\n"
             "    open_steps = sum(counts.get(s, 0) for s in lines)\n"
             "    j = abs(qty - sum(gives[x] for x in lines)) + row['on_hand'] - sum(d['r'] for d in lines)\n"
+            "    k = ('%d lines' % len(lines), '{} of {}'.format(row['name'], 3), {'created': row.created + c.created})\n"
             "x = mapped_column(Numeric(20, 4))\n")
     assert exit_doors(ast.parse(held)) == []
 

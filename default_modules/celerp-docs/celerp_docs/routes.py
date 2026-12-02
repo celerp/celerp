@@ -1553,7 +1553,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
 
     def add(key: str, amounts: dict[str, Decimal] | None, field: str) -> None:
         if amounts is not None:
-            totals[key] += amounts[field]
+            totals[key] = money_total((totals[key], amounts[field]))
 
     for state in states:
         st = state.get("status", "")
@@ -1565,7 +1565,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         if amounts is None:
             unvalued_count += 1
         else:
-            total_by_status[st] += amounts["total"]
+            total_by_status[st] = money_total((total_by_status[st], amounts["total"]))
         shown = _doc_display(state)
         for flag, rule in rules.items():
             if rule(shown):
@@ -7825,8 +7825,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
         root, transformed, returned_by_customer = (
             (root_of[it.item_id], False, False) if it.item_id in root_of
             else await _receipt_lot(session, company_id, it.item_id, returnable, came_back))
-        left = returnable.get(root) if root is not None and not transformed else None
-        if left is None or it.quantity_returned > left + 1e-9:
+        qty_left = returnable.get(root) if root is not None and not transformed else None
+        if qty_left is None or it.quantity_returned > qty_left + 1e-9:
             found = await session.get(Projection, {"company_id": company_id, "entity_id": it.item_id})
             name = _lot_label(found.state if found is not None and found.entity_type == "item" else {})
             if transformed:
@@ -7834,14 +7834,14 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                     "docs.return_lot_transformed",
                     f"{name} was made by processing goods received on this document, so it cannot go "
                     "back to the supplier at cost. Ask the supplier for a credit memo instead.", sku=name))
-            if left is None:
+            if qty_left is None:
                 raise HTTPException(status_code=422, detail=refusal(
                     "docs.return_lot_not_received",
                     f"{name} was not received on this document, so it cannot be returned on it.", sku=name))
             raise HTTPException(status_code=422, detail=refusal(
                 "docs.return_lot_more_than_received",
-                f"{name}: at most {max(0.0, left):g} received on this document can still be returned.",
-                sku=name, qty=f"{max(0.0, left):g}"))
+                f"{name}: at most {max(0.0, qty_left):g} received on this document can still be returned.",
+                sku=name, qty=f"{max(0.0, qty_left):g}"))
         if root != it.item_id and it.item_id not in root_of and not returned_by_customer:
             # A part split off the lot before the goods came in holds none of them: the
             # supplier credits goods it never sent with a credit note, not a return at cost.
@@ -7855,7 +7855,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                     f"{name} was split off before this document's goods came in, so none of them are "
                     "in it. Ask the supplier for a credit memo instead.", sku=name))
         root_of[it.item_id] = root
-        returnable[root] = left - it.quantity_returned
+        returnable[root] = qty_left - it.quantity_returned
 
     # Owned goods leave the books at what they carried; consigned goods were never on them.
     owned = doc_type != "consignment_in"

@@ -161,7 +161,7 @@ async def _entry_names(session: AsyncSession, company_id: uuid.UUID, settings: d
         moved = next((amounts for line in state.get("entries") or [] if (bank := banks.get(line.get("account")))
                       and (amounts := _bank_line_amounts(bank, base, je_id, line)) is not None), None)
         parts = [str(state.get("ts") or "")[:10], str(state.get("memo") or "").strip(),
-                 f"{moved[0] - moved[1]:.2f}" if moved else ""]
+                 money_display(money_total((moved[0], moved[1].copy_negate())), base) if moved else ""]
         out[je_id] = ", ".join(p for p in parts if p)
     return out
 

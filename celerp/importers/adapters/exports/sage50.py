@@ -67,7 +67,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata, figure_text, money_number, money_total
+from celerp.services.money import allocate_pro_rata, figure_text, money_display, money_number, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -368,14 +368,14 @@ def _transactions(tb: Table, keys: tuple[str, ...]) -> Iterator[tuple[str, list[
         i += int(count)
 
 
-def _unbalanced(where: str, label: str, difference: Decimal) -> ScanError:
-    return ScanError(t("migration.err_sage50_unbalanced", where=where, difference=f"{abs(difference):,.2f}",
+def _unbalanced(where: str, label: str, difference: Decimal, currency: str | None) -> ScanError:
+    return ScanError(t("migration.err_sage50_unbalanced", where=where, difference=money_display(abs(difference), currency),
                        label=label))
 
 
 def _balanced(where: str, label: str, lines: list[GLLine]) -> None:
     if difference := money_total(ln.amount for ln in lines):
-        raise _unbalanced(where, label, difference)
+        raise _unbalanced(where, label, difference, lines[0].currency)
 
 
 def _merged(lines: list[GLLine]) -> list[GLLine]:
@@ -550,7 +550,7 @@ class _Reader:
                 party_line = -money_total(ln.amount for ln in distributions)
                 stated = tb.value(first, f"accounts {side} amount")
                 if stated and abs(money(stated, where)) != abs(party_line):
-                    raise _unbalanced(where, layout.label, abs(money(stated, where)) - abs(party_line))
+                    raise _unbalanced(where, layout.label, abs(money(stated, where)) - abs(party_line), self.book.base)
                 if _flag(tb, first, "beginning balance transaction", where):
                     # Kept outside the general ledger: the trial balance's beginning balances carry it.
                     self.book.skipped[BEGINNING] += 1

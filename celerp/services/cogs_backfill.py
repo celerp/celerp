@@ -37,7 +37,7 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
 from celerp.services.company_lock import lock_company
-from celerp.services.money import money_total, to_decimal, to_float
+from celerp.services.money import money_display, money_total, to_decimal, to_float
 from celerp.services.account_roles import LotOriginError, line_has_role, line_roles
 
 log = logging.getLogger(__name__)
@@ -156,7 +156,7 @@ def _notice_parts(c: dict) -> list[dict]:
         return refusal(f"{_NOTICE}.{key}", t(f"{_NOTICE}.{key}", "en", **params), **params)
 
     posted = c["posted"]
-    parts = [part("posted_one" if posted == 1 else "posted_many", count=posted, total=f"{c['total']:.2f}")]
+    parts = [part("posted_one" if posted == 1 else "posted_many", count=posted, total=money_display(c["total"], None))]
     return parts + [part(key, count=c[key]) for key in _OPTIONAL_PARTS if c[key]]
 
 
@@ -324,7 +324,7 @@ async def run_cogs_backfill(session) -> dict:
         before = earlier.get(company_id)
         if before:
             c["posted"] += before["posted"]
-            c["total"] += before["total"]
+            c.update(total=money_total((c["total"], before["total"])))
             days = [d for d in (c["earliest"], c["latest"], before["earliest"], before["latest"]) if d]
             c["earliest"], c["latest"] = (min(days), max(days)) if days else (None, None)
         if any(c[key] for key in totals):

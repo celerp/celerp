@@ -790,7 +790,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     entry[field].append(to_decimal(li.get(field), tolerant=True) or 0)
 
             line_items: list[dict] = []
-            product_subtotal = 0.0
+            product_totals: list[float] = []
             resolved_skus: set[str] = set()
             for source_line in grouped.values():
                 product_id = str(source_line.get("product_id") or "")
@@ -808,7 +808,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             f"has non-positive quantity {qty}"
                         )
                     line_total = _amt(money_total(source_line["total"]), currency)
-                    product_subtotal += line_total
+                    product_totals.append(line_total)
                     line_items.append({
                         "name": source_line.get("name") or "WooCommerce item",
                         "quantity": qty,
@@ -864,7 +864,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 if qty <= 0:
                     raise ValueError(f"WooCommerce order line {sku} has non-positive quantity {qty}")
                 line_total = _amt(money_total(source_line["total"]), currency)
-                product_subtotal += line_total
+                product_totals.append(line_total)
 
                 unit_price = line_total / qty
                 line_name = source_line.get("name") or anchor_state.get("name") or sku
@@ -971,10 +971,10 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "sell_by": lot.get("sell_by") or anchor_state.get("sell_by"),
                         })
 
-            fee_total = 0.0
+            fee_totals: list[float] = []
             for fee in order.get("fee_lines", []):
                 amount = _amt(fee.get("total"), currency)
-                fee_total += amount
+                fee_totals.append(amount)
                 line_items.append({
                     "name": fee.get("name") or "WooCommerce fee",
                     "quantity": 1,
@@ -987,12 +987,9 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 currency,
             )
             tax_total = _amt(order.get("total_tax"), currency)
-            subtotal = _amt(product_subtotal + fee_total, currency)
+            subtotal = _amt(money_total([*product_totals, *fee_totals]), currency)
             total = _amt(order.get("total"), currency)
-            mapped_total = _amt(
-                to_decimal(subtotal) + to_decimal(shipping_total) + to_decimal(tax_total),
-                currency,
-            )
+            mapped_total = _amt(money_total((subtotal, shipping_total, tax_total)), currency)
             if mapped_total != total:
                 raise ValueError(
                     f"WooCommerce order {order.get('number') or order_id} total {total:g} "

@@ -304,9 +304,9 @@ async def test_ar_aging_open_credit_note_is_negative_in_its_issue_date_bucket():
     ar = await _ar([_credit_state(50.0, 50.0, "final", 45)])
     (line,) = ar["lines"]
     assert line["customer_id"] == "c1"
-    assert line["d60"] == -50.0 and line["total"] == -50.0
-    assert line["d90plus"] == 0.0
-    assert ar["buckets"]["31-60"] == -50.0
+    assert line["d60"] == "-50.00" and line["total"] == "-50.00"
+    assert line["d90plus"] == "0.00"
+    assert ar["buckets"]["31-60"] == "-50.00"
 
 
 @pytest.mark.asyncio
@@ -314,8 +314,8 @@ async def test_ar_aging_credit_note_partly_applied_shows_remainder():
     ar = await _ar([_invoice_state(100.0, 100.0, "final", 10),
                     _credit_state(100.0, 40.0, "partial", 0, credited=60.0)])
     (line,) = ar["lines"]
-    assert line["d30"] == 100.0 and line["current"] == -40.0
-    assert line["total"] == 60.0
+    assert line["d30"] == "100.00" and line["current"] == "-40.00"
+    assert line["total"] == "60.00"
 
 
 @pytest.mark.asyncio
@@ -324,7 +324,7 @@ async def test_ar_aging_credit_note_from_invoice_settles_and_leaves_remainder():
     ar = await _ar([{**_invoice_state(70.0, 0.0, "paid", 5), "credited": 70.0},
                     _credit_state(100.0, 30.0, "partial", 0, credited=70.0)])
     (line,) = ar["lines"]
-    assert line["total"] == -30.0 and line["current"] == -30.0
+    assert line["total"] == "-30.00" and line["current"] == "-30.00"
 
 
 @pytest.mark.asyncio
@@ -334,7 +334,7 @@ async def test_ar_aging_names_invoices_without_a_contact_as_unlinked():
                      for name in ("Apex", "Northgate"))
     for rows in ([first, second], [second, first]):
         (line,) = (await _ar(rows))["lines"]
-        assert (line["customer_id"], line["customer_name"], line["total"]) == ("unlinked", "Unlinked Invoices", 20.0)
+        assert (line["customer_id"], line["customer_name"], line["total"]) == ("unlinked", "Unlinked Invoices", "20.00")
 
 
 @pytest.mark.asyncio
@@ -342,4 +342,4 @@ async def test_ar_aging_excludes_closed_and_void_credit_notes():
     ar = await _ar([_credit_state(50.0, 0.0, "paid", 3), _credit_state(50.0, 50.0, "void", 3),
                     _credit_state(50.0, 50.0, "draft", 3), _invoice_state(20.0, 20.0, "final", -5)])
     (line,) = ar["lines"]
-    assert line["total"] == 20.0 and line["current"] == 20.0
+    assert line["total"] == "20.00" and line["current"] == "20.00"

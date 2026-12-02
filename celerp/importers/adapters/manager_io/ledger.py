@@ -212,13 +212,13 @@ def _states(book: Book, keys: set[str]) -> dict[str, DocumentState]:
     for key in keys:
         if key in book.settlements:
             for line in book.settlements[key].party_lines:
-                paid[line.document] += line.net
+                paid[line.document] = money_total((paid[line.document], line.net))
         elif key in book.documents and book.documents[key].applies_to:
             note = book.documents[key]
-            paid[note.applies_to] += note.total
-            paid[key] += note.total
+            paid[note.applies_to] = money_total((paid[note.applies_to], note.total))
+            paid[key] = money_total((paid[key], note.total))
     for key, amount in book.starting_paid().items():
-        paid[key] += amount
+        paid[key] = money_total((paid[key], amount))
     states = {}
     for key in keys & set(book.documents):
         total = book.documents[key].total

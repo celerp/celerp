@@ -210,8 +210,8 @@ async def depreciation(session, company_id, date_from, date_to) -> dict:
             if taken_back:
                 out[k]["assets"].append({**named, "taken_back": True, "posted": money_text(taken_back, currency),
                                          "forecast": money_text(_ZERO, currency)})
-            out[k]["posted"] += charged + taken_back
-            out[k]["forecast"] += due
+            out[k]["posted"] = money_total((out[k]["posted"], charged, taken_back))
+            out[k]["forecast"] = money_total((out[k]["forecast"], due))
         if caught_up.get(asset_id):
             owing.append({**named, "amount": caught_up[asset_id]})
     rows = [out[k] for k in reversed(months)]

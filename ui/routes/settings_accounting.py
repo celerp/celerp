@@ -1340,8 +1340,8 @@ def setup_routes(app):
             result = await api.close_fiscal_year(token, fiscal_year_end)
         except APIError as e:
             return await _period_lock_refused(token, str(e.detail), fiscal_year_end)
-        net = result.get("net_income", 0)
-        msg = t("settings_accounting.fiscal_year_closed", date=fiscal_year_end, net=f"{net:,.2f}")
+        msg = t("settings_accounting.fiscal_year_closed", date=fiscal_year_end,
+                net=fmt_money(result.get("net_income"), result.get("currency")))
         return _period_lock_tab({"lock_date": result.get("lock_date")}, banner=P(msg, cls="success-banner mb-md"))
 
     @app.post("/settings/accounting/close-year/reverse")

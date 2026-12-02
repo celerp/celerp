@@ -345,11 +345,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     line_items = doc.get("line_items") or []
 
     def _money(v) -> str:
-        try:
-            return fmt_money(v, currency)
-        except Exception:
-            sym = currency_symbol(currency)
-            return f"{sym}{to_float(v or 0):,.2f}"
+        return fmt_money(v, currency)
 
     def _line_amount_value(li: dict) -> Decimal | None:
         return document_line_amount({**li, "quantity": li.get("quantity") or li.get("qty") or 0}, currency)

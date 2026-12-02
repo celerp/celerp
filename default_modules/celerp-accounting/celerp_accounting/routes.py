@@ -1374,8 +1374,8 @@ async def _journal_payload(
             if not code or amounts is None:
                 continue
             if posted:
-                entry_debit += amounts[0]
-                entry_credit += amounts[1]
+                entry_debit = money_total((entry_debit, amounts[0]))
+                entry_credit = money_total((entry_credit, amounts[1]))
             line_currency = entry.get("fx_currency") or (entry_fx or {}).get("currency")
             line_rate = entry.get("fx_rate") or (entry_fx or {}).get("rate")
             lines.append({
@@ -1412,8 +1412,8 @@ async def _journal_payload(
         }
         if filt is not None and not filt.matches(out):
             continue
-        total_debit += entry_debit
-        total_credit += entry_credit
+        total_debit = money_total((total_debit, entry_debit))
+        total_credit = money_total((total_credit, entry_credit))
         entries_out.append(out)
 
     return ({
@@ -2181,8 +2181,8 @@ async def trial_balance(
     for code in sorted(raw):
         acc = account_map.get(code)
         d, c = raw[code]
-        total_debit += d
-        total_credit += c
+        total_debit = money_total((total_debit, d))
+        total_credit = money_total((total_credit, c))
         lines.append({
             "code": code,
             "name": acc.name if acc else code,
@@ -2293,11 +2293,11 @@ async def general_ledger(
         account_type = acc.account_type if acc else "unknown"
         debit_normal = _is_debit_normal(account_type)
         raw_closing = opening + d - c
-        raw_closing_total += raw_closing
+        raw_closing_total = money_total((raw_closing_total, raw_closing))
         signed_opening = opening if debit_normal else -opening
         signed_closing = raw_closing if debit_normal else -raw_closing
-        tot_debit += d
-        tot_credit += c
+        tot_debit = money_total((tot_debit, d))
+        tot_credit = money_total((tot_credit, c))
         row_out = {
             "code": code,
             "name": acc.name if acc else code,
@@ -2520,12 +2520,12 @@ async def opening_tie_out(
                 continue
             net = amounts[0] - amounts[1]
             if entry.get("account") in goods_accounts:
-                ledger_goods[entry["account"]] += net
+                ledger_goods[entry["account"]] = money_total((ledger_goods[entry["account"]], net))
             roles = line_roles(settings, entry)
             if AccountRole.PAYABLE.value in roles:
-                payable -= net
+                payable = money_total((payable, to_decimal(net).copy_negate()))
             if AccountRole.RECEIVABLE.value in roles:
-                receivable += net
+                receivable = money_total((receivable, net))
 
     ids = sorted(h.doc_id for h in held)
     statuses = {row.entity_id: str(row.state.get("status") or "") for row in (await session.execute(
@@ -2626,7 +2626,7 @@ async def statement_of_account(
                 "kind": _statement_kind(ref),
                 "debit": money_text(amounts[0], base),
                 "credit": money_text(amounts[1], base),
-                "_net": amounts[0] - amounts[1],
+                "_net": money_total((amounts[0], amounts[1].copy_negate())),
             }))
 
     # Ascending: a statement's running balance reads down the page.
@@ -2639,7 +2639,7 @@ async def statement_of_account(
         # treats them, so a statement can never disagree with the ledger it is
         # a slice of.
         if date_from and (not date or date < date_from):
-            opening += line["_net"]
+            opening = money_total((opening, line["_net"]))
             continue
         if date and date_to and date > date_to:
             continue
@@ -2648,7 +2648,7 @@ async def statement_of_account(
     running = opening
     rows_out = []
     for line in in_range:
-        running += line.pop("_net")
+        running = money_total((running, line.pop("_net")))
         line["balance"] = money_text(running, base)
         rows_out.append(line)
 
@@ -4349,18 +4349,18 @@ async def cash_flow(
                 continue
             signed = amounts[0] - amounts[1]
             if code in cash_codes:
-                cash_delta += signed
+                cash_delta = money_total((cash_delta, signed))
             else:
                 contras.append((code, signed))
         if cash_delta == 0 and not contras:
             continue
         # Dateless entries count as pre-period, matching every other report.
         if date_from and (not ts or ts < date_from):
-            opening_cash += cash_delta
+            opening_cash = money_total((opening_cash, cash_delta))
             continue
         if ts and date_to and ts > date_to:
             continue
-        period_cash += cash_delta
+        period_cash = money_total((period_cash, cash_delta))
         if cash_delta != 0:
             for code, share in _split_cash_movement(cash_delta, sorted(contras), base):
                 cat = _cash_flow_category(account_map, code)
@@ -4369,7 +4369,7 @@ async def cash_flow(
             acc = account_map.get(code)
             atype = acc.account_type if acc else "unknown"
             if atype in ("revenue", "expense", "cogs"):
-                profit_movement += signed
+                profit_movement = money_total((profit_movement, signed))
             else:
                 non_cash_movement[code] = non_cash_movement.get(code, Decimal(0)) + signed
 
@@ -5018,7 +5018,8 @@ async def close_fiscal_year(
     return {
         "je_id": je_id,
         "year_end": year_end,
-        "net_income": to_stored_float(net_income),
+        "net_income": money_text(net_income, currency),
+        "currency": currency,
         "entries_count": len(closing_entries),
         "lock_date": year_end,
     }
