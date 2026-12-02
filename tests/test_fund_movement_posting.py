@@ -331,18 +331,18 @@ async def test_release_spending_lists_what_a_release_can_still_name(client, sess
         assert r.status_code == 200, r.text
         return [(i["je_id"], i["line_index"], i["left"]) for i in r.json()["items"]]
 
-    assert await listed() == [(newer, 0, 30), (older, 0, 60), (full, 0, 5)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "60.00"), (full, 0, "5.00")]
     r = await _post(client, auth, "release", fund=f["R"], to_fund=None,
                     backing=[{"je_id": older, "line_index": 0, "amount": "25"},
                              {"je_id": full, "line_index": 0, "amount": "5"}])
     assert r.status_code == 200, r.text
-    assert await listed() == [(newer, 0, 30), (older, 0, 35)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "35.00")]
     item = (await client.get("/accounting/funds/release-spending", headers=auth["headers"])).json()["items"][1]
     assert item["date"] == "2026-02-01" and item["account"] == "6200" and item["memo"] == "Funds"
     back = await client.post(f"/accounting/funds/movements/{r.json()['je_id']}/reverse", headers=auth["headers"],
                              json={"date": DATE, "reason": "Wrong bill"})
     assert back.status_code == 200, back.text
-    assert await listed() == [(newer, 0, 30), (older, 0, 60), (full, 0, 5)]
+    assert await listed() == [(newer, 0, "30.00"), (older, 0, "60.00"), (full, 0, "5.00")]
     await _set_role(session, auth, "viewer")
     await session.commit()
     assert (await client.get("/accounting/funds/release-spending", headers=auth["headers"])).status_code == 403

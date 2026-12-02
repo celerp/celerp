@@ -617,7 +617,7 @@ async def test_moving_lots_moves_their_value_with_one_entry(session, client, aut
     r = await _move(client, auth, lots, "1130-P")
     assert r.status_code == 200, r.text
     result = r.json()["result"]
-    assert (result["moved"], result["value"], result["code"]) == (3, 60.0, "1130-P")
+    assert (result["moved"], result["value"], result["code"]) == (3, "60.00", "1130-P")
     assert await _accounts(session, auth, lots) == ["1130-P"] * 3
     (entry,) = await _entries(session, auth, f"je:auto:older-stock-moved:{result['move_id']}")
     assert _lines(entry) == {"1130-P": (60.0, 0.0), "1130-OB": (0.0, 60.0)}
@@ -846,7 +846,7 @@ async def test_moving_all_matching_lots_moves_every_page_as_one_undoable_move(se
     r = await _move_all(client, auth, shown["selection"], "1130-P", key=key, q="OLD-000")
     assert r.status_code == 200, r.text
     result = r.json()["result"]
-    assert (result["moved"], result["value"], result["code"]) == (100, 100.0, "1130-P")
+    assert (result["moved"], result["value"], result["code"]) == (100, "100.00", "1130-P")
     assert await _accounts(session, auth, lots) == ["1130-P"] * 100 + ["1130-OB"] * 20
     (entry,) = await _entries(session, auth, "je:auto:older-stock-moved:")
     assert _lines(entry) == {"1130-P": (100.0, 0.0), "1130-OB": (0.0, 100.0)}

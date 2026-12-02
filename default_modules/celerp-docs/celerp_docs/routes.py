@@ -89,7 +89,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_text, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_text, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -4771,7 +4771,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
     if amount_d > left:
         raise HTTPException(
             status_code=422,
-            detail=t("documents.err_refund_too_much", amount=to_stored_float(max(left, 0)), currency=currency),
+            detail=t("documents.err_refund_too_much", amount=money_display(max(left, 0), currency), currency=currency),
         )
     refund_number = int(payment.get("refund_count", 0))
     given_back = to_float(payment.get("refunded") or 0)

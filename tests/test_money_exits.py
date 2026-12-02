@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import re
+from decimal import Decimal
 
 from celerp.services.money import CURRENCY_DP
 from shipped_sources import APP_ROOTS, shipped_sources
@@ -215,13 +216,14 @@ def _is_decimal(node: ast.AST, names: set[str]) -> bool:
     read as a Decimal is none) or a name bound to one."""
     return any((isinstance(n, ast.Call) and _name(n) in _MONEY_DECIMALS and bool(n.args)
                 and not _constant(n.args[0]) and not _not_money(n.args[0]))
-               or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in names)
+               or (isinstance(n, ast.Call) and f"{_name(n)}()" in names and not hasattr(Decimal, _name(n)))
                or (isinstance(n, ast.Name) and n.id in names) for n in _value_nodes(node))
 
 
 def _money_functions(tree: ast.AST) -> frozenset[str]:
     """Functions of ``tree`` that hand back a money Decimal (alone, in a tuple or either branch
-    of a conditional), so a name bound from a call to one holds money too."""
+    of a conditional), so a name bound from a call to one holds money too. Each is named "name()",
+    apart from the names a scope binds."""
     fns: set[str] = set()
 
     def figure(value: ast.AST, decimals: set[str]) -> bool:
@@ -234,11 +236,11 @@ def _money_functions(tree: ast.AST) -> frozenset[str]:
     while True:
         before = len(fns)
         for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name not in fns:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and f"{fn.name}()" not in fns:
                 decimals = _decimal_names(fn, frozenset(fns))
                 if any(isinstance(r, ast.Return) and r.value is not None and figure(r.value, decimals)
                        for r in _own_nodes(fn)):
-                    fns.add(fn.name)
+                    fns.add(f"{fn.name}()")
         if len(fns) == before:
             return frozenset(fns)
 
@@ -282,14 +284,14 @@ def _format_door(node: ast.AST, decimals: set[str]) -> bool:
     return spec is not None and _is_decimal(value, decimals) and not _not_money(value)
 
 
-def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
+def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
-    that scope and the scopes around it bind to money Decimals (and the module's functions that
-    hand one back)."""
+    that scope and the scopes around it bind to money Decimals (and the functions that hand one
+    back: the module's own, or ``shared``, those of the whole app)."""
     found: set[tuple[int, str]] = set()
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
     held = _held(tree)
-    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree))]
+    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree) if shared is None else shared)]
     while todo:
         scope, inherited = todo.pop()
         decimals = _decimal_names(scope, inherited)
@@ -305,10 +307,22 @@ def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+def _declared_money(tree: ast.AST) -> set[str]:
+    """Functions of ``tree`` declared to hand back a Decimal whose name does not say it is no money
+    (a rate, a factor), called from anywhere."""
+    return {f"{fn.name}()" for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and fn.returns is not None and ast.unparse(fn.returns) in ("Decimal", "Decimal | None")
+            and not _says_not_money(set(fn.name.strip("_").split("_")))}
+
+
 def app_doors() -> list[str]:
-    """Every door in the app outside money.py, as "path:line rule"."""
-    return [f"{rel}:{line} {rule}" for rel, path in shipped_sources(APP_ROOTS) if rel != "celerp/services/money.py"
-            for line, rule in exit_doors(ast.parse(path.read_text(encoding="utf-8")))]
+    """Every door in the app outside money.py, as "path:line rule": a money function of any module
+    is followed into every other one."""
+    trees = {rel: ast.parse(path.read_text(encoding="utf-8")) for rel, path in shipped_sources(APP_ROOTS)}
+    shared = frozenset().union(*(_declared_money(t) | _money_functions(t) for t in trees.values())) \
+        - {f"{name}()" for name in _MONEY_DECIMALS}     # money.py's own, judged by what they read
+    return [f"{rel}:{line} {rule}" for rel, tree in trees.items() if rel != "celerp/services/money.py"
+            for line, rule in exit_doors(tree, shared)]
 
 
 def test_no_money_leaves_money_py_by_another_rule():
@@ -356,3 +370,18 @@ def test_the_guard_leaves_alone_what_the_code_shows_is_not_a_door():
             "    j = abs(qty - sum(gives[x] for x in lines)) + row['on_hand'] - sum(d['r'] for d in lines)\n"
             "x = mapped_column(Numeric(20, 4))\n")
     assert exit_doors(ast.parse(held)) == []
+
+
+def test_the_guard_follows_a_money_function_of_another_module():
+    """An amount another module hands back (declared a Decimal, or worked out as one) leaving by
+    float is a door; a Decimal's own method of the same name is not that function."""
+    helpers = ast.parse("def from_minor(a, c) -> Decimal:\n    return to_decimal(a)\n"
+                        "def booked(r):\n    return money_total(r['lines'])\n"
+                        "def normalize(r) -> Decimal:\n    return to_decimal(r)\n")
+    shared = frozenset(_declared_money(helpers) | _money_functions(helpers))
+    caller = ("def f(r, shares):\n"
+              "    a = pay.from_minor(r['m'], 'USD')\n"
+              "    b = to_float(booked(r))\n"
+              "    t = money_total(shares)\n"
+              "    return {'a': to_float(a), 'b': b, 's': f\"{t.normalize():f}\"}\n")
+    assert [line for line, _ in exit_doors(ast.parse(caller), shared)] == [3, 5]

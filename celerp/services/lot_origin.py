@@ -1660,16 +1660,16 @@ async def _open_day(session: AsyncSession, company_id) -> str:
 
 
 async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection, str, str]], move_id: str,
-                actor_id, day: str, undo_of: str | None = None, request: str | None = None) -> Decimal:
+                actor_id, day: str, undo_of: str | None = None, request: str | None = None) -> str:
     """Move each lot (row, from account, to account) and its value: one event per lot
     and one entry, dated ``day``, debiting each account by what arrives and crediting
     each by what leaves. ``request`` (_request_id) is kept on each event. Returns the
-    value moved."""
+    value moved as an answer sends it (money_text in the books currency)."""
     from celerp.events.engine import emit_event
     from celerp.services.auto_je import _emit_auto_posted_je, _lot_line
 
     settings = await current_settings(session, company_id)
-    currency = settings.get("currency", "USD")
+    currency = books_currency(settings)
     net: dict[str, Decimal] = {}
     total = Decimal("0")
     for row, old, new in moves:
@@ -1689,7 +1689,7 @@ async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection,
             idem_create=f"older-stock-moved:{move_id}:c", idem_posted=f"older-stock-moved:{move_id}:p",
             memo="Older stock moved to another inventory account", entries=lines,
             metadata_={"trigger": "older_stock.moved", "move": move_id}, ts=day)
-    return total
+    return money_text(total, currency)
 
 
 async def move_lot_accounts(session: AsyncSession, company_id, item_ids: list[str], code: str, key: str | None,
@@ -1790,7 +1790,7 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
     day = await _open_day(session, company_id)
     moves = [(r, r.state[LOT_ACCOUNT_FIELD], code) for r in rows if r.state.get(LOT_ACCOUNT_FIELD) != code]
     value = await _move(session, company_id, moves, move_id, actor_id, day, request=request)
-    return {"moved": len(moves), "value": to_float(value), "code": code, "move_id": move_id}
+    return {"moved": len(moves), "value": value, "code": code, "move_id": move_id}
 
 
 async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_id) -> dict:
@@ -1817,7 +1817,7 @@ async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_i
     day = await _open_day(session, company_id)
     moves = [(rows[e.entity_id], e.data[LOT_ACCOUNT_FIELD], e.data["from_account"]) for e in events]
     value = await _move(session, company_id, moves, undo_id, actor_id, day, undo_of=move_id)
-    return {"moved": len(moves), "value": to_float(value), "code": None, "move_id": undo_id}
+    return {"moved": len(moves), "value": value, "code": None, "move_id": undo_id}
 
 
 # How the accountant can correct what a placement did with its difference (_place):

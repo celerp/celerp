@@ -358,3 +358,29 @@ async def test_a_value_longer_than_its_stored_column_is_refused_by_name_and_neve
         if f in _LINE_LIMITS:
             assert line[f] == v, (f, line[f])
     assert len(line["counterparty_key"]) <= BankStatementLine.__table__.c.counterparty_key.type.length
+
+
+@pytest.mark.parametrize("field,figure", [("closing_balance", "-5.004"), ("opening_balance", "0.004")])
+async def test_a_header_balance_finer_than_the_minor_unit_is_refused_by_name_before_a_session_exists(
+        client, session, field, figure):
+    """An imported statement keeps its opening and closing balance exactly as given: a figure
+    finer than the bank currency's minor unit is refused by name, never rounded into another
+    balance, and no reconciliation session is written."""
+    from sqlalchemy import func, select
+    co = await B.company(client)
+    bk = await B.bank(client, co["h"])
+    preview = await B.read(client, co, [(B.csv_bytes([("2026-01-05", "FEE", "-5.00")]), "st.csv", "text/csv")],
+                           bank_id=bk["id"])
+    [st] = preview["statements"]
+    header = {**st["header"], "opening_balance": "0", "closing_balance": "-5.00",
+              "period_start": "2026-01-01", "period_end": "2026-01-31", field: figure}
+    body = {"job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key(),
+            "statements": [{"header": header, "lines": [{**line, "ticked": True} for line in st["lines"]]}]}
+    if preview.get("column_map"):
+        body["column_map"] = preview["column_map"]
+    r = await client.post(f"{B.API}/import-statement", json=body, headers=co["h"])
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit"
+    held = await session.scalar(select(func.count()).select_from(ReconciliationSession)
+                                .where(ReconciliationSession.bank_account_id == bk["id"]))
+    assert held == 0

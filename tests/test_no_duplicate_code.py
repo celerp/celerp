@@ -745,7 +745,6 @@ ALLOWED_DUPLICATES = {
            'celerp/services/journal_accounts.py::destination_refusal',
            'celerp/services/journal_accounts.py::judge_fund_change',
            'celerp/services/landed_cost.py::compute_bill_landed_allocation',
-           'celerp/services/lot_origin.py::_move',
            'celerp/services/lot_origin.py::_normalize',
            'celerp/services/lot_origin.py::_notify_moved',
            'celerp/services/lot_origin.py::_place',

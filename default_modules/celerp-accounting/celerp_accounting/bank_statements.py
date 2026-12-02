@@ -35,7 +35,7 @@ from celerp.importers.results import keyed_reason
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.payments import lock_recorded_unmatched
-from celerp.services.money import money_text, money_total, round_money, to_decimal, to_float
+from celerp.services.money import money_text, money_total, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
@@ -554,13 +554,19 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
         known, held = await _known(db, company_id, bank)
         edit = given.edit()
         lines = edit["lines"] if edit["lines"] is not None else found["lines"]
-        reviewed = _review({"header": {**found["header"], **edit["header"]}, "lines": lines}, bank, base, known, held)
+        given_header = {**found["header"], **edit["header"]}
+        reviewed = _review({"header": given_header, "lines": lines}, bank, base, known, held)
         if reviewed["blocking"]:
             refusals = []
             for block in reviewed["blocking"]:
                 refusals.append(block_refusal(block["code"], **block["params"]))
             raise HTTPException(status_code=422, detail={**refusals[0], "also": refusals[1:]})
         header = reviewed["header"]
+        # The review reads a balance to the minor unit; the session keeps it as given or refuses it by name.
+        for field in ("opening_balance", "closing_balance"):
+            figure = to_decimal(given_header.get(field), tolerant=True)
+            if figure is not None:
+                SL.money_value(figure, bank.currency, zero_ok=True)
         start, end = header.get("period_start"), header.get("period_end")
         if any(s.statement_date == end for s in await _sessions(db, company_id, bank)):
             raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_import_period_exists", date=end))
@@ -1854,7 +1860,7 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         fx = _bank_rate(bank, await _base_currency(db, company_id), payload.rate)
         memo = t("acct.recon_opening_adjusted" if posted else "acct.recon_opening_memo", bank=bank.bank_name)
         await post_opening(db, company_id, user.id, bank, je_id, change, payload.date.isoformat(), fx, str(memo))
-    bank.opening_balance = to_float(amount)
+    bank.opening_balance = amount
     result = await _recorded(db, company_id, user.id, key, request, "opening", bank.id,
                              {"bank_id": str(bank.id), "opening_balance": str(amount), "je_id": je_id})
     await db.commit()

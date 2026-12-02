@@ -41,7 +41,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.journal_reversals import standing_reversal_ids
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_text, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.peer_lines import (
     CONNECTION_DEFAULTS, UNRESTRICTED, ChangeFundIn, change_posted_fund, checked, copy_posted_lines, default_active,
     default_key, outside_waiting, records_carrying,
@@ -601,6 +601,8 @@ async def list_release_spending(
     """List the spending a release from restriction can pay for, newest first: each posted
     expense line on no fund that has not been reversed, with how much of it is still left to
     release. Post the purpose spending with no fund first; it then appears here."""
+    from celerp_accounting.routes import _base_currency  # routes imports this module
+    base = await _base_currency(session, company_id)
     rows = await journal_rows(session, company_id)
     nodes = {entity_id: state for entity_id, state, _ in rows}
     reversed_ = {state["reverses"] for state in nodes.values() if state.get("reverses")}
@@ -618,7 +620,7 @@ async def list_release_spending(
             if left > 0:
                 items.append({"je_id": entity_id, "line_index": index, "date": day, "memo": state.get("memo"),
                               "account": line["account"], "description": line.get("description"),
-                              "left": to_float(left)})
+                              "left": money_text(left, base)})
     items.sort(key=lambda i: (i["date"], i["je_id"], -i["line_index"]), reverse=True)
     return {"items": items}
 

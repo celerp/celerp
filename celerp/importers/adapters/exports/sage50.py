@@ -67,7 +67,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from celerp.services import currencies
-from celerp.services.money import allocate_pro_rata, money_number, money_total
+from celerp.services.money import allocate_pro_rata, figure_text, money_number, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -726,8 +726,8 @@ class _Reader:
                 # with or without the discounts taken: any other figure says the lines are not the whole payment.
                 total = abs(money(tb.value(first, TOTAL_PAID), where))
                 if TOTAL_PAID in tb.header and total not in (applied, applied - discounts):
-                    raise ScanError(t("migration.err_sage50_total_paid", where=where, total=f"{total:,f}",
-                                      applied=f"{applied:,f}", label=layout.label))
+                    raise ScanError(t("migration.err_sage50_total_paid", where=where, total=figure_text(total),
+                                      applied=figure_text(applied), label=layout.label))
                 # Carried as the journal it posted, settling nothing: a refund applied to a credit memo (Celerp
                 # settles a document only from its own side's receipt or payment); a prepayment, an advance
                 # Celerp keeps as credit on the contact with nothing to apply it to later; a receipt or payment
