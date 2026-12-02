@@ -119,8 +119,7 @@
       {
         "key": "ph_rdo",
         "label": "RDO code",
-        "type": "text",
-        "pattern": "^[0-9]{3}$"
+        "type": "text"
       }
     ],
     "document": [

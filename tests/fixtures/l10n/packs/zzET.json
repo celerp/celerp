@@ -65,6 +65,11 @@
         "key": "et_kebele",
         "label": "Kebele",
         "type": "text"
+      },
+      {
+        "key": "et_staff",
+        "label": "Staff",
+        "type": "number"
       }
     ],
     "document": [

@@ -1,0 +1,118 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Pack fields and the commodity code: every issued document keeps the item's HS code it was
+issued with; the country pack relabels the HS code and states its digit count; the field schema
+carries the pack's contact and document fields, which save in ``attributes`` with a message
+beside a value that breaks the pack rule or the country module's check."""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from l10n_b_support import contact_state, patch_contact, ui, zz_company
+from l10n_compliance_support import COUNTRY_MODULE, admit
+from tax_money_support import contact, doc, finalized, get, ok, patch_doc
+
+
+@pytest.fixture
+def zz_modules(monkeypatch):
+    yield from admit(monkeypatch, *COUNTRY_MODULE.values())
+
+
+async def _item(client, auth, hs_code: str) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"HS-{uuid.uuid4().hex[:6]}", "name": "Teak bowl", "status": "available", "sell_by": "piece",
+        "quantity": 5, "retail_price": 40, "cost_price": 10, "hs_code": hs_code})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _set_hs_code(client, auth, item_id: str, old: str, new: str):
+    return await client.patch(f"/items/{item_id}", headers=auth["headers"],
+                              json={"fields_changed": {"hs_code": {"old": old, "new": new}}})
+
+
+async def test_issued_doc_freezes_hs_code(client, session):
+    auth = await zz_company(client, session)
+    item_id = await _item(client, auth, "12345678")
+    inv = await doc(client, auth, "invoice", [{"description": "Teak bowl", "quantity": 1, "unit_price": 40.0,
+                                                "item_id": item_id}])
+    await finalized(client, auth, inv)
+    assert (await _set_hs_code(client, auth, item_id, "12345678", "87654321")).status_code == 200
+
+    assert (await get(client, auth, inv))["line_items"][0]["hs_code"] == "12345678"
+    printed = await ui(auth, "GET", f"/docs/{inv}/print")
+    assert printed.status_code == 200, printed.text
+    assert "12345678" in printed.text and "87654321" not in printed.text
+
+
+async def test_hs_code_label_and_digit_rule(client, session):
+    es = await zz_company(client, session, "zzES", "EUR")
+    schema = ok(await client.get("/companies/me/item-schema", headers=es["headers"]))
+    assert {f["key"]: f["label"] for f in schema}["hs_code"] == "TARIC code"
+
+    # V8: a code of the wrong length saves, with the digit rule beside it.
+    item_id = await _item(client, es, "12345678")
+    r = await _set_hs_code(client, es, item_id, "12345678", "1234")
+    assert r.status_code == 200, r.text
+    message = r.json()["field_messages"]["hs_code"]
+    assert "TARIC code" in message and "8" in message and "10" in message
+    assert ok(await client.get(f"/items/{item_id}", headers=es["headers"]))["hs_code"] == "1234"
+    r = await _set_hs_code(client, es, item_id, "1234", "1234567890")
+    assert r.status_code == 200 and "hs_code" not in r.json().get("field_messages", {}), r.text
+
+    # zzPH: a goods code reads "HS code", a chapter 99 service code reads "Service code".
+    ph = await zz_company(client, session)
+    goods, service = await _item(client, ph, "44190000"), await _item(client, ph, "99831100")
+    goods_page = await ui(ph, "GET", f"/inventory/{goods}")
+    service_page = await ui(ph, "GET", f"/inventory/{service}")
+    assert goods_page.status_code == 200 and service_page.status_code == 200
+    assert "HS code" in goods_page.text and "Service code" not in goods_page.text
+    assert "Service code" in service_page.text
+
+
+async def test_field_schema_contacts_documents(client, session, zz_modules):
+    from celerp.services.field_schema import get_effective_field_schema
+
+    auth = await zz_company(client, session)
+    keys = {entity: [f["key"] for f in await get_effective_field_schema(session, auth["company_id"], entity=entity)]
+            for entity in ("item", "contact", "document")}
+    assert "ph_atc" in keys["item"] and "hs_code" in keys["item"]
+    assert "ph_rdo" in keys["contact"] and "ph_atc" not in keys["contact"]
+    assert "ph_or_number" in keys["document"] and "ph_rdo" not in keys["document"]
+
+    # S10: the pack fields render as editable cells on the contact and the document.
+    cid = await contact(client, auth, "Buyer PH", "customer")
+    inv = await doc(client, auth, "invoice", [{"description": "Service", "quantity": 1, "unit_price": 10.0}],
+                    contact_id=cid)
+    contact_page = await ui(auth, "GET", f"/contacts/{cid}")
+    doc_page = await ui(auth, "GET", f"/docs/{inv}")
+    assert contact_page.status_code == 200 and doc_page.status_code == 200
+    assert "RDO code" in contact_page.text and "ph_rdo" in contact_page.text
+    assert "OR number" in doc_page.text and "ph_or_number" in doc_page.text
+
+    # V8: the country module's check gives its message; the value saves in attributes.
+    r = await patch_contact(client, auth, cid, {"attributes": {"new": {"ph_rdo": "12"}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["field_messages"] == {"ph_rdo": "The RDO code is three digits"}
+    assert (await contact_state(client, auth, cid))["attributes"]["ph_rdo"] == "12"
+    r = await patch_contact(client, auth, cid, {"attributes": {"new": {"ph_rdo": "123"}}})
+    assert r.status_code == 200 and r.json()["field_messages"] == {}, r.text
+
+    r = await patch_doc(client, auth, inv, "attributes", {"ph_or_number": "OR-0001"})
+    assert r.status_code == 200, r.text
+    assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0001"
+
+    # V8: a pack pattern and a pack type each give a message; the value saves.
+    es = await zz_company(client, session, "zzES", "EUR")
+    es_contact = await contact(client, es, "Comprador", "customer")
+    r = await patch_contact(client, es, es_contact, {"attributes": {"new": {"es_cnae": "47"}}})
+    assert r.status_code == 200 and r.json()["field_messages"].get("es_cnae"), r.text
+    assert (await contact_state(client, es, es_contact))["attributes"]["es_cnae"] == "47"
+
+    et = await zz_company(client, session, "zzET", "ETB")
+    et_contact = await contact(client, et, "Buyer ET", "customer")
+    r = await patch_contact(client, et, et_contact, {"attributes": {"new": {"et_staff": "many"}}})
+    assert r.status_code == 200 and r.json()["field_messages"].get("et_staff"), r.text
+    assert (await contact_state(client, et, et_contact))["attributes"]["et_staff"] == "many"

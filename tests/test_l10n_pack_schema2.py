@@ -140,6 +140,71 @@ def test_pack_schema2_cross_field_rules(tmp_path):
         assert any(named in d for d in found), f"{case}: {found}"
 
 
+def b_pack() -> dict:
+    """``valid_pack`` with each block the compliance modules read, each the right way."""
+    pack = valid_pack()
+    pack["taxes"][0]["component"] = "vat"
+    pack["taxes"].append({"id": "th-sbt-3", "name": "SBT 3%", "tax_type": "sales", "category": "standard",
+                          "component": "sbt", "versions": [{"rate": 3.0}]})
+    pack.update({
+        "identity_schemes": [{"scheme": "th-tin", "label": "TIN", "default": True},
+                             {"scheme": "th-tin-branch", "label": "TIN with branch"}],
+        "subdivisions": [{"code": "TH-10", "name": "Bangkok"}, {"code": "TH-50", "name": "Chiang Mai"}],
+        "subdivision_rules": [{"when": {"buyer_subdivision_differs": True}, "prefer_component": "vat"},
+                              {"when": {"subdivision_in": ["TH-50"]}, "territory": "sbt"}],
+        "fields": {"contact": [{"key": "th_branch", "label": "Branch", "type": "text"}],
+                   "document": [{"key": "th_branch", "label": "Branch", "type": "text"}]},
+        "legal": {"title": {"invoice": {"en": "Tax Invoice"}}, "required": ["seller_tax_id"],
+                  "strings": {"reverse_charge": {"en": "Reverse charge."}},
+                  "hs_code": {"label": "HS code", "service_label": "Service code", "digits": [8]}},
+    })
+    return pack
+
+
+def _set(path: tuple, value):
+    def change(pack):
+        node = pack
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+    return change
+
+
+def _repeat_field(pack):
+    pack["fields"]["contact"].append({"key": "th_branch", "label": "Again", "type": "text"})
+
+
+_B_REFUSED = {
+    # V9: each names the field it refuses.
+    "no default scheme": (_set(("identity_schemes", 0, "default"), False), "identity_schemes"),
+    "two default schemes": (_set(("identity_schemes", 1, "default"), True), "identity_schemes"),
+    "code without the country prefix": (_set(("subdivisions", 0, "code"), "10"), "subdivisions"),
+    "code of another country": (_set(("subdivisions", 0, "code"), "MY-10"), "subdivisions"),
+    "duplicated code": (_set(("subdivisions", 1, "code"), "TH-10"), "subdivisions"),
+    "rule naming an unknown component": (_set(("subdivision_rules", 0, "prefer_component"), "gst"), "subdivision_rules"),
+    "rule naming an unknown territory": (_set(("subdivision_rules", 1, "territory"), "igic"), "subdivision_rules"),
+    "rule naming an unknown code": (_set(("subdivision_rules", 1, "when", "subdivision_in"), ["TH-99"]), "subdivision_rules"),
+    "rule with an unknown condition": (_set(("subdivision_rules", 0, "when"), {"seller_is_vat": True}), "subdivision_rules"),
+    "field key repeated": (_repeat_field, "fields"),
+    "legal key outside the list": (_set(("legal", "footer"), "x"), "legal"),
+}
+
+
+def test_pack_schema2_b_blocks_cross_field(tmp_path):
+    """``validate`` takes the identity, subdivision, field and legal blocks and refuses each V9
+    case naming the field; a pack that lists no identity scheme stays valid."""
+    assert defects(b_pack(), tmp_path / "valid") == []
+    bare = b_pack()
+    bare["identity_schemes"] = []
+    assert defects(bare, tmp_path / "bare") == []
+    for case, (change, named) in _B_REFUSED.items():
+        pack = copy.deepcopy(b_pack())
+        change(pack)
+        found = defects(pack, tmp_path / case.replace(" ", "-"))
+        assert found, f"{case}: accepted"
+        assert any(named in d for d in found), f"{case}: {found}"
+
+
 def _real_root() -> Path:
     from celerp.localization import _root
     return _root()

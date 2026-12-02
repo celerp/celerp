@@ -1,0 +1,141 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Address subdivision: contact addresses and company locations carry an ISO 3166-2 code from
+the country pack's list for the address country, and the pack's subdivision rules pick which tax
+component a new line starts with (a buyer in another region, a territory with its own tax)."""
+from __future__ import annotations
+
+import uuid
+
+from l10n_b_support import contact_state, ui, zz_company
+from tax_money_support import company, contact, get, ok
+
+
+async def _address(client, auth, cid: str, **fields):
+    return await client.post(f"/crm/contacts/{cid}/addresses", headers=auth["headers"],
+                             json={"address_type": "billing", "line1": "1 Main St", "is_default": True, **fields})
+
+
+async def _change_address(client, auth, cid: str, address_id: str, **fields):
+    return await client.patch(f"/crm/contacts/{cid}/addresses/{address_id}", headers=auth["headers"], json=fields)
+
+
+async def _location(client, auth, address: dict | None = None) -> str:
+    r = await client.post("/companies/me/locations", headers=auth["headers"],
+                          json={"name": f"Main {uuid.uuid4().hex[:4]}", "type": "warehouse",
+                                "address": address, "is_default": True})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _patch_location(client, auth, location_id: str, address: dict):
+    return await client.patch(f"/companies/me/locations/{location_id}", headers=auth["headers"],
+                              json={"address": address})
+
+
+def _refused(r, *words: str) -> None:
+    assert r.status_code == 422, r.text
+    for word in words:
+        assert word in r.text, (word, r.text)
+
+
+async def test_subdivision_validated_per_country(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await contact(client, auth, "Buyer ES", "customer")
+
+    r = await _address(client, auth, cid, country="ES", subdivision="ES-CN")
+    assert r.status_code == 200, r.text
+    address_id = r.json()["address_id"]
+    [stored] = (await contact_state(client, auth, cid))["addresses"]
+    assert stored["subdivision"] == "ES-CN"
+
+    # V2: a code outside the pack list, one of another country, one with no country on the address.
+    _refused(await _change_address(client, auth, cid, address_id, subdivision="ES-XX"), "ES-XX")
+    _refused(await _change_address(client, auth, cid, address_id, subdivision="PH-00"), "PH-00")
+    _refused(await _address(client, auth, cid, subdivision="ES-MD"), "Set the address country first")
+    [stored] = (await contact_state(client, auth, cid))["addresses"]
+    assert stored["subdivision"] == "ES-CN"
+
+    # S2: the contact page offers the country's codes; clearing the picker clears the code.
+    page = await ui(auth, "GET", f"/contacts/{cid}")
+    assert page.status_code == 200, page.text
+    assert "ES-CN" in page.text and "Canarias" in page.text
+    assert (await _change_address(client, auth, cid, address_id, subdivision="")).status_code == 200
+    [stored] = (await contact_state(client, auth, cid))["addresses"]
+    assert not stored.get("subdivision")
+
+    # Company locations take the same rule.
+    location_id = await _location(client, auth)
+    r = await _patch_location(client, auth, location_id, {"country": "ES", "subdivision": "ES-MD"})
+    assert r.status_code == 200 and r.json()["address"]["subdivision"] == "ES-MD", r.text
+    _refused(await _patch_location(client, auth, location_id, {"country": "ES", "subdivision": "ES-XX"}), "ES-XX")
+    _refused(await _patch_location(client, auth, location_id, {"subdivision": "ES-MD"}),
+             "Set the address country first")
+
+    # A company with no country has no list: every code is refused.
+    bare = await company(session)
+    other = await contact(client, bare, "Buyer", "customer")
+    _refused(await _address(client, bare, other, country="ES", subdivision="ES-CN"), "ES-CN")
+    _refused(await _patch_location(client, bare, await _location(client, bare),
+                                   {"country": "ES", "subdivision": "ES-CN"}), "ES-CN")
+
+
+async def _sales_codes(client, auth) -> list[dict]:
+    return ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+
+
+async def _item(client, auth) -> str:
+    sku = f"SD-{uuid.uuid4().hex[:6]}"
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": sku, "name": "Widget", "status": "available", "sell_by": "piece", "quantity": 5,
+        "retail_price": 20, "cost_price": 8})
+    assert r.status_code == 200, r.text
+    return sku
+
+
+async def _scanned_codes(client, auth, cid: str, sku: str) -> list[str]:
+    """The tax codes a new line for ``sku`` starts with on an invoice to contact ``cid``."""
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "invoice", "issue_date": "2026-10-01", "contact_id": cid, "line_items": []})
+    assert r.status_code == 200, r.text
+    doc_id = r.json()["id"]
+    r = await client.post(f"/docs/{doc_id}/scan", headers=auth["headers"],
+                          json={"barcode": sku, "run_key": uuid.uuid4().hex[:6]})
+    assert r.status_code == 200 and r.json()["scanned"] == 1, r.text
+    [new_line] = (await get(client, auth, doc_id))["line_items"]
+    return [tax["code_id"] for tax in new_line["taxes"] or []]
+
+
+async def _buyer(client, auth, country: str, subdivision: str) -> str:
+    cid = await contact(client, auth, f"Buyer {subdivision}", "customer")
+    r = await _address(client, auth, cid, country=country, subdivision=subdivision)
+    assert r.status_code == 200, r.text
+    return cid
+
+
+def _by_component(codes: list[dict], component: str) -> str:
+    [code_id] = [c["id"] for c in codes if c.get("component") == component]
+    return code_id
+
+
+async def test_subdivision_drives_component_rule(client, session):
+    # zzES: a buyer in ES-CN takes the territory the pack rule names (IGIC), elsewhere the default.
+    es = await zz_company(client, session, "zzES", "EUR")
+    await _location(client, es, {"country": "ES", "subdivision": "ES-MD"})
+    sku = await _item(client, es)
+    codes = await _sales_codes(client, es)
+    default = [c["id"] for c in codes if c.get("is_default")]
+    assert await _scanned_codes(client, es, await _buyer(client, es, "ES", "ES-CN"), sku) == [
+        _by_component(codes, "igic")]
+    assert await _scanned_codes(client, es, await _buyer(client, es, "ES", "ES-CT"), sku) == default
+
+    # zzPH: a buyer in another region than the seller takes the component the rule names.
+    ph = await zz_company(client, session, "zzPH")
+    await _location(client, ph, {"country": "PH", "subdivision": "PH-00"})
+    sku = await _item(client, ph)
+    codes = await _sales_codes(client, ph)
+    default = [c["id"] for c in codes if c.get("is_default")]
+    assert await _scanned_codes(client, ph, await _buyer(client, ph, "PH", "PH-07"), sku) == [
+        _by_component(codes, "inter")]
+    # The same region keeps the company default.
+    assert await _scanned_codes(client, ph, await _buyer(client, ph, "PH", "PH-00"), sku) == default
