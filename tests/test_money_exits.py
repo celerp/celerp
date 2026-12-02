@@ -1,0 +1,208 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+# CLASS money-leaving-money-py-by-another-rule (guard over every server, module and UI source).
+"""money.py owns money on the way in, through the books and on the way out. A money value is read
+(to_decimal), totalled (money_total), rounded (round_money) and leaves only through money.py's
+exits: stored as a float (to_stored_float, stored_parts), answered by an API or a file as exact
+text (money_text), shown on a screen or in a notice (money_display), or, for a float stored as it
+was read, handed on as that float (to_float). Anything else outside money.py is a door: a second
+reader (float(), Decimal()), a second rounder (round(), .quantize()), a second summer (sum(),
+math.fsum), a cents conversion (int(amount * 100)), a figure worked out in floats, or a figure
+worked out in Decimal leaving by float(), to_float(), round() or a format spec, which drops the
+cents of an amount past about 9e13.
+
+``exit_doors`` names each door by its rule. A call is left alone only for a reason the code shows:
+its argument is a constant, it reads or counts something that is not money (a quantity, a rate, a
+share, a length, a duration: a name, attribute or key in it says so), or it is to_float of a value
+read back from storage rather than worked out. A Numeric column holds money only at a scale that
+keeps every currency's minor units."""
+from __future__ import annotations
+
+import ast
+import re
+
+from celerp.services.money import CURRENCY_DP
+from shipped_sources import APP_ROOTS, shipped_sources
+
+# What money.py hands back as an exact money figure: a value worked out from one of these is
+# money in Decimal until it leaves through an exit.
+_MONEY_DECIMALS = {"to_decimal", "money_total", "round_money", "document_line_amount", "require_line_amount",
+                   "unit_price_from_total", "money_number", "document_discount_amount", "discount_from_inputs",
+                   "received_share", "allocate_pro_rata", "split_to_base", "Decimal"}
+# Words that say a value is not money: a quantity, a rate or share, a count, a length or a time.
+_NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "percentage", "rate", "rates", "ratio",
+              "share", "hours", "minutes", "seconds", "days", "months", "years", "time", "len", "count", "mm",
+              "gb", "pieces", "width", "height", "dpi", "size", "step", "decimals", "dp", "page", "index", "idx",
+              "version", "score", "progress", "elapsed", "duration", "bytes", "units", "factor", "multiplier",
+              "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
+              "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng"}
+_EXITS = {"float", "to_float", "round"}
+_NUMERIC_SCALE = max(CURRENCY_DP.values())
+
+
+def _words(node: ast.AST) -> set[str]:
+    out: set[str] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name):
+            out |= set(re.split(r"[^a-z]+", n.id.lower()))
+        elif isinstance(n, ast.Attribute):
+            out |= set(re.split(r"[^a-z]+", n.attr.lower()))
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            out |= set(re.split(r"[^a-z]+", n.value.lower()))
+        elif isinstance(n, ast.Call) and _name(n) == "len":
+            out.add("len")
+    return out - {""}
+
+
+def _not_money(node: ast.AST) -> bool:
+    return bool(_words(node) & _NOT_MONEY)
+
+
+def _name(call: ast.Call) -> str:
+    return ast.unparse(call.func).split(".")[-1]
+
+
+def _constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) or (isinstance(node, ast.UnaryOp) and _constant(node.operand))
+
+
+def _stored_read(node: ast.AST) -> bool:
+    """A value read back as it was stored: a key, an item or an attribute, or one of those with a
+    blank-to-zero fallback (``row.get("amount") or 0``), never a figure worked out."""
+    if isinstance(node, ast.BoolOp):
+        return all(_stored_read(v) or _constant(v) for v in node.values)
+    if isinstance(node, ast.Call):
+        return isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+    return isinstance(node, (ast.Subscript, ast.Attribute, ast.Name))
+
+
+def _targets(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _decimal_names(scope: ast.AST) -> set[str]:
+    """Names a scope binds to a money Decimal or to arithmetic on one."""
+    names: set[str] = set()
+    while True:
+        before = len(names)
+        for n in ast.walk(scope):
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None \
+                    and _is_decimal(n.value, names):
+                for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    names |= _targets(target)
+            elif isinstance(n, (ast.For, ast.comprehension)) and _is_decimal(n.iter, names):
+                names |= _targets(n.target)
+        names = {name for name in names if not _not_money(ast.Name(id=name))}
+        if len(names) == before:
+            return names
+
+
+def _is_decimal(node: ast.AST, names: set[str]) -> bool:
+    """``node`` holds a money Decimal: a money.py figure (a constant or a value that is not money
+    read as a Decimal is none) or a name bound to one."""
+    return any((isinstance(n, ast.Call) and _name(n) in _MONEY_DECIMALS and bool(n.args)
+                and not _constant(n.args[0]) and not _not_money(n.args[0]))
+               or (isinstance(n, ast.Name) and n.id in names) for n in ast.walk(node))
+
+
+def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
+    name, arg = _name(call), (call.args[0] if call.args else None)
+    if name == "quantize":
+        return None if _not_money(call.func.value) else "rounder .quantize"
+    if name == "fsum":
+        return "summer math.fsum"
+    if name == "Numeric" and len(call.args) == 2 and all(isinstance(a, ast.Constant) for a in call.args):
+        return None if call.args[1].value >= _NUMERIC_SCALE else "column Numeric scale"
+    if name == "to_float" and operand:
+        return "float arithmetic on to_float"
+    if arg is None or _constant(arg) or _not_money(arg):
+        return None
+    if name in _EXITS and _is_decimal(arg, decimals):
+        return f"exit {name}"
+    if name == "to_float":
+        return None if _stored_read(arg) else "exit to_float"
+    if isinstance(call.func, ast.Name) and name in {"float", "Decimal"}:
+        return f"reader {name}"
+    if isinstance(call.func, ast.Name) and name == "round":
+        return "rounder round"
+    if isinstance(call.func, ast.Name) and name == "sum" and not (
+            isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and (_constant(arg.elt) or isinstance(arg.elt, ast.Compare))):
+        return "summer sum"
+    if isinstance(call.func, ast.Name) and name == "int" and isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Mult):
+        return "cents int"
+    return None
+
+
+def _format_door(node: ast.AST, decimals: set[str]) -> bool:
+    """A money Decimal written through a format spec (f"{amount:.2f}", format(amount, ",.2f"))."""
+    if isinstance(node, ast.FormattedValue):
+        value, spec = node.value, node.format_spec
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "format" and len(node.args) == 2:
+        value, spec = node.args
+    else:
+        return False
+    return spec is not None and _is_decimal(value, decimals) and not _not_money(value)
+
+
+def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, rule) of every door in ``tree``: each function judged with the names it binds to
+    money Decimals, the module level with its own."""
+    found: set[tuple[int, str]] = set()
+    scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)))]
+    operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
+    for scope in scopes:
+        decimals = _decimal_names(scope)
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Call):
+                rule = _door(node, decimals, id(node) in operands)
+                if rule:
+                    found.add((node.lineno, rule))
+            if _format_door(node, decimals):
+                found.add((node.lineno, "exit format spec"))
+    return sorted(found)
+
+
+def app_doors() -> list[str]:
+    """Every door in the app outside money.py, as "path:line rule"."""
+    return [f"{rel}:{line} {rule}" for rel, path in shipped_sources(APP_ROOTS) if rel != "celerp/services/money.py"
+            for line, rule in exit_doors(ast.parse(path.read_text(encoding="utf-8")))]
+
+
+def test_no_money_leaves_money_py_by_another_rule():
+    doors = app_doors()
+    assert not doors, f"{len(doors)} money values read, rounded, totalled or sent out past money.py:\n" + "\n".join(doors)
+
+
+# Money worked out outside money.py in ways a guard by money-named values missed.
+_SCRATCH = {
+    "float of a stored price": "def f(row):\n    return float(row['price'])\n",
+    "sum of a list": "def f(line_amounts):\n    return sum(line_amounts)\n",
+    "sum over a generic element": "def f(lines):\n    return sum(x for x in lines)\n",
+    "quantize of a cost": "def f(cost):\n    return cost.quantize(Decimal('0.01'))\n",
+    "math.fsum": "def f(rows):\n    return math.fsum(r['amount'] for r in rows)\n",
+    "Decimal of text in a function named for a step":
+        "def to_step(value, inc):\n    return float((Decimal(str(value)) / inc).quantize(Decimal(1)) * inc)\n",
+    "abbreviated names": "def f(r):\n    return float(r['amt']) + float(r['tot'])\n",
+    "cents by int": "def f(row):\n    return int(row['amount'] * 100)\n",
+    "a Decimal total sent out as a float": "def f(rows):\n    net = money_total(rows)\n    return {'balance': to_float(net)}\n",
+    "a Decimal total printed at a fixed precision": "def f(a):\n    return f\"{to_decimal(a):.2f}\"\n",
+    "a column that cuts cents": "x = mapped_column(Numeric(20, 2))\n",
+    "float arithmetic": "def f(row):\n    return to_float(row['amount']) * 2\n",
+}
+
+
+def test_the_guard_sees_every_scratch_money_computation():
+    missed = [name for name, src in _SCRATCH.items() if not exit_doors(ast.parse(src))]
+    assert not missed, f"the money exit guard misses: {missed}"
+
+
+def test_the_guard_leaves_alone_what_the_code_shows_is_not_a_door():
+    held = ("def f(row, lines, rate):\n"
+            "    a = to_float(row.get('amount') or 0)\n"
+            "    b = float(row['quantity'])\n"
+            "    c = sum(1 for x in lines if x)\n"
+            "    d = round(rate * 100, 2)\n"
+            "    e = len(lines) + float('inf')\n"
+            "    g = money_text(money_total(lines), 'USD')\n"
+            "x = mapped_column(Numeric(20, 4))\n")
+    assert exit_doors(ast.parse(held)) == []
