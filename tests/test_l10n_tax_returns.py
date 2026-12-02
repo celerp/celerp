@@ -362,6 +362,8 @@ async def test_return_periods_from_module_ethiopian(client, session, zz_modules)
     sales = await codes(client, auth, [code("VAT 15", 15, "sales", report_tags=["et_output_vat"])])
     listed = ok(await client.get("/tax-returns/et-vat-m/periods", headers=auth["headers"]))["periods"]
     assert listed == MonthlyVat.periods("et-vat-m", TODAY)
+    page = (await ui(auth, "GET", "/reports/tax-returns")).text
+    assert all(f'/reports/tax-returns/et-vat-m/{p["period"]}"' in page for p in listed)
 
     last = listed[1]  # the last month that has ended
     await _issued(client, auth, "invoice", [line(100.0, sales["VAT 15"]["id"])], last["start"])

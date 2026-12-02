@@ -1403,10 +1403,10 @@ async def tax_returns(token: str, params: dict) -> dict:
         return _raise(await c.get("/tax-returns", params=params)).json()
 
 
-async def tax_return_periods(token: str, rtype: str) -> list[dict]:
-    """GET /tax-returns/{type}/periods: the module's periods of a return type, newest first."""
+async def tax_return_periods(token: str, rtype: str) -> dict:
+    """GET /tax-returns/{type}/periods: ``periods``, the module's periods of a return type, newest first."""
     async with _api_client(token) as c:
-        return _raise(await c.get(f"/tax-returns/{_segment(rtype)}/periods")).json()["periods"]
+        return _raise(await c.get(f"/tax-returns/{_segment(rtype)}/periods")).json()
 
 
 async def tax_return(token: str, rtype: str, period: str, box: str | None = None) -> dict:

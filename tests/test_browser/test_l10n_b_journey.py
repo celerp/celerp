@@ -90,7 +90,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
 
     sent: list[dict] = []
 
-    def _fake_send(**kwargs):
+    async def _fake_send(**kwargs):
         sent.append(kwargs)
         return EmailResult(True, "test transport")
 
@@ -194,14 +194,14 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
     assert "Factura" in sent[-1]["subject"] and "Hi " not in sent[-1].get("body", "")
     assert d["bill"]["doc_type"] == "bill" and abs(float(d["bill"]["total"]) - float(d["irpf"]["total"])) < 0.01
     printed = _text(page, ui_server, token, f"/docs/{d['irpf']['id']}/print")
-    assert "Factura" in printed and t("documents.withheld", lang="es") in printed
+    assert "factura" in printed.lower() and t("documents.withheld", lang="es").lower() in printed.lower()
     assert "B1234567X" in printed and "1234" in printed
     reverse_printed = _text(page, ui_server, token, f"/docs/{d['reverse']['id']}/print")
     assert "article 84" in reverse_printed.lower() or "inversión del sujeto pasivo" in reverse_printed.lower()
     ctx, tab = _tab(page, ui_server, token, f"/docs/{d['irpf']['id']}")
     try:
-        expect(tab.get_by_text("Download UBL")).to_be_visible()
-        expect(tab.get_by_text("Download CII")).to_be_visible()
+        expect(tab.get_by_text(t("doc.download_ubl"), exact=True)).to_be_visible()
+        expect(tab.get_by_text(t("doc.download_cii"), exact=True)).to_be_visible()
     finally:
         ctx.close()
 
@@ -214,7 +214,10 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
         tab.goto(f"{ui_server}/reports/tax-returns/{RTYPE}/{prev}", wait_until="domcontentloaded")
         tab.get_by_role("button", name="Prepare").click()
         expect(tab.get_by_text(d["old"].removeprefix("doc:")).first).to_be_visible()
-        expect(tab.get_by_role("button", name="Classify").first).to_be_visible()
+        tab.locator("#tax-return-unclassified .bulk-select").first.check()
+        bar = tab.locator("#bulkbar-tax-return-unclassified")
+        expect(bar.locator(".bulk-action-select")).to_be_visible()
+        expect(bar.locator("option", has_text=t("tax_return.btn_classify"))).to_have_count(1)
     finally:
         ctx.close()
 
@@ -278,6 +281,6 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
     assert reads == [200, 200, 200] and edits == [403] * len(edits), (reads, edits)
     ctx, tab = _tab(page, ui_server, vtoken, f"/docs/{d['irpf']['id']}")
     try:
-        expect(tab.get_by_text("Download UBL")).to_be_visible()
+        expect(tab.get_by_text(t("doc.download_ubl"), exact=True)).to_be_visible()
     finally:
         ctx.close()

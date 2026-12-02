@@ -51,5 +51,5 @@ def test_editor_default_taxes_follow_subdivision(page, api_server, ui_server, ap
             doc = _saved(company, doc_id, 1)
         finally:
             ctx.close()
-    assert shown == inter["name"]
+    assert shown.rpartition(" (")[0] == inter["name"]
     assert [tax["code_id"] for tax in doc["line_items"][0]["taxes"] or []] == [inter["id"]]

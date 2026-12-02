@@ -65,7 +65,7 @@ async def _rows(token: str, listing: dict, rtype: str, status: str, period: str)
         seen = {(r["type"], r["period"]) for r in rows}
         for kind in [k["type"] for k in listing["types"] if not rtype or k["type"] == rtype]:
             rows += [{"type": kind, "period": p["period"], "start": p["start"], "end": p["end"], "status": None}
-                     for p in await api.tax_return_periods(token, kind)
+                     for p in (await api.tax_return_periods(token, kind))["periods"]
                      if (kind, p["period"]) not in seen and (not period or p["period"] == period)]
     return sorted(rows, key=lambda r: (r.get("start") or "", r["type"]), reverse=True)
 
