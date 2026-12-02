@@ -3452,6 +3452,7 @@
   "error.invalid_content_length": "Tiêu đề Content-Length của yêu cầu không phải là số.",
   "error.maintenance": "Celerp đang bảo trì. Hãy đợi một phút rồi thử lại.",
   "error.still_starting": "Celerp vẫn đang khởi động. Hãy thử lại sau giây lát.",
+  "error.database_folder_unreadable": "Celerp không đọc được thư mục cơ sở dữ liệu {folder}. Hãy kiểm tra rằng tài khoản người dùng của bạn mở được thư mục này và ổ đĩa chứa nó đã được kết nối và hoạt động bình thường, rồi khởi động lại Celerp. Không có gì trong thư mục bị thay đổi.",
   "error.recovery_incomplete": "Khôi phục hệ thống chưa hoàn tất nên Celerp sẽ không dùng được cho đến khi hoàn tất. Hãy khởi động lại Celerp để thử khôi phục lại.",
   "error.api_not_found": "Celerp không tìm thấy trang này. Hãy kiểm tra địa chỉ, hoặc quay lại và dùng menu.",
   "error.business_type_unavailable": "Loại hình kinh doanh {vertical} không có sẵn. Hãy chọn loại hình kinh doanh khác.",

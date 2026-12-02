@@ -3452,6 +3452,7 @@
   "error.invalid_content_length": "Header Content-Length pada permintaan bukan angka.",
   "error.maintenance": "Celerp sedang dalam pemeliharaan. Tunggu sebentar, lalu coba lagi.",
   "error.still_starting": "Celerp masih dalam proses memulai. Coba lagi sebentar lagi.",
+  "error.database_folder_unreadable": "Celerp tidak dapat membaca folder database-nya {folder}. Pastikan akun pengguna Anda dapat membuka folder ini dan disk tempat folder itu berada terhubung dan berfungsi, lalu jalankan Celerp lagi. Tidak ada isi folder yang diubah.",
   "error.recovery_incomplete": "Pemulihan Sistem tidak selesai, jadi Celerp tidak tersedia sampai selesai. Mulai ulang Celerp untuk mencoba pemulihan lagi.",
   "error.api_not_found": "Celerp tidak menemukan halaman ini. Periksa alamatnya, atau kembali dan gunakan menu.",
   "error.business_type_unavailable": "Jenis usaha {vertical} tidak tersedia. Pilih jenis usaha lain.",

@@ -189,18 +189,31 @@ _POSTGRES_DB = "5"
 _FIRST_USER_OID = 16384
 
 
+class DataDirUnreadable(RuntimeError):
+    """The database folder cannot be read, so whether it holds data is unknown: the start stops
+    with every file kept, saying so in the reader's language."""
+
+    def __init__(self, pgdata: Path) -> None:
+        from ui.i18n import t
+
+        super().__init__(t("error.database_folder_unreadable", folder=str(pgdata)))
+        self.pgdata = pgdata
+
+
 def _holds_cluster(pgdata: Path) -> bool:
     """`pgdata` holds a cluster initdb finished, or one with an app database in it. Only a base/
     that does not exist means no cluster: any other error reading it, or a base/ link to a folder
-    that is missing (a disk not mounted), is raised, so a folder that may hold data is never
+    that is missing (a disk not mounted), raises DataDirUnreadable, so a folder that may hold data is never
     cleared. The same rule as electron/cluster-setup.js holdsCluster."""
     base = pgdata / "base"
     try:
         names = [p.name for p in base.iterdir()]
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         if base.is_symlink():
-            raise
+            raise DataDirUnreadable(pgdata) from exc
         return False
+    except OSError as exc:
+        raise DataDirUnreadable(pgdata) from exc
     return _POSTGRES_DB in names or any(n.isdigit() and int(n) >= _FIRST_USER_OID for n in names)
 
 

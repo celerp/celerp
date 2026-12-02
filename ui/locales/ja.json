@@ -3452,6 +3452,7 @@
   "error.invalid_content_length": "リクエストの Content-Length ヘッダーが数値ではありません。",
   "error.maintenance": "Celerp はメンテナンス中です。1 分ほど待ってから、もう一度お試しください。",
   "error.still_starting": "Celerp はまだ起動中です。しばらくしてから、もう一度お試しください。",
+  "error.database_folder_unreadable": "Celerp がデータベースフォルダー {folder} を読み取れません。お使いのユーザーアカウントでこのフォルダーを開けること、またフォルダーのあるディスクが接続され正常に動作していることを確認してから、Celerp をもう一度起動してください。フォルダー内のものは何も変更されていません。",
   "error.recovery_incomplete": "システム復旧が完了していないため、完了するまで Celerp は使用できません。Celerp を再起動して、復旧をもう一度実行してください。",
   "error.api_not_found": "このページが見つかりませんでした。アドレスを確認するか、前の画面に戻ってメニューを使ってください。",
   "error.business_type_unavailable": "業種 {vertical} は利用できません。別の業種を選んでください。",

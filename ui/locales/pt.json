@@ -3452,6 +3452,7 @@
   "error.invalid_content_length": "O cabeçalho Content-Length da solicitação não é um número.",
   "error.maintenance": "O Celerp está em manutenção. Aguarde um minuto e tente novamente.",
   "error.still_starting": "O Celerp ainda está iniciando. Tente novamente em instantes.",
+  "error.database_folder_unreadable": "O Celerp não consegue ler a sua pasta da base de dados {folder}. Verifique se a sua conta de utilizador consegue abrir esta pasta e se o disco onde ela está está ligado e a funcionar, depois inicie o Celerp novamente. Nada na pasta foi alterado.",
   "error.recovery_incomplete": "A recuperação do sistema não terminou, então o Celerp fica indisponível até que termine. Reinicie o Celerp para tentar a recuperação novamente.",
   "error.api_not_found": "O Celerp não encontrou esta página. Verifique o endereço, ou volte e use o menu.",
   "error.business_type_unavailable": "O tipo de negócio {vertical} não está disponível. Escolha outro tipo de negócio.",

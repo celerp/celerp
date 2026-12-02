@@ -13,11 +13,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 from celerp import embedded_pg
+from ui.i18n import t
 
 
 # Original _env captured before the autouse fixture patches it, so the ICU test
@@ -333,13 +334,32 @@ def test_a_data_folder_is_held_by_the_rule_electron_shares(tmp_path, monkeypatch
     if case["holds"] != "error":
         assert embedded_pg._holds_cluster(pgdata) is case["holds"]
         return
-    with pytest.raises(OSError):
+    with pytest.raises(embedded_pg.DataDirUnreadable) as refused:
         embedded_pg._holds_cluster(pgdata)
+    assert refused.value.pgdata == pgdata and str(refused.value) == t(
+        "error.database_folder_unreadable", folder=str(pgdata))
     with patch.object(embedded_pg, "_initdb", side_effect=AssertionError("initdb ran")), \
-            patch.object(embedded_pg, "_start", side_effect=AssertionError("started")), pytest.raises(OSError):
+            patch.object(embedded_pg, "_start", side_effect=AssertionError("started")), \
+            pytest.raises(embedded_pg.DataDirUnreadable):
         embedded_pg.ensure_cluster(tmp_path)
     monkeypatch.undo()
     assert {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} == files
+
+
+def test_a_command_on_an_unreadable_database_folder_says_what_to_check(tmp_path, monkeypatch, capsys):
+    """A command that boots the embedded database on a folder it cannot read prints the plain
+    reason and what to check, and exits 1 without a traceback."""
+    from celerp import cli
+
+    pgdata = embedded_pg.pgdata_dir(tmp_path)
+    monkeypatch.setattr(cli, "_config_path", lambda: tmp_path / "config.toml")
+    monkeypatch.setattr(embedded_pg, "ensure_cluster",
+                        Mock(side_effect=embedded_pg.DataDirUnreadable(pgdata)))
+    with pytest.raises(SystemExit) as stopped:
+        cli.ensure_database({"database": {"embedded": True}})
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert t("error.database_folder_unreadable", folder=str(pgdata)) in err and "Traceback" not in err
 
 
 def test_embedded_mode_is_unavailable_when_its_package_cannot_be_imported(monkeypatch):

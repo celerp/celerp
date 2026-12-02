@@ -821,6 +821,7 @@
   "error.invalid_content_length": "The request's Content-Length header is not a number.",
   "error.maintenance": "Celerp is busy with maintenance. Wait a minute, then try again.",
   "error.still_starting": "Celerp is still starting. Try again in a moment.",
+  "error.database_folder_unreadable": "Celerp cannot read its database folder {folder}. Check that your user account can open this folder and that the disk it is on is connected and working, then start Celerp again. Nothing in the folder was changed.",
   "error.recovery_incomplete": "System Recovery did not finish, so Celerp stays unavailable until it does. Restart Celerp to try the recovery again.",
   "error.api_not_found": "Celerp couldn't find this page. Check the address, or go back and use the menu.",
   "error.business_type_unavailable": "The business type {vertical} isn't available. Choose another business type.",
