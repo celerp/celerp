@@ -435,6 +435,25 @@ async def test_ended_session_on_the_ai_page_goes_to_sign_in(ui_client):
     assert r.status_code == 302 and r.headers["location"].startswith("/login")
 
 
+@pytest.mark.asyncio
+async def test_ai_not_connected_keeps_the_sign_in(ui_client):
+    """The Connect session gate's 401 (no AI connection) is no ended sign-in: each AI page
+    says it in place, never sends the browser to sign in again (which loops back here)."""
+    from celerp.session_gate import _not_connected
+    refused = _refusal(401, _not_connected())
+    message = refused.detail
+
+    r, _ = await _send(ui_client, error=refused)
+    assert "HX-Redirect" not in r.headers and message in r.text
+
+    for name, path in (("ai_conversations_list", "/ai/conversations-list"),
+                       ("ai_older_actions", "/ai/older-actions-ui?conversation=conv-1")):
+        with patch(f"celerp_ai.ui_routes.api.{name}", AsyncMock(side_effect=refused)):
+            r = await ui_client.get(path, headers={"HX-Request": "true"})
+        assert r.status_code == 200 and "HX-Redirect" not in r.headers, (path, r.status_code)
+        assert "celerp_token" not in r.headers.get("set-cookie", ""), path
+
+
 def test_reloaded_thread_explains_refusals_and_offers_ask_again_last_only():
     from celerp_ai.ui_routes import _thread
 

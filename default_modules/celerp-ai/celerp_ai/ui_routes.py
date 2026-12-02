@@ -16,7 +16,7 @@ from celerp.error_body import keyed
 from celerp_ai import MAX_PROMPT_CHARS
 from celerp.gateway.state import MULTI_FILE_TIERS, PAID_TIERS
 import ui.api_client as api
-from ui.api_client import APIError
+from ui.api_client import APIError, raise_if_signed_out
 from ui.components.activity import QTY_FIELD_KEYS, fmt_price, fmt_qty, is_money_field
 from ui.components.cloud_gate import (
     subscribe_url,
@@ -350,8 +350,7 @@ def setup_ui_routes(app) -> None:
         try:
             settings = (await api.get_company(token)).get("settings") or {}
         except APIError as exc:
-            if exc.status == 401:
-                raise
+            raise_if_signed_out(exc)
             return await base_shell(
                 Div(load_error(t("ai.service_unavailable", lang), lang, href="/ai"), cls="ai-page"),
                 title="AI Assistant - Celerp", nav_active="ai", request=request,
@@ -391,8 +390,7 @@ def setup_ui_routes(app) -> None:
                 jobs = conv.get("jobs") or []
                 older = conv.get("older_actions")
             except APIError as exc:
-                if exc.status == 401:
-                    raise
+                raise_if_signed_out(exc)
                 if exc.status == 404:
                     return RedirectResponse("/ai", status_code=302)
                 failed = load_error(
@@ -526,8 +524,7 @@ def setup_ui_routes(app) -> None:
                     await api.ai_conversation_create(token, session_token, title=title)
                 )["id"]
             except APIError as e:
-                if e.status == 401:
-                    raise
+                raise_if_signed_out(e)
                 return html_response(_failed_reply(user_bubble, e, lang))
 
         try:
@@ -536,8 +533,7 @@ def setup_ui_routes(app) -> None:
                 document_mode=document_mode, operation_id=operation_id,
             )
         except APIError as e:
-            if e.status == 401:
-                raise
+            raise_if_signed_out(e)
             data = e.data if isinstance(e.data, dict) else {}
             failure = await _refusal_reply(token, e, user_bubble, query, lang)
             closed = e.status == 409 and api.error_code(e) == "operation_conflict"
@@ -664,8 +660,7 @@ def setup_ui_routes(app) -> None:
             page = await api.ai_older_actions(token, get_session_token(), conversation_id,
                                               cursor["before_at"], cursor["before_id"])
         except APIError as e:
-            if e.status == 401:
-                raise
+            raise_if_signed_out(e)
             return _older_actions_button(conversation_id, cursor, lang, notice=_error_text(e.detail, lang))
         older = page.get("older_actions")
         out: list[FT] = [_older_actions_button(conversation_id, older, lang)] if older else []
@@ -837,8 +832,8 @@ def setup_ui_routes(app) -> None:
             session_token = get_session_token()
             result = await api.ai_conversations_list(token, session_token)
         except Exception as exc:
-            if isinstance(exc, APIError) and exc.status == 401:
-                raise
+            if isinstance(exc, APIError):
+                raise_if_signed_out(exc)
             return load_error(
                 t("ai.conversations_load_failed", get_lang(request)), get_lang(request),
                 hx_get="/ai/conversations-list", target="#ai-history",

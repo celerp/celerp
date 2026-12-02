@@ -440,12 +440,25 @@ def error_code(e: APIError) -> str:
     return ""
 
 
+def connect_refused(e: APIError) -> bool:
+    """Whether ``e`` is the Connect session gate's 401 (celerp.session_gate): this install
+    is not connected to the AI service, which the page says; the sign-in still holds."""
+    from celerp.session_gate import CONNECT_REFUSALS
+
+    return e.status == 401 and isinstance(e.data, dict) and e.data.get("message_key") in CONNECT_REFUSALS
+
+
+def signed_out(e: APIError) -> bool:
+    """Whether ``e`` is an ended sign-in: a 401 other than the Connect session gate's."""
+    return e.status == 401 and not connect_refused(e)
+
+
 def raise_if_signed_out(e: APIError) -> None:
-    """Raise ``e`` again when it is an ended session (401), so the app's handler clears the
-    session cookies and sends the browser to the sign-in page. Not part of error_message:
+    """Raise ``e`` again when it is an ended sign-in (signed_out), so the app's handler clears
+    the session cookies and sends the browser to the sign-in page. Not part of error_message:
     the API also answers 401 for a wrong password on a confirmation prompt, which the
     routes asking for one show as text."""
-    if e.status == 401:
+    if signed_out(e):
         raise e
 
 

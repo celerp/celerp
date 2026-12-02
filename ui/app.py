@@ -588,8 +588,11 @@ async def ui_401_handler(request: Request, exc):
 async def ui_api_error_handler(request: Request, exc: _APIError):
     """An API failure a route let through: 401 signs in again, 403 lands on the
     dashboard's no-access notice (as a page gate refusal does), 404 is the not-found
-    page, anything else the 500 page. A route never renders a record it could not read."""
-    if exc.status == 401:
+    page, anything else the 500 page. A route never renders a record it could not read.
+    The Connect session gate's 401 is no ended sign-in (signed_out): signing in again
+    would land back on the same refusal."""
+    from ui.api_client import signed_out
+    if signed_out(exc):
         return _401_redirect(str(exc.detail or ""), request)
     if exc.status == 403:
         from ui.security import not_permitted_redirect
