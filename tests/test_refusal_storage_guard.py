@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from pathlib import Path
+from shipped_sources import MODULE_ROOT, REPO, shipped_sources, ui_sources
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = REPO
 SCANNED = [ROOT / "celerp/connectors", ROOT / "default_modules/celerp-connectors/celerp_connectors"]
 SINKS = {"errors", "error_message", "error", "detail", "reason"}
 LISTS = {"errors", "problems"}
@@ -117,14 +117,12 @@ def test_no_page_shows_an_api_refusal_as_its_text():
     ``e.detail or str(e)``) prints a keyed refusal as a dict. Pages show it through
     ui.routes.settings._refusal_message, in the reader's language."""
     found = []
-    for root in ("ui", "default_modules"):
-        for path in sorted((ROOT / root).rglob("*.py")):
-            if "/tests/" in str(path):
+    pages = sorted({*ui_sources(), *(path for rel, path in shipped_sources() if rel.startswith(MODULE_ROOT + "/"))})
+    for path in pages:
+        for handler in ast.walk(ast.parse(path.read_text())):
+            if not (isinstance(handler, ast.ExceptHandler) and handler.name and handler.type is not None
+                    and "APIError" in ast.unparse(handler.type)):
                 continue
-            for handler in ast.walk(ast.parse(path.read_text())):
-                if not (isinstance(handler, ast.ExceptHandler) and handler.name and handler.type is not None
-                        and "APIError" in ast.unparse(handler.type)):
-                    continue
-                found += [f"{path.relative_to(ROOT)}:{node.lineno}" for node in ast.walk(handler)
-                          if _formats(node, handler.name) and isinstance(node, (ast.Call, ast.FormattedValue))]
+            found += [f"{path.relative_to(ROOT)}:{node.lineno}" for node in ast.walk(handler)
+                      if _formats(node, handler.name) and isinstance(node, (ast.Call, ast.FormattedValue))]
     assert found == []

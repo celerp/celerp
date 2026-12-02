@@ -8,10 +8,9 @@ silent for the next."""
 from __future__ import annotations
 
 import ast
-from pathlib import Path
+from shipped_sources import REPO, shipped_sources, ui_sources
 
-ROOT = Path(__file__).resolve().parents[1]
-PRODUCT = [ROOT / "celerp", ROOT / "ui", *sorted((ROOT / "default_modules").glob("*/celerp_*"))]
+PRODUCT = sorted({*(path for _rel, path in shipped_sources()), *ui_sources()})
 
 
 def _names_directions(node: ast.AST) -> bool:
@@ -34,13 +33,10 @@ def _literal_reads(tree: ast.AST):
             yield node.lineno, node.args[0].value
 
 
-def _hits(paths):
-    for path in paths:
-        for file in sorted(path.rglob("*.py")):
-            if "tests" in file.relative_to(ROOT).parts:
-                continue
-            for line, key in _literal_reads(ast.parse(file.read_text(), str(file))):
-                yield f"{file.relative_to(ROOT)}:{line} reads direction {key!r} by name"
+def _hits(files):
+    for file in files:
+        for line, key in _literal_reads(ast.parse(file.read_text(), str(file))):
+            yield f"{file.relative_to(REPO)}:{line} reads direction {key!r} by name"
 
 
 def test_no_product_code_reads_a_direction_by_a_literal_record_key():
