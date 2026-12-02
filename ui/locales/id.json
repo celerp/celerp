@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "Untuk menggunakan akun Stripe lain, ganti akun di Settings > Payments.",
   "connectors.stripe_balance_on": "Saldo Stripe pada {date}: {figure} {currency}. Dalam pembukuan: {books}.",
   "connectors.stripe_balance_unavailable": "Saldo Stripe pada {date} sedang tidak tersedia.",
+  "connectors.stripe_balance_reading": "Celerp masih membaca riwayat saldo Stripe hingga {date}: {count} pergerakan sudah dibaca. Buka halaman ini lagi sebentar lagi untuk melihat saldo pada tanggal tersebut.",
   "connectors.stripe_gone": "Tidak lagi ada di Stripe",
   "connectors.stripe_subscriptions_off": "Langganan dinonaktifkan. Aktifkan untuk mengimpor langganan.",
   "connectors.stripe_accounting_off": "Akuntansi dinonaktifkan. Aktifkan untuk membukukan pencairan dana Stripe.",

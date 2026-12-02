@@ -290,14 +290,16 @@ async def stripe_opening_balance(company_id: str) -> dict:
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
     when an entry's amount in its currency is unknown) and amount: the opening figure that
     makes the books equal Stripe from that date on, counting what the bank already holds
-    (None when books is). ``balances`` is None when Stripe cannot say; with no opening
-    balance date there is nothing to compare, so none."""
+    (None when books is). ``balances`` is None when Stripe cannot say, with ``reason`` when
+    the answer is that Stripe's history back to that date is still being read; with no
+    opening balance date there is nothing to compare, so none."""
     from datetime import date, time, timedelta
     from decimal import Decimal
 
     import httpx
 
-    from celerp.connectors.stripe import balance_at
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
     from celerp.db import SessionLocal
     from celerp.models.company import Company
     from celerp.services.business_time import company_timezone
@@ -317,6 +319,9 @@ async def stripe_opening_balance(company_id: str) -> dict:
             held = await balance_at(datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), tz))
         except httpx.HTTPError:
             return {"date": day, "balances": None}
+        except BalanceReadUnfinished as e:
+            return {"date": day, "balances": None,
+                    "reason": catalog_refusal("connectors.stripe_balance_reading", date=day, count=e.read)}
         balances = []
         for currency, minor in sorted(held.items()):
             figure = stripe_amount(minor, currency)

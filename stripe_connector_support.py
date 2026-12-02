@@ -109,10 +109,14 @@ def subscription(sid: str = "sub_1", *, interval: str = "month", count: int = 1,
 
 
 def payout(pid: str = "po_1", *, amount: int = 5000, currency: str = "usd", arrival: str = "2026-03-12T00:00:00",
-           status: str = "paid", created: str | None = None) -> dict:
-    """A payout from the Stripe balance to the account's bank, arriving on ``arrival``."""
+           status: str = "paid", created: str | None = None, returned: str | None = None) -> dict:
+    """A payout from the Stripe balance to the account's bank, arriving on ``arrival``. One
+    failed or canceled carries the balance transaction that returned it, made at ``returned``
+    (when it was made, unless given), expanded as the relay serves it."""
+    back = {} if status not in ("failed", "canceled") else {"failure_balance_transaction": {
+        "id": f"txn_back_{pid}", "object": "balance_transaction", "created": epoch(returned or created or arrival)}}
     return {"id": pid, "object": "payout", "amount": amount, "currency": currency,
-            "arrival_date": epoch(arrival), "status": status, "created": epoch(created or arrival)}
+            "arrival_date": epoch(arrival), "status": status, "created": epoch(created or arrival), **back}
 
 
 def balance_txn(tid: str, net: int, at: str, *, currency: str = "usd", kind: str = "charge") -> dict:
@@ -212,7 +216,9 @@ class StripeRelay:
             return httpx.Response(200, json={"object": "list", "data": data, "has_more": more,
                                              "next_cursor": f"ev:{n + 1}" if more else None})
         elif resource == "balance_transactions":
-            data = [t for t in self.balance_transactions if t["created"] >= since]
+            # Stripe lists balance movements newest first.
+            data = sorted((t for t in self.balance_transactions if t["created"] >= since),
+                          key=lambda t: t["created"], reverse=True)
         else:
             prefix = _PREFIX[resource]
             data = [o for o in self.objects.values()

@@ -6746,6 +6746,7 @@
   "connectors.stripe_switch_hint": "To use another Stripe account, switch the account in Settings > Payments.",
   "connectors.stripe_balance_on": "Stripe balance on {date}: {figure} {currency}. In the books: {books}.",
   "connectors.stripe_balance_unavailable": "Stripe balance on {date} not available right now.",
+  "connectors.stripe_balance_reading": "Celerp is still reading Stripe's balance history back to {date}: {count} movements read so far. Open this page again shortly to see the balance on that date.",
   "connectors.stripe_gone": "No longer in Stripe",
   "connectors.stripe_subscriptions_off": "Subscriptions is off. Turn it on to import subscriptions.",
   "connectors.stripe_accounting_off": "Accounting is off. Turn it on to post Stripe payouts.",

@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "Para usar otra cuenta de Stripe, cambie la cuenta en Settings > Payments.",
   "connectors.stripe_balance_on": "Saldo de Stripe al {date}: {figure} {currency}. En la contabilidad: {books}.",
   "connectors.stripe_balance_unavailable": "El saldo de Stripe al {date} no está disponible en este momento.",
+  "connectors.stripe_balance_reading": "Celerp sigue leyendo el historial de saldo de Stripe hasta el {date}: {count} movimientos leídos hasta ahora. Vuelva a abrir esta página en un momento para ver el saldo en esa fecha.",
   "connectors.stripe_gone": "Ya no está en Stripe",
   "connectors.stripe_subscriptions_off": "Las suscripciones están desactivadas. Actívalas para importar las suscripciones.",
   "connectors.stripe_accounting_off": "La contabilidad está desactivada. Actívala para contabilizar las transferencias de fondos de Stripe.",

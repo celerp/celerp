@@ -918,7 +918,7 @@ async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT
         return Div(result, id="stripe-opening") if result is not None else Span()
     day, balances = answer.get("date"), answer.get("balances")
     if balances is None:
-        rows = [P(t("connectors.stripe_balance_unavailable", lang, date=day))]
+        rows = [P(_opening_unavailable(answer, lang))]
     else:
         rows = []
         for row in balances:
@@ -938,6 +938,13 @@ async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT
 
 
 _OPENING_TARGET = {"hx_target": "#stripe-opening", "hx_swap": "outerHTML"}
+
+
+def _opening_unavailable(answer: dict, lang: str | None = None) -> str:
+    """Why the Stripe balance on the opening balance date cannot be shown: the reason the
+    answer gives, else that Stripe cannot say right now."""
+    return (refusal_text(answer.get("reason"))
+            or t("connectors.stripe_balance_unavailable", lang, date=answer.get("date")))
 
 
 def _opening_form(form) -> tuple[str, "Decimal", str] | None:
@@ -2404,7 +2411,10 @@ def setup_routes(app):
             answer = await stripe_opening_balance(token)
         except APIError as e:
             return None, await _opening_answer(request, P(refusal_text(e.detail), cls="flash flash--warning"))
-        row = next((b for b in answer.get("balances") or [] if b.get("bank_id") == press[0]), None)
+        if answer.get("balances") is None:
+            return None, await _opening_answer(
+                request, P(_opening_unavailable(answer, get_lang(request)), cls="flash flash--warning"))
+        row = next((b for b in answer["balances"] if b.get("bank_id") == press[0]), None)
         if row is None:
             return None, await _opening_answer(
                 request, P(t("acct.err_bank_account_not_found"), cls="flash flash--warning"))

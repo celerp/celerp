@@ -13,7 +13,9 @@ objects created on or after a moment.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -42,6 +44,10 @@ _PAGE_SIZE = 100
 # Longer than the relay's own timeout for Stripe, so the relay normally settles the
 # outcome of a call before the desktop gives up on it.
 _RELAY_TIMEOUT_S = 45.0
+
+# How long one ask for a past Stripe balance reads before it answers; under the 20 s the
+# settings page waits for it.
+_BALANCE_READ_S = 12.0
 
 
 # Events older than this may be gone from Stripe (it keeps them 30 days).
@@ -276,22 +282,124 @@ async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool
                                        "company_id": company_id, "generation": generation})
 
 
+class BalanceReadUnfinished(Exception):
+    """Stripe's balance history back to the instant asked about is longer than one ask can
+    read in time. ``read`` movements are read so far; the read is kept and the next ask for
+    the same instant carries on from it."""
+
+    def __init__(self, read: int):
+        super().__init__(read)
+        self.read = read
+
+
+@dataclass
+class _BalanceRead:
+    """One read of Stripe's balance history back to an instant: the balance when it began, the
+    net per currency of every movement read since, the newest page as first read (id,
+    currency, net per movement), the query for the next page (None once read back to the
+    instant) and how many movements are read."""
+    balance: dict[str, int]
+    net: dict[str, int]
+    head: list[tuple[str, str, int]] | None
+    query: dict[str, Any] | None
+    read: int = 0
+
+
+_BALANCE_READS: dict[tuple[str, int], _BalanceRead] = {}
+_BALANCE_LOCK = asyncio.Lock()
+
+
+def _move_mark(move: dict[str, Any]) -> tuple[str, str, int]:
+    return str(move["id"]), str(move["currency"]).upper(), int(move["net"])
+
+
+def _total(marks: list[tuple[str, str, int]], start: dict[str, int] | None = None) -> dict[str, int]:
+    """``start`` per currency plus the amount of each (id, currency, amount)."""
+    total = dict(start or {})
+    for _id, currency, amount in marks:
+        total[currency] = total.get(currency, 0) + amount
+    return total
+
+
+def _less(held: dict[str, int], net: dict[str, int]) -> dict[str, int]:
+    return {c: held.get(c, 0) - net.get(c, 0) for c in {**held, **net}}
+
+
+def _newer_than(head: list[tuple[str, str, int]], page: list[tuple[str, str, int]]) -> list | None:
+    """The movements on ``page`` (newest first) made after the read whose newest page was
+    ``head``, or None when ``page`` does not carry on into ``head`` (another account, or more
+    new movements than a page holds)."""
+    if head[0] not in page:
+        return None
+    start = page.index(head[0])
+    rest = page[start:]
+    return page[:start] if rest == head[:len(rest)] else None
+
+
 async def balance_at(instant: datetime) -> dict[str, int]:
     """What the Stripe balance held at ``instant``, per currency (upper case) in Stripe's minor
     units: the balance now (available plus pending) less the net of every balance movement
-    made since. Raises httpx.HTTPError when the relay or Stripe cannot say."""
-    held: dict[str, int] = {}
+    made since. Each ask reads for at most _BALANCE_READ_S; a history longer than that raises
+    BalanceReadUnfinished and the next ask carries on where it stopped. A finished read is
+    kept, so a later ask reads only the movements made since it. Raises httpx.HTTPError when
+    the relay or Stripe cannot say (the read so far is dropped)."""
+    key = (_api_base(), int(instant.timestamp()))
+    try:
+        async with asyncio.timeout(_BALANCE_READ_S), _BALANCE_LOCK:
+            return await _read_balance_at(key)
+    except TimeoutError:
+        state = _BALANCE_READS.get(key)
+        raise BalanceReadUnfinished(state.read if state is not None else 0) from None
+    except httpx.HTTPError:
+        _BALANCE_READS.pop(key, None)
+        raise
+
+
+async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
+    state = _BALANCE_READS.get(key)
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-        resp = await client.get(f"{_api_base()}/balance", headers=_headers())
-    resp.raise_for_status()
-    balance = resp.json()
-    for part in (*(balance.get("available") or ()), *(balance.get("pending") or ())):
-        currency = str(part["currency"]).upper()
-        held[currency] = held.get(currency, 0) + int(part["amount"])
-    for move in await StripeConnector()._list("balance_transactions", instant):
-        currency = str(move["currency"]).upper()
-        held[currency] = held.get(currency, 0) - int(move["net"])
-    return held
+        if state is None or state.query is None:
+            resp = await client.get(f"{_api_base()}/balance", headers=_headers())
+            resp.raise_for_status()
+            balance = resp.json()
+            now = _total([("", str(p["currency"]).upper(), int(p["amount"]))
+                          for p in (*(balance.get("available") or ()), *(balance.get("pending") or ()))])
+            first = {"limit": _PAGE_SIZE, "created[gte]": key[1]}
+            if state is not None:
+                resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=first)
+                resp.raise_for_status()
+                newer = _newer_than(state.head, [_move_mark(m) for m in resp.json().get("data") or []])
+                if newer is not None:
+                    return _less(now, _total(newer, state.net))
+            state = _BalanceRead(balance=now, net={}, head=None, query=first)
+            _BALANCE_READS[key] = state
+        while state.query is not None:
+            resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=state.query)
+            resp.raise_for_status()
+            page = resp.json()
+            marks = [_move_mark(m) for m in page.get("data") or []]
+            # One page is taken whole, so a read stopped between pages carries on cleanly.
+            state.net = _total(marks, state.net)
+            state.head = marks if state.head is None else state.head
+            state.read += len(marks)
+            state.query = _next_query(state.query, page)
+    if not state.head:
+        _BALANCE_READS.pop(key, None)  # nothing moved since the instant: nothing worth keeping
+    return _less(state.balance, state.net)
+
+
+def _next_query(query: dict[str, Any], page: dict[str, Any]) -> dict[str, Any] | None:
+    """The query for the Stripe list page after ``page``, or None when it was the last. A
+    relay listing that names its own ``next_cursor`` is followed by it, and one of its pages
+    may be empty while more follow."""
+    data = page.get("data") or []
+    if not page.get("has_more"):
+        return None
+    if "next_cursor" in page:
+        return {**query, "cursor": page["next_cursor"]}
+    if data:
+        return {**query, "starting_after": data[-1]["id"]}
+    return None
 
 
 class StripeConnector(ConnectorBase):
@@ -316,9 +424,8 @@ class StripeConnector(ConnectorBase):
 
     async def _list(self, resource: str, since: datetime | None = None,
                     params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        """Every object of a Stripe list created on or after ``since``, page by page. A
-        relay listing that names its own ``next_cursor`` is followed by it, and one of its
-        pages may be empty while more follow."""
+        """Every object of a Stripe list created on or after ``since``, page by page
+        (_next_query)."""
         results: list[dict[str, Any]] = []
         query: dict[str, Any] = {"limit": _PAGE_SIZE, **(params or {})}
         if since is not None:
@@ -330,13 +437,8 @@ class StripeConnector(ConnectorBase):
                 page = resp.json()
                 data = page.get("data") or []
                 results.extend(data)
-                if not page.get("has_more"):
-                    break
-                if "next_cursor" in page:
-                    query["cursor"] = page["next_cursor"]
-                elif data:
-                    query["starting_after"] = data[-1]["id"]
-                else:
+                query = _next_query(query, page)
+                if query is None:
                     break
         return results
 

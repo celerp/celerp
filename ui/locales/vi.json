@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "Để dùng tài khoản Stripe khác, hãy đổi tài khoản tại Settings > Payments.",
   "connectors.stripe_balance_on": "Số dư Stripe ngày {date}: {figure} {currency}. Trên sổ kế toán: {books}.",
   "connectors.stripe_balance_unavailable": "Hiện không thể lấy số dư Stripe ngày {date}.",
+  "connectors.stripe_balance_reading": "Celerp vẫn đang đọc lịch sử số dư Stripe về đến {date}: đã đọc {count} biến động. Hãy mở lại trang này sau ít phút để xem số dư vào ngày đó.",
   "connectors.stripe_gone": "Không còn tồn tại trên Stripe",
   "connectors.stripe_subscriptions_off": "Tính năng đăng ký định kỳ đang tắt. Hãy bật lên để nhập các gói đăng ký.",
   "connectors.stripe_accounting_off": "Tính năng kế toán đang tắt. Hãy bật lên để hạch toán các khoản Stripe chuyển về ngân hàng.",

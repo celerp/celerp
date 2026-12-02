@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "別のStripeアカウントを使用するには、Settings > Payments でアカウントを切り替えてください。",
   "connectors.stripe_balance_on": "{date}時点のStripe残高：{figure} {currency}。帳簿上の残高：{books}。",
   "connectors.stripe_balance_unavailable": "{date}時点のStripe残高は現在取得できません。",
+  "connectors.stripe_balance_reading": "Celerp は {date} までの Stripe の残高履歴をまだ読み込んでいます（これまでに {count} 件の取引を読み込み済み）。しばらくしてからこのページを再度開くと、その日の残高が表示されます。",
   "connectors.stripe_gone": "Stripeに存在しなくなりました",
   "connectors.stripe_subscriptions_off": "サブスクリプション機能がオフです。サブスクリプションをインポートするには有効にしてください。",
   "connectors.stripe_accounting_off": "会計機能がオフです。Stripeからの入金を仕訳計上するには有効にしてください。",

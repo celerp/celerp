@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "لاستخدام حساب Stripe آخر، بدّل الحساب من Settings > Payments.",
   "connectors.stripe_balance_on": "رصيد Stripe بتاريخ {date}: {figure} {currency}. الرصيد في الدفاتر: {books}.",
   "connectors.stripe_balance_unavailable": "رصيد Stripe بتاريخ {date} غير متاح حاليًا.",
+  "connectors.stripe_balance_reading": "لا يزال Celerp يقرأ سجل رصيد Stripe حتى {date}: تمت قراءة {count} حركة حتى الآن. افتح هذه الصفحة مرة أخرى بعد قليل لرؤية الرصيد في ذلك التاريخ.",
   "connectors.stripe_gone": "لم يعد موجودًا في Stripe",
   "connectors.stripe_subscriptions_off": "الاشتراكات معطلة. فعّلها لاستيراد الاشتراكات.",
   "connectors.stripe_accounting_off": "المحاسبة معطلة. فعّلها لترحيل تحويلات Stripe إلى الدفاتر.",

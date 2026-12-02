@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "ሌላ የStripe መለያ ለመጠቀም በ Settings > Payments ውስጥ መለያውን ይቀይሩ።",
   "connectors.stripe_balance_on": "በ{date} የStripe ቀሪ ሂሳብ፦ {figure} {currency}። በሂሳብ መዝገቦች ውስጥ፦ {books}።",
   "connectors.stripe_balance_unavailable": "በ{date} የStripe ቀሪ ሂሳብ አሁን አይገኝም።",
+  "connectors.stripe_balance_reading": "Celerp የStripe ቀሪ ሂሳብ ታሪክን እስከ {date} ድረስ አሁንም እያነበበ ነው፤ እስካሁን {count} እንቅስቃሴዎች ተነበዋል። በዚያ ቀን ያለውን ቀሪ ሂሳብ ለማየት ይህን ገጽ በቅርቡ እንደገና ይክፈቱ።",
   "connectors.stripe_gone": "ከእንግዲህ በStripe ውስጥ የለም",
   "connectors.stripe_subscriptions_off": "የደንበኝነት ምዝገባዎች ተሰናክለዋል። ምዝገባዎችን ለማስመጣት ያንቁአቸው።",
   "connectors.stripe_accounting_off": "የሂሳብ አያያዝ ተሰናክሏል። የStripe ወደ ባንክ የሚላኩ ገንዘቦችን በሂሳብ መዝገብ ለማስፈር ያንቁት።",

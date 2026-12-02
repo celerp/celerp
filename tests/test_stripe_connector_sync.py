@@ -1191,6 +1191,88 @@ async def test_stripe_balance_at_keeps_each_currency_apart(stripe_relay):
     assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000, "EUR": 4000}
 
 
+def _slow_balance_history(relay, monkeypatch, *, moves: int, page: int = 5) -> None:
+    """``moves`` card payments of 1.00 since 2026-02-01 and one before it, listed ``page`` at a
+    time by a relay that takes 50 ms a page, while one ask reads for 120 ms."""
+    import asyncio
+    monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READS", {})
+    monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READ_S", 0.12)
+    relay.balance = {"object": "balance", "available": [{"amount": 100000, "currency": "usd"}], "pending": []}
+    relay.balance_transactions = [balance_txn("txn_old", 700, "2026-01-15T00:00:00"), *(
+        balance_txn(f"txn_{i}", 100, (datetime(2026, 2, 1) + timedelta(hours=i)).isoformat()) for i in range(moves))]
+    relay.page_size = page
+    listed = relay._list
+
+    async def slow(request, resource):
+        await asyncio.sleep(0.05)
+        return listed(request, resource)
+    monkeypatch.setattr(relay, "_list", slow)
+
+
+async def _ask_until_read(instant: datetime, asks: int = 30) -> tuple[dict, list[int]]:
+    """The balance at ``instant`` once read, and the movement count each unfinished ask named."""
+    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
+    unfinished = []
+    for _ in range(asks):
+        try:
+            return await balance_at(instant), unfinished
+        except BalanceReadUnfinished as e:
+            unfinished.append(e.read)
+    raise AssertionError(f"never finished: {unfinished}")
+
+
+async def test_stripe_balance_at_reads_a_long_history_across_asks_without_rereading(stripe_relay, monkeypatch):
+    """A history longer than one ask can read is refused with how far it got, and each later
+    ask carries on from there: every page is read once, and the answer is exact."""
+    _slow_balance_history(stripe_relay, monkeypatch, moves=40)
+    instant = datetime(2026, 2, 1, tzinfo=timezone.utc)
+
+    held, unfinished = await _ask_until_read(instant)
+
+    assert held == {"USD": 100000 - 40 * 100}
+    assert unfinished and unfinished == sorted(unfinished) and 0 < unfinished[0] < 40
+    pages = stripe_relay.asked("/api/balance_transactions")
+    assert len(pages) == 8  # 40 movements, 5 a page, each page once
+    assert len({r.url.params.get("starting_after") for r in pages}) == 8
+    assert len(stripe_relay.asked("/api/balance")) - len(pages) == 1  # the balance once, when the read began
+
+
+async def test_stripe_balance_at_after_a_finished_read_reads_only_what_moved_since(stripe_relay, monkeypatch):
+    """A finished read is kept: a later ask reads the balance now and the newest page, and
+    takes off only the movements made since; a page that does not carry on into the kept read
+    (another account behind the relay) starts the read again."""
+    _slow_balance_history(stripe_relay, monkeypatch, moves=12)
+    instant = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    assert (await _ask_until_read(instant))[0] == {"USD": 98800}
+
+    stripe_relay.balance_transactions.append(balance_txn("txn_new", 300, "2026-03-01T00:00:00"))
+    stripe_relay.balance["available"][0]["amount"] += 300
+    before = len(stripe_relay.asked("/api/balance_transactions"))
+    assert (await _ask_until_read(instant)) == ({"USD": 98800}, [])
+    assert len(stripe_relay.asked("/api/balance_transactions")) == before + 1
+
+    stripe_relay.balance_transactions = [balance_txn(f"txn_b{i}", 50, "2026-02-03T00:00:00") for i in range(3)]
+    stripe_relay.balance = {"object": "balance", "available": [{"amount": 5000, "currency": "usd"}], "pending": []}
+    assert (await _ask_until_read(instant))[0] == {"USD": 4850}
+
+
+async def test_stripe_balance_at_drops_a_read_stripe_breaks_off(stripe_relay, monkeypatch):
+    """A read the relay breaks off part way is refused as Stripe cannot say, and the next ask
+    starts again rather than carrying on from a read it cannot trust."""
+    from celerp.connectors import stripe as connector
+    from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
+    _slow_balance_history(stripe_relay, monkeypatch, moves=40)
+    instant = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    with pytest.raises(BalanceReadUnfinished):
+        await balance_at(instant)
+    stripe_relay.answer["/api/balance_transactions"] = httpx.Response(400)
+    with pytest.raises(httpx.HTTPError):
+        await balance_at(instant)
+    assert connector._BALANCE_READS == {}
+    del stripe_relay.answer["/api/balance_transactions"]
+    assert (await _ask_until_read(instant))[0] == {"USD": 96000}
+
+
 async def test_stripe_invoice_not_offered_to_an_accounting_push(stripe_company):
     """An invoice imported from Stripe is already in the books it came from: no accounting
     connection is offered it to push."""

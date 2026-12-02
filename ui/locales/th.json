@@ -6656,6 +6656,7 @@
   "connectors.stripe_switch_hint": "หากต้องการใช้บัญชี Stripe อื่น ให้เปลี่ยนบัญชีที่ Settings > Payments",
   "connectors.stripe_balance_on": "ยอดคงเหลือ Stripe ณ วันที่ {date}: {figure} {currency} ยอดในบัญชี: {books}",
   "connectors.stripe_balance_unavailable": "ขณะนี้ไม่สามารถดึงยอดคงเหลือ Stripe ณ วันที่ {date} ได้",
+  "connectors.stripe_balance_reading": "Celerp ยังอ่านประวัติยอดคงเหลือของ Stripe ย้อนไปถึง {date} ไม่เสร็จ: อ่านแล้ว {count} รายการเคลื่อนไหว เปิดหน้านี้อีกครั้งในอีกสักครู่เพื่อดูยอดคงเหลือ ณ วันที่ดังกล่าว",
   "connectors.stripe_gone": "ไม่มีอยู่ใน Stripe แล้ว",
   "connectors.stripe_subscriptions_off": "ปิดใช้งานการสมัครสมาชิกอยู่ เปิดใช้งานเพื่อนำเข้าการสมัครสมาชิก",
   "connectors.stripe_accounting_off": "ปิดใช้งานระบบบัญชีอยู่ เปิดใช้งานเพื่อบันทึกบัญชีเงินโอนจ่ายจาก Stripe",

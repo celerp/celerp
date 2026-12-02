@@ -519,6 +519,33 @@ async def test_opening_balance_stripe_down_and_permission(stripe_company, accoun
     assert await _balance(co, stripe_bank) == 40.0
 
 
+async def test_opening_balance_still_reading_says_so_and_sets_nothing(stripe_company, accounting_running,
+                                                                      monkeypatch):
+    """While Stripe's history back to the opening date is still being read, the card and a
+    press of Set as opening balance both say so, with how far the read got, and the opening
+    balance stays as it is."""
+    from celerp.connectors.stripe import BalanceReadUnfinished
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    url, vals = _action(await _card(co), SET_OPENING)
+
+    async def reading(_instant):
+        raise BalanceReadUnfinished(4200)
+    monkeypatch.setattr("celerp.connectors.stripe.balance_at", reading)
+    from celerp.accounting_roles import catalog_refusal
+    from ui.i18n import refusal_text
+    still = refusal_text(catalog_refusal("connectors.stripe_balance_reading", date=vals["date"], count=4200))
+    assert "4200" in still
+
+    card = html.unescape(await _card(co))
+    assert still in card and SET_OPENING not in card
+    r = await co.ui.post(url, data=vals, headers={"HX-Request": "true"})
+    assert still in html.unescape(r.text)
+    answer = (await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)).json()
+    assert answer["balances"] is None and answer["reason"]["message_key"] == "connectors.stripe_balance_reading"
+    assert await _balance(co, stripe_bank) == 40.0
+
+
 async def test_opening_balance_refused_while_accounting_off(stripe_company, accounting_running, monkeypatch):
     co = stripe_company
     stripe_bank, _operating = await _held_balance(co, monkeypatch)
