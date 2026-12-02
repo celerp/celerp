@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "L'accordo o la data di fatturazione Stripe è cambiata dopo l'anteprima. Controlla la nuova anteprima e conferma di nuovo.",
   "subscriptions.err_stripe_subscription_ended": "Questo abbonamento Stripe è già terminato; non c'è alcuna fatturazione da assumere.",
   "subscriptions.err_stripe_period_ends_differ": "Le voci di questo abbonamento Stripe si rinnovano in date diverse. Allinea le date di rinnovo in Stripe e riprova.",
+  "subscriptions.err_stripe_paused": "Le modifiche alla fatturazione in Stripe sono sospese finché Celerp Connect non conferma un ripristino di System Recovery. Riprova dopo la conferma.",
+  "subscriptions.err_stripe_change_not_applied": "Stripe non ha applicato questa modifica, quindi non è cambiato nulla. Controlla la nuova anteprima, poi conferma di nuovo.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ha già fatturato un periodo che Stripe fatturerebbe di nuovo. Annulla tale fattura e riapri il relativo periodo, quindi restituisci la fatturazione a Stripe.",
   "subscriptions.err_takeover_made": "Celerp è già impostato per assumere la fatturazione al termine del periodo Stripe attuale.",
   "subscriptions.err_hand_back_closed": "La fatturazione può tornare a Stripe solo prima della data in cui Celerp la assume.",

@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "ቅድመ ዕይታው ከታየ በኋላ ስምምነቱ ወይም የStripe የክፍያ ጥያቄ ቀን ተቀይሯል። አዲሱን ቅድመ ዕይታ ይመልከቱና እንደገና ያረጋግጡ።",
   "subscriptions.err_stripe_subscription_ended": "ይህ የStripe የደንበኝነት ምዝገባ አስቀድሞ ተጠናቋል፤ ሊረከቡት የሚችሉት የክፍያ ጥያቄ ሂደት የለም።",
   "subscriptions.err_stripe_period_ends_differ": "የዚህ የStripe የደንበኝነት ምዝገባ ንጥሎች በተለያዩ ቀናት ይታደሳሉ። በStripe ውስጥ የእድሳት ቀኖቻቸውን አንድ ያድርጉና እንደገና ይሞክሩ።",
+  "subscriptions.err_stripe_paused": "Celerp Connect የSystem Recovery መልሶ ማግኛን እስኪያረጋግጥ ድረስ በStripe ውስጥ የክፍያ ለውጦች ለጊዜው ቆመዋል። ከዚያ በኋላ እንደገና ይሞክሩ።",
+  "subscriptions.err_stripe_change_not_applied": "Stripe ይህን ለውጥ አልተገበረም፣ ስለዚህ ምንም አልተለወጠም። አዲሱን ቅድመ እይታ ይመልከቱ፣ ከዚያ እንደገና ያረጋግጡ።",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ለStripe እንደገና ሊያስከፍለው ለሚችል ጊዜ የክፍያ መጠየቂያ ሰነድ አስቀድሞ አውጥቷል። ያንን ሰነድ ውድቅ ያድርጉ፣ የክፍያ ጊዜውን እንደገና ይክፈቱና ከዚያ የክፍያ ጥያቄን ወደ Stripe ይመልሱ።",
   "subscriptions.err_takeover_made": "Celerp አሁን ያለው የStripe የክፍያ ጊዜ ሲያበቃ የክፍያ ጥያቄን እንዲረከብ አስቀድሞ ተዘጋጅቷል።",
   "subscriptions.err_hand_back_closed": "የክፍያ ጥያቄን ወደ Stripe መመለስ የሚቻለው Celerp ሂደቱን ከሚረከብበት ቀን በፊት ብቻ ነው።",

@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "Thỏa thuận hoặc ngày xuất hóa đơn của Stripe đã thay đổi sau khi xem trước. Hãy kiểm tra bản xem trước mới rồi xác nhận lại.",
   "subscriptions.err_stripe_subscription_ended": "Gói đăng ký Stripe này đã kết thúc; không còn việc xuất hóa đơn nào để tiếp quản.",
   "subscriptions.err_stripe_period_ends_differ": "Các mục trong gói đăng ký Stripe này gia hạn vào những ngày khác nhau. Hãy điều chỉnh các ngày gia hạn cho trùng nhau trong Stripe rồi thử lại.",
+  "subscriptions.err_stripe_paused": "Các thay đổi thanh toán trong Stripe đang tạm dừng cho đến khi Celerp Connect xác nhận một lần khôi phục System Recovery. Hãy thử lại sau đó.",
+  "subscriptions.err_stripe_change_not_applied": "Stripe chưa áp dụng thay đổi này nên không có gì thay đổi. Hãy kiểm tra bản xem trước mới rồi xác nhận lại.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp đã xuất hóa đơn cho một kỳ mà Stripe sẽ xuất hóa đơn lần nữa. Hãy hủy hóa đơn đó và mở lại kỳ tương ứng, sau đó chuyển việc xuất hóa đơn về Stripe.",
   "subscriptions.err_takeover_made": "Celerp đã được thiết lập để tiếp quản việc xuất hóa đơn khi kỳ Stripe hiện tại kết thúc.",
   "subscriptions.err_hand_back_closed": "Chỉ có thể chuyển việc xuất hóa đơn về Stripe trước ngày Celerp tiếp quản.",

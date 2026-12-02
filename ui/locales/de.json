@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "Die Vereinbarung oder das Stripe-Abrechnungsdatum hat sich seit der Vorschau geändert. Prüfen Sie die neue Vorschau und bestätigen Sie erneut.",
   "subscriptions.err_stripe_subscription_ended": "Dieses Stripe-Abonnement ist bereits beendet; es gibt keine Abrechnung mehr zu übernehmen.",
   "subscriptions.err_stripe_period_ends_differ": "Die Positionen dieses Stripe-Abonnements verlängern sich an unterschiedlichen Tagen. Gleichen Sie die Verlängerungsdaten in Stripe an und versuchen Sie es erneut.",
+  "subscriptions.err_stripe_paused": "Abrechnungsänderungen in Stripe sind pausiert, bis Celerp Connect eine Wiederherstellung über System Recovery bestätigt. Versuchen Sie es danach erneut.",
+  "subscriptions.err_stripe_change_not_applied": "Stripe hat diese Änderung nicht übernommen, daher wurde nichts geändert. Prüfen Sie die neue Vorschau und bestätigen Sie erneut.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp hat bereits einen Zeitraum abgerechnet, den Stripe erneut abrechnen würde. Stornieren Sie die betreffende Rechnung und öffnen Sie den Abrechnungszeitraum erneut, bevor Sie die Abrechnung an Stripe zurückgeben.",
   "subscriptions.err_takeover_made": "Celerp übernimmt die Abrechnung bereits ab dem Ende des aktuellen Stripe-Abrechnungszeitraums.",
   "subscriptions.err_hand_back_closed": "Die Abrechnung kann nur vor dem Tag der Übernahme durch Celerp an Stripe zurückgegeben werden.",

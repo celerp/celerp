@@ -58,6 +58,9 @@ _PER_PAGE = 50
 
 # How a send from the page reads after it, by billing.send_status: the toast it answers with.
 _SEND_TOAST = {"sent": "success", "failed": "error"}
+# A billing-owner confirm refused for what changed since its preview: the page shows the new
+# preview to confirm again (under a new request key).
+_REPREVIEW = frozenset({"subscriptions.err_takeover_preview_differs", "subscriptions.err_stripe_change_not_applied"})
 
 
 def _send_button(url: str, send: str | None, again: bool, attempt: int, **vals) -> FT:
@@ -2080,11 +2083,11 @@ def setup_routes(app) -> None:
         try:
             done = await api.subscription_billing_owner(token, entity_id, body)
         except APIError as e:
-            if e.status != 409 or (e.data if isinstance(e.data, dict) else {}).get("message_key") != "subscriptions.err_takeover_preview_differs":
+            if e.status != 409 or (e.data if isinstance(e.data, dict) else {}).get("message_key") not in _REPREVIEW:
                 return _refused(e)
 
             async def moved():
-                # What changed since the preview: the new one, to confirm again.
+                # What Stripe and the agreement hold now: the new preview, to confirm again.
                 return Div(_owner_panel(entity_id, await _owner_dry_run(token, entity_id, form)),
                            id="sub-billing-owner", hx_swap_oob="true")
             return await _refused_redrawn(e, moved)

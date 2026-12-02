@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "プレビューの表示後に契約内容またはStripeの請求日が変更されました。新しいプレビューを確認して、再度確定してください。",
   "subscriptions.err_stripe_subscription_ended": "このStripeサブスクリプションはすでに終了しているため、引き継ぐ請求はありません。",
   "subscriptions.err_stripe_period_ends_differ": "このStripeサブスクリプションの明細項目は更新日が異なります。Stripeで更新日をそろえてから、もう一度お試しください。",
+  "subscriptions.err_stripe_paused": "Celerp Connect が System Recovery による復元を確認するまで、Stripe での請求の変更は一時停止されています。確認後にもう一度お試しください。",
+  "subscriptions.err_stripe_change_not_applied": "Stripe はこの変更を適用しなかったため、何も変更されていません。新しいプレビューを確認してから、もう一度確定してください。",
   "subscriptions.err_celerp_billed_stripe_period": "Celerpは、Stripeが再度請求することになる期間について、すでに請求書を発行しています。その請求書を無効にして該当期間を再開してから、請求をStripeに戻してください。",
   "subscriptions.err_takeover_made": "現在のStripe請求期間の終了時からCelerpが請求を引き継ぐよう、すでに設定されています。",
   "subscriptions.err_hand_back_closed": "請求をStripeに戻せるのは、Celerpによる請求開始日より前だけです。",

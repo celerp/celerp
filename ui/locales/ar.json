@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "تغير الاتفاق أو تاريخ الفوترة في Stripe بعد عرض المعاينة. راجع المعاينة الجديدة ثم أكّد مرة أخرى.",
   "subscriptions.err_stripe_subscription_ended": "انتهى اشتراك Stripe هذا بالفعل، فلا توجد فوترة لتوليها.",
   "subscriptions.err_stripe_period_ends_differ": "تتجدد بنود اشتراك Stripe هذا في تواريخ مختلفة. وحّد تواريخ تجديدها في Stripe ثم حاول مرة أخرى.",
+  "subscriptions.err_stripe_paused": "تغييرات الفوترة في Stripe متوقفة مؤقتًا حتى يؤكد Celerp Connect عملية استعادة عبر System Recovery. حاول مرة أخرى بعد ذلك.",
+  "subscriptions.err_stripe_change_not_applied": "لم يطبّق Stripe هذا التغيير، لذا لم يتغير شيء. راجع المعاينة الجديدة، ثم أكّد مرة أخرى.",
   "subscriptions.err_celerp_billed_stripe_period": "أصدر Celerp بالفعل فاتورة عن فترة سيعيد Stripe إصدار فاتورة عنها. ألغِ تلك الفاتورة وأعد فتح فترتها، ثم أعد مسؤولية الفوترة إلى Stripe.",
   "subscriptions.err_takeover_made": "سبق إعداد Celerp لتولي الفوترة عند انتهاء فترة Stripe الحالية.",
   "subscriptions.err_hand_back_closed": "لا يمكن إعادة مسؤولية الفوترة إلى Stripe إلا قبل تاريخ تولي Celerp لها.",

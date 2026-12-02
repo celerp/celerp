@@ -7157,6 +7157,8 @@
   "subscriptions.err_takeover_preview_differs": "The agreement or Stripe's billing date changed after the preview. Check the new preview, then confirm again.",
   "subscriptions.err_stripe_subscription_ended": "This Stripe subscription has already ended; there is nothing to take over.",
   "subscriptions.err_stripe_period_ends_differ": "The items of this Stripe subscription renew on different dates. Align them in Stripe, then try again.",
+  "subscriptions.err_stripe_paused": "Billing changes in Stripe are paused until Celerp Connect confirms a System Recovery restore. Try again once it has.",
+  "subscriptions.err_stripe_change_not_applied": "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp has already billed a period that Stripe would bill again. Void that bill and reopen its period, then hand billing back.",
   "subscriptions.err_takeover_made": "Celerp already takes billing over from the end of Stripe's current period.",
   "subscriptions.err_hand_back_closed": "Billing can go back to Stripe only before the day Celerp takes it over.",

@@ -146,6 +146,7 @@ class StripeRelay:
         self.adopt_answer: dict[str, httpx.Response] = {}
         self.pending: list[dict] = []
         self.cancels: list[dict] = []
+        self.cancel_keys: set[tuple] = set()
         self.cancel_answer: httpx.Response | None = None
         self.subscription_period_end: dict[str, int] = {}
         self.company_id: str | None = None
@@ -284,7 +285,15 @@ class StripeRelay:
             return httpx.Response(404, json={"detail": "object_missing"})
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
-            sub["cancel_at_period_end"] = bool(body["cancel"])
+            # Stripe applies a request key once; the relay reads the outcome afresh.
+            key = (sub_id, bool(body["cancel"]), body["request_key"])
+            if key not in self.cancel_keys:
+                self.cancel_keys.add(key)
+                sub["cancel_at_period_end"] = bool(body["cancel"])
+            elif sub["cancel_at_period_end"] != bool(body["cancel"]):
+                return httpx.Response(502, json={"detail": {
+                    "code": "change_not_applied",
+                    "message": "Stripe does not hold the change. Try again with a new request."}})
         return httpx.Response(200, json={"current_period_end": end, "status": sub["status"],
                                          "cancel_at_period_end": bool(body["cancel"])
                                          if not body.get("preview") else sub["cancel_at_period_end"]})

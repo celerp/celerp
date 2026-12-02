@@ -187,8 +187,8 @@ def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
 
 
 _PAUSED = "Stripe payments wait until Celerp Connect confirms a System Recovery restore."
-# The relay's adopt refusals that mean the installation's payments are paused for a restore.
-_ADOPT_PAUSED = frozenset({"recovery_pending", "generation_stale"})
+# The relay refusals (adopt, the subscription write) that mean the installation's payments are paused for a restore.
+_PAUSED_CODES = frozenset({"recovery_pending", "generation_stale"})
 
 
 def _failed(result: SyncResult, exc: httpx.HTTPError | CheckoutPaused) -> SyncResult:
@@ -227,14 +227,19 @@ def _headers() -> dict[str, str]:
     return {**relay_session_headers(), "Accept": "application/json"}
 
 
-async def set_cancel_at_period_end(sub_id: str, *, cancel: bool, request_key: str, preview: bool) -> httpx.Response:
+async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool, request_key: str,
+                                   preview: bool) -> httpx.Response:
     """The relay's answer to setting whether a Stripe subscription ends at its current period
     end, the one write Celerp makes in Stripe (a person taking billing over, or handing it
     back, from the agreement page); a preview reads the same and writes nothing. Stripe applies
-    a repeated ``request_key`` once."""
+    a repeated ``request_key`` once. It carries the company and the installation's payment
+    generation, admitted as every payment is; raises CheckoutPaused while a System Recovery
+    restore is unconfirmed."""
+    generation = await checkout_generation()
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
         return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(),
-                                 json={"cancel": cancel, "request_key": request_key, "preview": preview})
+                                 json={"cancel": cancel, "request_key": request_key, "preview": preview,
+                                       "company_id": company_id, "generation": generation})
 
 
 async def balance_at(instant: datetime) -> dict[str, int]:
@@ -367,7 +372,7 @@ class StripeConnector(ConnectorBase):
         if resp.status_code == 409:
             detail = _detail(resp)
             code = detail.get("code")
-            if code in _ADOPT_PAUSED:
+            if code in _PAUSED_CODES:
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
                 result.attention.append({"id": object_id, "label": label, "reason": (
