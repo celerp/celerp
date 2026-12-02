@@ -156,15 +156,18 @@ async def test_payout_deposit_on_arrival_matches_the_transfer(stripe_company, ac
     assert [(m[0], m[1]) for m in matcher.auto_match([line], entries)] == [("l1", entries[0]["je_id"])]
 
 
+@pytest.mark.parametrize("created", ["2026-02-28T10:00:00", "2026-03-01T10:00:00"],
+                         ids=["day-before-opening", "on-the-opening-date"])
 async def test_payout_in_transit_crossing_the_opening_date_keeps_books_equal_to_stripe(
-        stripe_company, accounting_running, monkeypatch):
-    # Stripe holds 250.00 from the opening date (03-01) on. A 50.00 payout created 02-28 (off
-    # the balance then, so outside the opening figure) arrives 03-03 and posts nothing.
+        stripe_company, accounting_running, monkeypatch, created):
+    # Stripe holds 250.00 at the end of the opening date (03-01). A 50.00 payout created 02-28
+    # or on 03-01 itself (the company's day, UTC+7) is off the balance by then, so already
+    # outside the opening figure; it arrives 03-03 and posts nothing.
     co = stripe_company
     stripe_bank, operating = await _setup(co, monkeypatch)
     co.relay.balance = {"object": "balance", "available": [{"amount": 25000, "currency": "usd"}], "pending": []}
     co.relay.balance_transactions = []
-    co.relay.add(payout("po_t", amount=5000, created="2026-02-28T10:00:00", arrival="2026-03-03T00:00:00"))
+    co.relay.add(payout("po_t", amount=5000, created=created, arrival="2026-03-03T00:00:00"))
     result = await sync(co, "journals")
     assert result.ok, reasons(result)
 
