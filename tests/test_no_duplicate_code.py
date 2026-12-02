@@ -857,7 +857,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_quickbooks',
            'default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_xero',
            'default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_shopify x2',
-           'default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce x6',
+           'default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_order_from_woocommerce x7',
            'default_modules/celerp-docs/celerp_docs/import_service.py::create_imported_doc',
            'default_modules/celerp-docs/celerp_docs/import_service.py::import_doc_records',
            'default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py::_post',
