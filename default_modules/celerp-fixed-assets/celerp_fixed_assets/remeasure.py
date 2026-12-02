@@ -28,7 +28,7 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from celerp.services.money import books_currency, money_text, money_total, to_decimal
+from celerp.services.money import books_currency, money_text, money_net, money_total, to_decimal
 from celerp_fixed_assets import disposal, notices, projections, runs, setup
 from celerp.services.periods import month_index, parse_period, period_label
 from celerp_fixed_assets.projections import said
@@ -460,7 +460,7 @@ async def record_review(session, company_id, user_id, asset_id: str, body: dict)
             "recoverable_amount": None if recoverable is None else str(recoverable), "status": "active"}
     await _emit(session, company_id, user_id, review_id, "fa_review", "fa.review.recorded", data)
     await session.flush()
-    carrying = to_decimal(asset.get("cost")) - to_decimal(asset.get(_AD)) - to_decimal(asset.get(_IMP))
+    carrying = money_net(money_net(asset.get("cost"), asset.get(_AD)), asset.get(_IMP))
     impairment = ({"date": day, "recoverable_amount": money_text(recoverable, currency), "basis": basis}
                   if recoverable is not None and recoverable < carrying else None)
     found = await reviews(session, company_id, asset_id)

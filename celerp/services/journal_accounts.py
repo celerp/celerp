@@ -56,7 +56,7 @@ from celerp.services.account_roles import (
     target_problems,
 )
 from celerp.services import peer_lines
-from celerp.services.money import money_total
+from celerp.services.money import money_net, money_total
 
 CHART_MODULE = "celerp-accounting"
 
@@ -618,7 +618,7 @@ def fund_measures(entries: list[dict], accounts: dict[str, dict], net_assets: se
     bs: dict[str | None, Decimal] = {}
     for e in entries:
         fund_id = e.get("fund_id") or None
-        amount = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        amount = money_net(e.get("debit"), e.get("credit"))
         if e["account"] in net_assets:
             na[fund_id] = money_total((na.get(fund_id, Decimal(0)), to_decimal(amount).copy_negate()))
         elif (accounts.get(e["account"]) or {}).get("account_type") in _BALANCE_SHEET_TYPES:
@@ -723,7 +723,7 @@ class FundChangeAction:
         net: dict[tuple[str | None, str], Decimal] = {}
         for e in self.lines:
             key = (e.get("fund_id") or None, e["account"])
-            net[key] = net.get(key, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+            net[key] = money_total((net.get(key, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
         return any(net.values())
 
 
@@ -803,7 +803,7 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
     delta: dict[tuple[str | None, str], Decimal] = {}
     for e in lines:
         key = (e.get("fund_id") or None, e["account"])
-        delta[key] = delta.get(key, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        delta[key] = money_total((delta.get(key, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     held_types = {"asset", "liability"}
     for as_of in sorted({max(action.dates, default=""), (await company_today(session, company_id)).isoformat()} - {""}):
         held = await fund_account_balances(session, company_id, as_of=as_of)
@@ -882,7 +882,7 @@ def line_change(line: Mapping) -> Decimal:
     """A journal line's debit less its credit."""
     from celerp.services.money import to_decimal
 
-    return to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+    return money_net(line.get("debit"), line.get("credit"))
 
 
 async def fund_day_changes(session: AsyncSession, company_id) -> dict[str, dict[tuple[str | None, str], Decimal]]:
@@ -1127,7 +1127,7 @@ def _moves(lines: list[dict], base: str) -> dict[tuple[str, str], Decimal]:
     moved: dict[tuple[str, str], Decimal] = {}
     for line in lines:
         for currency, dr, cr in ((base, "debit", "credit"), (line.get("fx_currency"), "fx_debit", "fx_credit")):
-            net = to_decimal(line.get(dr) or 0) - to_decimal(line.get(cr) or 0)
+            net = money_net(line.get(dr), line.get(cr))
             if net:
                 key = (line.get("account"), currency)
                 moved[key] = money_total((moved.get(key, Decimal(0)), net))
@@ -1180,7 +1180,7 @@ def posted_fund_shares(posted: list[dict], codes: set[str]) -> list[tuple[str | 
     for line in posted:
         if line.get("account") in codes:
             fund = line.get("fund_id") or None
-            net[fund] = net.get(fund, Decimal(0)) + to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+            net[fund] = money_total((net.get(fund, Decimal(0)), money_net(line.get("debit"), line.get("credit"))))
     return [(fund, abs(amount)) for fund, amount in net.items() if amount]
 
 
@@ -1241,7 +1241,7 @@ def fund_legs(entries: list[dict], bases: list, funds: Mapping[int, str | None],
     for leg in legs:
         if leg is not None:
             fund = leg.get("fund_id")
-            net[fund] = net.get(fund, Decimal(0)) + to_decimal(leg.get("debit") or 0) - to_decimal(leg.get("credit") or 0)
+            net[fund] = money_total((net.get(fund, Decimal(0)), money_net(leg.get("debit"), leg.get("credit"))))
             sources.setdefault(fund, set()).update(leg.get("source_lines") or [])
     owed = {fund: -amount for fund, amount in net.items() if amount}
     fx = {field: _fund_parts(to_decimal(control[field]), [abs(a) for a in owed.values()], control.get("fx_currency"))
@@ -1303,7 +1303,7 @@ async def _check_movement(session: AsyncSession, company_id, data: dict, entries
             raise _movement_template(funds, e.get("fund_id"))
         by_fund = delta.setdefault(e["account"], {})
         fund_id = e.get("fund_id") or None
-        by_fund[fund_id] = by_fund.get(fund_id, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        by_fund[fund_id] = money_total((by_fund.get(fund_id, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     for code, by_fund in delta.items():
         by_fund = {f: v for f, v in by_fund.items() if round_money(v, currency)}
         delta[code] = by_fund
@@ -1403,7 +1403,7 @@ async def _release_backing(session: AsyncSession, company_id, data: dict, amount
     taken = await released_by_line(session, company_id)
     for key, claim in claims.items():
         line = lines[key]
-        spent = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
+        spent = money_net(line.get("debit"), line.get("credit"))
         if round_money(claim + taken.get(key, Decimal(0)) - spent, currency) > 0:
             raise RestrictedFundMovement("posting.fund.release_backing_used", fund=fund, code=line.get("account"))
 
@@ -1450,7 +1450,7 @@ def _check_fund_lines(settings: dict, entries: list[dict], named: set[str], fund
     net: dict[str | None, Decimal] = {}
     for e in entries:
         fund_id = e.get("fund_id") or None
-        net[fund_id] = net.get(fund_id, Decimal(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+        net[fund_id] = money_total((net.get(fund_id, Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     for fund_id, difference in sorted(net.items(), key=lambda kv: (kv[0] is None, kv[0] or "")):
         if round_money(difference, currency):
             raise UnbalancedJournalEntry(

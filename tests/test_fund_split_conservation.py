@@ -45,3 +45,38 @@ def test_a_split_that_moves_an_account_differently_is_refused():
     assert refused.value.status_code == 422
     require_conserved(before, [{"account": "1010", "debit": 4.0}, {"account": "1010", "debit": 6.0},
                                {"account": "4000", "credit": 10.0}], "USD")
+
+
+# An older release stored floats of any finite size and, from its batch import, a credit as a
+# negative figure: a debit of 1e30 beside a credit of -1 moved 1e30 + 1. Its net has 31 digits,
+# past the 28 the ambient decimal context holds, where 1e30 + 1 came to 1e30.
+HISTORICAL = {"account": "1010", "debit": 1e30, "credit": -1.0}
+MOVED = Decimal(10**30 + 1)
+
+
+def test_a_historical_signed_line_is_read_as_everything_it_moved():
+    from celerp.services.money import line_sides, money_net, money_total, to_decimal
+
+    assert money_net(1e30, 1.0) == Decimal(10**30 - 1)
+    assert money_net(HISTORICAL["debit"], HISTORICAL["credit"]) == MOVED
+    legs = line_sides(HISTORICAL)
+    assert money_total(to_decimal(leg.get("debit")) for leg in legs) == MOVED
+    assert not money_total(to_decimal(leg.get("credit")) for leg in legs)
+
+
+def test_a_copy_that_drops_the_unit_of_a_historical_line_is_refused():
+    with pytest.raises(HTTPException) as refused:
+        require_conserved([HISTORICAL], [{"account": "1010", "debit": 1e30}], "USD")
+    assert refused.value.status_code == 422
+    require_conserved([HISTORICAL], [{"account": "1010", "debit": 1e30}, {"account": "1010", "debit": 1.0}], "USD")
+
+
+def test_every_figure_a_stored_float_holds_rounds():
+    from decimal import InvalidOperation
+
+    from celerp.services.money import round_places
+
+    assert round_places(1e200, 2) == Decimal("1e200")
+    assert round_places(-1.7e308, 4) == Decimal("-1.7e308")
+    with pytest.raises(InvalidOperation):
+        round_places("1e400", 2)

@@ -7,7 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from celerp.services.document_lines import received_line_index
-from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
 from celerp_docs.doc_money import LIST_TOTAL_FIELDS, list_money, list_totals
 
@@ -136,7 +136,7 @@ def _payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
     note instead. What an issued credit note settled between itself and the invoice it
     credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
     currency = str(state.get("currency") or "USD")
-    owed = round_money(to_decimal(state.get("total", 0) or 0) - to_decimal(state.get("returned_credit", 0) or 0)
+    owed = round_money(money_net(state.get("total", 0), state.get("returned_credit", 0))
                        + to_decimal(state.get("supplier_credit", 0) or 0), currency)
     paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
     credited = round_money(_credited(state), currency)
@@ -146,7 +146,7 @@ def _payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
 
 def _left_of(payment: dict) -> Decimal:
     """What a payment still holds of amount_paid: its amount less what was refunded of it."""
-    return to_decimal(payment.get("amount") or 0) - to_decimal(payment.get("refunded") or 0)
+    return money_net(payment.get("amount"), payment.get("refunded"))
 
 
 def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
@@ -571,7 +571,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         for field, amount in (("returned_credit", data.get("payable_credit")),
                               ("supplier_credit", data.get("supplier_credit"))):
             if amount:
-                current[field] = to_stored_float(to_decimal(current.get(field, 0) or 0) - to_decimal(amount))
+                current[field] = to_stored_float(money_net(current.get(field, 0), amount))
         paid, outstanding = _payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         if current["returned_items"]:

@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_total, round_basis, to_decimal, to_float,
+from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_display, money_number, money_net, money_total, round_basis, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -453,7 +453,7 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
     rest_landed = {k: (round_basis(to_decimal(v) - min(to_decimal(v), max(to_decimal(named[k]), Decimal(0))))
                        if k in named else kept(v))
                    if k in divided else v for k, v in pools.items()}
-    part_landed = {k: round_basis(to_decimal(v) - to_decimal(rest_landed[k])) for k, v in pools.items() if k in divided}
+    part_landed = {k: round_basis(money_net(v, rest_landed[k])) for k, v in pools.items() if k in divided}
     basis, known = goods_basis(state), goods_cost_known(state)
     if basis is None:
         return CostCarve(None, part_landed, None, rest_landed, known)
@@ -773,7 +773,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
         # are refused because their financial counterparty is not a write-off list.
         # A lot that left with no cost left at cost 0, so adding or clearing a cost
         # moves everything downstream by the whole amount.
-        delta = to_decimal(new_basis or 0) - to_decimal(_basis_or_conflict(old, label))
+        delta = money_net(new_basis, _basis_or_conflict(old, label))
         if status == "merged" and new_basis is None:
             raise CostRestatementConflict(
                 "inventory.err_restate_merged_part",

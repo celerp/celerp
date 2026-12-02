@@ -26,7 +26,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refused
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_has_role, line_roles
-from celerp.services.money import currency_dp, money_text, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import currency_dp, money_text, money_net, money_total, round_money, to_decimal, to_stored_float
 from celerp_fixed_assets import disposal, runs, setup
 from celerp_fixed_assets.projections import said
 from celerp_fixed_assets.operations import (
@@ -107,7 +107,7 @@ async def _cleared(session, company_id, settings: dict, doc_id: str, asset_id: s
         for e in state.get("entries") or []:
             if e.get("asset_id") == asset_id and line_has_role(settings, e, _CLEARING):
                 await same_fund(session, company_id, e, asset)
-                net[e["account"]] = net.get(e["account"], Decimal(0)) + to_decimal(e.get("debit")) - to_decimal(e.get("credit"))
+                net[e["account"]] = money_total((net.get(e["account"], Decimal(0)), money_net(e.get("debit"), e.get("credit"))))
     used = [(a, v) for a, v in net.items() if v]
     if len(used) > 1:
         raise refuse("fixed_assets.err_sale_many_clearing", number=number, accounts=", ".join(a for a, _ in used))
@@ -127,7 +127,7 @@ async def _held(session, company_id, settings: dict, sale: dict) -> dict[str, li
             if roles:
                 slot = held.setdefault(e["account"], [set(), Decimal(0)])
                 slot[0] |= roles
-                slot[1] = money_total((slot[1], to_decimal(e.get("credit")) - to_decimal(e.get("debit"))))
+                slot[1] = money_total((slot[1], money_net(e.get("credit"), e.get("debit"))))
     return held
 
 

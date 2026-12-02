@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from decimal import Context, Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, getcontext
 from typing import Union
@@ -120,14 +121,15 @@ def round_places(v: _MoneyInput, places: int) -> Decimal:
     """``d`` rounded HALF_UP to ``places`` decimals, exactly at any size: the decimal context
     holds 28 digits, so the product of two amounts near MAX_AMOUNT (about 1e30) could not be
     quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
-    needs. A figure past 4 * _SHOWN digits, which no product of amounts the books take reaches
-    (only a stored or configured figure that is not an amount), raises InvalidOperation as it
-    always has: readers count it as not a number, and is never written out. A figure that is not
-    finite keeps the decimal rule: NaN stays NaN, an infinity raises InvalidOperation."""
+    needs, so every finite figure a stored float holds (any figure an earlier release could
+    write) rounds. A figure past the largest float (only text that was never a stored amount)
+    raises InvalidOperation: readers count it as not a number, and it is never written out. A
+    figure that is not finite keeps the decimal rule: NaN stays NaN, an infinity raises
+    InvalidOperation."""
     d = to_decimal(v)
     digits = d.adjusted() + 1 + places
-    if digits > 4 * _SHOWN:
-        raise InvalidOperation(f"{figure_text(d)} has more digits than rounding writes out")
+    if d.is_finite() and d.adjusted() > sys.float_info.max_10_exp:
+        raise InvalidOperation(f"{figure_text(d)} is past every figure a stored float holds")
     return d.quantize(Decimal(10) ** -places, rounding=ROUND_HALF_UP,
                       context=Context(prec=max(getcontext().prec, digits + 1)))
 
@@ -211,6 +213,13 @@ def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> D
     for d in ds:
         total = exact.add(total, d)
     return total if currency is None else round_money(total, currency)
+
+
+def money_net(debit: _MoneyInput, credit: _MoneyInput) -> Decimal:
+    """``debit`` less ``credit``, exact at any size as money_total adds (the credit negated
+    exactly): the one signed difference of stored amounts, so a line's net or a change in what
+    an account holds is never cut to the ambient 28 digits (1E+30 less 1 came to 1E+30)."""
+    return money_total((debit, to_decimal(credit).copy_negate()))
 
 
 def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> Decimal:
@@ -337,12 +346,11 @@ def line_sides(line: Mapping) -> list[Mapping]:
               if to_decimal(line.get(prefix + "debit") or 0) < 0 or to_decimal(line.get(prefix + "credit") or 0) < 0]
     if not signed:
         return [line]
-    nets = {prefix: to_decimal(line.get(prefix + "debit") or 0) - to_decimal(line.get(prefix + "credit") or 0)
-            for prefix in signed}
+    nets = {prefix: money_net(line.get(prefix + "debit"), line.get(prefix + "credit")) for prefix in signed}
     if all(_float_keeps(net) for net in nets.values()):
         return [{**line, **{key: to_stored_float(max(amount, Decimal(0)), posted=True)
                             for prefix, net in nets.items()
-                            for key, amount in ((prefix + "debit", net), (prefix + "credit", -net))}}]
+                            for key, amount in ((prefix + "debit", net), (prefix + "credit", net.copy_negate()))}}]
     return [leg for leg in (_leg(line, "debit", "credit"), _leg(line, "credit", "debit")) if line_moves(leg)]
 
 
@@ -380,7 +388,7 @@ def _leg(line: Mapping, side: str, other: str) -> dict:
         if prefix + side in line or prefix + other in line:
             figure = to_decimal(line.get(prefix + side) or 0)
             leg[prefix + side] = to_stored_float(max(figure, Decimal(0)), posted=True)
-            leg[prefix + other] = to_stored_float(max(-figure, Decimal(0)), posted=True)
+            leg[prefix + other] = to_stored_float(max(figure.copy_negate(), Decimal(0)), posted=True)
     return leg
 
 

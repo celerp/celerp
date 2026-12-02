@@ -86,7 +86,7 @@ from celerp.services.account_roles import (
 )
 from celerp.services.business_time import business_date_at, business_date_of
 from celerp.services.money import (
-    books_currency, money_text, money_total, round_basis, round_money, to_decimal, to_float, to_stored_float)
+    books_currency, money_text, money_net, money_total, round_basis, round_money, to_decimal, to_float, to_stored_float)
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +225,7 @@ async def _posted_entries(session: AsyncSession, company_id, ids=None) -> list[t
 
 
 def _balance(entries: list[tuple[str, dict]], code: str) -> Decimal:
-    return money_total(to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+    return money_total(money_net(e.get("debit"), e.get("credit"))
                 for _, e in entries if e.get("account") == code)
 
 
@@ -290,7 +290,7 @@ def unexplained(settings: dict, entries: list[tuple[str, dict]], codes, gap: Dec
     from ``gap`` plus every credit among them to ``gap`` plus every debit: a range reaching
     zero leaves no difference, and otherwise only the end nearest zero is one. The one rule
     placing (_place) and the books check (stock_off_books) both read a difference by."""
-    moves = [to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+    moves = [money_net(e.get("debit"), e.get("credit"))
              for _, e in _uncertain_lines(settings, entries, set(codes))]
     low = gap + money_total(m for m in moves if m < 0)
     high = gap + money_total(m for m in moves if m > 0)
@@ -2028,7 +2028,7 @@ async def _reconciliation(session: AsyncSession, company_id, off_books: list[dic
                "account": f["account"], "amount": f["amount"], "entries": f["entries"]}
               for f in off_books if f["kind"] == "uncertain_evidence"]
     if not waiting:  # stock waiting for its account is the gap until placed
-        open_ += [{"account": f["account"], "kind": "stock_gap", "amount": money_text(to_decimal(f["books"]) - to_decimal(f["stock"]), currency),
+        open_ += [{"account": f["account"], "kind": "stock_gap", "amount": money_text(money_net(f["books"], f["stock"]), currency),
                    "books": f["books"], "stock": f["stock"]}
                   for f in off_books if f["kind"] == "stock_gap"]
     state = "action" if waiting or reasons else "review" if open_ else "reconciled"

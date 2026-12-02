@@ -36,7 +36,7 @@ from celerp.importers.adapters.odoo.dump import (
     DAMAGED, DOCUMENT_BYTES, DOCUMENT_LINE_BYTES, HOLDING_BYTES, KEY_ID_BYTES, MONTH_ACCOUNT_BYTES, STOCK_MOVE_BYTES,
     TRANSLATED, Backup, Row, freed, json_value,
 )
-from celerp.services.money import SIDES, allocate_pro_rata, money_total, round_money, to_decimal
+from celerp.services.money import SIDES, allocate_pro_rata, money_net, money_total, round_money, to_decimal
 from ui.i18n import t
 
 SOURCE_SYSTEM = "odoo"
@@ -537,7 +537,7 @@ class _Reader:
                     book.skipped[OFF_BALANCE_LINE] += 1
                 continue
             account = self.accounts[r["account_id"]]
-            amount = to_decimal(r["debit"]) - to_decimal(r["credit"])
+            amount = money_net(r["debit"], r["credit"])
             currency = self.currency(r["currency_id"]) or book.base
             foreign = to_decimal(r["amount_currency"]) if book.is_foreign(currency) else None
             contact = self.partners.get(r["partner_id"] or "")
@@ -594,7 +594,7 @@ class _Reader:
 
         def amount(r: Row) -> Decimal:
             return -sign * (to_decimal(r["amount_currency"]) if book.is_foreign(currency)
-                            else to_decimal(r["debit"]) - to_decimal(r["credit"]))
+                            else money_net(r["debit"], r["credit"]))
 
         carried = [(r, kind) for r in sorted(rows, key=lambda r: (int(r.get("sequence") or 0), int(r["id"])))
                    if (kind := self._line_kind(r)) is not None and r["account_id"] in self.accounts]
@@ -602,7 +602,7 @@ class _Reader:
         lines: list[DocLine] = []
         for r, kind in carried:
             net = amount(r)
-            tax = to_decimal(r["price_total"]) - to_decimal(r["price_subtotal"]) if kind == "product" else ZERO
+            tax = money_net(r["price_total"], r["price_subtotal"]) if kind == "product" else ZERO
             discount = to_decimal(r.get("discount"))
             lines.append(DocLine(self.products.get(r["product_id"] or ""), r["name"] or "", to_decimal(r["quantity"]),
                                  to_decimal(r["price_unit"]), discount or None, net,
@@ -719,7 +719,7 @@ class _Reader:
             return abs(to_decimal(partial[f"{side}_amount_currency"]))
         if partial.get("currency_id") is not None and partial["currency_id"] == line["currency_id"]:
             return abs(to_decimal(partial["amount_currency"]))
-        balance = to_decimal(line["debit"]) - to_decimal(line["credit"])
+        balance = money_net(line["debit"], line["credit"])
         return round_money(amount * abs(to_decimal(line["amount_currency"]) / balance), doc.currency)
 
     # ── The source's own figures ─────────────────────────────────────────────

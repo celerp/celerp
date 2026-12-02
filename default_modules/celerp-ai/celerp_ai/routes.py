@@ -58,7 +58,7 @@ from celerp.routers.auth import limiter as _limiter
 from celerp.services.auth import (
     AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user,
 )
-from celerp.services.money import (currency_dp, money_number, money_text, money_total, round_money, to_decimal, to_float,
+from celerp.services.money import (currency_dp, money_number, money_text, money_net, money_total, round_money, to_decimal, to_float,
                                    typed_float)
 from celerp.services.permissions import get_current_company_settings, require_permission
 from ui.i18n import kept, read_kept, refusal_text, t
@@ -1681,7 +1681,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
             "ai.receipt_total_mismatch", lines_total=money_text(lines_total, currency), total=money_text(total, currency),
         ))
     if not line_items and total:
-        subtotal = round_money(to_decimal(total) - to_decimal(tax), currency)
+        subtotal = round_money(money_net(total, tax), currency)
 
     issue_date = _iso_date(extraction.get("date"))
     if issue_date is None:

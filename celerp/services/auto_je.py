@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import LINE_NO, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import LINE_NO, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -602,7 +602,7 @@ def _sale_totals(doc: dict, base_currency: str) -> tuple[float, float, float]:
     rate = require_doc_rate(doc, base_currency)
     total = to_base(to_stored_float(round_money(doc.get("total", 0), currency)), rate, base_currency)
     tax = to_base(to_stored_float(round_money(doc.get("tax", 0), currency)), rate, base_currency)
-    return total, tax, to_stored_float(to_decimal(total) - to_decimal(tax))
+    return total, tax, to_stored_float(money_net(total, tax))
 
 
 def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]:
@@ -780,7 +780,7 @@ def _stamp_gifts(entries: list[dict], bases: list, gifted: list, currency: str) 
         side = "credit" if entry.get("credit") else "debit"
         part, rest = allocate_pro_rata(to_decimal(entry[side]), [min(weight, whole), max(whole - weight, _Dec(0))],
                                        currency)
-        rest_behind = {n: left for n, w in behind.items() if (left := to_decimal(w) - to_decimal(gift.get(n, 0))) > 0}
+        rest_behind = {n: left for n, w in behind.items() if (left := money_net(w, gift.get(n, 0))) > 0}
         for amount, line_bases, stamp in ((part, gift, True), (rest, rest_behind, False)):
             if amount:
                 out.append({**entry, side: to_stored_float(amount), "gift": stamp})
@@ -908,7 +908,7 @@ async def _revenue_sold_on(session, company_id, doc_id: str,
     for e in lines:
         typed = not e.get("account_roles") and chart.get(e["account"], {}).get("account_type") in ROLE_TYPES[R.SALES_REVENUE]
         if typed or line_has_role(settings, e, R.SALES_REVENUE):
-            moved = to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
+            moved = money_net(e.get("credit"), e.get("debit"))
             net[e["account"]] = money_total((net.get(e["account"], _Dec(0)), moved))
             if e.get("gift"):
                 gift[e["account"]] = money_total((gift.get(e["account"], _Dec(0)), moved))
@@ -1239,7 +1239,7 @@ async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str,
     posted = [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
               if (row.state or {}).get("status") == "posted"]
     if posted:
-        taken = money_total(to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
+        taken = money_total(money_net(e.get("credit"), e.get("debit"))
                      for row in posted for e in (row.state or {}).get("entries") or [] if e.get("account") == ar)
         await _restate_receivable(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, settings=settings, ar=ar,
@@ -2108,7 +2108,7 @@ async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) 
     for row in await _doc_receipt_jes(session, company_id, doc_id):
         for e in row.state.get("entries") or []:
             key = _net_key(settings, e)
-            net[key] = net.get(key, _Dec(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+            net[key] = money_total((net.get(key, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
     return net
 
 
@@ -2182,7 +2182,7 @@ async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> d
     held: dict[str, dict[str, _Dec]] = {}
     for row in rows:
         for e in row.state.get("entries") or []:
-            amount = sign * (to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0))
+            amount = sign * (money_net(e.get("debit"), e.get("credit")))
             for role in _LANDED_ROLES.intersection(line_roles(settings, e)):
                 on_role = held.setdefault(role, {})
                 on_role[e["account"]] = money_total((on_role.get(e["account"], _Dec(0)), amount))
@@ -2560,7 +2560,7 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         for e in entries:
             for role in charged.intersection(line_roles(settings, e)):
                 key = (e["account"], role)
-                back[key] = back.get(key, _Dec(0)) + to_decimal(e.get("credit") or 0) - to_decimal(e.get("debit") or 0)
+                back[key] = money_total((back.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
     back = {key: amount for key, amount in back.items() if amount}
     if not back or payable is None:
         return
@@ -2782,7 +2782,7 @@ async def create_for_bill_conversion(
     booked = await _doc_receipt_booked(session, company_id, doc_id, settings)
     for e in await imported_carriage(session, company_id, doc_id):
         key = _net_key(settings, e)
-        booked[key] = booked.get(key, _Dec(0)) + to_decimal(e["debit"]) - to_decimal(e["credit"])
+        booked[key] = money_total((booked.get(key, _Dec(0)), money_net(e["debit"], e["credit"])))
     if booked:
         unfilled = dict(booked)
         net: dict[tuple, _Dec] = {}
@@ -2790,7 +2790,7 @@ async def create_for_bill_conversion(
         for e in entries:
             key = _net_key(settings, e)
             source_lines.setdefault(key, set()).update(e.get("source_lines") or [])
-            left = to_decimal(e["debit"]) - to_decimal(e["credit"])
+            left = money_net(e["debit"], e["credit"])
             slots = sorted((k for k in unfilled if k[1] and _net_group(k[1]) == _net_group(key[1]) and k[2] == key[2]),
                            key=lambda k: (k != key, -abs(unfilled[k]), k[0]))
             for slot in slots:
@@ -3634,7 +3634,7 @@ def _less_moved(allocations: dict, moves: list[dict]) -> dict:
                 left -= take
         alloc["lots"] = [lot for lot in alloc["lots"] if float(lot.get("qty") or 0) > 1e-9]
         alloc["provisional_qty"] = float(alloc.get("provisional_qty") or 0) + float(move["qty"]) - left
-        alloc["amount"] = max(_Dec(0), to_decimal(alloc.get("amount")) - to_decimal(move["amount"]))
+        alloc["amount"] = max(_Dec(0), money_net(alloc.get("amount"), move["amount"]))
     return out
 
 
@@ -4798,7 +4798,7 @@ async def reconcile_doc_cogs(
                 # The consignor payable is owed per consignor, so each is trued up apart.
                 key = surviving_key(party_key(e["account"], e.get("contact")), survivors) if line_has_role(
                     settings, e, R.CONSIGNOR_PAYABLE) else e["account"]
-                booked[key] = booked.get(key, _Dec(0)) + to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
+                booked[key] = money_total((booked.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
     for move in await _cost_moves(session, company_id, doc_id=doc_id):
         sign = 1 if move.get("doc_id") == doc_id else -1
         for m in move.get("moves") or []:

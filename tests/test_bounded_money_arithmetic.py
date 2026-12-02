@@ -38,16 +38,19 @@ def test_rounding_a_product_of_two_amounts_at_the_bound_is_exact():
     assert round_exchange_rate(PRODUCT) == PRODUCT and round_exchange_rate(PRODUCT).as_tuple().exponent == -EXCHANGE_RATE_DP
 
 
-def test_a_figure_no_bounded_amounts_can_reach_reads_as_not_a_number_never_spelled_out():
-    # Only a stored or configured figure that is not an amount reaches this size; the readers
-    # that round it (a line amount, a derived price) count InvalidOperation as not a number.
+def test_a_figure_past_every_stored_float_reads_as_not_a_number_never_spelled_out():
+    # Every finite figure a stored float holds rounds (an older release stored any of them); only
+    # text past the largest float, never a stored amount, is no number to the readers that round
+    # it (a line amount, a derived price), which count InvalidOperation as not a number.
     with pytest.raises(InvalidOperation) as unread:
-        round_money(Decimal("1e200"), "USD")
+        round_money(Decimal("1e400"), "USD")
     assert len(str(unread.value)) <= 80, unread.value
+    assert round_money(Decimal("1e200"), "USD") == Decimal("1e200")
+    assert document_line_amount({"line_total": 1e200}, "USD") == Decimal("1e200")
+    assert document_line_amount({"line_total": "1e400"}, "USD") is None
     flat = {"retail_price": 10}
     inject_derived_prices(flat, [{"name": "Retail"}, {"name": "VIP", "multiplier": 1e300}], "Retail", "USD")
-    assert "vip_price" not in flat
-    assert document_line_amount({"line_total": "1e200"}, "USD") is None
+    assert "vip_price" not in flat  # a price past what the books store is refused, so unpriced
 
 
 def test_a_figure_that_is_not_finite_is_never_rounded_into_a_number():

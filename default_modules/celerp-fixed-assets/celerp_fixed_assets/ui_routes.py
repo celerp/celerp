@@ -63,7 +63,7 @@ from ui.i18n import refusal_text, t
 from ui.routes.csv_import import read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
-from celerp.services.money import SIDES, money_number, to_decimal, to_float
+from celerp.services.money import SIDES, money_number, money_net, to_decimal, to_float
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
 from celerp_fixed_assets.projections import OPENING_AMOUNTS
@@ -1768,7 +1768,7 @@ def _mark_form(action: str, item: dict, *hidden: FT) -> FT:
 def _recon_accounts_table(accounts: list[dict], currency: str) -> FT:
     rows = [Tr(Td(a["label"]), _money_td(a["ledger"], currency),
                _money_td(a["registered"], currency),
-               _money_td(str(to_decimal(a["ledger"]) - to_decimal(a["registered"])), currency),
+               _money_td(str(money_net(a["ledger"], a["registered"])), currency),
                Td(t(f"fixed_assets.recon_status.{_RECON_STATUS[a['status']]}"))) for a in accounts]
     table = Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.recon_ledger")),
                            _money_th(t("fixed_assets.recon_registered")), _money_th(t("fixed_assets.difference")),

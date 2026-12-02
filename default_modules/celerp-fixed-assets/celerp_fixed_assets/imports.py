@@ -20,7 +20,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refused
-from celerp.services.money import money_total, money_text, to_decimal
+from celerp.services.money import money_net, money_total, money_text, to_decimal
 from celerp_fixed_assets import opening, recon, setup
 from celerp_fixed_assets.operations import (
     WRITTEN_OFF_OVER_COST, _create_asset, _date, _effects, _money_in, _move, _next_numbers,
@@ -348,7 +348,7 @@ async def _plan(session, company_id, books: _Books, numbered, excluded: set[int]
         raise setup.refuse("fixed_assets.err_import_rows_with_problems", rows=", ".join(str(n) for n in rows))
     importing = _balances(books, creating)
     accounts = [{**a, "importing": money_text(importing.get(a["account"]), books.currency),
-                 "difference": money_text(to_decimal(a["ledger"]) - to_decimal(a["registered"]) - importing.get(a["account"], 0),
+                 "difference": money_text(money_net(money_net(a["ledger"], a["registered"]), importing.get(a["account"], 0)),
                                      books.currency)}
                 for a in (await opening.view(session, company_id))["accounts"]]
     shown = {

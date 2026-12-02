@@ -39,7 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
-from celerp.services.money import LINE_AMOUNT_KEYS, LINE_NO, SIDE_PAIRS, line_no, line_sides, numbered, to_float, money_total
+from celerp.services.money import LINE_AMOUNT_KEYS, LINE_NO, SIDE_PAIRS, line_no, line_sides, numbered, to_float, money_net, money_total
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -688,7 +688,7 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
                              *(("posted_from",) if len({leg.get("posted_from") for leg in same}) > 1 else ()))}
         for dr, cr in SIDE_PAIRS:
             if any(dr in leg or cr in leg for leg in same):
-                net = money_total(to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same)
+                net = money_total(money_net(leg.get(dr), leg.get(cr)) for leg in same)
                 line[dr], line[cr] = to_stored_float(max(net, Decimal(0))), to_stored_float(max(-net, Decimal(0)))
         if any("source_lines" in leg for leg in same):
             line["source_lines"] = sorted({n for leg in same for n in leg.get("source_lines") or ()})

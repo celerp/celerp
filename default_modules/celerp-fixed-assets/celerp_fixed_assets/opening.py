@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 from celerp.accounting_roles import refused
 from celerp.services.business_time import business_today
-from celerp.services.money import to_decimal
+from celerp.services.money import money_net, to_decimal
 
 from celerp_fixed_assets import projections, runs, setup, sources
 from celerp_fixed_assets.operations import _move
@@ -71,7 +71,7 @@ async def view(session, company_id) -> dict:
     return {"cutover": at_cut["cutover"], "state": at_cut["opening"],
             "accounts": [{"account": a["account"], "name": a["name"], "label": a["label"], "ledger": a["ledger"],
                           "registered": a["registered"],
-                          "difference": str(to_decimal(a["ledger"]) - to_decimal(a["registered"]))}
+                          "difference": str(money_net(a["ledger"], a["registered"]))}
                          for a in at_cut["accounts"]]}
 
 

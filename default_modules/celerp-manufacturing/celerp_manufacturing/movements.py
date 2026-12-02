@@ -70,7 +70,7 @@ from celerp.services.lot_origin import (
     refuse_draft,
     value_moved,
 )
-from celerp.services.money import allocate_pro_rata, money_display, money_text, money_total, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import allocate_pro_rata, money_display, money_text, money_net, money_total, round_money, to_decimal, to_stored_float, to_float
 from celerp.services.record_quantities import (EPS, extra_to_receive, main_receipts, outstanding_inputs, outstanding_output,
                                                run_name, run_outputs)
 from celerp.services.units import build_unit_map, get_company_units, require_moving_fits_units, validate_line_quantity
@@ -317,7 +317,7 @@ async def _require_executable_shape(op: _Op, state: dict) -> None:
 
 def _wip(state: dict) -> Decimal:
     """What the run holds: issued value not yet moved to its lots or waste."""
-    return to_decimal(state.get("wip_issued")) - to_decimal(state.get("wip_transferred")) - to_decimal(state.get("wip_wasted"))
+    return money_net(money_net(state.get("wip_issued"), state.get("wip_transferred")), state.get("wip_wasted"))
 
 
 async def _wip_target(op: _Op) -> str:
