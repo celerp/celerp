@@ -3,7 +3,7 @@
 """Tests: company settings read-back, settings persistence, and accounting API availability.
 
 Covers:
-  - PATCH /companies/me stores the general settings (timezone, tax_id, phone, address)
+  - PATCH /companies/me stores the general settings (timezone, tax_ids, phone, address)
     and PATCH /companies/me/books the books settings (currency, fiscal_year_start);
     GET /companies/me returns them
   - Merging: PATCH with a subset does not clobber other settings keys
@@ -64,8 +64,8 @@ async def test_patch_company_currency_roundtrips(client):
 
 
 @pytest.mark.asyncio
-async def test_patch_company_tax_id_phone_address(client):
-    """tax_id, phone, address stored in settings are returned by GET."""
+async def test_patch_company_tax_ids_phone_address(client):
+    """tax_ids, phone, address stored in settings are returned by GET."""
     token = await _register(client)
 
     r = await client.patch("/companies/me/books", json={"currency": "THB", "fiscal_year_start": "01-01"},
@@ -73,7 +73,7 @@ async def test_patch_company_tax_id_phone_address(client):
     assert r.status_code == 200, r.text
     settings = {
         "timezone": "Asia/Bangkok",
-        "tax_id": "1234567890123",
+        "tax_ids": [{"scheme": "other", "number": "1234567890123", "label": "", "valid_from": None}],
         "phone": "+66-2-123-4567",
         "address": "123 Main St\nBangkok 10110",
     }
@@ -83,7 +83,7 @@ async def test_patch_company_tax_id_phone_address(client):
     r2 = await client.get("/companies/me", headers=_auth(token))
     assert r2.status_code == 200
     s = r2.json()["settings"]
-    assert s["tax_id"] == "1234567890123"
+    assert s["tax_ids"] == [{"scheme": "other", "number": "1234567890123", "label": "", "valid_from": None}]
     assert s["phone"] == "+66-2-123-4567"
     assert s["address"] == "123 Main St\nBangkok 10110"
     assert (s["currency"], s["fiscal_year_start"]) == ("THB", "01-01")
@@ -98,10 +98,10 @@ async def test_patch_company_merge_does_not_clobber(client):
     """
     token = await _register(client)
 
-    # First: the currency through the books, tax_id through company settings
+    # First: the currency through the books, tax_ids through company settings
     assert (await client.patch("/companies/me/books", json={"currency": "USD"},
                                headers=_auth(token))).status_code == 200
-    assert (await client.patch("/companies/me", json={"settings": {"tax_id": "999888777"}},
+    assert (await client.patch("/companies/me", json={"settings": {"tax_ids": [{"scheme": "other", "number": "999888777", "label": "", "valid_from": None}]}},
                                headers=_auth(token))).status_code == 200
 
     # Second patch: update only timezone
@@ -112,7 +112,7 @@ async def test_patch_company_merge_does_not_clobber(client):
     s = r.json()["settings"]
     # Both the first and second patch values must survive
     assert s["currency"] == "USD"
-    assert s["tax_id"] == "999888777"
+    assert s["tax_ids"] == [{"scheme": "other", "number": "999888777", "label": "", "valid_from": None}]
     assert s["timezone"] == "UTC"
 
 

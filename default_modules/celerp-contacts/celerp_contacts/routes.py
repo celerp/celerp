@@ -21,8 +21,10 @@ from starlette.responses import FileResponse
 from celerp.accounting_roles import CONSIGNOR_FIELD, Refused, catalog_refusal, refusal, refusal_detail
 from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
+from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.account_roles import current_settings
 from celerp.services.attachments import attach_file, local_attachment_url_path, remove_attachment, storing
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
 from celerp.services.peer_import import peer_batch
@@ -199,6 +201,13 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
             return {"event_id": replay.id}
     services.require_contact_fields({k: (c or {}).get("new") for k, c in payload.fields_changed.items()},
                                     row.state or {})
+    out: dict = {}
+    if (change := payload.fields_changed.get("tax_ids")) is not None:
+        settings = await current_settings(session, company_id)
+        held = (row.state or {}).get("tax_ids") or []
+        refuse_stale(held, change.get("old_fingerprint"))
+        change["new"] = checked_rows(change.get("new"), held, settings)
+        out["tax_id_messages"] = identity_messages(change["new"], settings)
     entry = await emit_event(
         session,
         company_id=company_id,
@@ -213,7 +222,7 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
         metadata_={},
     )
     await session.commit()
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **out}
 
 
 # ── Tags ──────────────────────────────────────────────────────────────────────

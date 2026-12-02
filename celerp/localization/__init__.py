@@ -85,6 +85,11 @@ def packs() -> dict[str, dict]:
     return loaded
 
 
+def applied_pack(settings: dict) -> dict:
+    """The loaded pack of the localization the company last applied, {} when there is none."""
+    return packs().get((settings.get("localization") or {}).get("country") or "", {})
+
+
 def missing() -> tuple[str, ...]:
     """Lock codes with no loaded pack, in lock order; () when the lock is unreadable."""
     loaded = packs()

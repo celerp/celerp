@@ -42,7 +42,10 @@ def apply_contact_event(state: dict, event_type: str, data: dict) -> dict:
         current.update({"entity_type": "contact", **data})
     elif event_type == "crm.contact.updated":
         for field, change in data["fields_changed"].items():
-            current[field] = change.get("new")
+            if change.get("removed"):
+                current.pop(field, None)
+            else:
+                current[field] = change.get("new")
     elif event_type == "crm.contact.merged":
         current.setdefault("merged_from", [])
         current["merged_from"] = sorted(set(current["merged_from"]) | set(data["source_contact_ids"]))

@@ -25,6 +25,7 @@ from celerp.db import get_session, sqlstate
 from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
 from celerp.localization import COUNTRY_CODE
+from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
 from celerp.localization.taxcodes import TaxCategory, TaxCode, TaxListRefused, TaxVersion, list_fingerprint
 from celerp.models.company import Company, Location, User
 from celerp.models.accounting import UserCompany
@@ -518,30 +519,39 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
         raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
     if payload.name is not None:
         company.name = payload.name.strip()
+    out: dict = {"ok": True}
     # Merge (PATCH semantics): a partial settings payload must not wipe other keys,
     # and a name-only patch leaves the settings as they are.
     if payload.settings:
+        values = dict(payload.settings)
+        fingerprint = values.pop("tax_ids_fingerprint", None)
         # Only the general settings change here; every other key has its own route,
         # which checks its own permission and rules (celerp.services.company_settings).
-        require_general(payload.settings)
-        merged = {**(company.settings or {}), **payload.settings}
-        if "timezone" in payload.settings:
+        require_general(values)
+        merged = {**(company.settings or {}), **values}
+        if "tax_ids" in values:
+            current = (company.settings or {}).get("tax_ids") or []
+            refuse_stale(current, fingerprint)
+            merged["tax_ids"] = checked_rows(values["tax_ids"], current, merged)
+            merged.pop("tax_id", None)
+            out["tax_id_messages"] = identity_messages(merged["tax_ids"], merged)
+        if "timezone" in values:
             try:
-                business_timezone(payload.settings.get("timezone"))
+                business_timezone(values.get("timezone"))
             except Refused as exc:
                 raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
-        require_phone(payload.settings.get("phone"))
-        if "country" in payload.settings:
+        require_phone(values.get("phone"))
+        if "country" in values:
             # Saving the country applies nothing: Update localization applies its pack.
-            if refusal := country_refusal(payload.settings["country"]):
+            if refusal := country_refusal(values["country"]):
                 raise HTTPException(status_code=422, detail=refusal)
-            if country := tax_country(payload.settings["country"]):
+            if country := tax_country(values["country"]):
                 merged["country"] = country
             else:
                 merged.pop("country")
         company.settings = merged
     await session.commit()
-    return {"ok": True}
+    return out
 
 
 class BooksPatch(BaseModel):

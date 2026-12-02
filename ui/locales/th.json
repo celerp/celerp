@@ -9518,5 +9518,13 @@
   "tool.undo_settings_taxes_localization_undo_post": "ย้อนกลับการอัปเดตรายการภาษีจากชุดข้อมูลประเทศ โดยคงรหัสภาษีที่มีการแก้ไขหลังอัปเดตไว้",
   "tool.review_apply_settings_taxes_rate_review__operation_id__apply_post": "เปลี่ยนรายการสินค้าที่เลือกไปใช้อัตราภาษีที่ระบบแนะนำจากการอัปเดตรายการภาษี",
   "tool.review_undo_settings_taxes_rate_review__operation_id__undo_post": "ย้อนกลับการเปลี่ยนรายการสินค้าไปใช้อัตราภาษีที่แนะนำ โดยคงรายการสินค้าที่มีการแก้ไขหลังจากนั้นไว้",
-  "field.certificate_file_id": "หนังสือรับรองการหักภาษี ณ ที่จ่าย"
+  "field.certificate_file_id": "หนังสือรับรองการหักภาษี ณ ที่จ่าย",
+  "tax_id.err_list": "Tax numbers must be a list of rows, each with a type, a number, a label and a start date.",
+  "tax_id.err_row_scheme": "Row {row}: {scheme} is not a tax number type for this country. Pick a type from the list, or Other.",
+  "tax_id.err_row_number": "Row {row}: enter a tax number of 1 to 64 characters.",
+  "tax_id.err_row_label": "Row {row}: the label can be at most 64 characters.",
+  "tax_id.err_row_date": "Row {row}: {value} is not a date. Enter the date the number applies from as YYYY-MM-DD, or leave it empty.",
+  "tax_id.err_row_duplicate": "Row {row}: another {scheme} number starts on the same date. Change the date or remove one of the rows.",
+  "tax_id.err_stale": "Tax numbers changed since this page loaded. Reload the page and make the change again.",
+  "tax_id.not_checked": "Not checked"
 }

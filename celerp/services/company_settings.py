@@ -33,7 +33,8 @@ OWNERS: dict[str, str] = {
     "phone": COMPANY_SETTINGS,
     "address": COMPANY_SETTINGS,
     "email": COMPANY_SETTINGS,
-    "tax_id": COMPANY_SETTINGS,
+    # The company's dated tax numbers (celerp.localization.identity rows).
+    "tax_ids": COMPANY_SETTINGS,
     # The country whose pack Update localization applies; saving it applies nothing.
     "country": COMPANY_SETTINGS,
     "reorder_alerts_enabled": COMPANY_SETTINGS,

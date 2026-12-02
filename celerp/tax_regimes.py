@@ -17,7 +17,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 
-from celerp.localization import lock_codes, missing, packs
+from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
 
 # The sides a tax is for; a row stored without one, or with a blank one, is for both.
@@ -138,8 +138,7 @@ _NOT_CASH_BASIS = ("withholding", "perception", *SELF_ASSESSED)
 def cash_basis_cutoff(settings: dict) -> dict | None:
     """The cash basis cut-off (``month``, ``day``, ``years_after`` the issue year) the pack of the
     localization applied declares, or None."""
-    applied = (settings.get("localization") or {}).get("country")
-    return (applied and packs().get(applied, {}).get("cash_basis_cutoff")) or None
+    return applied_pack(settings).get("cash_basis_cutoff") or None
 
 
 def with_taxes(settings: dict, side: str, taxes: list[dict]) -> dict:

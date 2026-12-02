@@ -18,7 +18,7 @@ from celerp.services.peer_import import SourceRevision
 CONTACT_CREATED = "crm.contact.created"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
-    "billing_address", "shipping_address", "tax_id", "contact_type",
+    "billing_address", "shipping_address", "tax_ids", "contact_type",
     "price_list", "payment_terms", "credit_limit", "attributes", "tags",
 })
 
