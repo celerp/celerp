@@ -1283,7 +1283,7 @@ async def query_items(
     # Membership is derived from that contact's docs (celerp.services.holdings), and is
     # authoritative: it narrows result on its own. The per-item scope value (quoted memo
     # price / consignment cost) is attached after cost-visibility gating, below.
-    scope_value: dict[str, float | None] = {}
+    scope_value: dict[str, str | None] = {}
     if holding_scoped:
         from celerp.services.holdings import consignment_holdings, memo_holdings
         items_state = [(r.entity_id, r.state) for r in rows]

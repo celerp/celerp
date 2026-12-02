@@ -36,7 +36,7 @@ from collections.abc import Iterable
 from decimal import Decimal
 
 from celerp.services.money import (document_discount_amount, document_line_amount, document_line_unit, doc_rate, money_total,
-                                   round_money, round_rate, to_decimal, to_float)
+                                   money_text, round_money, round_rate, to_decimal)
 
 
 def _header_factor(state: dict, base_currency: str) -> Decimal | None:
@@ -107,7 +107,7 @@ def memo_holdings(
     items: Iterable[tuple[str, dict]],
     memo_docs: Iterable[tuple[str, dict]],
     base_currency: str,
-) -> dict[str, float | None]:
+) -> dict[str, str | None]:
     """Map item_id -> quoted value for items still out on memo to a customer.
 
     ``items``: (entity_id, state) for the company's items.
@@ -123,7 +123,7 @@ def memo_holdings(
     doc_ids = {str(doc_id) for doc_id, _ in memo_docs}
     lines = _LineIndex(memo_docs, base_currency)
 
-    out: dict[str, float | None] = {}
+    out: dict[str, str | None] = {}
     for item_id, state in items:
         state = state or {}
         if str(state.get("status") or "").lower() != "memo_out":
@@ -131,14 +131,14 @@ def memo_holdings(
         member_docs = doc_ids & {str(d) for d in state.get("fulfilled_for_docs") or []}
         if not member_docs:
             continue
-        value: float | None = None
+        value: str | None = None
         # Sorted so the priced line is chosen deterministically: an item is normally out
         # on exactly one memo, but never let the value depend on set iteration order.
         for doc_id in sorted(member_docs):
             unit = lines.unit_value(doc_id, item_id, state.get("sku"))
             if unit is not None:
                 qty = to_decimal(state.get("quantity"), tolerant=True) or Decimal(0)
-                value = float(round_money(unit * qty, base_currency))
+                value = money_text(unit * qty, base_currency)
                 break
         out[item_id] = value
     return out
@@ -148,7 +148,7 @@ def consignment_holdings(
     items: Iterable[tuple[str, dict]],
     consignment_docs: Iterable[tuple[str, dict]],
     base_currency: str,
-) -> dict[str, float | None]:
+) -> dict[str, str | None]:
     """Map item_id -> cost value for items still held on consignment from a supplier.
 
     ``items``: (entity_id, state) for the company's items.
@@ -179,7 +179,7 @@ def consignment_holdings(
             item_id = str(state.get("split_from") or state.get("transformed_from") or state.get("returned_from") or "")
         return False
 
-    out: dict[str, float | None] = {}
+    out: dict[str, str | None] = {}
     for item_id, state in items:
         if state.get("consignment_flag") != "in" or not came_from_received(item_id):
             continue
@@ -187,7 +187,7 @@ def consignment_holdings(
         if cost is None:
             unit = to_decimal(state.get("cost_price"), tolerant=True)
             cost = unit * (to_decimal(state.get("quantity"), tolerant=True) or Decimal(0)) if unit is not None else None
-        out[item_id] = to_float(round_money(cost, base_currency)) if cost is not None else None
+        out[item_id] = money_text(cost, base_currency) if cost is not None else None
     return out
 
 
@@ -216,7 +216,7 @@ def sold_prices(
     return out
 
 
-def value_total(values: Iterable[float | None], base_currency: str) -> tuple[float, int]:
+def value_total(values: Iterable[Decimal | str | None], base_currency: str) -> tuple[str, int]:
     """Sum of the resolved *values* at company-currency precision, and how many were None."""
     total, missing = Decimal(0), 0
     for v in values:
@@ -224,18 +224,18 @@ def value_total(values: Iterable[float | None], base_currency: str) -> tuple[flo
             missing += 1
         else:
             total += to_decimal(v)
-    return to_float(round_money(total, base_currency)), missing
+    return money_text(total, base_currency), missing
 
 
-def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base_currency: str) -> tuple[float, int]:
+def sold_value_total(rows: Iterable[dict], prices: dict[str, float | None], base_currency: str) -> tuple[str, int]:
     """Realized value of sold *rows* (flattened item records): unit price x quantity, each
     row rounded at company-currency precision, summed over every row whose price resolved
     in *prices*. Returns (total, rows_without_price). A row with no numeric quantity is a
     single piece."""
-    def row_value(r: dict) -> float | None:
+    def row_value(r: dict) -> Decimal | None:
         price = prices.get(r.get("id"))
         if price is None:
             return None
         qty = to_decimal(r.get("quantity"), tolerant=True)
-        return float(round_money(to_decimal(price) * (qty if qty is not None else 1), base_currency))
+        return round_money(to_decimal(price) * (qty if qty is not None else 1), base_currency)
     return value_total((row_value(r) for r in rows), base_currency)

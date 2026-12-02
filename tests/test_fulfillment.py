@@ -4,7 +4,7 @@
 """Tests for document fulfillment: fulfill/revert lines, memos, reservations and lifecycle wiring."""
 
 from __future__ import annotations
-from celerp.services.money import to_decimal
+from celerp.services.money import to_decimal, to_float
 
 import uuid
 from datetime import datetime
@@ -1116,8 +1116,8 @@ async def test_items_on_memo_to_lists_outstanding_at_quoted_price(client, sessio
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert {i["id"] for i in resp["items"]} == {eid_a, eid_b}
-    assert {i["id"]: i["holding_value"] for i in resp["items"]} == {eid_a: 500.0, eid_b: 750.0}
-    assert resp["value_total"] == 1250.0
+    assert {i["id"]: i["holding_value"] for i in resp["items"]} == {eid_a: "500.00", eid_b: "750.00"}
+    assert resp["value_total"] == "1250.00"
 
 
 @pytest.mark.asyncio
@@ -1129,9 +1129,9 @@ async def test_items_on_memo_to_uses_quoted_override_not_catalog(client, session
     eid, _ = await _memo_out(client, auth, sku, 800.0, cust, cost_price=400.0, retail_price=1000.0)
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
-    assert resp["value_total"] == 800.0
+    assert resp["value_total"] == "800.00"
     (item,) = resp["items"]
-    assert item["holding_value"] == 800.0
+    assert item["holding_value"] == "800.00"
     # Prove it is genuinely the quoted price, not the catalog value carried on the item.
     assert item.get("retail_price") in (1000.0, None) and item["holding_value"] != 1000.0
 
@@ -1144,7 +1144,7 @@ async def test_items_on_memo_to_excludes_other_customer(client, session, auth, _
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": a})).json()
     assert {i["id"] for i in resp["items"]} == {eid_a}
-    assert resp["value_total"] == 100.0
+    assert resp["value_total"] == "100.00"
 
 
 @pytest.mark.asyncio
@@ -1158,7 +1158,7 @@ async def test_items_on_memo_to_excludes_returned_item(client, session, auth, _s
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert resp["items"] == []
-    assert resp["value_total"] == 0.0
+    assert resp["value_total"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -1170,7 +1170,7 @@ async def test_items_on_memo_to_aggregates_multiple_memos(client, session, auth,
 
     resp = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
     assert {i["id"] for i in resp["items"]} == {eid_1, eid_2}
-    assert resp["value_total"] == 1000.0
+    assert resp["value_total"] == "1000.00"
 
 
 @pytest.mark.asyncio
@@ -1183,7 +1183,7 @@ async def test_items_value_total_reconciles_with_listed_items(client, session, a
     resp = (await client.get("/items", headers=auth["headers"],
                              params={"on_memo_to": cust, "limit": 999})).json()
     listed = round(sum(float(i["holding_value"]) for i in resp["items"]), 2)
-    assert resp["value_total"] == listed == 802.35
+    assert to_float(resp["value_total"]) == listed == 802.35
 
 
 # ---------------------------------------------------------------------------
@@ -1209,7 +1209,7 @@ async def test_partial_memo_return_keeps_balance_out_with_customer(client, sessi
     assert fr.status_code == 200, fr.text
 
     before = (await client.get("/items", headers=auth["headers"], params={"on_memo_to": cust})).json()
-    assert before["value_total"] == 700.0
+    assert before["value_total"] == "700.00"
 
     # Customer returns 3, keeps 4.
     rr = await client.post(f"/docs/{doc_id}/revert-lines", headers=auth["headers"],
@@ -1225,7 +1225,7 @@ async def test_partial_memo_return_keeps_balance_out_with_customer(client, sessi
     (still_out,) = after["items"]
     assert still_out["quantity"] == 4.0
     assert still_out["status"] == "memo_out"
-    assert after["value_total"] == 400.0, "4 units still out at the quoted 100 each"
+    assert after["value_total"] == "400.00", "4 units still out at the quoted 100 each"
 
     # The 3 that came back are in stock, and are not counted as still out.
     returned_item = (await client.get(f"/items/{returned['item_id']}", headers=auth["headers"])).json()
@@ -2015,7 +2015,7 @@ async def test_list_items_sold_total_over_full_set(client, session, auth, _setup
     assert len(body["items"]) == 1, "limit must still page the rows"
     assert body["total"] == 3
     # 2 x 100 + 1 x 50 + 3 x 10.5, across all three rows although only one is on the page.
-    assert body["sold_total"] == 281.5
+    assert body["sold_total"] == "281.50"
     assert body["sold_total_missing"] == 0
 
     # Not a sold view: no sold total is computed.

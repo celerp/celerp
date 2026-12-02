@@ -268,7 +268,7 @@ def _pay_bar(pay_url: str | None, doc: dict, currency: str):
     view. Hidden in print CSS - paper carries no buttons."""
     if not pay_url or not is_awaiting_payment(doc.get("doc_type"), doc.get("status")):
         return None
-    outstanding = to_float(outstanding_balance(doc) or 0)
+    outstanding = to_decimal(outstanding_balance(doc) or 0)
     if outstanding <= 0:
         return None
     amount = fmt_money(outstanding, currency)

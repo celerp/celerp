@@ -25,7 +25,7 @@ from celerp.services.holdings import (
 def test_memo_value_is_quoted_unit_price_times_remaining_qty():
     items = [("item:1", {"status": "memo_out", "quantity": 2, "fulfilled_for_docs": ["doc:A"]})]
     memo_docs = [("doc:A", {"line_items": [{"entity_id": "item:1", "unit_price": 100.0}]})]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 200.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "200.00"}
 
 
 def test_memo_uses_quoted_override_not_catalog_price():
@@ -34,7 +34,7 @@ def test_memo_uses_quoted_override_not_catalog_price():
     items = [("item:1", {"status": "memo_out", "quantity": 1, "fulfilled_for_docs": ["doc:A"],
                           "retail_price": 130.0})]
     memo_docs = [("doc:A", {"line_items": [{"entity_id": "item:1", "unit_price": 90.0}]})]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 90.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "90.00"}
 
 
 def test_memo_value_is_none_when_the_line_has_no_per_unit_charge():
@@ -67,7 +67,7 @@ def test_memo_aggregates_across_multiple_memos_to_same_customer():
         ("doc:A", {"line_items": [{"entity_id": "item:1", "unit_price": 100.0}]}),
         ("doc:B", {"line_items": [{"entity_id": "item:2", "unit_price": 250.0}]}),
     ]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 100.0, "item:2": 250.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "100.00", "item:2": "250.00"}
 
 
 def test_memo_resolves_current_doc_when_item_reappears_in_two_docs():
@@ -78,7 +78,7 @@ def test_memo_resolves_current_doc_when_item_reappears_in_two_docs():
         ("doc:A", {"line_items": [{"entity_id": "item:1", "unit_price": 100.0}]}),
         ("doc:B", {"line_items": [{"entity_id": "item:1", "unit_price": 175.0}]}),
     ]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 175.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "175.00"}
 
 
 # --- consignment (consignment in from a supplier) ---------------------------
@@ -86,13 +86,13 @@ def test_memo_resolves_current_doc_when_item_reappears_in_two_docs():
 def test_consignment_value_is_item_cost():
     items = [("item:1", {"consignment_flag": "in", "cost_total": 400.0})]
     docs = [("doc:C", {"received_item_ids": ["item:1"]})]
-    assert consignment_holdings(items, docs, "USD") == {"item:1": 400.0}
+    assert consignment_holdings(items, docs, "USD") == {"item:1": "400.00"}
 
 
 def test_consignment_cost_from_unit_when_no_cost_total():
     items = [("item:1", {"consignment_flag": "in", "cost_price": 50.0, "quantity": 3})]
     docs = [("doc:C", {"received_item_ids": ["item:1"]})]
-    assert consignment_holdings(items, docs, "USD") == {"item:1": 150.0}
+    assert consignment_holdings(items, docs, "USD") == {"item:1": "150.00"}
 
 
 def test_consignment_excludes_returned_item_flag_cleared():
@@ -123,7 +123,7 @@ def test_consignment_follows_lots_split_or_transformed_from_a_received_item():
         ("item:4", {"consignment_flag": "in", "cost_total": 70.0, "split_from": "item:OTHER"}),
     ]
     docs = [("doc:C", {"received_item_ids": ["item:1"]})]
-    assert consignment_holdings(items, docs, "USD") == {"item:1": 300.0, "item:2": 100.0, "item:3": 50.0}
+    assert consignment_holdings(items, docs, "USD") == {"item:1": "300.00", "item:2": "100.00", "item:3": "50.00"}
 
 
 def test_consignment_ancestry_stops_on_a_loop():
@@ -211,7 +211,7 @@ def test_memo_value_is_the_discounted_line_amount_per_unit_times_remaining():
     memo_docs = [("doc:A", {"line_items": [
         {"entity_id": "item:1", "quantity": 2, "unit_price": 100.0, "line_total": 180.0},
     ]})]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 180.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "180.00"}
 
 
 # --- attribution: one resolver, explicit when ambiguous ------------------------
@@ -267,7 +267,7 @@ def test_exact_item_reference_wins_over_same_sku_lines():
 def test_memo_line_without_item_reference_resolves_by_sku():
     items = [("item:1", {"status": "memo_out", "quantity": 2, "sku": "GEM-1", "fulfilled_for_docs": ["doc:A"]})]
     memo_docs = [("doc:A", {"line_items": [{"sku": "GEM-1", "quantity": 2, "unit_price": 75.0}]})]
-    assert memo_holdings(items, memo_docs, "USD") == {"item:1": 150.0}
+    assert memo_holdings(items, memo_docs, "USD") == {"item:1": "150.00"}
 
 
 def test_memo_value_is_none_not_zero_when_no_line_matches():
@@ -283,7 +283,7 @@ def test_values_convert_at_the_document_rate_into_the_company_currency():
     items = [("item:1", {"status": "memo_out", "quantity": 1, "fulfilled_for_docs": ["doc:A"]})]
     memo_docs = [("doc:A", {"currency": "USD", "conversion_rate": 150,
                             "line_items": [{"item_id": "item:1", "quantity": 1, "unit_price": 10.5}]})]
-    assert memo_holdings(items, memo_docs, "JPY") == {"item:1": 1575.0}
+    assert memo_holdings(items, memo_docs, "JPY") == {"item:1": "1575"}
 
 
 def test_foreign_document_without_a_rate_has_no_company_currency_value():
@@ -321,7 +321,7 @@ def test_values_keep_the_company_currency_precision():
     # KWD carries three decimals: 1.2345 rounds to 1.235, not 1.23.
     items = [("item:1", {"status": "memo_out", "quantity": 1, "fulfilled_for_docs": ["doc:A"]})]
     memo_docs = [("doc:A", {"line_items": [{"item_id": "item:1", "quantity": 1, "unit_price": 1.2345}]})]
-    assert memo_holdings(items, memo_docs, "KWD") == {"item:1": 1.235}
+    assert memo_holdings(items, memo_docs, "KWD") == {"item:1": "1.235"}
 
 
 def test_sold_price_keeps_rate_precision():
@@ -345,11 +345,11 @@ def test_header_discount_is_shared_across_lines_by_amount():
 def test_sold_total_rounds_at_the_company_currency():
     rows = [{"id": "item:1", "quantity": 3}, {"id": "item:2", "quantity": 1}]
     total, missing = sold_value_total(rows, {"item:1": 0.3333, "item:2": None}, "JPY")
-    assert (total, missing) == (1.0, 1)
+    assert (total, missing) == ("1", 1)
 
 
 def test_value_total_counts_unresolved_values():
-    assert value_total([10.005, None, 0.1], "KWD") == (10.105, 1)
+    assert value_total([10.005, None, 0.1], "KWD") == ("10.105", 1)
 
 
 def test_holdings_banner_says_how_many_items_have_no_value():
