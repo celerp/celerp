@@ -103,7 +103,7 @@ def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts:
             amounts[key] = amounts.get(key, Decimal(0)) + line_change(line)
     return {"entity_id": entity_id, "je_type": state.get("je_type"), "date": day, "memo": state.get("memo"),
             "reason": state.get("reason"), "reverses": state.get("reverses"), "reversed_by": None,
-            "amounts": {k: float(v) for k, v in amounts.items() if v}}
+            "amounts": {k: to_float(v) for k, v in amounts.items() if v}}
 
 
 async def fund_changes(session: AsyncSession, company_id, *, date_from: str | None = None,
@@ -169,7 +169,7 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
     columns = _columns(funds, figures)
     for column in columns:
         values = figures.get(column["id"], dict.fromkeys(_COLUMNS, Decimal(0)))
-        column.update({c: float(values[c]) for c in _COLUMNS})
+        column.update({c: to_float(values[c]) for c in _COLUMNS})
     for entity_id, view in movements.items():
         view["reversed_by"] = reversed_by.get(entity_id)
     return {"date_from": date_from, "date_to": date_to, "funds": columns,
@@ -271,8 +271,8 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
         for code in set(running_company) | set(running_funds):
             ledger, summed = running_company.get(code, Decimal(0)), running_funds.get(code, Decimal(0))
             if ledger != summed and code not in differences:
-                differences[code] = {"date": day, "account": code, "company_total": float(ledger),
-                                     "funds_total": float(summed)}
+                differences[code] = {"date": day, "account": code, "company_total": to_float(ledger),
+                                     "funds_total": to_float(summed)}
     held = await fund_account_balances(session, company_id, as_of=as_of)
     overdrawn, negative = [], []
     for fund_id in sorted((f for f in held if f and funds.get(f, {}).get("restricted")),

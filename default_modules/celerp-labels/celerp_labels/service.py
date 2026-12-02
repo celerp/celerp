@@ -34,6 +34,7 @@ from celerp.services.units import (
 )
 from ui.components.encode import Admitted, library_markup, svg_bars, svg_cells
 from ui.i18n import refusal_text
+from celerp.services.money import to_float
 
 # reportlab is optional — if absent, render_label_pdf returns a minimal stub PDF.
 try:
@@ -130,11 +131,11 @@ def label_number(name: str, value: Any) -> int | float:
     number = None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
-            number = float(value)
+            number = to_float(value)
         except OverflowError:  # an integer past the float range
             pass
     elif isinstance(value, str) and _NUMBER_RE.fullmatch(value.strip()):
-        number = float(value.strip())
+        number = to_float(value.strip())
     if number is None or not math.isfinite(number) or not lo <= number <= hi:
         raise LabelNumberError(catalog_refusal("labels.err_number", what=catalog_refusal(what_key), lo=f"{lo:g}", hi=f"{hi:g}"))
     return int(number) if number.is_integer() else number
@@ -402,9 +403,9 @@ def render_label_pdf(
 
                 # Resolve position: explicit x/y override auto-stack
                 if field.get("x") is not None and field.get("y") is not None:
-                    x_pt = float(field["x"]) * mm
+                    x_pt = to_float(field["x"]) * mm
                     # y in template is from top; reportlab uses bottom-origin
-                    y_pt = h_mm * mm - float(field["y"]) * mm - line_h
+                    y_pt = h_mm * mm - to_float(field["y"]) * mm - line_h
                 else:
                     x_pt = 2 * mm
                     y_pt = auto_y - line_h

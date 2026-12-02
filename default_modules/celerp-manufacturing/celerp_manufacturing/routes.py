@@ -998,7 +998,7 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
             skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "not manufacturable"})
             continue
         doc = next((d for d in row["docs"] if d.get("doc_id") == doc_id), None) if doc_id else None
-        qty = float((doc.get("shortfall") if doc else row.get("to_make")) or 0)
+        qty = to_float((doc.get("shortfall") if doc else row.get("to_make")) or 0)
         if qty <= 0:
             skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "nothing to make"})
             continue
@@ -1104,7 +1104,7 @@ async def bulk_requirements(
     lines: list[tuple[str, float]] = []
     products: list[dict] = []
     for item_id in payload.item_ids:
-        qty = float((rows.get(item_id) or {}).get("to_make") or 0)
+        qty = to_float((rows.get(item_id) or {}).get("to_make") or 0)
         if qty <= 0 or not is_manufacturable(states.get(item_id)):
             continue
         lines.append((item_id, qty))
@@ -1483,7 +1483,7 @@ def _clean_hours(value) -> float | None:
     if value is None:
         return None
     try:
-        hours = float(value)
+        hours = to_float(value)
     except (TypeError, ValueError):
         return None
     return hours if hours > 0 else None

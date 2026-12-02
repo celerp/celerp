@@ -25,7 +25,7 @@ def _normal(value):
         return ""
     if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
         try:
-            return str(Decimal(str(value)).normalize())
+            return str(to_decimal(value).normalize())
         except InvalidOperation:
             return str(value)
     if isinstance(value, str):

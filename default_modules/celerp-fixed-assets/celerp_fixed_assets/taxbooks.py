@@ -396,7 +396,7 @@ def _elections(regime, label: str, value) -> dict:
                 raise setup.refuse("fixed_assets.err_true_or_false", name=name)
         elif kind == "decimal":
             try:
-                chosen = str(Decimal(str(chosen)))
+                chosen = str(to_decimal(chosen))
             except InvalidOperation:
                 raise setup.refuse("fixed_assets.err_name_number", name=name) from None
         elif not isinstance(chosen, str):

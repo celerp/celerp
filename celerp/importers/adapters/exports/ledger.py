@@ -78,7 +78,7 @@ class Settlement:
 
     @property
     def amount(self) -> Decimal:
-        return sum((a for _, a in self.allocations), ZERO)
+        return money_total(a for _, a in self.allocations)
 
     @property
     def documents(self) -> list[str]:
@@ -340,7 +340,7 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
         if not 0 < amount <= owing[doc.key]:
             return None
         allocations.append((doc.key, amount))
-    total = sum((a for _, a in allocations), ZERO)
+    total = money_total(a for _, a in allocations)
     if not foreign:
         rate = Decimal(1)
     elif bank.currency == currency and bank.foreign is not None:

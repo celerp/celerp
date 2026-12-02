@@ -4773,7 +4773,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
             detail=t("documents.err_refund_too_much", amount=to_stored_float(max(left, 0)), currency=currency),
         )
     refund_number = int(payment.get("refund_count", 0))
-    given_back = float(payment.get("refunded") or 0)
+    given_back = to_float(payment.get("refunded") or 0)
     refund_data = {**data, "amount": to_stored_float(amount_d), "currency": currency, "refund_date": refund_date,
                    "payment_index": payment.get("index"), "method": data.get("method") or payment.get("method"),
                    "refund_number": refund_number}
@@ -4918,7 +4918,7 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
     remaining = _refundable(payment, str(row.state.get("currency") or "USD").upper())
     if payment.get("refunded") and remaining <= 0:
         raise HTTPException(status_code=409, detail=t("documents.err_payment_has_been_refunded_full_so"))
-    given_back = float(payment.get("refunded") or 0)
+    given_back = to_float(payment.get("refunded") or 0)
     # The payment's own books, so the reversal is its mirror; read before anything is
     # written, so a payment whose books cannot be told is refused whole.
     books = None
@@ -7213,8 +7213,8 @@ class _BillCharges:
         stock lines' together for a lot more than one line fed."""
         line = line if line is not None else self.lot_line.get(lot)
         picked = [self.lines[line]] if line in self.lines else list(self.lines.values())
-        net = sum((a - d for a, d, _ in picked), Decimal(0))
-        return sum((t for _, _, t in picked), Decimal(0)) / net if net > 0 else Decimal(0)
+        net = money_total(a - d for a, d, _ in picked)
+        return money_total(t for _, _, t in picked) / net if net > 0 else Decimal(0)
 
     def settles(self, state: dict, rate, currency: str) -> tuple[Decimal, dict] | None:
         """Once every stock line came in whole and all of it went back: what the bill charged
@@ -7225,10 +7225,10 @@ class _BillCharges:
         if any(received.get(i, 0.0) + 1e-9 < float(lines[i].get("quantity") or 0) for i in self.lines):
             return None
         doc_currency = str(state.get("currency") or currency)
-        goods = sum((a - d + t for a, d, t in self.lines.values()), Decimal(0))
+        goods = money_total(a - d + t for a, d, t in self.lines.values())
         total = round_money(state.get("total", 0) or 0, doc_currency)
         return goods, {"payable": to_base(total, rate, currency) - to_base(total - goods, rate, currency),
-                       "tax": to_base(sum((t for _, _, t in self.lines.values()), Decimal(0)), rate, currency)}
+                       "tax": to_base(money_total(t for _, _, t in self.lines.values()), rate, currency)}
 
     @staticmethod
     def owed(state: dict, rate, currency: str) -> auto_je.BillOwed:
@@ -11322,7 +11322,7 @@ def _plan_line_carve(line: dict, parcel_state: dict, unit_map: dict) -> dict | N
 def _less_credited_line(line: dict, share: float) -> dict:
     """An invoice line cut to the ``share`` of it a credit note left to ship: its quantity
     and any weight or pieces it states, in proportion."""
-    return {**line, **{k: float(line[k]) * share for k in ("quantity", "weight", "pieces")
+    return {**line, **{k: to_float(line[k]) * share for k in ("quantity", "weight", "pieces")
                        if line.get(k) is not None}}
 
 
@@ -11435,10 +11435,10 @@ async def _fulfill_lines_impl(
                 if not is_weight_unit(sell_by, unit_map):
                     checks.append(("weight", proj.state.get("weight"), line.get("weight")))
                 bad = next(((n, p, v) for n, p, v in checks
-                            if p is not None and v is not None and abs(float(v) - float(p)) > 1e-9), None)
+                            if p is not None and v is not None and abs(to_float(v) - to_float(p)) > 1e-9), None)
                 if bad:
-                    blocked.append(f"{sku}: invoicing the whole quantity must take all {float(bad[1]):g} {bad[0]} "
-                                   f"(got {float(bad[2]):g})")
+                    blocked.append(f"{sku}: invoicing the whole quantity must take all {to_float(bad[1]):g} {bad[0]} "
+                                   f"(got {to_float(bad[2]):g})")
                     continue
             shipments.append((idx, proj, take, full))
 
@@ -13585,7 +13585,7 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
         lot = added.setdefault(x["item_id"], dict.fromkeys(_RECEIPT_MEASURES, 0.0))
         for measure in _RECEIPT_MEASURES:
             stated = x.get(measure)
-            lot[measure] = None if lot[measure] is None or stated is None else lot[measure] + float(stated)
+            lot[measure] = None if lot[measure] is None or stated is None else lot[measure] + to_float(stated)
     if not added:
         return added
     first_receipt = await _standing_receipt_since(session, company_id, entity_id)
@@ -14903,7 +14903,7 @@ async def undo_audit_adjust(
                 status_code=409,
                 detail=t("documents.err_audit_undo_changed", sku=l.get("sku") or item_id),
             )
-        if abs(float(item.state.get("quantity") or 0) - float(applied)) > 1e-9:
+        if abs(float(item.state.get("quantity") or 0) - to_float(applied)) > 1e-9:
             raise HTTPException(
                 status_code=409,
                 detail=t("documents.err_audit_undo_stock", sku=l.get("sku") or item_id),

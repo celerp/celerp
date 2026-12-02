@@ -8,7 +8,6 @@ see financial reports.
 """
 from __future__ import annotations
 
-from decimal import Decimal
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
@@ -60,8 +59,8 @@ def asset_out(asset_id: str, state: dict, *, money: bool = True) -> dict:
     if state.get("status") == "physical":
         out.update(dict.fromkeys(_MONEY_FIELDS))
     else:
-        out["nbv"] = str(to_decimal(state.get("cost") or 0) - Decimal(str(state.get("accumulated_depreciation") or 0))
-                         - Decimal(str(state.get("accumulated_impairment") or 0)))
+        out["nbv"] = str(to_decimal(state.get("cost") or 0) - to_decimal(state.get("accumulated_depreciation") or 0)
+                         - to_decimal(state.get("accumulated_impairment") or 0))
     return views.readable(out, money)
 
 

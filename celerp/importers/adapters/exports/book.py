@@ -147,7 +147,7 @@ class Document:
 
     @property
     def withheld_total(self) -> Decimal:
-        return sum(self.withheld.values(), ZERO)
+        return money_total(self.withheld.values())
 
     @property
     def sales(self) -> bool:

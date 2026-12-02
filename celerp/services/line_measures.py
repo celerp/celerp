@@ -127,7 +127,7 @@ def splitting_off(sku: str, action: str) -> dict:
 
 def _g(value) -> str:
     """Format a measure number without trailing zeros (3.0 -> '3', 4.5 -> '4.5')."""
-    return f"{float(value):g}"
+    return f"{to_float(value):g}"
 
 
 def shared_unit_total(measures) -> tuple[float, str] | None:

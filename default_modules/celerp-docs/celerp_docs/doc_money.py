@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import line_tax_unset, tax_entries, tax_text, unreadable_tax
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
@@ -216,7 +216,7 @@ def memo_draws(state: dict) -> list[dict]:
     """
     if state.get("status") == "converted" and state.get("converted_to"):
         return [{"draw_id": None, "invoice_id": state["converted_to"], "doc_number": None, "lines": [],
-                 "shipping": float(state.get("shipping") or 0), "discount": to_stored_float(fixed_discount(state)),
+                 "shipping": to_float(state.get("shipping") or 0), "discount": to_stored_float(fixed_discount(state)),
                  "tax": to_stored_float(unrated_tax(state)), "released": False, "legacy": True}]
     return [{**take, "lines": [ln for ln in take["lines"] if not ln.get("returned")]}
             for take in state.get("invoiced_on") or [] if not take.get("released")]
@@ -359,7 +359,7 @@ CONVERSION_KEYS = (DOC_MONEY_INPUTS - {"line_items"}) | {"tax"}
 
 def stored_list_totals(state: dict) -> dict:
     """The totals a list holds, by LIST_TOTAL_FIELDS, as numbers; an absent one is zero."""
-    return {k: float(state.get(k) or 0) for k in LIST_TOTAL_FIELDS}
+    return {k: to_float(state.get(k) or 0) for k in LIST_TOTAL_FIELDS}
 
 
 def list_totals(state: dict) -> dict:

@@ -119,7 +119,7 @@ def _fmt_rate(value: Any, currency: str = "USD") -> str:
     cap, trailing zeros trimmed - so unit_price x quantity visibly reconciles to the line total."""
     from celerp.services.money import currency_dp as _cdp, rate_dp as _rdp
     try:
-        v = float(value)
+        v = to_float(value)
     except (TypeError, ValueError):
         return "-"
     symbol = _CURRENCY_SYMBOLS.get(currency, currency)
@@ -137,7 +137,7 @@ def _fmt_rate(value: Any, currency: str = "USD") -> str:
 def _fmt_qty(value: Any) -> str:
     """Format quantity: preserve meaningful decimals (3.52 ct), drop trailing zeros."""
     try:
-        f = float(value)
+        f = to_float(value)
         if f == int(f):
             return str(int(f))
         # Strip trailing zeros but keep meaningful decimals
@@ -453,7 +453,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
             ])
     else:
         totals_data.append([Paragraph("Tax", s["total_label"]), Paragraph(_fmt_money(tax, currency), s["total_value"])])
-    shipping = float(doc.get("shipping") or 0)
+    shipping = to_float(doc.get("shipping") or 0)
     if shipping:
         totals_data.append([Paragraph("Shipping", s["total_label"]), Paragraph(_fmt_money(shipping, currency), s["total_value"])])
     totals_data.append([Paragraph("Total", s["total_label"]), Paragraph(_fmt_money(total, currency), s["total_value"])])

@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
-from celerp.services.money import document_line_amount, money_display, money_text, to_decimal, to_float
+from celerp.services.money import document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
@@ -126,7 +126,7 @@ def fmt_rate(value: str | float, currency: str | None = None) -> str:
     """Format a unit price (a RATE): currency symbol + at least currency_dp decimals, up to rate_dp,
     with trailing zeros beyond currency precision trimmed (15.28, 15.285, 15.30 - never 15.2850)."""
     try:
-        v = float(value)
+        v = to_float(value)
     except (ValueError, TypeError):
         return EMPTY
     return _signed(v, _rate_digits(abs(v), currency, ","), currency)
@@ -136,7 +136,7 @@ def input_rate(value: str | float, currency: str | None = None) -> str:
     """A unit price as an editable number input holds it: the digits of :func:`fmt_rate`
     without symbol or grouping (9000.00, 15.285)."""
     try:
-        v = float(value)
+        v = to_float(value)
     except (ValueError, TypeError):
         return ""
     return ("-" if v < 0 else "") + _rate_digits(abs(v), currency, "")
@@ -378,13 +378,13 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         w = li.get("weight")
         if w in (None, "", 0):
             return ""
-        return f"{float(w):g} {li.get('weight_unit') or ''}".strip()
+        return f"{to_float(w):g} {li.get('weight_unit') or ''}".strip()
 
     def _line_gross(li: dict) -> str:
         w = li.get("gross_weight")
         if w in (None, "", 0):
             return ""
-        return f"{float(w):g} {li.get('gross_weight_unit') or ''}".strip()
+        return f"{to_float(w):g} {li.get('gross_weight_unit') or ''}".strip()
 
     def _weight_total(key: str, unit_key: str) -> str:
         """A per-line weight summed by :func:`shared_unit_total`; blank when the lines do not
@@ -472,7 +472,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         # Gross = the FINAL weighed package (typed on the shipment, box included);
         # fallback = sum of per-line gross weights when they share a unit.
         _amounts = [_line_amount_value(li) for li in line_items]
-        declared = None if None in _amounts else sum(_amounts, Decimal(0))
+        declared = None if None in _amounts else money_total(_amounts)
         _total_gross = str(doc.get("gross_weight") or "").strip() or _weight_total("gross_weight", "gross_weight_unit")
         _totals_cells = [
             ("Total Packages", str(doc.get("package_count") or "")),
@@ -498,7 +498,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         if to_float(tax_total or 0):
             totals_rows.append(Tr(Td("Tax", cls="label"), Td(_money(tax_total), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.
-        if float(doc.get("shipping") or 0):
+        if to_float(doc.get("shipping") or 0):
             totals_rows.append(Tr(Td("Shipping", cls="label"), Td(_money(doc["shipping"]), cls="amount")))
         totals_rows.append(Tr(Td("Total", cls="label"), Td(_money(grand_total), cls="amount"), cls="grand"))
         totals_section = Div(Table(*totals_rows), cls="dp-totals")

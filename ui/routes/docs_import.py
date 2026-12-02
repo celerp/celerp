@@ -171,7 +171,7 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
         return None
     total = to_decimal(data["total"])
     given = data.get("amount_outstanding")
-    outstanding = Decimal(str(given)) if given is not None else (Decimal(0) if status == "paid" else total)
+    outstanding = to_decimal(given) if given is not None else (Decimal(0) if status == "paid" else total)
     agrees = total.is_finite() and outstanding.is_finite() and (  # a NaN never compares
         outstanding == 0 if status == "paid"
         else 0 < outstanding < total if status == "partial"

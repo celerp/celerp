@@ -31,6 +31,7 @@ from celerp.services.business_time import business_today
 from celerp.services.ledger_display import run_reference
 from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, output_skus
 from ui.components.encode import call, EVENT, html_response, safe_url, THIS
+from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
 
 def _qty(value, unit: str | None) -> str:
     """Format a quantity with the product's sell unit, e.g. '2 Pieces'."""
-    n = f"{float(value or 0):g}"
+    n = f"{to_float(value or 0):g}"
     return f"{n} {unit}" if unit else n
 
 
@@ -319,7 +320,7 @@ def _wc_cell(wc_id: str, field: str, value, *, align: str = "left") -> FT:
 
 
 def _num(value) -> str | None:
-    return f"{float(value):g}" if value not in (None, "") else None
+    return f"{to_float(value):g}" if value not in (None, "") else None
 
 
 def _wc_row(wc: dict, loc_names: dict) -> FT:

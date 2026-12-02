@@ -35,6 +35,7 @@ from ui.config import get_token as _token
 from ui.routes.settings import _get_role
 from ui.i18n import get_lang, t
 from ui.routes.reports import _date_filter_bar, _get_company, _page_or_fragment, _parse_dates
+from celerp.services.money import to_float
 
 PAGE = "/accounting/recognition"
 SETTING_URL = f"{PAGE}/setting"
@@ -193,7 +194,7 @@ def roll_forward_view(roll: dict, currency: str | None, period: tuple[str, str],
 
     rows = [row(t("recognition.all_funds") if roll.get("by_fund") else t("page.revenue_recognition"), roll)]
     rows += [row(fund_names.get(fund, fund), values) for fund, values in (roll.get("by_fund") or {}).items()]
-    difference = round(float(roll.get("liability") or 0) - float(roll.get("closing") or 0), 6)
+    difference = round(to_float(roll.get("liability") or 0) - to_float(roll.get("closing") or 0), 6)
     agrees = (P(t("recognition.agrees"), cls="settings-hint") if not difference
               else P(t("recognition.differs", amount=fmt_money(abs(difference), currency)), cls="warning-banner"))
     void = roll.get("void_source") or []

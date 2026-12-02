@@ -81,8 +81,8 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
     restated: dict[int, Decimal] = {}
     base = [m for m in live if m.get("operation") not in projections.REMEASUREMENTS]
     cost_base = money_total((m.get("amounts") or {}).get("cost") for m in base)
-    opening = sum((to_decimal((m.get("amounts") or {}).get(k)) for m in base if m.get("operation") in runs.OPENING_OPERATIONS
-                   for k in (_AD, _IMP)), _ZERO)
+    opening = money_total(to_decimal((m.get("amounts") or {}).get(k)) for m in base if m.get("operation") in runs.OPENING_OPERATIONS
+                   for k in (_AD, _IMP))
     shadow = cost_base - opening
     if depreciates:
         planned = runs.full_schedule(asset, movements, books.settings, month)
@@ -92,12 +92,11 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
         restated = {parse_period(p.period): p.amount for p in planned.periods}
         never = runs.full_schedule(asset, base, books.settings, month)
         shadow -= money_total(p.amount for p in never.periods)
-    caught_up = sum((restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month),
-                    _ZERO)
-    later = sum((v for k, v in charged.items() if k > month), _ZERO)
+    caught_up = money_total(restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month)
+    later = money_total(v for k, v in charged.items() if k > month)
     accumulated = to_decimal(asset.get(_AD)) + caught_up - later
     carrying = to_decimal(asset.get("cost")) - accumulated - to_decimal(asset.get(_IMP))
-    losses = sum((to_decimal(m.get("pnl")) for m in live if m.get("operation") in projections.REMEASUREMENTS), _ZERO)
+    losses = money_total(to_decimal(m.get("pnl")) for m in live if m.get("operation") in projections.REMEASUREMENTS)
     return {"month": month, "accumulated": accumulated, "carrying": carrying, "shadow": max(shadow, _ZERO),
             "losses": max(losses, _ZERO), "charged": charged}
 
@@ -185,7 +184,7 @@ def _plan(books: runs.Books, asset_id: str, asset: dict, cls: dict, movements: l
         extra = {"reversal": money_text(reversal, currency), "limit": money_text(at["shadow"], currency)}
     to_pnl, to_surplus = to_pnl + 0, to_surplus + 0  # no negative zero
     diff = _depreciation(books, asset, movements, day, operation, new_carrying, at["month"], at["charged"])
-    depreciation = sum(diff.values(), _ZERO)
+    depreciation = money_total(diff.values())
     if depreciation:
         expense = asset.get("depreciation_account") or cls["depreciation_account"]
         lines = _lines(expense, accumulated_account, depreciation) + lines
@@ -322,7 +321,7 @@ async def revalue_class(session, company_id, user_id, class_id: str, body: dict)
             items.append(_plan(books, asset_id, locked[asset_id].state, cls,
                                await asset_movements(session, company_id, asset_id), day, "revaluation", value,
                                _basis(row)))
-        totals = {k: money_text(sum((to_decimal(i["shown"][field]) for i in items), _ZERO), currency)
+        totals = {k: money_text(money_total(to_decimal(i["shown"][field]) for i in items), currency)
                   for k, field in (("carrying_amount", "carrying_amount"), ("fair_value", "measured"),
                                    ("surplus", "surplus"), ("profit_or_loss", "profit_or_loss"))}
         shown = {"date": day, "class": cls["name"], "missing": missing, "totals": totals,

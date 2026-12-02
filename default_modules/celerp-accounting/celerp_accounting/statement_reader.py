@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import round_money, to_decimal, to_stored_float, money_total
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
 
 # Words banks print around the counterparty, in every locale a statement arrives in.
@@ -143,7 +143,7 @@ def _tie(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal
             running = balance
     if opening is None or closing is None:
         return None, None
-    return opening + sum(amounts, Decimal(0)) == closing, None
+    return opening + money_total(amounts) == closing, None
 
 
 def _external_id(line: dict) -> str | None:

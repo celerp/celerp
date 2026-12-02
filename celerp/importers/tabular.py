@@ -31,7 +31,7 @@ from fastapi import HTTPException
 from openpyxl.utils.exceptions import InvalidFileException
 
 from celerp.accounting_roles import catalog_refusal
-from celerp.services.money import money_number, typed_float
+from celerp.services.money import money_number, typed_float, to_float
 from ui.i18n import refusal_text, t
 
 
@@ -209,7 +209,7 @@ def unread_number_code(value: str) -> str:
     word, ``invalid_value`` for anything else. float() only names the refusal here; the
     figure itself is never read from it."""
     try:
-        return "invalid_value" if math.isfinite(float(value)) else "not_finite"
+        return "invalid_value" if math.isfinite(to_float(value)) else "not_finite"
     except ValueError:
         return "invalid_value"
 

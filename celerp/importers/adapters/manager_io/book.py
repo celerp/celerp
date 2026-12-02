@@ -1257,7 +1257,7 @@ def _starting_balance(name: str, key: str, m: Message) -> StartingBalance:
         return StartingBalance(key, name, target, (to_decimal(m.decimal(2)),))
     _unsupported(m, (4, 5, 6, 7), "a starting stock value other than an average cost")
     lines = m.messages(3)
-    quantity = sum((to_decimal(line.decimal(2)) for line in lines), Decimal(0))
+    quantity = money_total(to_decimal(line.decimal(2)) for line in lines)
     if not m.bool(2) or quantity <= 0:
         raise Blocked("unsupported feature", "A starting stock with no quantity, which Celerp cannot reproduce yet.")
     return StartingBalance(key, name, target, (to_decimal(m.decimal(8)),), quantity)

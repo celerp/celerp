@@ -133,9 +133,9 @@ def stored_price(item: dict, price_list: str) -> float | None:
 def round_half_up_to_increment(value: float, increment: float | None) -> float:
     """Round to the nearest multiple of ``increment``, halves up. ``None`` leaves it unrounded."""
     if increment is None:
-        return float(value)
-    inc = Decimal(str(increment))
-    return float((Decimal(str(value)) / inc).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * inc)
+        return to_float(value)
+    inc = to_decimal(increment)
+    return float((to_decimal(value) / inc).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * inc)
 
 
 def derived_price(base_value: float, pl: dict) -> float:

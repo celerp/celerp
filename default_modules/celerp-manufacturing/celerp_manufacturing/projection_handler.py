@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from decimal import Decimal
 
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 
 from .expansion import merge_inputs
-from celerp.services.money import money_total, to_decimal
+from celerp.services.money import money_total, to_decimal, to_float
 
 # The run's own accounting facts. Only movement events write them, so a created event (from an
 # import or any other caller) can never carry them in. Older runs replay with the defaults: a run
@@ -105,7 +104,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         for i in data.get("items", []):
             issued[i.get("item_id")] = issued.get(i.get("item_id"), 0.0) + float(i.get("quantity") or 0)
             if "value" in i:
-                values[i.get("item_id")] = Decimal(str(values.get(i.get("item_id")) or 0)) + to_decimal(i["value"])
+                values[i.get("item_id")] = to_decimal(values.get(i.get("item_id")) or 0) + to_decimal(i["value"])
         for inp in current.get("inputs", []):
             item_id = inp.get("item_id")
             if item_id in issued:
@@ -202,7 +201,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         # What an older release recorded as received without making a lot is discarded, and
         # the product the run makes is named when the user chose one.
         current["received_qty"] = max(0.0, round(float(current.get("received_qty") or 0)
-                                               - float(data.get("discarded") or 0), 9))
+                                               - to_float(data.get("discarded") or 0), 9))
         if data.get("output_item_id"):
             current["output_item_id"] = data["output_item_id"]
             current["expected_outputs"] = list(data.get("expected_outputs") or [])

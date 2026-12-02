@@ -27,7 +27,7 @@ from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.business_time import business_date_of
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.money import doc_rate, own_currency, round_money, to_decimal, to_float
+from celerp.services.money import doc_rate, own_currency, round_money, to_decimal, to_float, money_total
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
 from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
@@ -190,18 +190,18 @@ def _month(prev: _Point, cur: _Point, cur_code: str) -> dict:
     was, now = prev.mrr, cur.mrr
     kept = was.keys() & now.keys()
     churned = [e for e in was if e not in now]
-    new = sum((now[e] for e in now if e not in was), Decimal(0))
-    expansion = sum((now[e] - was[e] for e in kept if now[e] > was[e]), Decimal(0))
-    contraction = sum((was[e] - now[e] for e in kept if was[e] > now[e]), Decimal(0))
-    lost = sum((was[e] for e in churned), Decimal(0))
-    mrr = sum(now.values(), Decimal(0))
+    new = money_total(now[e] for e in now if e not in was)
+    expansion = money_total(now[e] - was[e] for e in kept if now[e] > was[e])
+    contraction = money_total(was[e] - now[e] for e in kept if was[e] > now[e])
+    lost = money_total(was[e] for e in churned)
+    mrr = money_total(now.values())
     return {
         "month": cur.day.strftime("%Y-%m"), "day": cur.day.isoformat(),
         "mrr": _money(mrr, cur_code), "arr": _money(mrr * 12, cur_code), "active": len(now),
         "new_mrr": _money(new, cur_code), "expansion_mrr": _money(expansion, cur_code),
         "contraction_mrr": _money(contraction, cur_code), "churned_mrr": _money(lost, cur_code),
         "logo_churn": _ratio(len(churned), len(was)),
-        "revenue_churn": _ratio(lost + contraction, sum(was.values(), Decimal(0))),
+        "revenue_churn": _ratio(lost + contraction, money_total(was.values())),
         "not_converted": sorted(cur.not_converted),
     }
 
@@ -219,7 +219,7 @@ def _cohorts(points: list[_Point], starts: dict[str, date], cur_code: str) -> li
         out.append({
             "month": month, "size": len(members),
             "active": [len(members & p.mrr.keys()) for p in later],
-            "mrr": [_money(sum((p.mrr[e] for e in members & p.mrr.keys()), Decimal(0)), cur_code) for p in later],
+            "mrr": [_money(money_total(p.mrr[e] for e in members & p.mrr.keys()), cur_code) for p in later],
         })
     return out
 

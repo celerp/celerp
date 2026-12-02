@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Callable
 
-from celerp.services.money import money_total, round_money, round_rate, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, round_rate, to_decimal, to_stored_float, to_float
 from celerp_inventory.services import goods_cost_known
 
 MAX_RECIPE_DEPTH = 32
@@ -60,7 +60,7 @@ def output_quantity(recipe: dict) -> float:
     A recipe an older release stored with nothing or less as its output is still kept as
     written, but nothing new is costed or made from it until it is corrected."""
     stated = recipe.get("output_qty")
-    qty = 1.0 if stated is None else float(stated)
+    qty = 1.0 if stated is None else to_float(stated)
     if not qty > 0:
         raise RecipeError("A recipe's output quantity must be greater than zero", "output_quantity")
     return qty

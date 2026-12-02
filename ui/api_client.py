@@ -17,6 +17,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side
 from ui.i18n import current_lang, refusal_text, t
+from celerp.services.money import to_float
 
 logger = logging.getLogger(__name__)
 
@@ -1688,12 +1689,12 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
     def _coerce(k, v):
         if k == "pieces" and v is not None:
             try:
-                return int(float(v))
+                return int(to_float(v))
             except (ValueError, TypeError):
                 pass
         if _NUMERIC(k) and v is not None:
             try:
-                return float(v)
+                return to_float(v)
             except (ValueError, TypeError):
                 pass
         return v

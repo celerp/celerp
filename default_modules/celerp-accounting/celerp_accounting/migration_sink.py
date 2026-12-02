@@ -46,7 +46,7 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import implied_rate, require_doc_rate, round_money, to_stored_float
+from celerp.services.money import implied_rate, require_doc_rate, round_money, to_stored_float, money_total
 from celerp.services.ledger_rows import journal_rows
 from celerp_accounting import import_service
 from celerp_accounting.import_service import JOURNAL_CREATED, AccImportRecord
@@ -189,7 +189,7 @@ class AccountingMigrationSink:
         out: list[DestinationMeasurement] = []
         for e in wanted:
             if e.measure == ReconciliationMeasure.DEBITS_EQUAL_CREDITS:
-                actual = sum(balances.values(), Decimal(0))
+                actual = money_total(balances.values())
             elif e.measure == ReconciliationMeasure.BANK_NATIVE:
                 if e.key not in codes:
                     continue
@@ -210,17 +210,16 @@ class AccountingMigrationSink:
                 actual = dated[on].get(codes[account], Decimal(0))
             elif e.measure in _DOCUMENT_RESIDUALS:
                 role = _DOCUMENT_RESIDUALS[e.measure]
-                control = sum((balances.get(code, Decimal(0)) for code in source_controls(settings, role)),
-                              Decimal(0))
+                control = money_total(balances.get(code, Decimal(0)) for code in source_controls(settings, role))
                 actual = (control - open_ar if role == AccountRole.RECEIVABLE else control + open_ap)
             elif e.measure in _CONTROL_MEASURES:
                 controls = [codes[e.key]] if e.key in codes else source_controls(settings, _CONTROL_MEASURES[e.measure])
-                actual = sum((balances.get(code, Decimal(0)) for code in controls), Decimal(0))
+                actual = money_total(balances.get(code, Decimal(0)) for code in controls)
             else:
                 if e.key not in contacts:
                     continue
-                actual = sum((party_totals.get((code, contacts[e.key]), Decimal(0))
-                              for code in source_controls(settings, _PARTY_MEASURES[e.measure])), Decimal(0))
+                actual = money_total(party_totals.get((code, contacts[e.key]), Decimal(0))
+                              for code in source_controls(settings, _PARTY_MEASURES[e.measure]))
             out.append(DestinationMeasurement(e.measure, e.key, e.currency, actual))
         return out
 

@@ -14,7 +14,7 @@ from decimal import Decimal
 from celerp.importers.adapters.base import CURRENCY_QUESTION, MappingQuestion, MigrationDecisions, ScanError
 from celerp.importers.adapters.exports.book import PROFIT_AND_LOSS, ZERO, Book
 from celerp.services import currencies
-from celerp.services.money import currency_dp, round_money, to_decimal
+from celerp.services.money import currency_dp, round_money, to_decimal, money_total
 from ui.i18n import t
 
 
@@ -135,7 +135,7 @@ def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]
             out = dict(balances)
             for code, carried in earlier.items():
                 out[code] = out.get(code, ZERO) + carried
-            profit = sum(earlier.values(), ZERO)
+            profit = money_total(earlier.values())
             for code in retained[:1]:
                 out[code] = out.get(code, ZERO) - profit
             book.trial_balances[on] = out

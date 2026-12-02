@@ -229,11 +229,11 @@ def _day(value: str | None) -> date | None:
 
 def _shares(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
     """`total` split in proportion to `weights`, the last part taking what is left."""
-    whole = sum(weights, ZERO)
+    whole = money_total(weights)
     if whole == total:
         return list(weights)
     shares = [total * w / whole for w in weights[:-1]]
-    return [*shares, total - sum(shares, ZERO)]
+    return [*shares, total - money_total(shares)]
 
 
 def _true(value: str | None) -> bool:
@@ -642,8 +642,8 @@ class _Reader:
                     else:
                         withheld[book.tax_account_for(x.code)] -= x.amount
                 ln.taxes = kept
-            total += sum(withheld.values(), ZERO)
-            tax_total += sum(withheld.values(), ZERO)
+            total += money_total(withheld.values())
+            tax_total += money_total(withheld.values())
         number = move["name"] if move["name"] and move["name"] != "/" else f"Draft {move['id']}"
         if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_odoo_doc_total", number=number))
@@ -856,7 +856,7 @@ class _Reader:
             elif by_line or ordered in (ZERO, in_units):
                 quantities = list(weights)
             else:
-                quantities = _shares(sum(weights, ZERO) * in_units / ordered, weights)
+                quantities = _shares(money_total(weights) * in_units / ordered, weights)
             values = allocate_pro_rata(by_move[r["id"]], weights, base) if by_move[r["id"]] else [ZERO] * len(parts)
             ref = r.get("reference") or r.get("name") or ""
             for (record, lot, src, dest), quantity, value in zip(parts, quantities, values):

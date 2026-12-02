@@ -39,7 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
-from celerp.services.money import LINE_AMOUNT_KEYS, SIDE_PAIRS, line_sides, to_float
+from celerp.services.money import LINE_AMOUNT_KEYS, SIDE_PAIRS, line_sides, to_float, money_total
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -687,7 +687,7 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
                              *(("posted_from",) if len({leg.get("posted_from") for leg in same}) > 1 else ()))}
         for dr, cr in SIDE_PAIRS:
             if any(dr in leg or cr in leg for leg in same):
-                net = sum((to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same), Decimal(0))
+                net = money_total(to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same)
                 line[dr], line[cr] = to_stored_float(max(net, Decimal(0))), to_stored_float(max(-net, Decimal(0)))
         if any("source_lines" in leg for leg in same):
             line["source_lines"] = sorted({n for leg in same for n in leg.get("source_lines") or ()})
@@ -828,7 +828,7 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
         copies = await auto_je.restore_ids(session, company_id, record_id, goods_movements=True)
         if not copies:
             raise refused(422, "posting.fund.change_not_posted")
-        if to_float(state.get("amount_paid") or 0) or float(state.get("credited") or 0):
+        if to_float(state.get("amount_paid") or 0) or to_float(state.get("credited") or 0):
             raise refused(422, "posting.fund.change_settled")
         name = str(state.get("ref_id") or record_id)
         if await auto_je.imported_carriage(session, company_id, record_id):

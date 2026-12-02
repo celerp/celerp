@@ -576,7 +576,7 @@ async def _merge_parts_of(session: AsyncSession, company_id, entity_ids: list[st
 def _landed_only(state: dict) -> bool:
     """A lot holding units whose whole value is landed cost: no goods value under its freight."""
     return (float(state.get("quantity") or 0) != 0
-            and any(float(v or 0) for v in (state.get("landed_costs") or {}).values())
+            and any(to_float(v or 0) for v in (state.get("landed_costs") or {}).values())
             and goods_cost_empty({**state, "quantity": 0}))
 
 

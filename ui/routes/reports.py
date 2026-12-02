@@ -383,11 +383,11 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     sort_keys = {
         "contact": lambda l: _get_contact(l).lower(),
         "outstanding": lambda l: _get_outstanding(l),
-        "current": lambda l: float(l.get("current", 0) or 0),
-        "d30": lambda l: float(l.get("d30", 0) or 0),
-        "d60": lambda l: float(l.get("d60", 0) or 0),
-        "d90": lambda l: float(l.get("d90", 0) or 0),
-        "d90plus": lambda l: float(l.get("d90plus", 0) or 0),
+        "current": lambda l: to_float(l.get("current", 0) or 0),
+        "d30": lambda l: to_float(l.get("d30", 0) or 0),
+        "d60": lambda l: to_float(l.get("d60", 0) or 0),
+        "d90": lambda l: to_float(l.get("d90", 0) or 0),
+        "d90plus": lambda l: to_float(l.get("d90plus", 0) or 0),
     }
     lines = sorted(lines, key=sort_keys.get(sort, sort_keys["outstanding"]), reverse=(sort_dir == "desc"))
 
@@ -439,7 +439,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
 
     bucket_totals = Div(
         *[
-            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(float(v), currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
+            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(to_float(v), currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
             for k, v in (buckets.items() if isinstance(buckets, dict) else [])
         ],
         cls="valuation-bar",
@@ -534,7 +534,7 @@ def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: b
     """Render the KPI summary bar for sales/purchases reports."""
     total_rev = to_float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
     total_cost = to_float(data.get("total_cost", 0) or 0)
-    gross_profit = float(data.get("gross_profit", 0) or 0)
+    gross_profit = to_float(data.get("gross_profit", 0) or 0)
     is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
 
     kpis = []
@@ -661,7 +661,7 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
         if key in ("total", "total_cost", "gross_profit", "avg_price", "avg_unit_cost", "unit_price"):
             return Td(fmt_money(val, currency), cls=css)
         if key == "margin_pct":
-            v = float(val or 0)
+            v = to_float(val or 0)
             color_cls = " report-kpi__value--positive" if v >= 0 else " report-kpi__value--negative"
             return Td(Span(f"{v:.1f}%", cls=f"report-kpi__value{color_cls}"), cls=css)
         link = l.get("_link", "")

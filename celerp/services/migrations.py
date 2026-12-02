@@ -98,6 +98,7 @@ from celerp.services.permissions import act_for, role_has_permission
 from celerp.services.provisioning import add_missing_required_defaults, hold_owner
 from ui.i18n import current_lang, refusal_text, set_lang, t
 from celerp.accounting_roles import Refused
+from celerp.services.money import to_decimal
 
 logger = logging.getLogger(__name__)
 
@@ -992,10 +993,10 @@ def _measured(row: dict) -> bool:
     try:
         return (
             row.get("celerp") is not None
-            and Decimal(str(row["difference"])).is_finite()
-            and Decimal(str(row["difference"])) != 0
-            and Decimal(str(row["source"])).is_finite()
-            and Decimal(str(row["celerp"])).is_finite()
+            and to_decimal(row["difference"]).is_finite()
+            and to_decimal(row["difference"]) != 0
+            and to_decimal(row["source"]).is_finite()
+            and to_decimal(row["celerp"]).is_finite()
         )
     except (ValueError, TypeError, KeyError, ArithmeticError):
         return False

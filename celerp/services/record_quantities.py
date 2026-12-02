@@ -13,6 +13,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from celerp.services.doc_balance import MEMO_LIVE_STATUSES
+from celerp.services.money import to_float
 
 # A quantity smaller than this is nothing left to move.
 EPS = 1e-9
@@ -95,7 +96,7 @@ def doc_still_moving(state: dict, shipped: Callable[[dict], bool]) -> list[tuple
 
 
 def _unreceived(line: dict) -> float:
-    ordered, received = (Decimal(str(float(line.get(key) or 0))) for key in ("quantity", "quantity_received"))
+    ordered, received = (Decimal(str(to_float(line.get(key) or 0))) for key in ("quantity", "quantity_received"))
     return float(ordered - received)
 
 

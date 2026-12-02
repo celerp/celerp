@@ -583,7 +583,7 @@ async def payments_unmatched_invoices(reference: str, company_id=Depends(get_cur
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string().in_(_PAYABLE_TYPES)))).all()
     items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
-              "contact_name": r.state.get("contact_name"), "outstanding": float(_outstanding(r.state)),
+              "contact_name": r.state.get("contact_name"), "outstanding": to_float(_outstanding(r.state)),
               "currency": kept.currency}
              for r in rows if unmatched_refusal(r.state, amount, kept.currency) is None]
     return {"items": sorted(items, key=lambda i: i["ref"])}

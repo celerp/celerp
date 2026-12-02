@@ -322,8 +322,8 @@ def _landed_pools_from_units(current: dict) -> None:
     qty = float(current.get("quantity") or 0)
     pools = dict(current.get("landed_costs") or {})
     for key, unit in units.items():
-        if float(unit or 0) and qty > 0:
-            pools[key] = float(unit) * qty
+        if to_float(unit or 0) and qty > 0:
+            pools[key] = to_float(unit) * qty
     if pools:
         current["landed_costs"] = pools
     else:
@@ -331,7 +331,7 @@ def _landed_pools_from_units(current: dict) -> None:
 
 
 def _set_landed_pools(current: dict, pools: dict) -> None:
-    kept = {k: float(v) for k, v in pools.items() if float(v or 0)}
+    kept = {k: to_float(v) for k, v in pools.items() if to_float(v or 0)}
     if kept:
         current["landed_costs"] = kept
     else:
@@ -418,9 +418,9 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
     """
     old_qty = float(current.get("quantity") or 0)
     qty = float(new_qty or 0)
-    pools = {k: float(v or 0) for k, v in (current.get("landed_costs") or {}).items()}
+    pools = {k: to_float(v or 0) for k, v in (current.get("landed_costs") or {}).items()}
     if landed_costs is not None:
-        pools = {k: float(v or 0) for k, v in landed_costs.items()}
+        pools = {k: to_float(v or 0) for k, v in landed_costs.items()}
     if cost_base is not None:
         current["cost_base"] = to_float(cost_base)
         current.pop("cost_price", None)
@@ -433,13 +433,13 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
             # back exactly when the units return.
             if qty > 0:
                 if basis is not None:
-                    current["cost_base"] = float(basis) * qty / old_qty
+                    current["cost_base"] = to_float(basis) * qty / old_qty
                 if landed_costs is None and qty < old_qty:
                     pools = {k: v * qty / old_qty for k, v in pools.items()}
             else:
                 for key in ("cost_base", "cost_total", "cost_landed"):
                     current.pop(key, None)
-                current["cost_price"] = (float(basis or 0) + sum(pools.values())) / old_qty
+                current["cost_price"] = (to_float(basis or 0) + sum(pools.values())) / old_qty
                 pools = {}
     _set_landed_pools(current, pools)
     current["quantity"] = new_qty

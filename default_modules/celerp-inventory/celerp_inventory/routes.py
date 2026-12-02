@@ -143,7 +143,7 @@ def _to_int_pieces(val) -> int:
     that is not whole (2.5) is refused, never rounded or cut to another count."""
     from celerp.schemas.numbers import _as_typed
     try:
-        number = float(_as_typed(val))
+        number = to_float(_as_typed(val))
         whole = int(number)
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(status_code=422, detail=catalog_refusal(
@@ -158,7 +158,7 @@ def _read_pieces(state: dict) -> float | None:
     raw = state.get("pieces")
     if raw is None:
         raw = (state.get("attributes") or {}).get("pieces")
-    return float(raw) if raw not in (None, "") else None
+    return to_float(raw) if raw not in (None, "") else None
 
 
 def _has_attr(state: dict, key: str) -> bool:
@@ -190,7 +190,7 @@ def _num_pieces(raw) -> Decimal | None:
     if raw is None or raw == "":
         return None
     try:
-        return Decimal(str(raw))
+        return to_decimal(raw)
     except (InvalidOperation, ValueError, TypeError):
         return None
 
@@ -198,7 +198,7 @@ def _num_pieces(raw) -> Decimal | None:
 def _read_float(state: dict, key: str) -> float | None:
     """Safely read a numeric field from item state; treats None and '' as absent."""
     raw = state.get(key)
-    return float(raw) if raw not in (None, "") else None
+    return to_float(raw) if raw not in (None, "") else None
 
 
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
@@ -821,7 +821,7 @@ def _numeric_values(record: dict) -> list[tuple[str, float]]:
         if v is None or v == "":
             continue
         try:
-            vals.append((f, float(v)))
+            vals.append((f, to_float(v)))
         except (TypeError, ValueError):
             continue
     return vals
@@ -969,7 +969,7 @@ def _term_match_reason(
             lo, hi = to_float(rng.group(1), tolerant=True), to_float(rng.group(2), tolerant=True)
             if lo <= hi:
                 try:
-                    n = float(stored)
+                    n = to_float(stored)
                 except (TypeError, ValueError):
                     return None
                 if lo <= n <= hi:
@@ -1222,7 +1222,7 @@ def result_aggregates(
         "quantity_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(quantity_by_unit.items())},
         "weight_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(weight_by_unit.items())},
         "pieces_total": None if pieces_total is None else float(pieces_total),
-        "price_totals": {k: float(v) for k, v in price_totals.items()},
+        "price_totals": {k: to_float(v) for k, v in price_totals.items()},
         "price_missing": price_missing,
     }
 
@@ -1633,7 +1633,7 @@ async def get_valuation(
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
 
     price_totals_out = {
-        k: float(v) for k, v in price_totals.items()
+        k: to_float(v) for k, v in price_totals.items()
         if show_cost or k not in _cost_pl_names
     }
 
@@ -2499,7 +2499,7 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # edit_inventory_amounts (a create defines the item, not a hand-edit); value only.
     for _amt in AMOUNT_ITEM_KEYS & set(data):
         _amt_val = data.get(_amt)
-        if _amt_val is not None and float(_amt_val) < 0:
+        if _amt_val is not None and to_float(_amt_val) < 0:
             raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(_amt)))
     cost_refusal = negative_cost_error(lot_label(data, entity_id), *(data.get(k) for k in GOODS_COST_KEYS))
     if cost_refusal:
@@ -2802,7 +2802,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     # Amount fields are non-negative.
     for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
         _amt_new = (payload.fields_changed[_amt] or {}).get("new")
-        if _amt_new is not None and float(_amt_new) < 0:
+        if _amt_new is not None and to_float(_amt_new) < 0:
             raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(_amt)))
 
     # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
@@ -4589,7 +4589,7 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
             # the merged item carries NO pieces. See issue #197.
             coerced = [_num_pieces(_read_pieces(p.state)) for p in source_projections]
             if coerced and all(v is not None for v in coerced):
-                total = sum(coerced, Decimal(0))
+                total = money_total(coerced)
                 resolved_attrs["pieces"] = int(total) if total == total.to_integral_value() else to_float(total)
             # else: at least one source lacks pieces → omit the key (no value)
             continue

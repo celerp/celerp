@@ -115,10 +115,10 @@ async def _aging(session: AsyncSession, company_id: uuid.UUID, *, party: str, de
     lines = [{
         f"{party}_id": pid,
         f"{party}_name": names.get(pid, pid),
-        **{key: float(b[key]) for key, _ in _BUCKETS},
-        "total": float(sum(b.values())),
+        **{key: to_float(b[key]) for key, _ in _BUCKETS},
+        "total": to_float(sum(b.values())),
     } for pid, b in sorted(buckets.items(), key=lambda x: names.get(x[0], x[0]))]
-    totals = {label: float(sum(b[key] for b in buckets.values())) for key, label in _BUCKETS}
+    totals = {label: to_float(sum(b[key] for b in buckets.values())) for key, label in _BUCKETS}
     return {"as_of": today.isoformat(), "lines": lines, "buckets": totals}
 
 

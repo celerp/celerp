@@ -108,7 +108,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_value_retail": total_value_retail,
             "items_expiring_30d": 0,
             "items_on_memo": sum(1 for i in items if str(i.state.get("status") or "").lower() == "memo_out"),
-            "memo_out_value": round(float(sum(v for v in on_memo.values() if v is not None)), 2),
+            "memo_out_value": round(to_float(sum(v for v in on_memo.values() if v is not None)), 2),
             "items_reserved": sum(1 for i in active_items if float(i.state.get("reserved_quantity", 0) or 0) > 0),
             "items_in_production": sum(1 for i in active_items if i.state.get("is_in_production")),
             "low_stock_items": sum(1 for i in active_items if is_below_reorder(i.state)),

@@ -149,7 +149,7 @@ def unit_decimals(sell_by: str | None, unit_map: dict[str, dict]) -> int | None:
 def sum_quantities(quantities, decimals: int | None) -> float:
     """Quantities added exactly and rounded to the unit's decimal places (none: as summed), so
     0.1 and 0.2 carat make 0.3, never the float sum 0.30000000000000004."""
-    total = sum((Decimal(str(float(q or 0))) for q in quantities), Decimal(0))
+    total = sum((Decimal(str(to_float(q or 0))) for q in quantities), Decimal(0))
     if decimals is not None:
         total = total.quantize(Decimal(10) ** -decimals, rounding=ROUND_HALF_UP)
     return to_float(total)
@@ -198,7 +198,7 @@ def _positive(value) -> bool:
 
 def _places(value) -> int:
     """The decimal places a stored quantity uses (0.275 -> 3)."""
-    return max(0, -Decimal(str(float(value))).normalize().as_tuple().exponent)
+    return max(0, -Decimal(str(to_float(value))).normalize().as_tuple().exponent)
 
 
 def _line_unit(line: dict, item_unit: dict[str, str]) -> str | None:
@@ -537,7 +537,7 @@ def format_qty(value, unit_name: str | None, unit_map: dict[str, dict]) -> str:
     if value is None or value == "":
         return ""
     try:
-        f = float(value)
+        f = to_float(value)
     except (ValueError, TypeError):
         return str(value)
     if unit_name and unit_name in unit_map:

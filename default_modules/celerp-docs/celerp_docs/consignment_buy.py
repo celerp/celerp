@@ -517,6 +517,6 @@ async def _rehome_returned(session, company_id, user_id, bill_id: str, group: _G
                        await auto_je.company_currency(session, company_id))
     await auto_je.create_for_consigned_return_bought(
         session, company_id=company_id, user_id=user_id, bill_id=bill_id, lot_id=group.returned,
-        account=account, value=to_stored_float(sum((costs[m.entity_id] for m in group.members), Decimal(0))),
+        account=account, value=to_stored_float(money_total(costs[m.entity_id] for m in group.members)),
         payable=party_key(payable, await consignor_of(session, company_id, group.returned, created)),
         owed=to_stored_float(owed), ts=day)

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, localcontext
 
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import round_money, to_decimal, money_total
 from celerp_fixed_assets.calc.methods import MethodInputs
 from celerp.services.periods import (
     fiscal_year_start_index,
@@ -142,7 +142,7 @@ class Layer:
 
     @property
     def position(self) -> Decimal:
-        return sum(self.fractions, _ZERO)
+        return money_total(self.fractions)
 
     def normal_fraction(self, index: int) -> Decimal:
         offset = index - self.start
@@ -184,7 +184,7 @@ def _charges(layer: Layer) -> list[Decimal]:
 
 
 def _carrying(layers: list[Layer]) -> Decimal:
-    return sum((_carrying_of(ly) for ly in layers), _ZERO)
+    return money_total(_carrying_of(ly) for ly in layers)
 
 
 def _life(method, policy_life, params: dict) -> Decimal:
@@ -210,12 +210,12 @@ def _left(layer: Layer) -> Decimal:
 
 
 def _carrying_of(layer: Layer) -> Decimal:
-    return layer.basis + layer.residual - sum(_charges(layer), _ZERO)
+    return layer.basis + layer.residual - money_total(_charges(layer))
 
 
 def _merged(layers: list[Layer], value: Decimal, index: int, method, params: dict) -> Layer:
     """One layer carrying ``value`` over the longest life left among ``layers``."""
-    residual = min(sum((ly.residual for ly in layers), _ZERO), value)
+    residual = min(money_total(ly.residual for ly in layers), value)
     life = max((_left(ly) for ly in layers), default=_ZERO)
     return Layer(value - residual, residual, life, index, [_ONE], method, params)
 
@@ -223,7 +223,7 @@ def _merged(layers: list[Layer], value: Decimal, index: int, method, params: dic
 def _restated(layers: list[Layer], carrying: Decimal, index: int, method, params: dict) -> list[Layer]:
     """Each layer at its share of ``carrying``, pro rata to its carrying amount now."""
     now = [_carrying_of(ly) for ly in layers]
-    total = sum(now, _ZERO)
+    total = money_total(now)
     if total <= 0:
         return [_merged(layers, carrying, index, method, params)]
     out = []
@@ -248,7 +248,7 @@ def _consume(layer: Layer, index: int, reading: Decimal | None, convention, fy_s
     else:
         fraction = min(layer.normal_fraction(index), remaining)
         if disposal is not None:
-            fy_consumed = sum(layer.fractions[max(fy_start - layer.start, 0):], _ZERO)
+            fy_consumed = money_total(layer.fractions[max(fy_start - layer.start, 0):])
             fraction = convention.disposal(fraction, disposal, fy_consumed, remaining)
     layer.fractions.append(max(fraction, -layer.position))
 

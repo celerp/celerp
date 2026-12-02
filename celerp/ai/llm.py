@@ -25,6 +25,7 @@ from celerp.ai import deadlines, jobs
 from celerp.ai.files import TABULAR_UPLOAD_TYPES
 from celerp.gateway.state import relay_http_url, relay_session_headers, with_relay_client
 from celerp.accounting_roles import Refused
+from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ def _retry_after(resp: httpx.Response, detail: dict) -> float:
     """Seconds to wait before asking again, from the detail or the header; 1 when neither says."""
     for value in (detail.get("retry_after"), resp.headers.get("Retry-After")):
         try:
-            seconds = float(value)
+            seconds = to_float(value)
         except (TypeError, ValueError):
             continue
         if seconds >= 0:

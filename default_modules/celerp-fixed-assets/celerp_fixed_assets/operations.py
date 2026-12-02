@@ -29,7 +29,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refusal, refused
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.money import books_currency, money_text, round_money, to_decimal, to_stored_float
+from celerp.services.money import books_currency, money_text, round_money, to_decimal, to_stored_float, money_total
 from celerp_fixed_assets import setup, sources
 from celerp_fixed_assets.projections import BUCKETS, said
 from celerp_fixed_assets.store import _emit, _entities, _journal, _state, recorded
@@ -211,7 +211,7 @@ async def catch_up(session, company_id, user_id, asset_id: str, *, day: str, per
     when one was owed."""
     if not periods:
         return {"periods": {}}
-    charged = sum((to_decimal(v) for v in periods.values()), Decimal(0))
+    charged = money_total(to_decimal(v) for v in periods.values())
     movement_id = await _move(session, company_id, user_id, asset_id, kind="posted", operation="depreciation",
                               effective=day, posting=day, amounts={"accumulated_depreciation": charged},
                               op_key=op_key, periods=periods, journal_id=journal_id)
@@ -619,7 +619,7 @@ async def link_depreciation(session, company_id, user_id, body: dict) -> dict:
                 raise setup.refuse("fixed_assets.err_choose_active_assets_link_depreciation")
             await same_fund(session, company_id, line, asset)
             shares.append((asset_id, asset["number"], _money_in(a.get("amount"), "Each amount", currency, positive=True)))
-        total = sum((s for _, _, s in shares), Decimal(0))
+        total = money_total(s for _, _, s in shares)
         if total != round_money(to_decimal(line["amount"]), currency):
             raise setup.refuse("fixed_assets.err_amounts_add_up_said_not_said2", said=said(total, currency), said2=said(line['amount'], currency))
         return ({"journals": [], "assets": [{"number": n, "accumulated_depreciation": money_text(s, currency)} for _, n, s in shares]},

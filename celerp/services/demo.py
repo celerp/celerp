@@ -19,6 +19,7 @@ from celerp.events.engine import emit_event
 from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS
 from celerp.services.pricing import price_lists_in
 from celerp.services.terms import DEFAULT_TERMS_CONDITIONS as _DEFAULT_TERMS_CONDITIONS, normalize_terms_templates
+from celerp.services.money import to_float
 
 
 _DEMO_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")  # sentinel, not a real user
@@ -1955,7 +1956,7 @@ async def _seed_items(session: AsyncSession, company_id: uuid.UUID, actor_id: uu
         # Build price fields keyed by lowercase price list name + "_price", carried in the
         # item.created payload so each price lands on the item as it is created.
         price_fields = {
-            f"{pl_name.lower()}_price": float(pv)
+            f"{pl_name.lower()}_price": to_float(pv)
             for pl_name, pv in prices.items()
             if pv is not None
         }

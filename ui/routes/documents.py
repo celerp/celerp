@@ -1748,7 +1748,7 @@ async def _po_line_suggestions(token: str, doc: dict) -> dict[str, str]:
             continue
         factor = float(item.get("purchase_conversion_factor") or 1) or 1
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
-        q = _to_purchase_qty(float(sv), factor, unit_decimals(pu, unit_map))
+        q = _to_purchase_qty(to_float(sv), factor, unit_decimals(pu, unit_map))
         if q:
             out[eid] = f"{q:g}"
     return out
@@ -6321,7 +6321,7 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
     account shows its 'CODE Name' label."""
     col = _WRITEOFF_COL_CLASS[field]
     if field == "qty_out":
-        return Td(f"{float(value):g}" if value is not None else "--", cls=f"cell--number {col}")
+        return Td(f"{to_float(value):g}" if value is not None else "--", cls=f"cell--number {col}")
     if field == "account":
         disp = (acct_labels or {}).get(value, value) if value else None
         return Td(str(disp) if disp else "--", cls=col)
@@ -6649,7 +6649,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
             Td(p_ref or EMPTY, *[Div(t("documents.dispute_status", status=t(dispute_status_key(d))),
                                      cls="text-muted small") for d in (p.get("disputes") or {}).values()]),
             Td(fmt_money(p_amount, currency),
-               Div(t("documents.refunded_amount", amount=fmt_money(float(p["refunded"]), currency)), cls="text-muted small")
+               Div(t("documents.refunded_amount", amount=fmt_money(to_float(p["refunded"]), currency)), cls="text-muted small")
                if p.get("refunded") else "", cls="cell--number"),
             void_cell,
             cls=row_cls,
@@ -7159,7 +7159,7 @@ def _return_lot_picker(li: dict, i: int, unit_map: dict, meta: dict) -> FT | Non
     esc = "if(event.key==='Escape'){this.blur();event.preventDefault();}"
 
     def measure(value, unit_label: str = "") -> str:
-        return "--" if value is None else f"{float(value):g} {unit_label}".strip()
+        return "--" if value is None else f"{to_float(value):g} {unit_label}".strip()
 
     rows = []
     for j, lot in enumerate(lots):
@@ -7561,7 +7561,7 @@ def _fixed_amounts_text(amounts: dict | None, currency: str) -> str:
     -$100.00", leaving out the ones that are zero; a discount reads as taken off."""
     parts = []
     for key, label in _FIXED_AMOUNT_LABELS:
-        amount = float((amounts or {}).get(key) or 0)
+        amount = to_float((amounts or {}).get(key) or 0)
         if abs(amount) > 0.005:
             parts.append(f"{t(label)} {fmt_money(-amount if key == 'discount' else amount, currency)}")
     return ", ".join(parts)
@@ -7580,7 +7580,7 @@ def _memo_take_rows(doc: dict, currency: str) -> list:
                    for tk in takes)] if takes else []
         # None on a memo no draw can come from (draft, closed, void): nothing is still on it to bill.
         still = ([Div(Span(t("documents.memo_still_on_memo"), cls="total-label"),
-                      Span(fmt_money(float(fixed["still_on_memo"]), currency), id="doc-still-on-memo",
+                      Span(fmt_money(to_float(fixed["still_on_memo"]), currency), id="doc-still-on-memo",
                            cls="total-value"), cls="total-row"),
                   P(t("documents.memo_nothing_out_hint" if _nothing_out(doc) else "documents.memo_still_on_memo_hint"),
                     cls="form-hint total-hint")]
@@ -7657,7 +7657,7 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
         return Div(*binding, P(refusal_text(preview["problems"]), cls="cell-error"))
     taken = _fixed_amounts_text(preview.get("fixed_taken"), currency)
     total = to_float((preview.get("totals_after") or {}).get("total") or 0)
-    left = float(((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0)
+    left = to_float(((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0)
     return Div(*binding,
                P(t("documents.draw_takes_fixed", amounts=taken)) if taken else "",
                P(t("documents.draw_preview_totals", total=fmt_money(total, currency))),
@@ -11154,7 +11154,7 @@ async function celerpCsvImport(input, entityId) {
                 "originalCount": len(line_items),
                 "taxes": _taxes_list,
                 "cdp": currency_dp(currency),
-                "shipping": float(doc.get('shipping') or 0),
+                "shipping": to_float(doc.get('shipping') or 0),
                 "rdp": rate_dp(currency),
                 "docType": str(doc_type),
                 "docId": entity_id or '',
@@ -12145,7 +12145,7 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
         "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",
         "total": lambda: (f"{t('chip.total', lang)}: "
-                          f"{fmt_money(sum(float(v or 0) for v in (chips.get('total_by_status') or {}).values()), currency)}"),
+                          f"{fmt_money(sum(to_float(v or 0) for v in (chips.get('total_by_status') or {}).values()), currency)}"),
     }
     items = [Span(parts[k](), cls="doc-summary-item") for k in kinds]
     # Totals leave out documents that cannot be valued in the company currency; say how many

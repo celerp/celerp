@@ -1512,7 +1512,7 @@ def _num(value) -> float | None:
         number = money_number(value)
         return None if number is None else typed_float(str(number))
     try:
-        float(value)
+        to_float(value)
     except (TypeError, ValueError):
         return None
     return typed_float(str(value))

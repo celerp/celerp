@@ -23,6 +23,7 @@ import httpx
 import logging
 from ui.api_client import error_text
 from ui.i18n import t, get_lang, category_label
+from celerp.services.money import to_float
 
 try:
     from starlette.requests import Request
@@ -1087,7 +1088,7 @@ def _printable_label_sheet(
             return 8.0
         if ftype == "qr":
             return 11.0
-        pt = float(fs) if fs not in (None, "") else 7.0
+        pt = to_float(fs) if fs not in (None, "") else 7.0
         if ftype == "barcode_text" and fs in (None, ""):
             pt = BARCODE_TEXT_DEFAULT_PT
         return max(1.6, pt * _PT_MM * _AUTO_LEAD)
@@ -1110,7 +1111,7 @@ def _printable_label_sheet(
             # stack — matching the editor preview, which positions saved fields and auto-stacks the rest.
             x, y = f.get("x"), f.get("y")
             if x is not None and y is not None:
-                left_mm, top_mm = float(x), float(y)
+                left_mm, top_mm = to_float(x), to_float(y)
             else:
                 left_mm, top_mm = 2.0, auto_y
                 auto_y += _auto_step(ftype, f.get("fontSize"))
@@ -1125,7 +1126,7 @@ def _printable_label_sheet(
                 # default size made it as large as the data lines and ate the vertical
                 # space the label needs for actual content. Default small; an explicit
                 # per-field size still wins.
-                fs_pt = float(fs) if fs not in (None, "") else BARCODE_TEXT_DEFAULT_PT
+                fs_pt = to_float(fs) if fs not in (None, "") else BARCODE_TEXT_DEFAULT_PT
                 field_lines.append(Div(Span(str(val), cls="bc-human", style=f"font-size:{fs_pt}pt;"),
                                        cls="label-field label-field--barcode-text", style=pos))
             elif ftype == "qr":
@@ -1134,7 +1135,7 @@ def _printable_label_sheet(
                 # Honor the designer's per-field font size (points) when set; otherwise the
                 # label-item default applies, so existing labels look exactly as before.
                 fs = f.get("fontSize")
-                fs_style = f"font-size:{float(fs)}pt;" if fs not in (None, "") else ""
+                fs_style = f"font-size:{to_float(fs)}pt;" if fs not in (None, "") else ""
                 # The field model and the PDF renderer have always honoured `bold`;
                 # the printed sheet dropped it, so a field marked bold in the designer
                 # still printed regular. Emit it here too.

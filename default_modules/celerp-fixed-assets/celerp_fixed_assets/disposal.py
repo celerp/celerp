@@ -168,7 +168,7 @@ def _plan_asset(books: runs.Books, asset_id: str, asset: dict, cls: dict, moveme
                "amounts": {"cost": str(-gone_cost)}}
     diff, planned = owed(books, asset, [*movements, leaving], month, through)
     parted = planned.parted[-1] if planned is not None and share < 1 else Decimal(0)
-    depreciation = sum(diff.values(), Decimal(0))
+    depreciation = money_total(diff.values())
     if share == 1:
         gone_ad = to_decimal(asset.get(_AD)) + depreciation
     else:
@@ -296,7 +296,7 @@ async def dispose(session, company_id, user_id, body: dict, asset_ids: list[str]
                                      await asset_movements(session, company_id, asset_id), day, share, quantity,
                                      accounts(books)))
         currency = books.currency
-        totals = {k: money_text(sum((to_decimal(i["shown"][k]) for i in items), Decimal(0)), currency) for k in LEAVING}
+        totals = {k: money_text(money_total(to_decimal(i["shown"][k]) for i in items), currency) for k in LEAVING}
         shown = {"date": day, "reason": reason, "note": note, **totals, "assets": [i["shown"] for i in items],
                  "journals": [_journal_view(i["lines"], currency) for i in items]}
         basis = [[(i["asset"].get("version"), i["asset"].get("movement_count")) for i in items],

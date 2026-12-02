@@ -27,7 +27,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -58,6 +58,7 @@ from ui.routes.auth import auth_header, finish_sign_in
 from ui.routes.setup import browser_timezone_field, company_choice_script, setup_timezone
 from ui.streaming import ClosingStreamingResponse
 from ui.components.encode import html_response, safe_url
+from celerp.services.money import to_decimal
 
 SCAN_COOKIE = "celerp_migration_scan"
 SCAN_TTL_SECONDS = 3600
@@ -1906,7 +1907,7 @@ def _figure(row: dict, column: str) -> str:
     from celerp.importers.schema import COUNTED_MEASURES
 
     try:
-        value = Decimal(str(row.get(column)))
+        value = to_decimal(row.get(column))
     except (InvalidOperation, ValueError):
         return EMPTY
     if not value.is_finite():

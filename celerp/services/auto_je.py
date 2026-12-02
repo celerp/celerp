@@ -738,7 +738,7 @@ def _income_lines(settings: dict, allocations: dict | None, incomes: dict[str, s
         code = share.setdefault("account", incomes.get(index, default))
         if index in incomes and code != default:
             own[code] = own.get(code, _Dec(0)) + to_decimal(share["base"])
-    rest = to_decimal(revenue) - sum(own.values(), _Dec(0))
+    rest = to_decimal(revenue) - money_total(own.values())
     lines = [_line(default, R.SALES_REVENUE, credit=to_stored_float(rest))] if rest else []
     return lines + [_line(code, R.DEFERRED_REVENUE, credit=to_stored_float(amount)) if code == deferred
                     else _revenue_line(settings, code, credit=to_stored_float(amount)) for code, amount in own.items()]
@@ -767,8 +767,8 @@ def _stamp_gifts(entries: list[dict], bases: list, gifted: list, currency: str) 
     an item's category, the gift setting or a category's account never moves one already posted."""
     out, out_bases = [], []
     for entry, behind, gift in zip(entries, bases, gifted):
-        weight = sum((to_decimal(w) for w in (gift or {}).values()), _Dec(0))
-        whole = sum((to_decimal(w) for w in behind.values()), _Dec(0)) if isinstance(behind, dict) else _Dec(0)
+        weight = money_total(to_decimal(w) for w in (gift or {}).values())
+        whole = money_total(to_decimal(w) for w in behind.values()) if isinstance(behind, dict) else _Dec(0)
         if not weight or not whole:
             out.append({**entry, "gift": False})
             out_bases.append(behind)
@@ -922,7 +922,7 @@ def _revenue_shares(revenue, sold_on: list[tuple[str, _Dec]], currency: str) -> 
     net = money_total(amount for _, amount in sold_on)
     if not debited or net <= 0:
         return list(zip([c for c, _ in credited], allocate_pro_rata(revenue, [a for _, a in credited], currency)))
-    gross = round_money(to_decimal(revenue) * sum((a for _, a in credited), _Dec(0)) / net, currency)
+    gross = round_money(to_decimal(revenue) * money_total(a for _, a in credited) / net, currency)
     back = gross - round_money(revenue, currency)
     return [*zip([c for c, _ in credited], allocate_pro_rata(gross, [a for _, a in credited], currency)),
             *zip([c for c, _ in debited], (-share for share in allocate_pro_rata(back, [a for _, a in debited], currency)))]
@@ -1021,7 +1021,7 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
               if int(i) + 1 not in on_code and not doc["line_items"][int(i)].get("asset_id")}
     credits: dict[str, tuple[list[dict], dict]] = {}
     if sold_on or weights:
-        rest = to_decimal(revenue) - sum(linked.values(), _Dec(0))
+        rest = to_decimal(revenue) - money_total(linked.values())
         shares: dict[str, _Dec] = dict(linked)
         for code, share in (_revenue_shares(rest, [*sold_on, *weights], base_currency) if rest else []):
             shares[code] = shares.get(code, _Dec(0)) + share
@@ -1980,7 +1980,7 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
     are read from the receipt and not from the whole order."""
     currency = await company_currency(session, company_id)
     rounded = {key: round_money(sum(by_line.values()), currency) for key, by_line in debits.items()}
-    total = sum(rounded.values(), _Dec(0))
+    total = money_total(rounded.values())
     if total <= 0:
         return
     settings = await current_settings(session, company_id)
@@ -2224,13 +2224,13 @@ async def create_for_landed_capitalisation(
     """
     currency = await company_currency(session, company_id)
     credits = {kind: round_money(amt or 0, currency) for kind, amt in landed_by_kind.items()}
-    total = sum(credits.values(), _Dec(0))  # the debit is the sum of the rounded credits
+    total = money_total(credits.values())  # the debit is the sum of the rounded credits
     if total <= 0:
         return
     settings = await current_settings(session, company_id)
     spent = {role: round_money(amount, currency) for role, amount in (expensed or {}).items()}
     spent = {role: amount for role, amount in spent.items() if amount}
-    held = total - sum(spent.values(), _Dec(0))
+    held = total - money_total(spent.values())
     if spent and not any(v > 0 for v in landed_by_account.values()):
         # Nothing left on hand: the unit of rounding goes with what was expensed.
         largest = max(spent, key=lambda r: (spent[r], r.value))
@@ -2282,7 +2282,7 @@ def _base_debits(parts: list[tuple[object, _Dec]], base_total: float, rate, base
     debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
     goods = [i for i, (part, _) in enumerate(parts) if isinstance(part, int)] or range(len(debits))
     largest = max(goods, key=lambda i: debits[i])
-    debits[largest] += to_decimal(base_total) - sum(debits, _Dec(0))
+    debits[largest] += to_decimal(base_total) - money_total(debits)
     return debits
 
 
@@ -2294,7 +2294,7 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
         return {}
     rate = require_doc_rate(doc, base_currency)
     total_d = round_money(doc.get("total", 0) or 0, doc.get("currency", "USD"))
-    if sum((a for _, a in parts), _Dec(0)) == total_d:
+    if money_total(a for _, a in parts) == total_d:
         debits = _base_debits(parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
     else:  # a bill that does not add up is refused at finalize; each line converts on its own
         debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
@@ -2311,7 +2311,7 @@ def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
     gross = [max(require_line_amount(li, currency), _Dec(0)) for li in items]
-    goods = sum(gross, _Dec(0))
+    goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)
     discount = (goods + tax + round_money(doc.get("shipping", 0) or 0, currency)
                 - round_money(doc.get("total", 0) or 0, currency))
@@ -2320,8 +2320,8 @@ def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
     taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes"))), currency)
              for li in items]
     net = [g - d for g, d in zip(gross, discounts)]
-    rest = tax - sum(taxes, _Dec(0))
-    if rest and sum(net, _Dec(0)) > 0:
+    rest = tax - money_total(taxes)
+    if rest and money_total(net) > 0:
         taxes = [t + share for t, share in zip(taxes, allocate_pro_rata(rest, net, currency))]
     return list(zip(gross, discounts, taxes))
 
@@ -2432,7 +2432,7 @@ async def create_for_supplier_return(
     rounded = {key: round_money(billed[key] or 0, currency) for key in goods}
     revalued = {key: round_money(amount or 0, currency) - rounded[key] for key, amount in goods.items()}
     revalued = {key: change for key, change in revalued.items() if change}
-    change = sum(revalued.values(), _Dec(0))
+    change = money_total(revalued.values())
     gain_d, loss_d = round_money(gain, currency), round_money(loss, currency)
     # Debits to stock gains and stock shrinkage that balance the goods leaving at what they carried.
     held = _return_difference(gain_d, change - gain_d + loss_d, -loss_d)
@@ -2475,8 +2475,8 @@ async def create_for_supplier_return(
         payable = round_money(charges.settles["payable"], currency) - earlier[R.PAYABLE.value]
         tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
-        settled = _return_difference(_Dec(0), sum(credits.values(), _Dec(0)) - (payable - tax_d + exchanged))
-    goods_d = sum(credits.values(), _Dec(0)) - sum(settled.values(), _Dec(0))
+        settled = _return_difference(_Dec(0), money_total(credits.values()) - (payable - tax_d + exchanged))
+    goods_d = money_total(credits.values()) - money_total(settled.values())
     payable_d = goods_d + tax_d
     taken = round_money(payable_d / charges.rate, charges.currency)
     if charges.settles is not None:
@@ -2509,7 +2509,7 @@ async def create_for_supplier_return(
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     landed = {code: round_money(v, currency) for code, v in sorted(landed_by_account.items())}
-    landed_total = sum(landed.values(), _Dec(0))
+    landed_total = money_total(landed.values())
     if any(landed.values()):
         acc = await resolve_many(session, company_id, [R.STOCK_SHRINKAGE])
         entries = [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=to_stored_float(max(landed_total, _Dec(0))),
@@ -2560,7 +2560,7 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     back = {key: amount for key, amount in back.items() if amount}
     if not back or payable is None:
         return
-    total = sum(back.values(), _Dec(0))
+    total = money_total(back.values())
     ap = {**payable, "debit": to_stored_float(max(-total, _Dec(0))), "credit": to_stored_float(max(total, _Dec(0)))}
     await _emit_auto_posted_je(
         session,
@@ -2704,7 +2704,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         parts = [(R.GENERAL_EXPENSE, total_d)]
     # The line index each debit comes from (None for tax, shipping and a bill with no lines).
     sources: list[int | None] = [part if isinstance(part, int) else None for part, _ in parts]
-    if sum((a for _, a in lines), _Dec(0)) != total_d:
+    if money_total(a for _, a in lines) != total_d:
         raise UnbalancedJournalEntry("error.bill_lines_mismatch", doc_id=doc_id, total=str(total_d),
                                      currency=currency)
 
@@ -3414,7 +3414,7 @@ def _cogs_lines(settings: dict, cogs_code: str, by_account: dict[str, float], cu
     the COGS line is their sum, so the entry balances once rounded."""
     amounts = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
     amounts = {code: a for code, a in amounts.items() if a != 0}
-    total = sum(amounts.values(), _Dec(0))
+    total = money_total(amounts.values())
     lines = []
     if total != 0:
         lines.append(_line(cogs_code, R.COGS, debit=max(total, _Dec(0)), credit=max(-total, _Dec(0))))
@@ -3699,7 +3699,7 @@ async def create_for_merge_reclassification(
     if not reclass.moves:
         return
     settings = await current_settings(session, company_id)
-    total = sum(reclass.moves.values(), _Dec(0))
+    total = money_total(reclass.moves.values())
     lines = []
     if total != 0:
         lines.append(_lot_line(settings, reclass.destination, debit=to_stored_float(max(total, _Dec(0))),
@@ -4396,7 +4396,7 @@ async def unshipped_claims(session, company_id, *, exclude: str | None = None,
                     if costed:
                         key = key or await _allocated_lot_key(session, company_id, lot, books, doc_id)
                     taken.append((member.entity_id, qty, key, to_decimal(qty) * to_decimal(lot.get("unit_cost")),
-                                  float(value)))
+                                  to_float(value)))
             # A lot set aside at no cost still holds its claim: the goods move with it
             # when another invoice ships them, at a cost of nothing.
             for key in dict.fromkeys(t[2] for t in taken):
@@ -4977,7 +4977,7 @@ async def create_for_doc_cogs_adjustment(
         ts=ts,
         entries=entries,
         metadata_={
-            "trigger": trigger, "doc_id": doc_id, "cogs_delta": to_stored_float(sum(rounded.values(), _Dec(0))),
+            "trigger": trigger, "doc_id": doc_id, "cogs_delta": to_stored_float(money_total(rounded.values())),
             **(context or {}),
         },
     )
@@ -5324,7 +5324,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     if not left:
         return
     settings = await current_settings(session, company_id)
-    total = sum(left.values(), _Dec(0))
+    total = money_total(left.values())
     shrinkage = total
     if sent_back is not None and total > 0:
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
@@ -5474,7 +5474,7 @@ async def create_for_audit_adjustment(
     currency = await company_currency(session, company_id)
     lost = {code: round_money(v, currency) for code, v in sorted(shrinkage.items())}
     gained = {code: round_money(v, currency) for code, v in sorted(overage.items())}
-    shrink_d, over_d = sum(lost.values(), _Dec(0)), sum(gained.values(), _Dec(0))
+    shrink_d, over_d = money_total(lost.values()), money_total(gained.values())
     if not (shrink_d > 0 or over_d > 0):
         return
     acc = await resolve_many(session, company_id, [

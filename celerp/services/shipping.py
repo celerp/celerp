@@ -11,6 +11,7 @@ declared here so no surface can drift.
 from __future__ import annotations
 
 from celerp.services.list_behavior import DRAFT
+from celerp.services.money import to_float
 
 SHIPPING_LIST_TYPE = "shipping_doc"
 
@@ -56,7 +57,7 @@ def line_gross_weight(line: dict, item_state: dict, qty_is_weight: bool) -> tupl
         return None, ""
     try:
         qty = float(line.get("quantity") or 0)
-        return (float(per_unit) * qty) or None, str(item_state.get("gross_weight_unit") or "")
+        return (to_float(per_unit) * qty) or None, str(item_state.get("gross_weight_unit") or "")
     except (TypeError, ValueError):
         return None, ""
 

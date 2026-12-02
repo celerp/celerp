@@ -2564,7 +2564,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return cell
             paired = virtual_fields[field].get("paired_with", "")
             try:
-                total = float(item.get(paired) or 0) * float(item.get("quantity") or 0)
+                total = to_float(item.get(paired) or 0) * float(item.get("quantity") or 0)
                 display_val = f"{total:.2f}" if total != 0 else ""
             except (ValueError, TypeError):
                 display_val = ""
@@ -3887,7 +3887,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
         child_sku = await _next_transform_sku(token, item.get("sku", ""))
 
-        fmt = lambda v, d=2: f"{float(v):.{d}f}" if v is not None else ""
+        fmt = lambda v, d=2: f"{to_float(v):.{d}f}" if v is not None else ""
 
         unit_select = Select(
             *[Option(display_unit(u), value=u, selected=(u == parent_sell_by)) for u in unit_names],
@@ -6546,7 +6546,7 @@ _LABOR_RATE_KINDS = frozenset({"hourly", "daily"})
 def _num_field(v) -> float:
     """Parse a numeric add-row field; blank/invalid -> 0.0 (deterministic, no guessing)."""
     try:
-        return float(str(v).strip() or 0)
+        return to_float(str(v).strip() or 0)
     except (TypeError, ValueError):
         return 0.0
 
@@ -7810,7 +7810,7 @@ def _pricing_form(entity_id: str, item: dict, price_lists: list[dict], currency:
             for pl in derived_lists:
                 s = t("inventory.derived_price_sentence", name=price_list_label(pl.get('name', '')), base=base_label, mult=f"{float(pl['multiplier']):g}")
                 if pl.get("rounding") is not None:
-                    s += t("inventory.rounded_to_nearest", value=f"{float(pl['rounding']):g}")
+                    s += t("inventory.rounded_to_nearest", value=f"{to_float(pl['rounding']):g}")
                 sentences.append(s)
             note = ". ".join(sentences) + t("inventory.derived_prices_suffix")
         elif pricing_fields and any(price_key(pl.get("name", "")) not in schema_editable for pl in sell_lists):

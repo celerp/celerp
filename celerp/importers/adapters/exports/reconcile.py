@@ -24,7 +24,7 @@ from celerp.importers.schema import (
     ReconciliationExpectations,
     ReconciliationMeasure as M,
 )
-from celerp.services.money import round_money
+from celerp.services.money import round_money, money_total
 
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
 # Document types Celerp carries as a journal on the document they apply to, not as documents.
@@ -45,7 +45,7 @@ def _native_balance(ledger: Ledger, code: str, currency: str) -> Decimal | None:
     postings = [p for p in ledger.postings if p.account == code]
     if any(p.currency != currency for p in postings):
         return None
-    return sum((p.native for p in postings), ZERO)
+    return money_total(p.native for p in postings)
 
 
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
@@ -60,7 +60,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
     end = book.trial_balances[max(book.trial_balances)] if book.trial_balances else {}
-    add(M.DEBITS_EQUAL_CREDITS, "", base, sum(end.values(), ZERO))
+    add(M.DEBITS_EQUAL_CREDITS, "", base, money_total(end.values()))
     for code, account in sorted(book.accounts.items()):
         balance = end.get(code, ZERO)
         credit = account.account_type in CREDIT_TYPES
@@ -111,8 +111,8 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1
         if doc.status == "posted":
             owed.append(doc)
-    ar = sum((end.get(code, ZERO) for code in book.control("receivable")), ZERO)
-    ap = sum((end.get(code, ZERO) for code in book.control("payable")), ZERO)
+    ar = money_total(end.get(code, ZERO) for code in book.control("receivable"))
+    ap = money_total(end.get(code, ZERO) for code in book.control("payable"))
     add(M.AR_DOCUMENT_RESIDUAL, "", base, ar - open_side[True])
     add(M.AP_DOCUMENT_RESIDUAL, "", base, ap + open_side[False])
     for (doc_type, currency), count in sorted(counts.items()):

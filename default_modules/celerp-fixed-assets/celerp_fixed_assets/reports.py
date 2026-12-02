@@ -70,7 +70,7 @@ def _charge(mv: dict) -> Decimal:
     """The depreciation a movement charged: what it says it charged per month, or all of
     its accumulated depreciation for a run or a depreciation entry."""
     if mv.get("periods") is not None:
-        return sum((to_decimal(a) for a in mv["periods"].values()), _ZERO)
+        return money_total(to_decimal(a) for a in mv["periods"].values())
     if mv.get("operation") in ("depreciation", "run"):
         return to_decimal((mv.get("amounts") or {}).get("accumulated_depreciation"))
     return _ZERO
@@ -95,9 +95,9 @@ def _roll(movements: list[dict], start: str, end: str) -> dict[str, Decimal]:
         out["depreciation_charge"] += charge
         out["depreciation_disposals" if _COST_COLUMNS.get(op) == "disposals" else "depreciation_other"] += ad - charge
         out["impairment_disposals" if _COST_COLUMNS.get(op) == "disposals" else "impairment_charge"] += ai
-    out["cost_closing"] = sum((out[k] for k in COST_COLUMNS[:-1]), _ZERO)
-    out["depreciation_closing"] = sum((out[k] for k in DEPRECIATION_COLUMNS[:-1]), _ZERO)
-    out["impairment_closing"] = sum((out[k] for k in IMPAIRMENT_COLUMNS[:-1]), _ZERO)
+    out["cost_closing"] = money_total(out[k] for k in COST_COLUMNS[:-1])
+    out["depreciation_closing"] = money_total(out[k] for k in DEPRECIATION_COLUMNS[:-1])
+    out["impairment_closing"] = money_total(out[k] for k in IMPAIRMENT_COLUMNS[:-1])
     out["nbv_opening"] = out["cost_opening"] - out["depreciation_opening"] - out["impairment_opening"]
     out["nbv_closing"] = out["cost_closing"] - out["depreciation_closing"] - out["impairment_closing"]
     return out
@@ -161,7 +161,7 @@ async def schedule(session, company_id, date_from, date_to) -> dict:
                 group["figures"][k] += figures[k]
             group["assets"].append({"id": asset_id, "number": asset.get("number"), "name": asset.get("name"),
                                     **_shown(figures, currency)})
-    totals = {k: sum((g["figures"][k] for g in groups.values()), _ZERO) for k in FIGURES}
+    totals = {k: money_total(g["figures"][k] for g in groups.values()) for k in FIGURES}
     rows = sorted(groups.values(), key=lambda g: g["name"] or "")
     return {"date_from": start.isoformat(), "date_to": end.isoformat(), "currency": currency,
             "classes": [{"id": g["id"], "name": g["name"], **_shown(g["figures"], currency), "assets": g["assets"]}
@@ -220,7 +220,7 @@ async def depreciation(session, company_id, date_from, date_to) -> dict:
             "months": [{**m, "posted": money_text(m["posted"], currency), "forecast": money_text(m["forecast"], currency)}
                        for m in rows],
             "caught_up": [{**a, "amount": money_text(a["amount"], currency)} for a in owing],
-            "totals": {"posted": money_text(sum((m["posted"] for m in rows), _ZERO), currency),
+            "totals": {"posted": money_text(money_total(m["posted"] for m in rows), currency),
                        "caught_up_next_run": money_text(behind, currency),
                        "forecast": money_text(sum((m["forecast"] for m in rows), behind), currency)}}
 
@@ -289,7 +289,7 @@ async def book_tax(session, company_id, regime_key: str, year) -> dict:
     rows = []
     for line in _tax_lines(book):
         assets = line.get("assets") or [line["asset_id"]]
-        book_value = sum((carrying.get(a, _ZERO) for a in assets), _ZERO)
+        book_value = money_total(carrying.get(a, _ZERO) for a in assets)
         tax_value = to_decimal(line["closing"])
         row = {"key": line.get("number") or line["key"], "name": line.get("name"),
                "category_label": line.get("category_label"), "book_carrying": money_text(book_value, currency),
@@ -299,7 +299,7 @@ async def book_tax(session, company_id, regime_key: str, year) -> dict:
             row["deferred_tax"] = money_text(regime.deferred_tax(DeferredTaxInputs(
                 year=book["year"], book_carrying=book_value, tax_written_down_value=tax_value)).amount, currency)
         rows.append(row)
-    totals = {k: money_text(sum((to_decimal(r[k]) for r in rows), _ZERO), currency)
+    totals = {k: money_text(money_total(to_decimal(r[k]) for r in rows), currency)
               for k in ("book_carrying", "tax_written_down_value", "difference", "deferred_tax")
               if book["deferred_tax"] or k != "deferred_tax"}
     return {**{k: book[k] for k in ("regime", "label", "basis", "year", "start", "end", "status", "read_only",

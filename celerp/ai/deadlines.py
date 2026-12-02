@@ -23,6 +23,7 @@ import httpx
 
 from celerp.gateway.state import RELAY_CONNECT_ATTEMPTS, RELAY_CONNECT_TIMEOUT_S, relay_http_url
 from celerp.services.cloud_entitlement import RELAY_ENTITLEMENT_TIMEOUT
+from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +142,7 @@ def parse_limits(body: dict) -> Limits:
     values = {f: body[f] for f in _FIELDS}
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in values.values()):
         raise ValueError("The AI service's limits are not numbers.")
-    return Limits(**{f: float(v) for f, v in values.items() if f in _HEADER_FIELDS},
+    return Limits(**{f: to_float(v) for f, v in values.items() if f in _HEADER_FIELDS},
                   max_body_bytes=int(values["max_body_bytes"]), max_tokens=int(values["max_tokens"]))
 
 
@@ -182,7 +183,7 @@ def note_header(value: str | None) -> None:
     if value is None or _held is None:
         return
     try:
-        published = tuple(float(v) for v in value.split(","))
+        published = tuple(to_float(v) for v in value.split(","))
     except ValueError:
         return
     if published != tuple(getattr(_held, f) for f in _HEADER_FIELDS):

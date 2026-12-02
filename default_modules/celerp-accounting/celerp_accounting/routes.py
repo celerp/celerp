@@ -1381,8 +1381,8 @@ async def _journal_payload(
             lines.append({
                 "account": code,
                 "name": account_names.get(code, code),
-                "debit": float(amounts[0]),
-                "credit": float(amounts[1]),
+                "debit": to_float(amounts[0]),
+                "credit": to_float(amounts[1]),
                 # Present only on a foreign-currency line. A base-currency line
                 # carries None, which the view renders as an empty cell rather
                 # than a guessed figure.
@@ -1598,7 +1598,7 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
     posted = (round_money(money_total(b["cost"] for b in booked), base) if booked
               else _doc_net_posted(doc, base))
     amounts = [d["amount"] for d in doc_lines]
-    residual = posted - sum(amounts, Decimal(0))
+    residual = posted - money_total(amounts)
     rounding_room = (Decimal(10) ** -currency_dp(base)) * len(doc_lines)
     if posted > 0 and abs(residual) <= rounding_room:
         for i, line in enumerate(lines):
@@ -2103,8 +2103,8 @@ async def account_ledger(
                 "doc_id": ref.get("doc_id"),
                 "doc_ref": ref.get("doc_ref"),
                 "contact_id": line_contact,
-                "debit": float(amounts[0]),
-                "credit": float(amounts[1]),
+                "debit": to_float(amounts[0]),
+                "credit": to_float(amounts[1]),
             })
 
     # Sort chronologically for running balance
@@ -2265,7 +2265,7 @@ async def general_ledger(
             if include_lines:
                 detail.setdefault(code, []).append({
                     "date": ts, "je_id": je_id, "memo": state.get("memo", ""),
-                    "debit": float(d), "credit": float(c),
+                    "debit": to_float(d), "credit": to_float(c),
                 })
                 detail_jes.add(je_id)
 
@@ -2456,7 +2456,7 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
     amount in base) per document the check expects. The difference is ledger - expected,
     matched within half a base minor unit per foreign-currency document (each conversion
     rounds once), exactly for the rest."""
-    expected = sum((b for _, _, b in documents), Decimal(0))
+    expected = money_total(b for _, _, b in documents)
     difference = round_money(ledger - expected, base)
     foreign = sum(1 for h, _, _ in documents if h.currency != base)
     tolerance = Decimal(foreign) * Decimal("0.5") * Decimal(10) ** -currency_dp(base)
@@ -2473,11 +2473,11 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
         "tolerance": float(tolerance),
         "matches": abs(difference) <= tolerance,
         "by_account": by_account,
-        "by_currency": {cur: float(v) for cur, v in sorted(by_currency.items())},
+        "by_currency": {cur: to_float(v) for cur, v in sorted(by_currency.items())},
         "documents": [{
             "doc_id": h.doc_id, "doc_type": h.doc_type, "number": h.doc_number, "date": h.date,
             "currency": h.currency, "amount": None if amount is None else to_float(amount),
-            "base_amount": float(b), "status": statuses.get(h.doc_id, ""),
+            "base_amount": to_float(b), "status": statuses.get(h.doc_id, ""),
         } for h, amount, b in sorted(documents, key=lambda d: (d[0].date, d[0].doc_number), reverse=True)],
     }
 
@@ -2532,7 +2532,7 @@ async def opening_tie_out(
         select(Projection).where(Projection.company_id == company_id, Projection.entity_id.in_(ids))
     )).scalars()} if ids else {}
     of = {key: [h for h in held if h.doc_type in types] for key, types in _TIE_OUT_CHECKS}
-    expected_goods = {code: sum((h.goods_by_account.get(code, Decimal(0)) for h in of["goods"]), Decimal(0))
+    expected_goods = {code: money_total(h.goods_by_account.get(code, Decimal(0)) for h in of["goods"])
                       for code in sorted(goods_accounts)}
     by_account = [{
         "account": code,
@@ -2541,13 +2541,13 @@ async def opening_tie_out(
         "difference": float(round_money(ledger_goods[code] - expected_goods[code], base)),
     } for code in sorted(goods_accounts)]
     # Goods are only ever booked in base, so a goods document has no amount in its own currency.
-    goods = [(h, None, sum(h.goods_by_account.values(), Decimal(0))) for h in of["goods"] if h.goods_by_account]
+    goods = [(h, None, money_total(h.goods_by_account.values())) for h in of["goods"] if h.goods_by_account]
 
     def owed(key: str) -> list[tuple]:
         return [(h, h.amount, h.base_amount) for h in of[key]]
 
     return {"as_of": as_of, "base_currency": base, "checks": [
-        _tie_out_check("goods", sum(ledger_goods.values(), Decimal(0)), goods, base, statuses, by_account),
+        _tie_out_check("goods", money_total(ledger_goods.values()), goods, base, statuses, by_account),
         _tie_out_check("payables", payable, owed("payables"), base, statuses),
         _tie_out_check("receivables", receivable, owed("receivables"), base, statuses),
     ]}
@@ -2624,8 +2624,8 @@ async def statement_of_account(
                 "doc_id": ref.get("doc_id"),
                 "doc_ref": ref.get("doc_ref") or state.get("memo", ""),
                 "kind": _statement_kind(ref),
-                "debit": float(amounts[0]),
-                "credit": float(amounts[1]),
+                "debit": to_float(amounts[0]),
+                "credit": to_float(amounts[1]),
                 "_net": amounts[0] - amounts[1],
             }))
 
@@ -2922,7 +2922,7 @@ def _moves_on_bank(lines: list[dict], read, base: str) -> list[dict]:
     books' figures add up to."""
     unread = [line for line in lines if read(line) is None]
     if (unread and not any(_carries_foreign_amount(line, base) for line in unread)
-            and sum((d - c for d, c in map(_line_amounts, unread)), Decimal(0)) == 0):
+            and money_total(d - c for d, c in map(_line_amounts, unread)) == 0):
         return [line for line in lines if read(line) is not None]
     return lines
 
@@ -3578,8 +3578,8 @@ def _bank_entries(bank: BankAccount, base: str, rate: Decimal | None, offsets: l
         for fund, rows in by_fund.items()
         for line in (
             _money_line({"account": bank.chart_account_code, **({"fund_id": fund} if fund else {})},
-                        bank.currency, rate, sum((p for _, p, _ in rows), Decimal(0)),
-                        sum((b for _, _, b in rows), Decimal(0)), debit=inflow),
+                        bank.currency, rate, money_total(p for _, p, _ in rows),
+                        money_total(b for _, _, b in rows), debit=inflow),
             *(_money_line(fields, bank.currency, rate, part, b, debit=not inflow) for fields, part, b in rows),
         )
     ]
@@ -3589,7 +3589,7 @@ def _shown_entry(entry: dict) -> dict:
     """An entry of ``_je_entries_for_account`` as a response shows it: its rounded amounts
     written as JSON numbers, once every decision on them is made; the exact ones stay inside."""
     return {**{k: v for k, v in entry.items() if k not in ("net", "stated_net")},
-            **{k: float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount") if entry.get(k) is not None}}
+            **{k: to_float(entry[k]) for k in ("debit", "credit", "amount", "stated_amount") if entry.get(k) is not None}}
 
 
 def entries_total(entries: list[dict], currency: str, key: str = "net") -> Decimal | None:
@@ -3777,7 +3777,7 @@ async def get_reconciliation(
         "all_entries": [_shown_entry(e) for e in all_entries],
         "unreconciled_entries": [_shown_entry(e) for e in unreconciled],
         "reconciled_entries": [_shown_entry(e) for e in reconciled],
-        "book_balance": None if book is None else float(book),
+        "book_balance": None if book is None else to_float(book),
         "matched_balance": None if balance is None else to_float(balance[0]),
         **_difference_fields(balance),
         **_review_fields(recon, bank, all_entries),
@@ -4279,13 +4279,13 @@ def _split_cash_movement(
     largest leg, ties broken by account code, so the same entry always splits the
     same way on replay.
     """
-    total = sum((abs(v) for _, v in contras), Decimal(0))
+    total = money_total(abs(v) for _, v in contras)
     if not contras or total == 0:
         return []
     out: list[tuple[str, Decimal]] = []
     for code, val in contras:
         out.append((code, round_money(cash_delta * (abs(val) / total), base)))
-    residual = cash_delta - sum((v for _, v in out), Decimal(0))
+    residual = cash_delta - money_total(v for _, v in out)
     if residual != 0:
         biggest = max(range(len(out)), key=lambda i: (abs(contras[i][1]), contras[i][0]))
         out[biggest] = (out[biggest][0], out[biggest][1] + residual)
@@ -4406,7 +4406,7 @@ async def cash_flow(
         for code, amount in sorted(non_cash_movement.items())
         if amount != 0
     ]
-    indirect_total = net_profit - sum(non_cash_movement.values(), Decimal(0))
+    indirect_total = net_profit - money_total(non_cash_movement.values())
 
     closing_cash = opening_cash + period_cash
     posted_ids = {je_id for je_id, _s, _t in posted}
@@ -4772,7 +4772,7 @@ async def _held_fund_lines(session: AsyncSession, company_id: uuid.UUID, items: 
     for fund, accounts in (await fund_account_balances(session, company_id)).items():
         for code, amount in accounts.items():
             normal = amount if _is_debit_normal(types.get(code, "unknown")) else -amount
-            by_account.setdefault(code, {})[fund or UNRESTRICTED] = float(normal)
+            by_account.setdefault(code, {})[fund or UNRESTRICTED] = to_float(normal)
     for item in held:
         item["fund_lines"] = [{"account": code, "balances": by_account.get(code, {}) if code else {}}
                               for code in held_accounts(item["fix"])]

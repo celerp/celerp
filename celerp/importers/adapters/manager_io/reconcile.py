@@ -109,7 +109,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
     balances = ledger.balances()
-    add(M.DEBITS_EQUAL_CREDITS, "", base, sum(balances.values(), ZERO))
+    add(M.DEBITS_EQUAL_CREDITS, "", base, money_total(balances.values()))
     party: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for p in ledger.postings:
         if p.account in (AR, AP) and p.contact:
@@ -124,7 +124,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         if account.control == "bank":
             add(M.BANK_CASH, key, base, balance, label, credit)
             # A posting's native amount is in the currency of the account it posts to.
-            native = sum((p.native for p in ledger.postings if p.account == key), ZERO)
+            native = money_total(p.native for p in ledger.postings if p.account == key)
             add(M.BANK_NATIVE, key, book.currency_code(account.currency),
                 native if book.is_foreign(account.currency) else balance, label)
     # The portion of a control balance not represented by currently open documents
@@ -144,10 +144,10 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             open_ap += outstanding
         elif doc.doc_type == "debit_note":
             open_ap -= outstanding
-    ar_control = sum((balances.get(a.key, ZERO) for a in book.accounts.values()
-                      if a.control == "receivable"), ZERO)
-    ap_control = sum((balances.get(a.key, ZERO) for a in book.accounts.values()
-                      if a.control == "payable"), ZERO)
+    ar_control = money_total(balances.get(a.key, ZERO) for a in book.accounts.values()
+                      if a.control == "receivable")
+    ap_control = money_total(balances.get(a.key, ZERO) for a in book.accounts.values()
+                      if a.control == "payable")
     add(M.AR_DOCUMENT_RESIDUAL, "", base, ar_control - open_ar)
     add(M.AP_DOCUMENT_RESIDUAL, "", base, ap_control + open_ap)
     for key, contact in sorted(book.contacts.items()):

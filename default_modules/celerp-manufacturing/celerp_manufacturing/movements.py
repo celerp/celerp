@@ -70,7 +70,7 @@ from celerp.services.lot_origin import (
     refuse_draft,
     value_moved,
 )
-from celerp.services.money import allocate_pro_rata, money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, round_money, to_decimal, to_stored_float, to_float
 from celerp.services.record_quantities import (EPS, extra_to_receive, main_receipts, outstanding_inputs, outstanding_output,
                                                run_name, run_outputs)
 from celerp.services.units import build_unit_map, get_company_units, require_moving_fits_units, validate_line_quantity
@@ -168,7 +168,7 @@ async def require_valid_extras(session: AsyncSession, company_id, lines: list[di
                 "manufacturing.err_coproduct_duplicate", item=name))
         seen.add(item_id)
     shares = [Decimal(str(line.get("cost_share") or 0)) for line in lines]
-    total = sum(shares, Decimal(0))
+    total = money_total(shares)
     if any(s < 0 or s >= 100 for s in shares) or total >= 100:
         raise HTTPException(status_code=http_status, detail=catalog_refusal(
             "manufacturing.err_cost_shares", total=f"{total.normalize():f}"))
@@ -547,7 +547,7 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         if op.books and values[item_id]:
             lot_account(s)
 
-    total = sum(values.values(), _ZERO)
+    total = money_total(values.values())
     wip_code = state.get("wip_account_code")
     if op.books and total:
         wip_code = await continue_role(op.session, op.company_id, AccountRole.WORK_IN_PROGRESS, wip_code)
@@ -564,7 +564,7 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
                           f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
             returned.append({**line, "value": str(value)})
             continue
-        landed = sum((to_decimal(v or 0) for v in (s.get("landed_costs") or {}).values()), Decimal(0))
+        landed = money_total(to_decimal(v or 0) for v in (s.get("landed_costs") or {}).values())
         target = befores[item_id] + value
         # The lot takes back exactly the value issued; whether its goods cost is known
         # follows the one top-up rule (topped_up_cost).
@@ -751,7 +751,7 @@ async def _extras_request(op: _Op, state: dict, sent: list[dict] | None, all_was
             sku = planned[line["item_id"]].get("sku") or line["item_id"]
             raise refuse(422, "extra_quantity", f"The quantity of {sku} received cannot be below zero.", sku=sku)
     entered = {line["item_id"]: line["quantity"] for line in merge_item_lines(sent)} if sent is not None else {}
-    out = [(item_id, float(entered[item_id]) if item_id in entered
+    out = [(item_id, to_float(entered[item_id]) if item_id in entered
             else 0.0 if all_wasted else extra_to_receive(state, item_id)) for item_id in planned]
     out = [(item_id, qty) for item_id, qty in out if qty > EPS]
     received = [dict(planned[item_id]) for item_id, _ in out]
@@ -767,7 +767,7 @@ def merge_item_lines(items: list[dict] | None) -> list[dict]:
     merged: dict[str, Decimal] = {}
     for line in items or []:
         merged[line["item_id"]] = merged.get(line["item_id"], _ZERO) + to_decimal(line["quantity"])
-    return [{"item_id": i, "quantity": float(q)} for i, q in sorted(merged.items())]
+    return [{"item_id": i, "quantity": to_float(q)} for i, q in sorted(merged.items())]
 
 
 # The closing details that list item lines.
@@ -926,7 +926,7 @@ def _output_shares(state: dict, live: list[dict], amount: Decimal, currency: str
     groups: dict[str | None, list[int]] = {}
     for i, r in enumerate(live):
         groups.setdefault(r.get("output_item_id"), []).append(i)
-    weights = [extras.get(g, _ZERO) if g else Decimal(100) - sum(extras.values(), _ZERO) for g in groups]
+    weights = [extras.get(g, _ZERO) if g else Decimal(100) - money_total(extras.values()) for g in groups]
     if not any(weights):
         if amount:
             raise refuse(409, "no_cost_share",
@@ -1304,7 +1304,7 @@ async def legacy_in_production(*, session: AsyncSession, company_id) -> Decimal:
     then: that much of the value is stock (on hand, or sold off the books), not production."""
     runs = {r.entity_id: r.state for r in await _open_runs(session, company_id) if (r.state or {}).get("wip_untracked")}
     facts = await consumed_facts(session, company_id, _ORDER_MARK, set(runs)) if runs else {}
-    total = sum((v for per in facts.values() for _, v in per.values()), _ZERO)
+    total = money_total(v for per in facts.values() for _, v in per.values())
     for order, state in sorted(runs.items()):
         total -= money_total(r["value"] for r in await legacy_output(session, company_id, order, state) or [])
     return total
@@ -1398,7 +1398,7 @@ async def _settle(session: AsyncSession, company_id) -> None:
         unresolved.update(dict.fromkeys((r.entity_id for r in unbooked), "books from elsewhere"))
         unbooked = []
 
-    writes = any(sum(per.values(), _ZERO) for per in plans.values()) or unbooked
+    writes = any(money_total(per.values()) for per in plans.values()) or unbooked
     if books and writes and not await period_open(session, company_id, base.day):
         raise _Retry
     wip_code = None
@@ -1410,7 +1410,7 @@ async def _settle(session: AsyncSession, company_id) -> None:
 
     for order, per in plans.items():
         op = dataclasses.replace(base, order_id=order)
-        total = sum(per.values(), _ZERO)
+        total = money_total(per.values())
         if source == "lots":
             await op.post("wip-opened", f"Materials already in production run {op.ref} when Celerp began tracking "
                           "their value", wip_code, total, {code: -v for code, v in per.items() if code})
@@ -1444,7 +1444,7 @@ async def _settle(session: AsyncSession, company_id) -> None:
             action_url=RECONCILE_PATH.format(order=order), priority="high",
             i18n={"title": "notice.mfg_reconcile_needed.title", "body": "notice.mfg_reconcile_needed.body",
                   "params": {"run": run, "reason": reason}})
-    booked = sorted([*(o for o, per in plans.items() if sum(per.values(), _ZERO)), *(r.entity_id for r in unbooked)])
+    booked = sorted([*(o for o, per in plans.items() if money_total(per.values())), *(r.entity_id for r in unbooked)])
     if books and booked:
         runs = ", ".join(run_name(rows[o].state) for o in booked)
         await notification_service.create(
@@ -1648,7 +1648,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
         missing = ", ".join([await sku(i) for i in sorted(set(needed) - set(values))])
         raise refuse(422, "reconcile_missing", f"Give the value of every component still in this run: "
                      f"{missing} has none.", items=missing)
-    total = sum(values.values(), _ZERO)
+    total = money_total(values.values())
 
     legacy = await legacy_output(session, company_id, order_id, run.state)
     if legacy is None:

@@ -658,7 +658,7 @@ def _general_ledger_view(data: dict, currency: str | None = None,
     totals = data.get("totals", {})
 
     def _num_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
+        v = to_float(val or 0)
         cls = "cell--number cell--negative" if v < 0 else "cell--number"
         formatted = fmt_money(v, currency)
         return Td(Strong(formatted) if strong else formatted, cls=cls)
@@ -755,7 +755,7 @@ def _soa_table(data: dict, currency: str | None = None,
         return fmt_money(val, currency) if val else ""
 
     def _bal_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
+        v = to_float(val or 0)
         cls = "cell--number cell--negative" if v < 0 else "cell--number"
         formatted = fmt_money(v, currency)
         return Td(Strong(formatted) if strong else formatted, cls=cls)

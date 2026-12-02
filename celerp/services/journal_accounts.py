@@ -56,6 +56,7 @@ from celerp.services.account_roles import (
     target_problems,
 )
 from celerp.services import peer_lines
+from celerp.services.money import money_total
 
 CHART_MODULE = "celerp-accounting"
 
@@ -199,7 +200,7 @@ def _line_amounts(line: Mapping, *, swapped: bool = False) -> tuple:
     sides = SIDES[::-1] if swapped else SIDES
     rate = line.get("fx_rate")
     return ((line.get("fx_currency") or "").upper(), None if rate is None else to_decimal(rate),
-            *(sum((to_decimal(leg.get(prefix + side) or 0) for leg in legs), Decimal(0))
+            *(money_total(to_decimal(leg.get(prefix + side) or 0) for leg in legs)
               for prefix in AMOUNT_PREFIXES for side in sides))
 
 
@@ -1016,10 +1017,10 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             by_entry = moved.setdefault(line.get("fund_id") or None, {})
             by_entry[entity_id] = by_entry.get(entity_id, Decimal(0)) + to_decimal(line.get("debit") or 0) \
                 - to_decimal(line.get("credit") or 0)
-    sign = 1 if sum((v for by_entry in moved.values() for v in by_entry.values()), Decimal(0)) >= 0 else -1
+    sign = 1 if money_total(v for by_entry in moved.values() for v in by_entry.values()) >= 0 else -1
     out = {}
     for fund, by_entry in moved.items():
-        amount = sign * sum(by_entry.values(), Decimal(0))
+        amount = sign * money_total(by_entry.values())
         if amount > 0:
             out[fund] = (amount, max(by_entry, key=lambda entity_id: (sign * by_entry[entity_id], entity_id)))
     return out
@@ -1079,13 +1080,13 @@ async def note_fund_lines(session: AsyncSession, company_id, *, doc_id: str, doc
     in_doc = {fund: round_money(open_ / doc_rate, currency) for fund, (open_, _) in doc_open.items()}
     in_note = {fund: round_money(open_ / note_rate, currency) for fund, (open_, _) in note_open.items()}
     applicable = {fund: min(in_doc.get(fund, Decimal(0)), open_) for fund, open_ in in_note.items()}
-    if amount > sum(applicable.values(), Decimal(0)):
+    if amount > money_total(applicable.values()):
         short = sorted(in_note, key=lambda f: (in_doc.get(f, Decimal(0)) >= in_note[f], f or ""))
         fund = short[0] if short else None
         funds = await funds_by_id(session, company_id)
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "posting.fund.note_exceeds_open", fund=fund_name(funds, fund),
-            open=str(in_doc.get(fund, Decimal(0))), applicable=str(sum(applicable.values(), Decimal(0))),
+            open=str(in_doc.get(fund, Decimal(0))), applicable=str(money_total(applicable.values())),
             currency=currency))
     shares = _shares_within(applicable, amount, currency)
     return [*copy_fund_split(doc_lines, shares, base, {fund: source for fund, (_, source) in doc_open.items()}),
@@ -1103,7 +1104,7 @@ def _fund_parts(amount: Decimal, weights: list, currency: str) -> list[Decimal]:
         return [amount]
     parts = allocate_pro_rata(amount, weights, currency)
     largest = max(range(len(parts)), key=lambda i: (abs(parts[i]), -i))
-    parts[largest] += amount - sum(parts, Decimal(0))
+    parts[largest] += amount - money_total(parts)
     return parts
 
 
@@ -1295,7 +1296,7 @@ async def _check_movement(session: AsyncSession, company_id, data: dict, entries
     for code, by_fund in delta.items():
         by_fund = {f: v for f, v in by_fund.items() if round_money(v, currency)}
         delta[code] = by_fund
-        if round_money(sum(by_fund.values(), Decimal(0)), currency):
+        if round_money(money_total(by_fund.values()), currency):
             raise _movement_template(funds, next(iter(by_fund), None))
 
     na, _ = fund_measures(entries, accounts, net_assets)
@@ -1367,7 +1368,7 @@ async def _release_backing(session: AsyncSession, company_id, data: dict, amount
             raise missing
         key = (str(item.get("je_id") or ""), item["line_index"])
         claims[key] = claims.get(key, Decimal(0)) + to_decimal(item.get("amount") or 0)
-    if any(v <= 0 for v in claims.values()) or round_money(sum(claims.values(), Decimal(0)) - amount, currency):
+    if any(v <= 0 for v in claims.values()) or round_money(money_total(claims.values()) - amount, currency):
         raise missing
 
     rows = await session.execute(select(Projection.entity_id, Projection.state).where(

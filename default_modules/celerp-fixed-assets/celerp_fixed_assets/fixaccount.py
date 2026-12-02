@@ -104,8 +104,8 @@ def _held(assets: list[tuple[str, dict]], field: str) -> Decimal:
     """What the class's assets hold on the account in ``field``, signed as the ledger holds it."""
     if field == "asset_account":
         return money_total(s.get("cost") for _, s in assets)
-    return -sum((to_decimal(s.get("accumulated_depreciation")) + to_decimal(s.get("accumulated_impairment"))
-                 for _, s in assets), Decimal(0))
+    return -money_total(to_decimal(s.get("accumulated_depreciation")) + to_decimal(s.get("accumulated_impairment"))
+                 for _, s in assets)
 
 
 async def refuse_stranding(session, company_id, class_id: str, cls: dict, changes: dict) -> None:

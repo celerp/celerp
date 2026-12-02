@@ -609,15 +609,15 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     memo_balance = to_float(inv.get("memo_out_value", 0) or 0)
     memo_count = int(items_on_memo)
 
-    ar_outstanding = float(sales.get("ar_outstanding", doc_summary.get("ar_outstanding", 0)) or 0)
-    ar_overdue = float(sales.get("ar_overdue", 0) or 0)
+    ar_outstanding = to_float(sales.get("ar_outstanding", doc_summary.get("ar_outstanding", 0)) or 0)
+    ar_overdue = to_float(sales.get("ar_overdue", 0) or 0)
     invoices_outstanding = int(sales.get("invoices_outstanding", 0) or 0)
     invoices_overdue = int(sales.get("invoices_overdue", 0) or 0)
-    revenue_mtd = float(sales.get("revenue_mtd", 0) or 0)
-    revenue_ytd = float(sales.get("revenue_ytd", 0) or 0)
+    revenue_mtd = to_float(sales.get("revenue_mtd", 0) or 0)
+    revenue_ytd = to_float(sales.get("revenue_ytd", 0) or 0)
 
     pending_pos = int(purch.get("pending_pos", purchasing.get("pending_pos", 0)) or 0)
-    ap_outstanding = float(purch.get("ap_outstanding", purchasing.get("ap_outstanding", 0)) or 0)
+    ap_outstanding = to_float(purch.get("ap_outstanding", purchasing.get("ap_outstanding", 0)) or 0)
 
     total_contacts = int(crm_data.get("total_contacts", 0) or 0)
     active_deals = int(crm_data.get("active_deals", 0) or 0)
@@ -1186,9 +1186,9 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
 
     # Open credits are negative, so a bucket can net below zero: any non-zero bucket is data.
     buckets = (ar_aging or {}).get("buckets", {})
-    ar_has_data = any(float(v or 0) != 0 for v in buckets.values())
+    ar_has_data = any(to_float(v or 0) != 0 for v in buckets.values())
     ar_labels = [t("reports.aging_current") if k == "current" else k for k in buckets] if ar_has_data else []
-    ar_data = [float(v) for v in buckets.values()] if ar_has_data else []
+    ar_data = [to_float(v) for v in buckets.values()] if ar_has_data else []
 
     # Category keys are schema slugs; chart them under the inventory tabs' display names.
     names = category_names or {}

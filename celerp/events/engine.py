@@ -37,6 +37,7 @@ from celerp.services.peer_lines import (
     keep_fund_choices, mark_journal, refuse_inbound,
 )
 from celerp.services.business_time import business_date_of
+from celerp.services.money import to_float
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -539,7 +540,7 @@ def _carved_by(carve: HeldLotCarve | None, entity_id: str, changed: dict) -> boo
         if part is None:
             if after is not None:
                 return False
-        elif after is None or abs(float(before or 0) - float(part) - float(after)) > 1e-9:
+        elif after is None or abs(to_float(before or 0) - to_float(part) - float(after)) > 1e-9:
             return False
     return True
 

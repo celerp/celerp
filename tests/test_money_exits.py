@@ -35,7 +35,9 @@ _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "perc
               "gb", "pieces", "width", "height", "dpi", "size", "step", "decimals", "dp", "page", "index", "idx",
               "version", "score", "progress", "elapsed", "duration", "bytes", "units", "factor", "multiplier",
               "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
-              "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng"}
+              "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng",
+              "counted", "cq", "onhand", "hand", "stock", "avail", "at", "expires", "mins", "tolerance", "scale", "dim",
+              "after", "every", "depth", "needed", "needs", "unlotted", "holds", "retry"}
 _EXITS = {"float", "to_float", "round"}
 _NUMERIC_SCALE = max(CURRENCY_DP.values())
 

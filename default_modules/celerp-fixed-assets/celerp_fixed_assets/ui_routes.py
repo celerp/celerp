@@ -242,7 +242,7 @@ def _money(value, currency: str | None) -> FT | str:
 
 def _known(value) -> Decimal | None:
     """An amount, or None when it is hidden or not worked out."""
-    return None if value in (None, "") else Decimal(str(value))
+    return None if value in (None, "") else to_decimal(value)
 
 
 def _signed_row(value, currency: str | None, up: str, down: str, either: str) -> tuple[str, FT]:
@@ -427,7 +427,7 @@ def _placement(result: dict, key: str) -> str:
 
 def _said(value, currency: str | None) -> str:
     """An amount inside a sentence: the money, or the hidden mark's word."""
-    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(float(value), currency)
+    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(to_float(value), currency)
 
 
 def _sale_effect(action: str, result: dict, currency: str) -> str | None:
@@ -1401,7 +1401,7 @@ def _movements_table(items: list[dict], currency: str) -> FT:
     if not items:
         return P(t("fixed_assets.no_movements"), cls="empty-state")
     columns = ["cost", "accumulated_depreciation"]
-    if any(Decimal(str((m.get("amounts") or {}).get("accumulated_impairment") or 0)) for m in items):
+    if any(to_decimal((m.get("amounts") or {}).get("accumulated_impairment") or 0) for m in items):
         columns.append("accumulated_impairment")
     by_id = {m["id"]: m for m in items if m.get("id")}
     rows = [Tr(Td(_text(m.get("posting_date"))), Td(_text(m.get("effective_date"))), Td(_movement_name(m, by_id)),
@@ -1442,7 +1442,7 @@ def _figures_card(asset: dict, class_name: str, currency: str) -> FT:
         rows.append((t("fixed_assets.next_review"), asset["review_due"]))
     money = [("cost", "fixed_assets.cost"), ("accumulated_depreciation", "fixed_assets.accumulated_depreciation"),
              ("accumulated_impairment", "fixed_assets.accumulated_impairment"), ("nbv", "fixed_assets.nbv")]
-    if float(asset.get("revaluation_surplus") or 0):
+    if to_float(asset.get("revaluation_surplus") or 0):
         money.append(("revaluation_surplus", "fixed_assets.revaluation_surplus"))
     return Div(
         H2(t("fixed_assets.figures"), cls="section-title"),

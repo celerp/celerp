@@ -213,7 +213,7 @@ def fmt_qty(value) -> str:
     if value is None:
         return ""
     try:
-        d = Decimal(str(value)).normalize()
+        d = to_decimal(value).normalize()
     except (InvalidOperation, ValueError, TypeError):
         return str(value)
     # "f" writes a normalized whole number (8E+1) in full (80), at any size.
@@ -992,7 +992,7 @@ def _delta_detail(data: dict) -> FT | None:
     if delta is None:
         return None
     try:
-        dv = float(delta)
+        dv = to_float(delta)
     except (TypeError, ValueError):
         return None
     if round(dv, 6) == 0:

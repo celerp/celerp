@@ -28,6 +28,7 @@ from celerp.config import settings
 from celerp.modules.license import PRICE_FIELDS
 from celerp.services import staged_downloads
 from ui.config import RELAY_URL
+from celerp.services.money import to_float
 
 CATALOG_SOURCES = (
     f"{RELAY_URL}/marketplace/catalog/v2",
@@ -88,7 +89,7 @@ def _clean(entry) -> dict | None:
         # bool is a subclass of int in Python: reject True/False so a stray
         # "price_monthly": true does not render as "$1/mo".
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-            out[field] = float(v)
+            out[field] = to_float(v)
     # Module dependencies: the ids of other modules this one needs. Same id
     # grammar as the module's own id, so a buyer sees what else a listing pulls
     # in before purchasing. Absent or empty drops the field (rendered "--").

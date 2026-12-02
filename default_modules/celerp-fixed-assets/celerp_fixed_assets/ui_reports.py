@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from typing import Callable
 from urllib.parse import urlencode
 
@@ -41,6 +41,7 @@ from celerp_fixed_assets.ui_routes import (
     _token,
 )
 from ui.components.encode import safe_url
+from celerp.services.money import to_decimal
 
 _BASE = "/fixed-assets/reports"
 
@@ -306,7 +307,7 @@ def _book_tax_rows(report: dict | None, currency: str) -> list[list]:
 
 def _numeric(value) -> bool:
     try:
-        Decimal(str(value))
+        to_decimal(value)
     except (InvalidOperation, ValueError):
         return False
     return value not in (None, "")
@@ -319,7 +320,7 @@ def _statutory_body(report: dict, currency: str) -> list[FT]:
     numeric = [all(_numeric(row[i]) for row in report["rows"] if row[i] is not None)
                for i in range(len(report["columns"]))]
     head = [_money_th(c) if numeric[i] else Th(c) for i, c in enumerate(report["columns"])]
-    rows = [Tr(*[Td(EMPTY if v is None else f"{Decimal(str(v)):,}" if numeric[i] else v,
+    rows = [Tr(*[Td(EMPTY if v is None else f"{to_decimal(v):,}" if numeric[i] else v,
                     cls="cell--number" if numeric[i] else None)
                  for i, v in enumerate(row)]) for row in report["rows"]]
     return [*_read_only(report), H3(report["label"]),

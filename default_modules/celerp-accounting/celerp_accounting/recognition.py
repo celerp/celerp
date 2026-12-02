@@ -31,7 +31,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import money_total, to_decimal, to_stored_float
+from celerp.services.money import money_total, to_decimal, to_stored_float, to_float
 from celerp.services.peer_lines import LINE_KEYS, UNRESTRICTED, copy_posted_lines
 from celerp.services.permissions import read_authority, require_permission, role_has_permission
 from celerp.schemas.numbers import FiniteFloat
@@ -413,7 +413,7 @@ def roll_forward(schedules: dict[str, dict], journals: dict[str, dict], runs: li
                          if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to)
         for fund in {"all", schedule.get("fund_id") or UNRESTRICTED}:
             totals[fund]["closing"] += held - recognized[sid]
-    view = lambda b: {k: float(v) for k, v in b.items()}  # noqa: E731
+    view = lambda b: {k: to_float(v) for k, v in b.items()}  # noqa: E731
     out = {**view(totals["all"]),
            "outstanding": [r for r in runs if r["status"] == "outstanding" and date_from[:7] <= r["month"] <= date_to[:7]],
            "void_source": [{"schedule_id": sid, "doc_id": s.get("doc_id"),

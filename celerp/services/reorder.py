@@ -55,7 +55,7 @@ _OUTBOUND_QTY_KEYS = {
 def reorder_point_of(state: dict) -> float:
     """The item's reorder point (0 == unset == no reorder rule)."""
     try:
-        return float(state.get("reorder_point", 0) or 0)
+        return to_float(state.get("reorder_point", 0) or 0)
     except (TypeError, ValueError):
         return 0.0
 
@@ -108,7 +108,7 @@ async def suggest_reorder(
     for event_type, data in rows:
         key, sign = _OUTBOUND_QTY_KEYS[event_type]
         try:
-            total_out += sign * float((data or {}).get(key, 0) or 0)
+            total_out += sign * to_float((data or {}).get(key, 0) or 0)
         except (TypeError, ValueError):
             continue
 

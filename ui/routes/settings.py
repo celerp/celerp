@@ -507,7 +507,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
             if field == "rounding":
                 def _selected(choice: str) -> bool:
                     try:
-                        return val != "" and float(val) == float(choice)
+                        return val != "" and to_float(val) == to_float(choice)
                     except ValueError:
                         return False
                 return Td(

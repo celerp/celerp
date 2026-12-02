@@ -31,7 +31,7 @@ from celerp.services.business_time import business_today, company_today
 from celerp_fixed_assets import recon, remeasure, runs, setup, taxbooks
 from celerp_fixed_assets.calc import rules
 from celerp.services.periods import month_index, period_label
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_text, to_decimal, money_total
 from celerp_fixed_assets.operations import conflict
 from celerp_fixed_assets.store import _emit, _entities, _state
 from ui.i18n import t
@@ -62,7 +62,7 @@ async def _runs(session, company_id, start: date, end: date) -> list[dict]:
     charges = await runs._charges(session, company_id, books, through, first)
     out = []
     for k in range(first, through + 1):
-        amount = sum((c.owed.get(k, Decimal(0)) for c in charges), Decimal(0))
+        amount = money_total(c.owed.get(k, Decimal(0)) for c in charges)
         if amount:
             out.append({"key": f"run:{period_label(k)}", "kind": "run", "date": None, "amount": money_text(amount, books.currency),
                         "label": ("fixed_assets.ye_run", {"month": runs._long(k)}), "href": "/fixed-assets/runs"})

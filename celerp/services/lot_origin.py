@@ -384,7 +384,7 @@ async def stock_off_books(session: AsyncSession, company_id, items: list[Project
         room = round_money(_room(settings, entries, items, code, currency, sold, unresolved), currency)
         if unexplained(settings, evidence, {code}, room):
             books = round_money(_stock_balance(settings, entries, code), currency)
-            findings.append({"kind": "stock_gap", "account": code, "books": float(books),
+            findings.append({"kind": "stock_gap", "account": code, "books": to_float(books),
                              "stock": float(books - room - unresolved.get(code, Decimal("0")))})
     findings += [{"kind": "uncertain_evidence", **found}
                  for found in uncertain_evidence(settings, evidence, codes, currency)]
@@ -1681,8 +1681,8 @@ async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection,
                                     **({"request": request} if request else {})})
         net[new], net[old] = net.get(new, Decimal("0")) + value, net.get(old, Decimal("0")) - value
         total += value
-    lines = ([_lot_line(settings, c, debit=float(v)) for c, v in sorted(net.items()) if v > 0]
-             + [_lot_line(settings, c, credit=float(-v)) for c, v in sorted(net.items()) if v < 0])
+    lines = ([_lot_line(settings, c, debit=to_float(v)) for c, v in sorted(net.items()) if v > 0]
+             + [_lot_line(settings, c, credit=to_float(-v)) for c, v in sorted(net.items()) if v < 0])
     if lines:
         await _emit_auto_posted_je(
             session, company_id=company_id, user_id=actor_id, je_id=_move_je(move_id), record_id=None,
@@ -1790,7 +1790,7 @@ async def _move_lots(session: AsyncSession, company_id, lots, request: str, code
     day = await _open_day(session, company_id)
     moves = [(r, r.state[LOT_ACCOUNT_FIELD], code) for r in rows if r.state.get(LOT_ACCOUNT_FIELD) != code]
     value = await _move(session, company_id, moves, move_id, actor_id, day, request=request)
-    return {"moved": len(moves), "value": float(value), "code": code, "move_id": move_id}
+    return {"moved": len(moves), "value": to_float(value), "code": code, "move_id": move_id}
 
 
 async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_id) -> dict:
@@ -1817,7 +1817,7 @@ async def undo_lot_move(session: AsyncSession, company_id, move_id: str, actor_i
     day = await _open_day(session, company_id)
     moves = [(rows[e.entity_id], e.data[LOT_ACCOUNT_FIELD], e.data["from_account"]) for e in events]
     value = await _move(session, company_id, moves, undo_id, actor_id, day, undo_of=move_id)
-    return {"moved": len(moves), "value": float(value), "code": None, "move_id": undo_id}
+    return {"moved": len(moves), "value": to_float(value), "code": None, "move_id": undo_id}
 
 
 # How the accountant can correct what a placement did with its difference (_place):
@@ -1927,8 +1927,8 @@ async def correct_placements(session: AsyncSession, company_id, pids: list[str],
     async with session.begin_nested():
         before = await account_rooms(session, company_id, codes)
         for pid, state in records.items():
-            recognized = Decimal(str(state.get("recognized") or 0))
-            unresolved = Decimal(str(state.get("unresolved") or 0))
+            recognized = to_decimal(state.get("recognized") or 0)
+            unresolved = to_decimal(state.get("unresolved") or 0)
             # What is booked onto the books (taken off them when negative). Recognized and
             # unresolved both move by it, so what the account holds beyond its stock stays.
             delta = round_money(-(unresolved if kind == "recognize" else recognized), currency)
@@ -2103,9 +2103,9 @@ async def _placements_page(session: AsyncSession, company_id, offset: int, limit
     how many there are."""
     query = _placement_records(company_id)
     return [{"pid": r["placement"], "day": r["day"], "count": r["count"], "account": r["account"],
-             "classification": r.get("classification"), "transferred": float(r.get("transferred") or 0),
-             "recognized": float(r.get("recognized") or 0), "unresolved": float(r.get("unresolved") or 0),
-             "provisional": float(r.get("provisional") or 0), "uncertain": _uncertain_on(off_books, shown_on, r["placement"]),
+             "classification": r.get("classification"), "transferred": to_float(r.get("transferred") or 0),
+             "recognized": to_float(r.get("recognized") or 0), "unresolved": to_float(r.get("unresolved") or 0),
+             "provisional": to_float(r.get("provisional") or 0), "uncertain": _uncertain_on(off_books, shown_on, r["placement"]),
              "journal": r.get("journal") or [], "corrections": r.get("corrections") or []}
             for r in (await session.execute(query.offset(offset).limit(limit))).scalars()], \
         await _count(session, query)

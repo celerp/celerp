@@ -293,7 +293,7 @@ class Charge:
         self.accumulated = cls["accumulated_depreciation_account"]
         self.reason = unavailable_rule(asset, movements, books.settings)
         periods = [] if self.reason else asset_schedule(asset, movements, books.settings, through)
-        charged = sum(charged_by_month(movements).values(), Decimal(0))
+        charged = money_total(charged_by_month(movements).values())
         # Owed per month: the schedule to date beyond what is on the asset already.
         self.owed: dict[int, Decimal] = {}
         self.missing: set[int] = set()
@@ -395,7 +395,7 @@ async def next_charge(session, company_id, asset_id: str, asset: dict) -> dict |
         return {"month": period_label(month), "held": True, "amount": None, "catches_up": []}
     postable = charge.postable()
     return {"month": period_label(month), "held": False,
-            "amount": money_text(sum((a for _, a in postable), Decimal(0)), books.currency),
+            "amount": money_text(money_total(a for _, a in postable), books.currency),
             "catches_up": [period_label(k) for k, _ in postable if k < month]}
 
 

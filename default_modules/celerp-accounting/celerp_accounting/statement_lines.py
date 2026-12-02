@@ -269,7 +269,7 @@ async def post_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank: 
 
     recon = await _session(db, line)
     amount = abs(to_decimal(line.amount))
-    total = sum((a for _, a in offsets), Decimal(0))
+    total = money_total(a for _, a in offsets)
     if total != amount:
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "acct.err_split_total", total=money_text(total, bank.currency), amount=money_text(amount, bank.currency)))

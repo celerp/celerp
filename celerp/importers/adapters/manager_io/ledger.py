@@ -294,7 +294,7 @@ def _unrealized(book: Book, postings: list[Posting]) -> dict | None:
         "as_of": as_of.isoformat() if as_of else None,
         "rates": {book.currencies[c].code: format(r.normalize(), "f") for c, (_, r) in sorted(latest.items())},
         "entries": {k: str(v) for k, v in entries.items()},
-        "net": str(sum(entries.values(), ZERO)),
+        "net": str(money_total(entries.values())),
     }
 
 

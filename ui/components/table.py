@@ -1232,7 +1232,7 @@ def _normalize_number_str(s: str) -> str:
     every digit of a real number, so an editor opened on a value holds exactly that value.
     Text that is not a finite number (a refused entry such as "inf" or "1e309") stays as typed."""
     try:
-        n = float(s)
+        n = to_float(s)
     except (ValueError, TypeError):
         return s
     return plain_number(n) if math.isfinite(n) else s
