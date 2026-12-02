@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "支払に異議申立て",
   "notice.payment_dispute.title": "{document} のカード決済に対する異議申立て",
   "notice.payment_dispute.body": "顧客が {document} のカード決済 {amount} について銀行に異議を申し立てました。{status}",
+  "notice.stripe_sync_parked.title": "{company} の Stripe 同期は一時停止中です",
+  "notice.stripe_sync_parked.body": "顧客がこの会社のカード支払いページを開きました。この会社のカード支払いは {company} が同期している同じ Stripe アカウントに入るため、この会社のお金が先方の帳簿に入らないよう、{company} の Stripe 同期を一時停止しました。カード支払いはどの会社でも引き続き使えます。Stripe 同期は、そのアカウントでカード支払いを受け付ける会社が 1 社だけのときに使えます。",
   "documents.dispute_status": "異議申立て: {status}",
   "documents.dispute_created": "顧客がこの決済について銀行に異議を申し立てました。",
   "documents.dispute_funds_withdrawn": "Stripe が異議申立て対象額を残高から引き落としました。結論が出るまで「支払異議申立て」に保留されます。",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "商品",
   "ai.card_name_unavailable": "名前を表示できません",
   "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
-  "connectors.stripe_no_celerp_action": "Celerp ではこの支払いを記録できません。帳簿と照らし合わせてから照合済みにすると、Celerp はこの支払いを求めなくなります。",
+  "connectors.stripe_no_celerp_action": "Celerp ではこの会社でこの支払いを記録できません。帳簿と照らし合わせてから照合済みにすると、Celerp はこの支払いを求めなくなります。",
   "connectors.stripe_payment_not_listed": "この Stripe の支払いは照合済みにする対象ではありません。再試行 を選んで状況を確認してください。"
 }

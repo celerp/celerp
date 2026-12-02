@@ -510,6 +510,44 @@ async def _fee_not_recorded(cid, doc_id: str | None, document: str, fees: dict, 
     return True
 
 
+async def tell_stripe_sync_parked(session, company_id) -> None:
+    """A card payment page just opened for ``company_id`` on the installation's one Connect
+    account. While another company syncs that account with the Stripe connector, its sync is
+    parked from now on (relay_token.account_shared), so this company is told once per syncing
+    company, unmissably, whose sync stopped and why. Written on the caller's ``session``, which
+    already holds the company lock the page opened under, and committed; never raises: the page
+    opens either way."""
+    from celerp.models.company import Company
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.notifications import service as notification_service
+
+    try:
+        held = (await session.scalars(select(ConnectorConfig.company_id).where(
+            ConnectorConfig.connector == "stripe", ConnectorConfig.company_id != str(company_id)))).all()
+        ids = []
+        for value in held:
+            try:
+                ids.append(uuid.UUID(value))
+            except ValueError:
+                pass
+        names = (await session.scalars(select(Company.name).where(
+            Company.id.in_(ids), Company.is_active.is_(True)).order_by(Company.name))).all() if ids else []
+        if not names or not await _lock_company_of(session, company_id):
+            return
+        for name in names:
+            await notification_service.notify_once(
+                session, uuid.UUID(str(company_id)), "settings",
+                t("notice.stripe_sync_parked.title", "en", company=name),
+                t("notice.stripe_sync_parked.body", "en", company=name),
+                action_url="/settings/payments",
+                i18n={"title": "notice.stripe_sync_parked.title", "body": "notice.stripe_sync_parked.body",
+                      "params": {"company": name}})
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        log.exception("Could not record the notice that Stripe sync in another company is parked")
+
+
 # The steps of a card dispute Celerp Connect delivers, in order, and the decisions a closed
 # one carries.
 DISPUTE_STATES = ("created", "funds_withdrawn", "funds_reinstated", "closed")

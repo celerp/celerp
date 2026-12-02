@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Pembayaran disengketakan",
   "notice.payment_dispute.title": "Sengketa pembayaran kartu pada {document}",
   "notice.payment_dispute.body": "Pelanggan menyengketakan pembayaran kartu sebesar {amount} untuk {document} kepada banknya. {status}",
+  "notice.stripe_sync_parked.title": "Sinkronisasi Stripe di {company} dijeda",
+  "notice.stripe_sync_parked.body": "Seorang pelanggan membuka halaman pembayaran kartu untuk perusahaan ini. Pembayaran kartunya masuk ke akun Stripe yang sama yang disinkronkan oleh {company}, jadi sinkronisasi Stripe di {company} dijeda agar uang perusahaan ini tidak masuk ke pembukuannya. Pembayaran kartu tetap berjalan untuk setiap perusahaan. Sinkronisasi Stripe hanya berjalan jika hanya satu perusahaan yang menerima pembayaran kartu di akun tersebut.",
   "documents.dispute_status": "Sengketa: {status}",
   "documents.dispute_created": "Pelanggan telah menyengketakan pembayaran ini kepada banknya.",
   "documents.dispute_funds_withdrawn": "Stripe menarik jumlah yang disengketakan dari saldo Anda. Dana ditahan dalam Pembayaran disengketakan hingga keputusan dibuat.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "Produk",
   "ai.card_name_unavailable": "Nama tidak tersedia",
   "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
-  "connectors.stripe_no_celerp_action": "Tidak ada tindakan di Celerp yang dapat mencatat pembayaran ini. Periksa di pembukuan Anda, lalu tandai sebagai sudah direkonsiliasi agar Celerp berhenti memintanya.",
+  "connectors.stripe_no_celerp_action": "Celerp tidak dapat mencatat pembayaran ini di perusahaan ini. Periksa dengan pembukuan Anda, lalu tandai sebagai sudah direkonsiliasi agar Celerp berhenti menanyakannya.",
   "connectors.stripe_payment_not_listed": "Pembayaran Stripe ini tidak sedang menunggu ditandai sebagai sudah direkonsiliasi. Pilih Coba lagi untuk melihat statusnya."
 }

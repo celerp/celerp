@@ -459,6 +459,7 @@ async def start_payment(token: str, session: AsyncSession = Depends(get_session)
         raise HTTPException(status_code=409, detail=t("documents.err_pay_paused"))
     if not _stripe_url(result):
         raise HTTPException(status_code=502, detail=t("documents.err_pay_start_failed"))
+    await pay.tell_stripe_sync_parked(session, company_id)
     return RedirectResponse(result["url"], status_code=303)
 
 

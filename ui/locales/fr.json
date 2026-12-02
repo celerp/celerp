@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Paiement contesté",
   "notice.payment_dispute.title": "Litige sur un paiement par carte pour {document}",
   "notice.payment_dispute.body": "Un client a contesté auprès de sa banque le paiement par carte de {amount} sur {document}. {status}",
+  "notice.stripe_sync_parked.title": "La synchronisation Stripe dans {company} est en pause",
+  "notice.stripe_sync_parked.body": "Un client a ouvert une page de paiement par carte pour cette entreprise. Ses paiements par carte arrivent sur le même compte Stripe que celui synchronisé par {company} : la synchronisation Stripe dans {company} est donc en pause pour que l'argent de cette entreprise n'entre pas dans sa comptabilité. Les paiements par carte continuent de fonctionner pour toutes les entreprises. La synchronisation Stripe ne fonctionne que lorsqu'une seule entreprise accepte des paiements par carte sur le compte.",
   "documents.dispute_status": "Litige : {status}",
   "documents.dispute_created": "Le client a contesté ce paiement auprès de sa banque.",
   "documents.dispute_funds_withdrawn": "Stripe a retiré le montant contesté de votre solde. Il est placé dans Paiements contestés jusqu'à la décision.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "Produits",
   "ai.card_name_unavailable": "Nom non disponible",
   "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
-  "connectors.stripe_no_celerp_action": "Rien dans Celerp ne peut enregistrer ce paiement. Vérifiez-le dans votre comptabilité, puis marquez-le comme rapproché pour que Celerp cesse de le demander.",
+  "connectors.stripe_no_celerp_action": "Celerp ne peut pas enregistrer ce paiement dans cette entreprise. Vérifiez-le dans votre comptabilité, puis marquez-le comme rapproché pour que Celerp cesse de le demander.",
   "connectors.stripe_payment_not_listed": "Ce paiement Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est."
 }

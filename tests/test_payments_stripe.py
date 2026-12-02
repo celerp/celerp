@@ -1720,3 +1720,52 @@ async def test_fee_for_a_company_that_no_longer_exists_is_acknowledged_silently(
         LedgerEntry.company_id == uuid.UUID(gone))) == 0
     assert await session.scalar(select(func.count()).select_from(Notification).where(
         Notification.company_id == uuid.UUID(gone))) == 0
+
+
+async def _notices(session, cid: str, key: str) -> list:
+    import uuid
+    from sqlalchemy import select
+    from celerp.models.notification import Notification
+    rows = (await session.scalars(select(Notification).where(
+        Notification.company_id == uuid.UUID(cid)).execution_options(populate_existing=True))).all()
+    return [n for n in rows if (n.i18n or {}).get("title") == key]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stripe_in", ["other", "none", "own", "closed_other"])
+async def test_opening_a_payment_page_tells_the_company_whose_sync_it_parks_once(
+        client, session, payments_on, monkeypatch, stripe_in):
+    """A payment page on the installation's one Connect account parks Stripe sync in any other
+    company syncing that account (relay_token.account_shared): the company whose customer opened
+    the page is told once which company's sync stopped; nobody is told when no other active
+    company syncs the account."""
+    import uuid
+    from celerp.models.company import Company
+    from celerp.models.connector_config import ConnectorConfig
+
+    async def _mk(**kw):
+        return {"url": "https://stripe.test/cs_parked"}
+    monkeypatch.setattr("celerp.services.payments.create_checkout", _mk)
+    tok = await _register(client)
+    cid = _company_id(tok)
+    other = uuid.uuid4()
+    session.add(Company(id=other, name="Syncing Shop", slug=f"sync-{other.hex[:8]}", settings={},
+                        is_active=stripe_in != "closed_other"))
+    if stripe_in in ("other", "closed_other"):
+        session.add(ConnectorConfig(company_id=str(other), connector="stripe"))
+    if stripe_in == "own":
+        session.add(ConnectorConfig(company_id=cid, connector="stripe"))
+    await session.commit()
+    _, token = await _payable_invoice(client, tok)
+
+    for _ in range(2):
+        assert (await client.get(f"/pay/{token}", follow_redirects=False)).status_code == 303
+
+    told = await _notices(session, cid, "notice.stripe_sync_parked.title")
+    if stripe_in != "other":
+        assert told == []
+        return
+    assert len(told) == 1 and told[0].priority == "high"
+    assert told[0].title == "Stripe sync in Syncing Shop is paused"
+    assert "Stripe sync in Syncing Shop is paused to keep this company's money out of its books" in told[0].body
+    assert await _notices(session, str(other), "notice.stripe_sync_parked.title") == []

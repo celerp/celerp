@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Payment disputed",
   "notice.payment_dispute.title": "Card payment dispute on {document}",
   "notice.payment_dispute.body": "A customer disputed the {amount} card payment on {document} with their bank. {status}",
+  "notice.stripe_sync_parked.title": "Stripe sync in {company} is paused",
+  "notice.stripe_sync_parked.body": "A customer opened a card payment page for this company. Its card payments go to the same Stripe account that {company} syncs, so Stripe sync in {company} is paused to keep this company's money out of its books. Card payments keep working for every company. Stripe sync works only when one company takes card payments on the account.",
   "documents.dispute_status": "Dispute: {status}",
   "documents.dispute_created": "The customer disputed this payment with their bank.",
   "documents.dispute_funds_withdrawn": "Stripe took the disputed amount from your balance. It is held in Disputed payments until the dispute is decided.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.journals": "Journals",
   "enum.scopes.products": "Products",
   "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
-  "connectors.stripe_no_celerp_action": "Nothing in Celerp can record this payment. Check it against your books, then mark it reconciled so Celerp stops asking for it.",
+  "connectors.stripe_no_celerp_action": "Celerp can't record this payment in this company. Check it against your books, then mark it reconciled so Celerp stops asking for it.",
   "connectors.stripe_payment_not_listed": "This Stripe payment is not waiting to be marked reconciled. Select Try again to see where it stands."
 }

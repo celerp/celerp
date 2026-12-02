@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Thanh toán bị tranh chấp",
   "notice.payment_dispute.title": "Tranh chấp thanh toán thẻ trên {document}",
   "notice.payment_dispute.body": "Khách hàng đã tranh chấp khoản thanh toán bằng thẻ {amount} trên {document} với ngân hàng. {status}",
+  "notice.stripe_sync_parked.title": "Đồng bộ Stripe trong {company} đang tạm dừng",
+  "notice.stripe_sync_parked.body": "Một khách hàng đã mở trang thanh toán bằng thẻ của công ty này. Các khoản thanh toán bằng thẻ của công ty này vào cùng tài khoản Stripe mà {company} đồng bộ, nên đồng bộ Stripe trong {company} đang tạm dừng để tiền của công ty này không vào sổ sách của công ty kia. Thanh toán bằng thẻ vẫn hoạt động cho mọi công ty. Đồng bộ Stripe chỉ hoạt động khi chỉ một công ty nhận thanh toán bằng thẻ trên tài khoản.",
   "documents.dispute_status": "Tranh chấp: {status}",
   "documents.dispute_created": "Khách hàng đã tranh chấp khoản thanh toán này với ngân hàng.",
   "documents.dispute_funds_withdrawn": "Stripe đã trừ số tiền tranh chấp khỏi số dư của bạn. Số tiền được giữ trong mục Thanh toán bị tranh chấp cho đến khi có quyết định.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "Sản phẩm",
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
-  "connectors.stripe_no_celerp_action": "Không có thao tác nào trong Celerp ghi nhận được khoản thanh toán này. Hãy đối chiếu với sổ sách của bạn, rồi đánh dấu đã đối soát để Celerp ngừng yêu cầu.",
+  "connectors.stripe_no_celerp_action": "Celerp không thể ghi nhận khoản thanh toán này trong công ty này. Hãy đối chiếu với sổ sách của bạn, rồi đánh dấu là đã đối soát để Celerp không hỏi về nó nữa.",
   "connectors.stripe_payment_not_listed": "Khoản thanh toán Stripe này không chờ được đánh dấu đã đối soát. Chọn Thử lại để xem tình trạng."
 }

@@ -1413,7 +1413,7 @@ async def test_a_refused_unlinked_payment_is_asked_again_until_it_is_recorded(st
     assert (await sync(co)).ok and len(co.relay.adopted) == 3
 
 
-_NO_CELERP_ACTION = ("Nothing in Celerp can record this payment. Check it against your books, "
+_NO_CELERP_ACTION = ("Celerp can't record this payment in this company. Check it against your books, "
                      "then mark it reconciled so Celerp stops asking for it.")
 
 

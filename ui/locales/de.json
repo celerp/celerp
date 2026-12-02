@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Zahlung angefochten",
   "notice.payment_dispute.title": "Kartenstreitfall für {document}",
   "notice.payment_dispute.body": "Ein Kunde hat die Kartenzahlung über {amount} für {document} bei seiner Bank angefochten. {status}",
+  "notice.stripe_sync_parked.title": "Stripe-Synchronisierung in {company} ist pausiert",
+  "notice.stripe_sync_parked.body": "Ein Kunde hat eine Kartenzahlungsseite für dieses Unternehmen geöffnet. Seine Kartenzahlungen gehen an dasselbe Stripe-Konto, das {company} synchronisiert. Daher ist die Stripe-Synchronisierung in {company} pausiert, damit das Geld dieses Unternehmens nicht in dessen Buchhaltung landet. Kartenzahlungen funktionieren weiterhin für jedes Unternehmen. Die Stripe-Synchronisierung funktioniert nur, wenn ein einziges Unternehmen Kartenzahlungen über das Konto annimmt.",
   "documents.dispute_status": "Streitfall: {status}",
   "documents.dispute_created": "Der Kunde hat diese Zahlung bei seiner Bank angefochten.",
   "documents.dispute_funds_withdrawn": "Stripe hat den strittigen Betrag von Ihrem Guthaben abgezogen. Bis zur Entscheidung wird er unter Strittige Zahlungen geführt.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "Produkte",
   "ai.card_name_unavailable": "Name nicht verfügbar",
   "error.fix_ask_roles": "Ihre Rolle kann diesen Schritt auf der Seite {place} nicht ausführen. Bitten Sie jemanden mit einer dieser Rollen: {roles}.",
-  "connectors.stripe_no_celerp_action": "Nichts in Celerp kann diese Zahlung erfassen. Prüfen Sie sie in Ihrer Buchhaltung und markieren Sie sie dann als abgeglichen, damit Celerp nicht mehr danach fragt.",
+  "connectors.stripe_no_celerp_action": "Celerp kann diese Zahlung in diesem Unternehmen nicht erfassen. Prüfen Sie sie in Ihrer Buchhaltung und markieren Sie sie dann als abgeglichen, damit Celerp nicht mehr danach fragt.",
   "connectors.stripe_payment_not_listed": "Diese Stripe-Zahlung wartet nicht darauf, als abgeglichen markiert zu werden. Wählen Sie Erneut versuchen, um ihren Stand zu sehen."
 }

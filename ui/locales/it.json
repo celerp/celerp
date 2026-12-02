@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "Pagamento contestato",
   "notice.payment_dispute.title": "Contestazione del pagamento con carta su {document}",
   "notice.payment_dispute.body": "Un cliente ha contestato presso la banca il pagamento con carta di {amount} su {document}. {status}",
+  "notice.stripe_sync_parked.title": "La sincronizzazione Stripe in {company} è in pausa",
+  "notice.stripe_sync_parked.body": "Un cliente ha aperto una pagina di pagamento con carta per questa azienda. I suoi pagamenti con carta arrivano sullo stesso account Stripe che {company} sincronizza, quindi la sincronizzazione Stripe in {company} è in pausa per tenere il denaro di questa azienda fuori dalla sua contabilità. I pagamenti con carta continuano a funzionare per ogni azienda. La sincronizzazione Stripe funziona solo quando una sola azienda accetta pagamenti con carta sull'account.",
   "documents.dispute_status": "Contestazione: {status}",
   "documents.dispute_created": "Il cliente ha contestato questo pagamento presso la banca.",
   "documents.dispute_funds_withdrawn": "Stripe ha prelevato l'importo contestato dal tuo saldo. È mantenuto in Pagamenti contestati fino alla decisione.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "Prodotti",
   "ai.card_name_unavailable": "Nome non disponibile",
   "error.fix_ask_roles": "Il tuo ruolo non può eseguire questo passaggio nella pagina {place}. Chiedi a qualcuno con uno di questi ruoli: {roles}.",
-  "connectors.stripe_no_celerp_action": "Nulla in Celerp può registrare questo pagamento. Verificalo nella tua contabilità, poi segnalo come riconciliato perché Celerp smetta di richiederlo.",
+  "connectors.stripe_no_celerp_action": "Celerp non può registrare questo pagamento in questa azienda. Verificalo con la tua contabilità, poi segnalo come riconciliato così Celerp smette di chiederlo.",
   "connectors.stripe_payment_not_listed": "Questo pagamento Stripe non è in attesa di essere segnato come riconciliato. Seleziona Riprova per vederne lo stato."
 }

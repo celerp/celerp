@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "الدفع محل نزاع",
   "notice.payment_dispute.title": "نزاع حول دفع بالبطاقة على {document}",
   "notice.payment_dispute.body": "اعترض عميل لدى مصرفه على دفع بالبطاقة بقيمة {amount} على {document}. {status}",
+  "notice.stripe_sync_parked.title": "مزامنة Stripe في {company} متوقفة مؤقتًا",
+  "notice.stripe_sync_parked.body": "فتح أحد العملاء صفحة دفع بالبطاقة لهذه الشركة. تذهب مدفوعاتها بالبطاقة إلى حساب Stripe نفسه الذي تزامنه {company}، لذلك أُوقفت مزامنة Stripe في {company} مؤقتًا حتى لا تدخل أموال هذه الشركة في دفاترها. تظل المدفوعات بالبطاقة تعمل لكل الشركات. لا تعمل مزامنة Stripe إلا عندما تقبل شركة واحدة فقط المدفوعات بالبطاقة على الحساب.",
   "documents.dispute_status": "النزاع: {status}",
   "documents.dispute_created": "اعترض العميل على هذا الدفع لدى مصرفه.",
   "documents.dispute_funds_withdrawn": "خصمت Stripe المبلغ المتنازع عليه من رصيدك. يُحتفظ به ضمن «مدفوعات متنازع عليها» حتى يُبت في النزاع.",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "المنتجات",
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
-  "connectors.stripe_no_celerp_action": "لا يمكن لأي إجراء في Celerp تسجيل هذه الدفعة. راجعها في دفاترك، ثم علّمها كمسوّاة حتى يتوقف Celerp عن طلبها.",
+  "connectors.stripe_no_celerp_action": "لا يستطيع Celerp تسجيل هذه الدفعة في هذه الشركة. راجعها مقابل دفاترك، ثم ضع عليها علامة تمت التسوية حتى يتوقف Celerp عن طلبها.",
   "connectors.stripe_payment_not_listed": "دفعة Stripe هذه ليست بانتظار تعليمها كمسوّاة. اختر إعادة المحاولة لمعرفة حالتها."
 }

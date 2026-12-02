@@ -8028,6 +8028,8 @@
   "event.doc.payment.disputed": "በክፍያ ላይ ክርክር ተነስቷል",
   "notice.payment_dispute.title": "በ{document} ላይ የካርድ ክፍያ ክርክር",
   "notice.payment_dispute.body": "ደንበኛው በ{document} ላይ ያለውን የ{amount} የካርድ ክፍያ በባንኩ በኩል ተከራክሯል። {status}",
+  "notice.stripe_sync_parked.title": "በ{company} ያለው የStripe ማመሳሰል ለጊዜው ቆሟል",
+  "notice.stripe_sync_parked.body": "አንድ ደንበኛ ለዚህ ኩባንያ የካርድ ክፍያ ገጽ ከፍቷል። የዚህ ኩባንያ የካርድ ክፍያዎች {company} ወደሚያመሳስለው ተመሳሳይ የStripe መለያ ይገባሉ፤ ስለዚህ የዚህ ኩባንያ ገንዘብ በዚያ ኩባንያ መዛግብት ውስጥ እንዳይገባ በ{company} ያለው የStripe ማመሳሰል ለጊዜው ቆሟል። የካርድ ክፍያዎች ለሁሉም ኩባንያዎች መስራታቸውን ይቀጥላሉ። የStripe ማመሳሰል የሚሰራው በመለያው ላይ የካርድ ክፍያ የሚቀበል አንድ ኩባንያ ብቻ ሲሆን ነው።",
   "documents.dispute_status": "ክርክር፦ {status}",
   "documents.dispute_created": "ደንበኛው ይህን ክፍያ በባንኩ በኩል ተከራክሯል።",
   "documents.dispute_funds_withdrawn": "Stripe በክርክር ላይ ያለውን መጠን ከሂሳብ ቀሪዎ ወስዷል። ክርክሩ እስኪወሰን ድረስ በ«በክርክር ላይ ያሉ ክፍያዎች» ውስጥ ይመዘገባል።",
@@ -9425,6 +9427,6 @@
   "enum.scopes.products": "ምርቶች",
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
-  "connectors.stripe_no_celerp_action": "በ Celerp ውስጥ ይህን ክፍያ መመዝገብ የሚችል ምንም ነገር የለም። ከመዝገቦችዎ ጋር ያረጋግጡት፣ ከዚያ Celerp መጠየቁን እንዲያቆም እንደታረቀ ምልክት ያድርጉበት።",
+  "connectors.stripe_no_celerp_action": "Celerp ይህን ክፍያ በዚህ ኩባንያ ውስጥ መመዝገብ አይችልም። ከመዛግብትዎ ጋር ያረጋግጡት፣ ከዚያ Celerp መጠየቁን እንዲያቆም እንደታረቀ ምልክት ያድርጉበት።",
   "connectors.stripe_payment_not_listed": "ይህ የ Stripe ክፍያ እንደታረቀ ምልክት ለመደረግ እየጠበቀ አይደለም። ያለበትን ሁኔታ ለማየት እንደገና ሞክር የሚለውን ይምረጡ።"
 }
