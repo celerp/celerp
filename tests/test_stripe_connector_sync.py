@@ -1258,13 +1258,13 @@ async def test_stripe_balance_at_reads_a_long_history_across_asks_without_reread
     assert held == {"USD": 100000 - 40 * 100}
     assert unfinished and unfinished == sorted(unfinished) and 0 < unfinished[0] < 40
     pages = stripe_relay.asked("/api/balance_transactions")
-    assert len(pages) == 8  # 40 movements, 5 a page, each page once
+    assert len(pages) == 9  # the newest page before and after the balance, then each page of 5 once
     assert len({r.url.params.get("starting_after") for r in pages}) == 8
     assert len(stripe_relay.asked("/api/balance")) - len(pages) == 1  # the balance once, when the read began
 
 
 async def test_stripe_balance_at_after_a_finished_read_reads_only_what_moved_since(stripe_relay, monkeypatch):
-    """A finished read is kept: a later ask reads the balance now and the newest page, and
+    """A finished read is kept: a later ask reads the balance now with the newest page, and
     takes off only the movements made since; a page that does not carry on into the kept read
     (another account behind the relay) starts the read again."""
     _slow_balance_history(stripe_relay, monkeypatch, moves=12)
@@ -1275,7 +1275,7 @@ async def test_stripe_balance_at_after_a_finished_read_reads_only_what_moved_sin
     stripe_relay.balance["available"][0]["amount"] += 300
     before = len(stripe_relay.asked("/api/balance_transactions"))
     assert (await _ask_until_read(instant)) == ({"USD": 98800}, [])
-    assert len(stripe_relay.asked("/api/balance_transactions")) == before + 1
+    assert len(stripe_relay.asked("/api/balance_transactions")) == before + 2  # newest page, before and after
 
     stripe_relay.balance_transactions = [balance_txn(f"txn_b{i}", 50, "2026-02-03T00:00:00") for i in range(3)]
     stripe_relay.balance = {"object": "balance", "available": [{"amount": 5000, "currency": "usd"}], "pending": []}

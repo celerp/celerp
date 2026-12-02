@@ -321,13 +321,13 @@ class BalanceReadUnfinished(Exception):
 
 @dataclass
 class _BalanceRead:
-    """One read of Stripe's balance history back to an instant: the balance when it began, the
-    net per currency of every movement read since, the newest page as first read (id,
-    currency, net per movement), the query for the next page (None once read back to the
-    instant) and how many movements are read."""
+    """One read of Stripe's balance history back to an instant: the balance as read with the
+    newest page of movements (_balance_with_page), the net per currency of every movement read
+    from that page back, that page (id, currency, net per movement), the query for the next
+    page (None once read back to the instant) and how many movements are read."""
     balance: dict[str, int]
     net: dict[str, int]
-    head: list[tuple[str, str, int]] | None
+    head: list[tuple[str, str, int]]
     query: dict[str, Any] | None
     read: int = 0
 
@@ -382,23 +382,44 @@ async def balance_at(instant: datetime) -> dict[str, int]:
         raise
 
 
+async def _balance_with_page(client, first: dict[str, Any]) -> tuple[dict[str, int], dict[str, Any]]:
+    """The balance now (available plus pending, per currency) and the newest page of movements
+    it holds, read as one: the page is read before and after the balance, and only when both
+    carry the same newest movement does the balance hold exactly that page and what came
+    before it. A movement made between the reads asks for all three again."""
+    async def page() -> dict[str, Any]:
+        resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=first)
+        resp.raise_for_status()
+        return resp.json()
+
+    def newest(listing: dict[str, Any]) -> list[str]:
+        return [str(m["id"]) for m in (listing.get("data") or [])[:1]]
+
+    before = await page()
+    while True:
+        resp = await client.get(f"{_api_base()}/balance", headers=_headers())
+        resp.raise_for_status()
+        balance = resp.json()
+        after = await page()
+        if newest(after) == newest(before):
+            return _total([("", str(p["currency"]).upper(), int(p["amount"]))
+                           for p in (*(balance.get("available") or ()), *(balance.get("pending") or ()))]), after
+        before = after
+
+
 async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
     state = _BALANCE_READS.get(key)
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
         if state is None or state.query is None:
-            resp = await client.get(f"{_api_base()}/balance", headers=_headers())
-            resp.raise_for_status()
-            balance = resp.json()
-            now = _total([("", str(p["currency"]).upper(), int(p["amount"]))
-                          for p in (*(balance.get("available") or ()), *(balance.get("pending") or ()))])
             first = {"limit": _PAGE_SIZE, "created[gte]": key[1]}
+            now, page = await _balance_with_page(client, first)
+            marks = [_move_mark(m) for m in page.get("data") or []]
             if state is not None:
-                resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=first)
-                resp.raise_for_status()
-                newer = _newer_than(state.head, [_move_mark(m) for m in resp.json().get("data") or []])
+                newer = _newer_than(state.head, marks)
                 if newer is not None:
                     return _less(now, _total(newer, state.net))
-            state = _BalanceRead(balance=now, net={}, head=None, query=first)
+            state = _BalanceRead(balance=now, net=_total(marks), head=marks, query=_next_query(first, page),
+                                 read=len(marks))
             _BALANCE_READS[key] = state
         while state.query is not None:
             resp = await client.get(f"{_api_base()}/balance_transactions", headers=_headers(), params=state.query)
@@ -407,7 +428,6 @@ async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
             marks = [_move_mark(m) for m in page.get("data") or []]
             # One page is taken whole, so a read stopped between pages carries on cleanly.
             state.net = _total(marks, state.net)
-            state.head = marks if state.head is None else state.head
             state.read += len(marks)
             state.query = _next_query(state.query, page)
     if not state.head:
