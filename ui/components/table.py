@@ -118,7 +118,7 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
         return EMPTY
     if fmt == "money":
         try:
-            return fmt_money(to_float(v), currency)
+            return fmt_money(v, currency)
         except (ValueError, TypeError):
             return EMPTY
     if fmt == "rate":

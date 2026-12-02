@@ -379,7 +379,7 @@ def shown_cost(state: dict) -> tuple[float | None, float | None]:
 
 def cost_text(value: float) -> str:
     """A stored cost as plain digits, never in exponent form (0.00001, not 1e-05)."""
-    return format(to_decimal(to_float(value)), "f")
+    return format(to_decimal(value), "f")
 
 
 def exported_cost_text(state: dict, per_unit: bool = False) -> str:

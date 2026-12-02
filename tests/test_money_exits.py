@@ -37,7 +37,7 @@ _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "perc
               "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
               "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng",
               "counted", "cq", "onhand", "hand", "stock", "avail", "at", "expires", "mins", "tolerance", "scale", "dim",
-              "after", "every", "depth", "needed", "needs", "unlotted", "holds", "retry"}
+              "after", "every", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded"}
 _EXITS = {"float", "to_float", "round"}
 _NUMERIC_SCALE = max(CURRENCY_DP.values())
 
@@ -115,10 +115,10 @@ def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
         return "summer math.fsum"
     if name == "Numeric" and len(call.args) == 2 and all(isinstance(a, ast.Constant) for a in call.args):
         return None if call.args[1].value >= _NUMERIC_SCALE else "column Numeric scale"
-    if name == "to_float" and operand:
-        return "float arithmetic on to_float"
     if arg is None or _constant(arg) or _not_money(arg):
         return None
+    if name == "to_float" and operand:
+        return "float arithmetic on to_float"
     if name in _EXITS and _is_decimal(arg, decimals):
         return f"exit {name}"
     if name == "to_float":

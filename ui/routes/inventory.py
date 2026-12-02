@@ -5610,7 +5610,7 @@ def _cost_total_view(row: dict, currency: str | None, *, review_link: bool = Fal
     total = row.get("cost_total")
     if total is None:
         return (Span("--"),)
-    value = Span(fmt_money(to_float(total), currency), cls="cell-money")
+    value = Span(fmt_money(total, currency), cls="cell-money")
     if goods_cost_known(row):
         return (value,)
     link = (Div(A(t("inventory.cost_review_link"), href=COST_REVIEW_URL, cls="link")),) if review_link else ()

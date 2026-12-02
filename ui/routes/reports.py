@@ -439,7 +439,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
 
     bucket_totals = Div(
         *[
-            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(to_float(v), currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
+            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(v, currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
             for k, v in (buckets.items() if isinstance(buckets, dict) else [])
         ],
         cls="valuation-bar",

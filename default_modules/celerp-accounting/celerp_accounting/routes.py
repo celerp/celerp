@@ -1381,8 +1381,8 @@ async def _journal_payload(
             lines.append({
                 "account": code,
                 "name": account_names.get(code, code),
-                "debit": to_float(amounts[0]),
-                "credit": to_float(amounts[1]),
+                "debit": money_text(amounts[0], base),
+                "credit": money_text(amounts[1], base),
                 # Present only on a foreign-currency line. A base-currency line
                 # carries None, which the view renders as an empty cell rather
                 # than a guessed figure.
@@ -1420,8 +1420,8 @@ async def _journal_payload(
         "date_from": date_from,
         "date_to": date_to,
         "entries": entries_out,
-        "total_debit": to_float(round_money(total_debit, base)),
-        "total_credit": to_float(round_money(total_credit, base)),
+        "total_debit": money_text(total_debit, base),
+        "total_credit": money_text(total_credit, base),
         # Stated by the payload rather than worked out again by each reader, so
         # the page, the print sheet and the CSV cannot disagree about whether
         # what they are showing is the whole book.
@@ -1490,8 +1490,8 @@ def _doc_item_lines(doc: dict, base: str) -> list[dict]:
             "quantity": li.get("quantity"),
             "unit": li.get("unit") or li.get("sell_by"),
             "unit_price": li.get("unit_price"),
-            "fx_amount": to_float(line_total),
-            "amount": split_to_base([line_total], rate, base)[0],
+            "fx_amount": money_text(line_total, currency),
+            "amount": money_text(split_to_base([line_total], rate, base)[0], base),
         })
     return out
 
@@ -1726,10 +1726,8 @@ async def journal_by_doc(
         "list_type": state.get("list_type") if doc.entity_type == "list" else None,
         "currency": base,
         "entries": entries,
-        "total_debit": to_float(round_money(
-            money_total(l["debit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base)),
-        "total_credit": to_float(round_money(
-            money_total(l["credit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base)),
+        "total_debit": money_text(money_total(l["debit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base),
+        "total_credit": money_text(money_total(l["credit"] for e in entries if e["status"] == "posted" for l in e["lines"]), base),
     }
 
 
@@ -2103,8 +2101,8 @@ async def account_ledger(
                 "doc_id": ref.get("doc_id"),
                 "doc_ref": ref.get("doc_ref"),
                 "contact_id": line_contact,
-                "debit": to_float(amounts[0]),
-                "credit": to_float(amounts[1]),
+                "debit": money_text(amounts[0], base),
+                "credit": money_text(amounts[1], base),
             })
 
     # Sort chronologically for running balance
@@ -2117,7 +2115,7 @@ async def account_ledger(
     for line in lines:
         d, c = to_decimal(line["debit"]), to_decimal(line["credit"])
         running += _signed(d, c)
-        line["balance"] = float(running)
+        line["balance"] = money_text(running, base)
 
     base = await _base_currency(session, company_id)
     return {
@@ -2133,9 +2131,9 @@ async def account_ledger(
         "contact_id": contact_id,
         "date_from": date_from,
         "date_to": date_to,
-        "opening_balance": float(round_money(opening, base)),
+        "opening_balance": money_text(opening, base),
         "lines": lines,
-        "closing_balance": float(round_money(running, base)),
+        "closing_balance": money_text(running, base),
     }
 
 
@@ -2265,7 +2263,7 @@ async def general_ledger(
             if include_lines:
                 detail.setdefault(code, []).append({
                     "date": ts, "je_id": je_id, "memo": state.get("memo", ""),
-                    "debit": to_float(d), "credit": to_float(c),
+                    "debit": money_text(d, base), "credit": money_text(c, base),
                 })
                 detail_jes.add(je_id)
 
@@ -2306,10 +2304,10 @@ async def general_ledger(
             # The sign convention is decided here, once; consumers (UI, CSV)
             # must use this flag rather than re-deriving it from account_type.
             "debit_normal": debit_normal,
-            "opening": float(round_money(signed_opening, base)),
-            "debit": float(round_money(d, base)),
-            "credit": float(round_money(c, base)),
-            "closing": float(round_money(signed_closing, base)),
+            "opening": money_text(signed_opening, base),
+            "debit": money_text(d, base),
+            "credit": money_text(c, base),
+            "closing": money_text(signed_closing, base),
         }
         if include_lines:
             row_out["lines"] = detail.get(code, [])
@@ -2321,8 +2319,8 @@ async def general_ledger(
         "contact_id": contact_id,
         "rows": rows_out,
         "totals": {
-            "debit": to_float(round_money(tot_debit, base)),
-            "credit": to_float(round_money(tot_credit, base)),
+            "debit": money_text(tot_debit, base),
+            "credit": money_text(tot_credit, base),
         },
         "balanced": abs(raw_closing_total) < Decimal("0.01"),
     }
@@ -2459,7 +2457,7 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
     expected = money_total(b for _, _, b in documents)
     difference = round_money(ledger - expected, base)
     foreign = sum(1 for h, _, _ in documents if h.currency != base)
-    tolerance = Decimal(foreign) * Decimal("0.5") * Decimal(10) ** -currency_dp(base)
+    tolerance = foreign * Decimal("0.5") * Decimal(10) ** -currency_dp(base)
     by_currency: dict[str, Decimal] = {}
     for h, amount, _ in documents:
         if amount is not None:
@@ -2467,17 +2465,17 @@ def _tie_out_check(key: str, ledger: Decimal, documents: list[tuple], base: str,
     return {
         "key": key,
         "label_key": f"opening_tie_out.{key}",
-        "ledger": float(round_money(ledger, base)),
-        "expected": float(round_money(expected, base)),
-        "difference": float(difference),
+        "ledger": money_text(ledger, base),
+        "expected": money_text(expected, base),
+        "difference": money_text(difference, base),
         "tolerance": float(tolerance),
         "matches": abs(difference) <= tolerance,
         "by_account": by_account,
-        "by_currency": {cur: to_float(v) for cur, v in sorted(by_currency.items())},
+        "by_currency": {cur: money_text(v, cur) for cur, v in sorted(by_currency.items())},
         "documents": [{
             "doc_id": h.doc_id, "doc_type": h.doc_type, "number": h.doc_number, "date": h.date,
-            "currency": h.currency, "amount": None if amount is None else to_float(amount),
-            "base_amount": to_float(b), "status": statuses.get(h.doc_id, ""),
+            "currency": h.currency, "amount": None if amount is None else money_text(amount, h.currency),
+            "base_amount": money_text(b, base), "status": statuses.get(h.doc_id, ""),
         } for h, amount, b in sorted(documents, key=lambda d: (d[0].date, d[0].doc_number), reverse=True)],
     }
 
@@ -2536,9 +2534,9 @@ async def opening_tie_out(
                       for code in sorted(goods_accounts)}
     by_account = [{
         "account": code,
-        "ledger": float(round_money(ledger_goods[code], base)),
-        "expected": float(round_money(expected_goods[code], base)),
-        "difference": float(round_money(ledger_goods[code] - expected_goods[code], base)),
+        "ledger": money_text(ledger_goods[code], base),
+        "expected": money_text(expected_goods[code], base),
+        "difference": money_text(ledger_goods[code] - expected_goods[code], base),
     } for code in sorted(goods_accounts)]
     # Goods are only ever booked in base, so a goods document has no amount in its own currency.
     goods = [(h, None, money_total(h.goods_by_account.values())) for h in of["goods"] if h.goods_by_account]
@@ -2624,8 +2622,8 @@ async def statement_of_account(
                 "doc_id": ref.get("doc_id"),
                 "doc_ref": ref.get("doc_ref") or state.get("memo", ""),
                 "kind": _statement_kind(ref),
-                "debit": to_float(amounts[0]),
-                "credit": to_float(amounts[1]),
+                "debit": money_text(amounts[0], base),
+                "credit": money_text(amounts[1], base),
                 "_net": amounts[0] - amounts[1],
             }))
 
@@ -2649,7 +2647,7 @@ async def statement_of_account(
     rows_out = []
     for line in in_range:
         running += line.pop("_net")
-        line["balance"] = float(round_money(running, base))
+        line["balance"] = money_text(running, base)
         rows_out.append(line)
 
     cstate = contact_row.state
@@ -2661,9 +2659,9 @@ async def statement_of_account(
         },
         "date_from": date_from,
         "date_to": date_to,
-        "opening_balance": float(round_money(opening, base)),
+        "opening_balance": money_text(opening, base),
         "rows": rows_out,
-        "closing_balance": float(round_money(running, base)),
+        "closing_balance": money_text(running, base),
     }
 
 
@@ -4378,7 +4376,7 @@ async def cash_flow(
             {
                 "code": code,
                 "name": account_map[code].name if code in account_map else code,
-                "amount": to_float(round_money(amount, base)),
+                "amount": money_text(amount, base),
             }
             for code, amount in sorted(by_category[cat].items())
             if amount != 0
@@ -4390,7 +4388,7 @@ async def cash_flow(
         lines = _lines(cat)
         subtotal = money_total(l["amount"] for l in lines)
         direct_total += subtotal
-        direct_sections[cat] = {"lines": lines, "total": to_float(round_money(subtotal, base))}
+        direct_sections[cat] = {"lines": lines, "total": money_text(subtotal, base)}
 
     # Revenue and expenses are credit-normal and debit-normal respectively, so the
     # summed debit-credit movement across them is the negative of the profit.
@@ -4401,7 +4399,7 @@ async def cash_flow(
             "name": account_map[code].name if code in account_map else code,
             # Cash moves opposite to a non-cash balance: stock bought (a debit)
             # consumes cash, a supplier balance taken on (a credit) preserves it.
-            "amount": to_float(round_money(-amount, base)),
+            "amount": money_text(-amount, base),
         }
         for code, amount in sorted(non_cash_movement.items())
         if amount != 0
@@ -4415,7 +4413,7 @@ async def cash_flow(
             "bank_account_id": str(b.id),
             "bank_name": b.bank_name,
             "chart_account_code": b.chart_account_code,
-            "opening_balance": to_float(round_money(to_decimal(b.opening_balance), base)),
+            "opening_balance": money_text(to_decimal(b.opening_balance), base),
         }
         for b in banks
         if b.opening_balance and _opening_je_id(b.id) not in posted_ids
@@ -4426,17 +4424,17 @@ async def cash_flow(
         "cash_accounts": sorted(cash_codes),
         # Named per bank account, not a bare count: fixing one means knowing which.
         "unbacked_bank_openings": sorted(unbacked, key=lambda u: u["chart_account_code"]),
-        "opening_cash": float(round_money(opening_cash, base)),
-        "closing_cash": float(round_money(closing_cash, base)),
-        "net_change": float(round_money(period_cash, base)),
+        "opening_cash": money_text(opening_cash, base),
+        "closing_cash": money_text(closing_cash, base),
+        "net_change": money_text(period_cash, base),
         "direct": {
             **direct_sections,
-            "total": to_float(round_money(direct_total, base)),
+            "total": money_text(direct_total, base),
         },
         "indirect": {
-            "net_profit": to_float(round_money(net_profit, base)),
+            "net_profit": money_text(net_profit, base),
             "adjustments": adjustments,
-            "total": to_float(round_money(indirect_total, base)),
+            "total": money_text(indirect_total, base),
         },
         # Exact, not approximate: a reconciling item here would mean an entry
         # whose sides do not sum to zero, which is a data fault worth surfacing.

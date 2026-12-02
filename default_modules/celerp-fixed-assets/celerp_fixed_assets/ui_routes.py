@@ -237,7 +237,7 @@ def _left_use_notice(asset: dict) -> FT | str:
 def _money(value, currency: str | None) -> FT | str:
     if value in (None, ""):
         return Span(t("fixed_assets.amount_hidden"), cls="cell-empty") if _amounts_hidden.get() else empty_mark()
-    return fmt_money(to_float(value), currency)
+    return fmt_money(value, currency)
 
 
 def _known(value) -> Decimal | None:
@@ -427,7 +427,7 @@ def _placement(result: dict, key: str) -> str:
 
 def _said(value, currency: str | None) -> str:
     """An amount inside a sentence: the money, or the hidden mark's word."""
-    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(to_float(value), currency)
+    return t("fixed_assets.amount_hidden") if value in (None, "") else fmt_money(value, currency)
 
 
 def _sale_effect(action: str, result: dict, currency: str) -> str | None:
@@ -2013,7 +2013,7 @@ def _posting_fields() -> list[FT]:
 def _source_options(items: list[dict], currency: str) -> list[tuple[str, str]]:
     return [(s["source"], " ".join(x for x in (_source_name(s["source"], s.get("document_ref") or s.get("ref")),
                                                s.get("description") or "",
-                                               fmt_money(to_float(s["amount"]), currency) if s.get("amount") else "")
+                                               fmt_money(s["amount"], currency) if s.get("amount") else "")
                                    if x)) for s in items]
 
 
