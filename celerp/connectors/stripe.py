@@ -226,13 +226,25 @@ _PAYMENTS = frozenset({"payment_intent", "charge"})
 def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
     """The import boundary: whether an object is one Stripe sync brings in, created on or after
     import-from as the lists read them. A payment counts from when it settled (``settled``, as
-    the relay's listing names it): one settled before is in the Stripe balance on import-from,
-    which the opening figure already holds, and one that names no settlement is never taken.
+    the relay's listing names it), against the instant the opening figure is read at
+    (_paid_from): one settled before is in the opening figure already, and one that names no
+    settlement is never taken.
     A customer change follows the contact imported for it, so it is never bounded by date."""
     if obj.get("object") == "customer" or orders_from is None:
         return True
     at = obj.get("settled") if obj.get("object") in _PAYMENTS else obj.get("created")
     return at is not None and int(at) >= orders_from.timestamp()
+
+
+async def _paid_from(company_id: str, orders_from: datetime | None) -> datetime | None:
+    """The instant from which a settled payment that pays no invoice is recorded: the import
+    start, or the end of the opening balance date when that is later (first_sync.settled_from),
+    the instant the opening figure holds Stripe's balance at."""
+    from celerp.connectors.first_sync import settled_from
+    from celerp.db import get_session_ctx
+
+    async with get_session_ctx() as session:
+        return await settled_from(session, company_id, orders_from)
 
 
 _PAUSED = "Stripe payments wait until Celerp Connect confirms a System Recovery restore."
@@ -676,13 +688,14 @@ class StripeConnector(ConnectorBase):
             for obj in ordered:
                 if obj.get("object") == "invoice" and (obj.get("starting_balance") or 0) < 0:
                     await self._settle_credit(ctx, obj, result)
+            paid_from = await _paid_from(ctx.company_id, orders_from)
             for payment in await self._list("unlinked_payments", start or orders_from):
                 seen.add(payment["id"])
-                await self._adopt_unlinked(ctx, payment, orders_from, result)
+                await self._adopt_unlinked(ctx, payment, paid_from, result)
             for entry in attention or []:
                 if entry.get("object") in _PAYMENTS and _kind(entry) == _RETRIED and entry.get("id") not in seen:
                     seen.add(entry["id"])
-                    await self._adopt_unlinked(ctx, entry, orders_from, result)
+                    await self._adopt_unlinked(ctx, entry, paid_from, result)
         except (httpx.HTTPError, CheckoutPaused) as exc:
             return _failed(result, exc)
         self._carried(result, attention, seen)
@@ -708,18 +721,18 @@ class StripeConnector(ConnectorBase):
 
     @needs_modules("celerp-docs")
     async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],
-                              orders_from: datetime | None, result: SyncResult) -> None:
+                              paid_from: datetime | None, result: SyncResult) -> None:
         """Ask the relay to record a Stripe payment that pays no invoice, kept among the
-        unmatched in its own currency, when it settled inside the import boundary
-        (_imports_from). One the company's books or the relay refuse is listed with its
+        unmatched in its own currency, when it settled from ``paid_from`` on (_paid_from,
+        _imports_from). One the company's books or the relay refuse is listed with its
         currency and settlement, so each later run asks for it again until it is recorded:
         Stripe lists it once, in the run its watermark covers."""
         company_id = ctx.company_id
         payment_id = str(payment["id"])
         currency = str(payment.get("currency") or "")
         kept = {"currency": currency, "object": payment.get("object"), "settled": payment.get("settled")}
-        if not _imports_from(payment, orders_from):
-            log.warning("stripe.sync_orders payment %s settled before import-from: not recorded", payment_id)
+        if not _imports_from(payment, paid_from):
+            log.warning("stripe.sync_orders payment %s settled inside the opening figure: not recorded", payment_id)
             return
         try:
             books = await _upsert.stripe_payment_books(company_id, currency)

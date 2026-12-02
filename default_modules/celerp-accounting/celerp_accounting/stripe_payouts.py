@@ -284,9 +284,10 @@ async def record_stripe_balance_move(company_id: str, move: dict,
 
 
 async def stripe_opening_balance(company_id: str) -> dict:
-    """The Stripe balance at the end of the day before the Stripe connection's first import
-    day (first_sync.orders_start_day: the day after the company's opening balance date, or
-    a later import-from date) beside the books on that day, per
+    """The Stripe balance at the end of the day before amounts Stripe settles become records
+    (first_sync.settled_from: the day the Stripe connection imports from, for a first import
+    the day after the company's opening balance date or a later import-from date; the day
+    after the opening balance date when that is set later) beside the books on that day, per
     currency Stripe holds: {date, balances} with each balance {currency, figure} and, for the
     currency of the Stripe balance bank account (stripe_deposit_account), its bank_id,
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
@@ -306,7 +307,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
     from celerp.models.company import Company
     import sqlalchemy as sa
 
-    from celerp.connectors.first_sync import orders_start
+    from celerp.connectors.first_sync import import_start, settled_from
     from celerp.models.connector_config import ConnectorConfig
     from celerp.services.money import round_money, to_decimal
     from celerp.services.payments import stripe_amount
@@ -317,11 +318,12 @@ async def stripe_opening_balance(company_id: str) -> dict:
         settings = (await session.get(Company, cid)).settings or {}
         if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
-        # The figure holds what Stripe settled before the first day the connection imports,
-        # so each settled amount is counted once: in the figure, or as a record.
-        orders_from = await session.scalar(sa.select(ConnectorConfig.orders_from).where(
+        # The figure holds what Stripe settled before settled_from, so each settled amount is
+        # counted once: in the figure, or as a record. On an opening balance date set after the
+        # connection imported, the records already in the books up to it are taken off below.
+        config = await session.scalar(sa.select(ConnectorConfig).where(
             ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == "stripe"))
-        start = await orders_start(session, cid, orders_from)
+        start = await settled_from(session, cid, await import_start(session, cid, config))
         day = (start.date() - timedelta(days=1)).isoformat()
         bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
         try:

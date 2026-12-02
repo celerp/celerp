@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -287,20 +288,20 @@ async def test_the_first_import_day_never_falls_on_or_before_the_opening_balance
     any connector imports from the day after it: a picked 20 May is previewed, saved and
     imported as 26 May, with a line saying why; a picked 28 May stays as picked, with no
     line. With neither an import-from date nor an opening balance date, nothing bounds the
-    import."""
-    from datetime import date, datetime
+    import. (test_a_later_opening_date_never_moves_an_imported_connections_boundary: the
+    imports after the first keep the day saved.)"""
+    from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from celerp import connectors
     from celerp.connectors.base import SyncEntity, SyncResult
-    from celerp.connectors.first_sync import orders_start
-    from celerp.connectors.sync_runner import run_connector_sync
+    from celerp.connectors.first_sync import orders_start_day
     from celerp.models.connector_config import ConnectorConfig
     from celerp.services import background
 
     await _set_company_zone(real_engine, store_owner.cid, "UTC")
     async with maker(real_engine)() as s:
-        assert await orders_start(s, store_owner.cid, None) is None
+        assert await orders_start_day(s, store_owner.cid, None) is None
         await s.execute(sa.text(
             "UPDATE companies SET settings = (settings::jsonb "
             "|| '{\"opening_balance_date\": \"2026-05-25\"}'::jsonb)::json WHERE id = :c"), {"c": store_owner.cid})
@@ -343,12 +344,6 @@ async def test_the_first_import_day_never_falls_on_or_before_the_opening_balance
         config = (await s.scalars(sa.select(ConnectorConfig).where(
             ConnectorConfig.company_id == store_owner.cid, ConnectorConfig.connector == PLATFORM))).one()
         assert config.orders_from == date(2026, 5, 26)
-        # An import-from date left empty starts at the opening balance date's next day too.
-        config.orders_from = None
-        await s.commit()
-    del handed["import"]
-    await run_connector_sync(connectors.get(PLATFORM), store_owner.cid, purpose="manual_sync")
-    assert handed["import"] == datetime(2026, 5, 26, tzinfo=ZoneInfo("UTC"))
 
 
 # How each connector's order-date filter reads in what it asks its platform: the fetch it
@@ -447,3 +442,75 @@ async def test_every_connector_filters_the_import_from_the_day_its_preview_showe
             await connector.preview_orders(ctx, picked)
             await connector.sync_orders(ctx, since=None, orders_from=handed["import"])
         assert len(sent) == 2 and sent[0] == sent[1], (name, zone, later, sent)
+
+
+# Every connector whose sync reads a lower order-date boundary (``orders_from``), from the
+# live registry, with the entities whose sync reads it.
+def _date_importers() -> dict[str, list[str]]:
+    import inspect
+
+    from celerp import connectors
+    from celerp.connectors.sync_runner import _SYNC_METHODS, implements
+
+    return {c.name: entities for c in connectors.all_connectors() if (entities := [
+        e for e, method in _SYNC_METHODS.items()
+        if implements(c, e) and "orders_from" in inspect.signature(getattr(c, method)).parameters])}
+
+
+async def test_the_date_importers_are_the_connectors_that_filter_orders_by_date():
+    assert set(_date_importers()) == set(_ORDER_DATE_FILTERS)
+
+
+@pytest.mark.parametrize("name", sorted(_ORDER_DATE_FILTERS))
+@pytest.mark.parametrize("change", ["settings", "upgrade"])
+@pytest.mark.parametrize("imported_from", [date(2026, 5, 1), None])
+async def test_a_later_opening_date_never_moves_an_imported_connections_boundary(
+        store_owner, store_answers, real_engine, monkeypatch, name, change, imported_from):
+    """A connection already imported from 1 May (or, connected before import-from dates
+    existed, with no lower bound). The opening balance date is then set to 25 May, in
+    Settings or held by an install that upgrades. Every later import still reads from where
+    the connection started, so an order it already took (placed 20 May) keeps getting its
+    payment, refund or cancellation. A connection whose first import has not started still
+    starts on the day after the opening balance date."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from celerp import connectors
+    from celerp.connectors.base import SyncResult
+    from celerp.connectors.first_sync import import_start
+    from celerp.connectors.sync_runner import _SYNC_METHODS, run_sync
+    from celerp.models.connector_config import ConnectorConfig
+
+    await _set_company_zone(real_engine, store_owner.cid, "UTC")
+    entities = _date_importers()[name]
+    connector = connectors.get(name)
+    handed: dict[str, datetime | None] = {}
+    for entity in entities:
+        async def _sync(self, ctx, since=None, orders_from=None, _entity=entity, **_kw):
+            handed[_entity] = orders_from
+            return SyncResult(entity=_entity)
+        monkeypatch.setattr(type(connector), _SYNC_METHODS[entity], _sync)
+    await connected(store_owner.cid, name, dict(connector.default_directions), orders_from=imported_from)
+    if change == "settings":
+        r = await store_owner.api.patch("/companies/me/books", json={"opening_balance_date": "2026-05-25"},
+                                        headers={"Authorization": f"Bearer {store_owner.tok}"})
+        assert r.status_code == 200, r.text
+    else:
+        async with maker(real_engine)() as s:
+            await s.execute(sa.text(
+                "UPDATE companies SET settings = (settings::jsonb "
+                "|| '{\"opening_balance_date\": \"2026-05-25\"}'::jsonb)::json WHERE id = :c"), {"c": store_owner.cid})
+            await s.commit()
+    for entity in entities:
+        await run_sync(connector, store_owner.cid, entity, purpose="manual_sync")
+    kept = imported_from and datetime.combine(imported_from, datetime.min.time(), tzinfo=ZoneInfo("UTC"))
+    assert handed == {e: kept for e in entities}, (name, change, handed)
+
+    async with maker(real_engine)() as s:
+        config = (await s.scalars(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == store_owner.cid, ConnectorConfig.connector == name))).one()
+        await s.execute(sa.text("UPDATE connector_first_syncs SET state = 'pending' "
+                                "WHERE company_id = :c AND connector = :n"), {"c": store_owner.cid, "n": name})
+        await s.commit()
+        await s.refresh(config.first_sync)
+        assert await import_start(s, store_owner.cid, config) == datetime(2026, 5, 26, tzinfo=ZoneInfo("UTC"))

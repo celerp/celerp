@@ -1106,12 +1106,12 @@ async def _read_preview(session: AsyncSession, connector, company_id, config_id:
     store is read."""
     from datetime import timedelta
 
-    from celerp.connectors.first_sync import build_preview, orders_start, orders_start_day
+    from celerp.connectors.first_sync import build_preview, day_start, orders_start_day
     from celerp.services.business_time import company_today
 
     picked = orders_from or await company_today(session, company_id)
     day = await orders_start_day(session, company_id, picked)
-    start = await orders_start(session, company_id, day)
+    start = await day_start(session, company_id, day)
     await session.commit()
     ctx = await _connector_context(str(company_id), connector.name)
     if ctx is None:

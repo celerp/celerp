@@ -101,10 +101,11 @@ def _status_key(connector: ConnectorBase, status: str) -> str | None:
 
 
 async def orders_start_day(session, company_id, orders_from: date | None) -> date | None:
-    """The first day a connector imports, the same for the preview and every import: the
-    day ``orders_from`` the person picked, but never on or before the company's opening
-    balance date, whose balances already hold what happened up to it, so a settled amount
-    is counted once, in the opening figure or as a record. None when neither is set."""
+    """The first day a connection's first import reads, the same for its preview and its
+    Start: the day ``orders_from`` the person picked, but never on or before the company's
+    opening balance date, whose balances already hold what happened up to it, so a settled
+    amount is counted once, in the opening figure or as a record. None when neither is set.
+    Imports after the first keep the day Start saved (import_start)."""
     from datetime import timedelta
 
     import sqlalchemy as sa
@@ -117,14 +118,43 @@ async def orders_start_day(session, company_id, orders_from: date | None) -> dat
     return max(days) if days else None
 
 
-async def orders_start(session, company_id, orders_from: date | None) -> datetime | None:
-    """The earliest order time a connector reads: midnight starting orders_start_day in the
-    company's business time zone at the time of the request, so the day stays the one the
-    person picked when the zone changes. None when there is no first day."""
+async def day_start(session, company_id, day: date | None) -> datetime | None:
+    """Midnight starting ``day`` in the company's business time zone at the time of the
+    request, so the day stays the one the person picked when the zone changes. None for no day."""
     from celerp.services.business_time import company_timezone
 
-    day = await orders_start_day(session, company_id, orders_from)
     return day and datetime.combine(day, time(), tzinfo=await company_timezone(session, company_id))
+
+
+async def settled_from(session, company_id, start: datetime | None) -> datetime | None:
+    """The instant from which an amount Stripe settles is a record of its own rather than part of
+    the opening figure: the import start ``start`` (import_start), or the end of the company's
+    opening balance date when that is later (a date set after the connection imported). The
+    opening figure is Stripe's balance at this instant, so each settled amount is counted once.
+    None when neither bounds it."""
+    from datetime import timedelta
+
+    import sqlalchemy as sa
+
+    from celerp.models.company import Company
+
+    settings = await session.scalar(sa.select(Company.settings).where(Company.id == company_id)) or {}
+    opening = settings.get("opening_balance_date")
+    cut = opening and await day_start(session, company_id, date.fromisoformat(opening) + timedelta(days=1))
+    return max(t for t in (start, cut) if t) if start or cut else None
+
+
+async def import_start(session, company_id, config) -> datetime | None:
+    """The earliest order time the connection ``config`` reads, None for no lower bound. Its
+    first import fixes the day: Start saves orders_start_day of the day picked as
+    ``config.orders_from``, and every import after keeps that day, whatever later happens to
+    the opening balance date, so the records the connection already took keep getting their
+    updates. Only a connection whose first import has not started (or no connection yet)
+    takes orders_start_day now. A connection with no first-sync record keeps its saved day."""
+    picked = config.orders_from if config is not None else None
+    if config is not None and config.first_sync_state != "pending":
+        return await day_start(session, company_id, picked)
+    return await day_start(session, company_id, await orders_start_day(session, company_id, picked))
 
 
 async def build_preview(
@@ -132,7 +162,7 @@ async def build_preview(
     config_id: int,
 ) -> FirstSyncPreview:
     """What a first sync in ``directions``, importing orders from the day ``orders_from``
-    (starting at ``start``, orders_start), would do on the connection ``config_id``. Reads only: nothing is written to Celerp or to the
+    (starting at ``start``, day_start), would do on the connection ``config_id``. Reads only: nothing is written to Celerp or to the
     platform. The directions are read as the full map Start saves, so the same choices
     give the same version however they were named."""
     directions = validate_directions(connector, directions)
