@@ -23,6 +23,7 @@ from celerp.accounting_roles import CONSIGNOR_FIELD, Refused, catalog_refusal, r
 from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.localization.identity import checked_rows, document_day, identity_messages, printed_identity, refuse_stale
+from celerp.localization.subdivision import check_subdivision
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings
@@ -106,6 +107,7 @@ class ContactAddressCreate(BaseModel):
     state: str | None = None
     postal_code: str | None = None
     country: str | None = None
+    subdivision: str | None = None
     attn: str | None = None
     is_default: bool = False
 
@@ -118,6 +120,7 @@ class ContactAddressUpdate(BaseModel):
     state: str | None = None
     postal_code: str | None = None
     country: str | None = None
+    subdivision: str | None = None  # "" clears it
     attn: str | None = None
     is_default: bool | None = None
 
@@ -675,6 +678,7 @@ async def add_contact_address(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _locked_identity_contact(session, company_id, user, contact_id)
+    check_subdivision(payload.model_dump(), await current_settings(session, company_id))
     address_id = f"address:{uuid.uuid4()}"
     entry = await emit_event(
         session,
@@ -704,6 +708,8 @@ async def update_contact_address(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _locked_identity_contact(session, company_id, user, contact_id)
+    held = next((a for a in (row.state or {}).get("addresses") or [] if a.get("address_id") == address_id), {})
+    check_subdivision({**held, **payload.model_dump(exclude_none=True)}, await current_settings(session, company_id))
     entry = await emit_event(
         session,
         company_id=company_id,

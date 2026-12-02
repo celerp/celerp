@@ -26,6 +26,7 @@ from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
 from celerp.localization import COUNTRY_CODE
 from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
+from celerp.localization.subdivision import check_subdivision
 from celerp.localization.taxcodes import TaxCategory, TaxCode, TaxListRefused, TaxVersion, list_fingerprint
 from celerp.models.company import Company, Location, User
 from celerp.models.accounting import UserCompany
@@ -64,7 +65,7 @@ from celerp.services.locations import make_default_location
 from celerp.services.provisioning import provision_additional_company
 from celerp.services.terms import terms_templates
 from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment_terms
-from celerp.services.account_roles import map_tax_roles
+from celerp.services.account_roles import current_settings, map_tax_roles
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
@@ -881,6 +882,7 @@ async def create_location(
 ) -> dict:
     # Company first, then the location, as patch_location.
     await lock_company(session, company_id)
+    check_subdivision(payload.address, await current_settings(session, company_id))
     loc = Location(
         id=uuid.uuid4(),
         company_id=company_id,
@@ -985,6 +987,7 @@ async def patch_location(
         loc.name = payload.name
         await _flush_location(session, payload.name)
     if payload.address is not None:
+        check_subdivision(payload.address, await current_settings(session, company_id))
         loc.address = payload.address
     if payload.type is not None:
         loc.type = payload.type

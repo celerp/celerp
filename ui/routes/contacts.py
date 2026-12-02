@@ -36,11 +36,14 @@ from ui.components.encode import call, css_color, EVENT, html_response, inert_me
 from ui.components.table import editable_cell
 from celerp.localization import applied_pack
 from celerp.localization.identity import OTHER, default_scheme
+from celerp.localization.subdivision import subdivisions
+from ui.components.table import searchable_select
 from celerp.localization.taxcodes import list_fingerprint
 
 logger = logging.getLogger(__name__)
 
 _PER_PAGE = 50
+_ADDRESS_FORM_FIELDS = ("address_type", "line1", "line2", "city", "state", "postal_code", "country", "subdivision", "attn")
 _EDITABLE = {"name", "company_name", "website", "currency", "phone", "email", "billing_address", "shipping_address", "credit_limit", "payment_terms", "contact_type", "price_list"}
 
 # Contact table schemas - built from a shared base to stay DRY.
@@ -448,8 +451,9 @@ def _compose_address_str(addr: dict) -> str:
     return ", ".join(p for p in parts if p)
 
 
-def _address_card(cid: str, addr: dict, *, read_only: bool = False) -> FT:
-    """Render a single address card with edit/delete/make-primary actions."""
+def _address_card(cid: str, addr: dict, names: dict[str, str], *, read_only: bool = False) -> FT:
+    """Render a single address card with edit/delete/make-primary actions; ``names`` are the
+    subdivision names by code."""
     addr_id = addr.get("address_id", "")
     _dom = f"addr-{addr_id.replace(':', '-')}"  # address ids contain ':' which is invalid in a CSS id selector
     addr_type = addr.get("address_type", "billing")
@@ -463,6 +467,8 @@ def _address_card(cid: str, addr: dict, *, read_only: bool = False) -> FT:
         lines.append(P(city_line))
     if addr.get("country"):
         lines.append(P(addr["country"]))
+    if code := addr.get("subdivision"):
+        lines.append(P(_subdivision_label(code, names)))
     if addr.get("attn"):
         lines.append(P(t("contacts.attn_line", value=addr['attn']), cls="addr-attn"))
     if not lines:
@@ -492,9 +498,23 @@ def _address_card(cid: str, addr: dict, *, read_only: bool = False) -> FT:
     )
 
 
-def _addresses_section(contact: dict, *, read_only: bool = False) -> FT:
+def _subdivision_label(code: str, names: dict[str, str]) -> str:
+    return f"{names[code]} ({code})" if code in names else code
+
+
+def _subdivision_group(addr: dict, settings: dict) -> FT:
+    """The address form's region picker: the subdivisions the company's country pack lists."""
+    names = {s["code"]: s["name"] for s in subdivisions(settings)}
+    return Div(Label(t("label.subdivision"), cls="form-label"),
+               searchable_select("subdivision", [("", EMPTY)] + [(c, _subdivision_label(c, names)) for c in names],
+                                 value=addr.get("subdivision") or "", aria_label=t("label.subdivision")),
+               cls="form-group")
+
+
+def _addresses_section(contact: dict, settings: dict, *, read_only: bool = False) -> FT:
     """Render addresses in two columns: Billing | Shipping, each with Make Primary."""
     cid = contact.get("entity_id") or contact.get("id") or ""
+    names = {s["code"]: s["name"] for s in subdivisions(settings)}
     addresses = list(contact.get("addresses") or [])
     billing = [a for a in addresses if a.get("address_type") == "billing"]
     shipping = [a for a in addresses if a.get("address_type") == "shipping"]
@@ -503,7 +523,7 @@ def _addresses_section(contact: dict, *, read_only: bool = False) -> FT:
         Div(H4(t("page.billing_addresses"), cls="addr-col-title"),
             (Button(t("btn._add_billing"), hx_get=f"/contacts/{cid}/addresses/new?type=billing", hx_target=f"#addr-new-billing", hx_swap="innerHTML", cls="btn btn--xs btn--secondary") if not read_only else ""),
             cls="addr-col-header"),
-        *[_address_card(cid, a, read_only=read_only) for a in billing] if billing else [P(t("label.none_yet"), cls="empty-state-msg")],
+        *[_address_card(cid, a, names, read_only=read_only) for a in billing] if billing else [P(t("label.none_yet"), cls="empty-state-msg")],
         Div(id="addr-new-billing"),
         cls="addr-col",
     )
@@ -511,7 +531,7 @@ def _addresses_section(contact: dict, *, read_only: bool = False) -> FT:
         Div(H4(t("page.shipping_addresses"), cls="addr-col-title"),
             (Button(t("btn._add_shipping"), hx_get=f"/contacts/{cid}/addresses/new?type=shipping", hx_target=f"#addr-new-shipping", hx_swap="innerHTML", cls="btn btn--xs btn--secondary") if not read_only else ""),
             cls="addr-col-header"),
-        *[_address_card(cid, a, read_only=read_only) for a in shipping] if shipping else [P(t("label.none_yet"), cls="empty-state-msg")],
+        *[_address_card(cid, a, names, read_only=read_only) for a in shipping] if shipping else [P(t("label.none_yet"), cls="empty-state-msg")],
         Div(id="addr-new-shipping"),
         cls="addr-col",
     )
@@ -1019,7 +1039,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
             ),
             cls="detail-layout",
         ),
-        *([_addresses_section(contact, read_only=read_only)] if show_contact_addresses else []),
+        *([_addresses_section(contact, company.get("settings") or {}, read_only=read_only)] if show_contact_addresses else []),
         _tax_ids_section(contact, company.get("settings") or {}, read_only=read_only),
         *(extra_sections or []),
         _tab_bar(cid, reload_documents=docs_error is not None) if docs_on else
@@ -1449,7 +1469,7 @@ def setup_routes(app):
                 cls="detail-layout",
             ),
             _tax_ids_section(contact, company.get("settings") or {}),
-            _addresses_section(contact),
+            _addresses_section(contact, company.get("settings") or {}),
             _tab_bar(sid, active="company-files",
                      lead_tabs=[("company-files", t("label.files"), "/finance/company-files/_section")],
                      documents=can_open(company, "celerp-docs")),
@@ -1645,12 +1665,23 @@ def setup_routes(app):
 
     # ── Address routes ────────────────────────────────────────────────────
 
+    async def _company_settings(token: str) -> dict:
+        return (await api.get_company(token)).get("settings") or {}
+
+    async def _address_book(token: str, contact_id: str) -> tuple[dict, dict]:
+        """The contact and the company settings its address book is drawn with."""
+        return await api.get_contact(token, contact_id), await _company_settings(token)
+
     @app.get("/contacts/{contact_id}/addresses/new")
     async def contact_address_new_form(request: Request, contact_id: str):
         addr_type = request.query_params.get("type", "billing")
         if addr_type not in ("billing", "shipping"):
             addr_type = "billing"
         target_div = f"addr-new-{addr_type}"
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        settings = await _company_settings(token)
         return Div(
             Form(
                 Div(
@@ -1661,6 +1692,7 @@ def setup_routes(app):
                 Div(
                     Div(Label(t("label.city"), cls="form-label"), Input(type="text", name="city", cls="form-input"), cls="form-group"),
                     Div(Label(t("label.state"), cls="form-label"), Input(type="text", name="state", cls="form-input"), cls="form-group"),
+                    _subdivision_group({}, settings),
                     Div(Label(t("label.postal_code"), cls="form-label"), Input(type="text", name="postal_code", cls="form-input"), cls="form-group"),
                     Div(Label(t("label.country"), cls="form-label"), Input(type="text", name="country", cls="form-input"), cls="form-group"),
                     Div(Label(t("label.attn"), cls="form-label"), Input(type="text", name="attn", placeholder=t("contacts.attn_placeholder"), cls="form-input"), cls="form-group"),
@@ -1689,23 +1721,23 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
-        data = {k: str(form.get(k, "")).strip() for k in ("address_type", "line1", "line2", "city", "state", "postal_code", "country", "attn")}
+        data = {k: str(form.get(k, "")).strip() for k in _ADDRESS_FORM_FIELDS}
         data = {k: v for k, v in data.items() if v}
         is_default = str(form.get("is_default", "")).strip().lower() in ("true", "on", "1")
         data["is_default"] = is_default
         try:
             await api.add_contact_address(token, contact_id, data)
-            contact = await api.get_contact(token, contact_id)
+            contact, settings = await _address_book(token, contact_id)
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
-        return _addresses_section(contact), _contact_info_card(contact, oob=True)
+        return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
     @app.get("/contacts/{contact_id}/addresses/{address_id}/edit")
     async def contact_address_edit_form(request: Request, contact_id: str, address_id: str):
         token = _token(request)
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
-        contact = await api.get_contact(token, contact_id)
+        contact, settings = await _address_book(token, contact_id)
         addresses = list(contact.get("addresses") or [])
         addr = next((a for a in addresses if str(a.get("address_id", "")) == address_id), {})
         return Div(
@@ -1718,6 +1750,7 @@ def setup_routes(app):
                 Div(
                     Div(Label(t("label.city"), cls="form-label"), Input(type="text", name="city", value=addr.get("city", ""), cls="form-input"), cls="form-group"),
                     Div(Label(t("label.state"), cls="form-label"), Input(type="text", name="state", value=addr.get("state", ""), cls="form-input"), cls="form-group"),
+                    _subdivision_group(addr, settings),
                     Div(Label(t("label.postal_code"), cls="form-label"), Input(type="text", name="postal_code", value=addr.get("postal_code", ""), cls="form-input"), cls="form-group"),
                     Div(Label(t("label.country"), cls="form-label"), Input(type="text", name="country", value=addr.get("country", ""), cls="form-input"), cls="form-group"),
                     Div(Label(t("label.attn"), cls="form-label"), Input(type="text", name="attn", value=addr.get("attn", ""), placeholder=t("contacts.attn_placeholder"), cls="form-input"), cls="form-group"),
@@ -1748,16 +1781,18 @@ def setup_routes(app):
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
-        data = {k: str(form.get(k, "")).strip() for k in ("address_type", "line1", "line2", "city", "state", "postal_code", "country", "attn")}
+        data = {k: str(form.get(k, "")).strip() for k in _ADDRESS_FORM_FIELDS}
         data = {k: v for k, v in data.items() if v}
         is_default = str(form.get("is_default", "")).strip().lower() in ("true", "on", "1")
         data["is_default"] = is_default
         try:
-            await api.update_contact_address(token, contact_id, address_id, data)
-            contact = await api.get_contact(token, contact_id)
+            # An emptied region picker clears the stored code.
+            await api.update_contact_address(token, contact_id, address_id,
+                                             {**data, "subdivision": str(form.get("subdivision", "")).strip()})
+            contact, settings = await _address_book(token, contact_id)
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
-        return _addresses_section(contact), _contact_info_card(contact, oob=True)
+        return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
     @app.delete("/contacts/{contact_id}/addresses/{address_id}")
     async def contact_address_delete(request: Request, contact_id: str, address_id: str):
@@ -1772,10 +1807,10 @@ def setup_routes(app):
             return P(t("contacts.primary_delete_guard"), cls="cell-error")
         try:
             await api.remove_contact_address(token, contact_id, address_id)
-            contact = await api.get_contact(token, contact_id)
+            contact, settings = await _address_book(token, contact_id)
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
-        return _addresses_section(contact), _contact_info_card(contact, oob=True)
+        return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
     # ── People routes ─────────────────────────────────────────────────────
 
@@ -1785,8 +1820,8 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return P(t("error.session_expired"), cls="cell-error")
-        contact = await api.get_contact(token, contact_id)
-        return _addresses_section(contact)
+        contact, settings = await _address_book(token, contact_id)
+        return _addresses_section(contact, settings)
 
     @app.post("/contacts/{contact_id}/addresses/{address_id}/make-primary")
     async def contact_address_make_primary(request: Request, contact_id: str, address_id: str):
@@ -1795,10 +1830,10 @@ def setup_routes(app):
             return P(t("error.session_expired"), cls="cell-error")
         try:
             await api.update_contact_address(token, contact_id, address_id, {"is_default": True})
-            contact = await api.get_contact(token, contact_id)
+            contact, settings = await _address_book(token, contact_id)
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
-        return _addresses_section(contact), _contact_info_card(contact, oob=True)
+        return _addresses_section(contact, settings), _contact_info_card(contact, oob=True)
 
     @app.get("/contacts/{contact_id}/people/new")
     async def contact_person_new_form(request: Request, contact_id: str):

@@ -9532,5 +9532,8 @@
   "dashboard.tax_upgrade_identities_to_check": "{n} tax numbers kept under Other to check",
   "contacts.tax_ids_title": "Tax numbers",
   "contacts.tax_ids_add": "Add tax number",
-  "tax_id.scheme_other": "Other"
+  "tax_id.scheme_other": "Other",
+  "subdivision.err_no_country": "Set the address country first, then choose its region.",
+  "subdivision.err_not_listed": "{code} is not one of the regions listed for {country}.",
+  "label.subdivision": "Region"
 }
