@@ -603,7 +603,7 @@ def _bank_transactions(books: Books) -> list[dict]:
                   "Tracking": [{"Name": n, "Option": o} for n, o in (("Region", p.region), ("Project", p.project)) if o]}
                  for p in j.postings if p is not bank]
         total = abs(bank.foreign if bank.foreign is not None else bank.amount)
-        out.append({**base, "BankTransactionID": xero_id("bank", j.number), "Type": kind,
+        out.append({**base, "BankTransactionID": xero_id("bank", f"{j.source}:{j.number}"), "Type": kind,
                     "BankAccount": {"AccountID": xero_id("account", bank.account), "Code": bank.account},
                     "LineAmountTypes": "NoTax", "LineItems": lines, "SubTotal": _amount(total), "TotalTax": 0.0,
                     "Total": _amount(total)})
