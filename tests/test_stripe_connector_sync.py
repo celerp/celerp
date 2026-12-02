@@ -1217,12 +1217,38 @@ async def test_stripe_balance_at_keeps_each_currency_apart(stripe_relay):
     assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000, "EUR": 4000}
 
 
+async def test_stripe_balance_at_reads_again_when_a_move_lands_between_the_balance_and_its_page(stripe_relay, monkeypatch):
+    """A movement made just after Stripe answers the balance is in the newest page but not in
+    that balance: the read is made again, so the figure never takes off what the balance did
+    not hold."""
+    from celerp.connectors.stripe import balance_at
+    monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READS", {})
+    stripe_relay.balance = {"object": "balance", "available": [{"amount": 20000, "currency": "usd"}], "pending": []}
+    stripe_relay.balance_transactions = [balance_txn("txn_1", 3000, "2026-02-01T00:00:00")]
+    answered = stripe_relay._one
+
+    def lands_after_the_first_balance(request, resource, object_id):
+        response = answered(request, resource, object_id)
+        if resource == "balance" and len(stripe_relay.asked("/api/balance")) - len(
+                stripe_relay.asked("/api/balance_transactions")) == 1:
+            stripe_relay.balance_transactions.append(balance_txn("txn_new", 500, "2026-03-01T00:00:00"))
+            stripe_relay.balance = {"object": "balance", "available": [{"amount": 20500, "currency": "usd"}],
+                                    "pending": []}
+        return response
+    monkeypatch.setattr(stripe_relay, "_one", lands_after_the_first_balance)
+
+    assert await balance_at(datetime(2026, 1, 1, tzinfo=timezone.utc)) == {"USD": 17000}
+    balances = len(stripe_relay.asked("/api/balance")) - len(stripe_relay.asked("/api/balance_transactions"))
+    assert balances == 2
+
+
 def _slow_balance_history(relay, monkeypatch, *, moves: int, page: int = 5) -> None:
     """``moves`` card payments of 1.00 since 2026-02-01 and one before it, listed ``page`` at a
-    time by a relay that takes 50 ms a page, while one ask reads for 120 ms."""
+    time by a relay that takes 50 ms a page, while one ask reads for 200 ms (the newest page is
+    read twice around the balance, so an ask needs room for both and one more page)."""
     import asyncio
     monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READS", {})
-    monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READ_S", 0.12)
+    monkeypatch.setattr("celerp.connectors.stripe._BALANCE_READ_S", 0.2)
     relay.balance = {"object": "balance", "available": [{"amount": 100000, "currency": "usd"}], "pending": []}
     relay.balance_transactions = [balance_txn("txn_old", 700, "2026-01-15T00:00:00"), *(
         balance_txn(f"txn_{i}", 100, (datetime(2026, 2, 1) + timedelta(hours=i)).isoformat()) for i in range(moves))]
