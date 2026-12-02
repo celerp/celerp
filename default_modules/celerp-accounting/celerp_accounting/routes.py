@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_total, require_line_amount, round_money,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, require_line_amount, round_money,
     split_to_base, to_base, to_decimal, to_float, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -2747,7 +2747,7 @@ async def _bank_dicts(
         lines = _bank_lines(rows, b, base, peers)
         net = bank_balance(b, base, lines)
         d = _bank_to_dict(b)
-        d["balance"] = None if net is None else to_float(net)
+        d["balance"] = None if net is None else money_text(net, b.currency)
         d["opening_unbacked"] = bool(b.opening_balance) and _opening_je_id(b.id) not in posted_ids
         d["relabel_to"] = _mislabelled_as(b, base, lines)
         d["shares_with"] = sorted(names[i] for i, _ in peers.get(b.chart_account_code, []) if i != b.id)
@@ -2828,7 +2828,7 @@ async def list_bank_reconciliations(
         .order_by(ReconciliationSession.statement_date.desc(), ReconciliationSession.created_at.desc())
     )).scalars().all()
     all_entries = await _je_entries_for_account(session, company_id, bank)
-    items = [{**_recon_to_dict(r), **_review_fields(r, bank, all_entries)} for r in rows]
+    items = [{**_recon_to_dict(r, bank.currency), **_review_fields(r, bank, all_entries)} for r in rows]
     return {"items": items, "total": len(items)}
 
 
@@ -3403,17 +3403,12 @@ def _review_fields(recon: ReconciliationSession, bank: BankAccount, all_entries:
                                for e in stated]}
 
 
-def _money_text(value: Decimal, currency: str) -> str:
-    """An amount written with the currency's own decimals."""
-    return f"{value:.{currency_dp(currency)}f}"
-
-
-def _recon_to_dict(r: ReconciliationSession) -> dict:
+def _recon_to_dict(r: ReconciliationSession, currency: str) -> dict:
     return {
         "id": str(r.id),
         "bank_account_id": str(r.bank_account_id),
         "statement_date": r.statement_date,
-        "statement_balance": to_float(r.statement_balance),
+        "statement_balance": money_text(r.statement_balance, currency),
         "status": r.status,
         "reconciled_je_ids": list(r.reconciled_je_ids or []),
         "csv_filename": r.csv_filename,
@@ -3722,6 +3717,10 @@ async def start_reconciliation(
     # progress, or returns the completed one to read. Rows from before this rule may
     # hold a statement twice: work in progress first, then the latest completion.
     statement_date = payload.statement_date.isoformat()
+    # The balance is stored as typed, so it must fit the bank currency's minor unit: one finer
+    # is refused by name (money_value), never rounded by the column into another figure.
+    from celerp_accounting.statement_lines import money_value
+    balance = money_value(payload.statement_balance, bank.currency, zero_ok=True)
     existing = (await session.execute(
         select(ReconciliationSession).where(
             ReconciliationSession.company_id == company_id,
@@ -3731,26 +3730,25 @@ async def start_reconciliation(
     )).scalars().all()
     if existing:
         current = max(existing, key=lambda r: (r.status == "open", r.completed_at or datetime.min.replace(tzinfo=timezone.utc), str(r.id)))
-        if current.status == "open" and (round_money(current.statement_balance, bank.currency)
-                                         != round_money(payload.statement_balance, bank.currency)):
+        if current.status == "open" and round_money(current.statement_balance, bank.currency) != balance:
             raise HTTPException(
                 status_code=409,
                 detail=catalog_refusal("acct.err_recon_open_exists"),
             )
-        return _recon_to_dict(current)
+        return _recon_to_dict(current, bank.currency)
 
     recon = ReconciliationSession(
         id=uuid.uuid4(),
         company_id=company_id,
         bank_account_id=bank.id,
         statement_date=statement_date,
-        statement_balance=to_decimal(payload.statement_balance),
+        statement_balance=balance,
         status="open",
         reconciled_je_ids=[],
     )
     session.add(recon)
     await session.commit()
-    return _recon_to_dict(recon)
+    return _recon_to_dict(recon, bank.currency)
 
 
 @router.get("/reconciliation/{session_id}", summary="One imported statement: its bank, the book entries it covers, "
@@ -3773,7 +3771,7 @@ async def get_reconciliation(
     balance = _recon_balance(recon, bank, all_entries)
     book = entries_total(all_entries, bank.currency)
 
-    d = _recon_to_dict(recon)
+    d = _recon_to_dict(recon, bank.currency)
     d.update({
         "bank_account": (await _bank_dicts(db, company_id, [bank]))[0],
         "all_entries": [_shown_entry(e) for e in all_entries],
@@ -3802,7 +3800,7 @@ async def match_reconciliation(
     existing.extend(j for j in dict.fromkeys(payload.je_ids) if j not in existing)
     recon.reconciled_je_ids = existing
     await db.commit()
-    return _recon_to_dict(recon)
+    return _recon_to_dict(recon, bank.currency)
 
 
 @router.post(
@@ -3819,7 +3817,7 @@ async def unmatch_reconciliation(
 ) -> dict:
     """The undo of ``match_reconciliation``. An entry a statement line holds is let go
     of by undoing that line, so the line and the session never disagree."""
-    recon, _bank = await _lock_recon(db, session_id, company_id, editable=True)
+    recon, bank = await _lock_recon(db, session_id, company_id, editable=True)
     on_lines = {je for ids in (await db.execute(select(BankStatementLine.matched_je_ids).where(
         BankStatementLine.reconciliation_id == recon.id))).scalars() for je in ids or []}
     if on_lines & set(payload.je_ids):
@@ -3827,7 +3825,7 @@ async def unmatch_reconciliation(
     drop = set(payload.je_ids)
     recon.reconciled_je_ids = [j for j in (recon.reconciled_je_ids or []) if j not in drop]
     await db.commit()
-    return _recon_to_dict(recon)
+    return _recon_to_dict(recon, bank.currency)
 
 
 @router.post(
@@ -3848,9 +3846,9 @@ async def reopen_reconciliation(
     # One open reconciliation per statement: the bank account is locked before the
     # session, as start_reconciliation locks it, so a start or another reopen of the
     # same statement waits for this one, and the status is read as committed.
-    recon, _bank = await _lock_recon(db, session_id, company_id, editable=False)
+    recon, bank = await _lock_recon(db, session_id, company_id, editable=False)
     if recon.status != "completed":
-        return _recon_to_dict(recon)
+        return _recon_to_dict(recon, bank.currency)
     other = (await db.execute(select(ReconciliationSession.id).where(
         ReconciliationSession.company_id == company_id,
         ReconciliationSession.bank_account_id == recon.bank_account_id,
@@ -3871,7 +3869,7 @@ async def reopen_reconciliation(
     recon.status = "open"
     recon.completed_at = None
     await db.commit()
-    return _recon_to_dict(recon)
+    return _recon_to_dict(recon, bank.currency)
 
 
 AGENT_WORKBENCH_CAP = 500
@@ -3906,7 +3904,7 @@ async def reconciliation_workbench(
     open_lines, lines_truncated = _capped([_stmt_line_to_dict(l) for l in lines])
     entries, entries_truncated = _capped([e for e in all_entries if e["je_id"] not in cleared])
     return {
-        "session": _recon_to_dict(recon),
+        "session": _recon_to_dict(recon, bank.currency),
         "bank_account": _bank_to_dict(bank),
         "statement_lines": open_lines,
         "statement_lines_truncated": lines_truncated,
@@ -4060,7 +4058,7 @@ async def write_off_difference(
     """Create a small adjustment JE to zero out the remaining difference."""
     from celerp.services.je_keys import je_idempotency_key
 
-    recon, _bank = await _lock_recon(db, session_id, company_id, editable=True)
+    recon, bank = await _lock_recon(db, session_id, company_id, editable=True)
 
     bank, all_entries = await _recon_bank_and_entries(db, recon, company_id)
     je_id = f"je:recon:writeoff:{session_id}"
@@ -4082,8 +4080,8 @@ async def write_off_difference(
     if abs(remaining) > tol:
         raise HTTPException(
             status_code=422,
-            detail=catalog_refusal("acct.err_writeoff_too_large", difference=_money_text(remaining, bank.currency),
-                     tolerance=_money_text(tol, bank.currency)),
+            detail=catalog_refusal("acct.err_writeoff_too_large", difference=money_text(remaining, bank.currency),
+                     tolerance=money_text(tol, bank.currency)),
         )
     if remaining == 0:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_writeoff_nothing"))
@@ -4237,7 +4235,7 @@ async def _get_recon_and_line(
     line_id: uuid.UUID,
     company_id: uuid.UUID,
 ) -> tuple[ReconciliationSession, BankStatementLine]:
-    recon, _bank = await _lock_recon(db, session_id, company_id, editable=True)
+    recon, bank = await _lock_recon(db, session_id, company_id, editable=True)
     sl = (await db.execute(
         select(BankStatementLine).where(
             BankStatementLine.id == line_id,

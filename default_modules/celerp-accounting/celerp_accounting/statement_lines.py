@@ -23,7 +23,7 @@ from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
-from celerp.services.money import money_total, to_decimal, to_float
+from celerp.services.money import money_text, money_total, to_decimal, to_float
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -264,7 +264,7 @@ async def post_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank: 
     """Post ``line`` against ``offsets`` (one, or several for a split) and hold the entry.
     The offsets must total the line; each carries its account and optional contact and fund."""
     from celerp_accounting import import_service
-    from celerp_accounting.routes import (_bank_entries, _bank_rate, _base_currency, _money_text,
+    from celerp_accounting.routes import (_bank_entries, _bank_rate, _base_currency,
                                           _pooled_offsets, require_destinations)
 
     recon = await _session(db, line)
@@ -272,7 +272,7 @@ async def post_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank: 
     total = sum((a for _, a in offsets), Decimal(0))
     if total != amount:
         raise HTTPException(status_code=422, detail=catalog_refusal(
-            "acct.err_split_total", total=_money_text(total, bank.currency), amount=_money_text(amount, bank.currency)))
+            "acct.err_split_total", total=money_text(total, bank.currency), amount=money_text(amount, bank.currency)))
     await require_destinations(db, company_id, {o["account"] for o, _ in offsets})
     je_type = je_type or ("recon_split" if len(offsets) > 1 else "recon_create")
     je_id = await next_je_id(db, company_id, f"{_ENTRY_BASE[je_type]}{line.id}")
@@ -403,7 +403,7 @@ async def match_lines(db: AsyncSession, *, company_id: uuid.UUID, bank: BankAcco
                       je_ids: list[str]) -> None:
     """Match ``lines`` (one or several) to book entries on the bank (one or several) whose
     bank-side total equals theirs. An entry another line already holds is refused."""
-    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _money_text, _refuse_ineligible, entries_total
+    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _refuse_ineligible, entries_total
 
     if not je_ids:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_recon_match_needs_entry"))
@@ -412,8 +412,8 @@ async def match_lines(db: AsyncSession, *, company_id: uuid.UUID, bank: BankAcco
     stated = money_total(to_decimal(l.amount) for l in lines)
     if booked != stated:
         raise HTTPException(status_code=422, detail=catalog_refusal(
-            "acct.err_recon_match_total", total=_money_text(booked, bank.currency),
-            amount=_money_text(stated, bank.currency)))
+            "acct.err_recon_match_total", total=money_text(booked, bank.currency),
+            amount=money_text(stated, bank.currency)))
     if await lines_holding(db, company_id, bank.id, je_ids, except_lines=[l.id for l in lines]):
         raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_recon_book_entry_matched"))
     by_session: dict = {}

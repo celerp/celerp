@@ -184,9 +184,15 @@ def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> D
     return total if currency is None else round_money(total, currency)
 
 
-def money_text(v: _MoneyInput, currency: str) -> str:
-    """An amount as stored and shown: rounded once to ``currency``'s precision."""
-    return str(round_money(v, currency))
+def money_text(v: _MoneyInput, currency: str | None) -> str:
+    """An amount as stored and as an API answers it: rounded once to ``currency``'s precision,
+    in plain digits, exact at any size (a JSON float would lose the cents above about 9e13)."""
+    return format(round_money(v, currency), "f")
+
+
+def money_display(v: _MoneyInput, currency: str | None) -> str:
+    """An amount as a screen or a notice shows it: money_text grouped in thousands (1,234.50)."""
+    return format(round_money(v, currency), ",f")
 
 
 def _float_keeps(d: Decimal) -> bool:

@@ -34,7 +34,7 @@ from celerp.services import journal_reversals, peer_access, peer_accounts, peer_
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.je_keys import je_void_data
-from celerp.services.money import line_sides, money_total, to_decimal, to_float
+from celerp.services.money import books_currency, line_sides, money_display, money_text, money_total, to_decimal
 from celerp.services.peer_lines import copied_header, copy_posted_lines
 from celerp.services.posting_readiness import account_names
 from ui.i18n import available_langs, date_text, t
@@ -84,14 +84,14 @@ async def _names(session: AsyncSession, company_id: uuid.UUID, entries: list[dic
     return await account_names(session, company_id, {line.get("account") for line in entries})
 
 
-def _lines_text(entries: list[dict], names: dict[str, str]) -> str:
-    """Each line as its account, with its name from ``names``, then side and amount:
-    "6500 Audit fees Dr 125.00; 6200 Accruals Cr 125.00"."""
+def _lines_text(entries: list[dict], names: dict[str, str], currency: str) -> str:
+    """Each line as its account, with its name from ``names``, then side and amount in the books
+    ``currency``'s precision (money_display): "6500 Audit fees Dr 125.00; 6200 Accruals Cr 125.00"."""
     out = []
     for line in entries:
         code = line.get("account")
         account = code if names[code] == code else f"{code} {names[code]}"
-        out += [f"{account} {side} {amount.quantize(Decimal('0.01'))}" for side, amount in _amounts(line)]
+        out += [f"{account} {side} {money_display(amount, currency)}" for side, amount in _amounts(line)]
     return "; ".join(out)
 
 
@@ -692,7 +692,7 @@ async def apply_firm_journal(company_id: uuid.UUID, grant_id: uuid.UUID, firm: s
             await session.commit()
             return Fetched("skipped", None if told else _answer_record(item, text), text, placed.locked)
         await peer_attention.clear(session, **hold)
-        lines = _lines_text(entries, await _names(session, company_id, entries))
+        lines = _lines_text(entries, await _names(session, company_id, entries), books_currency(company.settings or {}))
         await _notify(session, company_id, "notice.peer_journal_posted", memo=memo,
                       date=str(item["ts"])[:10], lines=lines, firm=firm)
         if held is None or not held.refused:
@@ -868,6 +868,7 @@ async def from_accountant(session: AsyncSession, company_id: uuid.UUID) -> list[
     closes today) and its reversal, if any."""
     company = await session.get(Company, company_id)
     settings = company.settings or {}
+    books = books_currency(settings)
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "journal_entry",
         Projection.state["peer_origin"].as_string().is_not(None)))).all()
@@ -890,8 +891,8 @@ async def from_accountant(session: AsyncSession, company_id: uuid.UUID) -> list[
             "id": str(eid), "memo": state.get("memo") or "", "ts": str(state.get("ts") or "")[:10],
             "status": state.get("status"), "firm": (state.get("peer_origin") or {}).get("firm"),
             "entries": state.get("entries") or [],
-            "lines": _lines_text(state.get("entries") or [], names),
-            "total": to_float(money_total(l.get("debit") for l in state.get("entries") or [])),
+            "lines": _lines_text(state.get("entries") or [], names, books),
+            "total": money_text(money_total(l.get("debit") for l in state.get("entries") or []), books),
             "reverse_on": day, "locked_through": lock,
             "reversal": ({"id": rid, "ts": str(reversal.get("ts"))[:10],
                           "undo_on": reverse_day(settings, reversal.get("ts"))[0]} if live else None),

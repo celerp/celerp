@@ -76,7 +76,7 @@ def _bank_account_row(b: dict) -> FT:
     # The balance is in the account's own currency, or None when the API cannot read
     # every posting in it: then it shows as unknown and says why, never as a guess.
     balance = b.get("balance")
-    bal_cls = "balance--negative" if balance is not None and balance < 0 else "balance--positive"
+    bal_cls = "balance--negative" if balance is not None and to_decimal(balance) < 0 else "balance--positive"
     currency = b.get("currency", "")
     return Div(
         Div(

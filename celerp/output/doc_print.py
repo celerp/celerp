@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
-from celerp.services.money import document_line_amount, to_decimal, to_float
+from celerp.services.money import document_line_amount, money_display, money_text, to_decimal, to_float
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
@@ -92,21 +92,20 @@ def currency_symbol(currency: str | None) -> str:
 
 def fmt_money(value: str | float, currency: str | None = None) -> str:
     """Format a money AMOUNT (total, tax, etc.) at currency precision."""
-    from celerp.services.money import currency_dp as _cdp
+    d = to_decimal(value, tolerant=True)
     try:
-        v = to_float(value)
-    except (ValueError, TypeError):
+        return EMPTY if d is None else _signed(d, money_display(abs(d), currency), currency)
+    except ArithmeticError:
         return EMPTY
-    return _signed(v, f"{abs(v):,.{_cdp(currency or 'USD')}f}", currency)
 
 
 def input_money(value: str | float, currency: str | None = None) -> str:
     """A money AMOUNT as an editable number input holds it: currency precision, no symbol
     or grouping (9000.00, never 9000.0)."""
-    from celerp.services.money import currency_dp as _cdp
+    d = to_decimal(value, tolerant=True)
     try:
-        return f"{to_float(value):.{_cdp(currency or 'USD')}f}"
-    except (ValueError, TypeError):
+        return "" if d is None else money_text(d, currency)
+    except ArithmeticError:
         return ""
 
 

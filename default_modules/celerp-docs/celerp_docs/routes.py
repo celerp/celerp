@@ -8189,7 +8189,7 @@ async def _refuse_void_under_supplier_credit(session, company_id, note: dict) ->
         Projection.entity_type == "doc"))).scalars().all()} if targets else {}
     bills = ", ".join(sorted(str(r.state.get("doc_number") or r.state.get("ref_id") or eid)
                              for eid, r in rows.items())) or "--"
-    refunds = ", ".join(f"{_money_text(p.get('amount') or 0, note.get('currency'))} on {p.get('payment_date') or '--'}"
+    refunds = ", ".join(f"{fmt_money(p.get('amount') or 0, note.get('currency'))} on {p.get('payment_date') or '--'}"
                         for p in live if p.get("method") == "refund") or "--"
     raise HTTPException(status_code=409, detail=refusal(
         "docs.void_under_supplier_credit",
@@ -12240,15 +12240,9 @@ def _ref(row: Projection) -> str:
     return str(row.state.get("ref_id") or row.state.get("doc_number") or row.entity_id)
 
 
-def _money_text(amount, currency: str | None) -> str:
-    """An amount in refusal copy, at the document currency's precision with its symbol: the one
-    formatter every page figure uses, so a refusal never reads 1.12 for a KWD 1.125."""
-    return fmt_money(amount, currency)
-
-
 def _memo_payments_text(state: dict) -> str:
     """The payments standing on a document, as "$50.00 on 2026-03-02", joined."""
-    return ", ".join(f"{_money_text(p.get('amount'), state.get('currency'))} on {p.get('payment_date') or ''}".strip()
+    return ", ".join(f"{fmt_money(p.get('amount'), state.get('currency'))} on {p.get('payment_date') or ''}".strip()
                      for p in state.get("payments") or []
                      if p.get("status", "active") == "active" and to_float(p.get("amount") or 0) > 0)
 
@@ -12258,7 +12252,7 @@ def _memo_payment_refusal(row: Projection, key: str, then: str) -> dict | None:
     memo, memo_ref = row.state, _ref(row)
     if to_float(memo.get("amount_paid") or 0) <= 0:
         return None
-    paid, payments = _money_text(memo.get("amount_paid"), memo.get("currency")), _memo_payments_text(memo)
+    paid, payments = fmt_money(memo.get("amount_paid"), memo.get("currency")), _memo_payments_text(memo)
     return refusal(key, f"Memo {memo_ref} has {paid} paid on it ({payments}). Refund or void what was paid on the "
                         f"memo first, then {then}.", memo=memo_ref, amount=paid, payments=payments)
 
@@ -12273,7 +12267,7 @@ def _terms_text(terms: dict, currency: str | None) -> str:
     if terms["tax_rate"]:
         parts.append(f"a tax rate of {terms['tax_rate']:g}%")
     if terms["unrated_tax"]:
-        parts.append(f"a tax amount of {_money_text(terms['unrated_tax'], currency)} with no rate")
+        parts.append(f"a tax amount of {fmt_money(terms['unrated_tax'], currency)} with no rate")
     return ", ".join(parts) or "no discount or tax"
 
 
@@ -12378,7 +12372,7 @@ def draw_problems(snap: _DrawSnapshot, body: InvoiceLinesRequest, *,
     if fixed["tax"] > 0:
         taken = dict(picks)
         full = not snap.loose and all(abs(taken.get(i, 0) - snap.out(i)) <= 1e-9 for i in snap.lots)
-        amount = _money_text(fixed["tax"], currency)
+        amount = fmt_money(fixed["tax"], currency)
         if not full:
             problems.append(refusal(
                 "docs.draw_unrated_tax_partial",

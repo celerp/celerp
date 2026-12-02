@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -232,7 +232,7 @@ async def company_currency(session, company_id) -> str:
     """The currency the company keeps its books in."""
     from celerp.models.company import Company
     company = await session.get(Company, company_id)
-    return str((company.settings or {}).get("currency") or "USD").upper() if company else "USD"
+    return books_currency(company.settings or {}) if company else "USD"
 
 
 async def entry_day(session, company_id, recorded: object = None) -> str:

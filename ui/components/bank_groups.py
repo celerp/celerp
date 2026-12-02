@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from decimal import InvalidOperation
 from urllib.parse import quote, urlencode
 
 from fasthtml.common import *
@@ -23,7 +22,7 @@ from ui.components.icons import import_icon
 from ui.components.shell import flash
 from ui.components.table import EMPTY, PARTY_SEARCH_URL, display_enum, searchable_select
 from ui.i18n import t
-from celerp.services.money import to_decimal
+from celerp.services.money import money_display, to_decimal
 
 VIEWS = ("open", "suggested", "questions", "posted", "all")
 _STATUS_KEYS = {"unmatched": "bank.status_open", "posted": "bank.status_posted", "matched": "bank.status_matched",
@@ -48,9 +47,10 @@ def money(value, currency: str | None) -> str:
     """A figure as plain digits to the currency's minor unit, the currency named in the header."""
     if value is None or value == "":
         return EMPTY
+    d = to_decimal(value, tolerant=True)
     try:
-        return format(to_decimal(value).quantize(to_decimal(money_step(currency))), ",f")
-    except InvalidOperation:
+        return str(value) if d is None else money_display(d, currency)
+    except ArithmeticError:
         return str(value)
 
 
