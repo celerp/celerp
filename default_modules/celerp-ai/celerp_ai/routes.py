@@ -1660,7 +1660,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
         line = {
             "name": description, "description": description,
             "quantity": quantity, "unit_price": unit_price,
-            "line_total": to_float(round_money(to_decimal(quantity) * to_decimal(unit_price), currency)),
+            "line_total": money_text(to_decimal(quantity) * to_decimal(unit_price), currency),
         }
         item_id = await lookups.item_id(description)
         if item_id:

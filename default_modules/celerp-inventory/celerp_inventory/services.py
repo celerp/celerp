@@ -1031,7 +1031,7 @@ async def restate_item_cost(
             delta = auto_je.round_money(raw_delta, currency)
             if not delta:
                 continue
-            amount = to_float(abs(delta))
+            amount = to_stored_float(abs(delta))
             settings = await current_settings(session, company_id)
             # Re-value the source inventory, then carry that value out to the
             # write-off's original destination. Undo reverses only the latter;

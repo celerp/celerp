@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import doc_value, is_overdue_document, outstanding_balance
-from celerp.services.money import to_float
+from celerp.services.money import money_display, money_text, to_float
 
 log = logging.getLogger(__name__)
 
@@ -202,9 +202,10 @@ async def _detect_overdue(session: AsyncSession, company) -> list[dict]:
         st = r.state or {}
         if st.get("doc_type") != "invoice" or not is_overdue_document(st, today):
             continue
+        currency = st.get("currency", "USD")
         out.append({"entity_id": r.entity_id, "name": doc_value(st, "doc_number") or r.entity_id,
-                    "due_date": str(doc_value(st, "due_date"))[:10], "balance": to_float(outstanding_balance(st)),
-                    "currency": st.get("currency", "USD")})
+                    "due_date": str(doc_value(st, "due_date"))[:10],
+                    "balance": money_text(outstanding_balance(st), currency), "currency": currency})
     return out
 
 
@@ -217,7 +218,8 @@ def _exp_line(it: dict) -> str:
 
 
 def _ovd_line(it: dict) -> str:
-    return f"{it['name']} - due {it['due_date']}, {it['currency']} {it['balance']:g} outstanding"
+    currency = it["currency"]
+    return f"{it['name']} - due {it['due_date']}, {currency} {money_display(it['balance'], currency)} outstanding"
 
 
 def _low_urgent(items: list[dict]) -> bool:

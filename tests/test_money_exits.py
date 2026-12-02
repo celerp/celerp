@@ -65,7 +65,55 @@ def _not_money(node: ast.AST) -> bool:
         return any(_not_money(side) for side in sides) and not any(_money_figure(side) for side in sides)
     if isinstance(node, ast.Call) and _name(node) in _MONEY_DECIMALS and node.args:
         return _not_money(node.args[0])
-    return bool(_words(node) & _NOT_MONEY)
+    return _says_not_money(_words(node))
+
+
+def _says_not_money(words: set[str]) -> bool:
+    """A word, or the singular of a plural word (counts, weights), that says not money."""
+    return bool((words | {w[:-1] for w in words if w.endswith("s")}) & _NOT_MONEY)
+
+
+def _counting(elt: ast.AST) -> bool:
+    """A summed element that counts: a constant, a truth (a comparison, ``not``, ``and``/``or``,
+    bool(), an is...() test) or a whole number (int(), len())."""
+    if _constant(elt) or isinstance(elt, (ast.Compare, ast.BoolOp)) or (
+            isinstance(elt, ast.UnaryOp) and isinstance(elt.op, ast.Not)):
+        return True
+    return isinstance(elt, ast.Call) and (_name(elt) in {"bool", "int", "len"} or _name(elt).startswith("is"))
+
+
+def _held(tree: ast.AST) -> set[int]:
+    """Values the code around them shows are not money: given a name that says so (a keyword
+    argument, a literal dict key or an assignment's one name: ``count=sum(...)``), or added to,
+    taken from or compared with such a value (``qty - sum(gives)``; a quantity times a price is
+    money, so a product proves nothing), and every part
+    of such a value (``on_hand = free + sum(reserved)``)."""
+    held: set[int] = set()
+    for n in ast.walk(tree):
+        named = None
+        if isinstance(n, ast.keyword) and n.arg:
+            named = (_words(ast.Name(id=n.arg)), n.value)
+        elif isinstance(n, ast.Dict):
+            held.update(id(v) for k, v in zip(n.keys, n.values)
+                        if isinstance(k, ast.Constant) and isinstance(k.value, str) and _says_not_money(_words(k)))
+        elif isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            target = targets[0] if len(targets) == 1 else None
+            if isinstance(target, ast.Subscript):
+                target = target.slice if isinstance(target.slice, ast.Constant) else None
+            if isinstance(target, (ast.Name, ast.Attribute, ast.Constant)):
+                named = (_words(target), n.value)
+        elif (isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub))) or isinstance(n, ast.Compare):
+            sides = [n.left, n.right] if isinstance(n, ast.BinOp) else [n.left, *n.comparators]
+            if any(_not_money(side) for side in sides) and not any(_money_figure(side) for side in sides):
+                held.update(id(side) for side in sides)
+        if named and _says_not_money(named[0]):
+            held.add(id(named[1]))
+    for n in ast.walk(tree):
+        if id(n) in held and (isinstance(n, (ast.BinOp, ast.UnaryOp, ast.Compare, ast.IfExp))
+                              or (isinstance(n, ast.Call) and _name(n) in {"abs", "min", "max"})):
+            held.update(id(c) for c in ast.iter_child_nodes(n))
+    return held
 
 
 def _money_figure(node: ast.AST) -> bool:
@@ -191,7 +239,7 @@ def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
     if isinstance(call.func, ast.Name) and name == "round":
         return "rounder round"
     if isinstance(call.func, ast.Name) and name == "sum" and not (
-            isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and (_constant(arg.elt) or isinstance(arg.elt, ast.Compare))):
+            isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and _counting(arg.elt)):
         return "summer sum"
     if isinstance(call.func, ast.Name) and name == "int" and isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Mult):
         return "cents int"
@@ -214,6 +262,7 @@ def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
     that scope and the scopes around it bind to money Decimals."""
     found: set[tuple[int, str]] = set()
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
+    held = _held(tree)
     todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, frozenset())]
     while todo:
         scope, inherited = todo.pop()
@@ -222,7 +271,7 @@ def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
             if isinstance(node, _SCOPES):
                 todo.append((node, frozenset(decimals)))
             if isinstance(node, ast.Call):
-                rule = _door(node, decimals, id(node) in operands)
+                rule = None if id(node) in held else _door(node, decimals, id(node) in operands)
                 if rule:
                     found.add((node.lineno, rule))
             if _format_door(node, decimals):
@@ -256,6 +305,7 @@ _SCRATCH = {
     "a Decimal total printed at a fixed precision": "def f(a):\n    return f\"{to_decimal(a):.2f}\"\n",
     "a column that cuts cents": "x = mapped_column(Numeric(20, 2))\n",
     "float arithmetic": "def f(row):\n    return to_float(row['amount']) * 2\n",
+    "a price times a quantity": "def f(unit, qty):\n    pools = {}\n    pools['k'] = to_float(unit) * qty\n",
 }
 
 
@@ -272,5 +322,9 @@ def test_the_guard_leaves_alone_what_the_code_shows_is_not_a_door():
             "    d = round(rate * 100, 2)\n"
             "    e = len(lines) + float('inf')\n"
             "    g = money_text(money_total(lines), 'USD')\n"
+            "    h = sum(c.isdigit() for c in row) + sum(not c.isascii() for c in row)\n"
+            "    i = {'count': sum(counts.values()), 'files': sum(1 for r in lines)}\n"
+            "    open_steps = sum(counts.get(s, 0) for s in lines)\n"
+            "    j = abs(qty - sum(gives[x] for x in lines)) + row['on_hand'] - sum(d['r'] for d in lines)\n"
             "x = mapped_column(Numeric(20, 4))\n")
     assert exit_doors(ast.parse(held)) == []

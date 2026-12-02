@@ -11,6 +11,7 @@ and the settings/pricing UI fragments.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -35,7 +36,7 @@ from ui.i18n import t, refusal_text
 
 class TestRounding:
     def test_none_leaves_value_unrounded(self):
-        assert round_half_up_to_increment(503.30, None) == 503.30
+        assert round_half_up_to_increment(503.30, None) == Decimal("503.30")
 
     def test_nearest_whole(self):
         assert round_half_up_to_increment(503.30, 1) == 503.0
@@ -49,16 +50,16 @@ class TestRounding:
 
     def test_decimal_beats_float_representation(self):
         """round() would give 2.67 here; half-up via Decimal gives 2.68."""
-        assert round_half_up_to_increment(2.675, 0.01) == 2.68
+        assert round_half_up_to_increment(2.675, 0.01) == Decimal("2.68")
 
     def test_small_increments(self):
-        assert round_half_up_to_increment(1.234, 0.05) == 1.25
-        assert round_half_up_to_increment(1.22, 0.05) == 1.2
+        assert round_half_up_to_increment(1.234, 0.05) == Decimal("1.25")
+        assert round_half_up_to_increment(1.22, 0.05) == Decimal("1.2")
 
 
 class TestDerivedPrice:
     def test_factor_only(self):
-        assert derived_price(719, {"multiplier": 0.7}) == 503.3
+        assert derived_price(719, {"multiplier": 0.7}) == Decimal("503.3")
 
     def test_factor_and_rounding(self):
         assert derived_price(719, {"multiplier": 0.7, "rounding": 5}) == 505.0

@@ -13,12 +13,13 @@ from __future__ import annotations
 import uuid as _uuid
 from decimal import ROUND_HALF_UP, Decimal
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
-from celerp.services.money import round_rate, to_decimal, to_float, typed_float
+from celerp.services.money import round_rate, to_decimal, to_float, to_stored_float, typed_float
 
 # Price list names treated as cost (restricted to manager+ and never derivable).
 COST_PRICE_LIST_NAMES: frozenset[str] = frozenset({"cost", "cost price", "landed", "landed cost"})
@@ -130,28 +131,28 @@ def stored_price(item: dict, price_list: str) -> float | None:
     return to_float(item.get(price_key(price_list)), tolerant=True)
 
 
-def round_half_up_to_increment(value: float, increment: float | None) -> float:
+def round_half_up_to_increment(value: float | Decimal, increment: float | None) -> Decimal:
     """Round to the nearest multiple of ``increment``, halves up. ``None`` leaves it unrounded."""
     if increment is None:
-        return to_float(value)
+        return to_decimal(value)
     inc = to_decimal(increment)
-    return float((to_decimal(value) / inc).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * inc)
+    return (to_decimal(value) / inc).to_integral_value(rounding=ROUND_HALF_UP) * inc
 
 
-def derived_price(base_value: float, pl: dict) -> float:
+def derived_price(base_value: float, pl: dict) -> Decimal:
     """Compute a derived list's value from the base value: multiplier, then rounding.
 
     A positive price never rounds to zero: when the increment is coarser than the raw
     value (a 5-increment on a 1.47 raw price), the result floors at one increment
     instead of pricing the item free.
     """
-    raw = to_float(to_decimal(base_value) * to_decimal(pl["multiplier"]))
+    raw = to_decimal(base_value) * to_decimal(pl["multiplier"])
     rounding = pl.get("rounding")
     if rounding is None:
         return raw
-    rounded = round_half_up_to_increment(raw, to_float(rounding))
+    rounded = round_half_up_to_increment(raw, rounding)
     if rounded == 0 and raw > 0:
-        return to_float(rounding)
+        return to_decimal(rounding)
     return rounded
 
 
@@ -183,8 +184,8 @@ def inject_derived_prices(flat: dict, price_lists: list[dict], base_name: str, c
         value = 0.0
         if base_value > 0:
             try:
-                value = float(round_rate(derived_price(base_value, pl), currency))
-            except (ArithmeticError, TypeError, ValueError):
+                value = to_stored_float(round_rate(derived_price(base_value, pl), currency))
+            except (ArithmeticError, TypeError, ValueError, HTTPException):
                 # A config the validator would reject (overflow-sized factor, junk types)
                 # must degrade to "unpriced" per list, never fail the whole item read.
                 value = 0.0

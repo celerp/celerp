@@ -235,7 +235,7 @@ async def test_overdue_reminder_lists_the_overdue_invoices(client, session):
     found = await _detect_overdue(session, company)
     assert {x["entity_id"] for x in found} == seeded.ids("invoice", overdue=True)
     by_id = {x["entity_id"]: x["balance"] for x in found}
-    assert sum(by_id.values()) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
+    assert to_float(money_total(by_id.values())) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
 
 
 async def _register(client) -> tuple[dict, str]:

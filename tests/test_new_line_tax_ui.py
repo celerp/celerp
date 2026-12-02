@@ -35,6 +35,7 @@ async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=No
     with (
         patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "piece", "decimals": 0}])),
+        patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "USD"})),
         patch("ui.api_client.get_document_taxes", new=taxes),
         patch("ui.api_client.create_doc", new=create or AsyncMock(return_value={"id": "doc:NEW-1"})),
         patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc or {})),
