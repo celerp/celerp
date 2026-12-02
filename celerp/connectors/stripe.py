@@ -494,7 +494,8 @@ class StripeConnector(ConnectorBase):
         the run still succeeds; an invoice or credit note carried on the list is read again
         and retried, so it drops off once it imports. Then the relay is asked to record the
         payments Stripe holds for each imported invoice not yet on it, and every payment that
-        pays no invoice, which land among the unmatched. A relay or Stripe failure fails the
+        pays no invoice, which land among the unmatched (one the books refused is tried again,
+        _adopt_unlinked). A relay or Stripe failure fails the
         run and keeps the watermark."""
         result, objects = await self._pull(SyncEntity.ORDERS, "invoices", since, orders_from)
         if not result.ok:
@@ -517,6 +518,10 @@ class StripeConnector(ConnectorBase):
             for payment in await self._list("unlinked_payments", start or orders_from):
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, result)
+            for entry in attention or []:
+                if entry.get("currency") and entry.get("id") not in seen:
+                    seen.add(entry["id"])
+                    await self._adopt_unlinked(ctx, entry, result)
         except (httpx.HTTPError, CheckoutPaused) as exc:
             return _failed(result, exc)
         self._carried(result, attention, seen)
@@ -543,13 +548,17 @@ class StripeConnector(ConnectorBase):
     async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],
                               result: SyncResult) -> None:
         """Ask the relay to record a Stripe payment that pays no invoice, kept among the
-        unmatched in its own currency."""
+        unmatched in its own currency. One the company's books refuse is listed with its
+        currency, so each later run tries it again until the books take it: Stripe lists it
+        once, in the run its watermark covers."""
         company_id = ctx.company_id
         payment_id = str(payment["id"])
+        currency = str(payment.get("currency") or "")
         try:
-            books = await _upsert.stripe_payment_books(company_id, str(payment.get("currency") or ""))
+            books = await _upsert.stripe_payment_books(company_id, currency)
         except ValueError as exc:
-            result.attention.append({"id": payment_id, "label": payment_id, "reason": refusal_detail(exc)})
+            result.attention.append({"id": payment_id, "label": payment_id, "currency": currency,
+                                     "reason": refusal_detail(exc)})
             return
         await self._adopt(company_id, payment_id, payment_id, None, books, result)
 

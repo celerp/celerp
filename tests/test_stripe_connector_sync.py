@@ -1011,6 +1011,36 @@ async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
     assert not co.relay.adopted
 
 
+async def test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_it(stripe_company, monkeypatch):
+    """A payment with no invoice that the company's books refuse is listed with its reason;
+    Stripe lists it only in the run its watermark covers, so each later run tries it again,
+    and it imports, and drops off the list, once the books take it."""
+    from celerp.accounting_roles import Refused
+    from celerp.connectors import upsert
+    co = stripe_company
+    await turned_on(co)
+    pay = {"id": "pi_books", "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    books = upsert.stripe_payment_books
+
+    async def refused(company_id, currency):
+        raise Refused("error.rate_required", currency=currency.upper(), base="THB")
+    monkeypatch.setattr(upsert, "stripe_payment_books", refused)
+    first = await sync(co)
+    assert first.ok and [a["id"] for a in first.attention] == ["pi_books"], first.attention
+    co.relay.unlinked = []
+    still = await sync(co)
+    assert still.ok and [a["id"] for a in still.attention] == ["pi_books"], still.attention
+    assert not co.relay.adopted
+    monkeypatch.setattr(upsert, "stripe_payment_books", books)
+    taken = await sync(co)
+    assert taken.ok and not taken.attention, taken.attention
+    assert [a["object_id"] for a in co.relay.adopted] == ["pi_books"]
+    assert co.relay.adopted[0]["context"]["base_currency"] == "USD"
+
+
 async def test_unmatched_document_nullable_migration(real_engine):
     import sqlalchemy as sa
     async with real_engine.connect() as conn:
