@@ -1034,7 +1034,7 @@ async def _credentials(ex: Execution):
     except relay_token.RelayUnavailable as exc:
         raise ExecutionRefused("relay_unavailable") from exc
     except relay_token.AccountShared as exc:
-        raise ExecutionRefused("account_shared", str(exc)) from exc
+        raise ExecutionRefused("account_shared", refusal_detail(exc)) from exc
     if ctx is None:  # no relay session, or the relay holds no connection: nothing can reach the store
         raise ExecutionRefused("not_connected")
     return ctx

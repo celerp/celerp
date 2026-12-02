@@ -1068,7 +1068,9 @@ async def test_another_companys_card_payments_keep_its_money_out_of_this_company
 
     with pytest.raises(ExecutionRefused) as refused:
         await sync(co, "journals")
-    assert refused.value.reason == "account_shared" and "Harbour Studio" in refused.value.detail
+    assert refused.value.reason == "account_shared"
+    assert refused.value.detail["message_key"] == "connectors.account_shared"
+    assert refused.value.detail["params"]["companies"] == "Harbour Studio"
     assert not co.relay.asked("/connectors/stripe/api")
     assert await _balance(co, stripe_bank, TODAY) == 0 and await _balance(co, operating, TODAY) == 0
     page = await co.ui.get("/settings/connectors/stripe")

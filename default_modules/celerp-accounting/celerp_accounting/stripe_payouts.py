@@ -301,11 +301,10 @@ async def stripe_opening_balance(company_id: str) -> dict:
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
     when an entry's amount in its currency is unknown) and amount: the opening figure that
     makes the books equal Stripe from that date on, counting what the bank already holds
-    (None when books is). ``balances`` is None when Stripe cannot say, with ``read`` and its
-    ``reason`` (balance_reading) when Stripe's history back to that date is still being read,
-    and with the ``reason`` (relay_token.account_shared) while card payments for another
-    company go to the account; with no
-    opening balance date there is nothing to compare, so none."""
+    (None when books is). ``balances`` is None when Stripe cannot say, with the ``reason``
+    (balance_reading) when Stripe's history back to that date is still being read, and with
+    the ``reason`` (relay_token.account_shared) while card payments for another company go
+    to the account; with no opening balance date there is nothing to compare, so none."""
     from datetime import timedelta
     from decimal import Decimal
 
@@ -346,7 +345,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
         except (httpx.HTTPError, RelayUnavailable):
             return {"date": day, "balances": None}
         except BalanceReadUnfinished as e:
-            return {"date": day, "balances": None, "read": e.read, "reason": balance_reading(day, e.read)}
+            return {"date": day, "balances": None, "reason": balance_reading(day, e.read)}
         balances = []
         for currency, minor in sorted(held.items()):
             figure = stripe_amount(minor, currency)

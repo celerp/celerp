@@ -59,6 +59,18 @@ def _key_index(callee, seen: frozenset = frozenset()) -> int | None:
     return None
 
 
+def _field_of_local(node) -> tuple[str, str] | None:
+    """(local, field) for ``local["field"]`` or ``local.get("field")``, else None."""
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) \
+            and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+        return node.value.id, node.slice.value
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" \
+            and isinstance(node.func.value, ast.Name) and len(node.args) == 1 \
+            and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        return node.func.value.id, node.args[0].value
+    return None
+
+
 def _shielded(tree) -> set[int]:
     """The nodes of every ``try`` body a handler catching every exception ends without
     raising: nothing they run can refuse the request, so the walk does not follow them."""
@@ -475,6 +487,9 @@ class _Walk:
                 not any(isinstance(v, ast.List) for v in values) or self._list_keyed(node.id, fn, scope, tree, True))
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in scope:
             return _held_keyed(scope[node.value.id], every=True)  # one of a module's refusals
+        if (field := _field_of_local(node)) is not None \
+                and (held := self._field_keyed(*field, fn, scope, tree)) is not None:
+            return held  # a field of the dict a first-party helper answers with
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
             return keyed(node.value)  # an entry of a list of refusals, each keyed
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -603,6 +618,30 @@ class _Walk:
                 isinstance(r, ast.Tuple) and len(r.elts) > at and self._keyed(r.elts[at], fn, scope, tree)
                 for r in returns)
         return self._returns[(fn, at)]
+
+    def _field_keyed(self, name: str, field: str, fn, scope, tree) -> bool | None:
+        """For a local bound only to what first-party helpers return: whether ``field`` of
+        every dict they return is keyed where it is set (a dict without it gives nothing);
+        None when the local is bound otherwise."""
+        values = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+        calls = [v.value if isinstance(v, ast.Await) else v for v in values]
+        helpers = [_resolve(c.func, scope) for c in calls if isinstance(c, ast.Call)]
+        if not values or len(helpers) != len(values) \
+                or not all(inspect.isfunction(h) and _first_party(h) for h in helpers):
+            return None
+        for helper in map(inspect.unwrap, helpers):
+            inner = _tree(helper)
+            returns = [n.value for n in _own_returns(inner or ast.Module(body=[]))
+                       if n.value is not None and not (isinstance(n.value, ast.Constant) and n.value.value is None)]
+            if not returns or not all(isinstance(r, ast.Dict) for r in returns):
+                return False
+            inner_scope = _scope(helper, inner)
+            given = [v for r in returns for k, v in zip(r.keys, r.values)
+                     if isinstance(k, ast.Constant) and k.value == field]
+            if not all(self._keyed(v, helper, inner_scope, inner) for v in given):
+                return False
+        return True
 
     def _local_classes(self, name: str, tree, scope) -> list | None:
         """The classes a local is built as: each binding a call of a first-party helper whose

@@ -1008,6 +1008,8 @@ async def test_every_carried_kind_has_a_liveness_rule():
                 keys |= {getattr(connector, arg.body.id), getattr(connector, arg.orelse.id)}
             else:
                 keys.add(arg.value if isinstance(arg, ast.Constant) else getattr(connector, arg.id))
+    # The no-Celerp-action line follows a held refusal's own line; _kind reads the first line only.
+    keys.discard(connector._NO_CELERP_ACTION)
     assert keys and keys <= set(connector._LIVENESS), keys - set(connector._LIVENESS)
 
 
