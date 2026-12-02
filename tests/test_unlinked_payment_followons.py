@@ -84,6 +84,8 @@ async def test_recorded_on_an_invoice_every_later_delivery_lands_there(client, s
     r = await client.post("/payments/unmatched/record", headers=_h(tok),
                           json={"reference": "pi_adopted", "entity_id": eid})
     assert r.status_code == 200, r.text
+    # The refund kept before the payment was recorded lands with it, not only when a later refund arrives.
+    assert (await _doc_state(client, tok, eid))["amount_outstanding"] == 100.0
     assert await receive_refund(_refund(cid, "re_after")) is True
     assert await receive_dispute(_dispute(cid)) is True
     assert await receive_fees(_fees(cid)) is True
@@ -113,3 +115,23 @@ def test_every_delivery_reads_its_payload_through_the_shared_check():
         named = {c.value for c in ast.walk(fn) if isinstance(c, ast.Constant) and c.value in ("company_id", "entity_id")}
         assert "_delivered_for" in called, fn.name
         assert not named and "reference" not in payload_reads, (fn.name, named, payload_reads)
+
+
+@pytest.mark.parametrize("payload", [
+    None, [], "pi_adopted",
+    {"company_id": "", "entity_id": None, "reference": "pi_adopted"},
+    {"company_id": 7, "entity_id": None, "reference": "pi_adopted"},
+    {"company_id": "c", "entity_id": 5, "reference": "pi_adopted"},
+    {"company_id": "c", "entity_id": "x" * 513, "reference": "pi_adopted"},
+    {"company_id": "c", "entity_id": None, "reference": ""},
+    {"company_id": "c", "entity_id": None, "reference": "r" * 256},
+])
+def test_a_delivery_in_another_shape_names_nothing(payload):
+    from celerp.services.payments import _delivered_for
+    assert _delivered_for(payload) is None
+
+
+def test_a_delivery_with_no_invoice_names_the_empty_document():
+    from celerp.services.payments import _delivered_for
+    assert _delivered_for({"company_id": "c", "entity_id": None, "reference": "pi"}) == ("c", "", "pi")
+    assert _delivered_for({"company_id": "c", "entity_id": "d", "reference": "pi"}) == ("c", "d", "pi")
