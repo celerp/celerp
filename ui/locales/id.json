@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "Impor catatan bertanggal pada atau setelah",
   "connectors.preview_orders_from_hint": "Catatan sebelum tanggal ini biasanya sudah tercatat dalam pembukuan Anda. Mengimpornya kembali akan menghitung pendapatannya dua kali.",
   "connectors.preview_orders_from_opening": "Saldo awal Anda sudah mencakup semuanya hingga {opening}, jadi impor dimulai pada {start}.",
+  "connectors.preview_orders_from_retired": "Perusahaan yang dihapus menerima pembayaran kartu di akun {service} ini sampai sehari sebelum {start}, jadi impor dimulai pada {start} dan uang perusahaan itu tidak dihitung sebagai penjualan perusahaan ini.",
   "connectors.preview_apply": "Tampilkan",
   "connectors.preview_match_title": "Produk yang ditemukan di kedua sistem",
   "connectors.preview_match_keep": "Tautkan, pertahankan nilai Celerp (disarankan)",

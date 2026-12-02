@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "Datensätze importieren ab dem",
   "connectors.preview_orders_from_hint": "Datensätze vor diesem Datum sind in der Regel bereits verbucht. Ein erneuter Import würde ihren Umsatz doppelt erfassen.",
   "connectors.preview_orders_from_opening": "Ihre Eröffnungssalden decken bereits alles bis zum {opening} ab, daher beginnt der Import am {start}.",
+  "connectors.preview_orders_from_retired": "Ein gelöschtes Unternehmen hat bis zum Tag vor dem {start} Kartenzahlungen auf diesem {service}-Konto angenommen. Daher beginnt der Import am {start} und das Geld dieses Unternehmens zählt nicht zu den Umsätzen dieses Unternehmens.",
   "connectors.preview_apply": "Anzeigen",
   "connectors.preview_match_title": "In beiden Systemen gefundene Produkte",
   "connectors.preview_match_keep": "Verknüpfen und Celerp-Werte beibehalten (empfohlen)",

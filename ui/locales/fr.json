@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "Importer les enregistrements datés à partir du",
   "connectors.preview_orders_from_hint": "Les enregistrements antérieurs à cette date figurent généralement déjà dans votre comptabilité. Les importer à nouveau comptabilise leur chiffre d'affaires deux fois.",
   "connectors.preview_orders_from_opening": "Vos soldes d'ouverture couvrent déjà tout jusqu'au {opening}, donc l'import commence le {start}.",
+  "connectors.preview_orders_from_retired": "Une entreprise supprimée a reçu des paiements par carte sur ce compte {service} jusqu'à la veille du {start}, donc l'import commence le {start} et laisse l'argent de cette entreprise hors des ventes de cette entreprise-ci.",
   "connectors.preview_apply": "Afficher",
   "connectors.preview_match_title": "Produits présents dans les deux systèmes",
   "connectors.preview_match_keep": "Lier et conserver les valeurs de Celerp (recommandé)",

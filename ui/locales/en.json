@@ -6838,6 +6838,7 @@
   "connectors.preview_orders_from": "Import records dated on or after",
   "connectors.preview_orders_from_hint": "Records before this date are usually in your books already. Importing them again counts their revenue twice.",
   "connectors.preview_orders_from_opening": "Your opening balances already cover everything up to {opening}, so the import starts on {start}.",
+  "connectors.preview_orders_from_retired": "A deleted company took card payments on this {service} account until the day before {start}, so the import starts on {start} and leaves that company's money out of this company's sales.",
   "connectors.preview_apply": "Show",
   "connectors.preview_match_title": "Products found in both",
   "connectors.preview_match_keep": "Link, keep Celerp values (recommended)",

@@ -58,6 +58,16 @@ async def account_shared(company_id: str, connector_name: str, account: dict) ->
                            companies=", ".join(names) or catalog_refusal("connectors.another_company"))
 
 
+def import_not_before(account: dict | None):
+    """The moment before which nothing is imported from ``account`` (the relay's context):
+    a company that took card payments on it was retired then, and what it left there reaches
+    another company only inside the balance carried. None when the relay names none."""
+    from datetime import datetime
+
+    at = (account or {}).get("import_not_before")
+    return datetime.fromisoformat(at) if at else None
+
+
 # Connectors a person connects with their own store key held on the relay; their
 # syncing pauses while Connect has ended.
 _CONNECT_PAUSES = frozenset({"woocommerce", "stripe"})
@@ -235,4 +245,5 @@ async def fetch_context(
         access_token="" if relay_calls else data["access_token"],
         store_handle=data.get("store_handle"),
         extra=data.get("extra"),
+        not_before=import_not_before(data),
     )

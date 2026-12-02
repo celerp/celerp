@@ -632,7 +632,7 @@ async def run_sync(
                 config = await session.scalar(sa.select(ConnectorConfig).where(
                     ConnectorConfig.company_id == company_id, ConnectorConfig.connector == connector.name))
                 directions = dict(config.entity_directions or {})
-                orders_from = await import_start(session, company_id, config)
+                orders_from = await import_start(session, company_id, config, not_before=ex.ctx.not_before)
             if not (entity_allowed(connector, entity, directions)
                     or _links_products(connector, entity, directions, first_sync)):
                 try:

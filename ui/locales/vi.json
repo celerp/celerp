@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "Nhập bản ghi có ngày từ",
   "connectors.preview_orders_from_hint": "Các bản ghi trước ngày này thường đã được ghi sổ. Nhập lại sẽ khiến doanh thu bị ghi nhận hai lần.",
   "connectors.preview_orders_from_opening": "Số dư đầu kỳ của bạn đã bao gồm mọi thứ đến hết {opening}, nên việc nhập bắt đầu từ {start}.",
+  "connectors.preview_orders_from_retired": "Một công ty đã bị xóa nhận thanh toán thẻ trên tài khoản {service} này đến hết ngày trước {start}, nên việc nhập bắt đầu từ {start} và tiền của công ty đó không được tính vào doanh thu của công ty này.",
   "connectors.preview_apply": "Hiển thị",
   "connectors.preview_match_title": "Sản phẩm có trong cả hai hệ thống",
   "connectors.preview_match_keep": "Liên kết và giữ giá trị Celerp (đề xuất)",

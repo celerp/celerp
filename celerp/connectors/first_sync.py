@@ -101,11 +101,13 @@ def _status_key(connector: ConnectorBase, status: str) -> str | None:
     return f"connectors.order_status_{label}" if label else None
 
 
-async def orders_start_day(session, company_id, orders_from: date | None) -> date | None:
+async def orders_start_day(session, company_id, orders_from: date | None, *,
+                           not_before: datetime | None) -> date | None:
     """The first day a connection's first import reads, the same for its preview and its
     Start: the day ``orders_from`` the person picked, but never on or before the company's
     opening balance date, whose balances already hold what happened up to it, so a settled
-    amount is counted once, in the opening figure or as a record. None when neither is set.
+    amount is counted once, in the opening figure or as a record, and never on or before the
+    day of ``not_before`` (floor_day). None when none is set.
     Imports after the first keep the day Start saved (import_start)."""
     from datetime import timedelta
 
@@ -115,8 +117,22 @@ async def orders_start_day(session, company_id, orders_from: date | None) -> dat
 
     settings = await session.scalar(sa.select(Company.settings).where(Company.id == company_id)) or {}
     opening = settings.get("opening_balance_date")
-    days = [d for d in (orders_from, opening and date.fromisoformat(opening) + timedelta(days=1)) if d]
+    days = [d for d in (orders_from, opening and date.fromisoformat(opening) + timedelta(days=1),
+                        await floor_day(session, company_id, not_before)) if d]
     return max(days) if days else None
+
+
+async def floor_day(session, company_id, not_before: datetime | None) -> date | None:
+    """The first whole day of the company's business time zone after the instant
+    ``not_before`` (the relay context's import_not_before: before it the account held money
+    of another company, which reaches this one only inside the balance carried). None for none."""
+    from datetime import timedelta
+
+    from celerp.services.business_time import company_timezone
+
+    if not_before is None:
+        return None
+    return not_before.astimezone(await company_timezone(session, company_id)).date() + timedelta(days=1)
 
 
 async def day_start(session, company_id, day: date | None) -> datetime | None:
@@ -145,17 +161,21 @@ async def settled_from(session, company_id, start: datetime | None) -> datetime 
     return max(t for t in (start, cut) if t) if start or cut else None
 
 
-async def import_start(session, company_id, config) -> datetime | None:
+async def import_start(session, company_id, config, *, not_before: datetime | None) -> datetime | None:
     """The earliest order time the connection ``config`` reads, None for no lower bound. Its
     first import fixes the day: Start saves orders_start_day of the day picked as
     ``config.orders_from``, and every import after keeps that day, whatever later happens to
     the opening balance date, so the records the connection already took keep getting their
     updates. Only a connection whose first import has not started (or no connection yet)
-    takes orders_start_day now. A connection with no first-sync record keeps its saved day."""
+    takes orders_start_day now. A connection with no first-sync record keeps its saved day.
+    Every import starts after ``not_before`` (floor_day), whenever it began: what the account
+    held before then is not this company's to import."""
     picked = config.orders_from if config is not None else None
     if config is not None and config.first_sync_state != "pending":
-        return await day_start(session, company_id, picked)
-    return await day_start(session, company_id, await orders_start_day(session, company_id, picked))
+        floor = await floor_day(session, company_id, not_before)
+        return await day_start(session, company_id, max(d for d in (picked, floor) if d) if picked or floor else None)
+    return await day_start(session, company_id,
+                           await orders_start_day(session, company_id, picked, not_before=not_before))
 
 
 async def build_preview(

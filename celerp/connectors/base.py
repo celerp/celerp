@@ -211,6 +211,7 @@ class ConnectorContext:
     access_token: str          # short-lived token from relay service; empty for connectors whose calls go through the relay
     store_handle: str | None = None   # e.g. Shopify myshopify domain
     extra: dict[str, Any] | None = None
+    not_before: datetime | None = None  # the relay's import_not_before: nothing is imported from before it
 
 
 @dataclass

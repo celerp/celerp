@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "นำเข้ารายการที่ลงวันที่ตั้งแต่วันที่",
   "connectors.preview_orders_from_hint": "รายการก่อนวันที่นี้มักถูกบันทึกบัญชีไว้แล้ว การนำเข้าอีกครั้งจะทำให้รายได้ถูกนับซ้ำสองครั้ง",
   "connectors.preview_orders_from_opening": "ยอดยกมาของคุณครอบคลุมทุกรายการจนถึง {opening} แล้ว จึงเริ่มนำเข้าตั้งแต่ {start}",
+  "connectors.preview_orders_from_retired": "บริษัทที่ถูกลบรับชำระเงินด้วยบัตรในบัญชี {service} นี้จนถึงวันก่อน {start} จึงเริ่มนำเข้าตั้งแต่ {start} และไม่นับเงินของบริษัทนั้นเป็นยอดขายของบริษัทนี้",
   "connectors.preview_apply": "แสดง",
   "connectors.preview_match_title": "สินค้าที่พบในทั้งสองระบบ",
   "connectors.preview_match_keep": "เชื่อมโยงและคงค่าของ Celerp (แนะนำ)",

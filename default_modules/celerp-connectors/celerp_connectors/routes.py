@@ -1141,27 +1141,33 @@ async def _read_preview(session: AsyncSession, connector, company_id, config_id:
     """The first sync's preview read from the store, outside any lock: what the preview
     page shows and what Start compares the person's receipt with. Orders start where the
     import starts them (first_sync.orders_start_day) from the day ``orders_from``, the
-    company's today when not given; a day the opening balance date moved later is the day
-    shown and saved, with a line saying why. Ends the session's transaction before the
+    company's today when not given; a day the opening balance date or a retired company's
+    payments on the account (floor_day) moved later is the day shown and saved, with a line
+    saying why. Ends the session's transaction before the
     store is read."""
     from datetime import timedelta
 
-    from celerp.connectors.first_sync import build_preview, day_start, orders_start_day
+    from celerp.connectors.first_sync import build_preview, day_start, floor_day, orders_start_day
     from celerp.services.business_time import company_today
 
-    picked = orders_from or await company_today(session, company_id)
-    day = await orders_start_day(session, company_id, picked)
-    start = await day_start(session, company_id, day)
     await session.commit()
     ctx = await _connector_context(str(company_id), connector.name)
     if ctx is None:
         raise HTTPException(status_code=409, detail=t("error.connector_not_connected", service=connector.display_name))
+    picked = orders_from or await company_today(session, company_id)
+    day = await orders_start_day(session, company_id, picked, not_before=ctx.not_before)
+    start = await day_start(session, company_id, day)
+    floor = await floor_day(session, company_id, ctx.not_before)
+    await session.commit()
     try:
         preview = await build_preview(connector, ctx, directions, day, start, config_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail=t(
             "connectors.err_preview", service=connector.display_name, detail=exc)) from exc
-    if day != picked:
+    if day == floor and day != picked:
+        preview.start_notice = t("connectors.preview_orders_from_retired", service=connector.display_name,
+                                 start=day)
+    elif day != picked:
         preview.start_notice = t("connectors.preview_orders_from_opening",
                                  opening=day - timedelta(days=1), start=day)
     return preview

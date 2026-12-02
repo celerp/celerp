@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "Importa i record datati dal giorno",
   "connectors.preview_orders_from_hint": "I record precedenti a questa data sono generalmente già contabilizzati. Importarli di nuovo comporterebbe una doppia registrazione dei ricavi.",
   "connectors.preview_orders_from_opening": "I saldi di apertura coprono già tutto fino al {opening}, quindi l'importazione inizia il {start}.",
+  "connectors.preview_orders_from_retired": "Un'azienda eliminata ha ricevuto pagamenti con carta su questo account {service} fino al giorno prima del {start}, quindi l'importazione inizia il {start} e lascia il denaro di quell'azienda fuori dalle vendite di questa azienda.",
   "connectors.preview_apply": "Mostra",
   "connectors.preview_match_title": "Prodotti presenti in entrambi i sistemi",
   "connectors.preview_match_keep": "Collega e mantieni i valori di Celerp (consigliato)",

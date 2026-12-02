@@ -758,10 +758,16 @@ async def _posted(co, je_id: str) -> bool:
 _SETTLED = {"2026-02-20T03:00:00": 1, "2026-03-01T10:00:00": 2, "2026-03-10T03:00:00": 4, "2026-03-16T03:00:00": 8}
 
 
-@pytest.mark.parametrize("import_from,imported", [
-    ("2026-02-15", False), (IMPORT_FROM, False), ("2026-03-15", False), ("2026-02-15", True)])
+# A company of the installation that took card payments on the account was retired at 09:00 UTC on
+# 12 March (16:00 in the company's UTC+7), so the account's history up to then is no import's.
+_RETIRED = "2026-03-12T09:00:00+00:00"
+
+
+@pytest.mark.parametrize("import_from,imported,retired", [
+    ("2026-02-15", False, None), (IMPORT_FROM, False, None), ("2026-03-15", False, None),
+    ("2026-02-15", True, None), ("2026-02-15", False, _RETIRED), ("2026-02-15", True, _RETIRED)])
 async def test_each_settled_stripe_amount_is_counted_once_whatever_import_from(
-        stripe_company, accounting_running, monkeypatch, import_from, imported):
+        stripe_company, accounting_running, monkeypatch, import_from, imported, retired):
     # The opening balance date is IMPORT_FROM; import-from falls before it, on it or after it,
     # saved as the first sync's Start saves it (never on or before the opening date). Or the
     # connection already imported from 15 February when the opening balance date was set
@@ -770,7 +776,9 @@ async def test_each_settled_stripe_amount_is_counted_once_whatever_import_from(
     # the opening date, on it (17:00 in the company's UTC+7), between it and the later
     # import-from, and after both. Each is counted exactly once: in the opening figure, or
     # taken up by the sync (a move posted or listed to record, a payment asked to be recorded
-    # and delivered into the Stripe balance bank); never both, never neither.
+    # and delivered into the Stripe balance bank); never both, never neither. With a company
+    # retired on the account (import_not_before), every import starts on the first whole day
+    # after it, so what settled before reaches this company only in the opening figure.
     import sqlalchemy as sa
     from celerp.models.connector_config import ConnectorConfig
 
@@ -779,6 +787,9 @@ async def test_each_settled_stripe_amount_is_counted_once_whatever_import_from(
     picked = datetime.fromisoformat(import_from).date()
     opening = datetime.fromisoformat(IMPORT_FROM).date()
     start = picked if imported else max(picked, opening + timedelta(days=1))
+    co.relay.context["import_not_before"] = retired
+    floor = datetime.fromisoformat(retired).astimezone(timezone(timedelta(hours=7))).date() + timedelta(days=1) \
+        if retired else None
     async with maker(co.engine)() as s:
         await s.execute(sa.update(ConnectorConfig).where(ConnectorConfig.company_id == str(co.cid))
                         .values(orders_from=start))
@@ -816,7 +827,10 @@ async def test_each_settled_stripe_amount_is_counted_once_whatever_import_from(
     assert paid_in.isdisjoint(asked) and paid_in | asked == every, (paid_in, asked)
     # The figure is Stripe's balance at the end of the day before the connection imports from,
     # or of the opening balance date when that is later.
-    assert answer["date"] == max(start - timedelta(days=1), opening).isoformat()
+    assert answer["date"] == max(d for d in (start - timedelta(days=1), opening,
+                                             floor and floor - timedelta(days=1)) if d).isoformat()
+    if floor:
+        assert paid_in == topups_in == {1, 2, 4}
 
 
 async def test_charges_whose_payment_is_not_in_celerp_are_listed_and_holds_skipped(
@@ -1048,6 +1062,37 @@ async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
 
 
 # ── Another company's card payments on the account ──────────────────────────
+
+async def test_a_payout_after_a_retired_company_moves_the_balance_carried_to_the_bank_with_no_sale(
+        stripe_company, accounting_running, monkeypatch):
+    """Company B took a 100.00 card payment on the account (5 March, still pending) and was then
+    deleted, its payments closure retired at 12:00 on 8 March in the company's UTC+7. B is no
+    longer named, so A syncs, but imports nothing from before 9 March: B's payment is part of
+    the opening figure carried on the Stripe balance bank (Stripe's balance at the end of 8 March
+    counts pending funds), and the 12 March payout that sweeps it moves that carried balance to
+    the operating bank. No sale is booked for it and nothing is listed for a person to record."""
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    co.relay.context["payment_companies"] = []
+    co.relay.context["import_not_before"] = "2026-03-08T05:00:00+00:00"
+    co.relay.balance = {"object": "balance", "available": [], "pending": []}
+    co.relay.balance_transactions = [
+        {**balance_txn("txn_b", 10000, "2026-03-05T03:00:00"), "source": "pi_B", "payment_intent": "pi_B"},
+        {**balance_txn("txn_po", -10000, "2026-03-12T03:00:00", kind="payout"), "source": "po_r"}]
+    co.relay.add(payout("po_r", amount=10000, created="2026-03-12T03:00:00", arrival="2026-03-14T00:00:00"))
+
+    answer = (await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)).json()
+    assert answer["date"] == "2026-03-08" and answer["balances"][0]["figure"] == "100.00", answer
+    url, vals = _action(await _card(co), SET_OPENING)
+    assert (await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).status_code == 200
+    moves = await sync(co, "journals")
+    assert moves.ok, reasons(moves)
+    assert moves.attention == []
+    assert await _balance(co, stripe_bank, "2026-03-08") == 100.0
+    assert await _balance(co, stripe_bank, "2026-03-12") == 0
+    assert await _balance(co, operating, "2026-03-14") == 100.0
+    assert await _balance(co, {"chart_account_code": "4100"}) == 0
+
 
 async def test_another_companys_card_payments_keep_its_money_out_of_this_companys_books(
         stripe_company, accounting_running, monkeypatch):

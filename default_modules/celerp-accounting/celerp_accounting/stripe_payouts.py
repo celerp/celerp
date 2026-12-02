@@ -310,7 +310,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
 
     import httpx
 
-    from celerp.connectors.relay_token import RelayUnavailable, account_context, account_shared
+    from celerp.connectors.relay_token import RelayUnavailable, account_context, account_shared, import_not_before
     from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
     from celerp.db import SessionLocal
     from celerp.models.company import Company
@@ -327,20 +327,26 @@ async def stripe_opening_balance(company_id: str) -> dict:
         settings = (await session.get(Company, cid)).settings or {}
         if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
+        try:
+            account = await account_context("stripe") or {}
+        except (httpx.HTTPError, RelayUnavailable):
+            account = None
         # The figure holds what Stripe settled before settled_from, so each settled amount is
         # counted once: in the figure, or as a record. On an opening balance date set after the
         # connection imported, the records already in the books up to it are taken off below.
         config = await session.scalar(sa.select(ConnectorConfig).where(
             ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == "stripe"))
-        start = await settled_from(session, cid, await import_start(session, cid, config))
+        start = await settled_from(session, cid, await import_start(
+            session, cid, config, not_before=import_not_before(account)))
         day = (start.date() - timedelta(days=1)).isoformat()
         bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
+        if account is None:
+            return {"date": day, "balances": None}
+        # The account's balance holds every company's card payments, so it is no
+        # company's opening figure while another company takes them there.
+        if (shared := await account_shared(str(cid), "stripe", account)) is not None:
+            return {"date": day, "balances": None, "reason": shared}
         try:
-            account = await account_context("stripe")
-            # The account's balance holds every company's card payments, so it is no
-            # company's opening figure while another company takes them there.
-            if (shared := await account_shared(str(cid), "stripe", account or {})) is not None:
-                return {"date": day, "balances": None, "reason": shared}
             held = await balance_at(start)
         except (httpx.HTTPError, RelayUnavailable):
             return {"date": day, "balances": None}

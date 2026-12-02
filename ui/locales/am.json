@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "ከዚህ ቀን ጀምሮ የተመዘገቡ መዝገቦችን አስገባ",
   "connectors.preview_orders_from_hint": "ከዚህ ቀን በፊት ያሉ መዝገቦች ብዙውን ጊዜ በሂሳብዎ ተመዝግበዋል። እንደገና ማስገባት ገቢያቸውን ሁለት ጊዜ ይቆጥራል።",
   "connectors.preview_orders_from_opening": "የመክፈቻ ቀሪ ሂሳቦችዎ እስከ {opening} ያለውን ሁሉ አስቀድመው ይሸፍናሉ፣ ስለዚህ ማስገባቱ በ{start} ይጀምራል።",
+  "connectors.preview_orders_from_retired": "የተሰረዘ ኩባንያ እስከ {start} ቀደም ብሎ ባለው ቀን ድረስ በዚህ የ{service} መለያ ላይ የካርድ ክፍያዎችን ተቀብሏል፣ ስለዚህ ማስገባቱ በ{start} ይጀምራል እና የዚያ ኩባንያ ገንዘብ ከዚህ ኩባንያ ሽያጮች ውጭ ይቀራል።",
   "connectors.preview_apply": "አሳይ",
   "connectors.preview_match_title": "በሁለቱም ስርዓቶች የተገኙ ምርቶች",
   "connectors.preview_match_keep": "አገናኝና የCelerp እሴቶችን አቆይ (የሚመከር)",

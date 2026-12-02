@@ -6748,6 +6748,7 @@
   "connectors.preview_orders_from": "次の日付以降の記録をインポート",
   "connectors.preview_orders_from_hint": "この日付より前の記録は通常、すでに帳簿に計上されています。再度インポートすると売上が二重に計上されます。",
   "connectors.preview_orders_from_opening": "{opening} までの取引はすでに期首残高に含まれているため、インポートは {start} から始まります。",
+  "connectors.preview_orders_from_retired": "削除された会社が {start} の前日までこの {service} アカウントでカード決済を受け付けていたため、インポートは {start} から始まり、その会社のお金はこの会社の売上に含まれません。",
   "connectors.preview_apply": "表示",
   "connectors.preview_match_title": "両方に存在する商品",
   "connectors.preview_match_keep": "連携して Celerp の値を維持（推奨）",
