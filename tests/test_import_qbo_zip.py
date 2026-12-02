@@ -81,7 +81,7 @@ async def test_qbo_export_zip_reads_one_file(migration_env, monkeypatch, tmp_pat
     assert scan.object_counts["Account"] == len(qbo.CHART)
     assert scan.object_counts["Journal"] > 0 and scan.object_counts["Invoice or bill"] > 0
 
-    session = await store.create_scan(upload_parts((ZIP_NAME, _zip())), owner=("user", str(uuid.uuid4())))
+    session = await store.create_scan(upload_parts((ZIP_NAME, _zip())), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
     assert type(session) is store.ScanSession
     assert session.adapter_key == "quickbooks_online" and len(session.artifacts) == 1
     assert not hasattr(store, "DraftSession")

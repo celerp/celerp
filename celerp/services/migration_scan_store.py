@@ -90,7 +90,11 @@ _SOURCE_KEY_MAX = 200
 _WRITE_BYTES = 4096  # disk writes are block sized, so a failing disk is caught part way through a file
 _HASH_CHUNK = 1024 * 1024  # a source can be gigabytes, so it is hashed a bounded chunk at a time
 
-ScanOwner = tuple[str, "uuid.UUID | None"]
+# Who a scan belongs to: its kind, then who holds it. A scan started in a company is
+# ``company_owner``'s (the login and the company), so nothing done in another company of the
+# same login reads, replaces or deletes it; the other kinds name only the login, or nobody.
+ScanOwner = tuple["str | uuid.UUID | None", ...]
+USER = "user"
 
 
 class ScanStoreError(HTTPException):
@@ -200,9 +204,23 @@ def _token_lock(directory: Path) -> Iterator[None]:
 
 # ── Serialization ────────────────────────────────────────────────────────────
 
+def company_owner(user_id: uuid.UUID, company_id: uuid.UUID) -> ScanOwner:
+    """The owner of a scan started in a company: the login in that company only."""
+    return USER, user_id, company_id
+
+
 def owner_json(owner: ScanOwner) -> list:
-    kind, ident = owner
-    return [kind, str(ident) if ident is not None else None]
+    """The owner as stored; an in-company owner that does not name both its login and its
+    company is refused, so no scan is ever kept for a login across its companies."""
+    kind, *idents = owner
+    if kind == USER and (len(idents) != 2 or None in idents):
+        raise ValueError("a scan started in a company is owned by the login and the company")
+    return [kind, *(str(i) if i is not None else None for i in idents)]
+
+
+def _owner_from_json(value: list) -> ScanOwner:
+    kind, *idents = value
+    return kind, *(uuid.UUID(i) if i else None for i in idents)
 
 
 def _scan_json(scan: SourceScan) -> dict:
@@ -277,10 +295,9 @@ def _artifacts_from_json(directory: Path, data: dict) -> ArtifactSet:
 
 
 def _session_from_json(token: str, directory: Path, data: dict) -> ScanSession:
-    kind, ident = data["owner"]
     return ScanSession(
         token=token,
-        owner=(kind, uuid.UUID(ident) if ident else None),
+        owner=_owner_from_json(data["owner"]),
         adapter_key=data["adapter_key"],
         artifacts=_artifacts_from_json(directory, data),
         scan=_scan_from_json(data["scan"]),
@@ -702,8 +719,7 @@ def load_scan(token: str, *, owner: ScanOwner) -> ScanSession:
 def scan_owner(token: str) -> ScanOwner:
     """Who the scan under ``token`` belongs to; an unreadable scan reads as expired."""
     try:
-        kind, ident = json.loads((_directory(token) / "scan.json").read_text())["owner"]
-        return kind, uuid.UUID(ident) if ident else None
+        return _owner_from_json(json.loads((_directory(token) / "scan.json").read_text())["owner"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ScanStoreError(410, t(EXPIRED)) from exc
 

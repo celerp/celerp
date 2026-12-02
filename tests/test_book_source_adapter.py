@@ -65,7 +65,7 @@ def test_book_source_adapter_has_one_artifact_spec():
 async def test_scan_store_refuses_second_file(migration_env):
     from celerp.services import migration_scan_store as store
 
-    owner_id = ("user", str(uuid.uuid4()))
+    owner_id = store.company_owner(uuid.uuid4(), uuid.uuid4())
     two = upload_parts(("a.fake", fake_bytes()), ("b.fake", fake_bytes()), source=FAKE_KEY)
     with pytest.raises(store.ScanStoreError) as refused:
         await store.create_scan(two, owner=owner_id)
@@ -103,7 +103,7 @@ async def test_scan_refuses_unreadable_or_vanished_file(migration_env, monkeypat
 
     monkeypatch.setattr(registry, "_ADAPTERS", (_LosesItsFile(how),))
     with pytest.raises((store.ScanStoreError, ScanError)) as refused:
-        await store.create_scan(upload_parts(("ledger-2026.fake", fake_bytes())), owner=("user", "u1"))
+        await store.create_scan(upload_parts(("ledger-2026.fake", fake_bytes())), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
     text = refusal_text(getattr(refused.value, "detail", None) or str(refused.value))
     assert "ledger-2026.fake" in text
     assert _scan_dirs(migration_env["data_dir"]) == []

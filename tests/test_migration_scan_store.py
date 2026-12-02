@@ -222,7 +222,7 @@ async def test_scan_token_is_scoped_expiring_and_tamper_safe(client, session, mi
 
     bootstrap = ("bootstrap", None)
     assert store.load_scan(token, owner=bootstrap).token == token
-    for bad_token, owner in ((token, ("user", uuid.uuid4())), ("../" + token[3:], bootstrap), ("x" * 43, bootstrap)):
+    for bad_token, owner in ((token, store.company_owner(uuid.uuid4(), uuid.uuid4())), ("../" + token[3:], bootstrap), ("x" * 43, bootstrap)):
         with pytest.raises(store.ScanStoreError) as exc:
             store.load_scan(bad_token, owner=owner)
         assert (exc.value.status_code, exc.value.detail) == (410, EXPIRED)
@@ -337,7 +337,7 @@ async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserv
     token of an uploaded scan (never reserved), is told the scan has expired."""
     from celerp.services import migration_scan_store as store
 
-    owner, other = ("user", uuid.uuid4()), ("user", uuid.uuid4())
+    owner, other = store.company_owner(uuid.uuid4(), uuid.uuid4()), store.company_owner(uuid.uuid4(), uuid.uuid4())
     token = store.reserve(owner)
     store.write_part(token, "Invoices.json", b"[]", owner=owner)
     uploaded = (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
@@ -350,6 +350,45 @@ async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserv
     assert store.read_parts(token, owner=owner) == {"Invoices.json": b"[]"}
 
 
+async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
+    """One login, two companies: a scan recorded in one company, a Xero read finishing or a
+    file uploaded, never reads, replaces or deletes the other company's scan, while in one
+    company a new scan still replaces the previous one. An in-company owner that names no
+    company is refused before anything is written."""
+    from celerp.services import migration_scan_store as store
+
+    login = uuid.uuid4()
+    in_a, in_b = store.company_owner(login, uuid.uuid4()), store.company_owner(login, uuid.uuid4())
+
+    async def finished_read(owner) -> str:
+        token = store.reserve(owner)
+        store.write_part(token, "books.fake", fake_bytes(), owner=owner)
+        return (await store.scan_reserved(token, "books.fake", owner=owner)).token
+
+    async def uploaded(owner) -> str:
+        return (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
+
+    read_a = await finished_read(in_a)
+    read_b = await finished_read(in_b)
+    upload_b = await uploaded(in_b)
+    assert store.recorded(read_a, owner=in_a), "company B's scans deleted company A's finished read"
+    assert not store.recorded(read_b, owner=in_b)  # in company B the upload replaced its read
+    for token, owner in ((read_a, in_b), (upload_b, in_a)):
+        with pytest.raises(store.ScanStoreError) as exc:
+            store.load_scan(token, owner=owner)
+        assert (exc.value.status_code, exc.value.detail) == (410, EXPIRED)
+    upload_a = await uploaded(in_a)
+    assert not store.recorded(read_a, owner=in_a) and store.recorded(upload_a, owner=in_a)
+    assert store.load_scan(upload_b, owner=in_b).token == upload_b
+    before = _scan_dirs(migration_env)
+    for nameless in (("user", login), ("user", login, None), ("user", None, uuid.uuid4())):
+        with pytest.raises(ValueError):
+            store.reserve(nameless)
+        with pytest.raises(ValueError):
+            await uploaded(nameless)
+    assert _scan_dirs(migration_env) == before
+
+
 async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_purged(migration_env, monkeypatch):
     """A part that cannot be written, parts that cannot be read back and a part that cannot
     be moved in to be scanned are each refused as a storage failure, leaving no half-written
@@ -358,7 +397,7 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
 
     from celerp.services import migration_scan_store as store
 
-    owner = ("user", uuid.uuid4())
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
     token = store.reserve(owner)
     store.write_part(token, "Invoices.json", b"[]", owner=owner)
     parts = store._scans_root() / token / "parts"
@@ -406,7 +445,7 @@ async def test_migration_source_retention_and_cleanup(real_engine, migration_env
     from celerp.services import migration_scan_store as store
     from celerp.services import migrations
 
-    owner = ("user", uuid.uuid4())
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
 
     # Unusable scan: nothing is kept.
     with pytest.raises(store.ScanStoreError) as exc:
@@ -497,7 +536,7 @@ async def test_save_decisions_storage_failure_is_reported_and_keeps_the_scan(mig
     from celerp.importers.adapters.base import MigrationDecisions
     from celerp.services import migration_scan_store as store
 
-    owner = ("user", uuid.uuid4())
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
     scan = await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)
     directory = migration_env["data_dir"] / "migration_scans" / scan.token
     before = (directory / "scan.json").read_bytes()

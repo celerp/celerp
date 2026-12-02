@@ -7,6 +7,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+import uuid
 
 import httpx
 import pytest
@@ -51,7 +52,7 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         user = User(email=OWNER_EMAIL, name="Owner", is_install_owner=True)
         s.add(user)
         await s.flush()
-        owner = ("user", user.id)
+        owner = store.company_owner(user.id, uuid.uuid4())
         if fetched:
             ((name, data),) = files
             token = store.reserve(owner)

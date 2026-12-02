@@ -30,7 +30,7 @@ from sqlalchemy import select
 from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
 from fixtures.xero_snapshot import build
-from migration_support import FakeAdapter, Interrupted, assert_rebuilds_from_ledger, auth, count, interrupt_after, maker, multipart, real_client, real_engine  # noqa: F401
+from migration_support import FakeAdapter, Interrupted, assert_rebuilds_from_ledger, auth, count, fake_bytes, interrupt_after, maker, multipart, real_client, real_engine  # noqa: F401
 from shipped_sources import shipped_sources, ui_sources
 from test_company_reset_migration import _basic, _companyless
 from ui.i18n import refusal_text, t
@@ -306,10 +306,11 @@ async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, dat
     assert (await _view(real_client, started["fetch_id"], headers))["status"] == "signing_in"
 
 
-async def test_xero_read_belongs_to_the_company_it_was_started_in(real_engine, real_client, relay, data_dir):
-    """One login, two companies: a read started in company B never takes over, replaces or
-    deletes company A's read, open or finished, and each company sees only its own read."""
-    from celerp.services import migration_scan_store as store
+async def test_xero_read_belongs_to_the_company_it_was_started_in(real_engine, real_client, relay, data_dir, monkeypatch):
+    """One login, two companies: a read started in company B, run to its end, and a file
+    uploaded there never take over, replace or delete company A's read, open or finished,
+    and each company sees only its own read and its own scans."""
+    from celerp.importers.adapters import registry
     boss = await owner(real_engine)
     co_a = await company(real_engine, boss, "Books A", "a")
     co_b = await company(real_engine, boss, "Books B", "b")
@@ -323,15 +324,26 @@ async def test_xero_read_belongs_to_the_company_it_was_started_in(real_engine, r
     for theirs, headers in ((fetch_a, b), (open_b["fetch_id"], a)):
         assert (await real_client.get(f"{BASE}/{theirs}", headers=headers)).status_code == 404
 
-    done = await _run_out(real_client, fetch_a, a, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    done = await _run_out(real_client, fetch_a, a, now)
     assert done["status"] == "done", done
     stopped = await real_client.post(f"{BASE}/{open_b['fetch_id']}/stop", headers=b,
                                      json={"operation_id": open_b["operation_id"]})
     assert stopped.status_code == 200, stopped.text
-    again_b = (await real_client.post(BASE, headers=b)).json()
-    assert again_b["fetch_id"] == open_b["fetch_id"]
-    assert store.recorded(done["scan_token"], owner=("user", boss)), "company B's read deleted company A's finished read"
+    assert await _confirmed(real_client, relay, b) == open_b["fetch_id"]  # started again in place
+    done_b = await _run_out(real_client, open_b["fetch_id"], b, now)
+    assert done_b["status"] == "done", done_b
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, FakeAdapter()))
+    upload_b = await real_client.post("/migrations/scan", headers=b, files=multipart(("books.fake", fake_bytes())))
+    assert upload_b.status_code == 200, upload_b.text
+
+    async def scan_read(scan_token: str, headers: dict):
+        return await real_client.post("/migrations/scan/read", headers=headers, json={"scan_token": scan_token})
     assert await _view(real_client, fetch_a, a) == done
+    assert (await scan_read(done["scan_token"], a)).status_code == 200, "company B deleted company A's finished read"
+    assert (await scan_read(upload_b.json()["scan_token"], b)).status_code == 200
+    for theirs, headers in ((done["scan_token"], b), (upload_b.json()["scan_token"], a)):
+        assert (await scan_read(theirs, headers)).status_code == 410
 
 
 async def test_xero_snapshot_confirm_and_stop_act_only_on_the_read_reviewed(real_engine, real_client, relay, data_dir):
@@ -423,14 +435,14 @@ async def test_snapshot_refused_part_recorded_not_readable(real_engine, real_cli
     """Xero may refuse overpayments or prepayments under the granted access: the fetch
     records the part as not readable and goes on, and the scan still opens."""
     from celerp.services import migration_scan_store as store
-    boss, _, headers = await _company_owner(real_engine)
+    boss, co, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
     relay.status_for["Prepayments"] = 403
     done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
     assert done["status"] == "done" and scanned == ["scan_reserved"], done
     assert not [r for r, _ in relay.reads if r == "Prepayments"]
     assert [r for r, _ in relay.reads if r == "Overpayments"]
-    snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
+    snapshot = json.loads(store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).artifacts[0].path.read_bytes())
     assert snapshot["unreadable"] == ["Prepayments"] and snapshot["pages"]["Prepayments"] == []
 
 
@@ -534,7 +546,7 @@ async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, 
     """A part Xero refused stays passed over when the fetch pauses on the next part and
     resumes: it is asked for once and recorded once."""
     from celerp.services import migration_scan_store as store
-    boss, _, headers = await _company_owner(real_engine)
+    boss, co, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
     relay.status_for["Overpayments"] = 403
     relay.limit_at[("Prepayments", "1")] = httpx.Response(429, headers={"retry-after": "30"})
@@ -546,7 +558,7 @@ async def test_snapshot_refused_part_not_asked_again_after_a_pause(real_engine, 
     assert done["status"] == "done", done
     asked = [path for method, path in relay.calls if method == "GET" and path.endswith("/Overpayments")]
     assert len(asked) == 1
-    snapshot = json.loads(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts[0].path.read_bytes())
+    snapshot = json.loads(store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).artifacts[0].path.read_bytes())
     assert snapshot["unreadable"] == ["Overpayments"]
 
 
@@ -570,7 +582,7 @@ async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, rea
     every year end before them."""
     from celerp.importers.adapters.exports.xero import read_xero
     from celerp.services import migration_scan_store as store
-    boss, _, headers = await _company_owner(real_engine)
+    boss, co, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
     read_on, last = date(2025, 12, 15), max(j.on for j in books.journals)
     assert last == date(2025, 12, 31)
@@ -580,7 +592,7 @@ async def test_xero_books_equal_xeros_trial_balance_at_the_read(real_engine, rea
                                                                                   "2025-12-15", "2025-12-31"]
     assert relay.reads == _every_read(books, read_on)
     assert any(j.source == "Bank Transfer" and date(2025, 1, 1) <= j.on <= read_on for j in books.journals)
-    book = read_xero(store.load_scan(done["scan_token"], owner=("user", boss)).artifacts)
+    book = read_xero(store.load_scan(done["scan_token"], owner=store.company_owner(boss, co)).artifacts)
     for on in (date(2023, 12, 31), date(2024, 12, 31), read_on, last):
         assert _held(book, on) == {c: v for c, v in books.balances(on).items() if v}, on
 
@@ -749,7 +761,7 @@ async def test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_compan
     assert view["status"] == "done" and view["pages"].get("Reports/TrialBalance"), view
     read = [p["date"] for r, p in relay.reads if r == "Reports/TrialBalance"]
     assert [d for d in read if d[5:] in ("06-30", "12-31") and d[:4] <= "2025"][:3] == year_ends, read
-    rows = [r for r in store.load_scan(view["scan_token"], owner=("user", boss)).scan.coverage
+    rows = [r for r in store.load_scan(view["scan_token"], owner=store.company_owner(boss, co)).scan.coverage
             if r.source_type == xero.YEAR_END]
     if xero_end:
         assert rows == [], rows
@@ -782,7 +794,7 @@ async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_cl
     done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
     assert done["status"] == "done" and done["scan_token"], done
     assert relay.calls[-1][0] == "DELETE"  # Xero access closed once read
-    scan = store.load_scan(done["scan_token"], owner=("user", boss))
+    scan = store.load_scan(done["scan_token"], owner=store.company_owner(boss, co))
     assert scan.adapter_key == "xero" and scan.scan.source_system == "xero"
     assert [a.original_name for a in scan.artifacts] == ["xero-snapshot.json"]
     assert scan.scan.company_name == build.COMPANY and scan.scan.coverage
@@ -833,7 +845,7 @@ async def test_xero_snapshot_finish_survives_an_interruption_at_every_step(
             await _advance(fetch_id, now + timedelta(minutes=10 * step))
     done = await _run_out(real_client, fetch_id, headers, now + timedelta(days=1))
     assert done["status"] == "done" and not done["error"] and done["scan_token"], (boundary, done)
-    scan = store.load_scan(done["scan_token"], owner=("user", boss))
+    scan = store.load_scan(done["scan_token"], owner=store.company_owner(boss, co))
     assert scan.adapter_key == "xero" and [a.original_name for a in scan.artifacts] == [snapshot_file]
     assert len(_snapshot_files(data_dir)) == 1, boundary
     assert relay.reads == _every_read(books, now.date()), boundary
@@ -1513,14 +1525,14 @@ async def test_one_xero_fetch_machine(real_engine, real_client, relay, data_dir,
     from celerp.importers.adapters import registry
     monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, FakeAdapter()))
     run_id, _, run_user = await staged_run(real_engine, start=False)
-    boss, _, headers = await _company_owner(real_engine, "other@example.com")
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
     now = datetime.now(timezone.utc)
     async with maker(real_engine)() as s:
         attachments = MigrationAttachmentFetch(migration_run_id=run_id, started_by_user_id=run_user,
                                                operation_id=uuid.uuid4(), status="fetching")
         snapshot = MigrationAttachmentFetch(job="snapshot", started_by_user_id=boss, operation_id=uuid.uuid4(),
                                             status="waiting", next_attempt_at=now - timedelta(seconds=1),
-                                            scan_owner=["user", str(boss)], scan_token=store.reserve(("user", boss)))
+                                            scan_owner=store.owner_json(store.company_owner(boss, co)), scan_token=store.reserve(store.company_owner(boss, co)))
         s.add_all([attachments, snapshot])
         await s.commit()
         assert set(await fetching.due_fetches(s, now)) == {attachments.id, snapshot.id}
@@ -1618,8 +1630,8 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
     from celerp.services import migration_scan_store as store
     from celerp.services import migration_xero_attachments as fetching
 
-    boss, _, headers = await _company_owner(real_engine)
-    owner_key = ("user", boss)
+    boss, co, headers = await _company_owner(real_engine)
+    owner_key = store.company_owner(boss, co)
 
     # A sign-in started before the login had a company is replaced by a start from the
     # company: its Xero access is closed and the scan it reserved deleted. The new sign-in

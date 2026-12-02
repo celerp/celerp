@@ -424,7 +424,7 @@ async def staged_run(engine, *, spec: dict | None = None, decisions: dict | None
         user = User(email=email, name="Owner", is_install_owner=first)
         s.add(user)
         await s.flush()
-        owner = ("user", user.id)
+        owner = store.company_owner(user.id, uuid.uuid4())
         scan = await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=owner)
         chosen = migrations.validate_decisions(scan, decisions or {"mode": "full_history"})
         scan = store.save_decisions(scan.token, owner=owner, decisions=chosen)

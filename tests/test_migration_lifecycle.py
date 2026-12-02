@@ -68,12 +68,12 @@ def _scan_json(env, scan_token):
 
 async def _scan_session(spec=None):
     from celerp.services import migration_scan_store as store
-    return await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=("user", uuid.uuid4()))
+    return await store.create_scan(upload_parts(("books.fake", fake_bytes(spec))), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
 
 
 async def _manager_scan(path):
     from celerp.services import migration_scan_store as store
-    return await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=("user", uuid.uuid4()))
+    return await store.create_scan(upload_parts((path.name, path.read_bytes())), owner=store.company_owner(uuid.uuid4(), uuid.uuid4()))
 
 
 def _field_errors(call):
