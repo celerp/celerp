@@ -50,7 +50,7 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import money_total, round_money, split_to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_total, money_value, round_money, split_to_base, to_decimal, to_float, to_stored_float
 from celerp_docs import import_service
 from celerp_docs.import_service import DOC_CREATED
 from celerp_docs.routes import (
@@ -168,7 +168,9 @@ async def _base_currency(context: SinkContext) -> str:
 
 
 def _money(amount: Decimal, currency: str) -> float:
-    return to_stored_float(round_money(amount, currency))
+    """An imported amount as stored: refused by name when it is finer than ``currency``'s minor
+    unit or past what the books hold (money_value), never rounded into another figure."""
+    return to_stored_float(money_value(amount, currency, zero_ok=True))
 
 
 # ── Documents ─────────────────────────────────────────────────────────────────

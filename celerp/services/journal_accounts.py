@@ -254,7 +254,7 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
     """
     from celerp.services.currencies import require_currency_code
     from celerp.services import money
-    from celerp.services.money import line_moves, round_money, to_decimal, to_stored_float
+    from celerp.services.money import line_moves, money_value, round_money, to_decimal, to_stored_float
 
     entries = data.get("entries") or []
     # A line copying a posted entry of these books (``posted_from``) is one when that entry
@@ -311,10 +311,16 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_both_sides"))
         if judged and moving:
             _judge_line_amounts(entry, amounts, moving.pop(), base, where)
+        # A person's amount (typed, imported, an agent's or a peer's) is money as given: one finer
+        # than its currency's minor unit is refused by name (money_value), never rounded into
+        # another figure. An automatic posting's is kept at its currency's precision.
+        typed = judged and books_currency is None and not entry.get("posted_from")
         for (prefix, side), amount in amounts.items():
             currency = (entry.get("fx_currency") or "").upper() if prefix else ""
             # A new amount is held to the ceiling as given, before it is rounded (to_stored_float).
-            rounded = amount if copy else round_money(to_decimal(to_stored_float(amount, amount)), currency or base)
+            held_amount = amount if copy else to_decimal(to_stored_float(amount, amount))
+            rounded = (amount if copy else money_value(held_amount, currency or base, zero_ok=True) if typed
+                       else round_money(held_amount, currency or base))
             if rounded != amount and entry.get("posted_from"):
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "posting.split_not_conserved", account=entry["account"], currency=currency or base,

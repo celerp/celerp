@@ -496,7 +496,7 @@ async def test_kwd_credit_refund_rejects_sub_minor_unit_amount(client, session):
         json={"amount": 0.0004, "date": "2026-09-29", "bank_account": "1111"},
     )
     assert r.status_code == 422, r.text
-    assert refusal_text(r.json()["detail"]) == t("documents.err_refund_amount_positive", "en")
+    assert r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
 
 
 async def _account_net(session, company_id, account: str) -> float:

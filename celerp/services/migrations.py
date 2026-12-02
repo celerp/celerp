@@ -765,6 +765,9 @@ def _failure_details(exc: Exception) -> tuple[int, dict]:
         return len(exc.errors), {k: exc.refusal[k] for k in ("message_key", "params", "also") if k in exc.refusal}
     if isinstance(exc, IncompleteMigrationError):
         return 0, {"missing": record_identities(exc.missing)}
+    if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+        # A domain refusal (catalog_refusal) is worded at read time, like a batch's.
+        return 0, {k: exc.detail[k] for k in ("message_key", "params") if k in exc.detail}
     return 0, {}
 
 
@@ -774,6 +777,8 @@ def _failure_message(exc: Exception) -> str:
     and logged, so no package, query or path reaches the page."""
     if isinstance(exc, MissingSinkError):
         return FEATURE_STOPPED
+    if isinstance(exc, HTTPException):
+        return refusal_text(exc.detail)
     if isinstance(exc, (SQLAlchemyError, OSError)) or not str(exc):
         logger.warning("Migration failed: %s", type(exc).__name__, exc_info=exc)
         return STOPPED

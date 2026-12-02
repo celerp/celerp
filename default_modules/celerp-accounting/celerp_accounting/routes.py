@@ -3179,6 +3179,8 @@ async def transfer_entries(session: AsyncSession, company_id: uuid.UUID, from_ba
                 raise HTTPException(status_code=422, detail=t("acct.err_transfer_to_amount", currency=to_bank.currency)) from None
             entries[1] = _money_line(to_fields, to_bank.currency, rate, received, moved, debit=True)
     moved = to_decimal(entries[0]["credit"])
+    if allocation is not None:
+        allocation = [(fund, money_value(share, base)) for fund, share in allocation]
     return split_lines_by_fund(entries, await pooled_split(
         session, company_id, from_bank.chart_account_code, moved, base, as_of=when, allocation=allocation), base)
 
@@ -3208,7 +3210,7 @@ async def create_transfer(
     memo = payload.description or f"Transfer {str(payload.from_bank_id)[:8]} to {str(payload.to_bank_id)[:8]}"
     base = await _base_currency(session, company_id)
     allocation = None if payload.allocation is None else [
-        (share.fund, round_money(share.amount, base)) for share in payload.allocation]
+        (share.fund, to_decimal(share.amount)) for share in payload.allocation]
     entries = await transfer_entries(session, company_id, from_bank, to_bank, to_decimal(payload.amount), when,
                                      rate=payload.rate, to_amount=payload.to_amount, allocation=allocation)
     await emit_event(

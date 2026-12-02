@@ -4765,7 +4765,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
             status_code=422,
             detail=t("documents.err_refund_credit_application"),
         )
-    amount_d = round_money(amount, currency)
+    amount_d = money_value(amount, currency, zero_ok=True)
     if amount_d <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_refund_amount_positive"))
     left = min(_refundable(payment, currency), round_money(row.state.get("amount_paid", 0) or 0, currency))
@@ -5320,7 +5320,7 @@ async def apply_credit_note(session, company_id, entity_id: str, target_doc_id: 
     inv_currency = str(inv.get("currency") or "USD").upper()
     if cn_currency != inv_currency:
         raise HTTPException(status_code=422, detail=t(how.currency_mismatch))
-    amount_d = round_money(amount, cn_currency)
+    amount_d = money_value(amount, cn_currency, zero_ok=True)
     if amount_d <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_amount_positive"))
     cn_outstanding = _payable_balance(cn)
@@ -5444,7 +5444,7 @@ async def refund_cn(entity_id: str, payload: CnRefundBody, company_id: str = Dep
         raise HTTPException(status_code=409, detail=t("documents.err_credit_note_finalize_refund"))
     await refuse_on_void_invoice(session, company_id, row.state)
     currency = str(cn.get("currency") or "USD").upper()
-    amount_d = round_money(payload.amount, currency)
+    amount_d = money_value(payload.amount, currency, zero_ok=True)
     if amount_d <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_refund_amount_positive"))
     cn_outstanding = _payable_balance(cn)
@@ -5554,7 +5554,7 @@ async def bulk_payment(payload: BulkPaymentBody, company_id: str = Depends(get_c
             detail=t("documents.err_selected_currencies_differ"),
         )
     currency = next(iter(currencies))
-    tender = round_money(payload.amount, currency)
+    tender = money_value(payload.amount, currency, zero_ok=True)
     if tender <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_payment_amount_positive"))
     if not payload.bank_account:
