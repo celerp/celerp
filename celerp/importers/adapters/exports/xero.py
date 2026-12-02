@@ -28,6 +28,7 @@ import re
 from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from typing import NamedTuple
 
 from celerp.importers.adapters.base import ArtifactSet, ScanError, single
 from celerp.importers.adapters.exports import steps
@@ -49,6 +50,7 @@ FIELD = "migration.err_xero_snapshot_field"
 PAGES = "migration.err_xero_snapshot_pages"
 TOTAL = "migration.err_xero_snapshot_total"
 BALANCES = "migration.err_xero_snapshot_balances"
+CONTACT_BALANCE = "migration.err_xero_snapshot_contact_balance"
 # What a snapshot holds, in the order the fetch reads it: the trial balance dates come from the
 # records before it. The fetch (services/migration_xero_attachments.py) reads these and no others.
 SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
@@ -62,6 +64,8 @@ TRIAL_BALANCE = "Reports/TrialBalance"
 REFUSED_NOTE = "migration.coverage_xero_refused_note"
 # The name a part's records go by in the coverage and the counts.
 RECORD_NAMES = {"Overpayments": "Overpayment", "Prepayments": "Prepayment"}
+# The field a payment names a refunded overpayment or prepayment by, and that record's id field.
+CREDIT_FIELDS = {"Overpayment": ("Overpayments", "OverpaymentID"), "Prepayment": ("Prepayments", "PrepaymentID")}
 DELETED = "Deleted invoice or bill"
 # An overpayment or prepayment Xero applied to invoices or bills: the payment and the credit it
 # leaves the contact are carried, the documents it was applied to are not.
@@ -308,6 +312,30 @@ def _contact(book: Book, contacts: dict[str, str], row: _Row) -> str:
     return name
 
 
+class _Credit(NamedTuple):
+    """An overpayment or prepayment: whose it is, on which side, and the credit Xero says it still leaves."""
+    row: _Row
+    name: str
+    sales: bool
+    contact: str
+    currency: str
+    remaining: Decimal
+
+
+def _credits(book: Book, snapshot: dict, contacts: dict[str, str]) -> dict[str, _Credit]:
+    """Each live overpayment and prepayment Xero listed, by its Xero id."""
+    out = {}
+    for name, (resource, id_field) in CREDIT_FIELDS.items():
+        for row in _Records(snapshot, resource):
+            kind = row.enum("Type", BANK_SOURCES)
+            if row.text("Status") in ("VOIDED", "DELETED"):
+                continue
+            out[row.id(id_field)] = _Credit(row, name, kind.startswith("RECEIVE"), _contact(book, contacts, row),
+                                            row.text("CurrencyCode").upper() or book.base,
+                                            row.amount("RemainingCredit"))
+    return out
+
+
 def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                taxes: dict[str, str]) -> dict[str, tuple[Document, _Row]]:
     """Invoices, bills and credit notes; returns each carried document, with the record it was
@@ -426,44 +454,90 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> No
 
 
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
-                      docs: dict[str, tuple[Document, _Row]]) -> dict[str, Decimal]:
-    """Each payment of a posted invoice or bill, or refund of a credit note: the bank line at the
-    payment's rate, the customer or supplier line at the document's, the difference a realised
-    currency gain or loss. Returns what was refunded of each credit note, by its key."""
+                      docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> dict[str, Decimal]:
+    """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
+    prepayment: the bank line at the payment's rate, the customer or supplier line at the
+    record's, the difference a realised currency gain or loss. A refund of an overpayment or
+    prepayment the snapshot does not hold is refused naming the payment, never left out.
+    Returns what was refunded of each credit note, by its key."""
     refunds: dict[str, Decimal] = {}
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
             continue
-        field = next((f for f in ("Invoice", "CreditNote") if row.get(f) is not None), None)
+        field = next((f for f in ("Invoice", "CreditNote", *CREDIT_FIELDS) if row.get(f) is not None), None)
         if field is None:
             continue
-        ref = row.child(field)
-        doc, doc_row = docs.get(ref.text(f"{field}ID"), (None, None))
-        if doc is None or doc.status != "posted":
-            continue
-        refund = doc.doc_type in ("credit_note", "debit_note")
-        sign = (1 if doc.sales else -1) * (-1 if refund else 1)
+        doc = None
+        if field in CREDIT_FIELDS:
+            credit = credits.get(row.child(field).text(CREDIT_FIELDS[field][1]))
+            if credit is None:
+                raise row.fail(field)
+            sales, refund, currency, contact, number = (credit.sales, True, credit.currency, credit.contact,
+                                                        credit.row.text("Reference"))
+            party, record, kind = book.party_account("invoice" if sales else "bill"), credit.row, f"{field} Refund"
+        else:
+            doc, record = docs.get(row.child(field).text(f"{field}ID"), (None, None))
+            if doc is None or doc.status != "posted":
+                continue
+            sales, refund, currency, contact, number = (doc.sales, doc.doc_type in ("credit_note", "debit_note"),
+                                                        doc.currency, doc.contact, doc.number)
+            party, kind = book.party_account(doc.doc_type), "Credit Note Payment" if refund else "Payment"
+        sign = (1 if sales else -1) * (-1 if refund else 1)
         amount = row.amount("Amount")
         bank = _code(accounts, row.child("Account"))
-        foreign = book.is_foreign(doc.currency)
-        same = bank in book.accounts and book.accounts[bank].currency == doc.currency
-        lines = [GLLine(bank, sign * row.base(amount, doc.currency, book.base), sign * amount if foreign and same else None,
-                        doc.number),
-                 GLLine(book.party_account(doc.doc_type), -sign * doc_row.base(amount, doc.currency, book.base),
-                        -sign * amount if foreign else None, doc.number)]
+        foreign = book.is_foreign(currency)
+        same = bank in book.accounts and book.accounts[bank].currency == currency
+        lines = [GLLine(bank, sign * row.base(amount, currency, book.base), sign * amount if foreign and same else None,
+                        number),
+                 GLLine(party, -sign * record.base(amount, currency, book.base), -sign * amount if foreign else None,
+                        number)]
         gain = -sum((ln.amount for ln in lines), ZERO)
         if gain:
             lines.append(GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain"))
-        prefix = "Receivable" if doc.sales else "Payable"
         journal = _journal(book, f"J:Payments:{row.id('PaymentID')}", row.date("Date"),
-                           f"{prefix} Credit Note Payment" if refund else f"{prefix} Payment", lines,
-                           reference=row.text("Reference"), invoice=doc.number, contact=doc.contact,
-                           currency=doc.currency)
+                           f"{'Receivable' if sales else 'Payable'} {kind}", lines, reference=row.text("Reference"),
+                           invoice=number if doc else "", contact=contact, currency=currency)
+        if doc is None:
+            continue
         if refund:
             refunds[doc.key] = refunds.get(doc.key, ZERO) + amount
         else:
             journal.settles = {doc.key: amount}
     return refunds
+
+
+def _check_contacts(book: Book, docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> None:
+    """Every customer's and supplier's balance, in each currency, equals Xero's own: what Xero
+    says is still open on their invoices, bills, credit notes, overpayments and prepayments.
+    The trial balance adjustment carries no contact, so a record Celerp does not read would
+    otherwise move a contact's balance unseen; the read is refused naming the contact. A
+    contact with overpayments or prepayments Xero would not share has no stated credit to
+    check against, and is left to the trial balance."""
+    stated: dict[tuple[str, bool, str], Decimal] = defaultdict(lambda: ZERO)
+    for doc, _ in docs.values():
+        if doc.status == "posted":
+            sign = (1 if doc.sales else -1) * (-1 if doc.doc_type in ("credit_note", "debit_note") else 1)
+            stated[(doc.contact, doc.sales, doc.currency)] += sign * doc.amount_due
+    for credit in credits.values():
+        stated[(credit.contact, credit.sales, credit.currency)] -= (1 if credit.sales else -1) * credit.remaining
+    receivable, payable = book.controlled("receivable"), book.controlled("payable")
+    read: dict[tuple[str, bool, str], Decimal] = defaultdict(lambda: ZERO)
+    unstated = set()
+    for j in book.journals:
+        # A bank record's source ends in the name of the record kind it is (Receivable Overpayment).
+        if j.source.rsplit(" ", 1)[-1] in book.unreadable:
+            unstated.add((j.contact, j.source.startswith("Receivable")))
+        for ln in j.lines:
+            contact = ln.contact or j.contact
+            if contact and (ln.account in receivable or ln.account in payable):
+                read[(contact, ln.account in receivable, j.currency)] += (
+                    ln.foreign if book.is_foreign(j.currency) else ln.amount)
+    for key in sorted(stated.keys() | read.keys()):
+        contact, sales, currency = key
+        if stated[key] != read[key] and (contact, sales) not in unstated:
+            side = 1 if sales else -1
+            raise ScanError(t(CONTACT_BALANCE, contact=contact, currency=currency, xero=side * stated[key],
+                              read=side * read[key]))
 
 
 def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: dict[str, str],
@@ -666,7 +740,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)
     _document_journals(book, docs)
-    _allocations(book, docs, _payment_journals(book, snapshot, accounts, docs))
+    credits = _credits(book, snapshot, contacts)
+    _allocations(book, docs, _payment_journals(book, snapshot, accounts, docs, credits))
     for resource in REFUSABLE:
         if RECORD_NAMES[resource] not in book.unreadable:
             if allocated := sum(len(row.children("Allocations")) for row in _Records(snapshot, resource)
@@ -674,6 +749,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
                 book.skipped[ALLOCATED] += allocated
     _bank_journals(book, snapshot, accounts, taxes, contacts)
     _manual_journals(book, snapshot, accounts)
+    _check_contacts(book, docs, credits)
     _check_accounts(book)
     _trial_balances(book, snapshot, accounts, organisation)
     _adjust(book)

@@ -158,18 +158,55 @@ class Journal:
     invoice: str
     postings: list[Posting] = field(default_factory=list)
     applied: dict[str, Decimal] = field(default_factory=dict)   # invoice -> amount, a payment applied to several
+    credit: int = 0             # a refund: the number of the overpayment or prepayment journal it refunds
 
 
 class Books:
     def __init__(self) -> None:
         self.documents: list[Document] = []
         self.journals: list[Journal] = []
+        # (overpayment or prepayment journal number, document number, amount, date)
+        self.allocations: list[tuple[int, str, Decimal, date]] = []
 
     def post(self, on: date, source: str, postings: list[Posting], *, reference: str = "", contact: str = "",
-             currency: str = BASE, invoice: str = "") -> None:
+             currency: str = BASE, invoice: str = "", credit: int = 0) -> Journal:
         assert sum((p.amount for p in postings), ZERO) == 0, (source, reference)
-        self.journals.append(Journal(len(self.journals) + 1, on, source, reference, contact, currency, invoice,
-                                     postings))
+        journal = Journal(len(self.journals) + 1, on, source, reference, contact, currency, invoice, postings,
+                          credit=credit)
+        self.journals.append(journal)
+        return journal
+
+    def prepay(self, contact: str, sales: bool, amount: Decimal, on: date, bank: str) -> Journal:
+        """A prepayment received from a customer or paid to a supplier, in the base currency."""
+        sign = 1 if sales else -1
+        return self.post(on, "Receivable Prepayment" if sales else "Payable Prepayment",
+                         [Posting(bank, sign * amount, "Prepayment"),
+                          Posting("610" if sales else "800", -sign * amount, "Prepayment")],
+                         reference=f"{contact} prepaid", contact=contact)
+
+    def refund(self, credit: Journal, amount: Decimal, on: date, bank: str) -> None:
+        """`amount` of an overpayment or prepayment paid back, in its currency: the bank line at
+        the refund's rate, the customer or supplier line at the credit's."""
+        sales = credit.source.startswith("Receivable")
+        sign, party = (1, "610") if sales else (-1, "800")
+        foreign = amount if credit.currency != BASE else None
+        postings = [Posting(bank, -sign * to_base(amount, credit.currency, on), "Refund",
+                            None if foreign is None else -sign * foreign),
+                    Posting(party, sign * to_base(amount, credit.currency, credit.on), "Refund",
+                            None if foreign is None else sign * foreign)]
+        gain = -sum((p.amount for p in postings), ZERO)
+        if gain:
+            postings.append(Posting("499", gain, "Currency gain"))
+        self.post(on, f"{credit.source} Refund", postings, reference="Refund", contact=credit.contact,
+                  currency=credit.currency, credit=credit.number)
+
+    def allocate(self, credit: Journal, doc: Document, amount: Decimal, on: date) -> None:
+        """`amount` of a base-currency overpayment or prepayment applied to an open document of its
+        contact: Xero posts nothing, the document's amount due and the credit left both fall."""
+        assert credit.currency == doc.currency == BASE and credit.contact == doc.contact
+        doc.paid += amount
+        doc.status = "Paid" if doc.paid == doc.total else "Awaiting Payment"
+        self.allocations.append((credit.number, doc.number, amount, on))
 
     def issue(self, doc: Document) -> None:
         self.documents.append(doc)
@@ -209,6 +246,15 @@ class Books:
                       [Posting(bank, sign * over, "Overpayment", sign * extra),
                        Posting(party, -sign * over, "Overpayment", -sign * extra)],
                       reference=f"{doc.number} overpaid", contact=doc.contact, currency=doc.currency)
+
+    def credit_left(self, credit: Journal) -> Decimal:
+        """What an overpayment or prepayment still leaves its contact, in its currency."""
+        def native(p: Posting) -> Decimal:
+            return abs(p.foreign if p.foreign is not None else p.amount)
+        total = native(next(p for p in credit.postings if p.account in BANKS))
+        refunded = sum((native(next(p for p in j.postings if p.account in BANKS)) for j in self.journals
+                        if j.credit == credit.number), ZERO)
+        return total - refunded - sum((a for n, _, a, _ in self.allocations if n == credit.number), ZERO)
 
     def balances(self, on: date) -> dict[str, Decimal]:
         out: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -350,6 +396,28 @@ PAGE_SIZE = 100  # Xero's paged lists give at most this many records a read
 YEAR_ENDS = [date(y, 12, 31) for y in YEARS]
 
 
+def every_kind(books: Books) -> Books:
+    """Adds a record of every payment and bank transaction kind Xero lists that the simulation
+    leaves out: an overpayment to a supplier, a prepayment each way, part of each prepayment
+    applied to an open document of its contact and part refunded, and part of an overpayment
+    each way refunded."""
+    for sales in (True, False):
+        party = "Receivable" if sales else "Payable"
+        open_docs = [d for d in books.documents if d.sales == sales and not d.credit and d.currency == BASE
+                     and d.status == "Awaiting Payment" and d.total - d.paid >= Decimal("40.00")]
+        if not any(j.source == f"{party} Overpayment" for j in books.journals):
+            doc = open_docs.pop()
+            books.pay(doc, doc.total - doc.paid, doc.issued + timedelta(days=1), "090", extra=Decimal("12.00"))
+        doc = open_docs[0]
+        on = doc.issued + timedelta(days=3)
+        credit = books.prepay(doc.contact, sales, Decimal("100.00"), on, "090")
+        books.allocate(credit, doc, Decimal("40.00"), on)
+        books.refund(credit, Decimal("25.00"), on + timedelta(days=2), "090")
+        over = next(j for j in books.journals if j.source == f"{party} Overpayment")
+        books.refund(over, Decimal("5.00"), over.on + timedelta(days=5), "091" if over.currency != BASE else "090")
+    return books
+
+
 def year_ends(last: date) -> list[date]:
     """Each financial year end from the books' first year through `last`, as a fetch on or
     after it reads them: a read in a later year also asks for the year ends since the books."""
@@ -472,6 +540,18 @@ def _payments(books: Books) -> list[dict]:
                     "Invoice": {"InvoiceID": xero_id("document", doc.number), "InvoiceNumber": doc.number,
                                 "Type": DOC_TYPES[doc.kind]},
                     "Account": {"AccountID": xero_id("account", bank.account), "Code": bank.account}})
+    credits = {j.number: j for j in books.journals}
+    for j in books.journals:
+        if not j.credit:
+            continue
+        credit, bank = credits[j.credit], next(p for p in j.postings if p.account in BANKS)
+        name = credit.source.rsplit(" ", 1)[-1]
+        out.append({"PaymentID": xero_id("payment", j.number), "Date": xero_date(j.on), "Status": "AUTHORISED",
+                    "PaymentType": REFUND_TYPES[credit.source], "Reference": j.reference,
+                    "Amount": _amount(abs(bank.foreign if bank.foreign is not None else bank.amount)),
+                    "CurrencyRate": _rate(j.currency, j.on),
+                    name: {f"{name}ID": xero_id(name.lower(), credit.number)},
+                    "Account": {"AccountID": xero_id("account", bank.account), "Code": bank.account}})
     return out
 
 
@@ -485,7 +565,11 @@ def _manual_journals(books: Books) -> list[dict]:
 
 # Bank records by journal source: the type Xero gives the bank transaction.
 BANK_TYPES = {"Receive Money": "RECEIVE", "Spend Money": "SPEND", "Receivable Overpayment": "RECEIVE-OVERPAYMENT",
-              "Payable Overpayment": "SPEND-OVERPAYMENT"}
+              "Payable Overpayment": "SPEND-OVERPAYMENT", "Receivable Prepayment": "RECEIVE-PREPAYMENT",
+              "Payable Prepayment": "SPEND-PREPAYMENT"}
+# The payment type Xero gives the refund of each kind of credit.
+REFUND_TYPES = {"Receivable Overpayment": "AROVERPAYMENTPAYMENT", "Payable Overpayment": "APOVERPAYMENTPAYMENT",
+                "Receivable Prepayment": "ARPREPAYMENTPAYMENT", "Payable Prepayment": "APPREPAYMENTPAYMENT"}
 
 
 def _bank_transactions(books: Books) -> list[dict]:
@@ -526,20 +610,25 @@ def _bank_transactions(books: Books) -> list[dict]:
     return out
 
 
-def _overpayments(books: Books) -> list[dict]:
-    """Each overpayment as its own record: the credit it leaves the contact, none of it
-    allocated to a later invoice."""
+def _credits(books: Books, name: str) -> list[dict]:
+    """Each overpayment or prepayment as its own record: the documents it was applied to and
+    the credit it still leaves the contact."""
     out = []
     for j in books.journals:
-        if not j.source.endswith(" Overpayment"):
+        if not j.source.endswith(f" {name}"):
             continue
         bank = next(p for p in j.postings if p.account in BANKS)
-        total = abs(bank.foreign if bank.foreign is not None else bank.amount)
-        out.append({"OverpaymentID": xero_id("overpayment", j.number), "Type": BANK_TYPES[j.source],
+        total, left = abs(bank.foreign if bank.foreign is not None else bank.amount), books.credit_left(j)
+        out.append({f"{name}ID": xero_id(name.lower(), j.number), "Type": BANK_TYPES[j.source],
                     "Contact": {"ContactID": xero_id("contact", j.contact), "Name": j.contact},
                     "Date": xero_date(j.on), "Status": "AUTHORISED", "LineAmountTypes": "NoTax",
                     "CurrencyCode": j.currency, "CurrencyRate": _rate(j.currency, j.on), "SubTotal": _amount(total),
-                    "TotalTax": 0.0, "Total": _amount(total), "RemainingCredit": _amount(total), "Allocations": []})
+                    "TotalTax": 0.0, "Total": _amount(total), "RemainingCredit": _amount(left),
+                    "Allocations": [{"Amount": _amount(a), "Date": xero_date(on),
+                                     "Invoice": {"InvoiceID": xero_id("document", doc), "InvoiceNumber": doc}}
+                                    for n, doc, a, on in books.allocations if n == j.number]})
+        if not left:
+            out[-1]["Status"] = "PAID"
     return out
 
 
@@ -582,7 +671,8 @@ def records(books: Books | None = None) -> dict[str, list[dict]]:
             "Contacts": _contacts(), "Items": _items(),
             "Invoices": [d for d in docs if "InvoiceID" in d], "CreditNotes": [d for d in docs if "CreditNoteID" in d],
             "Payments": _payments(books), "BankTransactions": _bank_transactions(books),
-            "ManualJournals": _manual_journals(books), "Overpayments": _overpayments(books), "Prepayments": []}
+            "ManualJournals": _manual_journals(books), "Overpayments": _credits(books, "Overpayment"),
+            "Prepayments": _credits(books, "Prepayment")}
 
 
 def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None) -> dict:

@@ -1710,6 +1710,97 @@ def test_xero_refused_resource_named_in_coverage_without_a_count(tmp_path, books
     assert "Overpayment" not in scan.object_counts and scan.object_counts["Prepayment"] == 0
 
 
+# ── Each contact owes what Xero says they owe ────────────────────────────────
+
+
+def _owed_in_fixture(books: build.Books) -> dict[str, dict[str, Decimal]]:
+    """What each customer and supplier owes in the simulated books: their lines on the
+    receivable and payable accounts."""
+    out = {"receivable": defaultdict(Decimal), "payable": defaultdict(Decimal)}
+    for j in books.journals:
+        for p in j.postings:
+            if j.contact and p.account in ("610", "800"):
+                out["receivable" if p.account == "610" else "payable"][j.contact] += p.amount
+    return {side: {c: v for c, v in owed.items() if v} for side, owed in out.items()}
+
+
+def _owed_in_book(book) -> dict[str, dict[str, Decimal]]:
+    return {side: {c: v for c, v in book.aged[side][1].items() if v} for side in ("receivable", "payable")}
+
+
+def test_xero_refunded_overpayment_leaves_the_customer_owing_what_xero_says(tmp_path, books):
+    """A customer overpays and Xero refunds the overpayment (a payment naming the overpayment):
+    the customer owes in Celerp exactly what they owe in Xero, and no contact-less adjustment
+    absorbs the refund."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    over = next(j for j in books.journals if j.source == "Receivable Overpayment")
+    bank = next(p for p in over.postings if p.account in build.BANKS)
+    party = next(p for p in over.postings if p.account not in build.BANKS)
+    on = over.on + timedelta(days=5)
+    books.post(on, "Receivable Overpayment Refund",
+               [build.Posting(party.account, -party.amount, "Refund", None if party.foreign is None else -party.foreign),
+                build.Posting(bank.account, -bank.amount, "Refund", None if bank.foreign is None else -bank.foreign)],
+               reference="refund", contact=over.contact, currency=over.currency)
+    payload = build.snapshot(books)
+    op_id = build.xero_id("overpayment", over.number)
+    for page in payload["pages"]["Overpayments"]:
+        for row in page["body"]["Overpayments"]:
+            if row["OverpaymentID"] == op_id:
+                row["RemainingCredit"] = 0.0
+    payload["pages"]["Payments"][-1]["body"]["Payments"].append({
+        "PaymentID": "refund-1", "Date": build.xero_date(on), "Status": "AUTHORISED",
+        "PaymentType": "AROVERPAYMENTPAYMENT", "Reference": "refund",
+        "Amount": float(abs(bank.foreign if bank.foreign is not None else bank.amount)),
+        "CurrencyRate": float(build.RATES[(on.year, on.month)]) if over.currency != build.BASE else 1.0,
+        "Overpayment": {"OverpaymentID": op_id},
+        "Account": {"AccountID": build.xero_id("account", bank.account), "Code": bank.account}})
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.aged["receivable"][1].get(over.contact, Decimal(0)) == _owed_in_fixture(books)["receivable"].get(
+        over.contact, Decimal(0))
+    assert not [ln for j in book.journals if j.source == ADJUSTMENT for ln in j.lines if ln.account == "610"]
+
+
+def test_xero_every_payment_kind_leaves_each_contact_owing_what_xero_says(tmp_path):
+    """Books holding every payment and bank transaction kind Xero lists (overpayments and
+    prepayments each way, their refunds, and prepayments applied to documents) import with
+    every customer and supplier owing exactly their balance in the books."""
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import read_xero
+    books = build.every_kind(build.simulate(transfers=False))
+    payload = build.snapshot(books)
+    held = build.records(books)
+    assert {p["PaymentType"] for p in held["Payments"]} >= {
+        "ACCRECPAYMENT", "ACCPAYPAYMENT", *build.REFUND_TYPES.values()}
+    assert {b["Type"] for b in held["BankTransactions"]} >= set(build.BANK_TYPES.values())
+    assert any(c["Allocations"] for c in held["Prepayments"])
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert _owed_in_book(book) == _owed_in_fixture(books)
+    assert _adjustments(book) == {}
+    assert XeroAdapter().inspect(_artifacts(tmp_path, payload)).object_counts["Prepayment"] == 2
+
+
+def test_xero_record_celerp_does_not_read_is_refused_naming_the_contact(tmp_path):
+    """A record that moves a contact's balance in Xero but that Celerp does not read (here a
+    refund missing from the payments) is refused naming the contact and both figures, never
+    carried by a contact-less adjustment; a refund naming a credit the read does not hold is
+    refused naming the payment."""
+    books = build.every_kind(build.simulate(transfers=False))
+    payload = build.snapshot(books)
+    refund = next(p for page in payload["pages"]["Payments"] for p in page["body"]["Payments"]
+                  if p["PaymentType"] == "ARPREPAYMENTPAYMENT")
+    contact = next(j.contact for j in books.journals if j.source == "Receivable Prepayment")
+    for page in payload["pages"]["Payments"]:
+        page["body"]["Payments"] = [p for p in page["body"]["Payments"] if p is not refund]
+    owed = _owed_in_fixture(books)["receivable"].get(contact, Decimal(0))
+    assert _refused(tmp_path, payload) == t("migration.err_xero_snapshot_contact_balance", contact=contact,
+                                             currency=build.BASE, xero=owed, read=owed - Decimal("25.00"))
+    payload = build.snapshot(books)
+    for page in payload["pages"]["Prepayments"]:
+        page["body"]["Prepayments"] = []
+    message = _refused(tmp_path, payload)
+    assert "Payments" in message and "Prepayment" in message
+
+
 # ── Allocations: a credit applies to the documents Xero applied it to ────────
 
 
@@ -1749,6 +1840,8 @@ def test_xero_credit_note_applies_what_xero_allocated_by_document_identity(tmp_p
     note["Reference"] = "Goodwill"
     note["Allocations"] = [_allocation(first, total - 1), _allocation(second, 1)]
     unallocated = next(n for n in notes if n["Type"] == "ACCPAYCREDIT" and n["Allocations"])
+    [bill] = [i for i in invoices if i["InvoiceID"] == unallocated["Allocations"][0]["Invoice"]["InvoiceID"]]
+    bill.update(AmountDue=bill["AmountDue"] + unallocated["Total"], Status="AUTHORISED")
     unallocated.update(Allocations=[], RemainingCredit=unallocated["Total"], Status="AUTHORISED")
     book = _ledger_of(tmp_path, payload)
     by_number = {d.number: d for d in book.documents.values()}
@@ -1813,6 +1906,11 @@ def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_alloca
                              "CurrencyRate": note.get("CurrencyRate", 1), "Invoice": None,
                              "CreditNote": {"CreditNoteID": note["CreditNoteID"],
                                             "CreditNoteNumber": note["CreditNoteNumber"]}})
+        paid = note["Allocations"][0]["Invoice"]["InvoiceID"]
+        for page in payload["pages"]["Invoices"]:
+            for invoice in page["body"]["Invoices"]:
+                if invoice["InvoiceID"] == paid:
+                    invoice.update(AmountDue=invoice["AmountDue"] + note["Total"], Status="AUTHORISED")
         if drop_allocations:
             note.pop("Allocations")
         else:

@@ -801,7 +801,7 @@ _STEP_VERBS = {"make", "ask", "report", "choose", "export", "correct", "upload",
 @pytest.mark.parametrize("key", [
     "migration.err_express_dbf_type", "migration.err_express_dbf_text", "migration.err_express_dbf_date",
     "migration.err_ptb_member_too_large", "migration.err_qbd_unknown_account",
-    "migration.err_xero_snapshot_total", "migration.err_xero_currency", "migration.err_export_currency",
+    "migration.err_xero_snapshot_total", "migration.err_xero_snapshot_contact_balance", "migration.err_xero_currency", "migration.err_export_currency",
 ])
 def test_import_refusal_gives_a_step_and_the_issues_route(key):
     value = _load_locale("en")[key]

@@ -9326,6 +9326,7 @@
   "migration.coverage_xero_transfer_note": "Xeroは銀行口座間の振替をそれぞれの口座側で個別に表示し、相手口座を示しません。Celerpは各年度末の調整仕訳にこれらの振替を含めます。",
   "migration.coverage_xero_year_end_note": "Xero から会計年度末が返されなかったため、試算表は {start} に始まる会計年度で読み込みました。別の月に始まる場合は、インポート後に設定で会計年度開始を変更し、Xero から帳簿をもう一度読み込んでください。",
   "migration.err_xero_snapshot_balances": "Xero から帳簿を読み込めませんでした。Xero から {date} 時点の試算表が返されなかったため、その日までの記録を試算表と照合できません。最初からやり直すには、Xero にもう一度接続してください。",
+  "migration.err_xero_snapshot_contact_balance": "Celerp は Xero から帳簿を読み取れませんでした。Xero では {contact} の請求書、支払請求書、クレジットの未決済額は {xero} {currency} ですが、Celerp が読み取った記録の合計は {read} {currency} です。Celerp が読み取らない記録がこの残高を動かしているため、これは Celerp の不具合です。修正できるよう、GitHub Issues (https://github.com/celerp/celerp/issues) で報告し、この取引先にどの種類の記録があるかをお知らせください。",
   "migration.coverage_xero_refused_note": "サインインした Xero ユーザーに対して Xero がこれらの記録を共有しなかったため、Celerp は読み込むことも件数を数えることもできませんでした。各勘定科目の残高への影響は年度末調整に含まれますが、記録そのものや、それらが消し込む対象は含まれません。",
   "migration.coverage_xero_allocation_note": "Xero はこれらの過払いまたは前払いを請求書に充当しています。Celerp は各支払いと、それにより取引先に残るクレジットを取り込みますが、どの書類に充当されたかは取り込まないため、それらの書類には未払い額が残って表示されます。インポート後に、Celerp で取引先のクレジットをそれらの書類に充当してください。",
   "migration.qbd_unstated_label": "会社ファイルに残高がない勘定科目",

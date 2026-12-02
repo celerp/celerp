@@ -9326,6 +9326,7 @@
   "migration.coverage_xero_transfer_note": "Xero በባንክ ሂሳቦች መካከል የሚደረግ ዝውውር እያንዳንዱን ወገን የሌላውን ሂሳብ ሳያሳይ ለየብቻ ይዘረዝራል። Celerp እነዚህን ዝውውሮች በእያንዳንዱ የሂሳብ ዓመት መጨረሻ የማስተካከያ ጆርናል ውስጥ ያካትታል።",
   "migration.coverage_xero_year_end_note": "Xero የበጀት ዓመት መጨረሻ አልሰጠም፤ ስለዚህ የሙከራ ሚዛኖቹ በ{start} በሚጀምር የበጀት ዓመት ተነበዋል። የእርስዎ በሌላ ወር የሚጀምር ከሆነ ከማስገባቱ በኋላ በSettings ውስጥ የበጀት ዓመት መጀመሪያን ይቀይሩ፣ ከዚያ መዝገቦቹን ከXero እንደገና ያንብቡ።",
   "migration.err_xero_snapshot_balances": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ Xero በ{date} የሙከራ ሚዛን አልሰጠም፤ ስለዚህ እስከዚያ ቀን ያሉት መዝገቦች ከእሱ ጋር ሊፈተሹ አይችሉም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.err_xero_snapshot_contact_balance": "Celerp መዝገቦቹን ከ Xero ማንበብ አልቻለም፦ Xero እንደሚለው {contact} በደረሰኞቹ፣ በሂሳቦቹ እና በክሬዲቶቹ ላይ {xero} {currency} ያልተከፈለ አለው፣ ነገር ግን Celerp ያነበባቸው መዝገቦች ድምር {read} {currency} ነው። Celerp የማያነበው መዝገብ ይህንን ቀሪ ሂሳብ ቀይሮታል፣ ስለዚህ ይህ የ Celerp ስህተት ነው። እንዲስተካከል በ GitHub Issues (https://github.com/celerp/celerp/issues) ላይ ሪፖርት ያድርጉ እና ይህ እውቂያ ምን ዓይነት መዝገቦች እንዳሉት ይግለጹ።",
   "migration.coverage_xero_refused_note": "Xero እነዚህን መዝገቦች ለገባው የXero ተጠቃሚ አላጋራም፤ ስለዚህ Celerp ሊያነባቸው ወይም ሊቆጥራቸው አልቻለም። በእያንዳንዱ ሂሳብ ቀሪ ሂሳብ ላይ ያላቸው ተጽዕኖ በዓመት መጨረሻ ማስተካከያው ውስጥ ይካተታል፤ መዝገቦቹ ራሳቸውም ሆኑ የሚያወራርዷቸው ግን አይካተቱም።",
   "migration.coverage_xero_allocation_note": "Xero እነዚህን ትርፍ ክፍያዎች ወይም ቅድመ ክፍያዎች በደረሰኞች ላይ ተግብሯቸዋል። Celerp እያንዳንዱን ክፍያ እና ለእውቂያው የሚተወውን ብድር ያመጣል፣ ነገር ግን በየትኞቹ ሰነዶች ላይ እንደተተገበረ አያመጣም፣ ስለዚህ እነዚያ ሰነዶች አሁንም ያልተከፈለ መጠን ያሳያሉ። ከማስገባቱ በኋላ የእውቂያውን ብድር በ Celerp ውስጥ በእነዚያ ሰነዶች ላይ ይተግብሩ።",
   "migration.qbd_unstated_label": "በኩባንያ ፋይሉ ውስጥ ቀሪ ሂሳብ የሌላቸው ሂሳቦች",
