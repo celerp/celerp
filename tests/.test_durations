@@ -32743,5 +32743,19 @@
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_a_retry_after_an_undone_takeover_is_refused_and_the_page_offers_a_new_preview": 2.1852884250693023,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_stripe_billing_resumed_in_stripe_after_a_takeover_is_listed": 2.0938140691723675,
     "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_asks_stripe_as_the_company_under_the_current_generation": 1.3302701697684824,
-    "tests/test_stripe_connector_sync.py::test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_it": 1.0481910747475922
+    "tests/test_stripe_connector_sync.py::test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_it": 1.0481910747475922,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made[False]": 2.881172050954774,
+    "default_modules/celerp-accounting/tests/test_stripe_payouts.py::test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made[True]": 1.198900317074731,
+    "default_modules/celerp-subscriptions/tests/test_owned_fields.py::test_create_edit_and_import_refuse_an_owned_or_removed_field_by_name[stripe_ended]": 0.6484751650132239,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_billing_past_the_day_before_it_names_steps_that_work[False]": 3.3936374981421977,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_billing_past_the_day_before_it_names_steps_that_work[True]": 3.3318394790403545,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_billing_past_the_day_then_stopping_is_said_once": 3.527533045038581,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_ending_first_names_the_gap_and_no_step": 3.3193869579117745,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_ending_on_the_day_says_nothing": 2.879685716237873,
+    "default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py::test_stripe_still_billing_after_the_day_names_only_cancelling_in_stripe": 3.578870722092688,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-subscriptions/tests/test_stripe_billing_overlap.py]": 0.018160094739869237,
+    "tests/test_unlinked_payment_followons.py::test_before_the_payment_arrives_only_a_refund_is_kept": 0.4866296330001205,
+    "tests/test_unlinked_payment_followons.py::test_each_later_delivery_is_kept_with_the_unmatched_payment": 0.6309858649037778,
+    "tests/test_unlinked_payment_followons.py::test_every_delivery_reads_its_payload_through_the_shared_check": 0.048063480760902166,
+    "tests/test_unlinked_payment_followons.py::test_recorded_on_an_invoice_every_later_delivery_lands_there": 1.6310190118383616
 }
