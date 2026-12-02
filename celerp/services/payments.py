@@ -264,11 +264,11 @@ async def receive_payment(payload: dict) -> bool:
     from fastapi import HTTPException
     from celerp.models.projections import Projection
     from celerp_docs.routes_payments import record_stripe_payment
-    company_id, entity_id, reference = (str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference"))
+    named = _delivered_for(payload)
     amount_minor, currency = payload.get("amount_minor"), payload.get("currency")
-    if not (company_id and reference and _counted(amount_minor)
-            and isinstance(currency, str) and currency.strip()):
+    if not (named and _counted(amount_minor) and isinstance(currency, str) and currency.strip()):
         return False
+    company_id, entity_id, reference = named
     managed = payload.get("managed") is True
     currency = currency.strip().upper()
     try:
@@ -357,16 +357,12 @@ async def receive_fees(payload: dict) -> bool:
     from celerp.models.projections import Projection
     from celerp.services import auto_je
 
-    if not isinstance(payload, dict):
+    named = _delivered_for(payload)
+    if named is None:
         return False
-    reference = payload.get("reference")
-    doc_id = payload.get("entity_id")
-    origin = payload.get("company_id")
+    origin, doc_id, reference = named
     fees = payload.get("fees")
-    if (not isinstance(reference, str) or not reference or len(reference) > 255
-            or not isinstance(doc_id, str) or not doc_id or len(doc_id) > 512
-            or not isinstance(origin, str) or not _company(origin)
-            or not isinstance(fees, dict) or fees.get("version") != 1):
+    if not _company(origin) or not isinstance(fees, dict) or fees.get("version") != 1:
         return False
     tx = fees.get("transaction_id")
     currency = fees.get("currency")
@@ -401,17 +397,17 @@ async def receive_fees(payload: dict) -> bool:
         entries = [p for p in state.get("payments", [])
                    if p.get("reference") == reference and p.get("method") == "stripe"]
         payment = next((p for p in entries if p.get("status") != "deleted"), None)
-        if row is not None and not entries:
-            parked = await session.scalar(select(UnmatchedPayment.reference).where(
-                UnmatchedPayment.reference == reference))
-            if parked is None:
-                return False
+        # No invoice named (adopted without one) reads like an invoice not holding it yet.
+        named_unheld = (row is not None or not target_doc) and not entries
+        if named_unheld and await session.scalar(select(UnmatchedPayment.reference).where(
+                UnmatchedPayment.reference == reference)) is None:
+            return False
         books = (payment or {}).get("books") or {}
         settled_currency = str((payment or {}).get("currency") or state.get("currency") or "").lower()
         base_currency = str(books.get("base_currency") or "").lower()
-        document = state.get("ref_id") or state.get("doc_number") or target_doc
+        document = state.get("ref_id") or state.get("doc_number") or target_doc or reference
         if not entries:
-            problem = "unmatched" if row is not None else "deleted"
+            problem = "unmatched" if named_unheld else "deleted"
         elif payment is None:
             problem = "deleted"
         elif currency.lower() not in (settled_currency, base_currency):
@@ -547,15 +543,14 @@ async def receive_dispute(payload: dict) -> bool:
     from celerp.services.posting_readiness import notify_unmapped
     from celerp_docs.routes_payments import record_stripe_dispute
 
-    if not isinstance(payload, dict):
+    named = _delivered_for(payload)
+    if named is None:
         return False
-    origin, doc_id, reference, dispute_id, state, outcome, amount_minor, currency = (
-        payload.get(k) for k in ("company_id", "entity_id", "reference", "dispute_id", "state", "outcome",
-                                 "amount_minor", "currency"))
+    origin, doc_id, reference = named
+    dispute_id, state, outcome, amount_minor, currency = (
+        payload.get(k) for k in ("dispute_id", "state", "outcome", "amount_minor", "currency"))
     occurred_at = _instant(payload.get("occurred_at"))
-    if (not isinstance(origin, str) or not _company(origin)
-            or not isinstance(doc_id, str) or not doc_id or len(doc_id) > 512
-            or not isinstance(reference, str) or not reference or len(reference) > 255
+    if (not _company(origin)
             or not isinstance(dispute_id, str) or not 1 <= len(dispute_id) <= 128 or not dispute_id.isascii()
             or not all(c.isalnum() or c in "_-" for c in dispute_id)
             or state not in DISPUTE_STATES or outcome not in (*DISPUTE_OUTCOMES, None)
@@ -579,11 +574,13 @@ async def receive_dispute(payload: dict) -> bool:
         entries = [p for p in state_of.get("payments", [])
                    if p.get("reference") == reference and p.get("method") == "stripe"]
         payment = next((p for p in entries if p.get("status") == "active"), None)
-        parked = row is not None and not entries and await session.scalar(
+        # No invoice named (adopted without one) reads like an invoice not holding it yet.
+        named_unheld = (row is not None or not target_doc) and not entries
+        parked = named_unheld and await session.scalar(
             select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference)) is not None
-        if row is not None and not entries and not parked:
+        if named_unheld and not parked:
             return False  # its payment is not here yet
-        problem = ("document" if row is None else "unmatched" if parked else "payment" if payment is None
+        problem = ("unmatched" if parked else "document" if row is None else "payment" if payment is None
                    else "currency" if currency.upper() != str(payment.get("currency") or state_of.get("currency")
                                                              or "").upper()
                    else "amount" if stripe_amount(amount_minor, currency) > to_decimal(payment.get("amount") or 0)
@@ -601,7 +598,7 @@ async def receive_dispute(payload: dict) -> bool:
                 return False
             await session.commit()
             return True
-        document = state_of.get("ref_id") or state_of.get("doc_number") or target_doc
+        document = state_of.get("ref_id") or state_of.get("doc_number") or target_doc or reference
         log.warning("Card dispute %s on %s not recorded: %s", dispute_id, document, problem)
         from celerp.notifications import service as notification_service
         # The step is in the notice, so each step of a dispute that cannot be recorded is told.
@@ -624,6 +621,22 @@ async def receive_dispute(payload: dict) -> bool:
 class _Moved(Exception):
     """A person recorded the unmatched payment on an invoice while it was being
     delivered; delivered again, it goes there."""
+
+
+def _delivered_for(payload) -> tuple[str, str, str] | None:
+    """The company, invoice and payment a Celerp Connect delivery names, read one way
+    for the payment and every later delivery of it (refund, release, dispute, fees), so a
+    later delivery is taken wherever its payment was: the invoice is "" for a payment
+    adopted without one (sent with none). None for a delivery that names no company or
+    payment, or names them in another shape."""
+    if not isinstance(payload, dict):
+        return None
+    company, document, reference = (payload.get(k) for k in ("company_id", "entity_id", "reference"))
+    document = "" if document is None else document
+    if not (isinstance(company, str) and company and isinstance(document, str) and len(document) <= 512
+            and isinstance(reference, str) and reference and len(reference) <= 255):
+        return None
+    return company, document, reference
 
 
 def _company(company_id: str) -> uuid.UUID | None:
@@ -745,6 +758,7 @@ async def _apply_parked_refunds(session, cid, entity_id: str, reference: str, *,
     when a person recorded it on another invoice. One the document still refuses
     stays kept: one Stripe made after the payment stopped being linked to it, for good."""
     former_company, document = origin or (str(cid), entity_id)
+    document = document or ""  # a payment adopted without an invoice keeps its refunds under ""
     recorded = origin is not None
     query = select(UnmatchedRefund).where(UnmatchedRefund.reference == reference,
                                           UnmatchedRefund.former_company == former_company,
@@ -770,12 +784,12 @@ async def receive_refund(payload: dict) -> bool:
     recorded, so Cloud delivers it again. Recording the same change twice changes
     nothing."""
     from celerp_docs.routes_payments import REFUND_TRANSITIONS
-    company_id, entity_id, reference, refund_id, transition = (
-        str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference", "refund_id", "transition"))
-    amount_minor, cycle = payload.get("amount_minor"), payload.get("cycle")
-    if not (company_id and entity_id and reference and refund_id and transition in REFUND_TRANSITIONS
-            and _counted(amount_minor) and _counted(cycle)):
+    named = _delivered_for(payload)
+    refund_id, transition = (str(payload.get(k) or "") for k in ("refund_id", "transition")) if named else ("", "")
+    amount_minor, cycle = (payload.get("amount_minor"), payload.get("cycle")) if named else (None, None)
+    if not (named and refund_id and transition in REFUND_TRANSITIONS and _counted(amount_minor) and _counted(cycle)):
         return False
+    company_id, entity_id, reference = named
     refund = {"refund_id": refund_id, "cycle": cycle, "transition": transition, "reference": reference,
               "amount_minor": amount_minor, "currency": str(payload.get("currency") or "USD").upper(),
               "occurred_at": _instant(payload.get("occurred_at")), "context": payload.get("context")}
@@ -797,7 +811,7 @@ async def receive_refund(payload: dict) -> bool:
                     UnmatchedPayment.reference == reference).with_for_update(key_share=True))) is not None:
                 raise _Moved(reference)  # recorded on an invoice meanwhile
             await _lock_kept_refunds(session, reference)
-            if held and await _apply_refund(session, cid, entity_id, refund):
+            if held and entity_id and await _apply_refund(session, cid, entity_id, refund):
                 # A reversal that arrived before its refund was applied follows it now.
                 await _apply_parked_refunds(session, cid, entity_id, reference)
                 await session.commit()
@@ -842,10 +856,11 @@ async def receive_release(payload: dict) -> bool:
     yet, so Cloud delivers it again after the payment. Recording it twice changes
     nothing."""
     from sqlalchemy import update
-    company_id, entity_id, reference = (str(payload.get(k) or "") for k in ("company_id", "entity_id", "reference"))
-    released_at = _instant(payload.get("released_at"))
-    if not (company_id and entity_id and reference and released_at):
+    named = _delivered_for(payload)
+    released_at = _instant(payload.get("released_at")) if named else None
+    if not (named and released_at):
         return False
+    company_id, entity_id, reference = named
     cid = _company(company_id)
     async with _own_session() as session:
         home = await recorded_on(session, reference)
@@ -868,7 +883,7 @@ async def receive_release(payload: dict) -> bool:
                                      origin=(company_id, entity_id))
             recorded = True
         else:
-            recorded = kept is not None or (held and await _apply_release(session, cid, entity_id, reference,
+            recorded = kept is not None or (held and bool(entity_id) and await _apply_release(session, cid, entity_id, reference,
                                                                           released_at))
         await session.commit()
     return recorded

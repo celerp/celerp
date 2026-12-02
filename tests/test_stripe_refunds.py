@@ -729,7 +729,7 @@ async def test_paid_refunded_in_stripe_disconnected_refunded_here_then_reconnect
 async def test_a_delivery_that_names_no_release_is_not_acknowledged(real_engine, real_client, monkeypatch):
     boss, a, b, invoice, cloud = await _paid_invoice(real_engine, real_client, monkeypatch)
     for change in ({"reference": ""}, {"released_at": "yesterday"}, {"released_at": "2026-09-10T09:00:00"},
-                   {"company_id": ""}, {"entity_id": ""}):
+                   {"company_id": ""}, {"entity_id": 5}):
         cloud.release(a, invoice, RELEASED_AT)
         cloud.deliveries[-1].update(change)
     before = await _ledger(real_engine, invoice)
@@ -910,7 +910,7 @@ async def test_a_refund_and_its_payment_delivered_at_once_both_land(real_engine,
 
 @pytest.mark.parametrize("change", [
     {"refund_id": ""}, {"reference": None}, {"transition": "pending"}, {"amount_minor": 0},
-    {"amount_minor": "200"}, {"company_id": ""}, {"entity_id": ""}, {"cycle": 0}, {"cycle": "1"},
+    {"amount_minor": "200"}, {"company_id": ""}, {"entity_id": 5}, {"cycle": 0}, {"cycle": "1"},
     {"cycle": True}, {"cycle": None}])
 async def test_a_delivery_that_names_no_refund_is_not_acknowledged(real_engine, real_client, monkeypatch,
                                                                     change):
