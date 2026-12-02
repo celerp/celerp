@@ -883,7 +883,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 elif not sale.allocated and change:
                     by_account, account = resold.setdefault(sale.doc_id, {}), await sold_lot_key(
                         session, company_id, lot_id, before)
-                    by_account[account] = by_account.get(account, Decimal(0)) + change
+                    by_account[account] = money_total((by_account.get(account, Decimal(0)), change))
                 # A consigned lot was never on the books: its cost is what is owed to the
                 # consignor, so the true-up alone moves cost of sales against that payable.
                 if sale.doc_id is not None and change and not is_consigned(before):

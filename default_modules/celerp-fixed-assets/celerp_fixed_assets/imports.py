@@ -20,7 +20,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refused
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_total, money_text, to_decimal
 from celerp_fixed_assets import opening, recon, setup
 from celerp_fixed_assets.operations import (
     WRITTEN_OFF_OVER_COST, _create_asset, _date, _effects, _money_in, _move, _next_numbers,
@@ -331,7 +331,7 @@ def _balances(books: _Books, rows: list[_Checked]) -> dict[str, Decimal]:
     out: dict[str, Decimal] = {}
     for row in rows:
         for account, amount in recon._balances(row.cls, row.figures, books.surplus).items():
-            out[account] = out.get(account, Decimal(0)) + amount
+            out[account] = money_total((out.get(account, Decimal(0)), amount))
     return out
 
 
@@ -409,7 +409,7 @@ def _row_id(batch_id: str, row: int) -> str:
 def _totals(before: dict, added: dict[str, Decimal]) -> dict:
     out = {k: to_decimal(v) for k, v in before.items()}
     for account, amount in added.items():
-        out[account] = out.get(account, Decimal(0)) + amount
+        out[account] = money_total((out.get(account, Decimal(0)), amount))
     return {k: str(v) for k, v in sorted(out.items())}
 
 

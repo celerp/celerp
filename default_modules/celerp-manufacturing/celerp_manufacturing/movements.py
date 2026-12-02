@@ -442,7 +442,7 @@ async def _issue(op: _Op, run: Projection, wanted: list[dict], rk: str, request:
         moved = value_moved(s, after.state if held_value(after) is not None else None, op.currency)
         if moved and op.books:
             code = lot_account(after.state or {})
-            credits[code] = credits.get(code, _ZERO) - moved
+            credits[code] = money_total((credits.get(code, _ZERO), to_decimal(moved).copy_negate()))
         total = money_total((total, moved))
         # Each component's own value, so a return gives back exactly what it took, and
         # whether its goods cost was known, which the run's output keeps.
@@ -577,7 +577,7 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
                          "it was issued at, so nothing was returned.", sku=s.get("sku") or item_id)
         if value and op.books:
             code = lot_account(after.state or {})
-            debits[code] = debits.get(code, _ZERO) + value
+            debits[code] = money_total((debits.get(code, _ZERO), value))
         returned.append({**line, "value": str(value)})
     await op.post(f"return:{rk}", f"Components returned from production run {op.ref}", wip_code, -total,
                   debits)
@@ -891,7 +891,7 @@ async def _close(op: _Op, run: Projection, payload: dict, request: str, ck: str,
         code = await _restate(op, lot_id, delta, f"mfg:{op.order_id}:complete:{ck}:recost:{lot_id}", "completed")
         restated.append({"lot_item_id": lot_id, "delta": str(delta)})
         if code:
-            debits[code] = debits.get(code, _ZERO) + delta
+            debits[code] = money_total((debits.get(code, _ZERO), delta))
 
     wip_code = state.get("wip_account_code")
     if op.books and held:
@@ -1200,7 +1200,7 @@ async def reopen(session: AsyncSession, company_id, user_id, order_id: str, key:
     for lot_id, delta in deltas.items():
         code = await _restate(op, lot_id, -delta, f"mfg:{order_id}:reopen:{rk}:recost:{lot_id}", "reopened")
         if code:
-            credits[code] = credits.get(code, _ZERO) - delta
+            credits[code] = money_total((credits.get(code, _ZERO), to_decimal(delta).copy_negate()))
     held, waste = to_decimal(closing.get("held")), to_decimal(closing.get("wasted"))
     wip_code = state.get("wip_account_code")
     if op.books and held:
@@ -1752,7 +1752,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
             code = await _restate(op, r["lot_item_id"], delta,
                                   f"mfg:{order_id}:reconcile:{rk}:recost:{r['lot_item_id']}", "reconciled")
             if code:
-                lots[code] = lots.get(code, _ZERO) + delta
+                lots[code] = money_total((lots.get(code, _ZERO), delta))
     await op.post(f"reconcile:{rk}", f"Materials in production run {op.ref} reconciled", wip_code,
                   total - transferred, lots, equity=equity)
     recorded = _held_lines({i: (needed[i][0], v) for i, v in values.items()})

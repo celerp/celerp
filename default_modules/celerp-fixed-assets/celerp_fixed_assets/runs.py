@@ -162,7 +162,7 @@ def _first(movements: list[dict]) -> int | None:
     for m in movements:
         if m.get("operation") not in _NOT_ACQUIRED:
             day = m["effective_date"]
-            by_day[day] = by_day.get(day, Decimal(0)) + to_decimal((m.get("amounts") or {}).get("cost"))
+            by_day[day] = money_total((by_day.get(day, Decimal(0)), to_decimal((m.get("amounts") or {}).get("cost"))))
     starts += [month_index(date.fromisoformat(day)) for day, cost in by_day.items() if cost]
     return min(starts, default=None)
 
@@ -200,7 +200,7 @@ def engine_movements(asset: dict, movements: list[dict], currency: str) -> list:
     for m in movements:
         cost = to_decimal((m.get("amounts") or {}).get("cost"))
         if m.get("operation") not in _NOT_ACQUIRED and cost:
-            by_day[m["effective_date"]] = by_day.get(m["effective_date"], Decimal(0)) + cost
+            by_day[m["effective_date"]] = money_total((by_day.get(m["effective_date"], Decimal(0)), cost))
     out += [Acquire(date.fromisoformat(day), cost) for day, cost in sorted(by_day.items()) if cost]
     for m in movements:
         on = date.fromisoformat(m["effective_date"])
@@ -274,12 +274,12 @@ def charged_by_month(movements: list[dict]) -> dict[int, Decimal]:
             continue
         if m.get("periods") is not None:
             for p, amount in m["periods"].items():
-                out[parse_period(p)] = out.get(parse_period(p), Decimal(0)) + to_decimal(amount)
+                out[parse_period(p)] = money_total((out.get(parse_period(p), Decimal(0)), to_decimal(amount)))
             continue
         amount = to_decimal((m.get("amounts") or {}).get("accumulated_depreciation"))
         if amount:
             k = month_index(date.fromisoformat(m["effective_date"]))
-            out[k] = out.get(k, Decimal(0)) + amount
+            out[k] = money_total((out.get(k, Decimal(0)), amount))
     return out
 
 
@@ -345,7 +345,7 @@ class Charge:
             for c in m.get("contributions") or []:
                 if not str(c.get("journal_id")).startswith(_JOURNAL):
                     key = (c["journal_id"], c.get("line_index"))
-                    net[key] = net.get(key, Decimal(0)) + to_decimal(c.get("amount"))
+                    net[key] = money_total((net.get(key, Decimal(0)), to_decimal(c.get("amount"))))
         for je in dict.fromkeys(je for (je, _), amount in net.items() if amount):
             state = await _journal(session, company_id, je)
             if state is not None and state.get("status") == "void":

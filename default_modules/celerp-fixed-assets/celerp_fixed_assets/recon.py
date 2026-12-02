@@ -136,7 +136,7 @@ async def classify(session, company_id, at: str) -> list[dict]:
             if e["account"] in clearings and e.get("asset_id") in asset_ids:
                 out.append(_unit(f"line:{je_id}:{i}", 1, e["account"], _signed(e), day, je_id, memo))
             else:
-                rest[e["account"]] = rest.get(e["account"], Decimal(0)) + _signed(e)
+                rest[e["account"]] = money_total((rest.get(e["account"], Decimal(0)), _signed(e)))
         for source, unit in sorted((by_journal.get(original) or {}).items()):
             if unit.get("account") not in rest:
                 continue
@@ -215,7 +215,7 @@ async def _register(session, company_id, classes: dict, surplus: str | None, cut
             figures = {k: to_decimal(v) for k, v in fold_movements(chosen).items() if k != "quantity"}
             kept = asset.get("surplus_account") or surplus
             for account, amount in _balances(fixaccount.accounts_at(cls, day), figures, kept).items():
-                target[account] = target.get(account, Decimal(0)) + amount
+                target[account] = money_total((target.get(account, Decimal(0)), amount))
     return opening, standing
 
 

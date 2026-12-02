@@ -135,10 +135,10 @@ def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]
         for on, balances in sorted(year.items()):
             out = dict(balances)
             for code, carried in earlier.items():
-                out[code] = out.get(code, ZERO) + carried
+                out[code] = money_total((out.get(code, ZERO), carried))
             profit = money_total(earlier.values())
             for code in retained[:1]:
-                out[code] = out.get(code, ZERO) - profit
+                out[code] = money_total((out.get(code, ZERO), to_decimal(profit).copy_negate()))
             book.trial_balances[on] = out
         for code, value in year[max(year)].items():
             if book.accounts[code].account_type in PROFIT_AND_LOSS:

@@ -6271,17 +6271,17 @@ async def _bill_freight(session: AsyncSession, company_id, doc_id: str, state: d
             out[lot_id] = _LotFreight(row=lot, charged={}, came=0.0, lines={})
         freight = out[lot_id]
         if new:
-            added = made.get(lot_id, (0.0, None))[0]
+            added_units = made.get(lot_id, (0.0, None))[0]
         elif "lot_quantity_added" in x:
-            added = float(x["lot_quantity_added"] or 0)
+            added_units = float(x["lot_quantity_added"] or 0)
         else:
-            added = purchase_units * float(freight.row.state.get("purchase_conversion_factor") or 1)
+            added_units = purchase_units * float(freight.row.state.get("purchase_conversion_factor") or 1)
         line_charged, line_came = freight.lines.get(index, ({}, 0.0))
         for kind, amount in line_shares.items():
-            freight.charged[kind] = freight.charged.get(kind, 0.0) + amount
-            line_charged[kind] = line_charged.get(kind, 0.0) + amount
-        freight.came += added
-        freight.lines[index] = (line_charged, line_came + added)
+            freight.charged[kind] = money_total((freight.charged.get(kind, 0.0), amount))
+            line_charged[kind] = money_total((line_charged.get(kind, 0.0), amount))
+        freight.came += added_units
+        freight.lines[index] = (line_charged, line_came + added_units)
     return out
 
 
@@ -6387,7 +6387,7 @@ async def _capitalise_landed_received(session: AsyncSession, company_id, user_id
         for role, amounts in ((AccountRole.STOCK_SHRINKAGE, spread.back), (AccountRole.COGS, spread.sold)):
             for part in amounts.values():
                 if part:
-                    expensed[role] = expensed.get(role, 0.0) + to_stored_float(part)
+                    expensed[role] = money_total((expensed.get(role, 0.0), to_stored_float(part)))
         # The units kept carry the rest; the units sent back carry what they took, so taking the
         # bill back to draft finds it on them.
         for into, got in ((kept, spread.kept), (sent, spread.sent)):
@@ -6396,7 +6396,7 @@ async def _capitalise_landed_received(session: AsyncSession, company_id, user_id
                 for kind, part in kinds.items():
                     held[kind] = held.get(kind, Decimal(0)) + part
         for kind, amount in freight.charged.items():
-            by_kind[kind] = by_kind.get(kind, 0.0) + amount
+            by_kind[kind] = money_total((by_kind.get(kind, 0.0), amount))
     # A lot still in stock holds what it kept; only a lot gone back holds what it took.
     for member, kinds, in_hand in [*((m, k, True) for m, k in kept.values()),
                                    *((m, {kind: part for kind, part in k.items()
@@ -6413,7 +6413,7 @@ async def _capitalise_landed_received(session: AsyncSession, company_id, user_id
             )
             if in_hand:
                 code = lot_account(member.state)
-                by_account[code] = by_account.get(code, 0.0) + to_stored_float(part)
+                by_account[code] = money_total((by_account.get(code, 0.0), to_stored_float(part)))
     if by_kind:
         await auto_je.create_for_landed_capitalisation(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, landed_by_kind=by_kind,
@@ -6494,7 +6494,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     they left and then from the lot it came into and the parts split off it, as a return
     does; units another document brought in or sent back take none. What the lots in stock
     hold at the end they keep, and what any other lot holds left with the goods."""
-    def moved_of(e: _FamilyEntry) -> float:
+    def units_moved_of(e: _FamilyEntry) -> float:
         return _held(e.after) - _held(e.before)
 
     def heir(e: _FamilyEntry) -> str | None:
@@ -6533,7 +6533,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     for e in entries:
         if e.entry_id > first and e.source not in ("migration", "receive_undo") and (
                 key := _reversal_key(e.event_type, e.data, e.meta)) is not None:
-            netted[key] = netted.get(key, 0.0) + moved_of(e)
+            netted[key] = netted.get(key, 0.0) + units_moved_of(e)
     now: dict[str, dict] = {}
     carved = {e.lot: str(e.data.get("parent_id") or "") for e in entries
               if e.event_type == "item.split_from" and e.source == "fulfill_split"}
@@ -6545,7 +6545,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
         now[e.lot] = e.after
         if e.entry_id <= first or e.source in ("migration", "receive_undo"):
             continue  # another document's goods leave at its own price
-        moved = moved_of(e)
+        moved = units_moved_of(e)
         key = _reversal_key(e.event_type, e.data, e.meta)
         if (to := heir(e)) is not None:
             for k, amount in pools.pop(e.lot, {}).items():
@@ -7762,10 +7762,10 @@ async def _return_lines_as_lots(session: AsyncSession, company_id, doc_id: str, 
                 "docs.return_line_measure_lots",
                 f"{_line_label(line)}: the goods on this line are in more than one lot. Return them by lot "
                 "to give their weight or pieces.", name=_line_label(line), line=index, line_id=line.get("line_id")))
-        for lot, take in takes:
-            used[lot] = used.get(lot, 0.0) + take
-        out.extend((ReturnItem(item_id=lot, quantity_returned=take, **measures), line.get("line_id"), index)
-                   for lot, take in takes)
+        for lot, units in takes:
+            used[lot] = used.get(lot, 0.0) + units
+        out.extend((ReturnItem(item_id=lot, quantity_returned=units, **measures), line.get("line_id"), index)
+                   for lot, units in takes)
     return out
 
 
@@ -8001,7 +8001,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             else:
                 billed_lot = at_cost if taken else share
             goods[target] = goods.get(target, 0.0) + share
-            billed[target] = billed.get(target, 0.0) + billed_lot
+            billed[target] = money_total((billed.get(target, 0.0), billed_lot))
             value = round_money(share, currency) - round_money(billed_lot, currency)
             # The part of that difference a correction to the lot's cost made goes back through
             # the accounts the correction was booked to, never past what it booked there.
@@ -8084,7 +8084,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 goods_off[origin] = goods_off.get(origin, 0.0) + share
             else:
                 moved -= to_decimal(share)
-            lot_moved[origin] = lot_moved.get(origin, Decimal(0)) + moved
+            lot_moved[origin] = money_total((lot_moved.get(origin, Decimal(0)), moved))
         returned_data: dict = {"source_doc_id": entity_id, "qty": it.quantity_returned}
         if not owned:
             returned_data["consignment_flag"] = None
@@ -13566,11 +13566,11 @@ async def _units_gone_since_receipt(session: AsyncSession, company_id, entity_id
         if before is None:
             born_since.add(lot)
             split[root] = split[root] or (lot != root and lot not in sent_back)
-        moved = _held(e.after) - _held(before)
+        units_moved = _held(e.after) - _held(before)
         if (key := _reversal_key(e.event_type, e.data, e.meta)) is not None:
-            paired[root][key] = paired[root].get(key, 0.0) - moved
-        elif moved < 0 or lot in born_since:
-            plain[root] -= moved  # units split off into a lot of the lineage are still held
+            paired[root][key] = paired[root].get(key, 0.0) - units_moved
+        elif units_moved < 0 or lot in born_since:
+            plain[root] -= units_moved  # units split off into a lot of the lineage are still held
     gone = {lot: plain[lot] + sum(max(0.0, units) for units in paired[lot].values()) for lot in lots}
     return {lot: max(0.0, round_basis(units)) for lot, units in gone.items()}, split
 
@@ -15245,7 +15245,7 @@ async def write_off_stock(
         kept = None if disposed_eid == l["item_id"] else (
             await session.get(Projection, key, populate_existing=True)).state
         value = value_moved(before, kept, currency)
-        credits[origin] = credits.get(origin, Decimal(0)) + value
+        credits[origin] = money_total((credits.get(origin, Decimal(0)), value))
         await emit_event(
             session, company_id=company_id, entity_id=disposed_eid, entity_type="item",
             event_type="item.written_off",
@@ -15255,7 +15255,7 @@ async def write_off_stock(
             actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
             metadata_={"writeoff_id": entity_id},
         )
-        debits[account] = debits.get(account, Decimal(0)) + value
+        debits[account] = money_total((debits.get(account, Decimal(0)), value))
         l["disposed_entity_id"] = disposed_eid
         l["disposed_qty"] = qty_out
         l["adjusted"] = True

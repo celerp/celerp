@@ -138,7 +138,8 @@ ENCODERS_CSS = {"css_color"}
 LOWER_BUILDERS = {"ft", "ft_hx", "ft_html", "ft_datastar"}
 RESPONSES = {"Response", "StreamingResponse", "FileResponse"}
 URL_ATTR_TAG = {"data": "object", "poster": "video"}  # these names are URLs only on one element
-NUMERIC_CALLS = {"int", "len", "round", "float", "bool", "abs", "min", "max", "sum"}
+NUMERIC_CALLS = {"int", "len", "round", "float", "bool", "abs", "min", "max", "sum",
+                 "to_float"}  # the money module's float reader: a number or None, never markup
 JS_LIKE_RE = re.compile(r"\b(document|window|location|this|self|el|e|evt|event|htmx|fetch)\.|"
                         r"\bfunction\s*\(|=>|\)\s*;|\b(var|let|const)\s+\w+\s*=|:\s*\S*javascript\s*:", re.I)
 HTML_TAGS = ("a|abbr|b|body|br|button|code|div|em|form|h[1-6]|head|hr|html|i|iframe|img|input|label|li|link|"

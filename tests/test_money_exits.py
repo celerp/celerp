@@ -334,15 +334,36 @@ def _bound(scope: ast.AST, kind) -> set[str]:
     return names
 
 
+def _keyed_add(node: ast.AST) -> tuple[ast.AST, ast.AST, bool] | None:
+    """``totals[k] = totals.get(k, 0.0) + v`` as (target, v, started at a float): a running total
+    kept per key, the same add in place as ``+=``."""
+    if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Subscript)
+            and isinstance(node.value, ast.BinOp) and isinstance(node.value.op, (ast.Add, ast.Sub))):
+        return None
+    get, target = node.value.left, node.targets[0]
+    if not (isinstance(get, ast.Call) and isinstance(get.func, ast.Attribute) and get.func.attr == "get"
+            and ast.unparse(get.func.value) == ast.unparse(target.value)):
+        return None
+    return target, node.value.right, len(get.args) > 1 and _float_zero(get.args[1])
+
+
 def _running_sum(node: ast.AST, decimals: set[str], collections: set[str], floats: set[str]) -> bool:
     """Money added up in place: a Decimal (total += to_decimal(amount)), whose ambient context holds
     28 digits, so the total of amounts an earlier release could store depends on their order; or a
-    float started at 0.0 (total += row["total"]), which loses cents past 15 digits."""
-    named = node.target.id if isinstance(getattr(node, "target", None), ast.Name) else None
-    return isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Add, ast.Sub)) \
-        and not _constant(node.value) and not _collection(node.value) and named not in collections \
-        and (_is_decimal(node.value, decimals) or _is_decimal(node.target, decimals) or named in floats) \
-        and not _not_money(node.target) and not _not_money(node.value)
+    float started at 0.0 (total += row["total"]), which loses cents past 15 digits. A total kept
+    per key (_keyed_add) is the same add."""
+    keyed = _keyed_add(node)
+    if keyed:
+        target, value, from_float = keyed
+    elif isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Add, ast.Sub)):
+        target, value = node.target, node.value
+        from_float = isinstance(target, ast.Name) and target.id in floats
+    else:
+        return False
+    named = target.id if isinstance(target, ast.Name) else None
+    return not _constant(value) and not _collection(value) and named not in collections \
+        and (_is_decimal(value, decimals) or _is_decimal(target, decimals) or from_float) \
+        and not _not_money(target) and not _not_money(value)
 
 
 def _field_arithmetic(node: ast.AST, held: set[int]) -> bool:
@@ -424,6 +445,7 @@ _SCRATCH = {
     "a running Decimal total": "def f(rows):\n    t = Decimal(0)\n    for r in rows:\n        t += to_decimal(r['a'])\n    return t\n",
     "a reduce over amounts": "def f(rows):\n    return functools.reduce(operator.add, (to_decimal(r['amount']) for r in rows))\n",
     "a float total started at zero": "def f(rows):\n    t = 0.0\n    for r in rows:\n        t += r['total']\n    return t\n",
+    "a float total kept per key": "def f(rows):\n    t = {}\n    for r in rows:\n        t[r['k']] = t.get(r['k'], 0.0) + r['total']\n    return t\n",
     "a field worked out from two stored values": "def f(doc):\n    return {'balance': doc.debit - doc.credit}\n",
     "a Decimal total in a percent format": "def f(rows):\n    total = money_total(rows)\n    return '%.2f' % total\n",
     "a Decimal total in a format template": "def f(rows):\n    total = money_total(rows)\n    return '{:.2f}'.format(total)\n",

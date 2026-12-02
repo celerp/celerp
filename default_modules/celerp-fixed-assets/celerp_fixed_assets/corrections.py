@@ -61,7 +61,7 @@ def _contributions(movements: list[dict], key: tuple | None = None) -> dict[tupl
         for c in m.get("contributions") or []:
             k = (c.get("journal_id"), c.get("line_index"))
             if key is None or k == key:
-                out[k] = out.get(k, Decimal(0)) + to_decimal(c.get("amount"))
+                out[k] = money_total((out.get(k, Decimal(0)), to_decimal(c.get("amount"))))
     return {k: v for k, v in out.items() if v}
 
 

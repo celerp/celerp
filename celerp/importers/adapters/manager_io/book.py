@@ -1794,7 +1794,7 @@ def _late_fee_receipts(book: Book) -> None:
                        if d.applies_to in charged)])
     paid = book.starting_paid()
     for _, key, invoice, amount in events:
-        paid[invoice] = paid.get(invoice, Decimal(0)) + amount
+        paid[invoice] = money_total((paid.get(invoice, Decimal(0)), amount))
         if paid[invoice] > book.documents[invoice].total and not book.is_blocked(key):
             book.block(book.names[key], key, "late payment fee", LATE_FEE_NOTE)
 

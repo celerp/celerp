@@ -319,7 +319,7 @@ async def stock_holders(session: AsyncSession, company_id, settings: dict, codes
 
 
 def _room(settings: dict, entries: list[tuple[str, dict]], items: list[Projection], code: str, currency: str,
-          sold: dict[str, float], unresolved: dict[str, Decimal]) -> Decimal:
+          sold: dict[str, Decimal], unresolved: dict[str, Decimal]) -> Decimal:
     """What ``code`` holds as stock (_stock_balance) beyond the value of the lots on hand
     that record it, less what finalized invoices already recognized for the ones they
     have not shipped (``sold``, from auto_je.recognized_unshipped) and the difference a

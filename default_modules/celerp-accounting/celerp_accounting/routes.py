@@ -2260,8 +2260,8 @@ async def general_ledger(
                 continue
             if date_to and ts > date_to:
                 continue
-            period_debit[code] = period_debit.get(code, Decimal(0)) + d
-            period_credit[code] = period_credit.get(code, Decimal(0)) + c
+            period_debit[code] = money_total((period_debit.get(code, Decimal(0)), d))
+            period_credit[code] = money_total((period_credit.get(code, Decimal(0)), c))
             if include_lines:
                 detail.setdefault(code, []).append({
                     "date": ts, "je_id": je_id, "memo": state.get("memo", ""),
@@ -4371,7 +4371,7 @@ async def cash_flow(
             if atype in ("revenue", "expense", "cogs"):
                 profit_movement = money_total((profit_movement, signed))
             else:
-                non_cash_movement[code] = non_cash_movement.get(code, Decimal(0)) + signed
+                non_cash_movement[code] = money_total((non_cash_movement.get(code, Decimal(0)), signed))
 
     def _lines(cat: str) -> list[dict]:
         # Sorted by code: stable across replays, unlike dict encounter order.

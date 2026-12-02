@@ -702,8 +702,7 @@ class _Reader:
                     continue
                 if (note := self.documents.get(move)) is not None:
                     if note.doc_type in ("credit_note", "debit_note"):
-                        note.applied[doc.key] = note.applied.get(doc.key, ZERO) + self._applied(
-                            r, other, sides[other], note)
+                        note.applied[doc.key] = money_total((note.applied.get(doc.key, ZERO), self._applied(r, other, sides[other], note)))
                 elif move in self.posted:
                     out[move][doc.key] = money_total((out[move][doc.key], self._applied(r, side, sides[side], doc)))
                     base[move] = money_total((base[move], to_decimal(r["amount"])))

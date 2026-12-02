@@ -609,9 +609,9 @@ def fund_measures(entries: list[dict], accounts: dict[str, dict], net_assets: se
         fund_id = e.get("fund_id") or None
         amount = to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
         if e["account"] in net_assets:
-            na[fund_id] = na.get(fund_id, Decimal(0)) - amount
+            na[fund_id] = money_total((na.get(fund_id, Decimal(0)), to_decimal(amount).copy_negate()))
         elif (accounts.get(e["account"]) or {}).get("account_type") in _BALANCE_SHEET_TYPES:
-            bs[fund_id] = bs.get(fund_id, Decimal(0)) + amount
+            bs[fund_id] = money_total((bs.get(fund_id, Decimal(0)), amount))
     return na, bs
 
 
@@ -888,7 +888,7 @@ async def fund_day_changes(session: AsyncSession, company_id) -> dict[str, dict[
         for line in state.get("entries") or ():
             if isinstance(line, dict) and line.get("account"):
                 key = (line_fund(funds, line), line["account"])
-                changes[key] = changes.get(key, Decimal(0)) + line_change(line)
+                changes[key] = money_total((changes.get(key, Decimal(0)), line_change(line)))
     return days
 
 
@@ -900,7 +900,7 @@ async def fund_account_balances(session: AsyncSession, company_id, *, as_of: str
     for day, changes in (await fund_day_changes(session, company_id)).items():
         if not (as_of and day > as_of):
             for key, amount in changes.items():
-                sums[key] = sums.get(key, Decimal(0)) + amount
+                sums[key] = money_total((sums.get(key, Decimal(0)), amount))
     held: dict[str | None, dict[str, Decimal]] = {}
     for (fund, code), amount in sums.items():
         if amount:
@@ -1119,7 +1119,7 @@ def _moves(lines: list[dict], base: str) -> dict[tuple[str, str], Decimal]:
             net = to_decimal(line.get(dr) or 0) - to_decimal(line.get(cr) or 0)
             if net:
                 key = (line.get("account"), currency)
-                moved[key] = moved.get(key, Decimal(0)) + net
+                moved[key] = money_total((moved.get(key, Decimal(0)), net))
     return {key: net for key, net in moved.items() if net}
 
 
@@ -1367,7 +1367,7 @@ async def _release_backing(session: AsyncSession, company_id, data: dict, amount
         if not isinstance(item, dict) or not isinstance(item.get("line_index"), int):
             raise missing
         key = (str(item.get("je_id") or ""), item["line_index"])
-        claims[key] = claims.get(key, Decimal(0)) + to_decimal(item.get("amount") or 0)
+        claims[key] = money_total((claims.get(key, Decimal(0)), to_decimal(item.get("amount") or 0)))
     if any(v <= 0 for v in claims.values()) or round_money(money_total(claims.values()) - amount, currency):
         raise missing
 

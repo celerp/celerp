@@ -706,12 +706,12 @@ async def _open_demand(session: AsyncSession, company_id, states: dict[str, dict
     out: list[tuple[Projection, str, float]] = []
     lines = await outstanding_physical_lines(session, company_id, docs)
     for doc in docs:
-        per_product: dict[str, float] = {}
+        units_per_product: dict[str, float] = {}
         for line in lines.get(doc.entity_id, []):
             product = _product_of(line.item_id, states)
             if line.outstanding > 1e-9:
-                per_product[product] = per_product.get(product, 0.0) + line.outstanding
-        out.extend((doc, product, qty) for product, qty in per_product.items())
+                units_per_product[product] = units_per_product.get(product, 0.0) + line.outstanding
+        out.extend((doc, product, qty) for product, qty in units_per_product.items())
     return out
 
 
@@ -768,9 +768,9 @@ def _in_progress_by_item(runs: list) -> dict[str, float]:
         rs = r.state or {}
         if (rs.get("status") or "").lower() not in INCOMPLETE_RUN_STATUSES:
             continue
-        for item_id, left in outputs_to_receive(rs):
+        for item_id, units_left in outputs_to_receive(rs):
             if item_id:
-                out[item_id] = out.get(item_id, 0.0) + left
+                out[item_id] = out.get(item_id, 0.0) + units_left
     return out
 
 

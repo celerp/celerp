@@ -129,7 +129,7 @@ async def _owed(session, company_id, months: range) -> tuple[dict[str, dict[int,
             if k >= books.next and not books.locked(k):
                 forecast.setdefault(charge.asset_id, {})[k] = amount
             else:
-                caught_up[charge.asset_id] = caught_up.get(charge.asset_id, _ZERO) + amount
+                caught_up[charge.asset_id] = money_total((caught_up.get(charge.asset_id, _ZERO), amount))
     return forecast, caught_up
 
 
@@ -178,7 +178,7 @@ def _posted(movements: list[dict]) -> dict[tuple[int, bool], Decimal]:
         amount = _charge(mv)
         if amount and mv.get("operation") not in runs.OPENING_OPERATIONS:
             key = (month_index(date.fromisoformat(mv["posting_date"])), amount < 0)
-            out[key] = out.get(key, _ZERO) + amount
+            out[key] = money_total((out.get(key, _ZERO), amount))
     return out
 
 

@@ -101,7 +101,7 @@ def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts:
         account = accounts.get(line.get("account")) if isinstance(line, dict) else None
         if account is not None and account.account_type in _HOLDINGS:
             key = _key(line_fund(funds, line))
-            amounts[key] = amounts.get(key, Decimal(0)) + line_change(line)
+            amounts[key] = money_total((amounts.get(key, Decimal(0)), line_change(line)))
     return {"entity_id": entity_id, "je_type": state.get("je_type"), "date": day, "memo": state.get("memo"),
             "reason": state.get("reason"), "reverses": state.get("reverses"), "reversed_by": None,
             "amounts": {k: money_text(v, base) for k, v in amounts.items() if v}}
@@ -268,9 +268,9 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
     differences: dict[str, dict] = {}
     for day in sorted(set(company) | {d for d in by_fund if not (as_of and d > as_of)}):
         for code, amount in company.get(day, {}).items():
-            running_company[code] = running_company.get(code, Decimal(0)) + amount
+            running_company[code] = money_total((running_company.get(code, Decimal(0)), amount))
         for (_, code), amount in by_fund.get(day, {}).items():
-            running_funds[code] = running_funds.get(code, Decimal(0)) + amount
+            running_funds[code] = money_total((running_funds.get(code, Decimal(0)), amount))
         for code in set(running_company) | set(running_funds):
             ledger, summed = running_company.get(code, Decimal(0)), running_funds.get(code, Decimal(0))
             if ledger != summed and code not in differences:

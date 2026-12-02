@@ -39,7 +39,7 @@ def allocate_landed_cost(
     for c in components:
         amt = to_decimal(c.get("amount"))
         if amt:
-            by_kind[c["kind"]] = by_kind.get(c["kind"], Decimal(0)) + amt
+            by_kind[c["kind"]] = money_total((by_kind.get(c["kind"], Decimal(0)), amt))
 
     use_value = total_value > 0
     if not use_value and total_qty <= 0:
