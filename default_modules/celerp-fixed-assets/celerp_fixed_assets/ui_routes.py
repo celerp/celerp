@@ -68,6 +68,7 @@ from celerp.services.money import money_number, to_decimal, to_float
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
 from celerp_fixed_assets.projections import OPENING_AMOUNTS
 from ui.components.encode import safe_url
+from ui.components.journal import posting_money
 
 log = logging.getLogger(__name__)
 
@@ -266,6 +267,14 @@ def _text(value) -> str:
 def _money_td(value, currency, **attrs):
     """A money cell, right-aligned on screen and on paper alike."""
     return Td(_money(value, currency), cls="cell--number", **attrs)
+
+
+def _posting_td(value, currency):
+    """One side of a journal line: blank when that side is unused, in every currency (a JPY
+    zero reads "0" and a BHD one "0.000", so the value is tested, never its text)."""
+    if value in (None, ""):
+        return _money_td(value, currency)
+    return Td(posting_money(value, currency), cls="cell--number")
 
 
 def _money_th(label: str, **attrs):
@@ -665,8 +674,8 @@ def _restated_table(years: list[dict], currency: str) -> FT:
 
 
 def _lines_table(lines: list[dict], currency: str) -> FT:
-    rows = [Tr(Td(ln.get("label") or ln["account"]), _money_td(ln.get("debit") if ln.get("debit") != "0.00" else None, currency),
-               _money_td(ln.get("credit") if ln.get("credit") != "0.00" else None, currency)) for ln in lines]
+    rows = [Tr(Td(ln.get("label") or ln["account"]), *(_posting_td(ln.get(side), currency) for side in ("debit", "credit")))
+            for ln in lines]
     return Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.debit")),
                           _money_th(t("fixed_assets.credit")))), Tbody(*rows), cls="data-table")
 
