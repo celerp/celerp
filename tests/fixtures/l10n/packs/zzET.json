@@ -34,5 +34,63 @@
         }
       ]
     }
-  ]
+  ],
+  "identity_schemes": [
+    {
+      "scheme": "et-tin",
+      "label": "TIN",
+      "default": true
+    }
+  ],
+  "subdivisions": [
+    {
+      "code": "ET-AA",
+      "name": "Addis Ababa"
+    },
+    {
+      "code": "ET-OR",
+      "name": "Oromia"
+    }
+  ],
+  "fields": {
+    "item": [
+      {
+        "key": "et_category",
+        "label": "Category",
+        "type": "text"
+      }
+    ],
+    "contact": [
+      {
+        "key": "et_kebele",
+        "label": "Kebele",
+        "type": "text"
+      }
+    ],
+    "document": [
+      {
+        "key": "et_fs_number",
+        "label": "FS number",
+        "type": "text"
+      }
+    ]
+  },
+  "legal": {
+    "title": {
+      "invoice": {
+        "en": "Tax Invoice",
+        "es": "Factura fiscal"
+      }
+    },
+    "required": [
+      "seller_tax_id"
+    ],
+    "strings": {},
+    "hs_code": {
+      "label": "HS code",
+      "digits": [
+        8
+      ]
+    }
+  }
 }

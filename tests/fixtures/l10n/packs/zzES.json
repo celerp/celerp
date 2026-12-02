@@ -18,7 +18,8 @@
         {
           "rate": 21.0
         }
-      ]
+      ],
+      "component": "iva"
     },
     {
       "id": "zzes-iva-10",
@@ -30,7 +31,8 @@
         {
           "rate": 10.0
         }
-      ]
+      ],
+      "component": "iva"
     },
     {
       "id": "zzes-iva-4",
@@ -42,7 +44,8 @@
         {
           "rate": 4.0
         }
-      ]
+      ],
+      "component": "iva"
     },
     {
       "id": "zzes-recargo-5-2",
@@ -67,7 +70,8 @@
         {
           "rate": 21.0
         }
-      ]
+      ],
+      "component": "iva"
     },
     {
       "id": "zzes-irpf-15",
@@ -94,6 +98,20 @@
         {
           "rate": 21.0
         }
+      ],
+      "component": "iva"
+    },
+    {
+      "id": "zzes-igic-7",
+      "name": "IGIC 7%",
+      "tax_type": "sales",
+      "category": "standard",
+      "component": "igic",
+      "description": "Fixture Canary Islands general indirect tax",
+      "versions": [
+        {
+          "rate": 7.0
+        }
       ]
     }
   ],
@@ -101,5 +119,89 @@
     "month": 12,
     "day": 31,
     "years_after": 1
+  },
+  "identity_schemes": [
+    {
+      "scheme": "es-nif",
+      "label": "NIF",
+      "default": true
+    }
+  ],
+  "subdivisions": [
+    {
+      "code": "ES-CN",
+      "name": "Canarias"
+    },
+    {
+      "code": "ES-MD",
+      "name": "Madrid"
+    },
+    {
+      "code": "ES-CT",
+      "name": "Cataluña"
+    }
+  ],
+  "subdivision_rules": [
+    {
+      "when": {
+        "subdivision_in": [
+          "ES-CN"
+        ]
+      },
+      "territory": "igic"
+    }
+  ],
+  "fields": {
+    "item": [
+      {
+        "key": "es_tipo_producto",
+        "label": "Product type",
+        "type": "text"
+      }
+    ],
+    "contact": [
+      {
+        "key": "es_cnae",
+        "label": "CNAE",
+        "type": "text",
+        "pattern": "^[0-9]{4}$"
+      }
+    ],
+    "document": [
+      {
+        "key": "es_serie",
+        "label": "Series",
+        "type": "text"
+      }
+    ]
+  },
+  "legal": {
+    "title": {
+      "invoice": {
+        "en": "Invoice",
+        "es": "Factura"
+      },
+      "credit_note": {
+        "en": "Corrective invoice",
+        "es": "Factura rectificativa"
+      }
+    },
+    "required": [
+      "seller_tax_id",
+      "buyer_tax_id"
+    ],
+    "strings": {
+      "reverse_charge": {
+        "en": "Reverse charge: article 84 of the VAT law.",
+        "es": "Inversión del sujeto pasivo: artículo 84 de la Ley del IVA."
+      }
+    },
+    "hs_code": {
+      "label": "TARIC code",
+      "digits": [
+        8,
+        10
+      ]
+    }
   }
 }

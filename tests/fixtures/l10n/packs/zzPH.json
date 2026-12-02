@@ -18,7 +18,8 @@
         {
           "rate": 12.0
         }
-      ]
+      ],
+      "component": "vat"
     },
     {
       "id": "zzph-vat-exempt",
@@ -58,6 +59,101 @@
           "rate": 2.0
         }
       ]
+    },
+    {
+      "id": "zzph-vat-12-inter",
+      "name": "VAT 12% interregional",
+      "tax_type": "sales",
+      "category": "standard",
+      "component": "inter",
+      "description": "Fixture VAT for a buyer in another region",
+      "versions": [
+        {
+          "rate": 12.0
+        }
+      ]
     }
-  ]
+  ],
+  "identity_schemes": [
+    {
+      "scheme": "ph-tin",
+      "label": "TIN",
+      "default": true
+    },
+    {
+      "scheme": "ph-tin-branch",
+      "label": "TIN with branch code"
+    }
+  ],
+  "subdivisions": [
+    {
+      "code": "PH-00",
+      "name": "National Capital Region"
+    },
+    {
+      "code": "PH-07",
+      "name": "Central Visayas"
+    },
+    {
+      "code": "PH-11",
+      "name": "Davao"
+    }
+  ],
+  "subdivision_rules": [
+    {
+      "when": {
+        "buyer_subdivision_differs": true
+      },
+      "prefer_component": "inter"
+    }
+  ],
+  "fields": {
+    "item": [
+      {
+        "key": "ph_atc",
+        "label": "ATC code",
+        "type": "text"
+      }
+    ],
+    "contact": [
+      {
+        "key": "ph_rdo",
+        "label": "RDO code",
+        "type": "text",
+        "pattern": "^[0-9]{3}$"
+      }
+    ],
+    "document": [
+      {
+        "key": "ph_or_number",
+        "label": "OR number",
+        "type": "text"
+      }
+    ]
+  },
+  "legal": {
+    "title": {
+      "invoice": {
+        "en": "Sales Invoice",
+        "es": "Factura de venta"
+      }
+    },
+    "required": [
+      "seller_tax_id",
+      "buyer_tax_id"
+    ],
+    "strings": {
+      "reverse_charge": {
+        "en": "VAT reverse charge: the buyer accounts for the VAT.",
+        "es": "Inversión del sujeto pasivo: el comprador declara el IVA."
+      }
+    },
+    "hs_code": {
+      "label": "HS code",
+      "service_label": "Service code",
+      "digits": [
+        8
+      ]
+    }
+  }
 }
