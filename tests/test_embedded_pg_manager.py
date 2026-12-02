@@ -322,6 +322,11 @@ def _layout(pgdata: Path, case: dict, monkeypatch) -> dict[str, bytes]:
             return iterdir(self)
 
         monkeypatch.setattr(Path, "iterdir", faulty)
+    return _files(pgdata)
+
+
+def _files(pgdata: Path) -> dict[str, bytes]:
+    """Every file under the data folder with its bytes, to prove a refused start kept them all."""
     return {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} if pgdata.exists() else {}
 
 
@@ -343,7 +348,7 @@ def test_a_data_folder_is_held_by_the_rule_electron_shares(tmp_path, monkeypatch
             pytest.raises(embedded_pg.DataDirUnreadable):
         embedded_pg.ensure_cluster(tmp_path)
     monkeypatch.undo()
-    assert {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} == files
+    assert _files(pgdata) == files
 
 
 def test_a_command_on_an_unreadable_database_folder_says_what_to_check(tmp_path, monkeypatch, capsys):

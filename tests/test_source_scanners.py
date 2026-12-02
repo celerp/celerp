@@ -25,6 +25,7 @@ _ALLOWED: dict[str, str] = {
     "tests/test_modules/test_admission.py": "walks the module packages the test builds",
     "tests/test_regression.py": "reads only ui/, not a server root",
     "tests/test_connectors_proxy.py": "reads only ui/, not a server root",
+    "tests/test_embedded_pg_manager.py": "walks a test cluster's data folder, not the source",
 }
 
 
