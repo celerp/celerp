@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "Questo tipo di documento non ha un importo da pagare, quindi non può ricevere pagamenti.",
   "documents.err_payment_recorded": "Questo pagamento è già stato registrato. Seleziona Riprova per vedere il risultato.",
   "documents.err_payment_currency": "Il pagamento è in {payment_currency} ma il documento è in {doc_currency}. Registra il pagamento in {doc_currency}.",
-  "documents.err_payment_bank_currency": "Questo conto bancario è tenuto in {bank_currency}, mentre il pagamento è in {doc_currency}. Scegli un conto tenuto in {doc_currency} o {base}, poi registra il pagamento.",
+  "documents.err_payment_bank_currency": "Questo conto bancario è tenuto in {bank_currency}, mentre il pagamento è in {doc_currency}. Scegli un conto tenuto in {currencies}, poi registra il pagamento.",
   "documents.err_invoice_paid": "Questa fattura è già pagata per intero. Non c'è altro da pagare.",
   "documents.err_payment_amount_positive": "Inserisci un importo di pagamento maggiore di zero.",
   "documents.err_payment_too_much": "Il pagamento ({amount}) supera quanto ancora dovuto ({outstanding}). Riduci l'importo a {outstanding} o meno.",

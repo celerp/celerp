@@ -18,7 +18,7 @@ from test_reconciliation_history import (
     stopped_reason)
 from test_reconciliation_reopen import _ui_as
 from test_recon_writers_bank_currency import _eur_invoice
-from ui.i18n import t, refusal_text
+from ui.i18n import list_text, t, refusal_text
 
 pytestmark = pytest.mark.asyncio
 
@@ -212,7 +212,8 @@ async def _payment_bank_currency(client, h, session, tok):
     pay = {"amount": 100.0, "payment_date": "2026-09-10", "conversion_rate": 1.1}
     r = await client.post(f"/docs/{inv}/payment", headers=h, json=pay | {"bank_account": jpy["chart_account_code"]})
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
-        "documents.err_payment_bank_currency", bank_currency="JPY", doc_currency="EUR", base="USD"), r.text
+        "documents.err_payment_bank_currency", bank_currency="JPY", doc_currency="EUR",
+        currencies=list_text(["EUR", "USD"], conjunction="or")), r.text
     async with _ui_as(tok) as ui:
         page = (await ui.get(f"/docs/{inv}")).text
         assert f'value="{eur["chart_account_code"]}"' in page, "the payment form offers the EUR account"

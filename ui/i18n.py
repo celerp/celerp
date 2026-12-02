@@ -465,7 +465,8 @@ def _refusal_param(name: str, value):
     ``doc_status`` as a document status, each only when the value is an enum slug (a
     file type such as ".pdf" or a name reads as written); ``reason``
     as why a production run waits for reconciling; ``doc_type`` as its label; ``countries``
-    (a list of codes) as their names; any ISO day
+    (a list of codes) as their names; ``currencies`` (a list of codes) as one choice, each
+    once; any ISO day
     as a date (date_text)."""
     from ui.components.table import display_enum
 
@@ -487,6 +488,8 @@ def _refusal_param(name: str, value):
         return ", ".join(role_label(str(r), str(r).replace("_", " ")) for r in value)
     if name == "reason":
         return reconcile_reason(str(value))
+    if name == "currencies" and isinstance(value, list):
+        return list_text(dict.fromkeys(str(v).upper() for v in value), conjunction="or")
     if name == "countries" and isinstance(value, list):
         from celerp.tax_regimes import country_names
         return country_names(value)

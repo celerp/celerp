@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "لا يحتوي هذا النوع من المستندات على مبلغ للدفع، لذا لا يمكنه استلام دفعة.",
   "documents.err_payment_recorded": "تم تسجيل هذه الدفعة بالفعل. اختر إعادة المحاولة لرؤية النتيجة.",
   "documents.err_payment_currency": "الدفعة بعملة {payment_currency} لكن المستند بعملة {doc_currency}. سجّل الدفعة بعملة {doc_currency}.",
-  "documents.err_payment_bank_currency": "يُمسك ذلك الحساب البنكي بعملة {bank_currency}، بينما هذا الدفع بعملة {doc_currency}. اختر حسابًا يُمسك بعملة {doc_currency} أو {base}، ثم سجّل الدفع.",
+  "documents.err_payment_bank_currency": "يُمسك ذلك الحساب البنكي بعملة {bank_currency}، بينما هذا الدفع بعملة {doc_currency}. اختر حسابًا يُمسك بعملة {currencies}، ثم سجّل الدفع.",
   "documents.err_invoice_paid": "تم دفع هذه الفاتورة بالكامل. لا يوجد مبلغ مستحق.",
   "documents.err_payment_amount_positive": "أدخل مبلغ دفعة أكبر من صفر.",
   "documents.err_payment_too_much": "الدفعة ({amount}) أكبر من المبلغ المتبقي ({outstanding}). خفّض المبلغ إلى {outstanding} أو أقل.",

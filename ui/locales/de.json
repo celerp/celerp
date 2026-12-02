@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "Diese Art von Dokument hat keinen zu zahlenden Betrag und kann daher keine Zahlung aufnehmen.",
   "documents.err_payment_recorded": "Diese Zahlung wurde bereits erfasst. Wählen Sie „Erneut versuchen“, um das Ergebnis zu sehen.",
   "documents.err_payment_currency": "Die Zahlung ist in {payment_currency}, das Dokument aber in {doc_currency}. Erfassen Sie die Zahlung in {doc_currency}.",
-  "documents.err_payment_bank_currency": "Dieses Bankkonto wird in {bank_currency} geführt, die Zahlung erfolgt jedoch in {doc_currency}. Wählen Sie ein Konto in {doc_currency} oder {base} und erfassen Sie anschließend die Zahlung.",
+  "documents.err_payment_bank_currency": "Dieses Bankkonto wird in {bank_currency} geführt, die Zahlung erfolgt jedoch in {doc_currency}. Wählen Sie ein Konto in {currencies} und erfassen Sie anschließend die Zahlung.",
   "documents.err_invoice_paid": "Diese Rechnung ist bereits vollständig bezahlt. Es ist nichts mehr offen.",
   "documents.err_payment_amount_positive": "Geben Sie einen Zahlungsbetrag größer als null ein.",
   "documents.err_payment_too_much": "Die Zahlung ({amount}) ist höher als der noch offene Betrag ({outstanding}). Senken Sie den Betrag auf {outstanding} oder weniger.",

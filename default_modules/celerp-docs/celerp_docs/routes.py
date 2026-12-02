@@ -4424,7 +4424,8 @@ async def require_payment_bank_currency(session, company_id, bank_code: str, doc
     if bank_currency and bank_currency not in (str(doc_currency).upper(), str(base).upper()):
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "documents.err_payment_bank_currency", bank_currency=bank_currency,
-            doc_currency=str(doc_currency).upper(), base=base))
+            doc_currency=str(doc_currency).upper(),
+            currencies=[str(doc_currency).upper(), str(base).upper()]))
 
 
 def _fund_allocation(given: dict | None, amount: Decimal, currency: str) -> list[tuple[str | None, float]] | None:

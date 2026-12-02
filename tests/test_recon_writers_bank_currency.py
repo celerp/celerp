@@ -9,7 +9,7 @@ import pytest
 
 import bank_statement_helpers as B
 from test_reconciliation_history import admin, bank, complete, fx_deposit, match, start
-from ui.i18n import t, refusal_text
+from ui.i18n import list_text, t, refusal_text
 
 pytestmark = pytest.mark.asyncio
 
@@ -64,14 +64,31 @@ async def test_payment_and_refund_into_a_bank_kept_in_the_invoice_currency_recon
 
 
 async def test_payment_into_a_bank_kept_in_a_third_currency_is_refused_naming_the_accounts_to_use(client, session):
-    from ui.i18n import t
     _, h = await admin(client)
     b = await bank(client, h, currency="JPY", opening=0)
     inv = await _eur_invoice(client, h)
     r = await client.post(f"/docs/{inv}/payment", headers=h, json={
         "amount": 100.0, "payment_date": "2026-09-10", "bank_account": b["chart_account_code"]})
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
-        "documents.err_payment_bank_currency", bank_currency="JPY", doc_currency="EUR", base="USD"), r.text
+        "documents.err_payment_bank_currency", bank_currency="JPY", doc_currency="EUR",
+        currencies=list_text(["EUR", "USD"], conjunction="or")), r.text
+
+
+async def test_an_invoice_in_the_books_currency_names_that_currency_once(client, session):
+    """A USD invoice in USD books paid into a EUR account: the way out names USD once,
+    not "USD or USD"."""
+    _, h = await admin(client)
+    b = await bank(client, h, currency="EUR", opening=0, rate=1.08)
+    r = await client.post("/docs", headers=h, json={
+        "doc_type": "invoice", "currency": "USD", "total": 50.0,
+        "line_items": [{"name": "X", "quantity": 1, "unit_price": 50.0, "line_total": 50.0}]})
+    inv = r.json()["id"]
+    assert (await client.post(f"/docs/{inv}/finalize", headers=h)).status_code == 200
+    r = await client.post(f"/docs/{inv}/payment", headers=h, json={
+        "amount": 50.0, "payment_date": "2026-09-10", "bank_account": b["chart_account_code"]})
+    assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
+        "documents.err_payment_bank_currency", bank_currency="EUR", doc_currency="USD", currencies="USD"), r.text
+    assert "USD or USD" not in r.json()["detail"]["message"], r.text
 
 
 @pytest.mark.parametrize("currency,rate", [("EUR", 1.08), ("JPY", 0.0067)])

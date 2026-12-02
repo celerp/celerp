@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "ይህ ዓይነት ሰነድ የሚከፈል መጠን የለውም፣ ስለዚህ ክፍያ መቀበል አይችልም።",
   "documents.err_payment_recorded": "ይህ ክፍያ አስቀድሞ ተመዝግቧል። ለማየት እንደገና ሞክር ይምረጡ።",
   "documents.err_payment_currency": "ክፍያው በ{payment_currency} ነው፣ ሰነዱ ግን በ{doc_currency} ነው። ክፍያውን በ{doc_currency} ይመዝግቡ።",
-  "documents.err_payment_bank_currency": "ያ የባንክ ሂሳብ በ{bank_currency} ይተዳደራል፣ ይህ ክፍያ ግን በ{doc_currency} ነው። በ{doc_currency} ወይም በ{base} የሚተዳደር ሂሳብ ይምረጡ፣ ከዚያም ክፍያውን ይመዝግቡ።",
+  "documents.err_payment_bank_currency": "ያ የባንክ ሂሳብ በ{bank_currency} ይተዳደራል፣ ይህ ክፍያ ግን በ{doc_currency} ነው። በ{currencies} የሚተዳደር ሂሳብ ይምረጡ፣ ከዚያም ክፍያውን ይመዝግቡ።",
   "documents.err_invoice_paid": "ይህ ደረሰኝ ሙሉ በሙሉ ተከፍሏል። ሌላ የሚከፈል የለም።",
   "documents.err_payment_amount_positive": "ከዜሮ የሚበልጥ የክፍያ መጠን ያስገቡ።",
   "documents.err_payment_too_much": "ክፍያው ({amount}) አሁንም ከሚከፈለው ({outstanding}) ይበልጣል። መጠኑን ወደ {outstanding} ወይም ከዚያ በታች ይቀንሱ።",

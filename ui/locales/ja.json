@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "この種類の書類には支払う金額がないため、支払いを記録できません。",
   "documents.err_payment_recorded": "この支払いはすでに記録されています。「再試行」を選ぶと確認できます。",
   "documents.err_payment_currency": "支払いは {payment_currency} ですが、書類は {doc_currency} です。支払いを {doc_currency} で記録してください。",
-  "documents.err_payment_bank_currency": "この銀行口座は{bank_currency}建てですが、支払通貨は{doc_currency}です。{doc_currency}または{base}建ての口座を選択してから、支払いを記録してください。",
+  "documents.err_payment_bank_currency": "この銀行口座は{bank_currency}建てですが、支払通貨は{doc_currency}です。{currencies}建ての口座を選択してから、支払いを記録してください。",
   "documents.err_invoice_paid": "この請求書はすでに全額支払われています。未払い額はありません。",
   "documents.err_payment_amount_positive": "0 より大きい支払金額を入力してください。",
   "documents.err_payment_too_much": "支払額 ({amount}) が未払い額 ({outstanding}) を超えています。{outstanding} 以下に減らしてください。",

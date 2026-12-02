@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "Loại chứng từ này không có số tiền phải trả nên không thể nhận thanh toán.",
   "documents.err_payment_recorded": "Khoản thanh toán này đã được ghi nhận. Hãy chọn Thử lại để xem.",
   "documents.err_payment_currency": "Khoản thanh toán bằng {payment_currency} nhưng chứng từ bằng {doc_currency}. Hãy ghi nhận thanh toán bằng {doc_currency}.",
-  "documents.err_payment_bank_currency": "Tài khoản ngân hàng đó được theo dõi bằng {bank_currency}, còn khoản thanh toán này bằng {doc_currency}. Hãy chọn tài khoản dùng {doc_currency} hoặc {base}, rồi ghi nhận khoản thanh toán.",
+  "documents.err_payment_bank_currency": "Tài khoản ngân hàng đó được theo dõi bằng {bank_currency}, còn khoản thanh toán này bằng {doc_currency}. Hãy chọn tài khoản dùng {currencies}, rồi ghi nhận khoản thanh toán.",
   "documents.err_invoice_paid": "Hóa đơn này đã được thanh toán đủ. Không còn khoản nào phải trả.",
   "documents.err_payment_amount_positive": "Hãy nhập số tiền thanh toán lớn hơn 0.",
   "documents.err_payment_too_much": "Khoản thanh toán ({amount}) lớn hơn số còn nợ ({outstanding}). Hãy giảm xuống {outstanding} hoặc thấp hơn.",

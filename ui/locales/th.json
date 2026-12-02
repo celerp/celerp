@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "เอกสารประเภทนี้ไม่มียอดที่ต้องชำระ จึงรับชำระเงินไม่ได้",
   "documents.err_payment_recorded": "บันทึกการชำระเงินนี้ไปแล้ว เลือก ลองอีกครั้ง เพื่อดูผลลัพธ์",
   "documents.err_payment_currency": "การชำระเงินเป็นสกุล {payment_currency} แต่เอกสารเป็นสกุล {doc_currency} บันทึกการชำระเงินเป็น {doc_currency}",
-  "documents.err_payment_bank_currency": "บัญชีธนาคารนั้นใช้สกุลเงิน {bank_currency} แต่การชำระเงินนี้เป็นสกุล {doc_currency} ให้เลือกบัญชีที่ใช้สกุล {doc_currency} หรือ {base} แล้วจึงบันทึกการชำระเงิน",
+  "documents.err_payment_bank_currency": "บัญชีธนาคารนั้นใช้สกุลเงิน {bank_currency} แต่การชำระเงินนี้เป็นสกุล {doc_currency} ให้เลือกบัญชีที่ใช้สกุล {currencies} แล้วจึงบันทึกการชำระเงิน",
   "documents.err_invoice_paid": "ใบแจ้งหนี้นี้ชำระครบแล้ว ไม่มียอดค้างชำระ",
   "documents.err_payment_amount_positive": "ใส่จำนวนเงินที่ชำระมากกว่าศูนย์",
   "documents.err_payment_too_much": "ยอดชำระ ({amount}) มากกว่ายอดที่ยังค้าง ({outstanding}) ลดจำนวนลงเหลือ {outstanding} หรือน้อยกว่า",

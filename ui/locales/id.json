@@ -4590,7 +4590,7 @@
   "documents.err_no_money_doc": "Jenis dokumen ini tidak punya jumlah yang harus dibayar, jadi tidak bisa menerima pembayaran.",
   "documents.err_payment_recorded": "Pembayaran ini sudah dicatat. Pilih Coba lagi untuk melihatnya.",
   "documents.err_payment_currency": "Pembayaran dalam {payment_currency} tetapi dokumen dalam {doc_currency}. Catat pembayaran dalam {doc_currency}.",
-  "documents.err_payment_bank_currency": "Rekening bank tersebut dicatat dalam {bank_currency}, sedangkan pembayaran ini dalam {doc_currency}. Pilih rekening dalam {doc_currency} atau {base}, lalu catat pembayarannya.",
+  "documents.err_payment_bank_currency": "Rekening bank tersebut dicatat dalam {bank_currency}, sedangkan pembayaran ini dalam {doc_currency}. Pilih rekening dalam {currencies}, lalu catat pembayarannya.",
   "documents.err_invoice_paid": "Faktur ini sudah lunas. Tidak ada lagi yang terutang.",
   "documents.err_payment_amount_positive": "Masukkan jumlah pembayaran lebih dari nol.",
   "documents.err_payment_too_much": "Pembayaran ({amount}) lebih besar dari sisa utang ({outstanding}). Turunkan jumlahnya menjadi {outstanding} atau kurang.",
