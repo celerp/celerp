@@ -50,10 +50,15 @@ def lock_codes() -> tuple[str, ...] | None:
     return None if lock is None else tuple(lock)
 
 
+# The pack blocks the compliance readers take (identities, subdivisions, fields, legal text),
+# each with its value when a pack leaves it out.
+COMPLIANCE_BLOCKS = {"identity_schemes": [], "subdivisions": [], "subdivision_rules": [], "fields": {}, "legal": {}}
+
+
 @lru_cache(maxsize=1)
 def packs() -> dict[str, dict]:
-    """``{code: {"currency", "taxes", "cash_basis_cutoff", "retired", "item_rate_table", "version",
-    "sha256"}}`` for every lock entry whose pack matches its digest: ``taxes`` are the pack's tax
+    """``{code: {"currency", "taxes", "cash_basis_cutoff", "retired", "item_rate_table", the
+    COMPLIANCE_BLOCKS, "version", "sha256"}}`` for every lock entry whose pack matches its digest: ``taxes`` are the pack's tax
     codes, each a validated TaxCode dump keeping the pack's id."""
     from celerp.localization.taxcodes import TaxCode
     loaded: dict[str, dict] = {}
@@ -73,6 +78,7 @@ def packs() -> dict[str, dict]:
                             "taxes": [TaxCode.model_validate(c).model_dump(mode="json") for c in pack["taxes"]],
                             "cash_basis_cutoff": pack.get("cash_basis_cutoff"), "retired": pack.get("retired", []),
                             "item_rate_table": pack.get("item_rate_table", []),
+                            **{block: pack.get(block, empty) for block, empty in COMPLIANCE_BLOCKS.items()},
                             "version": entry.get("version"), "sha256": entry["sha256"]}
         except (ValueError, KeyError, TypeError) as exc:  # NoRateInForce and pydantic errors are ValueErrors
             log.error("Country pack %s does not have the pack format: %s", path.name, exc)

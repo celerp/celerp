@@ -304,6 +304,12 @@ class Subdivision(_PackPart):
     name: PackName
 
 
+# What a pack's subdivision rule may test and what it may name, and the keys of its legal block.
+SUBDIVISION_CONDITIONS = ("buyer_subdivision_differs", "subdivision_in")
+SUBDIVISION_ACTIONS = ("prefer_component", "territory")
+LEGAL_KEYS = ("title", "required", "strings", "hs_code")
+
+
 class CountryPack(_PackPart):
     """A country pack file (scripts/l10n_packs.py validates each one with it before locking it).
     ``version`` is a tag word, letters and digits joined by dots or hyphens, as fetch names the
@@ -349,7 +355,40 @@ class CountryPack(_PackPart):
             if (row.hs_prefix, row.valid_from) in seen:
                 raise ValueError(f"item_rate_table row {i}: prefix {row.hs_prefix} from {row.valid_from} is listed twice")
             seen.add((row.hs_prefix, row.valid_from))
+        self._compliance_blocks()
         return self
+
+    def _compliance_blocks(self) -> None:
+        """The identity, subdivision, field and legal blocks: one default scheme when any is
+        listed, subdivision codes prefixed by the country and listed once, rules naming known
+        conditions, codes and components, field keys once per entity, known legal keys."""
+        if self.identity_schemes and sum(s.default for s in self.identity_schemes) != 1:
+            raise ValueError("identity_schemes: exactly one scheme is the default")
+        _refuse_duplicates("identity_schemes scheme", [s.scheme for s in self.identity_schemes])
+        prefix = f"{self.country.removeprefix('zz')}-"
+        codes = [s.code for s in self.subdivisions]
+        for code in codes:
+            if not code.startswith(prefix) or code == prefix:
+                raise ValueError(f"subdivisions: {code!r} does not start with {prefix}")
+        _refuse_duplicates("subdivisions code", codes)
+        components = {tax.component for tax in self.taxes if tax.component}
+        for i, rule in enumerate(self.subdivision_rules):
+            when = rule.get("when")
+            if not isinstance(when, dict) or not when or set(when) - set(SUBDIVISION_CONDITIONS):
+                raise ValueError(f"subdivision_rules row {i}: when takes {', '.join(SUBDIVISION_CONDITIONS)}")
+            listed = when.get("subdivision_in", [])
+            if not isinstance(listed, list) or set(listed) - set(codes):
+                raise ValueError(f"subdivision_rules row {i}: subdivision_in names a code not in subdivisions")
+            actions = set(rule) - {"when"}
+            if len(actions) != 1 or not actions <= set(SUBDIVISION_ACTIONS):
+                raise ValueError(f"subdivision_rules row {i}: name one of {', '.join(SUBDIVISION_ACTIONS)}")
+            [action] = actions
+            if rule[action] not in components:
+                raise ValueError(f"subdivision_rules row {i}: {action} {rule[action]!r} is not a tax component of this pack")
+        for entity, rows in self.fields.items():
+            _refuse_duplicates(f"fields {entity} key", [str(row.get("key")) for row in rows])
+        if extra := sorted(set(self.legal) - set(LEGAL_KEYS)):
+            raise ValueError(f"legal: {', '.join(extra)} is not one of {', '.join(LEGAL_KEYS)}")
 
 
 def _refuse_duplicates(noun: str, values: list[str]) -> None:
