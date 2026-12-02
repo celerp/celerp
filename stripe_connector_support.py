@@ -294,12 +294,15 @@ class StripeRelay:
             return httpx.Response(404, json={"detail": "object_missing"})
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
-            # Stripe applies a request key once; the relay reads the outcome afresh.
-            key = (sub_id, bool(body["cancel"]), body["request_key"])
-            if key not in self.cancel_keys:
-                self.cancel_keys.add(key)
-                sub["cancel_at_period_end"] = bool(body["cancel"])
-            elif sub["cancel_at_period_end"] != bool(body["cancel"]):
+            # Stripe applies a request key once; the relay reads the outcome afresh. An undo
+            # settles the write it takes back under that write's key first.
+            writes = [(not body["cancel"], body["request_key"])] if body["undo"] else []
+            writes.append((bool(body["cancel"]), body["request_key"] + (":undo" if body["undo"] else "")))
+            for cancel, request_key in writes:
+                if (sub_id, cancel, request_key) not in self.cancel_keys:
+                    self.cancel_keys.add((sub_id, cancel, request_key))
+                    sub["cancel_at_period_end"] = cancel
+            if sub["cancel_at_period_end"] != bool(body["cancel"]):
                 return httpx.Response(502, json={"detail": {
                     "code": "change_not_applied",
                     "message": "Stripe does not hold the change. Try again with a new request."}})

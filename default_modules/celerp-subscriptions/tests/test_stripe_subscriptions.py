@@ -653,7 +653,7 @@ async def test_takeover_undoes_stripe_when_write_fails(stripe_company, subscript
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert r.status_code == 409, r.text
     writes = co.relay.writes()
-    assert [(w["cancel"], w["request_key"]) for w in writes] == [(True, key), (False, key + ":undo")]
+    assert [(w["cancel"], w["request_key"], w["undo"]) for w in writes] == [(True, key, False), (False, key, True)]
     monkeypatch.undo()
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
@@ -679,7 +679,8 @@ async def test_takeover_undoes_stripe_when_the_commit_fails(stripe_company, subs
     with pytest.raises(RuntimeError):
         await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     monkeypatch.setattr(AsyncSession, "commit", real_commit)
-    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert [(w["cancel"], w["request_key"], w["undo"]) for w in co.relay.writes()] == [
+        (True, key, False), (False, key, True)]
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
 
@@ -707,7 +708,7 @@ async def test_takeover_failing_undo_keeps_the_first_error(stripe_company, subsc
     key = str(uuid.uuid4())
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert r.status_code == 409 and _code(r) == "subscriptions.err_ended_cancelled", r.text
-    assert [w["request_key"] for w in co.relay.writes()] == [key, key + ":undo"]
+    assert [(w["request_key"], w["undo"]) for w in co.relay.writes()] == [(key, False), (key, True)]
     monkeypatch.undo()
     co.relay.cancel_answer = None
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
@@ -734,7 +735,8 @@ async def test_takeover_undoes_a_stripe_write_whose_answer_is_lost(stripe_compan
     key = str(uuid.uuid4())
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert r.status_code == 502, r.text
-    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert [(w["cancel"], w["request_key"], w["undo"]) for w in co.relay.writes()] == [
+        (True, key, False), (False, key, True)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
@@ -770,7 +772,7 @@ def _applied_then_lost(co, *, undo_fails: bool):
         body = json.loads(request.content)
         if body["preview"]:
             return real(request, sub_id)
-        if body["request_key"].endswith(":undo"):
+        if body["undo"]:
             if undo_fails:
                 co.relay.cancels.append({"sub_id": sub_id, **body})
                 return httpx.Response(502, json={"detail": "Stripe could not be read. Try again shortly."})
@@ -891,7 +893,8 @@ async def test_takeover_period_end_differs_undone(stripe_company, subscriptions_
     key = str(uuid.uuid4())
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_preview_differs", r.text
-    assert [(w["cancel"], w["request_key"]) for w in co.relay.writes()] == [(True, key), (False, key + ":undo")]
+    assert [(w["cancel"], w["request_key"], w["undo"]) for w in co.relay.writes()] == [
+        (True, key, False), (False, key, True)]
     assert (await agreement_of(co, "sub_1"))["version"] == before["version"]
 
 

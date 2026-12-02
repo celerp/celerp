@@ -295,17 +295,19 @@ def _headers() -> dict[str, str]:
 
 
 async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool, request_key: str,
-                                   preview: bool) -> httpx.Response:
+                                   preview: bool, undo: bool) -> httpx.Response:
     """The relay's answer to setting whether a Stripe subscription ends at its current period
     end, the one write Celerp makes in Stripe (a person taking billing over, or handing it
     back, from the agreement page); a preview reads the same and writes nothing. Stripe applies
-    a repeated ``request_key`` once. It carries the company and the installation's payment
+    a repeated ``request_key`` once. An ``undo`` takes back the write made under ``request_key``:
+    the relay settles that write under its own key first, so no try of it can land after the
+    undo. It carries the company and the installation's payment
     generation, admitted as every payment is; raises CheckoutPaused while a System Recovery
     restore is unconfirmed."""
     generation = await checkout_generation()
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
         return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(),
-                                 json={"cancel": cancel, "request_key": request_key, "preview": preview,
+                                 json={"cancel": cancel, "request_key": request_key, "preview": preview, "undo": undo,
                                        "company_id": company_id, "generation": generation})
 
 

@@ -38,7 +38,8 @@ class Bound(BaseModel):
     stop_date: str | None
 
 
-async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, preview: bool) -> dict:
+async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, preview: bool,
+                  undo: bool = False) -> dict:
     """Ask the relay to set whether the Stripe subscription ends at its current period end (a
     preview only reads), admitted as every payment of the company is; what Stripe holds after
     it, read afresh by the relay: the end of the current period (epoch seconds) and whether it
@@ -49,7 +50,7 @@ async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, pr
 
     try:
         resp = await set_cancel_at_period_end(sub_id, company_id=str(company_id), cancel=cancel,
-                                              request_key=request_key, preview=preview)
+                                              request_key=request_key, preview=preview, undo=undo)
     except CheckoutPaused as exc:
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_paused")) from exc
     except httpx.HTTPError as exc:
@@ -201,7 +202,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     drops it and leaves billing by hand. The confirm needs the preview's ``binding`` (422 without
     one, 409 when the agreement or Stripe's period end moved since) and asks Stripe once; a
     Stripe write whose answer is refused or lost, or a write or commit refused after it, is
-    undone in Stripe under ``request_key`` + ":undo" (an undo that fails leaves the Stripe end
+    undone in Stripe after every try of it (an undo that fails leaves the Stripe end
     listed by the next sync), so the confirm commits here. The same ``request_key`` repeats the
     first answer. The company lock is never held while the relay is asked: changes of who bills
     one agreement take turns (_owner_turn), and the agreement is read again under the lock after
@@ -254,7 +255,8 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
             if bool(held.get("cancel_at_period_end")) != cancel:
                 try:
-                    await _stripe(company_id, sub_id, cancel=not cancel, request_key=request_key + ":undo", preview=False)
+                    await _stripe(company_id, sub_id, cancel=not cancel, request_key=request_key, preview=False,
+                                  undo=True)
                 except Exception:
                     # The next sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
                     log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
