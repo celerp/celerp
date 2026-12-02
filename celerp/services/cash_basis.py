@@ -27,9 +27,6 @@ from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.events.engine import find_event_by_idempotency, refuse_other_request, request_fingerprint
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings, line_roles, resolve_many
-from celerp.services.auto_je import (
-    _doc_tax_lists, _emit_auto_posted_je, _line, _recognition_root, company_currency, has_cash_basis_tax,
-)
 from celerp.services.business_time import company_today
 from celerp.services.doc_balance import amount_due, outstanding_balance
 from celerp.services.je_keys import je_idempotency_key
@@ -79,6 +76,7 @@ async def _pending(session, company_id, doc_id: str, pending: R) -> tuple[Funds,
 def _targets(state: dict) -> dict[str | None, Decimal]:
     """Where a document's cash-basis tax is due, by the account its code names (None: the
     side's tax role), weighted by the tax charged there."""
+    from celerp.services.auto_je import _doc_tax_lists
     out: dict[str | None, Decimal] = {}
     for tax in (t for taxes in _doc_tax_lists(state) for t in tax_entries(taxes)):
         if charged(tax) and tax.get("cash_basis"):
@@ -89,6 +87,7 @@ def _targets(state: dict) -> dict[str | None, Decimal]:
 async def _move_lines(session, company_id, state: dict, amounts: Funds, currency: str) -> list[dict]:
     """Lines taking each fund's amount in ``amounts`` (a debit balance) off the document's
     pending tax role onto where the tax is due (_targets), in proportion, every line in that fund."""
+    from celerp.services.auto_je import _line
     pending, due = _roles(state)
     acc = await resolve_many(session, company_id, [pending, due])
     targets = _targets(state)
@@ -109,6 +108,7 @@ async def _move_lines(session, company_id, state: dict, amounts: Funds, currency
 
 async def _post(session, company_id, user_id, doc_id: str, state: dict, family: str, amounts: Funds,
                 day: str | None, idem: str = "", binding: str | None = None) -> str:
+    from celerp.services.auto_je import _emit_auto_posted_je, _recognition_root, company_currency
     currency = await company_currency(session, company_id)
     prefix = f"je:auto:{doc_id}:"
     rows = (await session.execute(select(Projection.entity_id).where(
@@ -130,6 +130,7 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
     """Move each document's pending cash-basis tax to where it is due, so what stays pending in
     each fund is that fund's issue pending tax times the share still outstanding (none once its
     cut-off posted), dated ``day``. Reads the document after the allocation; a no-op when nothing moves."""
+    from celerp.services.auto_je import company_currency, has_cash_basis_tax
     currency = await company_currency(session, company_id)
     for doc_id in dict.fromkeys(d for d in doc_ids if d):
         row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
@@ -155,6 +156,7 @@ def _cutoff(settings: dict, issue_day: str) -> dt.date | None:
 
 
 async def _due(session, company_id) -> list[dict]:
+    from celerp.services.auto_je import has_cash_basis_tax
     settings = await current_settings(session, company_id)
     today = await company_today(session, company_id)
     out = []

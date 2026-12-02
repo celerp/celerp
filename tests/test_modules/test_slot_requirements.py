@@ -24,7 +24,7 @@ _CODE = {
     "hooks.py": "async def hook(*a):\n    return None\nasync def loop():\n    return None\n",
     "search.py": "async def find(*a):\n    return {'items': []}\n",
     "render.py": "def render(doc):\n    return None\n",
-    "rules.py": "class Rate:\n    key = 'acme_rate'\n",
+    "rules.py": "class Rate:\n    key = 'acme_rate'\ndef check(scheme, number):\n    return None\n",
     "events.py": "def handle(state, event_type, data):\n    return state\n",
     "lineage.py": (
         "async def guard(*, session, entry, transition):\n    return None\n"
@@ -89,6 +89,7 @@ _VALID = {
     "doc_asset_lines": [{"handler": "{inner}.lineage:asset_lines"}],
     "doc_posting_dependents": [{"handler": "{inner}.lineage:dependents"}],
     "fixed_asset_rules": [{"kind": "method", "key": "acme_rate", "handler": "{inner}.rules:Rate"}],
+    "tax_compliance": [{"kind": "id_validator", "key": "acme-tin", "handler": "{inner}.rules:check"}],
     "label_source": [{"entity_type": "acme_box", "handler": "{inner}.lineage:label_rows",
                       "permission": "view_inventory", "label_key": "nav.acme", "keys": ["number", "name"],
                       "preset": {"name": "Box tag", "width_mm": 50, "height_mm": 25,
@@ -140,6 +141,8 @@ _WRONG = [
     ("on_doc_payment", {"handler": 5}, "module.path:function"),
     ("fixed_asset_rules", {"kind": 3}, "kind"),
     ("fixed_asset_rules", {"key": ""}, "key"),
+    ("tax_compliance", {"kind": 3}, "kind"),
+    ("tax_compliance", {"key": ""}, "key"),
     ("nav", {"probe_href": "https://elsewhere.example/nav"}, "probe_href"),
     ("label_source", {"entity_type": ""}, "entity_type"),
     ("label_source", {"keys": "number"}, "keys"),

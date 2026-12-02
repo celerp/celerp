@@ -20,10 +20,6 @@ from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings, resolve_many
-from celerp.services.auto_je import (
-    _doc_recognition_jes, _document_fund_legs, _emit_auto_posted_je, _ledger_withheld, _line,
-    _recognition_root, _tax_by_line, _void_je_if_posted, company_currency, finalized_entry_day,
-)
 from celerp.services.company_lock import lock_projections
 from celerp.services.je_keys import je_idempotency_key
 from celerp.services.journal_accounts import HEADER
@@ -70,6 +66,10 @@ async def _mark(session, company_id, user_id, doc_id: str, fields: dict, key: st
 
 async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
     """Post the correction of a flagged document on ``day`` and clear its flag; the entry's id."""
+    from celerp.services.auto_je import (
+        _doc_recognition_jes, _document_fund_legs, _emit_auto_posted_je, _ledger_withheld, _line,
+        _recognition_root, _tax_by_line, company_currency, finalized_entry_day,
+    )
     state = await _doc(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
     withheld = float(_ledger_withheld(state, currency))
@@ -104,6 +104,7 @@ async def correct(session, company_id, user_id, doc_id: str, day: date) -> str:
 
 async def undo(session, company_id, user_id, doc_id: str) -> None:
     """Reverse a document's correction, every entry standing for it, and flag it again."""
+    from celerp.services.auto_je import _doc_recognition_jes, _recognition_root, _void_je_if_posted
     state = await _doc(session, company_id, doc_id)
     je_id = state.get("withholding_correction")
     if not je_id or state.get("status") in (None, "draft", "void"):

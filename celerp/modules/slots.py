@@ -112,6 +112,12 @@ fixed_asset_rules  {"kind", "key", "handler": "module.path:Name"}: a country rul
                    class or function returning the rule object, whose interface that
                    module documents (celerp_fixed_assets.calc.rules). A rule applies to
                    a company only while it uses the contributing module
+tax_compliance     {"kind", "key", "handler": "module.path:Name"}: a country's tax
+                   compliance (identity checks, legal fields, tax returns, e-invoice
+                   profiles), read through celerp.compliance.entries. The kinds and the
+                   interface each handler provides are the contract in
+                   celerp.compliance.contracts. An entry applies to a company only while
+                   it uses the contributing module
 label_source       {"entity_type", "handler", "permission", "label_key", "keys", "preset"}:
                    records other than items that celerp-labels can print a label for.
                    handler names `async def handler(*, session, company_id, ids) -> list[dict]`,
@@ -203,7 +209,7 @@ SLOT_NAMES = frozenset({
     "projection_handler", "on_company_created", "on_company_restored", "on_company_module_enabled", "on_modules_ready", "on_books_currency_set", "doc_finalize_hook",
     "on_doc_payment", "search_provider", "inventory_in_production", "item_lineage_guard",
     "doc_status_guard", "demo_records", "background_loop", "doc_asset_lines", "doc_posting_dependents",
-    "fixed_asset_rules", "label_source",
+    "fixed_asset_rules", "tax_compliance", "label_source",
     "import_target", "record_names", "turn_off_preflight", "periodic_operation",
 })
 
