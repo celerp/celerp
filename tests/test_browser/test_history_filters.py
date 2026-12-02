@@ -5,6 +5,8 @@ shows only the matching rows, with the choice kept in the URL. The item History 
 page, a document's History card reloads in place."""
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import re
 
 import pytest
@@ -48,7 +50,7 @@ def test_document_history_field_filter_reloads_the_card_in_place(page, ui_server
     contact = api.post("/crm/contacts", json={"name": "Riverside", "contact_type": "customer"}).json()["id"]
     doc = api.post("/docs", json={"doc_type": "invoice", "contact_id": contact, "line_items": [
         {"description": "Lot", "quantity": 1, "unit_price": 10.0, "line_total": 10.0}]}).json()["id"]
-    for change in ({"notes": {"old": None, "new": "Call first"}}, {"due_date": {"old": None, "new": "2026-12-01"}}):
+    for change in ({"notes": {"old": None, "new": "Call first"}}, {"due_date": {"old": None, "new": (date.today() + timedelta(days=30)).isoformat()}}):
         assert api.patch(f"/docs/{doc}", json={"fields_changed": change}).status_code == 200
     page.goto(f"{ui_server}/docs/{doc}", wait_until="load")
     page.wait_for_selector(".history-filters .combobox-input", timeout=8000)
