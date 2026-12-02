@@ -206,7 +206,7 @@ async def test_a_write_off_shows_the_cost_correction_it_posted(client, session):
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     expense = sorted(l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950")
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
     assert all(wo not in e["memo"] for e in gl["entries"]), [e["memo"] for e in gl["entries"]]
     assert await _unresolved_sources(session, auth["company_id"]) == []
 
@@ -214,7 +214,7 @@ async def test_a_write_off_shows_the_cost_correction_it_posted(client, session):
     assert (await client.post(f"/lists/{wo}/undo-write-off", headers=h)).status_code == 200
     gl = await _gl(client, h, wo)
     assert [e["status"] for e in gl["entries"]] == ["void", "void"]
-    assert gl["total_debit"] == gl["total_credit"] == 0
+    assert gl["total_debit"] == gl["total_credit"] == "0.00"
     assert await _unresolved_sources(session, auth["company_id"]) == []
 
 
@@ -242,7 +242,7 @@ async def test_a_cost_correction_recorded_by_2_8_0_shows_on_its_write_off(client
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     assert {e["je_id"] for e in gl["entries"]} >= {r.entity_id for r in rows}
     expense = [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
 
     # Its own List's undo takes the 2.8.0 correction back with the write-off.
     assert (await client.post(f"/lists/{wo}/undo-write-off", headers=h)).status_code == 200
@@ -295,7 +295,7 @@ async def test_a_list_numbered_like_a_2_8_0_scope_keeps_its_own_postings(client,
     assert r.status_code == 200 and r.json()["id"] == "list:WO", r.text
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
-    assert correction in [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
+    assert f"{correction:.2f}" in [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
     assert (await _gl(client, h, "list:WO"))["entries"] == []
 
 
@@ -318,14 +318,14 @@ async def test_a_list_whose_number_holds_cost_keeps_its_own_postings(client, ses
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     expense = [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
     assert (await _gl(client, h, "list:WO"))["entries"] == []
 
     ledger = await client.get("/accounting/ledger/6950", headers=h, params={"contact_id": customer})
     assert ledger.status_code == 200, ledger.text
     assert ledger.json()["lines"] == [], ledger.json()["lines"]
     unattributed = await client.get("/accounting/ledger/6950", headers=h, params={"contact_id": ""})
-    assert correction in [l["debit"] for l in unattributed.json()["lines"]], unattributed.json()["lines"]
+    assert f"{correction:.2f}" in [l["debit"] for l in unattributed.json()["lines"]], unattributed.json()["lines"]
 
 
 async def test_a_purchase_order_received_in_parts_names_the_items_of_each_receipt(client, session):
@@ -350,8 +350,8 @@ async def test_a_purchase_order_received_in_parts_names_the_items_of_each_receip
     receipts = sorted(([(l["item"], l["quantity"], l["debit"]) for l in e["lines"] if l.get("item")], e["items_status"])
                       for e in gl["entries"])
     assert receipts == [
-        ([("PO-A", 1, 25.0)], "expanded"),
-        ([("PO-A", 3, 75.0), ("PO-B", 2, 20.0)], "expanded"),
+        ([("PO-A", 1, "25.00")], "expanded"),
+        ([("PO-A", 3, "75.00"), ("PO-B", 2, "20.00")], "expanded"),
     ], receipts
 
 

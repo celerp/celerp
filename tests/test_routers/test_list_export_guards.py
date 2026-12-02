@@ -331,7 +331,7 @@ async def test_list_summary_skips_a_text_total(client, session):
     r = await client.get("/lists/summary", headers=_h(tok))
     assert r.status_code == 200, r.text
     assert r.json()["total_count"] == 2
-    assert r.json()["total_value"] == 12.5
+    assert r.json()["total_value"] == "12.50"
 
 
 async def test_doc_summary_totals_are_in_the_company_currency(client, session):

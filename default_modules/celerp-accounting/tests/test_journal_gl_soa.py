@@ -22,6 +22,7 @@ Covers:
 
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -135,7 +136,7 @@ async def test_manual_je_posts_and_reaches_reports(client):
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok),
                            params={"date_from": "2026-01-01", "date_to": "2026-01-31"})).json()
     cash = [l for l in tb["lines"] if l["code"] == "1111"]
-    assert cash and abs(cash[0]["total_debit"] - 150.0) < 0.01
+    assert cash and Decimal(cash[0]["total_debit"]) == Decimal("150.0")
 
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(tok))).json()
     assert any(l["je_id"] == je_id for l in ledger["lines"])
@@ -263,10 +264,10 @@ async def test_void_manual_je(client):
     assert entry["status"] == "void"
     assert entry["void_reason"] == "Entered twice"
     # Voided entries are visible in the journal but out of the totals and reports
-    assert abs(data["total_debit"] - start["total_debit"]) < 0.01
+    assert Decimal(data["total_debit"]) == Decimal(start["total_debit"])
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok))).json()
     cash = [l for l in tb["lines"] if l["code"] == "1111"]
-    assert not cash or abs(cash[0]["total_debit"]) < 0.01
+    assert not cash or Decimal(cash[0]["total_debit"]) == 0
 
     # Re-void is an idempotent no-op
     r2 = await client.post(f"/accounting/journal-entries/{je_id}/void",
@@ -482,7 +483,7 @@ async def test_bulk_void_is_idempotent(client, session):
     assert first.status_code == 200, first.text
     second = await _bulk_void(client, tok, [je_id], reason="Twice")
     assert second.status_code == 200, second.text
-    assert second.json()["voided"] == 1
+    assert Decimal(second.json()["voided"]) == Decimal("1")
     assert second.json()["results"][0]["void_reason"] == "Once"
 
     events = (await session.execute(select(LedgerEntry).where(
@@ -539,8 +540,8 @@ async def test_journal_date_filter_and_order(client):
     # Edge dates are inclusive
     edge = await _journal(client, tok, date_from="2026-01-10", date_to="2026-01-10")
     assert [e["je_id"] for e in edge["entries"]] == [ids["2026-01-10"]]
-    assert abs(edge["total_debit"] - 10.0) < 0.01
-    assert abs(edge["total_credit"] - 10.0) < 0.01
+    assert Decimal(edge["total_debit"]) == Decimal("10.0")
+    assert Decimal(edge["total_credit"]) == Decimal("10.0")
 
 
 @pytest.mark.asyncio
@@ -673,9 +674,9 @@ async def test_extended_journal_splits_a_sale_into_one_row_per_item(client):
     assert entry["items_status"] == "expanded"
     sold = [l for l in entry["lines"] if l.get("item")]
     assert [(l["item"], l["quantity"], l["unit_price"], l["credit"]) for l in sold] == [
-        ("WIDGET", 2, 30.0, 60.0), ("GIZMO", 1, 40.0, 40.0)]
+        ("WIDGET", 2, 30.0, "60.00"), ("GIZMO", 1, 40.0, "40.00")]
     # The revenue it split is gone, not duplicated: the entry still foots.
-    assert sum(l["debit"] for l in entry["lines"]) == sum(l["credit"] for l in entry["lines"]) == 100.0
+    assert sum(Decimal(l["debit"]) for l in entry["lines"]) == sum(Decimal(l["credit"]) for l in entry["lines"]) == 100
 
 
 @pytest.mark.asyncio
@@ -688,7 +689,7 @@ async def test_extended_journal_names_the_item_on_each_line_of_a_purchase(client
     assert entry["items_status"] == "expanded"
     bought = [l for l in entry["lines"] if l.get("item")]
     assert [(l["item"], l["quantity"], l["debit"]) for l in bought] == [
-        ("BOLT", 10, 15.0), ("NUT", 20, 5.0)]
+        ("BOLT", 10, "15.00"), ("NUT", 20, "5.00")]
     # A purchase already posts a line per item, so nothing was split.
     assert len(entry["lines"]) == len(_entry_for(await _journal(client, tok), doc)["lines"])
 
@@ -770,7 +771,7 @@ async def test_extended_journal_survives_a_deleted_source_document(client, sessi
 
     entry = _entry_for(await _extended(client, tok), doc)
     assert entry["items_status"] == "no_document"
-    assert sum(l["credit"] for l in entry["lines"]) == 100.0
+    assert sum(Decimal(l["credit"]) for l in entry["lines"]) == 100
 
 
 @pytest.mark.asyncio
@@ -787,9 +788,9 @@ async def test_extended_journal_foreign_rows_foot_to_the_posting(client):
     classical = _entry_for(await _journal(client, tok), doc)
     assert ext["items_status"] == "expanded"
     rows = [l for l in ext["lines"] if l.get("item")]
-    assert [l["fx_credit"] for l in rows] == [33.33, 33.33, 33.34]
+    assert [l["fx_credit"] for l in rows] == ["33.33", "33.33", "33.34"]
     posted = [l["credit"] for l in classical["lines"] if l["account"] == "4100"][0]
-    assert sum(l["credit"] for l in rows) == posted
+    assert sum(Decimal(l["credit"]) for l in rows) == Decimal(posted)
 
 
 @pytest.mark.asyncio
@@ -852,10 +853,10 @@ async def test_journal_search_totals_are_the_filtered_totals(client):
     await _two_entries(client, tok)
 
     data = await _journal(client, tok, q="4100")
-    assert abs(data["total_debit"] - 40.0) < 0.01
-    assert abs(data["total_credit"] - 40.0) < 0.01
+    assert Decimal(data["total_debit"]) == Decimal("40.0")
+    assert Decimal(data["total_credit"]) == Decimal("40.0")
     whole = await _journal(client, tok)
-    assert abs(whole["total_debit"] - start["total_debit"] - 65.0) < 0.01
+    assert Decimal(whole["total_debit"]) - Decimal(start["total_debit"]) == Decimal("65.0")
     assert whole["filtered"] is False
 
 
@@ -892,7 +893,7 @@ async def test_journal_search_by_amount_matches_either_side(client):
     assert [e["je_id"] for e in (await _journal(client, tok, q="25.00"))["entries"]] == [bank]
     none = await _journal(client, tok, q="99")
     assert none["entries"] == []
-    assert none["total_debit"] == 0
+    assert Decimal(none["total_debit"]) == Decimal("0")
     assert none["filtered"] is True
 
 
@@ -982,8 +983,8 @@ async def test_journal_search_keeps_voids_out_of_the_totals(client):
     data = await _journal(client, tok, q="4100")
     assert [e["je_id"] for e in data["entries"]] == [sale]
     assert data["entries"][0]["status"] == "void"
-    assert data["total_debit"] == 0
-    assert data["total_credit"] == 0
+    assert Decimal(data["total_debit"]) == Decimal("0")
+    assert Decimal(data["total_credit"]) == Decimal("0")
 
 
 # ---------------------------------------------------------------------------
@@ -1000,13 +1001,13 @@ async def test_general_ledger_opening_period_closing(client):
                            params={"date_from": "2026-02-01", "date_to": "2026-02-28"})).json()
     rows = {r["code"]: r for r in gl["rows"]}
     cash = rows["1111"]
-    assert abs(cash["opening"] - 100.0) < 0.01
-    assert abs(cash["debit"] - 40.0) < 0.01
-    assert abs(cash["closing"] - 140.0) < 0.01
+    assert Decimal(cash["opening"]) == Decimal("100.0")
+    assert Decimal(cash["debit"]) == Decimal("40.0")
+    assert Decimal(cash["closing"]) == Decimal("140.0")
     # Credit-normal account shows positive balances for credit surpluses
     sales = rows["4100"]
-    assert abs(sales["opening"] - 100.0) < 0.01
-    assert abs(sales["closing"] - 140.0) < 0.01
+    assert Decimal(sales["opening"]) == Decimal("100.0")
+    assert Decimal(sales["closing"]) == Decimal("140.0")
     assert gl["balanced"] is True
     # Rows come sorted by account code
     codes = [r["code"] for r in gl["rows"]]
@@ -1022,7 +1023,7 @@ async def test_gl_totals_carry_no_opening_or_closing(client):
     empty = (await client.get("/accounting/general-ledger", headers=_h(tok),
                               params={"date_from": "2000-01-01", "date_to": "2000-01-31"})).json()
     assert set(empty["totals"]) == {"debit", "credit"}
-    assert empty["totals"] == {"debit": 0, "credit": 0}
+    assert empty["totals"] == {"debit": "0.00", "credit": "0.00"}
     assert empty["balanced"] is True
 
     await _post_manual_je(client, tok, _bal(100.0), ts="2026-01-10")
@@ -1030,8 +1031,8 @@ async def test_gl_totals_carry_no_opening_or_closing(client):
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok),
                            params={"date_from": "2026-02-01", "date_to": "2026-02-28"})).json()
     assert set(gl["totals"]) == {"debit", "credit"}
-    assert abs(gl["totals"]["debit"] - 40.0) < 0.01
-    assert abs(gl["totals"]["credit"] - 40.0) < 0.01
+    assert Decimal(gl["totals"]["debit"]) == Decimal("40.0")
+    assert Decimal(gl["totals"]["credit"]) == Decimal("40.0")
     assert gl["balanced"] is True
 
 
@@ -1044,7 +1045,7 @@ async def test_gl_balanced_uses_raw_balances_not_signed_totals(client, monkeypat
     await _post_manual_je(client, tok, _bal(100.0), ts="2026-01-10")
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok))).json()
     rows = {r["code"]: r for r in gl["rows"]}
-    assert abs(rows["1111"]["closing"] + rows["4100"]["closing"] - 200.0) < 0.01
+    assert Decimal(rows["1111"]["closing"]) + Decimal(rows["4100"]["closing"]) == Decimal("200.0")
     assert gl["balanced"] is True
 
     from celerp_accounting import routes as acct_routes
@@ -1076,10 +1077,10 @@ async def test_general_ledger_agrees_with_trial_balance(client):
                            params={"date_to": "2026-12-31"})).json()
     tb_net = {l["code"]: l["net"] for l in tb["lines"]}
     for row in gl["rows"]:
-        signed = row["closing"]
+        signed = Decimal(row["closing"])
         if row["account_type"] not in ("asset", "expense", "cogs"):
             signed = -signed
-        assert abs(signed - tb_net.get(row["code"], 0.0)) < 0.01, row["code"]
+        assert signed == Decimal(tb_net.get(row["code"], 0.0)), row["code"]
 
 
 # ---------------------------------------------------------------------------
@@ -1106,11 +1107,11 @@ async def test_soa_running_balance(client):
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
     assert soa["contact"]["id"] == contact
-    assert abs(soa["opening_balance"]) < 0.01
+    assert Decimal(soa["opening_balance"]) == 0
     dates = [r["date"] for r in soa["rows"]]
     assert dates == sorted(dates)
-    assert abs(soa["rows"][-1]["balance"] - 60.0) < 0.01
-    assert abs(soa["closing_balance"] - 60.0) < 0.01
+    assert Decimal(soa["rows"][-1]["balance"]) == Decimal("60.0")
+    assert Decimal(soa["closing_balance"]) == Decimal("60.0")
 
 
 @pytest.mark.asyncio
@@ -1127,21 +1128,21 @@ async def test_soa_opening_collapse_and_exclusions(client):
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok),
                             params={"date_from": "2026-02-01", "date_to": "2026-02-28"})).json()
-    assert abs(soa["opening_balance"] - 100.0) < 0.01
+    assert Decimal(soa["opening_balance"]) == Decimal("100.0")
     assert len(soa["rows"]) == 1
-    assert abs(soa["closing_balance"] - 130.0) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal("130.0")
 
     # Voided payment drops off the statement
     r = await client.post(f"/docs/{late}/payment", headers=_h(tok), json={
         "payment_date": "2026-02-20", "amount": 30.0, "method": "transfer", "bank_account": "1111"})
     assert r.status_code == 200
     before = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
-    assert abs(before["closing_balance"] - 100.0) < 0.01
+    assert Decimal(before["closing_balance"]) == Decimal("100.0")
     r = await client.post(f"/docs/{late}/void-payment", headers=_h(tok), json={
         "payment_index": 0, "void_reason": "test"})
     assert r.status_code == 200, r.text
     after = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
-    assert abs(after["closing_balance"] - 130.0) < 0.01
+    assert Decimal(after["closing_balance"]) == Decimal("130.0")
 
 
 @pytest.mark.asyncio
@@ -1152,8 +1153,8 @@ async def test_soa_unknown_and_empty_contact(client):
     quiet = await _contact(client, tok, name="Quiet")
     soa = (await client.get(f"/accounting/soa/{quiet}", headers=_h(tok))).json()
     assert soa["rows"] == []
-    assert soa["opening_balance"] == 0
-    assert soa["closing_balance"] == 0
+    assert Decimal(soa["opening_balance"]) == Decimal("0")
+    assert Decimal(soa["closing_balance"]) == Decimal("0")
 
 
 @pytest.mark.asyncio
@@ -1184,7 +1185,7 @@ async def test_soa_agrees_with_ar_aging(client):
     mine = [c for c in aging["lines"] if c["customer_id"] == contact]
     assert mine, f"contact missing from aging: {aging}"
     aging_total = mine[0]["total"]
-    assert abs(soa["closing_balance"] - aging_total) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal(aging_total)
 
 
 @pytest.mark.asyncio
@@ -1206,8 +1207,8 @@ async def test_soa_agrees_with_ar_aging_with_open_credit_note(client):
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
     aging = (await client.get("/reports/ar-aging", headers=_h(tok))).json()
     (mine,) = [c for c in aging["lines"] if c["customer_id"] == contact]
-    assert abs(soa["closing_balance"] - 150.0) < 0.01
-    assert abs(mine["total"] - soa["closing_balance"]) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal("150.0")
+    assert Decimal(mine["total"]) == Decimal(soa["closing_balance"])
 
 
 @pytest.mark.asyncio
@@ -1229,10 +1230,10 @@ async def test_soa_dual_role_contact_nets(client):
     assert (await client.post(f"/docs/{bill}/finalize", headers=_h(tok))).status_code == 200
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
-    assert abs(soa["closing_balance"] - 60.0) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal("60.0")
     kinds = {row["kind"]: row for row in soa["rows"]}
-    assert kinds["invoice"]["debit"] > 0 and kinds["invoice"]["credit"] == 0
-    assert kinds["bill"]["credit"] > 0 and kinds["bill"]["debit"] == 0
+    assert Decimal(kinds["invoice"]["debit"]) > Decimal("0") and Decimal(kinds["invoice"]["credit"]) == Decimal("0")
+    assert Decimal(kinds["bill"]["credit"]) > Decimal("0") and Decimal(kinds["bill"]["debit"]) == Decimal("0")
 
 
 @pytest.mark.asyncio
@@ -1405,7 +1406,7 @@ async def test_revert_to_draft_blocked_in_locked_period(client):
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok),
                            params={"date_to": "2026-01-31"})).json()
     ar = [l for l in tb["lines"] if l["code"] == "1120"]
-    assert ar and abs(ar[0]["total_debit"] - 100.0) < 0.01
+    assert ar and Decimal(ar[0]["total_debit"]) == Decimal("100.0")
 
     # Unlock and the revert goes through
     await client.post("/accounting/period-lock", headers=_h(tok), json={"lock_date": None})
@@ -1446,10 +1447,10 @@ async def test_batch_import_tolerates_null_amounts(client):
         "idempotency_key": str(uuid.uuid4()),
     }]})
     assert r.status_code == 200, r.text
-    assert r.json()["created"] == 1
+    assert Decimal(r.json()["created"]) == Decimal("1")
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok))).json()
     bank = [l for l in tb["lines"] if l["code"] == "1111"]
-    assert bank and abs(bank[0]["total_debit"] - 10.0) < 0.01
+    assert bank and Decimal(bank[0]["total_debit"]) == Decimal("10.0")
 
     # The journal renders the same entry, its null amounts read as zero.
     entries = [e for e in (await _journal(client, tok))["entries"] if e not in start["entries"]]
@@ -1472,20 +1473,20 @@ async def test_ledger_buckets_by_literal_code_only(client):
         ]},
         "source": "test", "idempotency_key": str(uuid.uuid4()),
     }]})
-    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    assert r.status_code == 200 and Decimal(r.json()["created"]) == Decimal("1"), r.text
     r = await client.post("/accounting/accounts", headers=_h(tok), json={
         "code": "1140-C", "name": "Child", "account_type": "asset", "parent_code": "1140"})
     assert r.status_code == 200, r.text
 
     parent = (await client.get("/accounting/ledger/1140", headers=_h(tok))).json()
-    assert any(abs(l["debit"] - 70.0) < 0.01 for l in parent["lines"])
+    assert any(Decimal(l["debit"]) == Decimal("70.0") for l in parent["lines"])
     child = (await client.get("/accounting/ledger/1140-C", headers=_h(tok))).json()
-    assert not any(abs(l["debit"] - 70.0) < 0.01 for l in child["lines"])
+    assert not any(Decimal(l["debit"]) == Decimal("70.0") for l in child["lines"])
 
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok))).json()
     rows = {r["code"]: r for r in gl["rows"]}
-    assert abs(rows["1140"]["closing"] - 70.0) < 0.01
-    assert "1140-C" not in rows or abs(rows["1140-C"]["closing"]) < 0.01
+    assert Decimal(rows["1140"]["closing"]) == Decimal("70.0")
+    assert "1140-C" not in rows or Decimal(rows["1140-C"]["closing"]) == 0
 
 
 @pytest.mark.asyncio
@@ -1501,11 +1502,10 @@ async def test_general_ledger_include_lines(client):
                                    "include_lines": "true"})).json()
     rows = {r["code"]: r for r in gl["rows"]}
     bank = rows["1111"]
-    assert abs(bank["opening"] - 100.0) < 0.01
+    assert Decimal(bank["opening"]) == Decimal("100.0")
     assert len(bank["lines"]) == 1
     assert bank["lines"][0]["memo"] == "late"
-    assert abs(bank["opening"] + bank["lines"][0]["debit"] - bank["lines"][0]["credit"]
-               - bank["closing"]) < 0.01
+    assert Decimal(bank["opening"]) + Decimal(bank["lines"][0]["debit"]) - Decimal(bank["lines"][0]["credit"]) == Decimal(bank["closing"])
 
 
 @pytest.mark.asyncio
@@ -1574,10 +1574,9 @@ async def test_ledger_reports_lines_with_no_party_under_the_empty_contact(client
     party = await _ledger(client, tok, "1120", contact_id=contact)
     unattributed = await _ledger(client, tok, "1120", contact_id="")
 
-    assert abs(party["closing_balance"] - 100.0) < 0.01
-    assert abs(unattributed["closing_balance"] - 25.0) < 0.01
-    assert abs(party["closing_balance"] + unattributed["closing_balance"]
-               - everything["closing_balance"]) < 0.01
+    assert Decimal(party["closing_balance"]) == Decimal("100.0")
+    assert Decimal(unattributed["closing_balance"]) == Decimal("25.0")
+    assert Decimal(party["closing_balance"]) + Decimal(unattributed["closing_balance"]) == Decimal(everything["closing_balance"])
 
 
 @pytest.mark.asyncio
@@ -1592,11 +1591,11 @@ async def test_general_ledger_filters_by_contact(client):
 
     data, rows = await _gl_rows(client, tok, contact_id=alpha)
     assert data["contact_id"] == alpha
-    assert abs(rows["1120"]["closing"] - 100.0) < 0.01
-    assert abs(rows["4100"]["closing"] - 100.0) < 0.01
+    assert Decimal(rows["1120"]["closing"]) == Decimal("100.0")
+    assert Decimal(rows["4100"]["closing"]) == Decimal("100.0")
 
     led = await _ledger(client, tok, "1120", contact_id=alpha)
-    assert abs(led["closing_balance"] - rows["1120"]["closing"]) < 0.01
+    assert Decimal(led["closing_balance"]) == Decimal(rows["1120"]["closing"])
 
 
 @pytest.mark.asyncio
@@ -1618,9 +1617,9 @@ async def test_general_ledger_contact_filter_surfaces_unattributed_lines(client)
     _, for_beta = await _gl_rows(client, tok, contact_id=beta)
     _, unattributed = await _gl_rows(client, tok, contact_id="")
 
-    assert abs(unattributed["1120"]["closing"] - 25.0) < 0.01
-    parts = sum(part["1120"]["closing"] for part in (for_alpha, for_beta, unattributed))
-    assert abs(parts - everything["1120"]["closing"]) < 0.01
+    assert Decimal(unattributed["1120"]["closing"]) == Decimal("25.0")
+    parts = sum(Decimal(part["1120"]["closing"]) for part in (for_alpha, for_beta, unattributed))
+    assert parts == Decimal(everything["1120"]["closing"])
 
 
 @pytest.mark.asyncio
@@ -1666,7 +1665,7 @@ async def _import_je(client, tok, entries, ts="2026-01-10", fx=None):
         "data": data,
         "source": "test", "idempotency_key": str(uuid.uuid4()),
     }]})
-    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    assert r.status_code == 200 and Decimal(r.json()["created"]) == Decimal("1"), r.text
 
 
 @pytest.mark.asyncio
@@ -1685,7 +1684,7 @@ async def test_ledger_opens_a_posted_code_that_has_no_account_row(client, sessio
 
     led = await _ledger(client, tok, "9999")
     assert led["account_type"] == "unknown"
-    assert abs(led["closing_balance"] - 70.0) < 0.01
+    assert Decimal(led["closing_balance"]) == Decimal("70.0")
 
 
 @pytest.mark.asyncio
@@ -1712,7 +1711,7 @@ async def test_ledger_and_general_ledger_agree_on_the_normal_side(client, sessio
     _, rows = await _gl_rows(client, tok)
     for code in ("9100", "9999"):
         led = await _ledger(client, tok, code)
-        assert abs(led["closing_balance"] - rows[code]["closing"]) < 0.01, code
+        assert Decimal(led["closing_balance"]) == Decimal(rows[code]["closing"]), code
         assert led["account_type"] == rows[code]["account_type"], code
         assert led["debit_normal"] is rows[code]["debit_normal"], code
 
@@ -1746,11 +1745,11 @@ async def test_close_year_zeroes_revenue_expense_cogs(client):
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok),
                            params={"date_to": "2027-01-01"})).json()
     nets = {l["code"]: l["net"] for l in tb["lines"]}
-    assert abs(nets.get("4100", 0.0)) < 0.01
-    assert abs(nets.get("5100", 0.0)) < 0.01
-    assert abs(nets.get("6100", 0.0)) < 0.01
+    assert Decimal(nets.get("4100", 0.0)) == 0
+    assert Decimal(nets.get("5100", 0.0)) == 0
+    assert Decimal(nets.get("6100", 0.0)) == 0
     # Net income 500 - 120 - 80 = 300 lands in retained earnings (credit-normal)
-    assert abs(nets.get("3200", 0.0) - opening_re + 300.0) < 0.01
+    assert Decimal(nets.get("3200", 0.0)) - Decimal(opening_re) == -Decimal("300.0")
 
 
 @pytest.mark.asyncio
@@ -1782,8 +1781,8 @@ async def test_close_year_rerun_posts_residual(client):
     tb = (await client.get("/accounting/trial-balance", headers=_h(tok),
                            params={"date_to": "2027-01-01"})).json()
     nets = {l["code"]: l["net"] for l in tb["lines"]}
-    assert abs(nets.get("4100", 0.0)) < 0.01  # revenue fully closed after the re-run
-    assert abs(nets.get("3200", 0.0) - opening_re + 700.0) < 0.01  # both closes in retained earnings
+    assert Decimal(nets.get("4100", 0.0)) == 0  # revenue fully closed after the re-run
+    assert Decimal(nets.get("3200", 0.0)) - Decimal(opening_re) == -Decimal("700.0")  # both closes in retained earnings
 
 
 # ---------------------------------------------------------------------------
@@ -1815,21 +1814,21 @@ async def test_cross_report_consistency(client):
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok),
                            params={"date_to": "2026-12-31"})).json()
 
-    assert abs(journal["total_debit"] - tb["total_debit"]) < 0.01
-    assert abs(journal["total_credit"] - tb["total_credit"]) < 0.01
+    assert Decimal(journal["total_debit"]) == Decimal(tb["total_debit"])
+    assert Decimal(journal["total_credit"]) == Decimal(tb["total_credit"])
     assert gl["balanced"] is True
     tb_net = {l["code"]: l["net"] for l in tb["lines"]}
     for row in gl["rows"]:
-        signed = row["closing"]
+        signed = Decimal(row["closing"])
         if row["account_type"] not in ("asset", "expense", "cogs"):
             signed = -signed
-        assert abs(signed - tb_net.get(row["code"], 0.0)) < 0.01, row["code"]
+        assert signed == Decimal(tb_net.get(row["code"], 0.0)), row["code"]
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
     aging = (await client.get("/reports/ar-aging", headers=_h(tok))).json()
     mine = [c for c in aging["lines"] if c["customer_id"] == contact]
     aging_total = mine[0]["total"]
-    assert abs(soa["closing_balance"] - aging_total) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal(aging_total)
 
 
 def _dated_report_paths(contact: str) -> list[str]:
@@ -1917,10 +1916,10 @@ async def test_manual_je_line_fx_converts_to_base_and_keeps_the_typed_figures(cl
     assert r.status_code == 200, r.text
 
     entry = (await _journal(client, tok))["entries"][0]
-    debit_line = next(l for l in entry["lines"] if l["debit"])
-    credit_line = next(l for l in entry["lines"] if l["credit"])
-    assert debit_line["debit"] == 350.0 and debit_line["fx_debit"] == 10.0
-    assert credit_line["credit"] == 350.0 and credit_line["fx_credit"] == 10.0
+    debit_line = next(l for l in entry["lines"] if Decimal(l["debit"]))
+    credit_line = next(l for l in entry["lines"] if Decimal(l["credit"]))
+    assert Decimal(debit_line["debit"]) == Decimal("350.0") and Decimal(debit_line["fx_debit"]) == Decimal("10.0")
+    assert Decimal(credit_line["credit"]) == Decimal("350.0") and Decimal(credit_line["fx_credit"]) == Decimal("10.0")
     assert debit_line["fx_currency"] == "USD" and debit_line["fx_rate"] == 35.0
 
 
@@ -1940,11 +1939,11 @@ async def test_manual_je_accepts_rate_below_one_ten_thousandth(client):
     assert r.status_code == 200, r.text
 
     entry = (await _journal(client, tok))["entries"][0]
-    fx_line = next(l for l in entry["lines"] if l["debit"])
-    assert fx_line["fx_rate"] == 0.00001117318, "the rate must survive the round trip intact"
-    assert fx_line["fx_debit"] == 10_000_000.0
+    fx_line = next(l for l in entry["lines"] if Decimal(l["debit"]))
+    assert fx_line["fx_rate"] == 1.117318e-05, "the rate must survive the round trip intact"
+    assert Decimal(fx_line["fx_debit"]) == Decimal("10000000.0")
     # 10,000,000 LBP * 0.00001117318 = 111.7318, at THB's two places.
-    assert fx_line["debit"] == 111.73
+    assert Decimal(fx_line["debit"]) == Decimal("111.73")
 
 
 async def test_manual_je_carries_a_different_currency_on_each_line(client):
@@ -1962,7 +1961,7 @@ async def test_manual_je_carries_a_different_currency_on_each_line(client):
     by_account = {l["account"]: l for l in entry["lines"]}
     assert by_account["1111"]["fx_currency"] == "USD"
     assert by_account["4100"]["fx_currency"] == "CNY"
-    assert by_account["1111"]["debit"] == by_account["4100"]["credit"] == 350.0
+    assert Decimal(by_account["1111"]["debit"]) == Decimal(by_account["4100"]["credit"]) == Decimal("350.0")
 
 
 async def test_manual_je_mixes_a_foreign_line_with_a_base_currency_line(client):
@@ -2113,10 +2112,10 @@ async def test_manual_je_the_author_posts_the_difference_themselves(client):
     entry = j["entries"][0]
     assert len(entry["lines"]) == 5
     difference = next(l for l in entry["lines"] if l["account"] == "6960")
-    assert difference["debit"] == 0.01
+    assert Decimal(difference["debit"]) == Decimal("0.01")
     # A base-currency line: no foreign figure, because none was typed.
     assert difference["fx_debit"] is None and difference["fx_currency"] is None
-    assert j["total_debit"] == j["total_credit"] == round(start["total_debit"] + 300.25, 2)
+    assert Decimal(j["total_debit"]) == Decimal(j["total_credit"]) == Decimal(start["total_debit"]) + Decimal("300.25")
 
 
 async def test_manual_je_nothing_is_posted_to_the_difference_account_on_its_own(client):
@@ -2132,7 +2131,7 @@ async def test_manual_je_nothing_is_posted_to_the_difference_account_on_its_own(
 
     entry = (await _journal(client, tok))["entries"][0]
     assert len(entry["lines"]) == 2
-    assert entry["lines"][0]["debit"] == 100.0
+    assert Decimal(entry["lines"][0]["debit"]) == Decimal("100.0")
     assert all(l["account"] != "6960" for l in entry["lines"])
 
 
@@ -2150,7 +2149,7 @@ async def test_manual_je_line_keeps_its_own_currency_decimal_places_before_it_co
     line = next(l for l in (await _journal(client, tok))["entries"][0]["lines"]
                 if l["account"] == "1111")
     # 100.5 yen keeps whole yen, 101, and 101 yen at 0.25 is 25.25 in the books.
-    assert line["fx_debit"] == 101.0 and line["debit"] == 25.25
+    assert Decimal(line["fx_debit"]) == Decimal("101.0") and Decimal(line["debit"]) == Decimal("25.25")
 
 
 async def test_manual_je_token_reuse_with_a_different_rate_conflicts(client):
@@ -2262,7 +2261,7 @@ async def test_void_manual_je_preserves_the_stored_line_fx(client):
     entry = next(e for e in (await _journal(client, tok))["entries"] if e["je_id"] == je_id)
     assert entry["status"] == "void"
     line = next(l for l in entry["lines"] if l["fx_debit"])
-    assert line["fx_debit"] == 10.0 and line["fx_currency"] == "USD"
+    assert Decimal(line["fx_debit"]) == Decimal("10.0") and line["fx_currency"] == "USD"
     # Out of the books: a voided entry contributes nothing to the totals.
     assert (await _journal(client, tok))["total_debit"] == start["total_debit"]
 
@@ -2300,7 +2299,7 @@ async def test_an_entry_posted_before_per_line_currency_still_reads_back(client,
 
     entry = next(e for e in (await _journal(client, tok))["entries"] if e["je_id"] == je_id)
     assert all(l["fx_currency"] == "USD" and l["fx_rate"] == 35.0 for l in entry["lines"])
-    assert next(l for l in entry["lines"] if l["debit"])["fx_debit"] == 10.0
+    assert Decimal(next(l for l in entry["lines"] if Decimal(l["debit"]))["fx_debit"]) == Decimal("10.0")
 
 
 async def test_cross_report_consistency_with_line_fx(client):
@@ -2324,17 +2323,17 @@ async def test_cross_report_consistency_with_line_fx(client):
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok),
                            params={"date_to": "2026-12-31"})).json()
 
-    assert abs(journal["total_debit"] - tb["total_debit"]) < 0.01
-    assert abs(journal["total_credit"] - tb["total_credit"]) < 0.01
+    assert Decimal(journal["total_debit"]) == Decimal(tb["total_debit"])
+    assert Decimal(journal["total_credit"]) == Decimal(tb["total_credit"])
     assert gl["balanced"] is True
 
     tb_net = {l["code"]: l["net"] for l in tb["lines"]}
-    assert abs(tb_net["6960"] - 0.01) < 0.001, "the difference line must reach the trial balance"
+    assert Decimal(tb_net["6960"]) == Decimal("0.01"), "the difference line must reach the trial balance"
     for row in gl["rows"]:
-        signed = row["closing"]
+        signed = Decimal(row["closing"])
         if row["account_type"] not in ("asset", "expense", "cogs"):
             signed = -signed
-        assert abs(signed - tb_net.get(row["code"], 0.0)) < 0.01, row["code"]
+        assert signed == Decimal(tb_net.get(row["code"], 0.0)), row["code"]
 
     fx_entry = next(e for e in journal["entries"] if e["ts"] == "2026-01-11")
     assert next(l for l in fx_entry["lines"] if l["account"] == "6100")["fx_debit"] == 33.33
@@ -2396,15 +2395,15 @@ async def test_a_manual_entry_named_to_a_party_reaches_that_party_statement(clie
     je_id = r.json()["je_id"]
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
-    assert abs(soa["closing_balance"] - 45.0) < 0.01
+    assert Decimal(soa["closing_balance"]) == Decimal("45.0")
     row = [x for x in soa["rows"] if x["je_id"] == je_id]
     assert len(row) == 1, f"the entry is missing from the statement: {soa['rows']}"
     assert row[0]["kind"] == "journal"
-    assert abs(row[0]["debit"] - 45.0) < 0.01
+    assert Decimal(row[0]["debit"]) == Decimal("45.0")
 
     # And the same line under the control account's own party filter.
     party = await _ledger(client, tok, "1120", contact_id=contact)
-    assert abs(party["closing_balance"] - 45.0) < 0.01
+    assert Decimal(party["closing_balance"]) == Decimal("45.0")
 
 
 @pytest.mark.asyncio
@@ -2422,10 +2421,10 @@ async def test_an_entry_with_no_party_stays_off_statements_and_in_the_unattribut
 
     soa = (await client.get(f"/accounting/soa/{contact}", headers=_h(tok))).json()
     assert soa["rows"] == []
-    assert soa["closing_balance"] == 0
+    assert Decimal(soa["closing_balance"]) == Decimal("0")
 
     unattributed = await _ledger(client, tok, "1120", contact_id="")
-    assert abs(unattributed["closing_balance"] - 30.0) < 0.01
+    assert Decimal(unattributed["closing_balance"]) == Decimal("30.0")
 
 
 async def _issued_credit_note(client, tok, total, issue_date, contact=None) -> str:
@@ -2474,13 +2473,13 @@ async def test_a_credit_note_is_attributed_to_its_own_party_not_the_invoiced_one
     soa = (await client.get(f"/accounting/soa/{invoiced}", headers=_h(tok))).json()
     assert all(unnamed not in str(row.get("doc_ref", "")) for row in soa["rows"]), (
         "a credit note naming nobody is not this party's")
-    assert abs(soa["closing_balance"] - 60.0) < 0.01, (
+    assert Decimal(soa["closing_balance"]) == Decimal("60.0"), (
         "the invoice is paid down by the credit, and so is its party's statement")
     inv_state = (await client.get(f"/docs/{invoice}", headers=_h(tok))).json()
-    assert abs(inv_state["amount_outstanding"] - soa["closing_balance"]) < 0.01
+    assert Decimal(inv_state["amount_outstanding"]) == Decimal(soa["closing_balance"])
 
     unattributed = await _ledger(client, tok, "1120", contact_id="")
-    assert abs(unattributed["closing_balance"]) < 0.01, (
+    assert Decimal(unattributed["closing_balance"]) == 0, (
         "the note's own credit names nobody, and so does the side of the application that uses it")
     assert len(unattributed["lines"]) == 2, (
         "both are on the control account, where they can be found")
@@ -2536,23 +2535,23 @@ async def test_every_statement_sums_back_to_the_control_accounts(client):
     statements = []
     for cid in (alpha, beta, gamma):
         soa = (await client.get(f"/accounting/soa/{cid}", headers=_h(tok))).json()
-        statements.append(soa["closing_balance"])
+        statements.append(Decimal(soa["closing_balance"]))
 
     # Both reports net debits against credits; the ledger just reports each
     # account on its own normal side, so the payable figures flip to match.
     receivable = await _ledger(client, tok, "1120")
     payable = await _ledger(client, tok, "2110")
     unattributed = (
-        (await _ledger(client, tok, "1120", contact_id=""))["closing_balance"]
-        - (await _ledger(client, tok, "2110", contact_id=""))["closing_balance"]
+        Decimal((await _ledger(client, tok, "1120", contact_id=""))["closing_balance"])
+        - Decimal((await _ledger(client, tok, "2110", contact_id=""))["closing_balance"])
     )
-    control = receivable["closing_balance"] - payable["closing_balance"]
+    control = Decimal(receivable["closing_balance"]) - Decimal(payable["closing_balance"])
 
-    assert abs(sum(statements) + unattributed - control) < 0.01, (
+    assert sum(statements) + unattributed == control, (
         f"statements {statements} plus unattributed {unattributed} "
         f"do not sum to the control accounts {control}")
-    assert abs(receivable["closing_balance"] - 332.0) < 0.01, "the fixture itself moved"
-    assert abs(payable["closing_balance"] - 500.0) < 0.01, "the fixture itself moved"
+    assert receivable["closing_balance"] == "332.00", "the fixture itself moved"
+    assert payable["closing_balance"] == "500.00", "the fixture itself moved"
 
 
 @pytest.mark.asyncio
@@ -2574,7 +2573,7 @@ async def test_a_statement_nets_what_a_party_owes_against_what_it_is_owed(client
 
     soa = (await client.get(f"/accounting/soa/{both}", headers=_h(tok))).json()
     assert len(soa["rows"]) == 2
-    assert abs(soa["closing_balance"] + 30.0) < 0.01, (
+    assert Decimal(soa["closing_balance"]) == -Decimal("30.0"), (
         f"expected a net 30 owed to the party, got {soa['closing_balance']}")
 
 
@@ -2643,7 +2642,7 @@ async def test_by_doc_returns_only_that_documents_entries_with_party_and_items(c
         [(l["account"], l["debit"], l["credit"], l.get("item")) for l in ext["lines"]]
     assert got["items_status"] == "expanded"
     assert all(l["party_id"] == "contact:1" for l in got["lines"])
-    assert impact["total_debit"] == impact["total_credit"] == 100.0
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("100.0")
 
 
 @pytest.mark.asyncio
@@ -2665,8 +2664,8 @@ async def test_by_doc_includes_the_cost_of_sales_and_inventory_legs(client, sess
     ids = {e["je_id"] for e in impact["entries"]}
     assert f"je:auto:{doc}:fulfill" in ids and len(ids) == 2
     cost = next(e for e in impact["entries"] if e["je_id"].endswith(":fulfill"))
-    assert sum(l["debit"] for l in cost["lines"]) == sum(l["credit"] for l in cost["lines"]) == 42.0
-    assert impact["total_debit"] == impact["total_credit"] == 102.0
+    assert sum(Decimal(l["debit"]) for l in cost["lines"]) == sum(Decimal(l["credit"]) for l in cost["lines"]) == 42
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("102.0")
 
 
 @pytest.mark.asyncio
@@ -2774,7 +2773,7 @@ async def test_by_doc_for_a_draft_or_unposted_document_has_no_entries(client):
     assert r.status_code == 200, r.text
     impact = await _by_doc(client, tok, r.json()["id"])
     assert impact["entries"] == [] and impact["status"] == "draft"
-    assert impact["total_debit"] == impact["total_credit"] == 0
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("0")
 
 
 def test_by_doc_lookup_uses_indexable_postgres_metadata_containment():
@@ -2866,8 +2865,8 @@ async def test_by_doc_names_the_items_on_a_purchase_order_receipt(client):
     impact = await _by_doc(client, tok, po)
     receipt = next(e for e in impact["entries"] if ":rcv" in e["je_id"])
     assert receipt["items_status"] == "expanded"
-    assert [(item, debit) for _, item, debit, _ in _item_rows(receipt)] == [("WIDGET", 100.0)]
-    assert impact["total_debit"] == impact["total_credit"] == 100.0
+    assert [(item, debit) for _, item, debit, _ in _item_rows(receipt)] == [("WIDGET", "100.00")]
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("100.0")
 
 
 @pytest.mark.asyncio
@@ -2883,7 +2882,7 @@ async def test_by_doc_names_the_items_on_an_entry_an_unvoid_restores(client):
     restored = next(e for e in impact["entries"] if ":unvoid:" in e["je_id"])
     assert restored["items_status"] == "expanded"
     assert _item_rows(restored) == _item_rows(original)
-    assert impact["total_debit"] == impact["total_credit"] == 100.0
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("100.0")
 
 
 @pytest.mark.asyncio
@@ -2900,7 +2899,7 @@ async def test_by_doc_a_locked_void_reversal_carries_no_item_rows(client):
     reversal = next(e for e in impact["entries"] if e["je_id"].endswith(":reversal"))
     assert reversal["items_status"] == "no_items"
     assert _item_rows(reversal) == []
-    assert impact["total_debit"] == impact["total_credit"] == 200.0
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("200.0")
 
 
 @pytest.mark.asyncio
@@ -2928,7 +2927,7 @@ async def test_by_doc_shows_the_postings_of_a_list(client):
     entry = impact["entries"][0]
     assert entry["source_doc"]["doc_id"] == audit
     assert entry["items_status"] == "no_items"
-    assert impact["total_debit"] == impact["total_credit"] == 20.0
+    assert Decimal(impact["total_debit"]) == Decimal(impact["total_credit"]) == Decimal("20.0")
 
 
 async def _issued(client, tok, doc_type: str, total: float, contact_id: str | None, issue_date: str) -> str:
@@ -2974,17 +2973,17 @@ async def test_an_applied_note_moves_each_party_by_the_balance_it_moves(
     note = await _issued(client, tok, kind, 30.0, party if note_named else None, "2026-01-06")
     sign = 1 if target == "invoice" else -1  # a customer owes positive, a supplier is owed negative
 
-    async def closing(contact_id: str) -> float:
+    async def closing(contact_id: str) -> Decimal:
         r = await client.get(f"/accounting/soa/{contact_id}", headers=_h(tok))
         assert r.status_code == 200, r.text
-        return r.json()["closing_balance"]
+        return Decimal(r.json()["closing_balance"])
 
-    async def unattributed() -> float:
+    async def unattributed() -> Decimal:
         """The control account's lines no party resolves for, debits positive."""
         r = await client.get(f"/accounting/ledger/{'1120' if target == 'invoice' else '2110'}",
                              headers=_h(tok), params={"contact_id": ""})
         assert r.status_code == 200, r.text
-        return sum(line["debit"] - line["credit"] for line in r.json()["lines"])
+        return sum(Decimal(line["debit"]) - Decimal(line["credit"]) for line in r.json()["lines"])
 
     before = (await closing(party), await unattributed())
     r = await client.post(f"/docs/{note}/{route}", headers=_h(tok),
@@ -3003,5 +3002,5 @@ async def test_an_applied_note_moves_each_party_by_the_balance_it_moves(
         assert r.status_code == 200, r.text
         expected = {party: 0.0, "": 0.0}
     after = (await closing(party), await unattributed())
-    assert round(after[0] - before[0], 2) == expected[party], (after, before)
-    assert round(after[1] - before[1], 2) == expected[""], (after, before)
+    assert after[0] - before[0] == expected[party], (after, before)
+    assert after[1] - before[1] == expected[""], (after, before)

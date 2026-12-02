@@ -30,9 +30,9 @@ from celerp.services.ledger_rows import journal_rows
 from celerp.services.peer_lines import UNRESTRICTED, leg_funds
 from celerp.services.permissions import require_permission
 from celerp_accounting.models import Account
-from celerp_accounting.routes import _line_amounts, _require_date_range, _require_iso_date
+from celerp_accounting.routes import _base_currency, _line_amounts, _require_date_range, _require_iso_date
 from ui.i18n import t
-from celerp.services.money import money_total, to_float
+from celerp.services.money import money_text, money_total
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -70,6 +70,7 @@ async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | 
     """Each asset and liability account split by fund (liabilities credit-normal, as on the
     balance sheet), each fund's net assets, and the restricted net assets apart from the rest."""
     funds = await funds_by_id(session, company_id)
+    base = await _base_currency(session, company_id)
     held = await fund_account_balances(session, company_id, as_of=as_of)
     accounts = await _account_types(session, company_id)
     columns = _columns(funds, held)
@@ -79,22 +80,22 @@ async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | 
         if account is None or account.account_type not in _HOLDINGS:
             continue
         sign = -1 if account.account_type == "liability" else 1
-        amounts = {_key(f): to_float(sign * by[code]) for f, by in held.items() if by.get(code)}
+        amounts = {_key(f): money_text(sign * by[code], base) for f, by in held.items() if by.get(code)}
         rows.append({"code": code, "name": account.name, "account_type": account.account_type,
-                     "amounts": amounts, "total": to_float(sum((sign * by.get(code, Decimal(0))
-                                                                       for by in held.values()), Decimal(0)))})
+                     "amounts": amounts, "total": money_text(money_total(sign * by.get(code, Decimal(0))
+                                                                         for by in held.values()), base)})
     restricted = Decimal(0)
     for column in columns:
         net = _net_assets(held.get(None if column["id"] == UNRESTRICTED else column["id"], {}), accounts)
-        column["net_assets"] = to_float(net)
+        column["net_assets"] = money_text(net, base)
         restricted += net if column["restricted"] else 0
     total = money_total(_net_assets(by, accounts) for by in held.values())
     return {"as_of": as_of, "funds": columns, "accounts": rows,
-            "restricted_net_assets": to_float(restricted),
-            "available_net_assets": to_float(total - restricted)}
+            "restricted_net_assets": money_text(restricted, base),
+            "available_net_assets": money_text(total - restricted, base)}
 
 
-def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts: dict) -> dict:
+def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts: dict, base: str) -> dict:
     amounts: dict[str, Decimal] = {}
     for line in state.get("entries") or ():
         account = accounts.get(line.get("account")) if isinstance(line, dict) else None
@@ -103,7 +104,7 @@ def _movement_view(entity_id: str, state: dict, day: str, funds: dict, accounts:
             amounts[key] = amounts.get(key, Decimal(0)) + line_change(line)
     return {"entity_id": entity_id, "je_type": state.get("je_type"), "date": day, "memo": state.get("memo"),
             "reason": state.get("reason"), "reverses": state.get("reverses"), "reversed_by": None,
-            "amounts": {k: to_float(v) for k, v in amounts.items() if v}}
+            "amounts": {k: money_text(v, base) for k, v in amounts.items() if v}}
 
 
 async def fund_changes(session: AsyncSession, company_id, *, date_from: str | None = None,
@@ -135,6 +136,7 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
     left out. The period's movements are listed newest first, each naming its reversal, then
     the period's fund changes."""
     funds = await funds_by_id(session, company_id)
+    base = await _base_currency(session, company_id)
     accounts = await _account_types(session, company_id)
     figures: dict[str, dict[str, Decimal]] = {}
     movements: dict[str, dict] = {}
@@ -147,7 +149,7 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
             continue
         before = bool(date_from and day < date_from)
         if je_type in FUND_MOVEMENT_TYPES and not before:
-            movements[row_id] = _movement_view(row_id, state, day, funds, accounts)
+            movements[row_id] = _movement_view(row_id, state, day, funds, accounts, base)
         for line in state.get("entries") or ():
             account = accounts.get(line.get("account")) if isinstance(line, dict) else None
             if account is None:
@@ -169,7 +171,7 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
     columns = _columns(funds, figures)
     for column in columns:
         values = figures.get(column["id"], dict.fromkeys(_COLUMNS, Decimal(0)))
-        column.update({c: to_float(values[c]) for c in _COLUMNS})
+        column.update({c: money_text(values[c], base) for c in _COLUMNS})
     for entity_id, view in movements.items():
         view["reversed_by"] = reversed_by.get(entity_id)
     return {"date_from": date_from, "date_to": date_to, "funds": columns,
@@ -250,6 +252,7 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
     cross-fund mirror pairs; the fund changes; and entries posted on other funds than their
     document's lines. Balanced is the first check alone: the rest are listed for review."""
     funds = await funds_by_id(session, company_id)
+    base = await _base_currency(session, company_id)
     accounts = await _account_types(session, company_id)
     rows = [(i, s, d) for i, s, d in await journal_rows(session, company_id) if not (as_of and d > as_of)]
     company: dict[str, dict[str, Decimal]] = {}
@@ -271,8 +274,8 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
         for code in set(running_company) | set(running_funds):
             ledger, summed = running_company.get(code, Decimal(0)), running_funds.get(code, Decimal(0))
             if ledger != summed and code not in differences:
-                differences[code] = {"date": day, "account": code, "company_total": to_float(ledger),
-                                     "funds_total": to_float(summed)}
+                differences[code] = {"date": day, "account": code, "company_total": money_text(ledger, base),
+                                     "funds_total": money_text(summed, base)}
     held = await fund_account_balances(session, company_id, as_of=as_of)
     overdrawn, negative = [], []
     for fund_id in sorted((f for f in held if f and funds.get(f, {}).get("restricted")),
@@ -281,10 +284,10 @@ async def check_fund_reconciliation(session: AsyncSession, company_id, *, as_of:
             kind = accounts[code].account_type if code in accounts else None
             if (kind == "asset" and balance < 0) or (kind == "liability" and balance > 0):
                 overdrawn.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "account": code,
-                                  "balance": to_float(balance)})
+                                  "balance": money_text(balance, base)})
         net = _net_assets(held[fund_id], accounts)
         if net < 0:
-            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": to_float(net)})
+            negative.append({"fund_id": fund_id, "fund": funds[fund_id]["name"], "net_assets": money_text(net, base)})
     posted = [(i, s, d) for i, s, d in rows if not i.endswith(":reversal")]
     return {"as_of": as_of, "balanced": not differences, "differences": list(differences.values()),
             "overdrawn": overdrawn, "negative_net_assets": negative, "mirrors": _mirrors(posted, funds),

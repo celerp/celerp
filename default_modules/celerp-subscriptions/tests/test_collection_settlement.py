@@ -11,6 +11,7 @@ an invoice of 27.42 for the new terms: 30.00 - 16.45 + 27.42 = 40.97 is what the
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -178,7 +179,7 @@ async def test_the_owner_example_a_late_charge_after_the_amendment_is_placed_by_
     assert (_asked(cloud, july), _asked(cloud, new)) == ([3000], [1097])
     assert docs[july]["collection"]["state"] == "paid"  # the kept charge, once recorded, is July's own
     trial = (await client.get("/accounting/trial-balance", headers=hd)).json()
-    assert trial["balanced"] is True and trial["total_debit"] > 0
+    assert trial["balanced"] is True and Decimal(trial["total_debit"]) > Decimal("0")
 
 
 async def test_the_owner_example_when_the_late_charge_fails_asks_both_invoices_what_they_owe(

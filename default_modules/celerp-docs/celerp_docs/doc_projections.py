@@ -340,8 +340,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # Fulfillment state is independent of doc status - do not clear it here.
         # Revert lines (revert-lines) reverts fulfillment explicitly.
     elif event_type == "doc.unvoided":
-        restored = data.get("restored_status", "final")
-        current["status"] = restored
+        current["status"] = data.get("restored_status", "final")
         _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         current.pop("void_reason", None)

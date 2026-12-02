@@ -43,7 +43,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import (currency_dp, document_line_amount, money_total, own_currency, rate_dp, round_money,
+from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
                                    round_rate, to_decimal, to_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
@@ -2590,20 +2590,19 @@ def setup_routes(app):
             money_total(outstanding_balance(d) for d in payable),
             currency,
         )
-        total_outstanding = to_float(total_outstanding_d)
 
         alloc_rows = []
         for d in payable:
             eid = d.get("entity_id") or d.get("id", "")
             doc_num = d.get("doc_number") or d.get("ref_id") or eid
             due = d.get("due_date") or "--"
-            outstanding = to_float(round_money(outstanding_balance(d), currency))
+            outstanding = round_money(outstanding_balance(d), currency)
             alloc_rows.append(Tr(
                 Td(doc_num),
                 Td(str(due)[:10]),
                 Td(fmt_money(outstanding, currency), cls="cell--number"),
                 Td(Span("--", cls="alloc-amount"), cls="cell--number"),
-                data_outstanding=str(outstanding),
+                data_outstanding=money_text(outstanding, currency),
                 data_doc_id=eid,
             ))
 
@@ -2616,7 +2615,7 @@ def setup_routes(app):
         panel = Div(
             H3(t("documents.bulk_payment_title", contact=contact_name, n=len(payable)), cls="section-title"),
             P(t("documents.docs_skipped", n=skipped), cls="text-muted") if skipped else "",
-            P(t("documents.total_outstanding", amount=fmt_money(total_outstanding, currency)), cls="total-label--final"),
+            P(t("documents.total_outstanding", amount=fmt_money(total_outstanding_d, currency)), cls="total-label--final"),
             Table(
                 Thead(Tr(Th(t("th.document")), Th(t("th.due_date")), Th(t("th.outstanding")), Th(t("th.allocation")))),
                 Tbody(*alloc_rows),
@@ -2628,7 +2627,7 @@ def setup_routes(app):
                 operation_key_input(),
                 Div(
                     Div(Label(t("label.amount"), cls="form-label"),
-                        Input(type="number", name="amount", value=f"{total_outstanding_d:.{money_dp}f}", step=money_step,
+                        Input(type="number", name="amount", value=input_money(total_outstanding_d, currency), step=money_step,
                               min="0", cls="form-input", id="bulk-pay-amount",
                               oninput="celerpUpdateBulkAlloc()"), cls="form-group"),
                     Div(Label(t("th.date"), cls="form-label"),
@@ -6552,13 +6551,11 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     # Deleted payments are tombstoned in the doc, not removed; only voided ones
     # stay visible (struck through).
     payments = [p for p in (doc.get("payments") or []) if p.get("status") != "deleted"]
-    total_val = to_float(doc_value(doc, "total") or 0)
-    amount_paid = to_float(doc.get("amount_paid") or 0)
+    total_val = doc_value(doc, "total") or 0
+    amount_paid = doc.get("amount_paid") or 0
     outstanding_d = round_money(outstanding_balance(doc) or 0, currency)
-    outstanding = float(outstanding_d)
-    money_dp = currency_dp(currency)
     money_step = _money_step(currency)
-    money_value = f"{outstanding_d:.{money_dp}f}"
+    money_value = input_money(outstanding_d, currency)
 
     today = business_today(tz).isoformat()
 
@@ -6613,8 +6610,8 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
                     Form(
                         Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
                         operation_key_input(),
-                        Input(type="number", name="amount", value=f"{p_left:.{money_dp}f}", step=money_step,
-                              min=money_step, max=f"{p_left:.{money_dp}f}", cls="form-input form-input--sm"),
+                        Input(type="number", name="amount", value=input_money(p_left, currency), step=money_step,
+                              min=money_step, max=input_money(p_left, currency), cls="form-input form-input--sm"),
                         Input(type="date", name="payment_date", value=today, cls="form-input form-input--sm"),
                         Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--xs"),
                         hx_post=f"/docs/{entity_id}/refund", hx_swap="none",
@@ -6669,19 +6666,19 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         summary_line = Div(
             Span(t("documents.credit_total", amount=fmt_money(total_val, currency)), cls="total-label"),
             Span(t("documents.applied_amount", amount=fmt_money(amount_paid, currency)), cls="total-label"),
-            Span(t("documents.remaining_amount", amount=fmt_money(outstanding, currency)),
-                 cls="total-value" + (" total-value--alert" if outstanding > 0 else " total-value--success")),
+            Span(t("documents.remaining_amount", amount=fmt_money(outstanding_d, currency)),
+                 cls="total-value" + (" total-value--alert" if outstanding_d > 0 else " total-value--success")),
             cls="payment-summary",
         )
     else:
         paid_label = t("documents.total_paid", paid=fmt_money(amount_paid, currency), total=fmt_money(total_val, currency))
         # A bill whose goods all went back owes nothing because of the return, not a payment.
         if outstanding_d == 0 and status == "returned":
-            outstanding_label = t("documents.returned_nothing_owed", amount=fmt_money(outstanding, currency))
+            outstanding_label = t("documents.returned_nothing_owed", amount=fmt_money(outstanding_d, currency))
         elif outstanding_d == 0:
             outstanding_label = t("documents.paid_in_full")
         else:
-            outstanding_label = t("documents.outstanding_amount", amount=fmt_money(outstanding, currency))
+            outstanding_label = t("documents.outstanding_amount", amount=fmt_money(outstanding_d, currency))
         outstanding_cls = "total-value--success" if outstanding_d == 0 else "total-value--alert"
         summary_line = Div(
             Span(paid_label, cls="total-label"),
@@ -6701,7 +6698,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         if is_credit_note:
             options = _note_target_options(doc, targets or [])
             # Picking a document fills in the most this note can settle on it.
-            fill = {oid: f"{min(owed, outstanding_d):.{money_dp}f}" for oid, _label, owed in options}
+            fill = {oid: input_money(min(owed, outstanding_d), currency) for oid, _label, owed in options}
             add_form = Div(
                 # Apply to Invoice / Bill form
                 Div(
@@ -7807,7 +7804,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
 
     # Remaining balance (net of applied payments/credits) - what a Pay button
     # would charge; all payment hints/labels use this, never the face total.
-    _pay_due = to_float(outstanding_balance(doc) or 0)
+    _pay_due = outstanding_balance(doc) or Decimal(0)
     list_type = (doc.get("list_type") or "") if doc_type == "list" else ""
     pol = _list_column_policy(doc_type, list_type, status)
     # Write-off entry columns (qty_out / account / comment). Built once for every render path (draft
@@ -11966,8 +11963,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
                 Td(Span(t("documents.gl_impact_void").upper() if voided else t("documents.gl_impact_posted"),
                         cls="badge badge--void" if voided else "badge badge--accepted")),
                 Td(f"{line.get('account') or ''} {line.get('name') or ''}".strip()),
-                Td(fmt_money(line["debit"], currency) if line.get("debit") else EMPTY, cls="cell--number"),
-                Td(fmt_money(line["credit"], currency) if line.get("credit") else EMPTY, cls="cell--number"),
+                Td(fmt_money(line["debit"], currency) if to_decimal(line.get("debit") or 0) else EMPTY, cls="cell--number"),
+                Td(fmt_money(line["credit"], currency) if to_decimal(line.get("credit") or 0) else EMPTY, cls="cell--number"),
                 Td(line.get("party_name") or EMPTY),
                 Td(_gl_line_item(line)),
                 cls="gl-impact-row--void" if voided else "gl-impact-row--posted",
@@ -12080,7 +12077,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
             count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
-            total = to_float(money_total(by_total.get(s) for s in statuses)) if totals else None
+            total = money_total(by_total.get(s) for s in statuses) if totals else None
         cards.append({"label": t(card.label, lang), "count": count, "total": total, "color": card.color,
                       "_url": f"{base_url}&{urlencode(card.link)}" if card.link else base_url, "_active_key": kind})
     return status_cards(cards, base_url, _doc_card_active(state or {}, doc_type), currency=currency, show_all_card=False)

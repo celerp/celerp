@@ -10,6 +10,7 @@ the lot since; a return to the supplier takes the goods back at cost instead.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -84,7 +85,7 @@ async def test_writeoff_part_of_pooled_lot_books_carry_stock(client, session, au
     lot = await _pooled_lot(client, session, auth) if pooled else await _item(client, auth, 2.0, qty=3)
     out = await _writeoff(client, auth, lot, 1)
     left = await _cost(session, auth, lot)
-    assert round(out["value"] + left, 2) == 2.0, ("write-off value + lot left != lot before", out["value"], left)
+    assert round(float(out["value"]) + left, 2) == 2.0, ("write-off value + lot left != lot before", out["value"], left)
     await assert_settled(client, session, auth)
 
 
@@ -366,7 +367,7 @@ async def test_many_small_sales_and_writeoffs_keep_cents(client, session, auth, 
     for i in range(12):
         h = await _held(session, auth, lot)
         if i % 3 == 2:
-            wo += (await _writeoff(client, auth, h, 1))["value"]
+            wo += float((await _writeoff(client, auth, h, 1))["value"])
         else:
             await _sell(client, auth, h, 1)
         await assert_settled(client, session, auth)

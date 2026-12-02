@@ -21,7 +21,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, StreamingRe
 
 from celerp.services.business_time import business_today
 from celerp.services.csv_export import csv_safe
-from celerp.services.money import round_money, to_decimal, to_float
+from celerp.services.money import round_money, to_decimal
 from ui.api_client import APIError
 from ui.components.shell import no_access_text
 from ui.components.table import fmt_money
@@ -192,15 +192,15 @@ def journal_totals(data: dict, currency: str | None = None, *,
     page's own furniture in between; sending them out of band refreshes the figures
     over the rows without either page having to rearrange itself around the swap.
     """
-    total_debit = to_float(data.get("total_debit", 0) or 0)
-    total_credit = to_float(data.get("total_credit", 0) or 0)
+    total_debit = to_decimal(data.get("total_debit") or 0)
+    total_credit = to_decimal(data.get("total_credit") or 0)
     extra: list = []
     if data.get("filtered"):
         extra.append(Span(filter_words or t("acct.filtered_totals"),
                           cls="val-chip val-chip--alert"))
         if clear_href:
             extra.append(A(t("acct.filter_clear"), href=safe_url(clear_href), cls="btn btn--ghost btn--sm"))
-    return totals_chips(total_debit, total_credit, abs(total_debit - total_credit) < 0.01,
+    return totals_chips(total_debit, total_credit, total_debit == total_credit,
                         currency, extra, id=JOURNAL_TOTALS_ID,
                         **({"hx_swap_oob": "true"} if oob else {}))
 

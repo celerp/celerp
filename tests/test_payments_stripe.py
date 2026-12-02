@@ -223,7 +223,7 @@ async def test_a_stripe_amount_the_books_cannot_hold_is_kept_among_the_unmatched
     assert await _pay_je_entities(session, _company_id(tok), eid) == []
     r = await client.get("/payments/unmatched", headers=_h(tok))
     assert [(p["reference"], p["amount"], p["currency"]) for p in r.json()["items"]] == [
-        ("pi_ugx_frac", 100000.5, "UGX")]
+        ("pi_ugx_frac", "100000.50", "UGX")]
 
 
 @pytest.mark.asyncio
@@ -963,9 +963,9 @@ async def test_unmatched_payments_are_listed_newest_first(client, session):
 
     assert r.status_code == 200
     assert r.json() == {"items": [
-        {"reference": "pi_new", "amount": 5000, "currency": "JPY", "company_id": "c-new", "company_name": None,
+        {"reference": "pi_new", "amount": "5000", "currency": "JPY", "company_id": "c-new", "company_name": None,
          "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None},
-        {"reference": "pi_old", "amount": 1070.0, "currency": "USD", "company_id": "c-old", "company_name": None,
+        {"reference": "pi_old", "amount": "1070.00", "currency": "USD", "company_id": "c-old", "company_name": None,
          "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25"},
     ], "refunds": []}
 

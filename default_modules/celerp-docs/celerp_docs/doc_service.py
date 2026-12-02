@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
-from celerp.services.money import money_total, to_decimal, to_float
+from celerp.services.money import money_text, money_total, to_decimal, to_float
 
 
 def _amt(v, currency: str | None) -> float:
@@ -240,7 +240,8 @@ def _woocommerce_commercial_fingerprint(order: dict) -> str:
             parts.append(to_decimal(li.get(field), tolerant=True) or 0)
     payload = {
         "currency": order.get("currency"),
-        "lines": sorted(((*k, *(to_float(money_total(v[f])) for f in ("quantity", "total", "total_tax")))
+        "lines": sorted(((*k, *(to_float(fingerprint_part) for fingerprint_part in
+                                (money_total(v[f]) for f in ("quantity", "total", "total_tax"))))
                          for k, v in lines.items())),
         "shipping": sorted(
             (str(x.get("method_id") or ""), str(x.get("method_title") or ""),
@@ -1182,7 +1183,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         if (
             wc_status in WOOCOMMERCE_ISSUED_STATUSES
             and order.get("date_paid")
-            and to_float(outstanding_balance(doc.state) or 0) > 0
+            and (outstanding_balance(doc.state) or 0) > 0
         ):
             if await find_event_by_idempotency(session, cid, f"{idem_key}:payment") is not None:
                 # WooCommerce's payment was already recorded once; a balance
@@ -1212,7 +1213,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             await apply_doc_payment(
                 session, cid, entity_id,
                 {
-                    "amount": to_float(outstanding_balance(doc.state)),
+                    "amount": money_text(outstanding_balance(doc.state), doc.state.get("currency")),
                     "payment_date": payment_date,
                     "currency": doc.state.get("currency"),
                     "method": order.get("payment_method") or "woocommerce",

@@ -1674,7 +1674,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
     total = _num(extraction.get("total"))
     lines_total = round_money(subtotal + to_decimal(tax), currency)
     if total is None:
-        total = to_float(lines_total)
+        total = money_text(lines_total, currency)
         warnings.append(t("ai.receipt_no_total"))
     elif line_items and abs(lines_total - to_decimal(total)) > Decimal(1).scaleb(-currency_dp(currency)):
         warnings.append(t(
@@ -1696,7 +1696,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
         "contact_id": contact_id,
         "issue_date": issue_date,
         "line_items": line_items,
-        "subtotal": to_float(subtotal),
+        "subtotal": money_text(subtotal, currency),
         "tax": tax,
         "total": total,
         "notes": notes,

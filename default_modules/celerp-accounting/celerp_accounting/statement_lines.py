@@ -23,7 +23,7 @@ from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
-from celerp.services.money import money_text, money_total, to_decimal, to_float
+from celerp.services.money import money_text, money_total, to_decimal
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -312,13 +312,13 @@ async def post_transfer(db: AsyncSession, *, company_id: uuid.UUID, actor_id, ba
     when = line.line_date
     if line.amount < 0:
         entries = await transfer_entries(db, company_id, bank, target, amount, when, rate=rate,
-                                         to_amount=None if other is None else float(other))
+                                         to_amount=other)
     else:
         if target.currency != bank.currency and other is None:
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_transfer_to_amount",
                                                                         currency=target.currency))
         entries = await transfer_entries(db, company_id, target, bank, other if other is not None else amount, when,
-                                         rate=rate, to_amount=to_float(amount))
+                                         rate=rate, to_amount=amount)
     je_id = await next_je_id(db, company_id, f"{_ENTRY_BASE['recon_transfer']}{line.id}")
     await post_entry(db, company_id=company_id, actor_id=actor_id, line=line, je_id=je_id, je_type="recon_transfer",
                      entries=entries, memo=line.description, entry_date=when, key=key)

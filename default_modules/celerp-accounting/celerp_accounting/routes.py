@@ -3142,7 +3142,7 @@ class TransferCreate(BaseModel):
 
 
 async def transfer_entries(session: AsyncSession, company_id: uuid.UUID, from_bank: BankAccount, to_bank: BankAccount,
-                           amount: Decimal, when: str, *, rate: float | None, to_amount: float | None,
+                           amount: Decimal, when: str, *, rate: float | None, to_amount: Decimal | float | None,
                            allocation: list[tuple[str | None, Decimal]] | None = None) -> list[dict]:
     """The lines of one transfer of ``amount`` (in the source account's currency) between two
     of the company's bank accounts, the one way ``POST /transfers`` and a statement line's

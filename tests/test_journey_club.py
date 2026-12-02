@@ -248,7 +248,7 @@ async def test_e2e1_spending_release_transfer_year_close_and_donor_statement(cli
         assert {fund: Decimal(str(v)) for fund, v in row["amounts"].items()} == {
             fund or "unrestricted": held[row["code"]] for fund, held in ledger.items() if held.get(row["code"])}
     net = {fund["id"]: fund["net_assets"] for fund in sheet["funds"]}
-    assert (net[f["R"]], net["unrestricted"], net[f["U1"]]) == (400.0, 600.0, 0.0)
+    assert (net[f["R"]], net["unrestricted"], net[f["U1"]]) == ("400.00", "600.00", "0.00")
 
 
 async def _holds(session, auth, fund) -> Decimal:

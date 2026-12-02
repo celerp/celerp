@@ -115,7 +115,7 @@ async def _books(client, w) -> dict:
     for which in ("a", "b"):
         for line in B.all_lines(await B.groups(client, w["co"], w[which]["id"], view="all")):
             lines[(which, line["description"])] = line["status"] != "unmatched"
-    return {"ledger": {l["code"]: (round(l["total_debit"], 2), round(l["total_credit"], 2)) for l in tb["lines"]},
+    return {"ledger": {l["code"]: (Decimal(l["total_debit"]), Decimal(l["total_credit"])) for l in tb["lines"]},
             "outstanding": Decimal(str(doc.get("amount_outstanding", doc.get("balance_due")))),
             "lines": lines}
 

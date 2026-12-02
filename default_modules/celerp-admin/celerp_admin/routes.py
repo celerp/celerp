@@ -41,7 +41,8 @@ from celerp.projections.engine import ProjectionEngine
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
-from celerp.services.money import money_total, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_text, money_total, to_decimal, to_float, to_stored_float
+from celerp.services.auto_je import company_currency
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -601,6 +602,7 @@ async def _check_unbalanced_jes(
         )
     )).scalars().all()
 
+    base = await company_currency(session, company_id)
     unbalanced = []
     for je in jes:
         state = je.state
@@ -612,9 +614,9 @@ async def _check_unbalanced_jes(
         if abs(total_debit - total_credit) >= Decimal("0.01"):
             unbalanced.append({
                 "entity_id": je.entity_id,
-                "total_debit": to_float(total_debit),
-                "total_credit": to_float(total_credit),
-                "diff": to_float(total_debit - total_credit),
+                "total_debit": money_text(total_debit, base),
+                "total_credit": money_text(total_credit, base),
+                "diff": money_text(total_debit - total_credit, base),
             })
     # Never auto-fix accounting data
     return {"check": "unbalanced_jes", "found": len(unbalanced), "fixed": 0, "auto_fixable": False, "details": unbalanced[:50],

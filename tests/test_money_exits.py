@@ -29,7 +29,8 @@ from shipped_sources import APP_ROOTS, shipped_sources
 _MONEY_DECIMALS = {"to_decimal", "money_total", "round_money", "document_line_amount", "require_line_amount",
                    "unit_price_from_total", "money_number", "document_discount_amount", "discount_from_inputs",
                    "received_share", "allocate_pro_rata", "split_to_base", "Decimal"}
-# Words that say a value is not money: a quantity, a rate or share, a count, a length or a time.
+# Words that say a value is not money: a quantity, a rate or share, a count, a length, a time or
+# a part of a fingerprint (hashed, never shown or stored as an amount).
 _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "percentage", "rate", "rates", "ratio",
               "share", "hours", "minutes", "seconds", "days", "months", "years", "time", "len", "count", "mm",
               "gb", "pieces", "width", "height", "dpi", "size", "step", "decimals", "dp", "page", "index", "idx",
@@ -37,7 +38,7 @@ _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "perc
               "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
               "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng",
               "counted", "cq", "onhand", "hand", "stock", "avail", "at", "expires", "mins", "tolerance", "scale", "dim",
-              "after", "every", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded"}
+              "after", "every", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded", "shortfall", "fingerprint"}
 _EXITS = {"float", "to_float", "round"}
 _NUMERIC_SCALE = max(CURRENCY_DP.values())
 
@@ -57,7 +58,20 @@ def _words(node: ast.AST) -> set[str]:
 
 
 def _not_money(node: ast.AST) -> bool:
+    """A value the code shows is not money: its words say so; arithmetic is not money when an
+    operand is not and none is a money.py figure (a quantity times to_decimal(price) is money)."""
+    if isinstance(node, ast.BinOp):
+        sides = (node.left, node.right)
+        return any(_not_money(side) for side in sides) and not any(_money_figure(side) for side in sides)
+    if isinstance(node, ast.Call) and _name(node) in _MONEY_DECIMALS and node.args:
+        return _not_money(node.args[0])
     return bool(_words(node) & _NOT_MONEY)
+
+
+def _money_figure(node: ast.AST) -> bool:
+    """A money.py figure read from money: to_decimal(price), money_total(amounts)."""
+    return isinstance(node, ast.Call) and _name(node) in _MONEY_DECIMALS and bool(node.args) \
+        and not _constant(node.args[0]) and not _not_money(node.args[0])
 
 
 def _name(call: ast.Call) -> str:
@@ -69,13 +83,13 @@ def _constant(node: ast.AST) -> bool:
 
 
 def _stored_read(node: ast.AST) -> bool:
-    """A value read back as it was stored or typed: a key, an item, an attribute or a regex group
-    of typed text, or one of those with a blank-to-zero fallback (``row.get("amount") or 0``),
+    """A value read back as it was stored or typed: a key, an item, an attribute, typed text or a
+    regex group of it, or one of those with a blank-to-zero fallback (``row.get("amount") or 0``),
     never a figure worked out."""
     if isinstance(node, ast.BoolOp):
         return all(_stored_read(v) or _constant(v) for v in node.values)
     if isinstance(node, ast.Call):
-        return isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "group")
+        return isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "group", "strip")
     return isinstance(node, (ast.Subscript, ast.Attribute, ast.Name))
 
 
@@ -122,12 +136,38 @@ def _decimal_names(scope: ast.AST, inherited: frozenset[str] = frozenset()) -> s
             return names
 
 
+
+# Calls that hand back the value they are given.
+_PASS_THROUGH = {"abs", "min", "max", "sum"}
+
+
+def _value_nodes(node: ast.AST):
+    """The nodes whose value ``node`` carries: never inside a money.py exit (its result is not a
+    Decimal), a subscript key or a method's arguments (they pick the value, they are not it), or
+    the arguments of any other function (what it hands back is its own value: a status, a
+    label, a flag)."""
+    todo = [node]
+    while todo:
+        n = todo.pop()
+        yield n
+        if isinstance(n, ast.Subscript):
+            todo.append(n.value)
+        elif isinstance(n, ast.Call):
+            name = _name(n)
+            if isinstance(n.func, ast.Attribute):
+                todo.append(n.func.value)
+            if name in _PASS_THROUGH or (isinstance(n.func, ast.Name) and name in _MONEY_DECIMALS):
+                todo.extend(n.args)
+        else:
+            todo.extend(ast.iter_child_nodes(n))
+
+
 def _is_decimal(node: ast.AST, names: set[str]) -> bool:
     """``node`` holds a money Decimal: a money.py figure (a constant or a value that is not money
     read as a Decimal is none) or a name bound to one."""
     return any((isinstance(n, ast.Call) and _name(n) in _MONEY_DECIMALS and bool(n.args)
                 and not _constant(n.args[0]) and not _not_money(n.args[0]))
-               or (isinstance(n, ast.Name) and n.id in names) for n in ast.walk(node))
+               or (isinstance(n, ast.Name) and n.id in names) for n in _value_nodes(node))
 
 
 def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:

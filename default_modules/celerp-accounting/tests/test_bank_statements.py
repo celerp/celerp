@@ -670,8 +670,8 @@ async def test_cash_withdrawal_goes_to_cash_account(client):
     line = B.all_lines(await B.groups(client, co, a["id"]))[0]
     r = await B.resolve(client, co, a["id"], decisions=[{"line_ids": [line["id"]], "kind": "cash"}])
     assert r.json()["results"][0]["ok"], r.text
-    assert (await B.bank_row(client, co["h"], cash["id"]))["balance"] == 200.0
-    assert (await B.bank_row(client, co["h"], till["id"]))["balance"] == 0.0
+    assert Decimal((await B.bank_row(client, co["h"], cash["id"]))["balance"]) == Decimal("200.0")
+    assert Decimal((await B.bank_row(client, co["h"], till["id"]))["balance"]) == Decimal("0.0")
 
 
 # ── Document payments ───────────────────────────────────────────────────────
@@ -858,7 +858,7 @@ async def test_set_opening_once_then_adjustment(client, session):
     je = await B.journal(session, co, adj)
     assert je["ts"].startswith("2026-01-01")
     bank_side = next(e for e in je["entries"] if e["account"] == bk["chart_account_code"])
-    assert bank_side["debit"] == 20.0
+    assert Decimal(bank_side["debit"]) == Decimal("20.0")
     assert (await B.journal(session, co, first))["status"] == "posted"
     await client.post("/accounting/period-lock", json={"lock_date": "2026-01-31"}, headers=co["h"])
     r = await client.put(url, json={"amount": 530.0, "date": "2026-01-01", "idempotency_key": B.key()}, headers=co["h"])

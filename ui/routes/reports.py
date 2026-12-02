@@ -22,7 +22,7 @@ from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
 from ui.components.encode import safe_url
-from celerp.services.money import to_float
+from celerp.services.money import to_decimal, to_float
 
 
 def _show_margin(request, settings: dict | None) -> bool:
@@ -535,7 +535,7 @@ def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: b
     total_rev = to_float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
     total_cost = to_float(data.get("total_cost", 0) or 0)
     gross_profit = to_float(data.get("gross_profit", 0) or 0)
-    is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
+    is_purchases = bool(to_decimal(data.get("total_spend") or 0) and not to_decimal(data.get("total_revenue") or 0))
 
     kpis = []
     if is_purchases:
@@ -625,7 +625,7 @@ def _sales_view_columns(group_by: str, is_purchases: bool = False, show_margin: 
 def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", currency: str | None = None, show_margin: bool = True) -> FT:
     raw_lines = data.get("lines", [])
     group_by = data.get("group_by", "")
-    is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
+    is_purchases = bool(to_decimal(data.get("total_spend") or 0) and not to_decimal(data.get("total_revenue") or 0))
 
     def _is_meaningful(l: dict) -> bool:
         if to_float(l.get("total", 0) or 0) != 0:

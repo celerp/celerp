@@ -89,7 +89,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_text, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -2705,7 +2705,7 @@ async def doc_email(session: AsyncSession, company_id, entity_id: str, state: di
     from celerp_docs.routes_share import send_pay_url, send_view_url
 
     doc_type = state.get("doc_type", "")
-    amount_due = to_float(outstanding_balance(state) or 0)
+    amount_due = outstanding_balance(state) or Decimal(0)
     # Emailing a document always shares it (an email with no viewable document is
     # pointless); send_view_url returns None only when no link can be minted (a
     # self-hosted instance with no relay). Pay button only while something is owed: it
@@ -3542,7 +3542,8 @@ async def credit_applications(session, company_id, invoices: dict[str, dict]) ->
             note = notes.get(note_id) or {}
             total = to_decimal(note.get("total"))
             if note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void") and total > 0:
-                out[doc_id].append((note, to_float(money_total(amount) / total)))
+                share = money_total(amount) / total
+                out[doc_id].append((note, to_float(share)))
     return out
 
 
@@ -9265,6 +9266,8 @@ async def get_list_summary(
     so the cards count the rows the page shows. The status filters are ignored: the cards split
     the filtered set by status. draft_count is never date-windowed, because the drafts view the
     card opens is not."""
+    from celerp.services import auto_je
+
     sort_date = _list_sort_date(await _company_tz(session, company_id))
     unsplit = _dc_replace(filters, status=None, exclude_status=None, all_issued=False, converted_to_type=None)
     base_where = _list_index_where(company_id, unsplit, sort_date)
@@ -9307,7 +9310,7 @@ async def get_list_summary(
         "total_count": total_count,
         "draft_count": draft_count,
         "all_issued_count": all_issued_count,
-        "total_value": to_float(money_total(values)),
+        "total_value": money_text(money_total(values), await auto_je.company_currency(session, company_id)),
         "converted_to_memo_count": converted_by_type.get("memo", 0),
         "converted_to_invoice_count": converted_by_type.get("invoice", 0),
         "count_by_status": count_by_status,
@@ -15269,7 +15272,7 @@ async def write_off_stock(
     await _emit_list(session, company_id, entity_id, "list.closed",
                      {"result": "written_off", "line_items": lines, "adjust_count": cycle + 1}, user)
     await session.commit()
-    return {"written_off": written_off, "skipped": skipped, "value": to_float(money_total(debits.values()))}
+    return {"written_off": written_off, "skipped": skipped, "value": money_text(money_total(debits.values()), currency)}
 
 
 @lists_router.post("/{entity_id}/undo-write-off", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Undo a write-off, voiding its entry and putting the stock back.")
