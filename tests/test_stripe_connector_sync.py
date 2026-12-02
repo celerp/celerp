@@ -72,6 +72,30 @@ async def test_stripe_connect_refuses_without_connect(stripe_company, real_engin
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "error.connector_other_company", r.text
 
 
+async def test_stripe_connect_refuses_while_another_company_takes_card_payments_there(stripe_company, real_engine):
+    """While card payments for another company of the installation go to the account, the card
+    says why before Turn on, and Turn on is refused naming that company, from the API and the
+    page alike, claiming nothing. With card payments for this company only, it turns on."""
+    from company_backup_support import company
+
+    co = stripe_company
+    other = await company(real_engine, co.user, "Harbour Studio", "harbour-marker")
+    co.relay.context["payment_companies"] = sorted([co.cid, str(other)])
+    page = html.unescape((await co.ui.get("/settings/connectors/stripe")).text)
+    assert "Harbour Studio" in page and "Turn on Stripe sync" in page
+    r = await co.api.post("/connectors/stripe/connect", headers=co.headers)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "connectors.account_shared" and detail["params"]["companies"] == "Harbour Studio"
+    r = await co.ui.post("/settings/connectors/stripe/connect", headers={"HX-Request": "true"})
+    assert detail["message"] in html.unescape(r.text), r.text
+    assert await config_of(co) is None
+
+    co.relay.context["payment_companies"] = [co.cid]
+    assert (await co.api.post("/connectors/stripe/connect", headers=co.headers)).status_code == 200
+    assert (await config_of(co)).first_sync_state == "pending"
+
+
 async def test_stripe_card_names_connected_account(stripe_company):
     co = stripe_company
     page = await co.ui.get("/settings/connectors/stripe")
