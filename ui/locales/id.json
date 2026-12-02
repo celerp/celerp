@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "Sinkronisasi pertama dengan {service}",
   "connectors.err_no_links_to_undo": "Tidak ada lagi tautan dari sinkronisasi pertama yang dapat dibatalkan.",
   "connectors.connect_lapsed": "Sinkronisasi dijeda: Celerp Connect telah berakhir. Perpanjang Connect untuk melanjutkan sinkronisasi dengan {service}; tidak ada data yang hilang.",
+  "connectors.account_shared": "Sinkronisasi {service} tidak dapat berjalan di perusahaan ini karena pembayaran kartu untuk {companies} juga masuk ke akun {service} ini. Sinkronisasi di sini akan mencatat uang tersebut di pembukuan perusahaan ini. Pembayaran kartu tetap berjalan untuk setiap perusahaan; sinkronisasi {service} hanya berfungsi jika hanya satu perusahaan yang menerima pembayaran kartu di akun tersebut.",
+  "connectors.another_company": "perusahaan lain",
   "connectors.flow_subscriptions": "Langganan",
   "connectors.flow_payouts": "Pencairan dana",
   "connectors.stripe_turn_on": "Aktifkan sinkronisasi Stripe",

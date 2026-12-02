@@ -1045,3 +1045,38 @@ async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
         assert await asked() == expected
         assert (await co.api.delete(url, headers=co.headers)).status_code == 200
         assert await asked() == ("notice" if notice_first else None)
+
+
+# ── Another company's card payments on the account ──────────────────────────
+
+async def test_another_companys_card_payments_keep_its_money_out_of_this_companys_books(
+        stripe_company, accounting_running, monkeypatch):
+    """Card payments for company B of the same installation go to the account company A syncs:
+    A's sync of balance moves and payouts refuses with the reason, naming B, and books nothing
+    of B's charge or the payout that sweeps it; the opening figure is refused with the same
+    reason. With card payments for A only, the same sync books them."""
+    from company_backup_support import company
+    from celerp.connectors.execution import ExecutionRefused
+
+    co = stripe_company
+    stripe_bank, operating = await _setup(co, monkeypatch)
+    other = await company(co.engine, co.user, "Harbour Studio", "harbour-marker")
+    co.relay.context["payment_companies"] = sorted([co.cid, str(other)])
+    co.relay.balance_transactions = [
+        {**balance_txn("txn_b", 4000, "2026-03-10T03:00:00"), "source": "pi_B", "payment_intent": "pi_B"}]
+    co.relay.add(payout("po_b", amount=4000, created="2026-03-12T03:00:00", arrival="2026-03-14T00:00:00"))
+
+    with pytest.raises(ExecutionRefused) as refused:
+        await sync(co, "journals")
+    assert refused.value.reason == "account_shared" and "Harbour Studio" in refused.value.detail
+    assert not co.relay.asked("/connectors/stripe/api")
+    assert await _balance(co, stripe_bank, TODAY) == 0 and await _balance(co, operating, TODAY) == 0
+    page = await co.ui.get("/settings/connectors/stripe")
+    assert "Harbour Studio" in html.unescape(page.text)  # on the sync history and the account
+    answer = (await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)).json()
+    assert answer["balances"] is None and "Harbour Studio" in answer["reason"]["message"]
+
+    co.relay.context["payment_companies"] = [co.cid]
+    result = await sync(co, "journals")
+    assert result.ok, result.errors
+    assert await _balance(co, operating, TODAY) == 40.0

@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "Primera sincronización de {service}",
   "connectors.err_no_links_to_undo": "No quedan vínculos de la primera sincronización que puedan deshacerse.",
   "connectors.connect_lapsed": "Sincronización en pausa: Celerp Connect ha caducado. Renueve Connect para reanudar la sincronización con {service}; no se ha perdido ningún dato.",
+  "connectors.account_shared": "La sincronización de {service} no puede ejecutarse en esta empresa porque los pagos con tarjeta de {companies} también llegan a esta cuenta de {service}. Sincronizar aquí registraría ese dinero en los libros de esta empresa. Los pagos con tarjeta siguen funcionando para todas las empresas; la sincronización de {service} solo funciona cuando una sola empresa recibe pagos con tarjeta en la cuenta.",
+  "connectors.another_company": "otra empresa",
   "connectors.flow_subscriptions": "Suscripciones",
   "connectors.flow_payouts": "Transferencias a cuenta bancaria",
   "connectors.stripe_turn_on": "Activar la sincronización con Stripe",

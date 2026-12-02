@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "Lần đồng bộ đầu tiên với {service}",
   "connectors.err_no_links_to_undo": "Không còn liên kết nào từ lần đồng bộ đầu tiên để hoàn tác.",
   "connectors.connect_lapsed": "Đã tạm dừng đồng bộ: Celerp Connect đã hết hạn. Gia hạn Connect để tiếp tục đồng bộ với {service}; không có dữ liệu nào bị mất.",
+  "connectors.account_shared": "Không thể chạy đồng bộ {service} trong công ty này vì các khoản thanh toán bằng thẻ của {companies} cũng chuyển vào tài khoản {service} này. Đồng bộ tại đây sẽ ghi số tiền đó vào sổ sách của công ty này. Thanh toán bằng thẻ vẫn hoạt động cho mọi công ty; đồng bộ {service} chỉ hoạt động khi chỉ một công ty nhận thanh toán bằng thẻ trên tài khoản.",
+  "connectors.another_company": "một công ty khác",
   "connectors.flow_subscriptions": "Gói đăng ký",
   "connectors.flow_payouts": "Chuyển tiền thanh toán",
   "connectors.stripe_turn_on": "Bật đồng bộ Stripe",

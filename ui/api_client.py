@@ -4428,7 +4428,7 @@ async def store_connector_credentials(
 
 async def stripe_account(token: str) -> dict | None:
     """GET /connectors/stripe/account - the Stripe account connected for card payments
-    ({"account", "name"}), None when none is connected."""
+    ({"account", "name", "shared"}), None when none is connected."""
     async with _api_client(token) as c:
         r = await c.get("/connectors/stripe/account")
     if r.status_code == 404:

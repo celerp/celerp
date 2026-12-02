@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "{service} の初回同期",
   "connectors.err_no_links_to_undo": "取り消せる初回同期の連携が残っていません。",
   "connectors.connect_lapsed": "同期を一時停止しました。Celerp Connect の有効期限が切れています。Connect を更新すると {service} との同期を再開できます。データは失われていません。",
+  "connectors.account_shared": "{companies} のカード決済もこの {service} アカウントに入金されるため、この会社では {service} 同期を実行できません。ここで同期すると、その金額がこの会社の帳簿に記録されてしまいます。カード決済はすべての会社で引き続き利用できます。{service} 同期は、1 社だけがこのアカウントでカード決済を受け付けている場合にのみ利用できます。",
+  "connectors.another_company": "別の会社",
   "connectors.flow_subscriptions": "サブスクリプション",
   "connectors.flow_payouts": "Stripeから銀行口座への振込",
   "connectors.stripe_turn_on": "Stripe同期を有効にする",

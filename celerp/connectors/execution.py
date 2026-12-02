@@ -87,14 +87,16 @@ REFUSALS = {
     "first_sync_not_started": "park",
     "products_need_attention": "park",
     "store_changed": "park",
+    "account_shared": "park",
     "first_sync_not_finished": "retry",
     "not_connected": "retry",
     "relay_unavailable": "retry",
     "store_unchecked": "retry",
 }
-# The refusals the store check gives: the store is not the one the records came from, or
-# it could not be asked.
-STORE_REFUSALS = ("store_changed", "store_unchecked")
+# The refusals a sync records on each entity's sync history, so the person sees why: the
+# store is not the one the records came from, or it could not be asked; card payments for
+# another company go to the account (relay_token.AccountShared).
+SHOWN_REFUSALS = ("store_changed", "store_unchecked", "account_shared")
 # Work a person starts that reaches the store: once it has proved the store, the connection's
 # deferred work waiting for a retry time or parked is due (resume_reruns).
 PERSON_PURPOSES = ("first_sync", "manual_sync", "item_publish")
@@ -1031,6 +1033,8 @@ async def _credentials(ex: Execution):
             ctx = await relay_token.fetch_context(ex.company_id, ex.connector)
     except relay_token.RelayUnavailable as exc:
         raise ExecutionRefused("relay_unavailable") from exc
+    except relay_token.AccountShared as exc:
+        raise ExecutionRefused("account_shared", str(exc)) from exc
     if ctx is None:  # no relay session, or the relay holds no connection: nothing can reach the store
         raise ExecutionRefused("not_connected")
     return ctx

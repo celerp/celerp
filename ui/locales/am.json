@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "ከ{service} ጋር የመጀመሪያ ማመሳሰል",
   "connectors.err_no_links_to_undo": "ለመቀልበስ የሚቻል የመጀመሪያው ማመሳሰል አገናኝ አልቀረም።",
   "connectors.connect_lapsed": "ማመሳሰል ለጊዜው ቆሟል፦ Celerp Connect አብቅቷል። ከ{service} ጋር ማመሳሰልን ለመቀጠል Connect ያድሱ፤ ምንም ውሂብ አልጠፋም።",
+  "connectors.account_shared": "ለ{companies} የካርድ ክፍያዎችም ወደዚህ የ{service} መለያ ስለሚገቡ የ{service} ማመሳሰል በዚህ ኩባንያ ውስጥ ሊሰራ አይችልም። እዚህ ማመሳሰል ያንን ገንዘብ በዚህ ኩባንያ መዛግብት ውስጥ ይመዘግባል። የካርድ ክፍያዎች ለሁሉም ኩባንያዎች መስራታቸውን ይቀጥላሉ፤ የ{service} ማመሳሰል የሚሰራው በመለያው ላይ የካርድ ክፍያዎችን የሚቀበል አንድ ኩባንያ ብቻ ሲኖር ነው።",
+  "connectors.another_company": "ሌላ ኩባንያ",
   "connectors.flow_subscriptions": "የደንበኝነት ምዝገባዎች",
   "connectors.flow_payouts": "ወደ ባንክ የሚተላለፉ ክፍያዎች",
   "connectors.stripe_turn_on": "የStripe ማመሳሰልን ያብሩ",

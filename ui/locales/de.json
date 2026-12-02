@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "Erste Synchronisierung mit {service}",
   "connectors.err_no_links_to_undo": "Es sind keine Verknüpfungen aus der ersten Synchronisierung mehr vorhanden, die rückgängig gemacht werden können.",
   "connectors.connect_lapsed": "Synchronisierung pausiert: Celerp Connect ist abgelaufen. Verlängern Sie Connect, um die Synchronisierung mit {service} fortzusetzen. Es gehen keine Daten verloren.",
+  "connectors.account_shared": "Die {service}-Synchronisierung kann in diesem Unternehmen nicht laufen, weil Kartenzahlungen für {companies} ebenfalls auf dieses {service}-Konto gehen. Eine Synchronisierung hier würde dieses Geld in den Büchern dieses Unternehmens erfassen. Kartenzahlungen funktionieren für alle Unternehmen weiter; die {service}-Synchronisierung funktioniert nur, wenn ein einziges Unternehmen Kartenzahlungen auf dem Konto annimmt.",
+  "connectors.another_company": "ein anderes Unternehmen",
   "connectors.flow_subscriptions": "Abonnements",
   "connectors.flow_payouts": "Auszahlungen",
   "connectors.stripe_turn_on": "Stripe-Synchronisierung aktivieren",

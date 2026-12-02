@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "المزامنة الأولى مع {service}",
   "connectors.err_no_links_to_undo": "لم تتبقَّ روابط من المزامنة الأولى يمكن التراجع عنها.",
   "connectors.connect_lapsed": "توقفت المزامنة مؤقتًا: انتهى اشتراك Celerp Connect. جدّد Connect لاستئناف المزامنة مع {service}؛ لم تُفقد أي بيانات.",
+  "connectors.account_shared": "لا يمكن تشغيل مزامنة {service} في هذه الشركة لأن مدفوعات البطاقات الخاصة بـ {companies} تذهب أيضًا إلى حساب {service} هذا. المزامنة هنا ستسجل تلك الأموال في دفاتر هذه الشركة. تستمر مدفوعات البطاقات في العمل لكل الشركات؛ ولا تعمل مزامنة {service} إلا عندما تستقبل شركة واحدة فقط مدفوعات البطاقات على الحساب.",
+  "connectors.another_company": "شركة أخرى",
   "connectors.flow_subscriptions": "الاشتراكات",
   "connectors.flow_payouts": "التحويلات إلى الحسابات المصرفية",
   "connectors.stripe_turn_on": "تفعيل مزامنة Stripe",

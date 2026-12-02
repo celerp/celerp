@@ -302,14 +302,16 @@ async def stripe_opening_balance(company_id: str) -> dict:
     when an entry's amount in its currency is unknown) and amount: the opening figure that
     makes the books equal Stripe from that date on, counting what the bank already holds
     (None when books is). ``balances`` is None when Stripe cannot say, with ``read`` and its
-    ``reason`` (balance_reading) when Stripe's history back to that date is still being read; with no
+    ``reason`` (balance_reading) when Stripe's history back to that date is still being read,
+    and with the ``reason`` (relay_token.account_shared) while card payments for another
+    company go to the account; with no
     opening balance date there is nothing to compare, so none."""
     from datetime import timedelta
     from decimal import Decimal
 
     import httpx
 
-    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.relay_token import RelayUnavailable, account_context, account_shared
     from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
     from celerp.db import SessionLocal
     from celerp.models.company import Company
@@ -335,8 +337,13 @@ async def stripe_opening_balance(company_id: str) -> dict:
         day = (start.date() - timedelta(days=1)).isoformat()
         bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
         try:
+            account = await account_context("stripe")
+            # The account's balance holds every company's card payments, so it is no
+            # company's opening figure while another company takes them there.
+            if (shared := await account_shared(str(cid), "stripe", account or {})) is not None:
+                return {"date": day, "balances": None, "reason": shared}
             held = await balance_at(start)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, RelayUnavailable):
             return {"date": day, "balances": None}
         except BalanceReadUnfinished as e:
             return {"date": day, "balances": None, "read": e.read, "reason": balance_reading(day, e.read)}

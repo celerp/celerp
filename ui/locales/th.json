@@ -6649,6 +6649,8 @@
   "connectors.first_sync_batch": "การซิงค์ครั้งแรกกับ {service}",
   "connectors.err_no_links_to_undo": "ไม่มีการเชื่อมโยงจากการซิงค์ครั้งแรกเหลือให้ยกเลิก",
   "connectors.connect_lapsed": "หยุดการซิงค์ชั่วคราว: Celerp Connect หมดอายุ โปรดต่ออายุ Connect เพื่อกลับมาซิงค์กับ {service} โดยข้อมูลไม่สูญหาย",
+  "connectors.account_shared": "การซิงค์ {service} ทำงานในบริษัทนี้ไม่ได้ เพราะการชำระเงินด้วยบัตรของ {companies} เข้าบัญชี {service} นี้ด้วย การซิงค์ที่นี่จะบันทึกเงินนั้นลงในบัญชีของบริษัทนี้ การชำระเงินด้วยบัตรยังใช้ได้ตามปกติสำหรับทุกบริษัท การซิงค์ {service} จะทำงานได้เมื่อมีเพียงบริษัทเดียวที่รับชำระเงินด้วยบัตรในบัญชีนั้น",
+  "connectors.another_company": "บริษัทอื่น",
   "connectors.flow_subscriptions": "การสมัครสมาชิก",
   "connectors.flow_payouts": "การโอนเงินออกจาก Stripe",
   "connectors.stripe_turn_on": "เปิดการซิงค์ Stripe",

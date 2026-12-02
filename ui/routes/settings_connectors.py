@@ -844,8 +844,9 @@ def _connector_detail_body(
 
 async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
     """The Stripe account Stripe sync uses, read from the relay at each render, and whether
-    sync can be turned on for it. With none connected, how to connect one on the Payments
-    page; when the relay cannot say, its reason."""
+    sync can be turned on for it. While card payments for another company go to the account,
+    why sync cannot run here (Turn on still answers with that reason). With none connected,
+    how to connect one on the Payments page; when the relay cannot say, its reason."""
     from ui.api_client import APIError, stripe_account
 
     try:
@@ -859,8 +860,10 @@ async def _stripe_account(token: str, lang: str) -> tuple[FT, bool]:
             cls="connector-stripe-account",
         ), False
     name = account.get("name") or t("connectors.stripe_name_unavailable", lang)
+    shared = account.get("shared")
     return Div(
         P(t("connectors.stripe_uses_account", lang, name=name, account=account.get("account") or "")),
+        P(refusal_text(shared), cls="flash flash--warning") if shared else Span(),
         P(t("connectors.stripe_switch_hint", lang), cls="settings-hint"),
         cls="connector-stripe-account",
     ), True

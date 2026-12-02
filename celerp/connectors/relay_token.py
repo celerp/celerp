@@ -24,6 +24,40 @@ class ConnectRequired(KeyedRefusal):
     """Celerp Connect has ended, so the relay no longer serves this connector's credentials."""
 
 
+class AccountShared(KeyedRefusal):
+    """Card payments for another company of the installation go to the account this
+    connection syncs, so syncing it here would book that company's money in this one."""
+
+
+async def account_shared(company_id: str, connector_name: str, account: dict) -> dict | None:
+    """The refusal for syncing ``account`` (the relay's context) in ``company_id`` while the
+    relay names another company of the installation that takes card payments on it
+    (``payment_companies``), naming each one this installation knows; None when there is none."""
+    import uuid
+
+    import sqlalchemy as sa
+
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.registry import service_name
+    from celerp.db import get_session_ctx
+    from celerp.models.company import Company
+
+    others = [c for c in account.get("payment_companies") or () if c != str(company_id)]
+    if not others:
+        return None
+    ids = []
+    for other in others:
+        try:
+            ids.append(uuid.UUID(other))
+        except ValueError:
+            pass
+    async with get_session_ctx() as session:
+        names = (await session.scalars(sa.select(Company.name).where(Company.id.in_(ids))
+                                       .order_by(Company.name))).all() if ids else []
+    return catalog_refusal("connectors.account_shared", service=service_name(connector_name),
+                           companies=", ".join(names) or catalog_refusal("connectors.another_company"))
+
+
 # Connectors a person connects with their own store key held on the relay; their
 # syncing pauses while Connect has ended.
 _CONNECT_PAUSES = frozenset({"woocommerce", "stripe"})
@@ -193,6 +227,8 @@ async def fetch_context(
         return None
     if connector_name in _CONNECT_PAUSES:
         await _note_connect(company_id, connector_name, lapsed=False)
+    if (shared := await account_shared(company_id, connector_name, data)) is not None:
+        raise AccountShared.of(shared)
 
     return ConnectorContext(
         company_id=company_id,

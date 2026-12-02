@@ -661,16 +661,20 @@ async def store_credentials(
 
 @router.get("/stripe/account", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe account connected for card payments, which Stripe sync uses.")
 async def stripe_account(
+    company_id: Annotated[str, Depends(get_current_company_id)],
     _: None = require_permission("manage_integrations"),
 ) -> dict:
     """The Stripe account the relay holds for card payments: its id and, when Stripe could
-    say it now, its name. 404 when no Stripe account is connected."""
-    from celerp.connectors.relay_token import account_context
+    say it now, its name; ``shared`` is why Stripe sync cannot run in this company while
+    card payments for another company go to the account (relay_token.account_shared), else
+    None. 404 when no Stripe account is connected."""
+    from celerp.connectors.relay_token import account_context, account_shared
 
     account = await _relay_answer(account_context("stripe"))
     if account is None:
         raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
-    return {"account": account.get("store_handle"), "name": account.get("display_name")}
+    return {"account": account.get("store_handle"), "name": account.get("display_name"),
+            "shared": await account_shared(company_id, "stripe", account)}
 
 
 @router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance at the start of the first import day beside the books, with the opening figure that makes them agree.")
@@ -696,14 +700,17 @@ async def connect_stripe(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Claim Stripe sync for this company. The relay holds the Stripe account connected for
-    card payments; with none, or with Connect ended, nothing is claimed. Turning it on
+    card payments; with none, with Connect ended, or while card payments for another company
+    go to it (relay_token.account_shared), nothing is claimed. Turning it on
     imports nothing: the first sync waits for the person to start it."""
     from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
-    from celerp.connectors.relay_token import account_context
+    from celerp.connectors.relay_token import account_context, account_shared
 
     account = await _relay_answer(account_context("stripe"))
     if account is None:
         raise HTTPException(status_code=404, detail=t("connectors.stripe_connect_intro"))
+    if (shared := await account_shared(company_id, "stripe", account)) is not None:
+        raise HTTPException(status_code=409, detail=shared)
     try:
         await claim_connector_ownership(session, company_id, "stripe", default_sync_frequency="manual")
     except ConnectorOwnershipError as exc:

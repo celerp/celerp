@@ -6739,6 +6739,8 @@
   "connectors.first_sync_batch": "{service} first sync",
   "connectors.err_no_links_to_undo": "There are no first sync links left to undo.",
   "connectors.connect_lapsed": "Sync paused: Celerp Connect has ended. Renew Connect to resume {service} syncing; nothing is lost.",
+  "connectors.account_shared": "{service} sync can't run in this company because card payments for {companies} also go to this {service} account. Syncing here would record that money in this company's books. Card payments keep working for every company; {service} sync works only when one company takes card payments on the account.",
+  "connectors.another_company": "another company",
   "connectors.flow_subscriptions": "Subscriptions",
   "connectors.flow_payouts": "Payouts",
   "connectors.stripe_turn_on": "Turn on Stripe sync",

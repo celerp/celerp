@@ -570,16 +570,16 @@ async def _record_refusal(company_id, connector_name: str, result: SyncResult) -
 
 @contextlib.asynccontextmanager
 async def _sync_execution(connector, company_id, purpose: str, resources: list[str], entities: list[str]):
-    """The execution a sync runs in. When the store is not the one the company's records
-    came from, the refusal is recorded on each entity's sync history in the store check's
-    own words, so the person sees why, and reaches the caller."""
-    from celerp.connectors.execution import STORE_REFUSALS, ExecutionRefused, connector_execution
+    """The execution a sync runs in. A refusal the person must act on (SHOWN_REFUSALS) is
+    recorded on each entity's sync history in its own words, so the person sees why, and
+    reaches the caller."""
+    from celerp.connectors.execution import SHOWN_REFUSALS, ExecutionRefused, connector_execution
 
     try:
         async with connector_execution(company_id, connector, purpose, resources) as ex:
             yield ex
     except ExecutionRefused as exc:
-        if exc.reason in STORE_REFUSALS:
+        if exc.reason in SHOWN_REFUSALS:
             for entity in entities:
                 await record_refused_run(company_id, connector.name, entity, exc)
         raise
