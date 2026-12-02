@@ -23,26 +23,22 @@ from fasthtml.common import (
 
 from celerp.output.branding import BRAND_TEXT as _BRAND_LABEL, brand_url as _brand_url
 from celerp.output.document_context import prepare_document_output
+from celerp.output.layout import doc_title, printed, tax_row_label, withheld_amounts
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
-from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
+from celerp.services.list_behavior import DEFAULT_LIST_TYPE, SUPPLIER_DOC_TYPES
 from celerp.services.money import document_line_amount, to_decimal
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
-from celerp.tax_regimes import country_name
+from celerp.tax_regimes import country_name, tax_summary
 from ui.components.encode import safe_url, to_markup
 
 EMPTY = "--"
 
 # Doc types that show pieces/weight measure sub-lines (the invoice layout).
 INVOICE_LAYOUT_DOC_TYPES: frozenset[str] = frozenset({"invoice", "memo", "list"})
-# A list prints under its own type's name; its doc_type stays "list" because the layout
-# branches read it. A shipping document keeps its paper names (Delivery Note, Commercial Invoice).
-LIST_PRINT_TITLES: dict[str, str] = {list_type: b.label for list_type, b in LIST_BEHAVIOR.items()}
-# What a list's contact is on paper; any other list type keeps "Bill To". The print template is
-# English (ENH-008 translates it), so this is the English string of the detail page's label
-# (documents.party_quote_to).
-LIST_PARTY_LABELS: dict[str, str] = {"quotation": "Quote to"}
+# What a list's contact is on paper; any other list type keeps "Bill To".
+LIST_PARTY_LABEL_KEYS: dict[str, str] = {"quotation": "documents.party_quote_to"}
 # Stock lists with no customer: they print no customer block.
 LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
 
@@ -250,7 +246,7 @@ body { font-family: Arial, sans-serif; font-size: 10pt; color: #111; background:
 """
 
 
-def _doc_footer(import_url: str | None, import_from_page: bool = False):
+def _doc_footer(tr, import_url: str | None, import_from_page: bool = False):
     """One footer format everywhere: brand left, pipe, import link right.
     The import link is only rendered when the document's share link is live,
     so a printed or PDF'd copy never carries a URL that 404s. On the share
@@ -262,13 +258,13 @@ def _doc_footer(import_url: str | None, import_from_page: bool = False):
     return Div(
         brand,
         Span("|", cls="dp-footer__sep"),
-        A("Import into Celerp", href=safe_url(import_url), id="dp-import"),
+        A(tr("print.import_into_celerp"), href=safe_url(import_url), id="dp-import"),
         Script(_IMPORT_FROM_PAGE_JS) if import_from_page else None,
         cls="dp-footer",
     )
 
 
-def _pay_bar(pay_url: str | None, doc: dict, currency: str):
+def _pay_bar(tr, pay_url: str | None, doc: dict, currency: str):
     """Screen-only bar above the letterhead: amount due + a Pay button.
     Rendered only while the document awaits payment and something is
     outstanding, so a paid or void invoice's share link reverts to a plain
@@ -280,8 +276,8 @@ def _pay_bar(pay_url: str | None, doc: dict, currency: str):
         return None
     amount = fmt_money(outstanding, currency)
     return Div(
-        Span("Amount due ", Strong(amount)),
-        A(f"Pay {amount} now", href=safe_url(pay_url), cls="dp-paybar__btn"),
+        Span(tr("print.amount_due"), " ", Strong(amount)),
+        A(tr("print.pay_now", amount=amount), href=safe_url(pay_url), cls="dp-paybar__btn"),
         cls="dp-paybar",
     )
 
@@ -307,6 +303,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     only meaningful for shipping documents; passing it for anything else raises.
     """
     doc = prepare_document_output(doc)
+    tr = printed(doc)
     entity_id = doc.get("id") or doc.get("entity_id") or ""
     doc_type = doc.get("doc_type", "")
     # A list stored before list types existed is a quotation, as everywhere else; "quote" is the
@@ -323,11 +320,9 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     source_doc_refs = [s.split(":", 1)[1] if ":" in s else s
                        for s in (doc.get("source_docs") or []) if s]
     if ship_layout:
-        title = "Delivery Note" if ship_layout == "delivery_note" else "Commercial Invoice"
-    elif list_type in LIST_PRINT_TITLES:
-        title = LIST_PRINT_TITLES[list_type]
+        title = tr("settings_sales.doc_type_shipping_doc" if ship_layout == "delivery_note" else "print.commercial_invoice")
     else:
-        title = doc_type.replace("_", " ").title() if doc_type else "Document"
+        title = doc_title({**doc, "list_type": list_type})
     issue_date = (doc.get("issue_date") or "")[:10]
     due_date = (doc.get("due_date") or "")[:10]
     reference = str(doc.get("reference") or "")
@@ -373,7 +368,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
 
     # Identifier column: barcode (never truncated - it verifies the physical
     # piece) optionally stacked over the SKU, per the company setting.
-    _ident_header = {"sku": "SKU", "barcode": "Barcode", "barcode_sku": "Barcode / SKU"}.get(line_identifier, "SKU")
+    _ident_header = tr({"barcode": "th.barcode", "barcode_sku": "print.barcode_sku"}.get(line_identifier, "th.sku"))
 
     def _ident_cell(li: dict):
         primary, secondary = _line_identifier(li, line_identifier)
@@ -430,11 +425,13 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                     Td(_line_amount(li) if float(price or 0) else "", cls="r"),
                 ))
         if ship_layout == "delivery_note":
-            headers = Tr(Th(_ident_header), Th("Description"), Th("Net Weight", cls="r"), Th("Qty", cls="r"))
+            headers = Tr(Th(_ident_header), Th(tr("th.description")), Th(tr("field.label.weight"), cls="r"),
+                         Th(tr("th.qty"), cls="r"))
         else:
-            headers = Tr(Th(_ident_header), Th("Description"), Th("HS Code"), Th("Country of Origin"),
-                         Th("Qty", cls="r"), Th("Net Wt", cls="r"),
-                         Th("Gross Wt", cls="r"), Th("Unit Value", cls="r"), Th("Total Value", cls="r"))
+            headers = Tr(Th(_ident_header), Th(tr("th.description")), Th(tr("th.hs_code")),
+                         Th(tr("field.label.country_of_origin")), Th(tr("th.qty"), cls="r"), Th(tr("print.net_wt"), cls="r"),
+                         Th(tr("print.gross_wt"), cls="r"), Th(tr("print.unit_value"), cls="r"),
+                         Th(tr("print.total_value"), cls="r"))
     else:
         for li in line_items:
             qty = li.get("quantity") or li.get("qty") or 0
@@ -449,7 +446,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             if doc_type in INVOICE_LAYOUT_DOC_TYPES:
                 _desc_parts += [P(_ln, style=_ls) for _ln in measure_sublines(li, unit_map=_print_umap)]
             if li.get("hs_code"):
-                _desc_parts.append(P(f"- HS Code: {li['hs_code']}", style=_ls))
+                _desc_parts.append(P(f"- {tr('th.hs_code')}: {li['hs_code']}", style=_ls))
             rows.append(Tr(
                 _ident_cell(li),
                 Td(Div(*_desc_parts)),
@@ -460,9 +457,9 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             ))
 
         headers = Tr(
-            Th(_ident_header), Th("Description"), Th("Qty", cls="r"), Th("Unit Price", cls="r"),
-            *([] if not has_disc else [Th("Disc%", cls="r")]),
-            Th("Amount", cls="r"),
+            Th(_ident_header), Th(tr("th.description")), Th(tr("th.qty"), cls="r"), Th(tr("th.unit_price"), cls="r"),
+            *([] if not has_disc else [Th(tr("print.disc_pct"), cls="r")]),
+            Th(tr("label.amount"), cls="r"),
         )
 
     subtotal = doc.get("subtotal") or 0
@@ -486,17 +483,17 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         declared = None if None in _amounts else sum(_amounts, Decimal(0))
         _total_gross = str(doc.get("gross_weight") or "").strip() or _weight_total("gross_weight", "gross_weight_unit")
         _totals_cells = [
-            ("Total Packages", str(doc.get("package_count") or "")),
-            ("Total Net Weight", _weight_total("weight", "weight_unit")),
-            ("Total Gross Weight", _total_gross),
-            (f"Total Declared Value ({currency})", "" if declared is None else _money(declared)),
+            (tr("print.total_packages"), str(doc.get("package_count") or "")),
+            (tr("print.total_net_weight"), _weight_total("weight", "weight_unit")),
+            (tr("print.total_gross_weight"), _total_gross),
+            (f"{tr('doc.total_declared_value')} ({currency})", "" if declared is None else _money(declared)),
         ]
         totals_section = Table(Tr(*[
             Td(Span(lbl, cls="lbl"), Div(val or " ", cls="val"))
             for lbl, val in _totals_cells
         ]), cls="dp-fx dp-fx--totals")
     else:
-        totals_rows = [Tr(Td("Subtotal", cls="label"), Td(_money(subtotal), cls="amount"))]
+        totals_rows = [Tr(Td(tr("label.subtotal"), cls="label"), Td(_money(subtotal), cls="amount"))]
         # Header (whole-document) discount, when set. grand_total/total already reflects it.
         _disc_amt = list_totals["discount_amount"] if list_totals else float(doc.get("discount_amount") or 0)
         _disc_raw = float(doc.get("discount") or 0)
@@ -504,14 +501,21 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         if not list_totals and not _disc_amt and _disc_raw:
             _disc_amt = subtotal * _disc_raw / 100 if _disc_type == "percentage" else _disc_raw
         if _disc_amt > 0.005:
-            _dlabel = f"Discount ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw else "Discount"
+            _dlabel = (f"{tr('label.discount')} ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw
+                       else tr("label.discount"))
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
-        if float(tax_total or 0):
-            totals_rows.append(Tr(Td("Tax", cls="label"), Td(_money(tax_total), cls="amount")))
+        for tax_row in tax_summary({**doc, "tax_amount": tax_total}):
+            totals_rows.append(Tr(Td(tax_row_label(tax_row, doc.get("document_language")), cls="label"),
+                                  Td(_money(tax_row["amount"]), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.
         if float(doc.get("shipping") or 0):
-            totals_rows.append(Tr(Td("Shipping", cls="label"), Td(_money(doc["shipping"]), cls="amount")))
-        totals_rows.append(Tr(Td("Total", cls="label"), Td(_money(grand_total), cls="amount"), cls="grand"))
+            totals_rows.append(Tr(Td(tr("field.shipping"), cls="label"), Td(_money(doc["shipping"]), cls="amount")))
+        totals_rows.append(Tr(Td(tr("label.total"), cls="label"), Td(_money(grand_total), cls="amount"), cls="grand"))
+        if withheld := withheld_amounts(doc, float(grand_total or 0)):
+            totals_rows.append(Tr(Td(tr("documents.withheld"), cls="label"),
+                                  Td(f"-{_money(withheld['withheld'])}", cls="amount")))
+            totals_rows.append(Tr(Td(tr("documents.amount_payable"), cls="label"),
+                                  Td(_money(withheld["payable"]), cls="amount")))
         totals_section = Div(Table(*totals_rows), cls="dp-totals")
 
     is_purchasing = doc_type in SUPPLIER_DOC_TYPES
@@ -533,8 +537,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         return Div(
             P(intro),
             Div(
-                *[Div(Span(_lbl + ":"), Span(cls="line"))
-                  for _lbl in ("Name", "Signature", "Date")],
+                *[Div(Span(tr(_key) + ":"), Span(cls="line"))
+                  for _key in ("label.name", "field.signature", "th.date")],
                 cls="dp-sign-v",
             ),
             cls="dp-declaration",
@@ -547,7 +551,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         _exporter = Div(
             P(company_name, style="font-weight:600;"),
             P(company_address) if company_address else None,
-            P(f"Tax ID: {company_tax_id}") if company_tax_id else None,
+            P(f"{tr('label.tax_id')}: {company_tax_id}") if company_tax_id else None,
             P(company_phone) if company_phone else None,
         )
         _deliver_addr = ship_to_address or contact_address
@@ -556,42 +560,42 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             P(shipping_person) if shipping_person else None,
             P(shipping_attn) if shipping_attn else None,
             P(_deliver_addr) if _deliver_addr else None,
-            P(f"Tax ID: {contact_tax_id}") if contact_tax_id else None,
+            P(f"{tr('label.tax_id')}: {contact_tax_id}") if contact_tax_id else None,
         )
         # Country of manufacture: one uniform line origin reads directly; mixed
         # origins defer to the per-line column (never a guessed single country).
         _origins = {li.get("country_of_origin") for li in line_items if li.get("country_of_origin")}
-        _manufacture = next(iter(_origins)) if len(_origins) == 1 else ("See line items" if _origins else "")
+        _manufacture = next(iter(_origins)) if len(_origins) == 1 else (tr("print.see_line_items") if _origins else "")
         _refs = " / ".join(x for x in (doc_number, *source_doc_refs) if x)
         _carrier_awb = " / ".join(x for x in (doc.get("carrier") or "", doc.get("tracking") or "") if x)
         shipmeta_section = Table(
-            Tr(_fx("Date of Export", issue_date), _fx("Export References (order no., invoice no.)", _refs)),
-            Tr(_fx("Shipper / Exporter", _exporter), _fx("Recipient / Consignee", _recipient)),
+            Tr(_fx(tr("print.date_of_export"), issue_date), _fx(tr("print.export_references"), _refs)),
+            Tr(_fx(tr("print.shipper_exporter"), _exporter), _fx(tr("print.recipient_consignee"), _recipient)),
             Tr(Td(Table(
-                    Tr(_fx("Country of Export", doc.get("country_of_export") or "")),
-                    Tr(_fx("Country of Manufacture", _manufacture)),
-                    Tr(_fx("Country of Ultimate Destination", doc.get("country_of_destination") or "")),
+                    Tr(_fx(tr("doc.country_of_export"), doc.get("country_of_export") or "")),
+                    Tr(_fx(tr("print.country_of_manufacture"), _manufacture)),
+                    Tr(_fx(tr("doc.country_of_destination"), doc.get("country_of_destination") or "")),
                     cls="dp-fx dp-fx--inner"),
                   cls="dp-fx-nest"),
-               _fx("Importer - if other than recipient", doc.get("importer") or "")),
-            Tr(_fx("Carrier / Air Waybill No.", _carrier_awb), _fx("Currency", currency)),
-            Tr(_fx("Incoterms", doc.get("incoterms") or ""),
-               _fx("Reason for Export", REASON_EXPORT_LABELS.get(doc.get("reason_for_export") or "", ""))),
+               _fx(tr("print.importer_other"), doc.get("importer") or "")),
+            Tr(_fx(tr("print.carrier_awb"), _carrier_awb), _fx(tr("label.currency"), currency)),
+            Tr(_fx(tr("doc.incoterms"), doc.get("incoterms") or ""),
+               _fx(tr("doc.reason_for_export"), REASON_EXPORT_LABELS.get(doc.get("reason_for_export") or "", ""))),
             cls="dp-fx",
         )
         parties_section = None  # the grid IS the parties block
         declaration_section = _sign_block(
-            "I declare all the information contained in this invoice to be true and correct.")
+            tr("print.declaration"))
     elif ship_layout == "delivery_note":
         # The delivery note keeps a light strip and prints only the logistics that
         # are actually set - it is a receiving document, not a customs form.
         _gross = str(doc.get("gross_weight") or "").strip() or _weight_total("gross_weight", "gross_weight_unit")
         _set = [(l, v) for l, v in (
-            ("Carrier", doc.get("carrier") or ""),
-            ("Tracking", doc.get("tracking") or ""),
-            ("Incoterms", doc.get("incoterms") or ""),
-            ("Packages", str(doc.get("package_count") or "")),
-            ("Gross Weight", _gross),
+            (tr("doc.carrier"), doc.get("carrier") or ""),
+            (tr("field.tracking"), doc.get("tracking") or ""),
+            (tr("doc.incoterms"), doc.get("incoterms") or ""),
+            (tr("doc.package_count"), str(doc.get("package_count") or "")),
+            (tr("doc.gross_weight"), _gross),
         ) if v]
         if _set:
             shipmeta_section = Div(*[
@@ -599,7 +603,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 for l, v in _set], cls="dp-shipmeta")
         _deliver_addr = ship_to_address or contact_address
         parties_section = Div(Div(
-            P("Deliver To", cls="dp-party-label"),
+            P(tr("print.deliver_to"), cls="dp-party-label"),
             P(contact_primary, cls="dp-party-name") if contact_primary else None,
             Div(
                 P(shipping_person) if shipping_person else None,
@@ -609,33 +613,33 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 cls="dp-party-sub",
             ),
         ), cls="dp-parties")
-        signature_section = _sign_block("Received in good order:")
+        signature_section = _sign_block(tr("print.received_good_order"))
     elif is_purchasing:
         # Vendor = the contact (supplier); Bill To = us (the company)
         vendor_box = Div(
-            P("Vendor", cls="dp-party-label"),
+            P(tr("documents.party_vendor"), cls="dp-party-label"),
             P(contact_primary, cls="dp-party-name") if contact_primary else None,
             Div(
                 P(billing_person) if billing_person else None,
-                P(f"Attn: {billing_attn}") if billing_attn else None,
+                P(f"{tr('label.attn')}: {billing_attn}") if billing_attn else None,
                 P(contact_address) if contact_address else None,
-                P(f"Tax ID: {contact_tax_id}") if contact_tax_id else None,
+                P(f"{tr('label.tax_id')}: {contact_tax_id}") if contact_tax_id else None,
                 P(contact_email) if contact_email else None,
                 cls="dp-party-sub",
             ),
         ) if contact_primary else None
         bill_to_box = Div(
-            P("Bill To", cls="dp-party-label"),
+            P(tr("print.party_bill_to"), cls="dp-party-label"),
             P(company_name, cls="dp-party-name") if company_name else None,
             Div(
                 P(company_address) if company_address else None,
-                P(f"Tax ID: {company_tax_id}") if company_tax_id else None,
+                P(f"{tr('label.tax_id')}: {company_tax_id}") if company_tax_id else None,
                 P(company_email) if company_email else None,
                 cls="dp-party-sub",
             ),
         )
         ship_to_box = Div(
-            P("Ship To", cls="dp-party-label"),
+            P(tr("print.ship_to"), cls="dp-party-label"),
             P(shipping_attn, cls="dp-party-name") if shipping_attn else None,
             Div(
                 P(ship_to_address) if ship_to_address else None,
@@ -646,22 +650,23 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         # Sales docs: Bill To = the contact (customer); a list names its party per type, and a
         # list type without a customer prints none.
-        party_label = None if list_type in LIST_TYPES_WITHOUT_CUSTOMER else LIST_PARTY_LABELS.get(list_type, "Bill To")
+        party_label = (None if list_type in LIST_TYPES_WITHOUT_CUSTOMER
+                       else tr(LIST_PARTY_LABEL_KEYS.get(list_type, "print.party_bill_to")))
         parties_section = Div(
             Div(
                 P(party_label, cls="dp-party-label"),
                 P(contact_primary, cls="dp-party-name") if contact_primary else None,
                 Div(
                     P(billing_person) if billing_person else None,
-                    P(f"Attn: {billing_attn}") if billing_attn else None,
+                    P(f"{tr('label.attn')}: {billing_attn}") if billing_attn else None,
                     P(contact_address) if contact_address else None,
-                    P(f"Tax ID: {contact_tax_id}") if contact_tax_id else None,
+                    P(f"{tr('label.tax_id')}: {contact_tax_id}") if contact_tax_id else None,
                     P(contact_email) if contact_email else None,
                     cls="dp-party-sub",
                 ),
             ) if contact_primary and party_label else None,
             Div(
-                P("Ship To", cls="dp-party-label"),
+                P(tr("print.ship_to"), cls="dp-party-label"),
                 P(shipping_attn, cls="dp-party-name") if shipping_attn else None,
                 Div(P(ship_to_address) if ship_to_address else None, cls="dp-party-sub"),
             ) if ship_to_address else None,
@@ -676,13 +681,13 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             Style(DOC_PRINT_CSS),
         ),
         Body(
-            _pay_bar(pay_url, doc, currency),
+            _pay_bar(tr, pay_url, doc, currency),
             Div(
                 Div(
                     P(company_name, cls="dp-company-name"),
                     Div(
                         P(company_address) if company_address else None,
-                        P(f"Tax ID: {company_tax_id}") if company_tax_id else None,
+                        P(f"{tr('label.tax_id')}: {company_tax_id}") if company_tax_id else None,
                         P(company_email) if company_email else None,
                         P(company_phone) if company_phone else None,
                         P(company_website) if company_website else None,
@@ -692,11 +697,11 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 Div(
                     P(title, cls="dp-doc-title"),
                     Div(
-                        P(Strong("No.: "), doc_number),
-                        P(Strong("Reference: "), reference) if reference else None,
-                        P(Strong("Date: "), issue_date) if issue_date else None,
-                        P(Strong("Due: "), due_date) if due_date and not ship_layout and not is_quotation else None,
-                        P(Strong("Valid until: "), valid_until) if is_quotation and valid_until else None,
+                        P(Strong(f"{tr('print.number')}: "), doc_number),
+                        P(Strong(f"{tr('label.reference')}: "), reference) if reference else None,
+                        P(Strong(f"{tr('th.date')}: "), issue_date) if issue_date else None,
+                        P(Strong(f"{tr('documents.th_due')}: "), due_date) if due_date and not ship_layout and not is_quotation else None,
+                        P(Strong(f"{tr('field.valid_until')}: "), valid_until) if is_quotation and valid_until else None,
                         cls="dp-doc-meta",
                     ),
                 ),
@@ -704,13 +709,13 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             ),
             parties_section,
             shipmeta_section,
-            Table(Thead(headers), Tbody(*rows), cls="dp-lines") if rows else P("No line items.", style="font-size:9pt;color:#888;margin-bottom:4mm;"),
+            Table(Thead(headers), Tbody(*rows), cls="dp-lines") if rows else P(tr("doc.no_line_items"), style="font-size:9pt;color:#888;margin-bottom:4mm;"),
             totals_section,
-            Div(P("Terms & Conditions", cls="dp-notes-label"), P(terms_text), cls="dp-notes") if terms_text else None,
-            Div(P("Note to Customer", cls="dp-notes-label"), P(customer_note), cls="dp-notes") if customer_note else None,
+            Div(P(tr("page.terms_conditions"), cls="dp-notes-label"), P(terms_text), cls="dp-notes") if terms_text else None,
+            Div(P(tr("page.note_to_customer"), cls="dp-notes-label"), P(customer_note), cls="dp-notes") if customer_note else None,
             declaration_section,
             signature_section,
-            _doc_footer(import_url, import_from_page),
+            _doc_footer(tr, import_url, import_from_page),
             Script("window.onload = function() { window.print(); }") if auto_print else None,
         ),
     )

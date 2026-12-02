@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from celerp.localization.identity import document_day, printed_identity
+from celerp.localization.language import document_language
 
 
 def _company_value(company: dict, key: str):
@@ -50,6 +51,7 @@ def prepare_document_output(
     contact = contact or {}
     settings = company.get("settings") or {}
     day = document_day(out.get("issue_date"), settings)
+    out["document_language"] = document_language(out, contact, settings)
 
     # "terms" is the historical customer-facing field. Internal "notes" is
     # deliberately never a fallback here.

@@ -46,14 +46,15 @@ from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, 
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
 from celerp.services.money import document_line_amount, to_decimal, to_stored_float, round_money, currency_dp, rate_dp
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
-from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
-                                line_tax_unset, matching_tax, outdated_line_tax, set_new_line_taxes, tax_day, tax_entries, tax_text, taxes_for, taxes_on,
-                                unreadable_tax)
+from celerp.tax_regimes import (default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
+                                line_tax_unset, matching_tax, outdated_line_tax, set_new_line_taxes, tax_day, tax_entries, tax_summary,
+                                tax_text, taxes_for, taxes_on)
 from celerp.services.payment_terms import due_date_for_terms
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from ui.components.import_access import can_import_documents
 from ui.module_slots import connected_connector_ids, required_connectors, visible_slot_contributions
 from celerp.output.document_context import prepare_document_output
+from celerp.output.layout import list_type_label, tax_row_label, withheld_amounts
 from ui.components.activity import EVENT_TYPE_LABELS
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.cards import section_header
@@ -548,10 +549,6 @@ def _doc_status_label(doc_type: str, status: str) -> str:
 # Selectable list types come straight from the behaviour registry (one source — adding a type
 # there surfaces it here automatically).
 _LIST_TYPES = list(_REG_LIST_TYPES)
-# Display only: the raw list type stays canonical (URLs, API, persistence). Quotation and
-# shipping document share the document-type labels.
-_LIST_TYPE_LABEL_KEYS = {"quotation": "settings_sales.doc_type_quotation",
-                         "shipping_doc": "settings_sales.doc_type_shipping_doc"}
 
 
 def _lists_page_heading(list_type: str | None, lang: str | None = None) -> str:
@@ -561,14 +558,9 @@ def _lists_page_heading(list_type: str | None, lang: str | None = None) -> str:
         return t("page.lists", lang)
     if list_type == "audit":
         return t("nav.audits", lang)
-    return _list_type_label(list_type)
+    return list_type_label(list_type)
 
 
-def _list_type_label(list_type: str | None) -> str:
-    """The list type's name in the request language."""
-    key = _LIST_TYPE_LABEL_KEYS.get(list_type or "", f"enum.list_type.{list_type}")
-    label = t(key)
-    return label if label != key else _list_behavior(list_type).label
 _LIST_DATE_FIELDS = {"date", "link_expiry"}
 
 _PER_PAGE = 50
@@ -927,7 +919,7 @@ _LIST_TYPE_ON_CHANGE = call("celerpSubmitWithout", THIS,
 
 
 def _list_type_options(lang: str | None = None) -> list[tuple[str, str]]:
-    return [("", t("doc.all", lang))] + [(lt, _list_type_label(lt)) for lt in _LIST_TYPES]
+    return [("", t("doc.all", lang))] + [(lt, list_type_label(lt)) for lt in _LIST_TYPES]
 
 
 def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str,
@@ -5363,7 +5355,7 @@ def setup_routes(app):
 
         ref = lst.get("ref_id") or entity_id
         status_label = _list_status_label(lst)
-        list_type_label = _list_type_label(lst.get("list_type"))
+        type_name = list_type_label(lst.get("list_type"))
         # Locations feed the transfer "Move all to" dropdown; relay state gates the quotation Send
         # modal (same as documents).
         try:
@@ -5407,7 +5399,7 @@ def setup_routes(app):
         _total_notice = await _list_total_notice(token, entity_id, lst)
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("nav.lists"), "/lists"), (f"{status_label} {ref}", None)]),
-            page_header(f"{list_type_label} - {status_label} {ref}"),
+            page_header(f"{type_name} - {status_label} {ref}"),
             *([_total_notice] if _total_notice is not None else []),
             _detail,
             title=f"{t('documents.doc_list')} {ref} - Celerp",
@@ -5435,7 +5427,7 @@ def setup_routes(app):
         key_js = call("celerpCellKey", THIS, EVENT, {**cell, "enter": "blur"})
         if field == "list_type":
             input_el = Select(
-                *[Option(_list_type_label(lt), value=lt, selected=(lt == value)) for lt in _LIST_TYPES],
+                *[Option(list_type_label(lt), value=lt, selected=(lt == value)) for lt in _LIST_TYPES],
                 name="value",
                 cls="cell-input cell-input--select", autofocus=True,
                 onchange=call('_celerpPatchListField', THIS, patch_url, lst.get('status') == 'draft'),
@@ -7617,38 +7609,17 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     """The tax rows of a document's totals, from the amounts the API stored: one row per tax on
     the lines and the shipping (#doc-tax-rows) and the document-level taxes (#doc-stored-tax-rows). The page renders
     them and every line save puts them back in place, so the rows always hold the saved figures."""
-    tax_amount = float(doc.get("tax_amount") if doc.get("tax_amount") is not None else doc.get("tax") or 0)
-    line_items = doc.get("line_items") or []
-    code_totals: dict[str, dict] = {}  # key -> {label, amount}
-
-    def _add_tax(key: str, label: str, amount) -> None:
-        code_totals.setdefault(key, {"label": label, "amount": 0.0})["amount"] += float(amount or 0)
-
-    # The shipping's taxes add to the rows of their codes, as another line's would. A
-    # self-assessed tax is not charged, so it has no row in the totals.
-    applied = [tx for li in line_items for tx in tax_entries(li.get("taxes"))] + tax_entries(doc.get("shipping_taxes"))
-    for item in filter(charged, applied):
-        code = item.get("code") or ""
-        rate = float(item.get("rate", 0) or 0)
-        label = f"{code} ({rate:g}%)" if code else f"{item.get('label') or t('documents.tax')} ({rate:g}%)"
-        _add_tax(code or f"custom_{rate}", label, item.get("amount"))
-    stored_tax_rows = _stored_doc_tax_rows(doc, currency, can_edit)
-    stored_tax = sum(float(d.get("amount") or 0) for d in tax_entries(doc.get("doc_taxes")))
-    # A document tax that cannot be read keeps its rows, so it can be removed.
-    if (abs(sum(v["amount"] for v in code_totals.values()) + stored_tax - tax_amount) > 0.005
-            and unreadable_tax(doc.get("doc_taxes")) is None):
-        # The stored breakdown does not account for the stored tax (a line or header rate with no
-        # per-line amounts): show the stored tax as one row, labelled with its rate when single.
-        rates = {float(li.get("tax_rate") or 0) for li in line_items if float(li.get("tax_rate") or 0)}
-        label = f"{t('documents.tax')} ({next(iter(rates)):g}%)" if len(rates) == 1 else t("documents.tax")
-        code_totals = {"tax": {"label": label, "amount": tax_amount}} if tax_amount else {}
-        stored_tax_rows = Div(id="doc-stored-tax-rows")
+    summary = tax_summary(doc)
+    # When the stored tax stands as one row (tax_summary), the document taxes are in it.
+    stored_tax_rows = (_stored_doc_tax_rows(doc, currency, can_edit)
+                       if any(row["document"] for row in summary) or not tax_entries(doc.get("doc_taxes"))
+                       else Div(id="doc-stored-tax-rows"))
     rate_row = (Div(Span(t("label.tax_rate"), cls="total-label"),
                     _doc_display_cell(doc.get("entity_id") or doc.get("id") or "", "tax_rate", None),
                     cls="total-row") if _memo_rate_open(doc) else "")
-    line_tax_rows = Div(*(Div(Span(f"{v['label']}:", cls="total-label"),
-                              Span(fmt_money(v["amount"], currency), cls="total-value"), cls="total-row")
-                          for v in code_totals.values()), rate_row, id="doc-tax-rows")
+    line_tax_rows = Div(*(Div(Span(f"{tax_row_label(row)}:", cls="total-label"),
+                              Span(fmt_money(row["amount"], currency), cls="total-value"), cls="total-row")
+                          for row in summary if not row["document"]), rate_row, id="doc-tax-rows")
     return line_tax_rows, stored_tax_rows
 
 
@@ -7818,13 +7789,14 @@ def _header_discount_row(doc: dict, discount: float, currency: str):
 def _withheld_rows(doc: dict, total: float, currency: str) -> list:
     """The totals panel's rows for tax withheld on the document (its ``withheld``): what is
     withheld and what is left to pay, the total less it. None when nothing is withheld."""
-    withheld = float(doc.get("withheld") or 0)
-    if withheld <= 0.005:
+    amounts = withheld_amounts(doc, total)
+    if amounts is None:
         return []
     return [Div(Span(t("documents.withheld"), cls="total-label"),
-                Span(f"-{fmt_money(withheld, currency)}", id="doc-withheld", cls="total-value"), cls="total-row"),
+                Span(f"-{fmt_money(amounts['withheld'], currency)}", id="doc-withheld", cls="total-value"),
+                cls="total-row"),
             Div(Span(t("documents.amount_payable"), cls="total-label"),
-                Span(fmt_money(total - withheld, currency), id="doc-amount-payable", cls="total-value"),
+                Span(fmt_money(amounts["payable"], currency), id="doc-amount-payable", cls="total-value"),
                 cls="total-row")]
 
 
@@ -8047,7 +8019,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             list_type_selector = Div(
                 Span(t("doc.list_type"), cls="meta-label"),
                 Select(
-                    *[Option(_list_type_label(lt), value=lt, selected=(lt == _current_lt)) for lt in _LIST_TYPES],
+                    *[Option(list_type_label(lt), value=lt, selected=(lt == _current_lt)) for lt in _LIST_TYPES],
                     name="value",
                     onchange=(
                         call('_celerpPatchListField', THIS, f"/lists/{entity_id}/field/list_type", is_draft)
@@ -8060,7 +8032,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         else:
             list_type_selector = Div(
                 Span(t("doc.list_type"), cls="meta-label"),
-                Span(_list_type_label(_current_lt), cls=f"badge badge--{_current_lt}"),
+                Span(list_type_label(_current_lt), cls=f"badge badge--{_current_lt}"),
                 cls="list-type-bar",
                 style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;",
             )
@@ -12342,7 +12314,7 @@ def _new_list_label(list_type: str, lang: str | None = None) -> str:
         return t("page.new_shipping_doc", lang)
     if not list_type or list_type == "quotation" or list_type not in _LIST_TYPES:
         return t("page.new_list", lang)
-    return t("table.new_doc_type", lang, type=_list_type_label(list_type))
+    return t("table.new_doc_type", lang, type=list_type_label(list_type))
 
 
 def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str] | None = None,

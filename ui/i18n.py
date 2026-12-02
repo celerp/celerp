@@ -322,10 +322,11 @@ def read_kept(value, lang: str | None = None) -> str:
         return text
 
 
-def t_or(key: str, fallback: str, /, **kwargs) -> str:
-    """Translate *key* when a catalog has it, else return *fallback* (text the server
-    already wrote in English). A translation missing one of *kwargs* falls back too."""
-    lang = _current_lang.get()
+def t_or(key: str, fallback: str, /, lang: str | None = None, **kwargs) -> str:
+    """Translate *key* (in *lang*, else the context language) when a catalog has it, else
+    return *fallback* (text the server already wrote in English). A translation missing one
+    of *kwargs* falls back too."""
+    lang = lang or _current_lang.get()
     text = _cached_load(lang).get(key) or _cached_load("en").get(key)
     if text is None:
         return fallback

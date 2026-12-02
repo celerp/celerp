@@ -572,16 +572,14 @@ async def _letterhead(session: AsyncSession, company_id, issue_date=None) -> dic
 
 async def _resolve_share_contact(session: AsyncSession, company_id, state: dict) -> None:
     """Fill the Bill-To block from the contact projection when the doc state
-    only carries a contact_id."""
-    cid = state.get("contact_id")
-    if not cid:
-        return
-    crow = await session.get(Projection, (company_id, cid))
-    if crow is None or crow.entity_type != "contact":
-        return
+    only carries a contact_id, and the document language from the contact and
+    the company settings."""
     from celerp.services.account_roles import current_settings
+    cid = state.get("contact_id")
+    crow = await session.get(Projection, (company_id, cid)) if cid else None
+    contact = (crow.state or {}) if crow is not None and crow.entity_type == "contact" else {}
     settings = await current_settings(session, company_id)
-    state.update(prepare_document_output(state, company={"settings": settings}, contact=crow.state or {}))
+    state.update(prepare_document_output(state, company={"settings": settings}, contact=contact))
 
 
 async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) -> str:

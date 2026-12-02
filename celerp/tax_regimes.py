@@ -387,6 +387,36 @@ def unreadable_tax(value) -> str | None:
     return next((tax_text(entry) for entry in value if not isinstance(entry, dict)), None)
 
 
+def tax_summary(doc: dict) -> list[dict]:
+    """The taxes a document charges, as the screen and the printout list them: one row
+    ``{"name", "rate", "amount", "document"}`` per code and rate charged on the lines and the
+    shipping (charged: a self-assessed or withheld tax is not), then one per document-level tax
+    (``document`` True). When those rows do not add up to the stored tax (doc_tax: a line or
+    header rate with no per-line amounts), the stored tax is the one row, with no name and the
+    rate when the lines share one; a document tax that cannot be read keeps the rows instead."""
+    from celerp.services.doc_balance import doc_tax
+
+    line_items = doc.get("line_items") or []
+    grouped: dict[tuple, dict] = {}
+    applied = [tx for li in line_items for tx in tax_entries(li.get("taxes"))] + tax_entries(doc.get("shipping_taxes"))
+    for item in filter(charged, applied):
+        rate = float(item.get("rate", 0) or 0)
+        name = item.get("code") or item.get("label") or None
+        row = grouped.setdefault((item.get("code") or "", rate if not item.get("code") else None),
+                                 {"name": name, "rate": rate, "amount": 0.0, "document": False})
+        row["amount"] += float(item.get("amount") or 0)
+    rows = list(grouped.values()) + [
+        {"name": dtax.get("code") or dtax.get("label") or None, "rate": float(dtax.get("rate", 0) or 0),
+         "amount": float(dtax.get("amount") or 0), "document": True}
+        for dtax in tax_entries(doc.get("doc_taxes"))]
+    stored = float(doc_tax(doc) or 0)
+    if abs(sum(row["amount"] for row in rows) - stored) <= 0.005 or unreadable_tax(doc.get("doc_taxes")) is not None:
+        return rows
+    rates = {float(li.get("tax_rate") or 0) for li in line_items if float(li.get("tax_rate") or 0)}
+    return [{"name": None, "rate": next(iter(rates)) if len(rates) == 1 else None, "amount": stored,
+             "document": False}] if stored else []
+
+
 def tax_name_key(name) -> str:
     """A tax name as a lookup key: the same name in another case or with spaces around it
     is the same tax."""

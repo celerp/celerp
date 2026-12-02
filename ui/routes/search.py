@@ -88,8 +88,8 @@ def _doc_type_name(record: dict) -> str:
     """The kind of document a result is (Quotation, Invoice, ...), in the request language. A
     List names its list type, a document its document type."""
     if record.get("kind") == "list":
-        from ui.routes.documents import _list_type_label
-        return _list_type_label(record.get("list_type"))
+        from celerp.output.layout import list_type_label
+        return list_type_label(record.get("list_type"))
     from ui.i18n import doc_type_label
     return doc_type_label(record["doc_type"]) if record.get("doc_type") else ""
 

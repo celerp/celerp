@@ -33,7 +33,8 @@ from reportlab.pdfgen import canvas as _rl_canvas
 from celerp.output.branding import BRAND_TEXT as _BRAND_TEXT, brand_url as _brand_url
 from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value
-from celerp.tax_regimes import tax_entries
+from celerp.output.layout import contact_label as _contact_label, doc_title, printed, status_label, tax_row_label, withheld_amounts
+from celerp.tax_regimes import tax_entries, tax_summary
 
 # DejaVu Sans (Unicode-capable - supports currency symbols like ฿, ₹, €, etc.) ships
 # in fonts/ so PDFs render on every platform, not only where the OS provides it.
@@ -49,32 +50,6 @@ _GREY = colors.HexColor("#6b7280")
 _DARK = colors.HexColor("#111827")
 _LIGHT_GREY = colors.HexColor("#f3f4f6")
 _BORDER = colors.HexColor("#e5e7eb")
-
-# Display labels per doc_type - matches sidebar/UI terminology
-_DOC_TYPE_LABELS: dict[str, str] = {
-    "invoice": "Invoice",
-    "purchase_order": "Purchase Order",
-    "bill": "Vendor Bill",
-    "credit_note": "Credit Memo",
-    "debit_note": "Vendor Credit Memo",
-    "memo": "Consignment Out",
-    "consignment_in": "Consignment In",
-    "receipt": "Receipt",
-    "proforma": "Pro-Forma Invoice",
-}
-
-# Context-appropriate "Bill To" / "Vendor" / "Consignee" label
-_CONTACT_LABELS: dict[str, str] = {
-    "invoice": "Bill To",
-    "purchase_order": "Vendor",
-    "bill": "Vendor",
-    "credit_note": "Credit To",
-    "debit_note": "From",
-    "memo": "Consignee",
-    "consignment_in": "Consignor",
-    "receipt": "Received From",
-}
-
 
 def _styles() -> dict[str, ParagraphStyle]:
     base = getSampleStyleSheet()
@@ -164,6 +139,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     carry a URL that 404s. Returns raw PDF bytes.
     """
     doc = prepare_document_output(doc, company=company)
+    tr = printed(doc)
     buf = io.BytesIO()
     page_w, page_h = A4
     margin = 18 * mm
@@ -185,12 +161,12 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
 
     # --- Header: company name + doc type/ref ---
     company_name = doc.get("company_name", "Your Company")
-    doc_type_label = _DOC_TYPE_LABELS.get(raw_doc_type, raw_doc_type.replace("_", " ").title())
+    doc_type_label = doc_title(doc)
     doc_ref = doc.get("ref_id") or doc.get("doc_number") or doc.get("ref") or doc.get("entity_id", "")
     reference = str(doc.get("reference") or "")
     doc_ref_text = _xml_escape(str(doc_ref))
     if reference:
-        doc_ref_text += f"<br/><font size='8'>Reference: {_xml_escape(reference)}</font>"
+        doc_ref_text += f"<br/><font size='8'>{_xml_escape(tr('label.reference'))}: {_xml_escape(reference)}</font>"
 
     # Build company detail lines (address, tax ID, phone, email, website)
     co_detail_parts: list[str] = []
@@ -199,10 +175,10 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         co_detail_parts.append(str(co_address))
     co_tax_id = doc.get("company_tax_id", "")
     if co_tax_id:
-        co_detail_parts.append(f"Tax ID: {co_tax_id}")
+        co_detail_parts.append(f"{tr('label.tax_id')}: {co_tax_id}")
     co_phone = doc.get("company_phone", "")
     if co_phone:
-        co_detail_parts.append(f"Tel: {co_phone}")
+        co_detail_parts.append(f"{tr('print.tel')}: {co_phone}")
     co_email = doc.get("company_email", "")
     if co_email:
         co_detail_parts.append(co_email)
@@ -226,23 +202,23 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     story.append(HRFlowable(width="100%", thickness=1, color=_BORDER, spaceAfter=4 * mm))
 
     # --- Meta: contact + dates ---
-    contact_label = _CONTACT_LABELS.get(raw_doc_type, "Bill To")
+    contact_label = _contact_label(doc)
     contact_company = doc.get("contact_company_name") or ""
     contact_name = doc.get("contact_name") or ""
     contact = contact_company or (contact_name if "contact_name" in doc else doc.get("contact_id")) or "-"
     issue_date = _fmt_date(doc.get("issue_date") or doc.get("created_at"))
     is_quotation = raw_doc_type == "quotation" or doc.get("list_type") in ("quote", "quotation")
-    due_label = "Valid Until" if is_quotation else "Due Date"
+    due_label = tr("field.valid_until") if is_quotation else tr("label.due_date")
     due_value = (
         _fmt_date(doc.get("valid_until"))
         if is_quotation
         else _fmt_date(doc.get("due_date") or doc.get("payment_due_date"))
     )
-    status = (doc.get("status") or "").replace("_", " ").title()
+    status = status_label(doc)
 
     meta_data = [
-        [Paragraph(contact_label, s["label"]), Paragraph("Date", s["label"]),
-         Paragraph(due_label, s["label"]), Paragraph("Status", s["label"])],
+        [Paragraph(contact_label, s["label"]), Paragraph(tr("th.date"), s["label"]),
+         Paragraph(due_label, s["label"]), Paragraph(tr("label.status"), s["label"])],
         [Paragraph(contact, s["value"]), Paragraph(issue_date, s["value"]),
          Paragraph(due_value, s["value"]), Paragraph(status, s["value"])],
     ]
@@ -274,15 +250,15 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         if contact_company:
             left_parts.append(f"<b>{contact_company}</b>")
         if billing_attn:
-            left_parts.append(f"Attn: {billing_attn}")
+            left_parts.append(f"{tr('label.attn')}: {billing_attn}")
         elif contact_company and contact_name and contact_name != contact_company:
             left_parts.append(str(contact_name))
         if billing_addr:
             left_parts.append(str(billing_addr))
         if contact_tax_id:
-            left_parts.append(f"Tax ID: {contact_tax_id}")
+            left_parts.append(f"{tr('label.tax_id')}: {contact_tax_id}")
         if contact_phone:
-            left_parts.append(f"Tel: {contact_phone}")
+            left_parts.append(f"{tr('print.tel')}: {contact_phone}")
         if contact_email:
             left_parts.append(contact_email)
         left_text = "<br/>".join(left_parts)
@@ -297,8 +273,8 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
 
         half_w = (page_w - 2 * margin) / 2
         cust_header = [[
-            Paragraph(f"{contact_label} Details", s["label"]),
-            Paragraph("Ship To", s["label"]) if right_text else Paragraph("", s["label"]),
+            Paragraph(tr("print.party_details", party=contact_label), s["label"]),
+            Paragraph(tr("print.ship_to"), s["label"]) if right_text else Paragraph("", s["label"]),
         ]]
         cust_body = [[
             Paragraph(left_text, s["value"]),
@@ -326,7 +302,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     _ident_mode = (company or {}).get("line_item_identifier")
     if _ident_mode not in LINE_IDENTIFIER_MODES:
         _ident_mode = "sku"
-    _ident_header = {"sku": "SKU", "barcode": "Barcode", "barcode_sku": "Barcode / SKU"}[_ident_mode]
+    _ident_header = tr({"sku": "th.sku", "barcode": "th.barcode", "barcode_sku": "print.barcode_sku"}[_ident_mode])
     _ident_extra = 0.03 if _ident_mode != "sku" else 0.0
 
     # Show discount column only if any line has a non-zero discount
@@ -343,13 +319,13 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
             usable * 0.22,  # Total
         ]
         rows = [[
-            Paragraph("Description", s["th"]),
+            Paragraph(tr("th.description"), s["th"]),
             Paragraph(_ident_header, s["th"]),
-            Paragraph("Qty", s["th"]),
-            Paragraph("Unit Price", s["th"]),
-            Paragraph("Discount", s["th"]),
-            Paragraph("Tax %", s["th"]),
-            Paragraph("Total", s["th"]),
+            Paragraph(tr("th.qty"), s["th"]),
+            Paragraph(tr("th.unit_price"), s["th"]),
+            Paragraph(tr("label.discount"), s["th"]),
+            Paragraph(tr("th.tax"), s["th"]),
+            Paragraph(tr("th.total"), s["th"]),
         ]]
     else:
         col_widths = [
@@ -361,12 +337,12 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
             usable * 0.23,  # Total
         ]
         rows = [[
-            Paragraph("Description", s["th"]),
+            Paragraph(tr("th.description"), s["th"]),
             Paragraph(_ident_header, s["th"]),
-            Paragraph("Qty", s["th"]),
-            Paragraph("Unit Price", s["th"]),
-            Paragraph("Tax %", s["th"]),
-            Paragraph("Total", s["th"]),
+            Paragraph(tr("th.qty"), s["th"]),
+            Paragraph(tr("th.unit_price"), s["th"]),
+            Paragraph(tr("th.tax"), s["th"]),
+            Paragraph(tr("th.total"), s["th"]),
         ]]
 
     from celerp.services.line_measures import measure_sublines, qty_label
@@ -382,7 +358,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         li_taxes = tax_entries(li.get("taxes"))
         if li_taxes:
             tax_str = " + ".join(
-                f"{t.get('label') or t.get('code') or 'Tax'} {float(t.get('rate', 0)):.1f}%"
+                f"{t.get('label') or t.get('code') or tr('documents.tax')} {float(t.get('rate', 0)):.1f}%"
                 for t in li_taxes
             )
         else:
@@ -409,7 +385,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
 
     _empty_cols = 7 if has_discount else 6
     if not line_items:
-        rows.append([Paragraph("No line items.", s["td"])] + [""] * (_empty_cols - 1))
+        rows.append([Paragraph(tr("doc.no_line_items"), s["td"])] + [""] * (_empty_cols - 1))
 
     lines_table = Table(rows, colWidths=col_widths, repeatRows=1)
     lines_table.setStyle(TableStyle([
@@ -434,37 +410,36 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     outstanding = float(doc_value(doc, "amount_outstanding") or 0)
 
     totals_data = [
-        [Paragraph("Subtotal", s["total_label"]), Paragraph(_fmt_money(subtotal, currency), s["total_value"])],
+        [Paragraph(tr("label.subtotal"), s["total_label"]), Paragraph(_fmt_money(subtotal, currency), s["total_value"])],
     ]
     # The stored header discount and shipping are part of the stored total, so both are shown
     # for the rows to add up.
     discount_amount = float(doc.get("discount_amount") or 0)
     if discount_amount:
-        totals_data.append([Paragraph("Discount", s["total_label"]),
+        totals_data.append([Paragraph(tr("label.discount"), s["total_label"]),
                             Paragraph("-" + _fmt_money(discount_amount, currency), s["total_value"])])
-    doc_taxes = tax_entries(doc.get("doc_taxes"))
-    if doc_taxes:
-        for dt in doc_taxes:
-            label = dt.get("label") or f"{dt.get('code', 'Tax')} ({float(dt.get('rate', 0)):.1f}%)"
-            totals_data.append([
-                Paragraph(label, s["total_label"]),
-                Paragraph(_fmt_money(dt.get("amount", 0), currency), s["total_value"]),
-            ])
-    else:
-        totals_data.append([Paragraph("Tax", s["total_label"]), Paragraph(_fmt_money(tax, currency), s["total_value"])])
+    for row in tax_summary(doc):
+        totals_data.append([Paragraph(_xml_escape(tax_row_label(row, doc.get("document_language"))), s["total_label"]),
+                            Paragraph(_fmt_money(row["amount"], currency), s["total_value"])])
     shipping = float(doc.get("shipping") or 0)
     if shipping:
-        totals_data.append([Paragraph("Shipping", s["total_label"]), Paragraph(_fmt_money(shipping, currency), s["total_value"])])
-    totals_data.append([Paragraph("Total", s["total_label"]), Paragraph(_fmt_money(total, currency), s["total_value"])])
+        totals_data.append([Paragraph(tr("field.shipping"), s["total_label"]), Paragraph(_fmt_money(shipping, currency), s["total_value"])])
+    totals_data.append([Paragraph(tr("label.total"), s["total_label"]), Paragraph(_fmt_money(total, currency), s["total_value"])])
+    withheld = withheld_amounts(doc, total)
+    if withheld:
+        totals_data.append([Paragraph(tr("documents.withheld"), s["total_label"]),
+                            Paragraph("-" + _fmt_money(withheld["withheld"], currency), s["total_value"])])
+        totals_data.append([Paragraph(tr("documents.amount_payable"), s["total_label"]),
+                            Paragraph(_fmt_money(withheld["payable"], currency), s["total_value"])])
     if outstanding > 0:
         totals_data.append([
-            Paragraph("Outstanding", s["total_label"]),
+            Paragraph(tr("th.outstanding"), s["total_label"]),
             Paragraph(_fmt_money(outstanding, currency), ParagraphStyle("owed", parent=s["total_value"], textColor=colors.HexColor("#dc2626"))),
         ])
 
     # Wider totals section to prevent currency wrapping on large amounts
-    right_w = (page_w - 2 * margin) * 0.45
-    totals_table = Table(totals_data, colWidths=[right_w * 0.40, right_w * 0.60],
+    right_w = (page_w - 2 * margin) * 0.55
+    totals_table = Table(totals_data, colWidths=[right_w * 0.50, right_w * 0.50],
                          hAlign="RIGHT")
     totals_table.setStyle(TableStyle([
         ("LINEABOVE", (0, -1), (-1, -1), 0.75, _DARK),
@@ -479,7 +454,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     if terms_text:
         story.append(Spacer(1, 6 * mm))
         story.append(HRFlowable(width="100%", thickness=0.5, color=_BORDER, spaceAfter=3 * mm))
-        story.append(Paragraph("Terms &amp; Conditions", s["label"]))
+        story.append(Paragraph(_xml_escape(tr("page.terms_conditions")), s["label"]))
         story.append(Paragraph(str(terms_text), s["value"]))
 
     # Note to Customer
@@ -487,7 +462,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     if customer_note:
         story.append(Spacer(1, 4 * mm))
         story.append(HRFlowable(width="100%", thickness=0.5, color=_BORDER, spaceAfter=3 * mm))
-        story.append(Paragraph("Note to Customer", s["label"]))
+        story.append(Paragraph(tr("page.note_to_customer"), s["label"]))
         story.append(Paragraph(str(customer_note), s["value"]))
 
     # --- Footer with branding (added via onFirstPage/onLaterPages) ---
@@ -511,7 +486,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
                 self.__dict__.update(state)
                 self.setFont(_FONT, 7)
                 self.setFillColor(_GREY)
-                self.drawRightString(page_w - margin, 10 * mm, f"Page {self._pageNumber} of {total}")
+                self.drawRightString(page_w - margin, 10 * mm, tr("print.page_of", page=self._pageNumber, total=total))
                 super().showPage()
             super().save()
 
@@ -527,7 +502,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         if import_url:
             x = margin + brand_w + 4 * mm
             canvas.drawString(x, 10 * mm, "|")
-            link_label = "Import into Celerp"
+            link_label = tr("print.import_into_celerp")
             lx = x + 4 * mm
             canvas.drawString(lx, 10 * mm, link_label)
             link_w = canvas.stringWidth(link_label, _FONT, 7)
@@ -537,7 +512,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         if _fulfillment_stamp:
             canvas.setFont(_FONT_BOLD, 10)
             canvas.setFillColor(colors.HexColor("#16a34a"))
-            canvas.drawRightString(page_w - margin, page_h - margin + 4 * mm, "\u2713 Fulfilled")
+            canvas.drawRightString(page_w - margin, page_h - margin + 4 * mm, f"\u2713 {tr('doc.fulfilled')}")
 
         canvas.restoreState()
 
@@ -546,7 +521,5 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
 
 
 def _doc_title(doc: dict) -> str:
-    raw = doc.get("doc_type") or "Document"
-    label = _DOC_TYPE_LABELS.get(raw, raw.replace("_", " ").title())
     ref = doc.get("ref_id") or doc.get("doc_number") or doc.get("entity_id", "")
-    return f"{label} {ref} - Celerp"
+    return f"{doc_title(doc)} {ref} - Celerp"
