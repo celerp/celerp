@@ -49,7 +49,7 @@ from celerp.held_back import (
 from celerp.middleware import DrainMiddleware, MaxBodySizeMiddleware, ModuleStartupMiddleware, OlderStockMiddleware, RecoveryMaintenanceMiddleware, SecurityHeadersMiddleware, SlidingTokenRefreshMiddleware, log_unhandled_exception, notify_refused
 from ui.i18n import I18nMiddleware
 
-from celerp.routers import auth, companies, company_backup, company_peers, ledger, localization, migrations, tax_returns
+from celerp.routers import auth, companies, company_backup, company_peers, ledger, localization, migrations, tax_compliance, tax_returns
 from celerp.routers import health, notifications, system, events as events_router_mod
 from celerp.routers import stars as stars_router_mod
 from celerp.importers.sinks import register_sink
@@ -911,6 +911,7 @@ app.include_router(company_backup.router)
 app.include_router(company_peers.router)
 app.include_router(localization.router)
 app.include_router(tax_returns.router)
+app.include_router(tax_compliance.router)
 register_sink(CORE_SINK)
 
 # Backup router — always registered; individual endpoints gate on cloud connection.

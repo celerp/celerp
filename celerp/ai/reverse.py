@@ -193,6 +193,7 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # A renewed grant is cut short by revoking it, which ends it now.
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
+    ('DELETE', '/compliance/credentials/{handle}'): 'screen:/settings/tax-compliance/credentials',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
     ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',

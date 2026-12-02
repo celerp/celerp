@@ -1392,6 +1392,26 @@ async def get_taxes(token: str) -> list[dict]:
         return _raise(await c.get("/companies/me/taxes")).json()
 
 
+async def compliance_credentials(token: str) -> list[dict]:
+    """GET /compliance/credentials: the company's credentials by label and fingerprint, newest first."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/credentials")).json()
+
+
+async def compliance_credential_save(token: str, form: dict, file: tuple[str, bytes, str] | None,
+                                     handle: str | None = None) -> dict:
+    """POST a new credential, or a replacement of ``handle``: ``form`` holds label, module and a
+    pasted ``secret``; ``file`` the uploaded one as (name, bytes, type)."""
+    path = f"/compliance/credentials/{_segment(handle)}/replace" if handle else "/compliance/credentials"
+    async with _api_client(token) as c:
+        return _raise(await c.post(path, data=form, files={"file": file} if file else None)).json()
+
+
+async def compliance_credential_delete(token: str, handle: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.delete(f"/compliance/credentials/{_segment(handle)}")).json()
+
+
 def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
     return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
 

@@ -1,0 +1,111 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Tax compliance: the credentials a company's compliance module uses with its tax authority,
+stored encrypted and shown by label and fingerprint only (``celerp.compliance.credentials``)."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from celerp.accounting_roles import catalog_refusal
+from celerp.agent_markers import agent_excluded
+from celerp.compliance import credentials
+from celerp.db import get_session
+from celerp.models.company import Company
+from celerp.modules import slots
+from celerp.services.auth import get_current_company_id, get_current_user
+from celerp.services.company_lock import locked_company
+from celerp.services.permissions import require_permission
+from ui.i18n import t
+
+router = APIRouter(prefix="/compliance", tags=["tax compliance"], dependencies=[Depends(get_current_user)])
+_READ = {"x-celerp-agent": True}
+_CREDENTIALS_PAGE = "/settings/tax-compliance/credentials"
+_CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _CREDENTIALS_PAGE}
+_HANDLE = "/credentials/{handle}"
+# A credential typed into the chat would sit in its history, so storing one stays off the assistant.
+_SECRET = agent_excluded("secret")
+
+
+def _invalid(detail: dict):
+    """Refuse the body with ``detail``, a refusal naming the field in ``params.field``."""
+    raise HTTPException(status_code=422, detail=detail)
+
+
+async def _locked(session: AsyncSession, company_id) -> Company:
+    company = await locked_company(session, company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    return company
+
+
+async def _secret(file: UploadFile | None, secret: str | None) -> bytes:
+    """The credential from the uploaded file, else the pasted text: present and at most 64 KB."""
+    value = await file.read(credentials.SECRET_MAX_BYTES + 1) if file is not None and file.filename \
+        else (secret or "").encode()
+    if not value:
+        _invalid(catalog_refusal("compliance.err_secret_empty", field="secret"))
+    if len(value) > credentials.SECRET_MAX_BYTES:
+        _invalid(catalog_refusal("compliance.err_secret_too_large", field="secret"))
+    return value
+
+
+def _label(label: str | None, *, required: bool = True) -> str | None:
+    label = (label or "").strip()
+    if not label and not required:
+        return None
+    if not label or len(label) > credentials.LABEL_MAX:
+        _invalid(catalog_refusal("compliance.err_credential_label", field="label"))
+    return label
+
+
+def _module(module: str) -> str:
+    """A running module that sends to a tax authority or signs records."""
+    if not any(e.get("_module") == module and e.get("kind") in credentials.CREDENTIAL_KINDS
+               for e in slots.get("tax_compliance")):
+        _invalid(catalog_refusal("compliance.err_module_no_credential", field="module", module=module))
+    return module
+
+
+async def _row(session: AsyncSession, company_id, handle: str):
+    row = await credentials.get(session, company_id, handle)
+    if row is None:
+        raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_credential_not_found"))
+    return row
+
+
+@router.get("/credentials", openapi_extra=_READ, summary="List the company's tax authority credentials by label and fingerprint, newest first, each saying whether it can still be used.")
+async def list_credentials(company_id=Depends(get_current_company_id),
+                           _: None = require_permission("manage_company_settings"),
+                           session: AsyncSession = Depends(get_session)) -> list[dict]:
+    return await credentials.listing(session, company_id)
+
+
+@router.post("/credentials", openapi_extra=_SECRET, summary="Store a tax authority credential for a compliance module, from a file or pasted text, encrypted; answers its handle, label and fingerprint.")
+async def store_credential(label: str = Form(""), module: str = Form(""), secret: str | None = Form(None),
+                           file: UploadFile | None = File(None), company_id=Depends(get_current_company_id),
+                           _: None = require_permission("manage_company_settings"),
+                           session: AsyncSession = Depends(get_session)) -> dict:
+    value, label, module = await _secret(file, secret), _label(label), _module(module)
+    await _locked(session, company_id)
+    return await credentials.store(session, company_id, module=module, label=label, secret=value)
+
+
+@router.post(_HANDLE + "/replace", openapi_extra=_SECRET, summary="Replace a stored credential's secret, and its label when given, keeping its handle so open operations use the new one.")
+async def replace_credential(handle: str, label: str | None = Form(None), secret: str | None = Form(None),
+                             file: UploadFile | None = File(None), company_id=Depends(get_current_company_id),
+                             _: None = require_permission("manage_company_settings"),
+                             session: AsyncSession = Depends(get_session)) -> dict:
+    await _locked(session, company_id)
+    row = await _row(session, company_id, handle)
+    value, label = await _secret(file, secret), _label(label, required=False)
+    return await credentials.replace(session, row, secret=value, label=label)
+
+
+@router.delete(_HANDLE, openapi_extra=_CHANGE, summary="Delete a stored credential; refused while an operation that uses it is open.")
+async def delete_credential(handle: str, company_id=Depends(get_current_company_id),
+                            _: None = require_permission("manage_company_settings"),
+                            session: AsyncSession = Depends(get_session)) -> dict:
+    await _locked(session, company_id)
+    await credentials.end(session, await _row(session, company_id, handle))
+    return {"handle": handle, "deleted": True}

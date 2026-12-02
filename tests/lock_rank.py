@@ -112,6 +112,8 @@ RANKS: dict[str, int] = {
     "row:connector_media_tokens": 82,
     "row:marketplace_configs": 87, "row:work_centers": 88, "row:supporter_badges": 89, "row:ai_usage": 90,
     "row:ai_job_steps": 91, "row:subscription_email_attempts": 92,
+    # A compliance credential is written under its company's lock (celerp/routers/tax_compliance.py).
+    "row:compliance_credentials": 93,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,
@@ -1416,7 +1418,7 @@ def _insert_waits_on_no_key(table: str) -> bool:
 # never makes an insert of one company wait on another's. tests/test_lock_rank_checker.py
 # proves each table's writers do.
 SECRET_KEYED = {"doc_share_tokens": "token", "company_peer_grants": "token_hash",
-                "connector_media_tokens": "token_hash"}
+                "connector_media_tokens": "token_hash", "compliance_credentials": "handle"}
 
 
 def _company_param(table: str, where, qualifier: str | None = None) -> tuple[int, ...] | None:
