@@ -41,7 +41,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.journal_reversals import standing_reversal_ids
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import money_text, money_total, round_money, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.peer_lines import (
     CONNECTION_DEFAULTS, UNRESTRICTED, ChangeFundIn, change_posted_fund, checked, copy_posted_lines, default_active,
     default_key, outside_waiting, records_carrying,
@@ -506,7 +506,7 @@ async def _leg_lines(session: AsyncSession, company_id, settings: dict, legs) ->
 
     lines = []
     for giver, receiver, account, amount in legs:
-        amount = round_money(to_decimal(amount), currency)
+        amount = money_value(amount, currency)
         if (accounts.get(account) or {}).get("account_type") in ("liability", "equity"):
             amount = -amount
         lines += [line(giver, net_assets(giver), amount), line(giver, account, -amount),

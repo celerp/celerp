@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, require_line_amount, round_money,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, money_value, require_line_amount, round_money,
     split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -2858,7 +2858,8 @@ async def add_bank(session: AsyncSession, company_id: uuid.UUID, actor_id, paylo
     if currency not in CURRENCY_CODES:
         raise HTTPException(status_code=422, detail=t("acct.err_currency_unknown", currency=payload.currency))
 
-    opening = bool(payload.opening_balance)
+    opening_balance = money_value(payload.opening_balance, currency, zero_ok=True)
+    opening = bool(opening_balance)
     base = await _base_currency(session, company_id)
     cash_header = await resolve(session, company_id, AccountRole.CASH_AND_EQUIVALENTS)
     # Resolve or auto-assign chart account code
@@ -2876,7 +2877,7 @@ async def add_bank(session: AsyncSession, company_id: uuid.UUID, actor_id, paylo
         account_number=payload.account_number,
         bank_type=payload.bank_type,
         currency=currency,
-        opening_balance=payload.opening_balance,
+        opening_balance=opening_balance,
     )
 
     if opening:
@@ -2887,7 +2888,7 @@ async def add_bank(session: AsyncSession, company_id: uuid.UUID, actor_id, paylo
             from celerp.services.business_time import business_date_at
             company = await session.get(Company, company_id)
             when = business_date_at(datetime.now(timezone.utc), (company.settings or {}).get("timezone"))
-        await post_opening(session, company_id, actor_id, bank, _opening_je_id(bank.id), to_decimal(payload.opening_balance),
+        await post_opening(session, company_id, actor_id, bank, _opening_je_id(bank.id), opening_balance,
                            when, _bank_rate(bank, base, payload.rate), f"Opening balance for {payload.bank_name}")
 
     return bank
@@ -3149,7 +3150,6 @@ async def transfer_entries(session: AsyncSession, company_id: uuid.UUID, from_ba
     transfer or cash decision build it. Neither account may be one whose label and entries
     disagree (``refuse_mislabelled_bank``). A destination kept in another currency than both the
     source and the books receives ``to_amount`` of its own currency."""
-    from celerp_accounting.statement_lines import money_value
 
     if from_bank.id == to_bank.id:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_transfer_same_bank"))
@@ -3167,10 +3167,12 @@ async def transfer_entries(session: AsyncSession, company_id: uuid.UUID, from_ba
         if to_bank.currency == base:
             entries[1] = _money_line(to_fields, base, None, moved, moved, debit=True)
         else:
-            received = round_money(to_amount or 0, to_bank.currency)
+            if not to_amount:
+                raise HTTPException(status_code=422, detail=t("acct.err_transfer_to_amount", currency=to_bank.currency))
+            received = money_value(to_amount, to_bank.currency)
             try:
-                if received <= 0 or moved <= 0:
-                    raise ValueError("nothing received")
+                if moved <= 0:
+                    raise ValueError("nothing moved")
                 rate = implied_rate(moved, received)
             except ValueError:
                 # Nothing received, or a received amount no usable rate turns into what moved.
@@ -3723,8 +3725,7 @@ async def start_reconciliation(
     # hold a statement twice: work in progress first, then the latest completion.
     statement_date = payload.statement_date.isoformat()
     # The balance is stored as typed, so it must fit the bank currency's minor unit: one finer
-    # is refused by name (money_value), never rounded by the column into another figure.
-    from celerp_accounting.statement_lines import money_value
+    # is refused by name (money.money_value), never rounded by the column into another figure.
     balance = money_value(payload.statement_balance, bank.currency, zero_ok=True)
     existing = (await session.execute(
         select(ReconciliationSession).where(
@@ -3958,7 +3959,6 @@ class ReconRulePatch(BaseModel):
 async def _rule_amount(db: AsyncSession, company_id: uuid.UUID, bank_id, pattern: str, amount) -> Decimal | None:
     """The rule's amount as money in its bank's currency (the books' for an every-bank
     rule); a sparse key without one is refused, since the key alone names nobody."""
-    from celerp_accounting.statement_lines import money_value
     if amount is None:
         if pattern.startswith("SPARSE:"):
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_rule_sparse_amount"))

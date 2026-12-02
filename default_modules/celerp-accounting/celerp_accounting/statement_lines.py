@@ -47,23 +47,6 @@ _ENTRY_BASE = {"recon_create": "je:recon:", "recon_split": "je:recon:split:", "r
 _MOVED_FIELDS = ("account", "debit", "credit", "fx_debit", "fx_credit", "fx_currency", "fx_rate", "fund_id")
 
 
-# What a stored statement or entry amount can hold (Numeric(20, 4)).
-def money_value(value, currency: str, *, zero_ok: bool = False) -> Decimal:
-    """``value`` as money in ``currency``: refused when it is zero (unless ``zero_ok``),
-    larger than the books can hold, or finer than the currency's minor unit, never rounded
-    into another figure."""
-    from celerp.services.money import MAX_AMOUNT, round_money, to_decimal
-
-    amount = to_decimal(value)
-    if not amount.is_finite() or abs(amount) >= MAX_AMOUNT:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
-    if amount == 0 and not zero_ok:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
-    if round_money(amount, currency) != amount:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_minor_unit", currency=currency))
-    return amount
-
-
 def _not_found(kind: str) -> HTTPException:
     return HTTPException(status_code=404, detail=catalog_refusal(
         "acct.err_statement_line_not_found" if kind == "line"

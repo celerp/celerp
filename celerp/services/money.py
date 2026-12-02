@@ -197,6 +197,25 @@ def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> D
     return total if currency is None else round_money(total, currency)
 
 
+def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> Decimal:
+    """An amount typed at a money door (a bank's opening balance, a transfer, a payment, a
+    fund movement) as money in ``currency``: refused when it is zero (unless ``zero_ok``),
+    larger than the books can hold, or finer than the currency's minor unit, never rounded
+    into another figure."""
+    from fastapi import HTTPException
+
+    from celerp.accounting_roles import catalog_refusal
+
+    amount = to_decimal(value)
+    if not amount.is_finite() or abs(amount) >= MAX_AMOUNT:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
+    if amount == 0 and not zero_ok:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
+    if round_money(amount, currency) != amount:
+        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_minor_unit", currency=currency))
+    return amount
+
+
 def money_text(v: _MoneyInput, currency: str | None) -> str:
     """An amount as stored and as an API answers it: rounded once to ``currency``'s precision,
     in plain digits, exact at any size (a JSON float would lose the cents above about 9e13)."""

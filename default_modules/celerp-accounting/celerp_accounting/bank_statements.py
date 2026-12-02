@@ -35,7 +35,7 @@ from celerp.importers.results import keyed_reason
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.payments import lock_recorded_unmatched
-from celerp.services.money import money_text, money_total, round_money, to_decimal
+from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
@@ -566,7 +566,7 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
         for field in ("opening_balance", "closing_balance"):
             figure = to_decimal(given_header.get(field), tolerant=True)
             if figure is not None:
-                SL.money_value(figure, bank.currency, zero_ok=True)
+                money_value(figure, bank.currency, zero_ok=True)
         start, end = header.get("period_start"), header.get("period_end")
         if any(s.statement_date == end for s in await _sessions(db, company_id, bank)):
             raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_import_period_exists", date=end))
@@ -850,7 +850,7 @@ def _check_money(decisions: list[Decision], currency: str) -> None:
     for d in decisions:
         for amount in [s.amount for s in d.splits or ()] + [x.amount for x in d.docs or ()] + \
                 [p.amount for p in d.parts or ()]:
-            SL.money_value(amount, currency)
+            money_value(amount, currency)
 
 
 def _one(lines: list[BankStatementLine]) -> BankStatementLine:
@@ -1848,7 +1848,7 @@ async def set_opening(bank_id: uuid.UUID, payload: Opening, company_id: uuid.UUI
         return first
     await hold_fund_ledger(db, company_id)
     bank = await _bank(db, company_id, bank_id)
-    amount = SL.money_value(payload.amount, bank.currency, zero_ok=True)
+    amount = money_value(payload.amount, bank.currency, zero_ok=True)
     current = round_money(to_decimal(bank.opening_balance or 0), bank.currency)
     states = await _states(db, company_id, [_opening_je_id(bank.id)])
     posted = bool(states)
