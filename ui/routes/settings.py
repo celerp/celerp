@@ -22,6 +22,7 @@ from ui.components.cards import section_card
 from ui.components.operation_key import operation_key_input
 from ui.components.preview_confirm import binding_input
 from ui.components.table import EMPTY, bulk_toolbar, editable_cell, searchable_select, select_all_th, unwrap_address
+from celerp.localization.subdivision import subdivision_label, subdivision_names
 from celerp.localization.taxcodes import NoRateInForce, TaxCode, list_fingerprint, version_on
 from celerp.tax_regimes import TAX_LIST_PAGES, TAX_TYPES, country_name, taxes_on
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
@@ -1869,6 +1870,21 @@ def setup_routes(app):
                 ),
                 cls="cell cell--editing",
             )
+        if field == "subdivision":
+            try:
+                names = subdivision_names((await api.get_company(token)).get("settings") or {})
+            except APIError as e:
+                return P(e.detail, cls="cell-error")
+            return Td(
+                searchable_select(
+                    "value", [("", EMPTY)] + [(c, subdivision_label(c, names)) for c in names],
+                    value=_location_subdivision(loc.get("address")),
+                    aria_label=t("label.subdivision"), autofocus=True,
+                    hx_patch=f"/settings/locations/{location_id}/{field}",
+                    hx_target="closest td", hx_swap="outerHTML", hx_trigger="change",
+                ),
+                cls="cell cell--editing",
+            )
         val = (_location_address_text(loc.get("address")) if field == "address"
                else str(loc.get(field, "") or ""))
 
@@ -1909,14 +1925,15 @@ def setup_routes(app):
         patch_val: str | bool | dict = value
         if field == "is_default":
             patch_val = value.strip().lower() in {"true", "1", "yes"}
-        elif field in ("address", "country"):
+        elif field in _LOC_ADDRESS_FIELDS:
             try:
                 current = next((l for l in (await api.get_locations(token)).get("items", [])
                                 if l.get("id") == location_id), {})
             except APIError as e:
                 return P(str(e.detail), cls="cell-error")
-            # Address and country live in one address record: each keeps the other.
-            changes = {"text": value} if field == "address" else {"country": value.strip().upper()}
+            # Address text, country and subdivision live in one address record: each keeps the others.
+            changes = {"address": {"text": value}, "country": {"country": value.strip().upper()},
+                       "subdivision": {"subdivision": value.strip()}}[field]
             patch_val = location_address(current.get("address"), **changes)
         if field == "is_default":
             # The default badge moves between rows, so the whole list is drawn again.
@@ -1926,12 +1943,14 @@ def setup_routes(app):
             except APIError as e:
                 return api.refusal_response(e)
             return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
-        stored = "address" if field == "country" else field
+        stored = "address" if field in _LOC_ADDRESS_FIELDS else field
         try:
             saved = await api.patch_location(token, location_id, {stored: patch_val})
+            names = (subdivision_names((await api.get_company(token)).get("settings") or {})
+                     if field == "subdivision" else {})
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
-        return _location_display_cell(location_id, field, saved.get(stored))
+        return _location_display_cell(location_id, field, saved.get(stored), names)
 
     @app.delete("/settings/locations/{location_id}")
     async def delete_location(request: Request, location_id: str):
@@ -3285,6 +3304,8 @@ _LOC_TYPES: list[tuple[str, str]] = [
     ("address", "settings.loc_type_address"),
 ]
 _LOC_TYPE_VALUES: frozenset[str] = frozenset(v for v, _ in _LOC_TYPES)
+# The locations table columns that edit one part of the location's address record.
+_LOC_ADDRESS_FIELDS = ("address", "country", "subdivision")
 _LOC_TYPE_LABELS: dict[str, str] = {v: lbl for v, lbl in _LOC_TYPES}
 
 
@@ -3300,14 +3321,23 @@ def _location_country(address) -> str:
     return str(address.get("country") or "").strip().upper() if isinstance(address, dict) else ""
 
 
+def _location_subdivision(address) -> str:
+    """The ISO 3166-2 code on the location's address, "" when it names none."""
+    return str(address.get("subdivision") or "") if isinstance(address, dict) else ""
+
+
 def _location_address_text(address) -> str:
     """The address as typed, without the country, which has its own column."""
     return unwrap_address(location_address(address, country=""))
 
 
-def _location_display_cell(location_id: str, field: str, value) -> FT:
+def _location_display_cell(location_id: str, field: str, value, names: dict[str, str] | None = None) -> FT:
+    """A click-to-edit locations cell; ``names`` are the pack's subdivision names for that column."""
     if field == "address":
         display = _location_address_text(value)
+    elif field == "subdivision":
+        code = _location_subdivision(value)
+        display = subdivision_label(code, names or {}) if code else EMPTY
     elif field == "country":
         code = _location_country(value)
         display = country_name(code) if code else t("setup.country_other")
@@ -4262,7 +4292,9 @@ def _price_lists_tab(price_lists: list[dict], default_price_list: str, base_pric
     )
 
 
-def _locations_tab(locations: list[dict], lang: str = "en") -> FT:
+def _locations_tab(locations: list[dict], settings: dict, lang: str = "en") -> FT:
+    names = subdivision_names(settings)
+
     def _row(loc: dict) -> FT:
         lid = loc.get("id", "")
         is_default = bool(loc.get("is_default"))
@@ -4271,6 +4303,7 @@ def _locations_tab(locations: list[dict], lang: str = "en") -> FT:
             _location_display_cell(lid, "type", loc.get("type")),
             _location_display_cell(lid, "address", loc.get("address")),
             _location_display_cell(lid, "country", loc.get("address")),
+            _location_display_cell(lid, "subdivision", loc.get("address"), names),
             Td(
                 Button(
                     t("settings.is_default_badge") if is_default else t("settings.set_default"),
@@ -4301,8 +4334,8 @@ def _locations_tab(locations: list[dict], lang: str = "en") -> FT:
         ),
         Table(
             Thead(Tr(Th(t("th.name")), Th(t("th.doc_type")), Th(t("th.address")), Th(t("label.country")),
-                     Th(t("th.default")), Th(""))),
-            Tbody(*[_row(l) for l in locations]) if locations else Tbody(Tr(Td(t("settings.no_locations_yet"), colspan="6", cls="empty-state-msg"))),
+                     Th(t("label.subdivision")), Th(t("th.default")), Th(""))),
+            Tbody(*[_row(l) for l in locations]) if locations else Tbody(Tr(Td(t("settings.no_locations_yet"), colspan="7", cls="empty-state-msg"))),
             cls="data-table sticky-head",
         ),
         P(t("settings.location_country_hint"), cls="form-hint mt-sm"),

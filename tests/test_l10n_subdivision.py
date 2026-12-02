@@ -80,6 +80,38 @@ async def test_subdivision_validated_per_country(client, session):
                                    {"country": "ES", "subdivision": "ES-CN"}), "ES-CN")
 
 
+async def test_location_subdivision_picker(client, session):
+    """[S2] [E27] The settings locations table picks a location's subdivision from the pack list,
+    keeps the address text and country beside it, shows "Name (CODE)", refuses a code outside the
+    list in the cell and clears back to "--"."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    location_id = await _location(client, auth, {"text": "Calle Mayor 1", "country": "ES"})
+    cell = f"/settings/locations/{location_id}/subdivision"
+
+    page = await ui(auth, "GET", "/settings/inventory?tab=locations")
+    assert page.status_code == 200, page.text
+    assert "Region" in page.text and cell + "/edit" in page.text
+
+    editor = await ui(auth, "GET", cell + "/edit")
+    assert editor.status_code == 200, editor.text
+    assert "Canarias (ES-CN)" in editor.text and f'hx-patch="{cell}"' in editor.text
+
+    saved = await ui(auth, "PATCH", cell, data={"value": "ES-CN"})
+    assert saved.status_code == 200 and "Canarias (ES-CN)" in saved.text, saved.text
+    [stored] = [loc for loc in (await client.get("/companies/me/locations", headers=auth["headers"])).json()["items"]
+                if loc["id"] == location_id]
+    assert stored["address"] == {"text": "Calle Mayor 1", "country": "ES", "subdivision": "ES-CN"}
+
+    refused = await ui(auth, "PATCH", cell, data={"value": "ES-XX"})
+    assert "cell-error" in refused.text and "ES-XX" in refused.text, refused.text
+
+    cleared = await ui(auth, "PATCH", cell, data={"value": ""})
+    assert cleared.status_code == 200 and '<span class="cell-text">--</span>' in cleared.text, cleared.text
+    [stored] = [loc for loc in (await client.get("/companies/me/locations", headers=auth["headers"])).json()["items"]
+                if loc["id"] == location_id]
+    assert stored["address"] == {"text": "Calle Mayor 1", "country": "ES"}
+
+
 async def _sales_codes(client, auth) -> list[dict]:
     return ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
 

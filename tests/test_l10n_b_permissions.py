@@ -26,7 +26,7 @@ def _routes(rtype: str, per: str, invoice: str, cid: str, location: str) -> list
         ("manager", "GET", f"/tax-returns/{rtype}/periods", {}),
         ("manager", "GET", _path(rtype, per), {}),
         ("manager", "POST", _path(rtype, per, "prepare"), {}),
-        ("manager", "POST", _path(rtype, per, "export"), {}),
+        ("manager", "GET", _path(rtype, per, "export"), {}),
         ("manager", "POST", _path(rtype, per, "file"), {"json": {"digest": "stale"}}),
         ("manager", "POST", _path(rtype, per, "amend"), {"json": {"reason": "Typo", "digest": "stale"}}),
         ("manager", "POST", _path(rtype, per, "lines/classify"), {"json": {**line_ref, "code_id": "x"}}),

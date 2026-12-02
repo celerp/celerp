@@ -117,8 +117,7 @@ def _actions(ret: dict) -> FT:
     target = {"hx_target": "#tax-return", "hx_swap": "outerHTML"}
     digest = Input(type="hidden", name="digest", value=ret.get("digest") or "")
     parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
-             Form(Button(t("btn.export"), type="submit", cls="btn btn--secondary btn--sm"),
-                  action=safe_url(f"{path}/export"), method="post", cls="inline-form")]
+             A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
     if ret.get("status") in ("filed", "amended"):
         parts.append(Form(digest, Input(type="text", name="reason", required=True, maxlength="500",
                                         placeholder=t("label.reason"), aria_label=t("label.reason"),
@@ -337,7 +336,7 @@ def setup_routes(app):
             return _return_section(ret, *await _context(token), error=api.error_message(e))
         return _return_section(ret or await api.tax_return(token, rtype, period), *await _context(token))
 
-    @app.post(LIST + "/{rtype}/{period}/export")
+    @app.get(LIST + "/{rtype}/{period}/export")
     async def tax_return_export(request: Request, rtype: str, period: str):
         token = _token(request)
         try:

@@ -41,6 +41,8 @@ REASONS: dict[str, str] = {
     'purge': "Dropping a module's tables is permanent, so its name and space are freed; a backup made beforehand still holds them.",
     'memory_note': 'A note is removed by clearing the memory; past 50 notes the oldest drop off by themselves.',
     'memory_clear': 'Clearing is permanent, so what the assistant remembered stops shaping later answers; notes and facts can be added again.',
+    'filed_return': 'A filed tax return or amendment is a submission to the tax authority and stays on record; a correction is filed as an amendment with its reason.',
+    'received_file': 'An imported e-invoice is kept as the supplier sent it and changes no business record until it is booked; the bill draft that booking makes is deleted like any draft.',
 }
 
 WAY_BACK: dict[tuple[str, str], str] = {
@@ -237,6 +239,7 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/docs/import-bundle'): 'reason:import',
     ('POST', '/docs/import-link'): 'reason:import',
     ('POST', '/docs/import/batch'): 'reason:import',
+    ('POST', '/docs/import-einvoice'): 'reason:received_file',
     ('POST', '/docs/received/{rid}/book'): 'reason:counter_document',
     ('POST', '/docs/received/{rid}/mark-reconciled'): 'tool:POST /docs/received/{rid}/mark-reconciled',
     ('POST', '/docs/received/{rid}/update-draft'): 'tool:POST /docs/received/{rid}/update-draft',
@@ -535,4 +538,10 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('PATCH', '/subscriptions/{entity_id}/schedule'): 'tool:PATCH /subscriptions/{entity_id}/schedule',
     ('POST', '/system/update/check'): 'reason:no_record_change',
     ('PATCH', '/system/update/settings'): 'tool:PATCH /system/update/settings',
+    ('POST', '/tax-returns/{rtype}/{period}/prepare'): 'reason:recalculate',
+    ('POST', '/tax-returns/{rtype}/{period}/file'): 'reason:filed_return',
+    ('POST', '/tax-returns/{rtype}/{period}/amend'): 'reason:filed_return',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/classify'): 'tool:POST /tax-returns/{rtype}/{period}/lines/unmark',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/exclude'): 'tool:POST /tax-returns/{rtype}/{period}/lines/unmark',
+    ('POST', '/tax-returns/{rtype}/{period}/lines/unmark'): 'reason:is_undo',
 }

@@ -2576,23 +2576,26 @@ def setup_routes(app):
         """Legacy PDF route - redirect to new print view."""
         return RedirectResponse(f"/docs/{entity_id}/print", status_code=302)
 
-    @app.get("/docs/{entity_id}/{fmt}.xml")
-    async def doc_einvoice(request: Request, entity_id: str, fmt: str):
-        """Download the issued invoice or credit note as a UBL or CII e-invoice; a refusal
-        (a draft, a type not sent as an e-invoice) shows its reason."""
-        from starlette.responses import Response as _R
-        from ui.components.report_kit import plain_error_response
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        if fmt not in ("ubl", "cii"):
-            return _R(status_code=404)
-        try:
-            r = await api.download_doc_einvoice(token, entity_id, fmt)
-        except APIError as e:
-            return plain_error_response(e)
-        return _R(content=r.content, media_type="application/xml",
-                  headers={"Content-Disposition": api.file_disposition(r, "attachment")})
+    def _einvoice_download(fmt: str):
+        async def doc_einvoice(request: Request, entity_id: str):
+            """Download the issued invoice or credit note as a UBL or CII e-invoice; a refusal
+            (a draft, a type not sent as an e-invoice) shows its reason."""
+            from starlette.responses import Response as _R
+            from ui.components.report_kit import plain_error_response
+            token = _token(request)
+            if not token:
+                return RedirectResponse("/login", status_code=302)
+            try:
+                r = await api.download_doc_einvoice(token, entity_id, fmt)
+            except APIError as e:
+                return plain_error_response(e)
+            return _R(content=r.content, media_type="application/xml",
+                      headers={"Content-Disposition": api.file_disposition(r, "attachment")})
+        return doc_einvoice
+
+    # One literal route per format: the assistant's download tools link to these paths.
+    for _fmt in ("ubl", "cii"):
+        app.get(f"/docs/{{entity_id}}/{_fmt}.xml")(_einvoice_download(_fmt))
 
     @app.get("/docs/bulk-payment-panel")
     async def bulk_payment_panel(request: Request):

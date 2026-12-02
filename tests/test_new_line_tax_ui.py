@@ -259,7 +259,8 @@ async def test_save_doc_lines_forwards_doc_taxes(ui_client):
 async def test_save_list_lines_returns_the_stored_money(ui_client, list_type, total):
     """A list save brings back the money the API stored, as a document save does, so the panel
     never keeps its own estimate. A shipping document's total is its declared value."""
-    stored = {**_DRAFT, "entity_id": "list:Q-1", "doc_type": "list", "list_type": list_type}
+    # A list stores its tax amount as tax_amount (its tax field is the header rate).
+    stored = {**_DRAFT, "entity_id": "list:Q-1", "doc_type": "list", "list_type": list_type, "tax_amount": 7.0}
     ui_client.cookies.update(_authed())
     with patch("ui.api_client.patch_list_line_page", new=AsyncMock(return_value={"version": 5})), \
             patch("ui.api_client.get_list", new=AsyncMock(return_value=stored)):

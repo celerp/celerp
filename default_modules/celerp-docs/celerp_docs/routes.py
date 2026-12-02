@@ -2147,14 +2147,14 @@ async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, 
                  headers={"Content-Disposition": content_disposition("attachment", filename)})
 
 
-@router.get("/{entity_id}/ubl", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/ubl"}, summary="Download an issued invoice or credit note as a UBL e-invoice.")
+@router.get("/{entity_id}/ubl", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/ubl.xml"}, summary="Download an issued invoice or credit note as a UBL e-invoice.")
 async def get_doc_ubl(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
                       session: AsyncSession = Depends(get_session)):
     from celerp.exchange import ubl
     return await _exchanged(session, company_id, entity_id, ubl.write, profile, "application/xml", "ubl")
 
 
-@router.get("/{entity_id}/cii", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/cii"}, summary="Download an issued invoice or credit note as a CII e-invoice.")
+@router.get("/{entity_id}/cii", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/cii.xml"}, summary="Download an issued invoice or credit note as a CII e-invoice.")
 async def get_doc_cii(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
                       session: AsyncSession = Depends(get_session)):
     from celerp.exchange import cii

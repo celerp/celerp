@@ -22,10 +22,13 @@ from ui.i18n import t
 router = APIRouter(prefix="/tax-returns", tags=["tax returns"], dependencies=[Depends(get_current_user)])
 _READ = {"x-celerp-agent": True}
 _RETURN = "/{rtype}/{period}"
+# The return's signed-in page: where a change is checked and where the export downloads.
+_SCREEN = "/reports/tax-returns" + _RETURN
+_CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _SCREEN}
 
 
 class Digest(BaseModel):
-    digest: str = Field(min_length=1, max_length=128)
+    digest: str = Field(min_length=1, max_length=128, json_schema_extra={"x-celerp-unshown": True})
 
 
 class Amend(Digest):
@@ -75,16 +78,16 @@ async def get_return(rtype: str, period: str, box: str | None = None, company_id
     return await returns.read(session, await _company(session, company_id), rtype, period, box)
 
 
-@router.post(_RETURN + "/prepare", openapi_extra={"x-celerp-agent": True}, summary="Prepare a tax return: sum the period's issued documents into its boxes and record the figures.")
+@router.post(_RETURN + "/prepare", openapi_extra=_CHANGE, summary="Prepare a tax return: sum the period's issued documents into its boxes and record the figures.")
 async def prepare(rtype: str, period: str, company_id=Depends(get_current_company_id), user=Depends(get_current_user),
                   _: None = require_permission("manage_accounting"),
                   session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.prepare(session, await _company(session, company_id, lock=True), user.id, rtype, period)
 
 
-@router.post(_RETURN + "/export", openapi_extra={"x-celerp-agent": True}, summary="Download a tax return in the file format the compliance module writes for the authority.")
+@router.get(_RETURN + "/export", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": _SCREEN + "/export"}, summary="Download a tax return in the file format the compliance module writes for the authority.")
 async def export(rtype: str, period: str, company_id=Depends(get_current_company_id),
-                 _: None = require_permission("manage_accounting"),
+                 _: None = require_permission("view_financial_reports"),
                  session: AsyncSession = Depends(get_session)) -> Response:
     content, media_type = await returns.export(session, await _company(session, company_id), rtype, period)
     suffix = {"application/json": "json", "application/xml": "xml", "text/csv": "csv",
@@ -93,7 +96,7 @@ async def export(rtype: str, period: str, company_id=Depends(get_current_company
                     headers={"Content-Disposition": content_disposition("attachment", f"{rtype}-{period}.{suffix}")})
 
 
-@router.post(_RETURN + "/file", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-confirm": True}, summary="File a prepared tax return: record its figures as submitted and lock the books through the period end. Filing cannot be undone; correct it with an amendment.")
+@router.post(_RETURN + "/file", openapi_extra=_CHANGE, summary="File a prepared tax return: record its figures as submitted and lock the books through the period end; a filed return is corrected by an amendment, never undone.")
 async def file(rtype: str, period: str, payload: Digest, company_id=Depends(get_current_company_id),
                user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                session: AsyncSession = Depends(get_session)) -> dict:
@@ -101,7 +104,7 @@ async def file(rtype: str, period: str, payload: Digest, company_id=Depends(get_
                               payload.digest)
 
 
-@router.post(_RETURN + "/amend", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-confirm": True}, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
+@router.post(_RETURN + "/amend", openapi_extra=_CHANGE, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
 async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_current_company_id),
                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                 session: AsyncSession = Depends(get_session)) -> dict:
@@ -114,21 +117,21 @@ async def _mark(session, company_id, user, rtype, period, action, payload: LineR
                               action, payload.doc_id, payload.line_index, payload.digest, **extra)
 
 
-@router.post(_RETURN + "/lines/classify", openapi_extra={"x-celerp-agent": True}, summary="Classify an unclassified line of a tax return with a tax code; the document itself is not changed.")
+@router.post(_RETURN + "/lines/classify", openapi_extra=_CHANGE, summary="Classify an unclassified line of a tax return with a tax code; the document itself is not changed.")
 async def classify(rtype: str, period: str, payload: Classify, company_id=Depends(get_current_company_id),
                    user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                    session: AsyncSession = Depends(get_session)) -> dict:
     return await _mark(session, company_id, user, rtype, period, "classify", payload, code_id=payload.code_id)
 
 
-@router.post(_RETURN + "/lines/exclude", openapi_extra={"x-celerp-agent": True}, summary="Leave an unclassified line out of a tax return, with the reason; the document itself is not changed.")
+@router.post(_RETURN + "/lines/exclude", openapi_extra=_CHANGE, summary="Leave an unclassified line out of a tax return, with the reason; the document itself is not changed.")
 async def exclude(rtype: str, period: str, payload: Exclude, company_id=Depends(get_current_company_id),
                   user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                   session: AsyncSession = Depends(get_session)) -> dict:
     return await _mark(session, company_id, user, rtype, period, "exclude", payload, reason=payload.reason)
 
 
-@router.post(_RETURN + "/lines/unmark", openapi_extra={"x-celerp-agent": True}, summary="Undo the classification or exclusion of a tax return line before the return is filed.")
+@router.post(_RETURN + "/lines/unmark", openapi_extra=_CHANGE, summary="Undo the classification or exclusion of a tax return line before the return is filed.")
 async def unmark(rtype: str, period: str, payload: LineRef, company_id=Depends(get_current_company_id),
                  user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                  session: AsyncSession = Depends(get_session)) -> dict:

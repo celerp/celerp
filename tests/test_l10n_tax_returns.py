@@ -340,18 +340,24 @@ async def test_return_export_through_module(client, session, zz_modules):
     per = period("zzPH")
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
     ret = await _prepare(client, auth, "2550Q", per)
-    r = await post(client, auth, _path("2550Q", per, "export"))
+    r = await client.get(_path("2550Q", per, "export"), headers=auth["headers"])
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/json"), r.text
     body = json.loads(r.content)
     assert body["form"] == "2550Q" and body["period"] == per
     assert {b["box"]: b["tax"] for b in body["boxes"]}["31A"] == 12.0
+    # The return page's Export is a link to the file; the assistant's download tool names the same path.
+    screen = f"/reports/tax-returns/2550Q/{per}/export"
+    assert f'href="{screen}"' in (await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")).text
+    page_file = await ui(auth, "GET", screen)
+    assert page_file.status_code == 200 and json.loads(page_file.content) == body, page_file.text
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
 
     # Module disabled: the filed return stays readable; prepare, export and amend name the module.
     slots.unregister_module(COUNTRY_MODULE["zzPH"])
     assert (await _return(client, auth, "2550Q", per))["status"] == "filed"
     for action, payload in (("prepare", None), ("export", None), ("amend", {"reason": "x", "digest": ret["digest"]})):
-        r = await post(client, auth, _path("2550Q", per, action), payload)
+        r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
+             else await post(client, auth, _path("2550Q", per, action), payload))
         assert r.status_code == 409 and "zzPH compliance" in r.text, (action, r.text)
 
 

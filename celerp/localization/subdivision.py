@@ -4,7 +4,7 @@
 against the subdivisions the applied country pack lists for the address country.
 
 ``check_subdivision`` is the one rule both writers (contact addresses and company locations)
-apply; ``subdivisions`` is the list a picker offers; ``subdivision_rule`` is the tax component a
+apply; ``subdivisions`` is the list a picker offers (``subdivision_label`` shows a code); ``subdivision_rule`` is the tax component a
 new line takes by the pack's subdivision rules (``line_tax_component`` reads seller and buyer).
 """
 from __future__ import annotations
@@ -24,6 +24,16 @@ from celerp.tax_regimes import doc_side
 def subdivisions(settings: dict) -> list[dict]:
     """The subdivisions the applied pack lists, as pack rows ``{code, name}``."""
     return list(applied_pack(settings).get("subdivisions") or [])
+
+
+def subdivision_names(settings: dict) -> dict[str, str]:
+    """The applied pack's subdivision names by code."""
+    return {s["code"]: s["name"] for s in subdivisions(settings)}
+
+
+def subdivision_label(code: str, names: dict[str, str]) -> str:
+    """How a picker or a cell shows a code: "Name (CODE)", the bare code when the pack lists none."""
+    return f"{names[code]} ({code})" if code in names else code
 
 
 def check_subdivision(address: dict | None, settings: dict) -> None:

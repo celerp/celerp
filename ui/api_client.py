@@ -1423,9 +1423,9 @@ async def tax_return_action(token: str, rtype: str, period: str, action: str, bo
 
 
 async def tax_return_export(token: str, rtype: str, period: str) -> httpx.Response:
-    """POST .../export: the module's file of the return as the API sent it."""
+    """GET .../export: the module's file of the return as the API sent it."""
     async with _api_client(token) as c:
-        return _raise(await c.post(_tax_return_path(rtype, period, "export")))
+        return _raise(await c.get(_tax_return_path(rtype, period, "export")))
 
 
 async def patch_taxes(token: str, taxes: list[dict], fingerprint: str) -> dict:

@@ -37,7 +37,7 @@ from ui.components.encode import call, css_color, EVENT, html_response, inert_me
 from ui.components.table import editable_cell
 from celerp.localization import applied_pack
 from celerp.localization.identity import OTHER, default_scheme
-from celerp.localization.subdivision import subdivisions
+from celerp.localization.subdivision import subdivision_label, subdivision_names
 from ui.components.table import searchable_select
 from celerp.localization.taxcodes import list_fingerprint
 
@@ -472,7 +472,7 @@ def _address_card(cid: str, addr: dict, names: dict[str, str], *, read_only: boo
     if addr.get("country"):
         lines.append(P(addr["country"]))
     if code := addr.get("subdivision"):
-        lines.append(P(_subdivision_label(code, names)))
+        lines.append(P(subdivision_label(code, names)))
     if addr.get("attn"):
         lines.append(P(t("contacts.attn_line", value=addr['attn']), cls="addr-attn"))
     if not lines:
@@ -502,15 +502,11 @@ def _address_card(cid: str, addr: dict, names: dict[str, str], *, read_only: boo
     )
 
 
-def _subdivision_label(code: str, names: dict[str, str]) -> str:
-    return f"{names[code]} ({code})" if code in names else code
-
-
 def _subdivision_group(addr: dict, settings: dict) -> FT:
     """The address form's region picker: the subdivisions the company's country pack lists."""
-    names = {s["code"]: s["name"] for s in subdivisions(settings)}
+    names = subdivision_names(settings)
     return Div(Label(t("label.subdivision"), cls="form-label"),
-               searchable_select("subdivision", [("", EMPTY)] + [(c, _subdivision_label(c, names)) for c in names],
+               searchable_select("subdivision", [("", EMPTY)] + [(c, subdivision_label(c, names)) for c in names],
                                  value=addr.get("subdivision") or "", aria_label=t("label.subdivision")),
                cls="form-group")
 
@@ -518,7 +514,7 @@ def _subdivision_group(addr: dict, settings: dict) -> FT:
 def _addresses_section(contact: dict, settings: dict, *, read_only: bool = False) -> FT:
     """Render addresses in two columns: Billing | Shipping, each with Make Primary."""
     cid = contact.get("entity_id") or contact.get("id") or ""
-    names = {s["code"]: s["name"] for s in subdivisions(settings)}
+    names = subdivision_names(settings)
     addresses = list(contact.get("addresses") or [])
     billing = [a for a in addresses if a.get("address_type") == "billing"]
     shipping = [a for a in addresses if a.get("address_type") == "shipping"]

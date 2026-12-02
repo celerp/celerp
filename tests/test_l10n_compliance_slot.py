@@ -146,7 +146,7 @@ async def test_slot_failure_is_contained(client, session, monkeypatch, caplog):
         base = f"/tax-returns/et-vat-m/{period}"
         assert (await client.post(f"{base}/prepare", headers=et["headers"])).status_code == 200
         before = (await client.get(base, headers=et["headers"])).json()
-        r = await client.post(f"{base}/export", headers=et["headers"])
+        r = await client.get(f"{base}/export", headers=et["headers"])
         assert r.status_code == 409 and "zzET compliance" in r.text, r.text
         after = (await client.get(base, headers=et["headers"])).json()
         assert after == before and after["status"] == "prepared" and after["fileable"] is True

@@ -61,6 +61,7 @@
     "field.label.sku",
     "field.q",
     "field.rfid_epc",
+    "field.rtype",
     "field.sku",
     "fund.account_balances",
     "hs_code.err_digits",
@@ -194,7 +195,14 @@
     "tax_return.unclassified_hint",
     "tax_return.unclassified_title",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "ar": [
     "account.email_placeholder",
@@ -247,6 +255,7 @@
     "field.k",
     "field.label.sku",
     "field.q",
+    "field.rtype",
     "field.sku",
     "fund.account_balances",
     "hs_code.err_digits",
@@ -376,7 +385,14 @@
     "tax_return.unclassified_hint",
     "tax_return.unclassified_title",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "de": [
     "acct.source_system",
@@ -511,6 +527,7 @@
     "field.offset",
     "field.person_id",
     "field.revision",
+    "field.rtype",
     "field.shop",
     "field.station",
     "field.status",
@@ -687,7 +704,14 @@
     "th.sku",
     "th.status",
     "th.text",
-    "th.version"
+    "th.version",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "es": [
     "account.plan",
@@ -805,6 +829,7 @@
     "field.q",
     "field.rfid_epc",
     "field.roles",
+    "field.rtype",
     "field.sku",
     "field.token",
     "field.total",
@@ -962,7 +987,14 @@
     "th.factor",
     "th.position",
     "th.sku",
-    "th.total"
+    "th.total",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "fr": [
     "acct.tab_journal",
@@ -1115,6 +1147,7 @@
     "field.notification_id",
     "field.orientation",
     "field.q",
+    "field.rtype",
     "field.signature",
     "field.taxes",
     "field.total",
@@ -1293,7 +1326,14 @@
     "th.sku",
     "th.source",
     "th.total",
-    "th.version"
+    "th.version",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "id": [
     "acct.source_manual",
@@ -1465,6 +1505,7 @@
     "field.platform",
     "field.q",
     "field.rfid_epc",
+    "field.rtype",
     "field.sku",
     "field.slug",
     "field.status",
@@ -1624,7 +1665,14 @@
     "th.ref",
     "th.sku",
     "th.status",
-    "th.total"
+    "th.total",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "it": [
     "ai.section_path",
@@ -1756,6 +1804,7 @@
     "field.offset",
     "field.q",
     "field.regime",
+    "field.rtype",
     "field.sku",
     "field.slug",
     "field.token",
@@ -1918,7 +1967,14 @@
     "th.memo",
     "th.output",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "ja": [
     "account.email_placeholder",
@@ -1980,6 +2036,7 @@
     "field.label.sku",
     "field.q",
     "field.rfid_epc",
+    "field.rtype",
     "field.sku",
     "fund.account_balances",
     "hs_code.err_digits",
@@ -2111,7 +2168,14 @@
     "tax_return.unclassified_hint",
     "tax_return.unclassified_title",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "pt": [
     "acct.source_manual",
@@ -2223,6 +2287,7 @@
     "field.link",
     "field.q",
     "field.regime",
+    "field.rtype",
     "field.sku",
     "field.slug",
     "field.status",
@@ -2384,7 +2449,14 @@
     "th.sku",
     "th.skuitem",
     "th.status",
-    "th.total"
+    "th.total",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "th": [
     "account.email_placeholder",
@@ -2445,6 +2517,7 @@
     "field.k",
     "field.label.sku",
     "field.q",
+    "field.rtype",
     "field.sku",
     "fund.account_balances",
     "hs_code.err_digits",
@@ -2577,7 +2650,14 @@
     "tax_return.unclassified_hint",
     "tax_return.unclassified_title",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ],
   "vi": [
     "btn.u00d7",
@@ -2716,6 +2796,7 @@
     "field.offset",
     "field.q",
     "field.rfid_epc",
+    "field.rtype",
     "field.sku",
     "field.slug",
     "fund.account_balances",
@@ -2851,6 +2932,13 @@
     "tax_return.unclassified_hint",
     "tax_return.unclassified_title",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.amend_tax_returns__rtype___period__amend_post",
+    "tool.classify_tax_returns__rtype___period__lines_classify_post",
+    "tool.exclude_tax_returns__rtype___period__lines_exclude_post",
+    "tool.file_tax_returns__rtype___period__file_post",
+    "tool.import_einvoice_docs_import_einvoice_post",
+    "tool.prepare_tax_returns__rtype___period__prepare_post",
+    "tool.unmark_tax_returns__rtype___period__lines_unmark_post"
   ]
 }

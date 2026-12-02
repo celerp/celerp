@@ -235,7 +235,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
         ok(await post(client, auth, f"{lines}/exclude", {"doc_id": d["old"], "line_index": 0,
                                                          "reason": "Not ours", "digest": ret["digest"]}))
         ret = ok(await post(client, auth, _path(RTYPE, prev, "prepare")))
-        exported = await post(client, auth, _path(RTYPE, prev, "export"))
+        exported = await client.get(_path(RTYPE, prev, "export"), headers=auth["headers"])
         filed = ok(await post(client, auth, _path(RTYPE, prev, "file"), {"digest": ret["digest"]}))
         lock_after = ok(await client.get("/accounting/period-lock", headers=auth["headers"])).get("lock_date")
         edit = await post(client, auth, f"/docs/{d['draft']}/finalize")

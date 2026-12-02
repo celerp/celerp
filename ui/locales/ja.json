@@ -9662,5 +9662,13 @@
   "enum.tax_return_status.prepared": "Prepared",
   "enum.tax_return_status.filed": "Filed",
   "enum.tax_return_status.amended": "Amended",
-  "enum.tax_return_certificate.missing": "Certificate missing"
+  "enum.tax_return_certificate.missing": "Certificate missing",
+  "tool.prepare_tax_returns__rtype___period__prepare_post": "Prepare a tax return: sum the period's issued documents into its boxes and record the figures.",
+  "tool.file_tax_returns__rtype___period__file_post": "File a prepared tax return: record its figures as submitted and lock the books through the period end; a filed return is corrected by an amendment, never undone.",
+  "tool.amend_tax_returns__rtype___period__amend_post": "Amend a filed tax return with its current figures and a reason; the filed figures stay on record.",
+  "tool.classify_tax_returns__rtype___period__lines_classify_post": "Classify an unclassified line of a tax return with a tax code; the document itself is not changed.",
+  "tool.exclude_tax_returns__rtype___period__lines_exclude_post": "Leave an unclassified line out of a tax return, with the reason; the document itself is not changed.",
+  "tool.unmark_tax_returns__rtype___period__lines_unmark_post": "Undo the classification or exclusion of a tax return line before the return is filed.",
+  "tool.import_einvoice_docs_import_einvoice_post": "Import an e-invoice file a supplier sent (UBL or CII) and file it under Received.",
+  "field.rtype": "Tax return"
 }
