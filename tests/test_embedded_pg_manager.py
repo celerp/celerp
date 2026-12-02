@@ -306,6 +306,8 @@ def _layout(pgdata: Path, case: dict, monkeypatch) -> dict[str, bytes]:
         (pgdata / "PG_VERSION").write_text("17\n")
         if case["base"] == "file":
             (pgdata / "base").write_text("")
+        elif case["base"] == "dangling":
+            (pgdata / "base").symlink_to(pgdata.parent / "unmounted" / "base")
         elif case["base"] is not None:
             for name in case["base"]:
                 (pgdata / "base" / name).mkdir(parents=True)

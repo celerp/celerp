@@ -57,15 +57,16 @@ const FIRST_USER_OID = 16384;
 
 /**
  * `dataDir` holds a cluster initdb finished, or one with an app database in it. Only a base/
- * that does not exist means no cluster: any other error reading it is thrown, so a folder that
- * may hold data is never deleted.
+ * that does not exist means no cluster: any other error reading it, or a base/ link to a folder
+ * that is missing (a disk not mounted), is thrown, so a folder that may hold data is never deleted.
  */
 function holdsCluster(dataDir) {
+  const base = path.join(dataDir, "base");
   let names;
   try {
-    names = fs.readdirSync(path.join(dataDir, "base"));
+    names = fs.readdirSync(base);
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    if (error.code === "ENOENT" && !fs.lstatSync(base, { throwIfNoEntry: false })) return false;
     throw error;
   }
   return names.some((n) => n === POSTGRES_DB || (/^\d+$/.test(n) && Number(n) >= FIRST_USER_OID));

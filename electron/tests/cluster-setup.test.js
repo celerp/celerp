@@ -270,7 +270,7 @@ const HOLDS_CLUSTER_CASES = JSON.parse(fs.readFileSync(
 function filesIn(dir) {
   if (!fs.existsSync(dir)) return {};
   return Object.fromEntries(fs.readdirSync(dir, { recursive: true })
-    .filter((n) => fs.statSync(path.join(dir, n)).isFile())
+    .filter((n) => fs.lstatSync(path.join(dir, n)).isFile())
     .map((n) => [n, fs.readFileSync(path.join(dir, n), "utf8")]));
 }
 
@@ -283,6 +283,7 @@ describe("a data folder holds a cluster by the rule the server shares", () => {
       fs.mkdirSync(dataDir);
       fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
       if (c.base === "file") fs.writeFileSync(path.join(dataDir, "base"), "");
+      else if (c.base === "dangling") fs.symlinkSync(path.join(path.dirname(dataDir), "unmounted", "base"), path.join(dataDir, "base"));
       else for (const name of c.base || []) {
         fs.mkdirSync(path.join(dataDir, "base", name), { recursive: true });
         fs.writeFileSync(path.join(dataDir, "base", name, "PG_VERSION"), "17\n");
