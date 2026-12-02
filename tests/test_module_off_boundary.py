@@ -37,10 +37,12 @@ _OFF = "The {} module is turned off for your company."
 _STARTS = "The {} module starts after Celerp restarts."
 
 
-def _run_refusal(key: str, **params) -> dict:
-    """The keyed refusal a sync run keeps, so the card reads it in the reader's language."""
+def _run_refusal(key: str, **params) -> str:
+    """The line a sync run keeps of a refusal: its keyed refusal's JSON (execution.stored_line),
+    so the card reads it in the reader's language."""
     from celerp.accounting_roles import catalog_refusal
-    return catalog_refusal(key, **params)
+    from celerp.json_text import dump_json
+    return dump_json(catalog_refusal(key, **params))
 
 # ── Not started: a fresh process with the real loader ────────────────────────
 

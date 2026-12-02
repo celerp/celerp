@@ -894,7 +894,9 @@ async def test_fund_id_never_crosses_companies(real_client, real_engine, monkeyp
         return
     assert copy is None and await _held(real_client, firm_tok, "doc_funds") == []
     [entry] = results["documents_out"].attention
-    assert "Line 1" in entry["reason"] and "fund_id" in entry["reason"], entry
+    # Kept as its keyed refusal, so the card reads it in the reader's language.
+    assert entry["reason"]["message_key"] == "posting.fund.inbound_line_key", entry
+    assert entry["reason"]["params"] == {"field": "fund_id", "line": 1}, entry
 
 
 async def _version_of(engine, company_id: str, entity_id: str) -> int:

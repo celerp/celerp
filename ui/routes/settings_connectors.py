@@ -28,7 +28,7 @@ from ui.security import is_safe_authorize_url
 
 from celerp.accounting_roles import PERIOD_LOCK_PATH, catalog_refusal
 from celerp.connectors.base import (
-    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency, entity_allowed,
+    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
 )
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.connectors.sync_runner import CONNECTOR_RESET_ENTITY
@@ -245,7 +245,7 @@ def _entity_direction_rows(cid: str, directions: dict, lang: str = "en", detail:
     directions this connector can sync it in. On the detail page (`detail`) the rows
     swap themselves; on the connectors list, the connector's card. ``error`` says why
     the last change was refused, under the rows."""
-    from celerp.connectors.base import SyncDirection, direction_label, entity_flow_label
+    from celerp.connectors.base import SyncDirection, direction_label, entity_allowed, entity_flow_label
 
     connector = get_connector(cid)
     rows = []

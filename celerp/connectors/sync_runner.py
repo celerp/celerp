@@ -560,10 +560,8 @@ async def _finish_run(run_id, company_id, connector, entity, result, started_at,
 async def record_refused_run(company_id, connector_name: str, entity: str, exc: Exception) -> None:
     """Record on the store's sync history a run of *entity* that *exc* refused before
     anything was fetched or changed, in the refusal's own words."""
-    from celerp.connectors.execution import stored_refusal
-
     await _record_refusal(company_id, connector_name, SyncResult(
-        entity=entity, direction=entity_direction(entity), errors=[stored_refusal(exc, connector_name)],
+        entity=entity, direction=entity_direction(entity), errors=[stored_line(exc, connector_name)],
         busy=isinstance(exc, ModuleBusy),
         final=not isinstance(exc, ModuleBusy)))
 
@@ -665,10 +663,8 @@ async def run_sync(
         except ExecutionError:
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
-            from celerp.connectors.execution import stored_refusal
-
             result = SyncResult(entity=entity, direction=effective_direction,
-                                errors=[stored_refusal(exc, connector.name)],
+                                errors=[stored_line(exc, connector.name)], refusal=exc,
                                 busy=isinstance(exc, ModuleBusy), final=not isinstance(exc, ModuleBusy))
         except NotImplementedError:
             result = SyncResult(

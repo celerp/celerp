@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, refusal, refusal_detail
 from celerp.connectors.base import SyncEntity
-from celerp.connectors.execution import stored_refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
@@ -132,7 +131,7 @@ async def _connector_context(company_id: str, connector_name: str, **kwargs):
 @contextlib.contextmanager
 def _execution_refusals(connector):
     """A person's connector work refused by its execution, as the answer they see."""
-    from celerp.connectors.execution import ExecutionBusy, ExecutionRefused
+    from celerp.connectors.execution import ExecutionBusy, ExecutionRefused, execution_refusal
     from celerp.connectors.ownership import ConnectorOwnershipError
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 
@@ -143,7 +142,7 @@ def _execution_refusals(connector):
     except ExecutionBusy as exc:
         raise HTTPException(status_code=409, detail=t("connectors.fail_busy")) from exc
     except ExecutionRefused as exc:
-        raise HTTPException(status_code=409, detail=stored_refusal(exc, connector.name)) from exc
+        raise HTTPException(status_code=409, detail=execution_refusal(exc, connector.name)) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
@@ -210,7 +209,10 @@ async def _manual_sync(session: AsyncSession, company_id, connector, entity: str
     await session.commit()
     try:
         with _execution_refusals(connector):
-            return await run_sync(connector, company_id, entity, purpose="manual_sync")
+            result = await run_sync(connector, company_id, entity, purpose="manual_sync")
+            if result.refusal is not None:
+                raise result.refusal  # answered as the refusal, never as an error line
+            return result
     except HTTPException:
         raise
     except Refused as exc:
@@ -429,6 +431,7 @@ async def store_credentials(
     subscription_required, relay_not_https, relay_error.
     """
     from celerp import connectors
+    from celerp.connectors.execution import stored_refusal
 
     try:
         connector = connectors.get(connector_name)

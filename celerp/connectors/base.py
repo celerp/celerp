@@ -401,8 +401,8 @@ class SyncResult:
     created: int = 0
     updated: int = 0
     skipped: int = 0
-    # Each error a line of text, or a refusal kept as its keyed refusal (execution.stored_refusal).
-    errors: list[str | dict] | None = None
+    # Each error a line of text; a refusal is kept as its keyed refusal's JSON (execution.stored_line).
+    errors: list[str] | None = None
     # Records the run could not import and that a person must resolve, one
     # dict per record: {"id", "label", "reason"}. They do not fail the run;
     # the next run retries them and keeps the ones that still fail. A sync
@@ -416,6 +416,9 @@ class SyncResult:
     # direction, a changed store, a lapsed connection, no such sync): kept on the history as
     # an actionable failure, never retried on its own.
     final: bool = False
+    # The refusal that stopped the run (a module off or busy, a lapsed connection, an update
+    # needed): a person waiting on the run is answered with it; ``errors`` keeps its line.
+    refusal: Exception | None = None
 
     @property
     def ok(self) -> bool:

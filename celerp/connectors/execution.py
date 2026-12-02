@@ -137,43 +137,45 @@ class ExecutionBusy(ExecutionError):
 class ExecutionRefused(ExecutionError):
     """The connection is not in a state where this work may run. ``reason`` names why and
     is its text; ``detail``, when given, is the keyed refusal the person is told (a
-    ``refusal``, naming what only the place that refused knows)."""
+    ``refusal``, naming what only the place that refused knows); without it the person is
+    told the words for ``reason`` (execution_refusal)."""
 
-    def __init__(self, reason: str, detail=None) -> None:
+    def __init__(self, reason: str, detail: dict | None = None) -> None:
         if reason not in REFUSALS:
             raise ValueError(f"unknown execution refusal {reason!r}")
-        keyed = _keyed(detail)
-        if detail is not None and keyed is None:
+        if detail is not None and not _is_refusal(detail):
             raise TypeError(f"an execution refusal's detail is a keyed refusal, not {detail!r}")
         super().__init__(reason)
         self.reason = reason
-        self.detail = keyed
+        self.detail = detail
 
 
-def _keyed(detail) -> dict | None:
-    """``detail`` as a keyed refusal: a ``refusal`` as it is, a t() text as its key's
-    refusal; None for anything that carries no key."""
-    from celerp.accounting_roles import catalog_refusal
-    from ui.i18n import Text
-
-    if isinstance(detail, Text):
-        return catalog_refusal(detail.key, **detail.params)
-    return detail if isinstance(detail, dict) and detail.get("message_key") else None
+def _is_refusal(detail) -> bool:
+    """Whether ``detail`` is a keyed refusal (a ``refusal``)."""
+    return isinstance(detail, dict) and bool(detail.get("message_key"))
 
 
-def stored_refusal(exc: BaseException, connector_name: str) -> dict | str:
-    """What a person's refused request answers, and what a sync run, a first sync or a
-    queued change keeps, of ``exc``, so every reader shows the reason and what to do in the
-    reader's own language: a refusal is kept as its
-    keyed refusal (code, English, params), an execution refusal with no detail of its own
-    as the words for its reason; anything else as its text."""
+def execution_refusal(exc: ExecutionRefused, connector_name: str) -> dict:
+    """The keyed refusal a person is told for ``exc``: its own detail, or the words for its
+    reason when it was raised with none."""
     from celerp.accounting_roles import catalog_refusal
     from celerp.connectors.registry import service_name
 
-    if isinstance(exc, ExecutionRefused) and exc.detail is None:
-        return catalog_refusal(REFUSAL_KEYS[exc.reason], service=service_name(connector_name),
-                               companies=catalog_refusal("connectors.another_company"))
-    return _keyed(refusal_detail(exc)) or str(exc)
+    return exc.detail or catalog_refusal(REFUSAL_KEYS[exc.reason], service=service_name(connector_name),
+                                         companies=catalog_refusal("connectors.another_company"))
+
+
+def stored_refusal(exc: BaseException, connector_name: str) -> dict | str:
+    """What a sync run, a first sync or a queued change keeps of ``exc``, so every reader
+    shows the reason and what to do in the reader's own language: a refusal is kept as its
+    keyed refusal (code, English, params), an execution refusal as execution_refusal;
+    anything else as its text."""
+    from celerp.error_body import as_refusal
+
+    if isinstance(exc, ExecutionRefused):
+        return execution_refusal(exc, connector_name)
+    detail = as_refusal(refusal_detail(exc))
+    return detail if _is_refusal(detail) else str(exc)
 
 
 def stored_line(exc: BaseException, connector_name: str, about: str = "") -> str:
@@ -1103,13 +1105,14 @@ async def _prove_store(ex: Execution, connector) -> bool:
     from celerp.connectors.ownership import (
         ConnectorStoreChangedError, ConnectorStoreUncheckedError, ensure_store_bound,
     )
+    from celerp.error_body import as_refusal
 
     try:
         return await ensure_store_bound(ex.company_id, connector, ex.ctx)
     except ConnectorStoreUncheckedError as exc:
-        raise ExecutionRefused("store_unchecked", refusal_detail(exc)) from exc
+        raise ExecutionRefused("store_unchecked", as_refusal(refusal_detail(exc))) from exc
     except ConnectorStoreChangedError as exc:
-        raise ExecutionRefused("store_changed", refusal_detail(exc)) from exc
+        raise ExecutionRefused("store_changed", as_refusal(refusal_detail(exc))) from exc
 
 
 @contextlib.asynccontextmanager

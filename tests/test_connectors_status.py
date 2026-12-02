@@ -631,7 +631,7 @@ async def test_orders_from_a_different_store_do_not_mix_with_imported_ones(_db_e
         _Store.calls = 0
         with pytest.raises(ExecutionRefused) as other:
             await _sync("https://third.example")
-        assert other.value.reason == "store_changed" and "https://second.example" in other.value.detail
+        assert other.value.reason == "store_changed" and "https://second.example" in other.value.detail["message"]
         assert _Store.calls == 0
         same = await _sync("https://second.example")
         assert not same.errors and _Store.calls == 1

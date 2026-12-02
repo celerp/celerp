@@ -16,7 +16,6 @@ from starlette.responses import RedirectResponse, Response
 from ui.components.activity import fmt_price, fmt_qty, relative_time
 from ui.i18n import get_lang, refusal_text, t
 from ui.components.encode import html_response
-from celerp.connectors.base import entity_flow_label, flow_of
 
 
 # The preview's tables, in the order its tabs show them.
@@ -144,6 +143,8 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
 
 
 def _tab_label(platform: str, show: str, n: int, lang: str) -> str:
+    from celerp.connectors.base import entity_flow_label, flow_of
+
     if show == "orders":
         kind = entity_flow_label(flow_of(get_connector(platform), "orders"), lang)
         return t("connectors.preview_tab_orders", lang, kind=kind, n=n)
@@ -154,6 +155,8 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
     """The import-from day with any notice on it, the preview's counts as tabs, the table
     the URL names, and each record on that is counted only when it runs. Every part is
     the preview's (build_preview); the page decides nothing from the directions."""
+    from celerp.connectors.base import entity_flow_label
+
     tabs = [s for s in _SHOW if _SHOW_KEY[s] in preview.get("tables", ())]
     uncounted = preview.get("uncounted", ())
     if show not in tabs:

@@ -108,7 +108,7 @@ def _refusal_cases() -> dict:
                                                            companies="Shop Two")),
         t("connectors.account_shared", "th", service="WooCommerce", companies="Shop Two"))
     for code, key in (("store_changed", "error.store_changed"), ("store_unchecked", "error.store_unchecked")):
-        cases[f"{code}_text"] = (ExecutionRefused(code, t(key, service="WooCommerce", store="shop.example")),
+        cases[f"{code}_text"] = (ExecutionRefused(code, catalog_refusal(key, service="WooCommerce", store="shop.example")),
                                  t(key, "th", service="WooCommerce", store="shop.example"))
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 
