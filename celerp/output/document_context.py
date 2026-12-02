@@ -27,7 +27,8 @@ def _address_text(raw) -> str:
     return str(raw)
 
 
-def _primary_address(contact: dict, address_type: str) -> dict:
+def primary_address(contact: dict, address_type: str) -> dict:
+    """The contact's default address of this type, else its first, else {}."""
     addresses = [
         a for a in (contact.get("addresses") or [])
         if isinstance(a, dict) and a.get("address_type") == address_type
@@ -60,7 +61,7 @@ def prepare_document_output(
     if "contact_billing_address" not in out and "contact_address" in out:
         out["contact_billing_address"] = out["contact_address"]
 
-    self_billing = _primary_address(self_contact, "billing")
+    self_billing = primary_address(self_contact, "billing")
     seller = {
         "company_name": (
             self_contact.get("company_name")
@@ -82,8 +83,8 @@ def prepare_document_output(
         if key not in out and value:
             out[key] = value
 
-    billing = _primary_address(contact, "billing")
-    shipping = _primary_address(contact, "shipping")
+    billing = primary_address(contact, "billing")
+    shipping = primary_address(contact, "shipping")
     customer = {
         "contact_name": contact.get("name") or "",
         "contact_company_name": contact.get("company_name") or "",

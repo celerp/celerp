@@ -245,7 +245,7 @@ def taxes_for(taxes: list[dict], doc_type: str | None) -> list[dict]:
 
 
 def default_line_taxes(taxes: list[dict], doc_type: str | None, day: dt.date, *,
-                       doc: dict | None) -> list[dict] | None:
+                       doc: dict | None, component: str | None = None) -> list[dict] | None:
     """The taxes list a new line starts with, whichever way it is added (scan, from items, append,
     reorder, the editor). `doc` is the target document's stored state, None for a new one; `day`
     is the day its taxes are charged on (tax_day).
@@ -253,7 +253,10 @@ def default_line_taxes(taxes: list[dict], doc_type: str | None, day: dt.date, *,
     On a document with no document tax: every company default for the document's side with a
     rate in force on `day` that is not zero, in list order (a company may hold two, such as CGST
     9% and SGST 9%), each as line_tax builds it on `day`; a default with no rate that day is left
-    out. On a draft that already charges a tax as a whole, its taxation
+    out. When the pack's subdivision rules name a `component` for the document's parties
+    (celerp.localization.subdivision.line_tax_component), the line takes that component's
+    defaults instead, else its first code in force, in place of the company defaults; a
+    component with no code in force leaves the company defaults. On a draft that already charges a tax as a whole, its taxation
     stands: a new line takes the taxes its lines all carry (as line_tax_key), copied whole but for
     the amount and base the server computes for the new line, never a company default; a line saved with only a rate carries what legacy_line_taxes reads. When
     they differ or there are none, None: the line carries no tax of its own until the user sets one
@@ -270,20 +273,24 @@ def default_line_taxes(taxes: list[dict], doc_type: str | None, day: dt.date, *,
         return [{**{key: None if key == "base" else value for key, value in tax.items()}, "amount": 0}
                 for tax in carried[0]]
     side = doc_side(doc_type)
-    return [line_tax(tax, day, side) for tax in taxes_on(taxes_for(taxes, doc_type), day)
-            if tax.get("is_default") and tax["rate"]]
+    in_force = [tax for tax in taxes_on(taxes_for(taxes, doc_type), day) if tax["rate"]]
+    if picked := [tax for tax in in_force if component and tax.get("component") == component]:
+        in_force = [tax for tax in picked if tax.get("is_default")] or picked[:1]
+    else:
+        in_force = [tax for tax in in_force if tax.get("is_default")]
+    return [line_tax(tax, day, side) for tax in in_force]
 
 
 def item_line_taxes(item: dict, taxes: list[dict], doc_type: str | None, day: dt.date, *,
-                    doc: dict | None) -> list[dict] | None:
+                    doc: dict | None, component: str | None = None) -> list[dict] | None:
     """The taxes a new line for catalog *item* (its state) starts with: the codes its
     ``tax_codes`` names on the document's side with a rate in force on *day*, each as line_tax
     builds it, in the item's order; when it names none (or none of them is in force that day),
-    default_line_taxes."""
+    default_line_taxes (for the subdivision rule's `component`)."""
     by_id = {tax.get("id"): tax for tax in taxes_on(taxes_for(taxes, doc_type), day)}
     side = doc_side(doc_type)
     own = [line_tax(by_id[code_id], day, side) for code_id in item.get("tax_codes") or [] if code_id in by_id]
-    return own or default_line_taxes(taxes, doc_type, day, doc=doc)
+    return own or default_line_taxes(taxes, doc_type, day, doc=doc, component=component)
 
 
 def matching_tax(taxes: list[dict], code: str, rate: float, day: dt.date) -> dict | None:

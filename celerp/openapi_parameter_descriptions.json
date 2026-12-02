@@ -235,6 +235,10 @@
   "GET /companies/me/category-schema/{category}": {
     "path:category": "Category value used to filter or identify the requested configuration."
   },
+  "GET /companies/me/line-tax-component": {
+    "query:contact_id": "Identifier of the contact the document is for; without one no region rule applies.",
+    "query:doc_type": "Document type, such as invoice or bill; on a purchase document the contact is the seller."
+  },
   "GET /companies/me/users/{user_id}/password": {
     "path:user_id": "Identifier of the company member to check. Returns the same refusal that setting the password would give."
   },

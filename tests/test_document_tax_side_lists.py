@@ -234,7 +234,8 @@ async def test_a_subscription_reads_its_taxes_on_the_company_day(ui_client, tz):
          patch("ui.api_client.get_company", new=AsyncMock(return_value={"timezone": tz, "settings": {}})), \
          patch("ui.api_client.get_subscription_periods",
                new=AsyncMock(return_value={"rows": [], "review": [], "set_aside": []})), \
-         patch("ui.api_client.get_document_taxes", new=read):
+         patch("ui.api_client.get_document_taxes", new=read), \
+         patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)):
         r = await ui_client.get("/subscriptions/sub:1")
     assert r.status_code == 200, r.text
     assert read.await_args.args[1:] == ("invoice", business_today(tz))

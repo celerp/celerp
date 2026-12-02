@@ -1379,6 +1379,14 @@ async def reset_user_password(token: str, user_id: str, new_password: str) -> di
                                    json={"new_password": new_password})).json()
 
 
+async def get_line_tax_component(token: str, contact_id: str | None, doc_type: str | None) -> str | None:
+    """The tax component a new line on a document of this type to the contact takes by the
+    pack's subdivision rules (celerp.localization.subdivision), None for the company defaults."""
+    params = {key: value for key, value in (("contact_id", contact_id), ("doc_type", doc_type)) if value}
+    async with _api_client(token) as c:
+        return _raise(await c.get("/companies/me/line-tax-component", params=params)).json()["component"]
+
+
 async def get_taxes(token: str) -> list[dict]:
     async with _api_client(token) as c:
         return _raise(await c.get("/companies/me/taxes")).json()

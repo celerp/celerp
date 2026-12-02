@@ -46,6 +46,7 @@ from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_l
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp.localization.identity import document_day
+from celerp.localization.subdivision import line_tax_component
 from celerp.localization.taxcodes import LineTaxEntry, LineTaxSnapshot
 from celerp.services.field_schema import reject_system_item_fields
 from celerp.services.locations import require_company_location, require_ship_from
@@ -14734,6 +14735,7 @@ async def scan_doc(
     legacy = await converted_from_memo(session, company_id, entity_id, state)
     currency = state.get("currency")
     taxes, tax_on = side_taxes(settings, doc_type), tax_day(state, settings.get("timezone"))
+    component = await line_tax_component(session, company_id, settings, state.get("contact_id"), doc_type)
     existing = [dict(l) for l in (state.get("line_items") or [])]
     known = line_id_counts(existing)
 
@@ -14751,7 +14753,8 @@ async def scan_doc(
     results, failed = await _apply_scan_run(
         session, company_id, entity_id, state, lines, codes, sb, settings, noun="this document",
         build=lambda lot, quantity: _scan_doc_line(lot, quantity, priced, price_list, currency, price_config,
-                                                   item_line_taxes(lot.state or {}, taxes, doc_type, tax_on, doc=state)),
+                                                   item_line_taxes(lot.state or {}, taxes, doc_type, tax_on, doc=state,
+                                                                   component=component)),
         admit=admit)
     scanned = len(results) - len(failed)
     version = row.version

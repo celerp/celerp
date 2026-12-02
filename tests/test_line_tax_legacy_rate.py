@@ -118,7 +118,8 @@ async def test_the_editor_shows_a_line_saved_with_a_rate_as_the_new_line_reads_i
            "version": 3, "subtotal": 300.0, "tax": 0.0, "total": 300.0}
     ui_client.cookies.update(_authed())
     with patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)), \
-            patch("ui.api_client.get_document_taxes", new=_taxes()):
+            patch("ui.api_client.get_document_taxes", new=_taxes()), \
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)):
         page = await ui_client.get("/docs/doc:INV-1")
     assert page.status_code == 200, page.text[-500:]
     rows = BeautifulSoup(page.text, "html.parser").select('table.doc-lines tbody tr [data-name="tax_select"]')

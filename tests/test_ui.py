@@ -3540,6 +3540,7 @@ class TestConvertedQuotationDetail:
             patch("ui.api_client.get_list", new=AsyncMock(return_value=quotation)),
             patch("ui.api_client.get_list_page", create=True, new=_list_page_stub(quotation)),
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[vat])) as taxes,
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
         ):
             r = await ui_client.get("/lists/list:LST-3")
         assert r.status_code == 200
@@ -13260,6 +13261,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13290,6 +13292,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13315,6 +13318,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13780,6 +13784,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13811,6 +13816,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13830,6 +13836,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing)),
@@ -13877,6 +13884,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13934,6 +13942,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -13969,6 +13978,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.get_item", new=_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
@@ -15936,6 +15946,7 @@ class TestPriceLists:
         with (
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[vat])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
             patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "T", "currency": "USD", "current_role": "owner"})),
             patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),
@@ -15998,6 +16009,7 @@ class TestPriceLists:
         ui_client.cookies.update(_authed())
         mocks = (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
+            patch("ui.api_client.get_line_tax_component", new=AsyncMock(return_value=None)),
             patch("ui.api_client.list_ledger", new=AsyncMock(return_value={"items": [], "total": 0})),
             patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "T", "currency": "USD", "current_role": "owner"})),
             patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),

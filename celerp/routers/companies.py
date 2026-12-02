@@ -26,7 +26,7 @@ from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
 from celerp.localization import COUNTRY_CODE
 from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
-from celerp.localization.subdivision import check_subdivision
+from celerp.localization.subdivision import check_subdivision, line_tax_component
 from celerp.localization.taxcodes import TaxCategory, TaxCode, TaxListRefused, TaxVersion, list_fingerprint
 from celerp.models.company import Company, Location, User
 from celerp.models.accounting import UserCompany
@@ -306,16 +306,46 @@ class Subdivision(_PackPart):
     name: PackName
 
 
-# What a pack's subdivision rule may test and what it may name, and the keys of its legal block.
-SUBDIVISION_CONDITIONS = ("buyer_subdivision_differs", "subdivision_in")
-SUBDIVISION_ACTIONS = ("prefer_component", "territory")
+class SubdivisionWhen(_PackPart):
+    """What a subdivision rule tests, exactly one of: the buyer in another subdivision than the
+    seller (both known), or the buyer in one of the listed codes."""
+    buyer_subdivision_differs: bool | None = None
+    subdivision_in: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _one_condition(self) -> "SubdivisionWhen":
+        if len(self.model_fields_set) != 1:
+            raise ValueError("when takes exactly one of buyer_subdivision_differs, subdivision_in")
+        return self
+
+
+class SubdivisionRule(_PackPart):
+    """A rule a new line's default tax follows: when its condition holds, the line takes the tax
+    component it names, as the place of supply (``prefer_component``) or the territory with its
+    own tax (``territory``) sets it. Exactly one of the two."""
+    when: SubdivisionWhen
+    prefer_component: str | None = None
+    territory: str | None = None
+
+    @model_validator(mode="after")
+    def _one_action(self) -> "SubdivisionRule":
+        if len(self.model_fields_set - {"when"}) != 1:
+            raise ValueError("a rule names exactly one of prefer_component, territory")
+        return self
+
+    @property
+    def component(self) -> str:
+        return self.prefer_component or self.territory or ""
+
+
+# The keys of a pack's legal block.
 LEGAL_KEYS = ("title", "required", "strings", "hs_code")
 
 
 class CountryPack(_PackPart):
     """A country pack file (scripts/l10n_packs.py validates each one with it before locking it).
     ``version`` is a tag word, letters and digits joined by dots or hyphens, as fetch names the
-    pack's release ``v<version>``. ``subdivision_rules``, ``fields`` and ``legal`` are pack data the compliance modules read."""
+    pack's release ``v<version>``. ``fields`` and ``legal`` are pack data the compliance modules read."""
     format: Literal["celerp-localization"]
     schema_version: Literal[2]
     country: str = Field(pattern=f"^{COUNTRY_CODE}$")
@@ -327,7 +357,7 @@ class CountryPack(_PackPart):
     cash_basis_cutoff: CashBasisCutoff | None = None
     identity_schemes: list[IdentityScheme] = []
     subdivisions: list[Subdivision] = []
-    subdivision_rules: list[dict[str, JsonValue]] = []
+    subdivision_rules: list[SubdivisionRule] = []
     fields: dict[Literal["item", "contact", "document"], list[dict[str, JsonValue]]] = {}
     legal: dict[str, JsonValue] = {}
 
@@ -362,8 +392,8 @@ class CountryPack(_PackPart):
 
     def _compliance_blocks(self) -> None:
         """The identity, subdivision, field and legal blocks: one default scheme when any is
-        listed, subdivision codes prefixed by the country and listed once, rules naming known
-        conditions, codes and components, field keys once per entity, known legal keys."""
+        listed, subdivision codes prefixed by the country and listed once, rules naming listed
+        codes and known components, field keys once per entity, known legal keys."""
         if self.identity_schemes and sum(s.default for s in self.identity_schemes) != 1:
             raise ValueError("identity_schemes: exactly one scheme is the default")
         _refuse_duplicates("identity_schemes scheme", [s.scheme for s in self.identity_schemes])
@@ -375,18 +405,10 @@ class CountryPack(_PackPart):
         _refuse_duplicates("subdivisions code", codes)
         components = {tax.component for tax in self.taxes if tax.component}
         for i, rule in enumerate(self.subdivision_rules):
-            when = rule.get("when")
-            if not isinstance(when, dict) or not when or set(when) - set(SUBDIVISION_CONDITIONS):
-                raise ValueError(f"subdivision_rules row {i}: when takes {', '.join(SUBDIVISION_CONDITIONS)}")
-            listed = when.get("subdivision_in", [])
-            if not isinstance(listed, list) or set(listed) - set(codes):
+            if set(rule.when.subdivision_in or ()) - set(codes):
                 raise ValueError(f"subdivision_rules row {i}: subdivision_in names a code not in subdivisions")
-            actions = set(rule) - {"when"}
-            if len(actions) != 1 or not actions <= set(SUBDIVISION_ACTIONS):
-                raise ValueError(f"subdivision_rules row {i}: name one of {', '.join(SUBDIVISION_ACTIONS)}")
-            [action] = actions
-            if rule[action] not in components:
-                raise ValueError(f"subdivision_rules row {i}: {action} {rule[action]!r} is not a tax component of this pack")
+            if rule.component not in components:
+                raise ValueError(f"subdivision_rules row {i}: {rule.component!r} is not a tax component of this pack")
         for entity, rows in self.fields.items():
             _refuse_duplicates(f"fields {entity} key", [str(row.get("key")) for row in rows])
         if extra := sorted(set(self.legal) - set(LEGAL_KEYS)):
@@ -1810,6 +1832,16 @@ async def get_taxes(company_id=Depends(get_current_company_id), session: AsyncSe
     if company is None:
         raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
     return sales_taxes(company.settings)
+
+
+@router.get("/me/line-tax-component", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True}, summary="Show which tax component a new line on a document to this contact takes by the country's region rules.")
+async def get_line_tax_component(contact_id: str | None = None, doc_type: str | None = None,
+                                 company_id=Depends(get_current_company_id),
+                                 session: AsyncSession = Depends(get_session)) -> dict:
+    """``{"component": ...}``: what line_tax_component gives (None: the company defaults), so the
+    editor starts a new line as the server does."""
+    settings = await current_settings(session, company_id)
+    return {"component": await line_tax_component(session, company_id, settings, contact_id, doc_type)}
 
 
 @router.patch("/me/taxes", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/sales"}, summary="Change the company's sales tax rates, such as adding a rate or changing its percentage.")
