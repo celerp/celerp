@@ -334,6 +334,14 @@
   "GET /docs/{entity_id}/pdf": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
+  "GET /docs/{entity_id}/ubl": {
+    "path:entity_id": "The issued invoice or credit note to download.",
+    "query:profile": "An e-invoice profile an installed compliance module provides, for example a Peppol profile; omit it for plain EN 16931."
+  },
+  "GET /docs/{entity_id}/cii": {
+    "path:entity_id": "The issued invoice or credit note to download.",
+    "query:profile": "An e-invoice profile an installed compliance module provides, for example a Peppol profile; omit it for plain EN 16931."
+  },
   "GET /docs/{entity_id}/share": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },

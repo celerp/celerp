@@ -9583,5 +9583,13 @@
   "print.total_packages": "Total Packages",
   "print.total_value": "Total Value",
   "print.unit_value": "Unit Value",
-  "print.party_bill_to": "Bill To"
+  "print.party_bill_to": "Bill To",
+  "exchange.err_issue_first": "Issue the invoice first. A draft is not sent as an e-invoice.",
+  "exchange.err_type": "A {type} is not sent as an e-invoice. Only invoices and credit memos are.",
+  "exchange.err_profile": "No installed module provides the e-invoice profile {profile}.",
+  "exchange.err_profile_failed": "The compliance module {module} could not write the e-invoice profile {profile}. Download the plain e-invoice, or ask the module's developer for an updated version.",
+  "doc.download_ubl": "UBL e-invoice",
+  "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",
+  "doc.download_cii": "CII e-invoice",
+  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file"
 }

@@ -329,3 +329,22 @@ async def test_malformed_xml_refused_and_entities_blocked(client, session):
     assert await _received(client, auth) == []
     docs = ok(await client.get("/docs", headers=auth["headers"]))
     assert not (docs.get("items") if isinstance(docs, dict) else docs)
+
+
+async def test_document_page_downloads_einvoice(client, session):
+    """S8 on the document page: every invoice offers the UBL and CII downloads; a draft's
+    download answers with the reason, an issued one with the file."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    draft = await doc(client, auth, "invoice", [line(10.0)], contact_id=cid)
+    page = await ui(auth, "GET", f"/docs/{draft}")
+    assert f'href="/docs/{draft}/ubl.xml"' in page.text and f'href="/docs/{draft}/cii.xml"' in page.text
+    r = await ui(auth, "GET", f"/docs/{draft}/ubl.xml")
+    assert r.status_code == 409 and "Issue the invoice first" in r.text, r.text
+    issued = await finalized(client, auth, draft)
+    for fmt, root in (("ubl", b"<Invoice"), ("cii", b"CrossIndustryInvoice")):
+        r = await ui(auth, "GET", f"/docs/{issued['id']}/{fmt}.xml")
+        assert r.status_code == 200 and root in r.content, r.text
+        assert r.headers["content-disposition"].startswith("attachment")
+    order = await doc(client, auth, "purchase_order", [line(10.0)])
+    assert "ubl.xml" not in (await ui(auth, "GET", f"/docs/{order}")).text

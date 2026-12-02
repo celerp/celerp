@@ -56,6 +56,8 @@ deprecated==1.3.1 ; python_full_version < '3.12'
     # via limits
 deprecated==3.0.1 ; python_full_version >= '3.12'
     # via limits
+defusedxml==0.7.1
+    # via celerp (pyproject.toml)
 ecdsa==0.19.2
     # via python-jose
 et-xmlfile==2.0.0

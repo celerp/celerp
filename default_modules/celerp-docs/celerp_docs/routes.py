@@ -2051,16 +2051,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     return doc
 
 
-@router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
-async def get_doc_pdf(
-    entity_id: str,
-    company_id: str = Depends(get_current_company_id),
-    session: AsyncSession = Depends(get_session),
-):
-    """Return a PDF of the document with 'Powered by Celerp' footer branding."""
-    from fastapi.responses import Response as _Resp
-    from celerp.output.pdf import generate_document_pdf
-
+async def _output_doc(session: AsyncSession, company_id, entity_id: str) -> tuple[dict, dict]:
+    """The document as its printed and exchanged forms read it (prepare_document_output over the
+    company, its own contact and the document's contact), and the company dict."""
     row = await _get_doc(session, company_id, entity_id)
     doc = row.state | {"entity_id": row.entity_id}
 
@@ -2082,6 +2075,20 @@ async def get_doc_pdf(
     doc = prepare_document_output(
         doc, company=company, self_contact=self_contact, contact=contact,
     )
+    return doc, company
+
+
+@router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
+async def get_doc_pdf(
+    entity_id: str,
+    company_id: str = Depends(get_current_company_id),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return a PDF of the document with 'Powered by Celerp' footer branding."""
+    from fastapi.responses import Response as _Resp
+    from celerp.output.pdf import generate_document_pdf
+
+    doc, company = await _output_doc(session, company_id, entity_id)
 
     # When the company shows barcodes on lines, backfill lines saved before
     # barcode stamping from their catalog items (mirror of the share view).
@@ -2110,6 +2117,48 @@ async def get_doc_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": content_disposition("inline", filename)},
     )
+
+
+async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, profile: str | None,
+                     media_type: str, suffix: str):
+    """An issued invoice or credit note as EN 16931 XML from ``writer``, a profile serializer's
+    rules over it when ``profile`` names one. Another type is refused naming it, then a draft."""
+    from fastapi.responses import Response as _Resp
+    from celerp.compliance.entries import NOT_CHECKED, ask, module_name
+    from celerp.exchange.en16931 import TYPE_CODES, from_document
+    from ui.i18n import doc_type_label
+
+    doc, company = await _output_doc(session, company_id, entity_id)
+    if doc.get("doc_type") not in TYPE_CODES:
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "exchange.err_type", type=doc_type_label(doc.get("doc_type") or "", lang="en")))
+    if doc.get("status") in UNISSUED_STATUSES:
+        raise HTTPException(status_code=409, detail=catalog_refusal("exchange.err_issue_first"))
+    xml = writer(from_document(doc))
+    if profile:
+        xml = ask("invoice_serializer", profile, company.get("settings"), None, {"xml": xml, "format": suffix})
+        if xml is None:
+            raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_profile", profile=profile))
+        if xml is NOT_CHECKED:
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "exchange.err_profile_failed", module=module_name("invoice_serializer", profile), profile=profile))
+    filename = f"{doc.get('ref_id') or entity_id}.{suffix}.xml".replace("/", "-").replace(" ", "_")
+    return _Resp(content=xml, media_type=media_type,
+                 headers={"Content-Disposition": content_disposition("attachment", filename)})
+
+
+@router.get("/{entity_id}/ubl", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/ubl"}, summary="Download an issued invoice or credit note as a UBL e-invoice.")
+async def get_doc_ubl(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
+                      session: AsyncSession = Depends(get_session)):
+    from celerp.exchange import ubl
+    return await _exchanged(session, company_id, entity_id, ubl.write, profile, "application/xml", "ubl")
+
+
+@router.get("/{entity_id}/cii", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/cii"}, summary="Download an issued invoice or credit note as a CII e-invoice.")
+async def get_doc_cii(entity_id: str, profile: str | None = None, company_id: str = Depends(get_current_company_id),
+                      session: AsyncSession = Depends(get_session)):
+    from celerp.exchange import cii
+    return await _exchanged(session, company_id, entity_id, cii.write, profile, "application/xml", "cii")
 
 
 @router.post("", summary="Create a new sales or purchasing document, such as a quotation, invoice, credit memo, purchase order or bill.", openapi_extra=_DOC_WRITE_AGENT)

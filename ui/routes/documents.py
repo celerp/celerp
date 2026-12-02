@@ -25,6 +25,7 @@ from ui.components.activity import fmt_qty
 from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
+from celerp.exchange.en16931 import TYPE_CODES as EINVOICE_TYPE_CODES
 from celerp.services.units import (
     DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
     unit_decimals,
@@ -2574,6 +2575,24 @@ def setup_routes(app):
     async def doc_pdf_redirect(request: Request, entity_id: str):
         """Legacy PDF route - redirect to new print view."""
         return RedirectResponse(f"/docs/{entity_id}/print", status_code=302)
+
+    @app.get("/docs/{entity_id}/{fmt}.xml")
+    async def doc_einvoice(request: Request, entity_id: str, fmt: str):
+        """Download the issued invoice or credit note as a UBL or CII e-invoice; a refusal
+        (a draft, a type not sent as an e-invoice) shows its reason."""
+        from starlette.responses import Response as _R
+        from ui.components.report_kit import plain_error_response
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        if fmt not in ("ubl", "cii"):
+            return _R(status_code=404)
+        try:
+            r = await api.download_doc_einvoice(token, entity_id, fmt)
+        except APIError as e:
+            return plain_error_response(e)
+        return _R(content=r.content, media_type="application/xml",
+                  headers={"Content-Disposition": api.file_disposition(r, "attachment")})
 
     @app.get("/docs/bulk-payment-panel")
     async def bulk_payment_panel(request: Request):
@@ -8507,6 +8526,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                                        title=t("btn.print_commercial_invoice")))
         else:
             action_btns_print.append(A(raw_html(_ICON_PRINT), href=_print_href, target="_blank", cls="btn btn--ghost btn--icon", title=t("btn.print")))
+        if not is_list and doc_type in EINVOICE_TYPE_CODES:
+            # A draft shows the button too; its download answers with the reason it is refused.
+            for _fmt in ("ubl", "cii"):
+                action_btns_print.append(A(t(f"doc.download_{_fmt}"), href=f"/docs/{entity_id}/{_fmt}.xml",
+                                           cls="btn btn--ghost btn--sm", title=t(f"doc.download_{_fmt}_tip")))
         # CSV line items export/import icons
         action_btns_print.append(
             A(raw_html(_ICON_CSV_EXPORT), href=safe_url(f"{_base}/items/csv"),

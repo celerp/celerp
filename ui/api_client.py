@@ -3495,6 +3495,12 @@ async def download_doc_file(token: str, entity_id: str, file_id: str, *, resourc
         return _raise(await c.get(f"/{resource}/{entity_id}/files/{file_id}"))
 
 
+async def download_doc_einvoice(token: str, entity_id: str, fmt: str) -> httpx.Response:
+    """An issued invoice or credit note as a UBL or CII e-invoice (``fmt`` "ubl" or "cii")."""
+    async with _bulk_api_client(token) as c:
+        return _raise(await c.get(f"/docs/{entity_id}/{fmt}"))
+
+
 async def download_item_file(token: str, entity_id: str, file_id: str) -> httpx.Response:
     async with _bulk_api_client(token) as c:
         return _raise(await c.get(f"/items/{entity_id}/files/{file_id}"))
