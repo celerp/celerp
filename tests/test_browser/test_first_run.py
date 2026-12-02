@@ -112,6 +112,31 @@ def test_a_new_test_waits_for_the_restart_the_last_one_started(install):
     assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False
 
 
+def test_a_new_test_waits_for_a_restart_that_lands_after_the_install_answered(install, monkeypatch):
+    """The last test's restart can stop the API just after it answered as started: the next
+    test asks again once the install serves again, never finding it gone."""
+    from . import fresh_install
+
+    real_wait = fresh_install.wait_until_started
+    calls = []
+
+    def wait_then_restart(api_url, timeout=60.0):
+        real_wait(api_url, timeout)
+        calls.append(api_url)
+        if len(calls) == 1:
+            install.restart_requested.touch()  # as POST /system/restart does before stopping the API
+            api = install.servers.procs[0]
+            api.terminate()
+            api.wait(timeout=10)
+
+    monkeypatch.setattr(fresh_install, "wait_until_started", wait_then_restart)
+
+    install.ensure_new()
+
+    assert len(calls) >= 2
+    assert httpx.get(f"{install.api}/auth/bootstrap-status", timeout=10).json()["bootstrapped"] is False
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_first_run_one_form_to_dashboard(playwright, fresh, width):
     """INV-1, INV-12: one form, one submit, then the dashboard; nothing scrolls sideways."""

@@ -144,9 +144,18 @@ class FreshInstall:
     def ensure_new(self) -> None:
         """Empty the install again when an earlier test finished setup on it. That setup may
         have restarted the install (a business type's modules load on restart), so it is
-        asked only once it serves again."""
-        wait_until_started(self.api)
-        if httpx.get(f"{self.api}/auth/bootstrap-status", timeout=10).json().get("bootstrapped"):
+        asked only once it serves again. The restart can stop the API just after it answered
+        as started, so a refused connection means waiting for it to serve again, not a failure."""
+        deadline = time.monotonic() + 60
+        while True:
+            wait_until_started(self.api)
+            try:
+                bootstrapped = httpx.get(f"{self.api}/auth/bootstrap-status", timeout=10).json().get("bootstrapped")
+                break
+            except httpx.TransportError:
+                if time.monotonic() > deadline:
+                    raise
+        if bootstrapped:
             self.reset()
 
     def company(self, ctx) -> dict:
