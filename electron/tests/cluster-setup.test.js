@@ -10,7 +10,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { initialiseClusterOnce, postgresPaths } = require("../cluster-setup");
+const { DataDirUnreadable, initialiseClusterOnce, postgresPaths } = require("../cluster-setup");
 
 function dataDirIn(root = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-pg-"))) {
   const dataDir = path.join(root, "pg");
@@ -299,7 +299,8 @@ describe("a data folder holds a cluster by the rule the server shares", () => {
     }
     const outcome = initialiseClusterOnce({ dataDir, runInitdb: goodInitdb });
     if (c.holds === "error") {
-      await expect(outcome).rejects.toThrow();
+      await expect(outcome).rejects.toMatchObject({ name: "DataDirUnreadable", dataDir });
+      await expect(outcome).rejects.toBeInstanceOf(DataDirUnreadable);
     } else {
       await expect(outcome).resolves.toBe(!c.holds);
     }

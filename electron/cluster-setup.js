@@ -56,9 +56,22 @@ const POSTGRES_DB = "5";
 const FIRST_USER_OID = 16384;
 
 /**
+ * The database folder cannot be read, so whether it holds data is unknown. The message keeps the
+ * system's own error for startup-error.log; the start-failure dialog says it in the user's
+ * language from `dataDir`.
+ */
+class DataDirUnreadable extends Error {
+  constructor(dataDir, cause) {
+    super(cause.message, { cause });
+    this.name = "DataDirUnreadable";
+    this.dataDir = dataDir;
+  }
+}
+
+/**
  * `dataDir` holds a cluster initdb finished, or one with an app database in it. Only a base/
  * that does not exist means no cluster: any other error reading it, or a base/ link to a folder
- * that is missing (a disk not mounted), is thrown, so a folder that may hold data is never deleted.
+ * that is missing (a disk not mounted), throws DataDirUnreadable, so a folder that may hold data is never deleted.
  */
 function holdsCluster(dataDir) {
   const base = path.join(dataDir, "base");
@@ -67,7 +80,7 @@ function holdsCluster(dataDir) {
     names = fs.readdirSync(base);
   } catch (error) {
     if (error.code === "ENOENT" && !fs.lstatSync(base, { throwIfNoEntry: false })) return false;
-    throw error;
+    throw new DataDirUnreadable(dataDir, error);
   }
   return names.some((n) => n === POSTGRES_DB || (/^\d+$/.test(n) && Number(n) >= FIRST_USER_OID));
 }
@@ -260,4 +273,4 @@ function postgresPaths({ dataDir, nativeDir, clientBinDir, privateRoot }) {
   return { ...paths, privateRoot: root };
 }
 
-module.exports = { initialiseClusterOnce, postgresPaths };
+module.exports = { DataDirUnreadable, initialiseClusterOnce, postgresPaths };

@@ -240,7 +240,7 @@ const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
 const { windowsStartFailure, clusterStartFailure, logSince } = require("./windows-start-errors");
-const { initialiseClusterOnce, postgresPaths } = require("./cluster-setup");
+const { DataDirUnreadable, initialiseClusterOnce, postgresPaths } = require("./cluster-setup");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -1307,6 +1307,16 @@ async function _doUninstallDeleteData() {
   app.quit();
 }
 
+/** What the start-failure dialog says for `err`: a database folder that cannot be read in the
+ * user's language with what to check, anything else as the error reads. */
+function startFailureText(err) {
+  if (err instanceof DataDirUnreadable) {
+    const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+    return t("error.database_folder_unreadable", { folder: err.dataDir });
+  }
+  return err?.message ?? String(err);
+}
+
 /**
  * Show an error to the user. Strips verbose Alembic INFO/DEBUG noise so only
  * the actual failure is visible. Uses a scrollable BrowserWindow instead of
@@ -1768,7 +1778,7 @@ app.whenReady().then(async () => {
     // Record why startup failed so it is recoverable from the data dir after the
     // error dialog is dismissed.
     try { fs.appendFileSync(path.join(LOG_DIR, "startup-error.log"), `${new Date().toISOString()} ${err?.stack ?? err}\n`); } catch { /* ignore */ }
-    showError("Celerp failed to start", err?.message ?? String(err));
+    showError("Celerp failed to start", startFailureText(err));
     app.quit();
   }
 });

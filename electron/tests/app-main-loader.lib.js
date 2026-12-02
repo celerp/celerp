@@ -24,6 +24,7 @@ const SETTERS = "\n;module.exports.setMainWindow = (win) => { mainWindow = win; 
   ";module.exports.setEmbeddedPostgres = (cls) => { EmbeddedPostgres = cls; };\n" +
   ";module.exports.startPostgres = (port) => startPostgres(port);\n" +
   ";module.exports.publishApiPort = () => publishApiPort();\n" +
+  ";module.exports.startFailureText = (err) => startFailureText(err);\n" +
   ";module.exports.withdrawApiPort = () => withdrawApiPort();\n" +
   ";module.exports.startServer = (which, dbUrl, cfg) => { apiPort = apiPort || 9; uiPort = uiPort || 9; " +
   "return (which === \"api\" ? startApi : startUi)(dbUrl, cfg); };\n";
@@ -85,6 +86,7 @@ function loadAppMain({ app = {}, dialog = {}, shell = {}, extraFakes = {}, resou
            serverCommand: mod.exports.serverCommand, startServer: mod.exports.startServer,
            setEmbeddedPostgres: mod.exports.setEmbeddedPostgres, startPostgres: mod.exports.startPostgres,
            publishApiPort: mod.exports.publishApiPort, withdrawApiPort: mod.exports.withdrawApiPort,
+           startFailureText: mod.exports.startFailureText,
            menuItem: (label) => menuTemplate.flatMap((menu) => menu.submenu ?? []).find((item) => item.label === label) };
 }
 

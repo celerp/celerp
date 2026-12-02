@@ -50,3 +50,18 @@ test.each(["linux", "darwin"])("a first setup an older release cut off in the da
     expect(seen).toEqual([["initialise", `${dataDir}.init`], ["start", dataDir, true]]);
     expect(fs.readdirSync(path.dirname(dataDir)).filter((n) => n.startsWith("postgres"))).toEqual(["postgres"]);
   });
+
+test("a database folder that cannot be read is named in the start-failure dialog with what to check",
+  function test_unreadable_database_folder_dialog() {
+    const { createRequire } = require("module");
+    const appMain = path.join(__dirname, "..", "app-main.js");
+    // app-main.js loads its modules through Node, not Jest, so the error comes from that copy.
+    const { DataDirUnreadable } = createRequire(appMain)("./cluster-setup");
+    const dataDir = path.join(os.tmpdir(), "celerp-data", "postgres");
+    const { startFailureText } = loadAppMain({ app: { getLocale: () => "de-DE" } });
+    const de = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "ui", "locales", "de.json"), "utf8"));
+    const unreadable = new DataDirUnreadable(dataDir, Object.assign(new Error("EACCES: permission denied, scandir"),
+      { code: "EACCES" }));
+    expect(startFailureText(unreadable)).toBe(de["error.database_folder_unreadable"].replace("{folder}", dataDir));
+    expect(startFailureText(new Error("postgres exited"))).toBe("postgres exited");
+  });
