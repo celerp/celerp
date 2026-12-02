@@ -198,8 +198,9 @@ class World:
         self.log.append(f"payout {minor} fee={instant_fee}")
 
     async def payout_back(self, obj: dict, status: str) -> None:
-        self.relay.change(f"payout.{status}", {**obj, "status": status})
-        self._txn("payout_failure" if status == "failed" else "payout_cancel", obj["id"], obj["amount"], 0)
+        tid = self._txn("payout_failure" if status == "failed" else "payout_cancel", obj["id"], obj["amount"], 0)
+        returned = next(t for t in self.relay.balance_transactions if t["id"] == tid)
+        self.relay.change(f"payout.{status}", {**obj, "status": status, "failure_balance_transaction": returned})
         obj["status"] = status
         self.log.append(f"payout {status}")
 

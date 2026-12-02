@@ -63,8 +63,12 @@ def _move(tid: str, kind: str, source: str, amount: int, fee: int, days: int) ->
 
 
 def _payout(status: str) -> dict:
+    """Payout po_1 made on day 5; one failed or canceled was returned to the balance on day 6
+    (its failure balance transaction, expanded as the relay serves it)."""
+    returned = {} if status == "paid" else {"failure_balance_transaction": {
+        "id": "txn_back", "object": "balance_transaction", "created": int(_at(6).timestamp())}}
     return {"id": "po_1", "object": "payout", "amount": 50000, "currency": "usd", "status": status,
-            "created": int(_at(5).timestamp())}
+            "created": int(_at(5).timestamp()), **returned}
 
 
 async def _pay_out(company_id, cloud, invoice, *, status: str) -> None:
@@ -101,6 +105,28 @@ CARRIED = {
     "adjustment": ("dp_1", -107000, lambda a, c, i: _dispute(a, c, i)),
     "adjustment_reinstated": ("dp_1", 107000, lambda a, c, i: _dispute(a, c, i, reinstated=True)),
 }
+
+
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+async def test_a_returned_payout_moves_back_on_the_day_stripe_returned_it(status, real_engine, real_client,
+                                                                          monkeypatch):
+    """Stripe bank equals Stripe balance on every date: the return posts on the day of its
+    failure balance transaction (day 6), not on the day the sync runs; one whose return
+    Stripe has not dated is refused, never dated today."""
+    from celerp.accounting_roles import Refused
+    from celerp.db import SessionLocal
+    from celerp_accounting.routes import posted_transfer
+    from celerp_accounting.stripe_payouts import record_stripe_payout
+    headers, a, invoice, cloud = await _stripe_books(real_engine, real_client, monkeypatch)
+    assert await record_stripe_payout(str(a), _payout("paid")) == "created"
+    undated = {**_payout(status), "failure_balance_transaction": "txn_back"}
+    with pytest.raises(Refused) as refused:
+        await record_stripe_payout(str(a), undated)
+    assert refused.value.detail["message_key"] == "connectors.stripe_payout_return_unread"
+    assert await record_stripe_payout(str(a), _payout(status)) == "created"
+    async with SessionLocal() as session:
+        back = await posted_transfer(session, a, "stripe-payout:po_1:reversed")
+    assert str(back.data["ts"])[:10] == _at(6).date().isoformat() != _at(30).date().isoformat()
 
 
 @pytest.mark.parametrize("case", sorted(CARRIED))

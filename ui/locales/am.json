@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "የሚመለከተው የክፍያ መጠየቂያ በCelerp ውስጥ የለም",
   "connectors.stripe_payout_banks": "የStripe ገንዘብ ዝውውሮች የሚገቡባቸውን የባንክ ሂሳቦች ይምረጡ",
   "connectors.stripe_payout_currency": "ዝውውሩ በ{currency} ነው፤ የባንክ ሂሳቡ ግን በ{bank_currency} ነው",
+  "connectors.stripe_payout_return_unread": "Stripe የዚህ ክፍያ ገንዘብ የተመለሰበትን ቀን እስካሁን አልሰጠም። ቀጣዩ ማመሳሰል እንደገና ያነበዋል።",
   "connectors.stripe_balance_currency": "ክፍያ በ{currency}፣ ባንኩ የሚይዘው {bank_currency}",
   "connectors.stripe_balance_unposted": "ይህን የStripe {kind} በመዝገቦች ውስጥ ይመዝግቡ፣ ከዚያ እንደተስማማ ምልክት ያድርጉበት",
   "connectors.stripe_balance_fee_record": "ክፍያ {amount} {currency}፦ በመዝገቦች ውስጥ ይመዝግቡት።",

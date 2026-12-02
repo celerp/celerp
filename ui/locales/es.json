@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "Su factura no está en Celerp",
   "connectors.stripe_payout_banks": "Elija las cuentas bancarias para los pagos de Stripe",
   "connectors.stripe_payout_currency": "Transferencia de Stripe en {currency}; la cuenta bancaria está denominada en {bank_currency}",
+  "connectors.stripe_payout_return_unread": "Stripe no ha indicado la fecha en que volvió el dinero de este pago. La próxima sincronización lo volverá a leer.",
   "connectors.stripe_balance_currency": "Comisión en {currency}, el banco opera en {bank_currency}",
   "connectors.stripe_balance_unposted": "Registra este movimiento de Stripe ({kind}) en la contabilidad y luego márcalo como conciliado",
   "connectors.stripe_balance_fee_record": "Comisión {amount} {currency}: regístrala en la contabilidad.",

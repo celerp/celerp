@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "Không có hóa đơn tương ứng trong Celerp",
   "connectors.stripe_payout_banks": "Chọn tài khoản ngân hàng nhận tiền Stripe chuyển về",
   "connectors.stripe_payout_currency": "Khoản chuyển tiền bằng {currency}, nhưng tài khoản ngân hàng sử dụng {bank_currency}",
+  "connectors.stripe_payout_return_unread": "Stripe chưa cho biết ngày tiền của khoản chi trả này được hoàn lại. Lần đồng bộ tiếp theo sẽ đọc lại.",
   "connectors.stripe_balance_currency": "Phí bằng {currency}, ngân hàng giữ {bank_currency}",
   "connectors.stripe_balance_unposted": "Ghi nhận giao dịch Stripe này ({kind}) vào sổ sách, sau đó đánh dấu là đã đối chiếu",
   "connectors.stripe_balance_fee_record": "Phí {amount} {currency}: ghi nhận vào sổ sách.",

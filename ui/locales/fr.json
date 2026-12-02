@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "La facture correspondante n'existe pas dans Celerp",
   "connectors.stripe_payout_banks": "Choisissez les comptes bancaires destinataires des virements Stripe",
   "connectors.stripe_payout_currency": "Virement Stripe en {currency}, compte bancaire libellé en {bank_currency}",
+  "connectors.stripe_payout_return_unread": "Stripe n'a pas indiqué la date à laquelle l'argent de ce versement est revenu. La prochaine synchronisation le relira.",
   "connectors.stripe_balance_currency": "Frais en {currency}, la banque est en {bank_currency}",
   "connectors.stripe_balance_unposted": "Enregistrez ce mouvement Stripe ({kind}) dans la comptabilité, puis marquez-le comme rapproché",
   "connectors.stripe_balance_fee_record": "Frais {amount} {currency} : enregistrez-les dans la comptabilité.",

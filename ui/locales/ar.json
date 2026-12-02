@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "الفاتورة المرتبطة به غير موجودة في Celerp",
   "connectors.stripe_payout_banks": "اختر الحسابات البنكية التي تستقبل تحويلات Stripe",
   "connectors.stripe_payout_currency": "التحويل بعملة {currency}، بينما الحساب البنكي بعملة {bank_currency}",
+  "connectors.stripe_payout_return_unread": "لم تحدد Stripe بعد تاريخ عودة أموال هذا الدفع. ستقرؤه المزامنة التالية مرة أخرى.",
   "connectors.stripe_balance_currency": "رسوم بعملة {currency}، والبنك يحتفظ بعملة {bank_currency}",
   "connectors.stripe_balance_unposted": "سجّل حركة Stripe هذه ({kind}) في الدفاتر، ثم حدّدها كمسوّاة",
   "connectors.stripe_balance_fee_record": "الرسوم {amount} {currency}: سجّلها في الدفاتر.",

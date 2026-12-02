@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "La fattura associata non è presente in Celerp",
   "connectors.stripe_payout_banks": "Scegli i conti bancari per i trasferimenti di fondi da Stripe",
   "connectors.stripe_payout_currency": "Trasferimento in {currency}, conto bancario denominato in {bank_currency}",
+  "connectors.stripe_payout_return_unread": "Stripe non ha indicato la data in cui il denaro di questo pagamento è tornato. La prossima sincronizzazione lo rileggerà.",
   "connectors.stripe_balance_currency": "Commissione in {currency}, la banca è in {bank_currency}",
   "connectors.stripe_balance_unposted": "Registra questo movimento Stripe ({kind}) nei libri contabili, poi segnalo come riconciliato",
   "connectors.stripe_balance_fee_record": "Commissione {amount} {currency}: registrala nei libri contabili.",

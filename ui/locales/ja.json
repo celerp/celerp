@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "該当する請求書がCelerpにありません",
   "connectors.stripe_payout_banks": "Stripeからの入金先銀行口座を選択してください",
   "connectors.stripe_payout_currency": "送金通貨は{currency}ですが、銀行口座の通貨は{bank_currency}です",
+  "connectors.stripe_payout_return_unread": "Stripe はこの入金の資金が戻った日付をまだ示していません。次回の同期で再度読み取ります。",
   "connectors.stripe_balance_currency": "手数料は{currency}、銀行口座は{bank_currency}",
   "connectors.stripe_balance_unposted": "このStripeの取引（{kind}）を帳簿に記録してから、照合済みにしてください",
   "connectors.stripe_balance_fee_record": "手数料 {amount} {currency}：帳簿に記録してください。",

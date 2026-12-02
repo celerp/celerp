@@ -6774,6 +6774,7 @@
   "connectors.stripe_invoice_missing": "Its invoice is not in Celerp",
   "connectors.stripe_payout_banks": "Choose bank accounts for Stripe payouts",
   "connectors.stripe_payout_currency": "Payout in {currency}, bank holds {bank_currency}",
+  "connectors.stripe_payout_return_unread": "Stripe has not given the date this payout's money came back. The next sync reads it again.",
   "connectors.stripe_balance_currency": "Fee in {currency}, bank holds {bank_currency}",
   "connectors.stripe_balance_unposted": "Record this Stripe {kind} in the books, then mark it reconciled",
   "connectors.stripe_balance_fee_record": "Fee {amount} {currency}: record it in the books.",

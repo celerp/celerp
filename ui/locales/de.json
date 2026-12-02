@@ -6684,6 +6684,7 @@
   "connectors.stripe_invoice_missing": "Die zugehörige Rechnung ist nicht in Celerp vorhanden",
   "connectors.stripe_payout_banks": "Bankkonten für Stripe-Auszahlungen auswählen",
   "connectors.stripe_payout_currency": "Auszahlung in {currency}, Bankkonto wird in {bank_currency} geführt",
+  "connectors.stripe_payout_return_unread": "Stripe hat das Datum, an dem das Geld dieser Auszahlung zurückkam, noch nicht angegeben. Die nächste Synchronisierung liest es erneut.",
   "connectors.stripe_balance_currency": "Gebühr in {currency}, Bankkonto wird in {bank_currency} geführt",
   "connectors.stripe_balance_unposted": "Diese Stripe-Buchung ({kind}) in den Büchern erfassen und dann als abgeglichen markieren",
   "connectors.stripe_balance_fee_record": "Gebühr {amount} {currency}: in den Büchern erfassen.",

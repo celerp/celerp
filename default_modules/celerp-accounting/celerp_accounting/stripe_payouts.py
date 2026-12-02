@@ -33,15 +33,15 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
     company's day it was created (key stripe-payout:{id}), which keeps the Stripe bank's books
     equal to Stripe's balance on every date. A payout created on or before the opening balance
     date is already outside the Stripe opening figure and posts nothing. One that fails or is
-    canceled after it posted is moved back on the company's business day (key
-    stripe-payout:{id}:reversed). The bank statement shows the deposit on its arrival date,
+    canceled after it posted is moved back on the company's day Stripe returned the amount to
+    the balance, its failure balance transaction's (key stripe-payout:{id}:reversed). The bank statement shows the deposit on its arrival date,
     which the reconciliation matcher pairs with the transfer within its date window. Banks not
     chosen, a payout currency a bank does not hold, or a refusal of the transfer raise Refused with
     the reason the sync lists; nothing is written then."""
     from celerp.accounting_roles import Refused, refusals_as
     from celerp.db import SessionLocal
     from celerp.models.company import Company
-    from celerp.services.business_time import company_timezone, company_today
+    from celerp.services.business_time import company_timezone
     from celerp.services.payments import from_stripe_amount
     from celerp_accounting.models import BankAccount
     from celerp_accounting.routes import TransferCreate, post_transfer, posted_transfer
@@ -70,7 +70,10 @@ async def record_stripe_payout(company_id: str, payout: dict) -> str:
                 source = await session.get(BankAccount, uuid.UUID(paid.data["to_bank_account_id"]))
                 target = await session.get(BankAccount, uuid.UUID(paid.data["from_bank_account_id"]))
                 key = reversed_key
-                day = await company_today(session, cid)
+                returned = payout.get("failure_balance_transaction")
+                if not isinstance(returned, dict) or returned.get("created") is None:
+                    raise Refused("connectors.stripe_payout_return_unread")
+                day = datetime.fromtimestamp(int(returned["created"]), await company_timezone(session, cid)).date()
             else:
                 return "noop"
             if source is None or target is None:
