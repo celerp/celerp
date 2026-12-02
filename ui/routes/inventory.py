@@ -2563,11 +2563,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         hx_target="closest td", hx_swap="outerHTML"))
                 return cell
             paired = virtual_fields[field].get("paired_with", "")
-            try:
-                total = to_decimal(item.get(paired)) * to_decimal(item.get("quantity"))
-                display_val = input_money(total, company.get("currency")) if total else ""
-            except (ValueError, TypeError):
-                display_val = ""
+            price, qty = (to_decimal(item.get(k), tolerant=True) for k in (paired, "quantity"))
+            total = price * qty if price is not None and qty is not None else None
+            display_val = input_money(total, company.get("currency")) if total else ""
             return editable_cell(entity_id=entity_id, field=field, value=display_val,
                                  cell_type="money", options=[], allow_custom=True)
         f_def, cell_type, options, allow_custom = _resolve_field_def(field, schema, cat_schemas, item, locations)

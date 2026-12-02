@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from celerp.services.money import to_decimal
+
 from test_helpers import default_location_id
 
 
@@ -72,9 +74,9 @@ async def test_doc_summary_invoice_branch(client):
     assert r.status_code == 200
     body = r.json()
     assert body["invoice_count"] >= 1
-    assert body["ar_total"] >= 100
-    assert body["ar_paid"] >= 40
-    assert body["ar_outstanding"] >= 60
+    assert to_decimal(body["ar_total"]) >= 100
+    assert to_decimal(body["ar_paid"]) >= 40
+    assert to_decimal(body["ar_outstanding"]) >= 60
 
 
 # ---------------------------------------------------------------------------

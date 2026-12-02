@@ -581,6 +581,25 @@ class TestHtmxPartialContract:
         assert b"input" in r.content.lower() or b"textarea" in r.content.lower()
 
     @pytest.mark.asyncio
+    async def test_a_total_cell_over_a_stored_price_that_is_no_number_opens_blank(self, ui_client):
+        """An older stored price that is no number opens the total cell blank, never a server error."""
+        item = {"id": "item:x", "sku": "S1", "name": "Widget", "quantity": 2, "retail_price": "abc"}
+        schema = [{"key": "retail_price", "type": "money", "label": "Retail", "editable": True, "position": 0},
+                  {"key": "retail_price_total", "type": "money", "label": "Retail (Total)", "virtual": True,
+                   "paired_with": "retail_price", "position": 1}]
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=schema)),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"settings": {}})),
+        ):
+            r = await ui_client.get("/api/items/item:x/field/retail_price_total/edit")
+        assert r.status_code == 200, r.text
+        assert b"input" in r.content.lower() and b'value="abc' not in r.content
+
+    @pytest.mark.asyncio
     async def test_item_weight_unit_edit_returns_select(self, ui_client):
         """weight_unit is a constrained field — edit must return a select, not free-text."""
         item = {
