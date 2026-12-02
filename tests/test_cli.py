@@ -92,6 +92,23 @@ def test_init_no_start_skips_server_launch(tmp_config):
     assert "celerp start" in result.output              # tells the user what to run next
 
 
+def test_init_embedded_boots_the_cluster_and_keeps_its_address(tmp_config):
+    """`init --embedded` boots the bundled cluster and writes the address it answers on as the
+    database the app uses, marked embedded."""
+    uri = "postgresql+asyncpg://celerp@/celerp?host=/run/celerp-test"
+    runner = CliRunner()
+    with patch("celerp.embedded_pg.is_available", return_value=True), \
+         patch("celerp.embedded_pg.bin_dir", return_value=None), \
+         patch("celerp.cli._boot_cluster", return_value=uri) as boot, \
+         patch(_INIT_PATCHES["migrate"]) as migrate:
+        result = runner.invoke(main, ["init", "--embedded", "--no-start"])
+    assert result.exit_code == 0, result.output
+    boot.assert_called_once()
+    migrate.assert_called_once_with(uri)
+    cfg = _read_config()
+    assert cfg["database"]["url"] == uri and cfg["database"]["embedded"] is True
+
+
 def test_init_without_no_start_launches_servers(tmp_config):
     """Regression guard for the desktop one-command UX: no flag → _start runs."""
     runner = CliRunner()
