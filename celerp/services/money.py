@@ -85,10 +85,11 @@ def unstorable_refusal(shown: _MoneyInput, what: str | tuple[str, dict] | None =
 _SHOWN = 2 * MONEY_DIGITS
 
 
-def figure_text(d: Decimal) -> str:
-    """A figure as a refusal names it: in plain digits when it is within _SHOWN places of the
-    point and digits, else in exponent form with its first MONEY_DIGITS digits ("..." when any
-    digit after them is not zero), never spelled out."""
+def figure_text(v: _MoneyInput) -> str:
+    """A figure exactly as it is, as a refusal names it and a file writes it: in plain digits when
+    it is within _SHOWN places of the point and digits, else in exponent form with its first
+    MONEY_DIGITS digits ("..." when any digit after them is not zero), never spelled out."""
+    d = to_decimal(v)
     sign, digits, _ = d.as_tuple()
     if not d.is_finite() or (-_SHOWN <= d.adjusted() < _SHOWN and len(digits) <= _SHOWN):
         return format(d, "f")
@@ -98,7 +99,7 @@ def figure_text(d: Decimal) -> str:
     return f"{'-' if sign else ''}{lead[0]}{point}{lead[1:]}{cut}E{d.adjusted():+d}"
 
 
-def _quantized(d: Decimal, places: int) -> Decimal:
+def round_places(v: _MoneyInput, places: int) -> Decimal:
     """``d`` rounded HALF_UP to ``places`` decimals, exactly at any size: the decimal context
     holds 28 digits, so the product of two amounts near MAX_AMOUNT (about 1e30) could not be
     quantized to cents and raised InvalidOperation. Rounding widens to the digits the result
@@ -106,6 +107,7 @@ def _quantized(d: Decimal, places: int) -> Decimal:
     (only a stored or configured figure that is not an amount), raises InvalidOperation as it
     always has: readers count it as not a number, and is never written out. A figure that is not
     finite keeps the decimal rule: NaN stays NaN, an infinity raises InvalidOperation."""
+    d = to_decimal(v)
     digits = d.adjusted() + 1 + places
     if digits > 4 * _SHOWN:
         raise InvalidOperation(f"{figure_text(d)} has more digits than rounding writes out")
@@ -172,7 +174,7 @@ def round_money(v: _MoneyInput, currency: str) -> Decimal:
     d = to_decimal(v)
     if not d.is_finite():
         raise unstorable_refusal(v)
-    return _quantized(d, currency_dp(currency))
+    return round_places(d, currency_dp(currency))
 
 
 def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> Decimal:
@@ -327,7 +329,7 @@ def rate_dp(currency: str) -> int:
 def round_rate(v: _MoneyInput, currency: str) -> Decimal:
     """Round a unit price/rate to the rate ceiling. Use for storing any directly entered or derived
     unit price. Amounts (totals, tax) must use round_money instead."""
-    return _quantized(to_decimal(v), rate_dp(currency))
+    return round_places(to_decimal(v), rate_dp(currency))
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +351,7 @@ def round_exchange_rate(v: _MoneyInput) -> Decimal:
     Use for storing any entered or derived exchange rate. Amounts converted with it
     still go through round_money at the currency they land in.
     """
-    return _quantized(to_decimal(v), EXCHANGE_RATE_DP)
+    return round_places(to_decimal(v), EXCHANGE_RATE_DP)
 
 
 def checked_exchange_rate(v: _MoneyInput) -> Decimal:
@@ -598,7 +600,7 @@ def unit_price_from_total(total: _MoneyInput, qty: _MoneyInput, currency: str) -
     exact = to_decimal(total) / q
     lo, hi = currency_dp(currency), rate_dp(currency)
     for d in range(lo, hi + 1):
-        cand = _quantized(exact, d)
+        cand = round_places(exact, d)
         if round_money(cand * q, currency) == target:
             return cand
-    return _quantized(exact, hi)
+    return round_places(exact, hi)

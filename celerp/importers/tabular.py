@@ -22,7 +22,6 @@ import unicodedata
 import zipfile
 import zlib
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import IO, Any, Callable, Collection, Iterator, Mapping
 
@@ -31,7 +30,7 @@ from fastapi import HTTPException
 from openpyxl.utils.exceptions import InvalidFileException
 
 from celerp.accounting_roles import catalog_refusal
-from celerp.services.money import money_number, typed_float, to_float
+from celerp.services.money import figure_text, money_number, typed_float, to_float
 from ui.i18n import refusal_text, t
 
 
@@ -841,7 +840,7 @@ def _stringify(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
-        return str(int(value)) if value.is_integer() else format(Decimal(repr(value)), "f")
+        return str(int(value)) if value.is_integer() else figure_text(value)
     if isinstance(value, datetime.datetime):
         if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
             return value.date().isoformat()

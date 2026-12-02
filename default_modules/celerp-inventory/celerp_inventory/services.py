@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, money_number, money_total, round_basis, to_decimal, to_float,
+from celerp.services.money import (allocate_pro_rata, figure_text, money_number, money_total, round_basis, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -377,17 +377,12 @@ def shown_cost(state: dict) -> tuple[float | None, float | None]:
     return round_basis(to_decimal(state["cost_price"]) * to_decimal(qty)), state["cost_price"]
 
 
-def cost_text(value: float) -> str:
-    """A stored cost as plain digits, never in exponent form (0.00001, not 1e-05)."""
-    return format(to_decimal(value), "f")
-
-
 def exported_cost_text(state: dict, per_unit: bool = False) -> str:
     """The item file's cost cell for a lot: its whole value, or its unit cost, as shown_cost
     gives it ("" for none). The export writes it and the import reads a row against it, so a
     cell saved back as exported is no change."""
     value = shown_cost(state)[1 if per_unit else 0]
-    return "" if value is None else cost_text(value)
+    return "" if value is None else figure_text(value)
 
 
 def topped_up_cost(state: dict, added: float) -> dict:
@@ -813,8 +808,8 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             if basis + delta < 0:
                 raise CostRestatementConflict(
                     "inventory.err_restate_successor_negative",
-                    f"{label}'s cost went into {current}, whose cost cannot absorb a change of {delta:g}",
-                    lot=label, successor=current, change=f"{delta:g}")
+                    f"{label}'s cost went into {current}, whose cost cannot absorb a change of {figure_text(delta)}",
+                    lot=label, successor=current, change=figure_text(delta))
             # The value follows the part, generation after generation. While the result's
             # cost is still the merge's own, its goods cost is known when every part that
             # holds units or goods value is known; once a cost was set on it, its own stands.
@@ -3846,7 +3841,7 @@ def _pop_cost_change(data: dict, state: dict) -> dict | None:
     else:
         return None
     exported = exported_cost_text(state, per_unit)
-    return cost_written_back(state, cell if isinstance(cell, str) else cost_text(cell),
+    return cost_written_back(state, cell if isinstance(cell, str) else figure_text(cell),
                              opened=exported, now=exported, per_unit=per_unit)
 
 
@@ -3892,7 +3887,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
         return _refused("cost_not_carried", exc), None
     landed = money_total(((stored.state or {}).get("landed_costs") or {}).values())
     return None, {"old": exported_cost_text(stored.state or {}),
-                  "new": cost_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed))}
+                  "new": figure_text(round_basis(to_decimal(cost_change["cost_total"]["new"]) + landed))}
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:

@@ -47,7 +47,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Context, Decimal
+from decimal import Context
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -63,6 +63,7 @@ from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
+from celerp.services.money import to_decimal
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, Location, User
 from celerp.modules.importer import TABLE_NAME, InstalledModules, installed_modules
@@ -529,7 +530,7 @@ def _dump_rows(rows: list[dict]) -> str:
 
 def _number(spelled: str) -> str:
     """A number by its exact value, whatever its spelling: 0.00, 0.0 and 0 are one value."""
-    value = Decimal(spelled)
+    value = to_decimal(spelled)
     if not value:
         return "\x000"
     return "\x00" + str(value.normalize(Context(prec=max(len(value.as_tuple().digits), 1))))

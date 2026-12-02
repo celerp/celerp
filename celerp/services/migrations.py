@@ -98,7 +98,7 @@ from celerp.services.permissions import act_for, role_has_permission
 from celerp.services.provisioning import add_missing_required_defaults, hold_owner
 from ui.i18n import current_lang, refusal_text, set_lang, t
 from celerp.accounting_roles import Refused
-from celerp.services.money import to_decimal
+from celerp.services.money import round_places, to_decimal
 
 logger = logging.getLogger(__name__)
 
@@ -955,7 +955,7 @@ def _same_places(*figures: Decimal) -> list[str]:
     """The figures written to one number of decimal places, the most any of them carries,
     so a row never shows 57.00 beside 57.0 and no difference is rounded away."""
     places = max(max(0, -f.as_tuple().exponent) for f in figures)
-    return [str(f.quantize(Decimal(1).scaleb(-places))) for f in figures]
+    return [str(round_places(f, places)) for f in figures]
 
 
 def _row(expectation: ReconciliationExpectation, actual: Decimal | None, reported: bool = False) -> dict:

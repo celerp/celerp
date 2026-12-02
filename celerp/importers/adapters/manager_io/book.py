@@ -985,7 +985,8 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
                  _posting(AR, -amount, _customer(book, _ref(m.guid(1))))]
         return [Journal(key, _require_date(m, 2), None, description, None, lines)]
     # BillableTime: the hours at the hourly rate, held until invoiced (status 1) or written off (2).
-    amount = round_money(to_decimal(m.decimal(8)) * (Decimal(m.int(6, 0)) + Decimal(m.int(7, 0)) / 60), code)
+    hours, minutes = m.int(6, 0), m.int(7, 0)
+    amount = round_money(to_decimal(m.decimal(8)) * (Decimal(hours) + Decimal(minutes) / 60), code)
     description, status = m.str(3), m.int(14, 0)
 
     def held(sign: int) -> list[JournalLine]:

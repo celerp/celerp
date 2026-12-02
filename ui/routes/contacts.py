@@ -33,7 +33,7 @@ from celerp.services.permissions import role_has_permission
 from ui.i18n import t, get_lang
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
-from celerp.services.money import money_total, to_float
+from celerp.services.money import money_total, to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -347,7 +347,7 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
         _card(t("contacts.total_paid"), _money("paid"), sub_label=t("contacts.paid_year_to_date"),
               href=f"/docs?type=invoice&all_issued=1{contact_filter}{ytd_filter}" if contact_id else ""),
         _card(t("th.outstanding"), _money("outstanding"),
-              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if totals.get("open_credit") else "",
+              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if to_decimal(totals.get("open_credit")) else "",
               href=(f"/docs?type=invoice&awaiting_only=1{contact_filter}&preset=all"
                     if contact_id else "")),
         _card(t("contacts.avg_days_to_pay"), avg_dtp),

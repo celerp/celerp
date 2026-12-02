@@ -23,7 +23,7 @@ from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
-from celerp.services.money import money_text, money_total, to_decimal
+from celerp.services.money import money_display, money_text, money_total, to_decimal
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -134,10 +134,11 @@ async def record_names(*, session: AsyncSession, company_id: uuid.UUID, settings
                      BankAccount.company_id == company_id, BankAccount.id.in_(keys)))).all()}
     rows = (await session.execute(
         select(BankStatementLine.id, BankStatementLine.line_date, BankStatementLine.description,
-               BankStatementLine.amount).where(
+               BankStatementLine.amount, BankAccount.currency).join(
+            BankAccount, BankAccount.id == BankStatementLine.bank_account_id).where(
             BankStatementLine.company_id == company_id, BankStatementLine.id.in_(keys)))).all()
-    names.update({str(line_id): f"{line_date}, {description}, {to_decimal(amount):.2f}"
-                  for line_id, line_date, description, amount in rows})
+    names.update({str(line_id): f"{line_date}, {description}, {money_display(amount, currency)}"
+                  for line_id, line_date, description, amount, currency in rows})
     return names
 
 

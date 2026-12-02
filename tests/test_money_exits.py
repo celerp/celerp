@@ -26,7 +26,7 @@ from shipped_sources import APP_ROOTS, shipped_sources
 
 # What money.py hands back as an exact money figure: a value worked out from one of these is
 # money in Decimal until it leaves through an exit.
-_MONEY_DECIMALS = {"to_decimal", "money_total", "round_money", "document_line_amount", "require_line_amount",
+_MONEY_DECIMALS = {"to_decimal", "money_total", "round_money", "round_places", "document_line_amount", "require_line_amount",
                    "unit_price_from_total", "money_number", "document_discount_amount", "discount_from_inputs",
                    "received_share", "allocate_pro_rata", "split_to_base", "Decimal"}
 # Words that say a value is not money: a quantity, a rate or share, a count, a length, a time or

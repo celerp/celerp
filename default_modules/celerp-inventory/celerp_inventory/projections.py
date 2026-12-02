@@ -322,8 +322,8 @@ def _landed_pools_from_units(current: dict) -> None:
     qty = float(current.get("quantity") or 0)
     pools = dict(current.get("landed_costs") or {})
     for key, unit in units.items():
-        if to_float(unit or 0) and qty > 0:
-            pools[key] = to_float(unit) * qty
+        if to_decimal(unit) and qty > 0:
+            pools[key] = round_basis(to_decimal(unit) * to_decimal(qty))
     if pools:
         current["landed_costs"] = pools
     else:
@@ -429,17 +429,18 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
         if basis is None:
             basis = current.get("cost_total")
         if old_qty > 0 and (basis is not None or pools):
-            # Unrounded: a basis or unit cost cut to any fixed precision would not scale
-            # back exactly when the units return.
+            # At basis precision (round_basis), never a currency's: a basis or unit cost cut
+            # to a currency's places would not scale back exactly when the units return.
             if qty > 0:
                 if basis is not None:
-                    current["cost_base"] = to_float(basis) * qty / old_qty
+                    current["cost_base"] = round_basis(to_decimal(basis) * to_decimal(qty) / to_decimal(old_qty))
                 if landed_costs is None and qty < old_qty:
-                    pools = {k: v * qty / old_qty for k, v in pools.items()}
+                    pools = {k: round_basis(to_decimal(v) * to_decimal(qty) / to_decimal(old_qty))
+                             for k, v in pools.items()}
             else:
                 for key in ("cost_base", "cost_total", "cost_landed"):
                     current.pop(key, None)
-                current["cost_price"] = (to_float(basis or 0) + sum(pools.values())) / old_qty
+                current["cost_price"] = round_basis((to_decimal(basis) + money_total(pools.values())) / to_decimal(old_qty))
                 pools = {}
     _set_landed_pools(current, pools)
     current["quantity"] = new_qty

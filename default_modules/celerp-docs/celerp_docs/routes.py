@@ -1590,7 +1590,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         elif st not in ("void", "draft"):
             if open_credit:
                 add("open_credit", amounts, "amount_outstanding")
-    money = {k: float(round_money(v, base_currency)) for k, v in totals.items()}
+    money = {k: money_text(v, base_currency) for k, v in totals.items()}
     draft_count = count_by_status.get("draft", 0)
     total_rows = sum(count_by_status.values())
     live_count = total_rows - draft_count
@@ -1617,7 +1617,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         "invoice_unvalued_count": invoice_unvalued_count,
         "open_credit_total": money["open_credit"],
         "count_by_status": count_by_status,
-        "total_by_status": {k: float(round_money(v, base_currency)) for k, v in total_by_status.items()},
+        "total_by_status": {k: money_text(v, base_currency) for k, v in total_by_status.items()},
     }
 
 

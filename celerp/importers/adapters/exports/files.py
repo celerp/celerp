@@ -25,7 +25,7 @@ from pathlib import Path
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import CONVERSION_ERRORS, ArtifactSet, ScanError
-from celerp.services.money import money_number
+from celerp.services.money import money_number, round_places
 from ui.i18n import t
 
 # A ledger export runs to several hundred thousand rows; the set as a whole is bounded
@@ -458,9 +458,9 @@ def money(value: str, where: str = "") -> Decimal:
     keeps more than four places, so a value printed past NOISE places is read at NOISE places."""
     number = amount(value, where)
     if number.as_tuple().exponent < -NOISE:
-        number = number.quantize(Decimal(1).scaleb(-NOISE)).normalize()
+        number = round_places(number, NOISE).normalize()
     # Written as places, never as an exponent: a figure cut to NOISE places may normalize to 1E+3.
-    return number.quantize(Decimal(1)) if number.as_tuple().exponent > 0 else number
+    return round_places(number, 0) if number.as_tuple().exponent > 0 else number
 
 
 class DateReader:

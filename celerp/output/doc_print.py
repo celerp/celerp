@@ -430,7 +430,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         for li in line_items:
             qty = li.get("quantity") or li.get("qty") or 0
             price = li.get("unit_price") or li.get("price") or 0
-            disc = li.get("discount_pct") or 0
+            disc_pct = li.get("discount_pct") or 0
             # Description holds only the description (the SKU has its own column) plus
             # Pieces / Weight as labelled sub-lines when the line carries them.
             desc = li.get("description") or li.get("name") or ""
@@ -444,7 +444,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 Td(Div(*_desc_parts)),
                 Td(qty_label(li), cls="r"),
                 Td(fmt_rate(price, currency), cls="r"),
-                *([] if not has_disc else [Td(f"{to_decimal(disc).normalize():f}%" if disc else "", cls="r")]),
+                *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
                 Td(_line_amount(li), cls="r"),
             ))
 

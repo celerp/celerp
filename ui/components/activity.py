@@ -207,15 +207,15 @@ def entity_url(entity_id: str) -> str:
     return ""
 
 
-def fmt_qty(value) -> str:
+def fmt_qty(quantity) -> str:
     """Format a quantity/pieces/weight with the right decimal count: trims trailing
     zeros and float noise (8.0 -> '8', 7.50 -> '7.5', 7.1000000001 -> '7.1')."""
-    if value is None:
+    if quantity is None:
         return ""
     try:
-        d = to_decimal(value).normalize()
+        d = to_decimal(quantity).normalize()
     except (InvalidOperation, ValueError, TypeError):
-        return str(value)
+        return str(quantity)
     # "f" writes a normalized whole number (8E+1) in full (80), at any size.
     return format(d, "f")
 

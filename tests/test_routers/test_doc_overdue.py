@@ -181,7 +181,7 @@ async def test_overdue_total_is_the_balance_the_overdue_invoices_owe(client, ses
     """An invoice with no recorded balance owes its total, in the card total as in the count."""
     seeded = await _seed(session)
     summary = (await client.get("/docs/summary?doc_type=invoice", headers=seeded.headers)).json()
-    assert summary["overdue_total"] == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
+    assert to_float(summary["overdue_total"]) == pytest.approx(seeded.balance(seeded.ids("invoice", overdue=True)))
 
 
 @pytest.mark.asyncio
