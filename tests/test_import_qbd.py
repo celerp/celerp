@@ -385,6 +385,7 @@ def test_qbb_memory_bounded_by_file_size(damage):
     from celerp.importers.adapters.qbd import qbb
 
     data = SYNTHETIC_QBB if damage is None else damage(SYNTHETIC_QBB)
+    damaged = t("migration.err_qbb_damaged")  # the refusal's catalog loads outside the measured window
     tracemalloc.start()
     try:
         try:
@@ -397,7 +398,7 @@ def test_qbb_memory_bounded_by_file_size(damage):
     if damage is None:
         assert zlib.decompress(read) == SYNTHETIC_QBW
     else:
-        assert refused == t("migration.err_qbb_damaged")
+        assert refused == damaged
     assert peak <= len(data) + BOOKKEEPING
 
 
