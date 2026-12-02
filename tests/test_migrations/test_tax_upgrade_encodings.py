@@ -4,7 +4,8 @@
 codes without moving its books. A bill that withheld through a negative rate owes what it owed
 and every posted entry keeps its figures; a company whose list came from a country's seed keeps
 its names and rates; every code gains an id, rate versions and a category key; an item's tax
-code name that matches one code now holds that code's id, and one that matches none is kept."""
+code name that matches one code now holds that code's id, and one that matches none is kept. The
+company's and each contact's free-text tax id becomes one row of a tax identity list."""
 from __future__ import annotations
 
 import json
@@ -14,11 +15,12 @@ from collections import defaultdict
 import pytest
 
 from celerp.cli import _migrate_to_head
+from celerp.json_text import dump_json
 from .conftest import throwaway_db, upgrade_to
 from .test_r1s2t3u4v5w6_projections_canonical_number_lookup import ENCODINGS
 from .test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD, _sql
 
-_OLD = {"taxes": [{"name": "VAT 7%", "rate": 7.0, "tax_type": "sales", "is_default": True, "description": ""}],
+_OLD = {"tax_id": "TIN-OLD", "taxes": [{"name": "VAT 7%", "rate": 7.0, "tax_type": "sales", "is_default": True, "description": ""}],
         "purchasing_taxes": [
             {"name": "Input VAT 7%", "rate": 7.0, "tax_type": "purchase", "is_default": True, "description": ""},
             {"name": "WHT 3%", "rate": -3.0, "tax_type": "purchase", "is_default": False, "description": ""}]}
@@ -55,6 +57,7 @@ _ROWS = {  # entity id: (type, state)
                                                         ("2120", "tax_output", 0.0, 70.0))),
     "item:known": ("item", {"sku": "KNOWN", "name": "Known", "tax_codes": ["VAT 7%"]}),
     "item:gone": ("item", {"sku": "GONE", "name": "Gone", "tax_codes": ["Gone 9%"]}),
+    "contact:old": ("contact", {"name": "Comprador", "contact_type": "customer", "tax_id": "NIF-\u00d11"}),
 }
 
 
@@ -67,7 +70,7 @@ def _seed(sync_url: str) -> tuple[str, str]:
     for entity_id, (kind, state) in _ROWS.items():
         _sql(sync_url, "INSERT INTO projections (company_id, entity_id, entity_type, state, version, updated_at) "
                        "VALUES (CAST(:c AS uuid), :e, :t, CAST(:s AS json), 1, now())",
-             {"c": ids[0], "e": entity_id, "t": kind, "s": json.dumps(state)})
+             {"c": ids[0], "e": entity_id, "t": kind, "s": dump_json(state)})
     return ids[0], ids[1]
 
 
@@ -114,3 +117,10 @@ def test_upgrade_from_released_heads_sql_ascii_utf8(encoding, start):
         items = _states(sync_url, old, "item")
         assert items["item:known"]["tax_codes"] == [vat["id"]]
         assert items["item:gone"]["tax_codes"] == ["Gone 9%"]
+        # No country is applied, so each tax id lands whole under "other".
+        assert "tax_id" not in settings
+        assert settings["tax_ids"] == [{"scheme": "other", "number": "TIN-OLD", "label": "", "valid_from": None}]
+        assert not _settings(sync_url, pt).get("tax_ids")
+        buyer = _states(sync_url, old, "contact")["contact:old"]
+        assert "tax_id" not in buyer
+        assert buyer["tax_ids"] == [{"scheme": "other", "number": "NIF-\u00d11", "label": "", "valid_from": None}]

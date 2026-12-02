@@ -13,7 +13,8 @@ import re
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
-from tax_legacy_support import ledger_rows, old_bill, old_invoice, old_item, old_shape_company, upgrade
+from tax_legacy_support import (ledger_rows, old_bill, old_contact, old_invoice, old_item, old_shape_company,
+                                upgrade, upgrade_identities)
 from tax_money_support import (_key, doc, finalized, get, line, ok, pay, post, rebuild_divergence, role_funds,
                                roles, unbalanced_entries)
 from test_company_settings_owners import _user_with_role
@@ -229,14 +230,16 @@ async def test_migration_negative_rates_to_withholding(client, session):
 
 
 async def test_projection_rebuild_matches_stored(client, session):
-    """After the upgrade's events a replay of the ledger builds the stored projections; a
-    projection changed behind the ledger's back is reported."""
+    """After the upgrade's events, the tax identity move included, a replay of the ledger builds
+    the stored projections; a projection changed behind the ledger's back is reported."""
     from celerp.services.company_lock import lock_company
 
     auth = await old_shape_company(session)
     bill = await old_bill(session, auth)
     await old_invoice(session, auth)
+    await old_contact(session, auth, "Buyer", "TIN-1")
     await upgrade(session, auth)
+    await upgrade_identities(session, auth)
     assert await rebuild_divergence(session, auth["company_id"]) == []
 
     await lock_company(session, auth["company_id"])
@@ -313,6 +316,78 @@ async def test_upgrade_notice_dismiss_sets_company_flag(client, session):
     settings = await _settings(client, auth)
     assert settings["upgrade_notice_dismissed"] is True and settings["upgrade_notice"] == counts
 
+
+
+async def _identity_company(client, session) -> dict:
+    """A zzPH company (default scheme ph-tin) whose settings and contacts are in the earlier
+    shape: one free-text tax id each."""
+    from celerp.services.company_lock import locked_company
+    from l10n_b_support import zz_company
+
+    auth = await zz_company(client, session)
+    row = await locked_company(session, auth["company_id"])
+    row.settings = {**row.settings, "tax_id": "123456789"}
+    await session.commit()
+    return auth
+
+
+async def test_migration_tax_id_to_default_scheme(client, session):
+    """Each non-empty tax id becomes one row: under the pack's default scheme for the company and
+    for a contact in the pack country or with no address country, whole under "other" for a
+    foreign contact or a value over 64 characters; an empty one gives no row. The key leaves the
+    settings and the contacts, a replay of the ledger builds the stored contacts and a re-run
+    adds nothing."""
+    auth = await _identity_company(client, session)
+    long_value = "9" * 70
+    contacts = {
+        "domestic": await old_contact(session, auth, "Domestic", "987654321", "zzPH"),
+        "no address": await old_contact(session, auth, "No address", "111222333"),
+        "foreign": await old_contact(session, auth, "Foreign", "B12345678", "zzES"),
+        "long": await old_contact(session, auth, "Long", long_value, "zzPH"),
+        "empty": await old_contact(session, auth, "Empty", ""),
+    }
+    await upgrade_identities(session, auth)
+
+    def _one(scheme: str, number: str) -> list[dict]:
+        return [{"scheme": scheme, "number": number, "label": "", "valid_from": None}]
+
+    settings = await _settings(client, auth)
+    assert "tax_id" not in settings
+    assert settings["tax_ids"] == _one("ph-tin", "123456789")
+    expected = {"domestic": _one("ph-tin", "987654321"), "no address": _one("ph-tin", "111222333"),
+                "foreign": _one("other", "B12345678"), "long": _one("other", long_value), "empty": []}
+    for case, cid in contacts.items():
+        state = ok(await client.get(f"/crm/contacts/{cid}", headers=auth["headers"]))
+        assert (state.get("tax_ids") or []) == expected[case], case
+        assert "tax_id" not in state, case
+    assert await rebuild_divergence(session, auth["company_id"]) == []
+
+    rows = await ledger_rows(session, auth)
+    await upgrade_identities(session, auth)
+    assert await ledger_rows(session, auth) == rows
+    assert (await _settings(client, auth))["tax_ids"] == settings["tax_ids"]
+
+
+async def test_upgrade_notice_counts_identities(client, session):
+    """The identity move adds its counts to the upgrade notice, moved and to check (the rows put
+    under "other"), and the banner lists them linking to the contacts even when the earlier
+    notice was dismissed."""
+    from ui.routes.dashboard import _tax_upgrade_banner
+    from fasthtml.common import to_xml
+
+    auth = await _identity_company(client, session)
+    await old_contact(session, auth, "Domestic", "987654321", "zzPH")
+    await old_contact(session, auth, "Foreign", "B12345678", "zzES")
+    await old_contact(session, auth, "Empty", "")
+    ok(await post(client, auth, "/settings/taxes/upgrade-notice/dismiss"))
+
+    counts = await upgrade_identities(session, auth)
+    assert counts == {"tax_identities_moved": 3, "tax_identities_to_check": 1}
+    settings = await _settings(client, auth)
+    assert {k: settings["upgrade_notice"][k] for k in counts} == counts
+    banner = to_xml(_tax_upgrade_banner(settings, "admin"))
+    assert 'href="/contacts"' in banner
+    assert re.search(r">[^<]*\b3\b[^<]*</a>", banner) and re.search(r">[^<]*\b1\b[^<]*</a>", banner), banner
 
 _ROUTES = [  # (method, path, minimum role, body)
     ("post", "/settings/taxes/localization/preview", "admin", None),

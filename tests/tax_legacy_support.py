@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """A company as an earlier version left it, for the upgrade tests: tax lists with names and
 rates only, a purchase withholding row saved as a negative rate, a code no category fits, a
-posting-role map without the withheld-tax role, and documents and items written in that
-version's shape (a bill whose withholding is a negative line tax, posted as input tax less the
+posting-role map without the withheld-tax role, and documents, items and contacts (one
+free-text tax id) written in that version's shape (a bill whose withholding is a negative line tax, posted as input tax less the
 withholding). Then the upgrade step every company goes through."""
 from __future__ import annotations
 
@@ -116,6 +116,23 @@ async def old_invoice(session, auth) -> str:
     return doc_id
 
 
+async def old_contact(session, auth, name: str, tax_id: str, country: str | None = None) -> str:
+    """A contact in the earlier shape: one free-text ``tax_id``, with a billing address in
+    ``country`` when given."""
+    from celerp.events.engine import emit_event
+
+    entity_id = f"contact:{uuid.uuid4()}"
+    data = {"name": name, "contact_type": "customer", "tax_id": tax_id}
+    if country:
+        data["addresses"] = [{"address_type": "billing", "line1": "1 Main St", "country": country,
+                              "is_default": True}]
+    await emit_event(session, company_id=auth["company_id"], entity_id=entity_id, entity_type="contact",
+                     event_type="crm.contact.created", actor_id=auth["user_id"], location_id=None, source="api",
+                     idempotency_key=uuid.uuid4().hex, metadata_={}, data=data)
+    await session.commit()
+    return entity_id
+
+
 async def old_item(client, auth, sku: str, tax_codes: list[str]) -> str:
     r = await client.post("/items", headers=auth["headers"],
                           json={"sku": sku, "name": sku, "quantity": 1, "sell_by": "piece", "tax_codes": tax_codes})
@@ -128,6 +145,17 @@ async def upgrade(session, auth) -> dict:
     from celerp.localization.upgrade import upgrade_company
 
     counts = await upgrade_company(session, auth["company_id"])
+    await session.commit()
+    session.expire_all()
+    return counts
+
+
+async def upgrade_identities(session, auth) -> dict:
+    """The tax identities step the migration runs for each company after the tax codes upgrade;
+    returns its notice counts."""
+    from celerp.localization.upgrade import upgrade_identities as run
+
+    counts = await run(session, auth["company_id"])
     await session.commit()
     session.expire_all()
     return counts
