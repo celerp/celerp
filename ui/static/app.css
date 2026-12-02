@@ -256,6 +256,7 @@ a:hover { text-decoration: underline; }
   max-height: 0; overflow: hidden; transition: max-height 0.25s ease;
 }
 .sidebar-group--open .sidebar-group-items { max-height: 300px; }
+.sidebar--loading .sidebar-group-items { transition: none; }
 .sidebar-group-items .nav-link { padding-left: 28px; font-size: 12px; }
 
 /* Hamburger toggle (mobile) */

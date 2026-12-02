@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Noah Severs. All rights reserved.
 """Group 2: Navigation crawl — all primary routes return 200, no error banners."""
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
 pytestmark = pytest.mark.browser
 
@@ -61,19 +61,44 @@ def test_nav_route_loads(page, ui_server, route, expected_text):
         assert expected_text in body, f"{route} body missing expected text: {expected_text!r}"
 
 
+_ACTIVE_LINK_IN_VIEW = """() => {
+  const l = document.querySelector('.sidebar .nav-link--active'), s = document.querySelector('.sidebar');
+  if (!l || !s) return false;
+  const a = l.getBoundingClientRect(), b = s.getBoundingClientRect();
+  return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+}"""
+
+
+def _assert_active_link_in_sidebar_view(page, link):
+    """The active link sits within the sidebar's visible vertical bounds (allow 1px rounding),
+    read once the page's load-time scroll has settled rather than at the first moment the link exists."""
+    try:
+        page.wait_for_function(_ACTIVE_LINK_IN_VIEW, timeout=8000)
+    except PlaywrightTimeoutError:
+        pass  # the assertions below report where the link ended up
+    lb, sb = link.bounding_box(), page.locator(".sidebar").bounding_box()
+    assert lb is not None and sb is not None, "Could not get bounding boxes for active link / sidebar"
+    assert lb["y"] >= sb["y"] - 1, f"Active nav link y={lb['y']} is above the sidebar top y={sb['y']}"
+    assert lb["y"] + lb["height"] <= sb["y"] + sb["height"] + 1, (
+        f"Active nav link bottom={lb['y']+lb['height']} is below the fold (sidebar bottom={sb['y']+sb['height']})"
+    )
+
+
 def test_active_nav_scrolled_into_view(page, ui_server):
     """NAV-23: on a short viewport, the active nav link is scrolled into view within the sidebar -
     a group near the bottom (Manufacturing) must not sit below the fold."""
     page.set_viewport_size({"width": 1280, "height": 600})
+    # A loaded browser often lays the sidebar out before its script runs, so the groups' open slide
+    # really plays; force that layout here so the test sees the busy case, not only the quiet one.
+    page.add_init_script("""new MutationObserver(function (records) {
+      records.forEach(function (r) { r.addedNodes.forEach(function (n) {
+        if (n.classList && n.classList.contains('sidebar-group')) void n.offsetHeight; }); });
+    }).observe(document, {childList: true, subtree: true});""")
     page.goto(f"{ui_server}/manufacturing/production", wait_until="domcontentloaded")
     page.wait_for_selector(".sidebar .nav-link--active", timeout=8000)
     link = page.locator(".sidebar .nav-link--active").first
     assert link.inner_text().strip() != ""
-    lb, sb = link.bounding_box(), page.locator(".sidebar").bounding_box()
-    assert lb is not None and sb is not None
-    # The active link sits within the sidebar's visible vertical bounds (allow 1px rounding).
-    assert lb["y"] >= sb["y"] - 1, "active nav link is above the sidebar viewport"
-    assert lb["y"] + lb["height"] <= sb["y"] + sb["height"] + 1, "active nav link is below the fold"
+    _assert_active_link_in_sidebar_view(page, link)
 
 
 def test_wip_page_highlights_correct_nav_item(page, ui_server):
@@ -90,16 +115,7 @@ def test_wip_page_highlights_correct_nav_item(page, ui_server):
         f"got: {active_text!r}. Was 'Production Planning (MRP)' highlighted instead (FIX-3 regression)?"
     )
 
-    # The active link must be within the sidebar's visible vertical bounds (allow 1px rounding).
-    lb = active_link.bounding_box()
-    sb = page.locator(".sidebar").bounding_box()
-    assert lb is not None and sb is not None, "Could not get bounding boxes for active link / sidebar"
-    assert lb["y"] >= sb["y"] - 1, (
-        f"Active nav link y={lb['y']} is above the sidebar top y={sb['y']}"
-    )
-    assert lb["y"] + lb["height"] <= sb["y"] + sb["height"] + 1, (
-        f"Active nav link bottom={lb['y']+lb['height']} is below sidebar bottom={sb['y']+sb['height']}"
-    )
+    _assert_active_link_in_sidebar_view(page, active_link)
 
 
 def test_search_loads_with_query(page, ui_server):
