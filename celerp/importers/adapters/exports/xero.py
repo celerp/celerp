@@ -453,13 +453,24 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> No
         journal.document = doc.key
 
 
+def _credit(book: Book, credits: dict[str, _Credit], row: _Row, field: str) -> _Credit | None:
+    """The overpayment or prepayment a payment refunds. None when Xero would not share that part:
+    the refund is left to the trial balance with it, as its contact is (_check_contacts). One
+    the part was read without is refused naming the payment."""
+    if field in book.unreadable:
+        return None
+    credit = credits.get(row.child(field).text(CREDIT_FIELDS[field][1]))
+    if credit is None:
+        raise row.fail(field)
+    return credit
+
+
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
                       docs: dict[str, tuple[Document, _Row]], credits: dict[str, _Credit]) -> dict[str, Decimal]:
     """Each payment of a posted invoice or bill, or refund of a credit note, overpayment or
     prepayment: the bank line at the payment's rate, the customer or supplier line at the
     record's, the difference a realised currency gain or loss. A refund of an overpayment or
-    prepayment the snapshot does not hold is refused naming the payment, never left out.
-    Returns what was refunded of each credit note, by its key."""
+    prepayment is read as _credit says. Returns what was refunded of each credit note, by its key."""
     refunds: dict[str, Decimal] = {}
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
@@ -469,9 +480,9 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str],
             continue
         doc = None
         if field in CREDIT_FIELDS:
-            credit = credits.get(row.child(field).text(CREDIT_FIELDS[field][1]))
+            credit = _credit(book, credits, row, field)
             if credit is None:
-                raise row.fail(field)
+                continue
             sales, refund, currency, contact, number = (credit.sales, True, credit.currency, credit.contact,
                                                         credit.row.text("Reference"))
             party, record, kind = book.party_account("invoice" if sales else "bill"), credit.row, f"{field} Refund"

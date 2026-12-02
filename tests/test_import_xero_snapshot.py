@@ -1756,11 +1756,9 @@ def _owed_in_book(book) -> dict[str, dict[str, Decimal]]:
     return {side: {c: v for c, v in book.aged[side][1].items() if v} for side in ("receivable", "payable")}
 
 
-def test_xero_refunded_overpayment_leaves_the_customer_owing_what_xero_says(tmp_path, books):
-    """A customer overpays and Xero refunds the overpayment (a payment naming the overpayment):
-    the customer owes in Celerp exactly what they owe in Xero, and no contact-less adjustment
-    absorbs the refund."""
-    from celerp.importers.adapters.exports.xero import read_xero
+def _refunded_overpayment(books: build.Books):
+    """The books with one overpayment refunded by a payment naming it; returns the snapshot and
+    the overpayment's journal."""
     over = next(j for j in books.journals if j.source == "Receivable Overpayment")
     bank = next(p for p in over.postings if p.account in build.BANKS)
     party = next(p for p in over.postings if p.account not in build.BANKS)
@@ -1782,10 +1780,43 @@ def test_xero_refunded_overpayment_leaves_the_customer_owing_what_xero_says(tmp_
         "CurrencyRate": float(build.RATES[(on.year, on.month)]) if over.currency != build.BASE else 1.0,
         "Overpayment": {"OverpaymentID": op_id},
         "Account": {"AccountID": build.xero_id("account", bank.account), "Code": bank.account}})
+    return payload, over
+
+
+def test_xero_refunded_overpayment_leaves_the_customer_owing_what_xero_says(tmp_path, books):
+    """A customer overpays and Xero refunds the overpayment (a payment naming the overpayment):
+    the customer owes in Celerp exactly what they owe in Xero, and no contact-less adjustment
+    absorbs the refund."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload, over = _refunded_overpayment(books)
     book = read_xero(_artifacts(tmp_path, payload))
     assert book.aged["receivable"][1].get(over.contact, Decimal(0)) == _owed_in_fixture(books)["receivable"].get(
         over.contact, Decimal(0))
     assert not [ln for j in book.journals if j.source == ADJUSTMENT for ln in j.lines if ln.account == "610"]
+
+
+def test_xero_refund_of_a_refused_overpayment_is_left_to_the_trial_balance(tmp_path, books):
+    """Xero would not share Overpayments, so the read goes on without them: a refund of one is
+    left to the trial balance like the overpayment itself, never a refusal of the whole read."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload, _ = _refunded_overpayment(books)
+    payload["pages"]["Overpayments"], payload["progress"]["Overpayments"] = [], 0
+    payload["unreadable"] = ["Overpayments"]
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert "J:Payments:refund-1" not in {j.key for j in book.journals}
+    assert {j.source for j in book.journals} >= {"Receivable Overpayment", ADJUSTMENT}
+
+
+def test_xero_refund_of_an_overpayment_the_read_part_lacks_refused_naming_the_payment(tmp_path, books):
+    """Overpayments were read and the refunded one is not among them: the snapshot contradicts
+    itself, so the read is refused naming the payment and the overpayment."""
+    payload, _ = _refunded_overpayment(books)
+    payload["pages"]["Payments"][-1]["body"]["Payments"][-1]["Overpayment"]["OverpaymentID"] = "not-listed"
+    refusal = _refused(tmp_path, payload)
+    assert refusal.startswith(t("migration.err_xero_snapshot_field", resource="Payments", index=0,
+                                field="Overpayment").split(" record ")[0]), refusal
+    assert refusal.endswith("has a missing or unexpected Overpayment. Connect to Xero again to start over. If the "
+                            "same record is named again, ask on GitHub Issues (https://github.com/celerp/celerp/issues)."), refusal
 
 
 def test_xero_every_payment_kind_leaves_each_contact_owing_what_xero_says(tmp_path):
