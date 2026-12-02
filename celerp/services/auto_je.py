@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import LINE_NO, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -273,7 +273,8 @@ async def _emit_auto_posted_je(
     are the ones the boundary keeps. *extra* adds fields the created event records
     with the entry (a module journal's source and request hash). A line that moves nothing
     once rounded (``line_moves``) is not written, so no producer can post one; a copy of a
-    posted line is written as posted, so its line numbers and amounts are its source's."""
+    posted line is written as posted, so its line numbers and amounts are its source's. Each
+    line keeps the number it was given at (money.line_no) whatever parts it is written as."""
     currency = currency or await company_currency(session, company_id)
     # A copy or part of a posted entry is left as posted, as the boundary keeps it
     # (posted_copies); a line naming an entry it does not conserve is left as given for the
@@ -293,8 +294,11 @@ async def _emit_auto_posted_je(
             return [{**e, "debit": parts["debit"][0], "credit": parts["credit"][0]}]
         return [{**e, "debit": 0.0, "credit": 0.0, side: part} for side in SIDES for part in parts[side]]
 
-    rounded = [(line, copy) for e, copy in zip(entries, copies) for line in kept(e, copy)]
-    entries = [e for e, copy in rounded if copy or line_moves(e)]
+    # Each line keeps its number (money.line_no) through the parts it is written as and the
+    # lines not written, so a reference to a line names it as stored (money.line_parts).
+    rounded = [(line, copy) for n, (e, copy) in enumerate(zip(entries, copies))
+               for line in kept({**e, LINE_NO: line_no(e, n)}, copy)]
+    entries = numbered([e for e, copy in rounded if copy or line_moves(e)])
     debits = money_total(e["debit"] for e in entries)
     credits = money_total(e["credit"] for e in entries)
     if debits != credits:

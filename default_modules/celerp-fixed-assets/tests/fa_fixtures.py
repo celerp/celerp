@@ -268,13 +268,14 @@ async def start_demo(client, session, currency: str | None = None) -> FA:
 
 async def assert_contributions_resolve(session, company_id) -> int:
     """Every fixed-asset contribution names the journal line as it was persisted: the line it
-    points at (followed through Change fund's reposts) exists, carries the asset's fund and at
+    numbers (money.line_parts: every part it is stored as; a bill's document line: the lines
+    carrying it), followed through Change fund's reposts, exists, carries the asset's fund and at
     least the contributed amount, and, on a journal the module posts itself, lies on a cost or
     accumulated depreciation account of an asset class, never an expense or offset leg.
     Returns how many contributions were checked."""
     from celerp.models.projections import Projection
     from celerp.services.auto_je import current_entry
-    from celerp.services.money import to_decimal
+    from celerp.services.money import line_parts, money_total, to_decimal
 
     session.expire_all()
     rows = {r.entity_id: r for r in (await session.execute(select(Projection).where(
@@ -293,13 +294,17 @@ async def assert_contributions_resolve(session, company_id) -> int:
                 continue
             checked += 1
             entries = je.state.get("entries") or []
-            i = int(c["line_index"])
-            line = entries[i] if 0 <= i < len(entries) else None
-            held = max(to_decimal(line.get(s) or 0) for s in ("debit", "credit")) if line else None
+            n = int(c["line_index"])
+            # A bill's line is named by its document line, which the entry's lines carry.
+            bill = je.entity_id.startswith("je:auto:") and je.entity_id.split(":fund:")[0].endswith(":bill")
+            parts = [e for e in entries if n + 1 in (e.get("source_lines") or ()) and e.get("account") in carrying] \
+                if bill else [entries[k] for k in line_parts(entries, n)]
+            line = parts[0] if parts else None
+            held = max(money_total(p.get(s) for p in parts) for s in ("debit", "credit")) if parts else None
             own = je.entity_id.startswith("je:mod:celerp-fixed-assets:")
             if (line is None or held < abs(to_decimal(c.get("amount") or 0))
                     or (asset.get("fund_id") and line.get("fund_id") != asset["fund_id"])
                     or (own and line.get("account") not in carrying)):
-                wrong.append((mv.entity_id, c, line))
+                wrong.append((mv.entity_id, c, parts))
     assert not wrong, f"contributions that do not name their persisted line: {wrong}"
     return checked

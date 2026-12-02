@@ -296,6 +296,32 @@ def line_sides(line: Mapping) -> list[Mapping]:
     return [leg for leg in (_leg(line, "debit", "credit"), _leg(line, "credit", "debit")) if line_moves(leg)]
 
 
+# A journal line's number: which line of its entry it is, kept by every part the line is
+# written as (stored_parts, line_sides) and every copy of it (peer_lines.copy_posted_lines),
+# so a reference to a line (a fixed asset's contribution) names it whatever its layout.
+LINE_NO = "line_no"
+
+
+def line_no(line: Mapping, position: int) -> int:
+    """The number of the line at ``position`` of its entry: the one it carries, else its position
+    (an entry written line for line as given carries none)."""
+    number = line.get(LINE_NO)
+    return position if number is None else int(number)
+
+
+def numbered(lines: list[dict]) -> list[dict]:
+    """``lines`` as an entry stores them: each carries its number only when some line stands
+    elsewhere than its number (a line written as parts, one not written), else none does."""
+    if all(line_no(line, k) == k for k, line in enumerate(lines)):
+        return [{key: v for key, v in line.items() if key != LINE_NO} for line in lines]
+    return [{**line, LINE_NO: line_no(line, k)} for k, line in enumerate(lines)]
+
+
+def line_parts(entries: list, number: int) -> list[int]:
+    """The positions in a stored entry of the parts of its line ``number``."""
+    return [k for k, line in enumerate(entries or []) if line_no(line, k) == number]
+
+
 def _leg(line: Mapping, side: str, other: str) -> dict:
     """The part of a signed line its ``side`` figures move (line_sides): each figure on ``side``
     kept on it when positive, moved to ``other`` when negative, as stored."""

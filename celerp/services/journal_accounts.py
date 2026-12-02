@@ -994,7 +994,7 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
     from sqlalchemy import or_
 
     from celerp.models.projections import Projection
-    from celerp.services.money import to_decimal
+    from celerp.services.money import line_no, to_decimal
 
     prefix = f"je:auto:{record_id}:"
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
@@ -1012,7 +1012,7 @@ async def fund_open_amounts(session: AsyncSession, company_id, record_id: str, c
             if line.get("account") not in codes:
                 continue
             source = line.get("posted_from")
-            if applied and not (source.startswith(prefix) if source else i == (0 if own else 1)):
+            if applied and not (source.startswith(prefix) if source else line_no(line, i) == (0 if own else 1)):
                 continue
             by_entry = moved.setdefault(line.get("fund_id") or None, {})
             by_entry[entity_id] = by_entry.get(entity_id, Decimal(0)) + to_decimal(line.get("debit") or 0) \

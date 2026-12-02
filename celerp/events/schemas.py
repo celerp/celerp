@@ -1275,6 +1275,9 @@ class JELine(BaseModel):
     # rules for any other new line: journal_accounts._stamp_named_gifts); donor history reads
     # gifts by this alone.
     gift: bool | None = None
+    # Which line of its entry this is (money.line_no), on every line of an entry where some line
+    # stands elsewhere than its number: a line written as parts, or one not written.
+    line_no: int | None = None
 
 
 class AccJournalEntryFx(BaseModel):

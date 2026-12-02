@@ -39,7 +39,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from celerp.accounting_roles import catalog_refusal, refused
-from celerp.services.money import LINE_AMOUNT_KEYS, SIDE_PAIRS, line_sides, to_float, money_total
+from celerp.services.money import LINE_AMOUNT_KEYS, LINE_NO, SIDE_PAIRS, line_no, line_sides, numbered, to_float, money_total
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -303,18 +303,19 @@ def _posted_keys(line: Mapping) -> dict:
 
 def copy_posted_lines(entry_id: str, entries: list, *, reverse: bool) -> list[dict]:
     """The lines of posted entry ``entry_id`` written again (``reverse`` swaps debit and
-    credit), each keeping its fund keys (_posted_keys) and naming the entry it copies in
-    ``posted_from``, so rule R lets it through without a new choice (check_outside_record). A line
+    credit), each keeping its fund keys (_posted_keys) and its line's number (money.line_no) and
+    naming the entry it copies in ``posted_from``, so rule R lets it through without a new choice (check_outside_record). A line
     naming a contact carries the gift classification it posted with (journal_accounts.
     _stamp_named_gifts), False when it posted without one, so no copy is classified again."""
     out = []
-    for posted in entries or []:
+    for n, posted in enumerate(entries or []):
         if isinstance(posted, dict):
             for line in line_sides(posted):  # what it moved, each amount on its side
                 copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
                 gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
-                out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id})
-    return out
+                out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id,
+                            LINE_NO: line_no(posted, n)})
+    return numbered(out)
 
 
 def posted_line_funds(lines: list, posted_doc: Mapping) -> list:
@@ -721,7 +722,8 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
         return tuple(leg.get("source_lines") or ()) or HEADER
 
     def relabel(lines: list[dict]) -> list[dict]:
-        bare = [{k: v for k, v in line.items() if k not in FUND_KEYS} for line in lines]
+        # A document's entry is laid out afresh by its lines' funds, so no line keeps a number.
+        bare = [{k: v for k, v in line.items() if k not in (*FUND_KEYS, LINE_NO)} for line in lines]
         legs = _merged_legs(bare, lambda leg: [kind(leg), {k: v for k, v in leg.items()
                                                             if k not in (*LINE_AMOUNT_KEYS, "source_lines")}])
         bases = [{n: gross.get(n, 0) for n in basis} if isinstance(basis, tuple) else basis
@@ -852,10 +854,12 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
                 session, company_id=company_id, entity_id=record_id, entity_type="journal_entry",
                 event_type="acc.journal_entry.voided", data={**je_void_data(reason, state), "replaced_by": copy_id},
                 actor_id=actor, location_id=None, source="fund_change", idempotency_key=f"{key}:void")
-            # Each posted line is copied with its own choice: a line kept as two legs gives both.
-            lines = [{k: v for k, v in leg.items() if k not in FUND_KEYS} | chosen
-                     for line, chosen in zip(bare, keys)
-                     for leg in copy_posted_lines(record_id, [line], reverse=False)]
+            # Each posted line is copied with its own choice and number: a line kept as two legs
+            # gives both.
+            lines = numbered([{k: v for k, v in leg.items() if k not in FUND_KEYS} | chosen
+                              | {LINE_NO: line_no(line, n)}
+                              for n, (line, chosen) in enumerate(zip(bare, keys))
+                              for leg in copy_posted_lines(record_id, [line], reverse=False)])
             data = {k: state[k] for k in ("memo", "ts", "je_type", "peer_origin", "peer_source", "reverses",
                                           "source", "origin") if state.get(k) is not None}
             await emit_event(

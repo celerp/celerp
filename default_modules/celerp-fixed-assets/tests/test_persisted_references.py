@@ -34,11 +34,14 @@ async def _contributed(fa: FA, class_id: str, name: str) -> str:
 
 async def _run_line(fa: FA, asset: str) -> dict:
     from celerp.services.auto_je import current_entry
+    from celerp.services.money import line_parts, money_total
 
     mv = next(m for m in await fa.entities("fa_movement") if m["asset_id"] == asset and m["operation"] == "run")
     c = mv["contributions"][0]
     live = await current_entry(fa.session, fa.auth["company_id"], c["journal_id"])
-    return (await fa.state(live))["entries"][int(c["line_index"])]
+    entries = (await fa.state(live))["entries"]
+    parts = [entries[k] for k in line_parts(entries, int(c["line_index"]))]
+    return {"account": parts[0]["account"], "fund_id": parts[0].get("fund_id"), **{side: money_total(p.get(side) for p in parts) for side in ("debit", "credit")}}
 
 
 async def test_split_run_lines_keep_each_contribution_on_its_own_leg(fa):
@@ -54,7 +57,7 @@ async def test_split_run_lines_keep_each_contribution_on_its_own_leg(fa):
     assert await assert_contributions_resolve(fa.session, fa.auth["company_id"]) >= 4
     for asset in (car, van):
         line = await _run_line(fa, asset)
-        assert (line["account"], D(str(line.get("debit") or 0))) == (accumulated, 0), line
+        assert (line["account"], line["debit"], line["credit"]) == (accumulated, 0, 2 * D(CHARGE)), line
     await fa.operate("/runs/2026-01/reverse", {}, key="rev-jan")
     assert await assert_contributions_resolve(fa.session, fa.auth["company_id"]) >= 2
 

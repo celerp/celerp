@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from celerp.services.money import to_decimal
+from celerp.services.money import LINE_NO, line_no, line_parts, money_total, to_decimal
 from celerp_fixed_assets import setup, sources
 from celerp_fixed_assets.fixaccount import accounts_at
 from celerp_fixed_assets.operations import MODULE, asset_movements
@@ -48,27 +48,33 @@ def _whole(old: str | None, new: str | None):
 
 
 def _shares(items: list[tuple[int, Decimal, str | None]]):
-    """Each (line index, amount, fund) moving ``amount`` of that line onto ``fund``: a line
-    moving whole changes its fund in place, so every other line keeps its index; a part
-    moving is taken off the line and added as a new line at the end. Returns the relabel and
-    the index each moved part ends at, in the order of ``items``."""
+    """Each (line number, amount, fund) moving ``amount`` of that journal line onto ``fund``
+    (money.line_no: a line keeps its number whatever parts it is stored as): a line moving
+    whole changes its fund where it stands; a part moving is taken off the line and added as a
+    new line with the next number, each as the exact amount it is, for the posting to write as
+    the parts a stored float keeps. Returns the relabel and the number each moved part ends at,
+    in the order of ``items``."""
     placed: list[int] = []
 
     def relabel(lines: list[dict]) -> list[dict]:
-        out, added = [dict(ln) for ln in lines], []
+        out = [{**ln, LINE_NO: line_no(ln, k)} for k, ln in enumerate(lines)]
         placed.clear()
-        for index, amount, fund in items:
-            line = out[index]
-            side = "debit" if to_decimal(line.get("debit")) else "credit"
-            left = to_decimal(line.get(side))
-            if left == amount:
-                out[index] = _on(line, fund)
-                placed.append(index)
-            else:
-                out[index] = {**line, side: left - amount}
-                added.append(_on(line, fund, **{side: amount}))
-                placed.append(len(lines) + len(added) - 1)
-        return out + added
+        for number, amount, fund in items:
+            parts = line_parts(out, number)
+            first = out[parts[0]]
+            side = "debit" if to_decimal(first.get("debit")) else "credit"
+            held = money_total(out[k].get(side) for k in parts)
+            if held == amount:
+                out = [_on(ln, fund) if k in parts else ln for k, ln in enumerate(out)]
+                placed.append(number)
+                continue
+            fresh = max(ln[LINE_NO] for ln in out) + 1
+            line = {k: v for k, v in first.items() if k != "posted_from"}
+            out = [{**line, side: held - amount} if k == parts[0] else ln
+                   for k, ln in enumerate(out) if k == parts[0] or k not in parts]
+            out.append(_on(line, fund, **{side: amount, LINE_NO: fresh}))
+            placed.append(fresh)
+        return out
 
     return relabel, placed
 
@@ -154,12 +160,13 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
                 continue
             entries = je.get("entries") or []
             index = int(c["line_index"])
-            if _fund(entries[index]) != old:
+            parts = line_parts(entries, index)
+            if not parts or _fund(entries[parts[0]]) != old:
                 continue
             day = str(je.get("ts") or "")[:10]
             expense = asset.get("depreciation_account") or accounts_at(
                 classes[_class_at(asset, day)], day)["depreciation_account"]
-            debit = next(i for i, e in enumerate(entries)
+            debit = next(line_no(e, i) for i, e in enumerate(entries)
                          if e.get("account") == expense and _fund(e) == old and to_decimal(e.get("debit")))
             amount = to_decimal(c.get("amount"))
             shares.setdefault(je_id, []).extend([(m["id"], n, index, amount, old, new),
@@ -175,7 +182,7 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
         relabel_run, placed = _shares([(index, amount, new) for _, _, index, amount, _, new in items])
         await move_journal_funds(session, company_id=company_id, user_id=user_id, module=MODULE, je_id=je_id,
                                  reason=_REASON, relabel=relabel_run)
-        # A part added at the end: the movement's contribution now points at it.
+        # A part added as a new line: the movement's contribution now names it.
         repointed: dict[str, dict[int, int]] = {}
         for (movement, n, index, _, _, _), at in zip(items, placed):
             if movement and at != index:

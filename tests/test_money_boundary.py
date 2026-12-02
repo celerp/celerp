@@ -194,3 +194,45 @@ async def test_count_down_and_back_restores_the_exact_basis(client, session):
         assert r.status_code == 200, r.text
     state = await _state(session, auth, item_id)
     assert (state["cost_base"], state["cost_total"]) == (100.0, 100.0)
+
+
+async def test_a_journal_line_keeps_its_number_through_parts_drops_and_copies(session):
+    """A reference to a journal line names it as stored: a line written as parts, a line not
+    written, and a copy of the entry (a reversal) all keep every line's number, so each
+    number's parts add to the line that was asked for."""
+    from decimal import Decimal
+
+    from celerp.services.money import line_parts, to_decimal
+    from celerp.services.peer_lines import copy_posted_lines
+
+    auth = await _company(session, "USD")
+    cid, uid = auth["company_id"], auth["user_id"]
+    big = Decimal("900000000000000.12")
+    asked = [("5100", Decimal("0.004"), Decimal(0)), ("5100", big, Decimal(0)), ("2110", Decimal(0), big)]
+
+    async def post(je_id: str, entries: list[dict]) -> list[dict]:
+        await auto_je._emit_auto_posted_je(
+            session, company_id=cid, user_id=uid, je_id=je_id, record_id=None, idem_create=f"{je_id}:c",
+            idem_posted=f"{je_id}:p", memo="Numbered", entries=entries, metadata_={})
+        await session.commit()
+        session.expire_all()
+        return (await session.get(Projection, {"company_id": cid, "entity_id": je_id})).state["entries"]
+
+    def lines_by_number(entries: list[dict]) -> list[tuple[str, Decimal, Decimal] | None]:
+        out = []
+        for n in range(len(asked)):
+            parts = [entries[k] for k in line_parts(entries, n)]
+            out.append((parts[0]["account"], sum((to_decimal(p["debit"]) for p in parts), Decimal(0)),
+                        sum((to_decimal(p["credit"]) for p in parts), Decimal(0))) if parts else None)
+        return out
+
+    je = f"je:auto:numbered:{uuid.uuid4().hex[:8]}"
+    stored = await post(je, [{"account": a, "debit": d, "credit": c} for a, d, c in asked])
+    assert len(stored) == 4  # the cents line is not written; each large line is two parts
+    assert lines_by_number(stored) == [None, ("5100", big, 0), ("2110", 0, big)]
+    reversed_ = await post(f"{je}:rev", copy_posted_lines(je, stored, reverse=True))
+    assert lines_by_number(reversed_) == [None, ("5100", 0, big), ("2110", big, 0)]
+
+    plain = await post(f"{je}:plain", [{"account": "5100", "debit": 1, "credit": 0},
+                                       {"account": "2110", "debit": 0, "credit": 1}])
+    assert all("line_no" not in line for line in plain)  # laid out as asked: no numbers stored

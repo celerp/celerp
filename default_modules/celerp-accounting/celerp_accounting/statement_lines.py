@@ -23,7 +23,7 @@ from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
 from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
-from celerp.services.money import money_display, money_text, money_total, to_decimal
+from celerp.services.money import LINE_NO, money_display, money_text, money_total, to_decimal
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -365,7 +365,9 @@ async def reclassify(db: AsyncSession, *, company_id: uuid.UUID, actor_id, line:
     held = [{k: e[k] for k in _MOVED_FIELDS if k in e}
             for e in ((row.state or {}).get("entries", []) if row is not None else []) if e.get("account") == suspense]
     entries: list[dict] = []
+    # A new entry of its own lines: each stands where it is, so none keeps the number it copies.
     for back, again in zip(copy_posted_lines(first, held, reverse=True), copy_posted_lines(first, held, reverse=False)):
+        back, again = ({k: v for k, v in leg.items() if k != LINE_NO} for leg in (back, again))
         entries += [back, {**again, "account": account, **({"contact": contact} if contact else {})}]
     if not entries:
         raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_recon_undo_entry_gone"))
