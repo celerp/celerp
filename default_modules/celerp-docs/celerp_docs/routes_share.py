@@ -566,7 +566,8 @@ async def _letterhead(session: AsyncSession, company_id, issue_date=None) -> dic
     )
     return {
         key: prepared.get(key) or ""
-        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website")
+        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website",
+                    "legal")
     }
 
 

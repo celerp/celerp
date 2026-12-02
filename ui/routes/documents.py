@@ -171,7 +171,8 @@ async def _company_letterhead(token: str, issue_date=None) -> dict:
     prepared = prepare_document_output({"issue_date": issue_date}, company=company, self_contact=contact)
     return {
         key: prepared.get(key) or ""
-        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website")
+        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website",
+                    "legal")
     }
 
 

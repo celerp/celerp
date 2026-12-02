@@ -3,6 +3,7 @@
 """Pure customer-facing document data fallback."""
 from __future__ import annotations
 
+from celerp.localization import applied_pack
 from celerp.localization.identity import document_day, printed_identity
 from celerp.localization.language import document_language
 
@@ -52,6 +53,9 @@ def prepare_document_output(
     settings = company.get("settings") or {}
     day = document_day(out.get("issue_date"), settings)
     out["document_language"] = document_language(out, contact, settings)
+    # The country pack's legal title and wording, read by celerp.output.layout.
+    if "legal" not in out and settings:
+        out["legal"] = applied_pack(settings).get("legal") or {}
 
     # "terms" is the historical customer-facing field. Internal "notes" is
     # deliberately never a fallback here.

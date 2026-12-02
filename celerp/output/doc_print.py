@@ -23,14 +23,14 @@ from fasthtml.common import (
 
 from celerp.output.branding import BRAND_TEXT as _BRAND_LABEL, brand_url as _brand_url
 from celerp.output.document_context import prepare_document_output
-from celerp.output.layout import doc_title, printed, tax_row_label, withheld_amounts
+from celerp.output.layout import doc_title, document_layout, legal_notes, printed
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, SUPPLIER_DOC_TYPES
 from celerp.services.money import document_line_amount, to_decimal
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
-from celerp.tax_regimes import country_name, tax_summary
+from celerp.tax_regimes import country_name
 from ui.components.encode import safe_url, to_markup
 
 EMPTY = "--"
@@ -209,6 +209,7 @@ body { font-family: Arial, sans-serif; font-size: 10pt; color: #111; background:
 .dp-totals tr.grand td { border-top: 2px solid #111; font-size: 11pt; font-weight: 700; padding-top: 2mm; }
 .dp-notes { margin-top: 4mm; font-size: 9pt; color: #444; border-top: 1px solid #ddd; padding-top: 3mm; }
 .dp-notes-label { font-weight: 700; color: #111; margin-bottom: 1mm; }
+.dp-legal-note { margin-top: 3mm; font-size: 9pt; font-weight: 600; color: #111; }
 /* Shipment paperwork (delivery note / commercial invoice) */
 .dp-shipmeta { display: flex; flex-wrap: wrap; gap: 3mm 8mm; margin-bottom: 6mm; padding: 3mm 4mm; border: 1px solid #ccc; }
 .dp-shipmeta-cell { min-width: 28mm; }
@@ -504,14 +505,14 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             _dlabel = (f"{tr('label.discount')} ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw
                        else tr("label.discount"))
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
-        for tax_row in tax_summary({**doc, "tax_amount": tax_total}):
-            totals_rows.append(Tr(Td(tax_row_label(tax_row, doc.get("document_language")), cls="label"),
-                                  Td(_money(tax_row["amount"]), cls="amount")))
+        blocks = document_layout({**doc, "tax_amount": tax_total}, float(grand_total or 0))
+        for tax_row in blocks["tax_rows"]:
+            totals_rows.append(Tr(Td(tax_row["label"], cls="label"), Td(_money(tax_row["amount"]), cls="amount")))
         # Shipping is part of the stored total, so it is shown for the rows to add up.
         if float(doc.get("shipping") or 0):
             totals_rows.append(Tr(Td(tr("field.shipping"), cls="label"), Td(_money(doc["shipping"]), cls="amount")))
         totals_rows.append(Tr(Td(tr("label.total"), cls="label"), Td(_money(grand_total), cls="amount"), cls="grand"))
-        if withheld := withheld_amounts(doc, float(grand_total or 0)):
+        if withheld := blocks["withheld"]:
             totals_rows.append(Tr(Td(tr("documents.withheld"), cls="label"),
                                   Td(f"-{_money(withheld['withheld'])}", cls="amount")))
             totals_rows.append(Tr(Td(tr("documents.amount_payable"), cls="label"),
@@ -711,6 +712,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             shipmeta_section,
             Table(Thead(headers), Tbody(*rows), cls="dp-lines") if rows else P(tr("doc.no_line_items"), style="font-size:9pt;color:#888;margin-bottom:4mm;"),
             totals_section,
+            *[P(note, cls="dp-legal-note") for note in legal_notes(doc)],
             Div(P(tr("page.terms_conditions"), cls="dp-notes-label"), P(terms_text), cls="dp-notes") if terms_text else None,
             Div(P(tr("page.note_to_customer"), cls="dp-notes-label"), P(customer_note), cls="dp-notes") if customer_note else None,
             declaration_section,

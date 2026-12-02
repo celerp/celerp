@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from functools import partial
 
+from celerp.tax_regimes import tax_entries, tax_summary
+
 # The printed name of each document type. A type with no entry prints by doc_type_label.
 DOC_TITLE_KEYS: dict[str, str] = {
     "invoice": "label.invoice",
@@ -40,13 +42,30 @@ def printed(doc: dict):
     return partial(t, lang=doc.get("document_language"))
 
 
+def pack_text(doc: dict, by_lang) -> str | None:
+    """A country pack's legal text (``{lang: text}``) in the document's language, else English,
+    else None."""
+    if not isinstance(by_lang, dict):
+        return None
+    return by_lang.get(doc.get("document_language") or "") or by_lang.get("en")
+
+
+def legal(doc: dict) -> dict:
+    """The country pack's ``legal`` block the document prints under ({} with none)."""
+    return doc.get("legal") or {}
+
+
 def doc_title(doc: dict) -> str:
-    """The document type's printed name in the document's language."""
+    """The document type's printed name in the document's language: the country pack's legal
+    title for the type when it has one."""
     from ui.i18n import doc_type_label
 
     raw = doc.get("doc_type") or ""
     if raw == "list":
         return list_type_label(doc.get("list_type"), doc.get("document_language"))
+    title = pack_text(doc, (legal(doc).get("title") or {}).get(raw))
+    if title:
+        return title
     key = DOC_TITLE_KEYS.get(raw)
     if key:
         return printed(doc)(key)
@@ -97,3 +116,26 @@ def withheld_amounts(doc: dict, total: float) -> dict | None:
     if withheld <= 0.005:
         return None
     return {"withheld": withheld, "payable": float(total) - withheld}
+
+
+def legal_notes(doc: dict) -> list[str]:
+    """The country pack's wording the document must carry, in its language: the reverse charge
+    sentence when a line or the shipping is taxed by a reverse charge code."""
+    applied = [tx for li in doc.get("line_items") or [] for tx in tax_entries(li.get("taxes"))]
+    applied += tax_entries(doc.get("shipping_taxes"))
+    notes = []
+    if any(tx.get("category") == "reverse_charge" for tx in applied):
+        notes.append(pack_text(doc, (legal(doc).get("strings") or {}).get("reverse_charge")))
+    return [note for note in notes if note]
+
+
+def document_layout(doc: dict, total: float) -> dict:
+    """The blocks every printed form of a document renders, in order: its title, its tax rows
+    (``tax_summary`` with each row's label), what is withheld (``withheld_amounts``) and the
+    pack's legal wording. ``doc`` is prepared (prepare_document_output); ``total`` is the
+    document total the withheld amount comes off."""
+    lang = doc.get("document_language")
+    return {"title": doc_title(doc),
+            "tax_rows": [{**row, "label": tax_row_label(row, lang)} for row in tax_summary(doc)],
+            "withheld": withheld_amounts(doc, total),
+            "notes": legal_notes(doc)}

@@ -33,8 +33,8 @@ from reportlab.pdfgen import canvas as _rl_canvas
 from celerp.output.branding import BRAND_TEXT as _BRAND_TEXT, brand_url as _brand_url
 from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value
-from celerp.output.layout import contact_label as _contact_label, doc_title, printed, status_label, tax_row_label, withheld_amounts
-from celerp.tax_regimes import tax_entries, tax_summary
+from celerp.output.layout import contact_label as _contact_label, doc_title, document_layout, printed, status_label
+from celerp.tax_regimes import tax_entries
 
 # DejaVu Sans (Unicode-capable - supports currency symbols like ฿, ₹, €, etc.) ships
 # in fonts/ so PDFs render on every platform, not only where the OS provides it.
@@ -418,14 +418,15 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     if discount_amount:
         totals_data.append([Paragraph(tr("label.discount"), s["total_label"]),
                             Paragraph("-" + _fmt_money(discount_amount, currency), s["total_value"])])
-    for row in tax_summary(doc):
-        totals_data.append([Paragraph(_xml_escape(tax_row_label(row, doc.get("document_language"))), s["total_label"]),
+    blocks = document_layout(doc, total)
+    for row in blocks["tax_rows"]:
+        totals_data.append([Paragraph(_xml_escape(row["label"]), s["total_label"]),
                             Paragraph(_fmt_money(row["amount"], currency), s["total_value"])])
     shipping = float(doc.get("shipping") or 0)
     if shipping:
         totals_data.append([Paragraph(tr("field.shipping"), s["total_label"]), Paragraph(_fmt_money(shipping, currency), s["total_value"])])
     totals_data.append([Paragraph(tr("label.total"), s["total_label"]), Paragraph(_fmt_money(total, currency), s["total_value"])])
-    withheld = withheld_amounts(doc, total)
+    withheld = blocks["withheld"]
     if withheld:
         totals_data.append([Paragraph(tr("documents.withheld"), s["total_label"]),
                             Paragraph("-" + _fmt_money(withheld["withheld"], currency), s["total_value"])])
@@ -448,6 +449,9 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
         ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
     ]))
     story.append(totals_table)
+    for note in blocks["notes"]:
+        story.append(Spacer(1, 3 * mm))
+        story.append(Paragraph(_xml_escape(note), s["value"]))
 
     # Terms & Conditions
     terms_text = doc.get("terms_text") or ""
