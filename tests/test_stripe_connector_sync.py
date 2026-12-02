@@ -1372,6 +1372,22 @@ async def test_stripe_change_to_an_invoice_from_before_import_from_imports_nothi
     assert (await doc_of(co, "in_new"))["status"] == "paid"
 
 
+async def test_stripe_listing_since_a_watermark_before_import_from_imports_nothing_before_it(stripe_company,
+                                                                                           monkeypatch):
+    """A run whose watermark is older than import-from lists from the watermark; what it lists
+    is still held to the import boundary, as its changes are."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_new", number="EX-0002", status="open"))
+    assert reasons(await sync(co)) == []
+    monkeypatch.setattr("celerp.connectors.stripe._watermark",
+                        lambda since: datetime(2025, 12, 10, tzinfo=timezone.utc) if since else None)
+    co.relay.add(invoice("in_old", number="EX-0001", status="open", finalized="2025-12-20T10:00:00"))
+    assert reasons(await sync(co)) == []
+    await co.relay.deliver()
+    assert await doc_of(co, "in_old") is None and await doc_of(co, "in_new") is not None
+
+
 async def test_stripe_effective_date_is_the_date_of_issue(stripe_company):
     # Stripe prints effective_at, when set, as the date of issue of an invoice or credit note,
     # so the imported document carries that date, not the day Stripe finalized or created it.

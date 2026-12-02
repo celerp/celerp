@@ -471,8 +471,8 @@ class StripeConnector(ConnectorBase):
     async def _pull(self, entity: SyncEntity, resource: str, since: datetime | None,
                     orders_from: datetime | None) -> tuple[SyncResult, list[dict[str, Any]]]:
         """What changed in one Stripe resource since the watermark ``since``: objects created
-        since then from the resource's list, changes to older ones created since ``orders_from``
-        from Stripe's event list.
+        since then from the resource's list and changes to older ones from Stripe's event list,
+        each inside the import boundary (_imports_from).
         Stripe keeps events for 30 days, so with no watermark, or one too old for the events
         to cover, every object created since ``orders_from`` is read again. A relay or Stripe
         failure fails the run, which keeps the watermark. Returns the run's result and the
@@ -487,8 +487,9 @@ class StripeConnector(ConnectorBase):
                         catalog_refusal(_RELISTED, date=orders_from.date()) if orders_from
                         else catalog_refusal(_RELISTED_ALL))})
             else:
-                objects = await self._list(resource, start) + [
-                    o for o in await self._changed(resource, start, result) if _imports_from(o, orders_from)]
+                # Listed since the watermark or changed since it, each is inside the import boundary.
+                objects = [o for o in await self._list(resource, start) + await self._changed(resource, start, result)
+                           if _imports_from(o, orders_from)]
         except httpx.HTTPError as exc:
             return _failed(result, exc), []
         return result, list({o["id"]: o for o in objects}.values())
