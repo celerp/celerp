@@ -655,6 +655,22 @@ async def test_stripe_uncollectible_stays_open_with_notice(stripe_company):
     assert (await doc_of(co, "in_u"))["status"] not in ("void", "paid")
 
 
+async def test_uncollectible_invoice_celerp_already_settled_is_not_listed(stripe_company):
+    """Stripe marks an invoice uncollectible after Celerp has settled it: the run that reads the
+    change asks nothing of a person about it, as the Celerp invoice needs nothing more."""
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_u", status="open"))
+    doc = await doc_of(co, "in_u")
+    r = await co.api.post(f"/docs/{doc.get('entity_id') or doc.get('id')}/payment", headers=co.headers, json={
+        "amount": float(doc["amount_outstanding"]), "method": "cash", "bank_account": "1111",
+        "payment_date": doc["issue_date"]})
+    assert r.status_code < 300, r.text
+    co.relay.change("invoice.marked_uncollectible", invoice("in_u", status="uncollectible"))
+    result = await sync(co)
+    assert result.ok and not [a for a in result.attention if a["id"] == "in_u"], result.attention
+
+
 async def test_stripe_draft_finalized_after_sync_imported(stripe_company):
     co = stripe_company
     await turned_on(co)
