@@ -190,10 +190,12 @@ _FIRST_USER_OID = 16384
 
 
 def _holds_cluster(pgdata: Path) -> bool:
-    """`pgdata` holds a cluster initdb finished, or one with an app database in it."""
+    """`pgdata` holds a cluster initdb finished, or one with an app database in it. Only a base/
+    that does not exist means no cluster: any other error reading it is raised, so a folder that
+    may hold data is never cleared. The same rule as electron/cluster-setup.js holdsCluster."""
     try:
         names = [p.name for p in (pgdata / "base").iterdir()]
-    except OSError:
+    except FileNotFoundError:
         return False
     return _POSTGRES_DB in names or any(n.isdigit() and int(n) >= _FIRST_USER_OID for n in names)
 

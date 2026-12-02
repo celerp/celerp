@@ -6,10 +6,13 @@ no celerp-postgres needed."""
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -291,3 +294,47 @@ def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(t
     embedded_pg.ensure_cluster(tmp_path)
     assert built and (pgdata / "base" / "5").is_dir() and not (pgdata / "partial").exists()
     assert not pgdata.with_name(pgdata.name + "-initdb").exists()
+
+
+HOLDS_CLUSTER_CASES = json.loads((Path(__file__).parent / "fixtures" / "holds_cluster_cases.json").read_text())["cases"]
+
+
+def _layout(pgdata: Path, case: dict, monkeypatch) -> dict[str, bytes]:
+    """Lay out `case` (shared with electron/tests/cluster-setup.test.js) in `pgdata`; returns every file."""
+    if case["folder"]:
+        pgdata.mkdir(parents=True)
+        (pgdata / "PG_VERSION").write_text("17\n")
+        if case["base"] == "file":
+            (pgdata / "base").write_text("")
+        elif case["base"] is not None:
+            for name in case["base"]:
+                (pgdata / "base" / name).mkdir(parents=True)
+                (pgdata / "base" / name / "PG_VERSION").write_text("17\n")
+    if case["fault"]:
+        iterdir, base = Path.iterdir, pgdata / "base"
+
+        def faulty(self):
+            if self == base:
+                raise OSError(getattr(errno, case["fault"]), os.strerror(getattr(errno, case["fault"])), str(self))
+            return iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", faulty)
+    return {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} if pgdata.exists() else {}
+
+
+@pytest.mark.parametrize("case", HOLDS_CLUSTER_CASES, ids=[c["name"] for c in HOLDS_CLUSTER_CASES])
+def test_a_data_folder_is_held_by_the_rule_electron_shares(tmp_path, monkeypatch, case):
+    """Only a folder proven to hold no cluster counts as empty; a base/ that cannot be read stops
+    the start with every file kept, never a folder cleared and set up again."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path)
+    files = _layout(pgdata, case, monkeypatch)
+    if case["holds"] != "error":
+        assert embedded_pg._holds_cluster(pgdata) is case["holds"]
+        return
+    with pytest.raises(OSError):
+        embedded_pg._holds_cluster(pgdata)
+    with patch.object(embedded_pg, "_initdb", side_effect=AssertionError("initdb ran")), \
+            patch.object(embedded_pg, "_start", side_effect=AssertionError("started")), pytest.raises(OSError):
+        embedded_pg.ensure_cluster(tmp_path)
+    monkeypatch.undo()
+    assert {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} == files

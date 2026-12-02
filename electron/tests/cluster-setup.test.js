@@ -263,6 +263,56 @@ test("a cut-off setup that also holds a file initdb never writes is kept; the us
 // Postgres on Windows reads its paths in the ANSI code page, so under an account
 // named in Thai or Chinese it is run through an ASCII folder private to the user,
 // with no reliance on short (8.3) names, which a PC may not make.
+// The same case table as tests/test_embedded_pg_manager.py, so the two rules cannot drift apart.
+const HOLDS_CLUSTER_CASES = JSON.parse(fs.readFileSync(
+  path.join(__dirname, "..", "..", "tests", "fixtures", "holds_cluster_cases.json"), "utf8")).cases;
+
+function filesIn(dir) {
+  if (!fs.existsSync(dir)) return {};
+  return Object.fromEntries(fs.readdirSync(dir, { recursive: true })
+    .filter((n) => fs.statSync(path.join(dir, n)).isFile())
+    .map((n) => [n, fs.readFileSync(path.join(dir, n), "utf8")]));
+}
+
+describe("a data folder holds a cluster by the rule the server shares", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each(HOLDS_CLUSTER_CASES.map((c) => [c.name, c]))("%s", async (_name, c) => {
+    const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "celerp-pg-")), "pg");
+    if (c.folder) {
+      fs.mkdirSync(dataDir);
+      fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
+      if (c.base === "file") fs.writeFileSync(path.join(dataDir, "base"), "");
+      else for (const name of c.base || []) {
+        fs.mkdirSync(path.join(dataDir, "base", name), { recursive: true });
+        fs.writeFileSync(path.join(dataDir, "base", name, "PG_VERSION"), "17\n");
+      }
+    }
+    const files = filesIn(dataDir);
+    if (c.fault) {
+      const readdir = fs.readdirSync;
+      jest.spyOn(fs, "readdirSync").mockImplementation((dir, ...rest) => {
+        if (dir === path.join(dataDir, "base")) throw Object.assign(new Error(`${c.fault}: ${dir}`), { code: c.fault });
+        return readdir(dir, ...rest);
+      });
+    }
+    const outcome = initialiseClusterOnce({ dataDir, runInitdb: goodInitdb });
+    if (c.holds === "error") {
+      await expect(outcome).rejects.toThrow();
+    } else {
+      await expect(outcome).resolves.toBe(!c.holds);
+    }
+    jest.restoreAllMocks();
+    if (c.holds === false) {
+      expect(fs.readdirSync(path.join(dataDir, "base")).sort()).toEqual(["1", "4", "5"]);
+    } else {
+      expect(goodInitdb).not.toHaveBeenCalled();
+      expect(filesIn(dataDir)).toEqual(files);
+      expect(fs.readdirSync(path.dirname(dataDir))).toEqual(["pg"]);
+    }
+  });
+});
+
 describe("postgresPaths", () => {
   const thai = (root) => path.join(root, "\u0e17\u0e14\u0e2a\u0e2d\u0e1a \u6d4b\u8bd5");
 

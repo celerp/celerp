@@ -1,0 +1,15 @@
+{
+  "about": "Whether a data folder holds a cluster, as electron/cluster-setup.js holdsCluster and celerp/embedded_pg.py _holds_cluster both decide it. base lists the files in base/ (null: no base/, \"file\": base is a file); fault is an error reading base/; holds is true, false, or \"error\" (the read error stops the start and nothing is removed). Only a folder proven to hold no cluster is ever cleared.",
+  "cases": [
+    {"name": "no data folder", "folder": false, "base": null, "fault": null, "holds": false},
+    {"name": "empty data folder", "folder": true, "base": null, "fault": null, "holds": false},
+    {"name": "initdb cut off before any database", "folder": true, "base": [], "fault": null, "holds": false},
+    {"name": "initdb cut off before the postgres database", "folder": true, "base": ["1", "4"], "fault": null, "holds": false},
+    {"name": "a name below the first app database", "folder": true, "base": ["1", "16383", "pgsql_tmp"], "fault": null, "holds": false},
+    {"name": "initdb finished", "folder": true, "base": ["1", "4", "5"], "fault": null, "holds": true},
+    {"name": "an app database", "folder": true, "base": ["1", "16384"], "fault": null, "holds": true},
+    {"name": "base is a file", "folder": true, "base": "file", "fault": null, "holds": "error"},
+    {"name": "base cannot be read (permission)", "folder": true, "base": ["1", "4", "5", "16384"], "fault": "EACCES", "holds": "error"},
+    {"name": "base cannot be read (disk fault)", "folder": true, "base": ["1", "4", "5", "16384"], "fault": "EIO", "holds": "error"}
+  ]
+}
