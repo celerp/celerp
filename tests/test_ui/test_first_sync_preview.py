@@ -30,6 +30,8 @@ PREVIEW = {
                 "currency": "USD", "posts": True}],
     "posting_orders": 1,
     "order_effect": t("connectors.preview_orders_post_one", n=1, service="WooCommerce"),
+    "tables": ["matches", "new", "no_sku", "problems", "to_publish", "orders"], "uncounted": [],
+    "new_created": True,
 }
 
 
@@ -99,7 +101,7 @@ async def test_a_connector_carrying_orders_under_its_own_record_key_shows_the_da
     effect = t("connectors.preview_orders_post_one", n=1, service="Stripe")
     preview = {key: [] for key in ("matches", "new", "no_sku", "problems", "to_publish")} | {
         "directions": STRIPE, "orders_from": "2026-05-26", "start_notice": notice, "order_effect": effect,
-        "stock_changes": 0, "posting_orders": 1,
+        "stock_changes": 0, "posting_orders": 1, "tables": ["orders"], "uncounted": ["subscriptions", "payouts"],
         "orders": [{"id": "in_1", "number": "INV-1", "status": "paid", "created": None, "total": 9.0,
                     "currency": "USD", "posts": True}],
     }
@@ -113,6 +115,27 @@ async def test_a_connector_carrying_orders_under_its_own_record_key_shows_the_da
     assert t("connectors.preview_tab_orders", kind=t("connectors.flow_invoices"), n=1) in html
     assert "INV-1" in html
     assert t("connectors.preview_nothing") not in html
+    assert t("connectors.preview_match_title") not in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uncounted", [["payouts"], ["subscriptions"], []])
+async def test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself(uncounted):
+    """The page renders what the preview names: the import-from day and its notice
+    always, the tables it filled, a line for each record it cannot count before the sync
+    runs, and "reads nothing" only when the preview reads nothing at all."""
+    notice = t("connectors.preview_orders_from_opening", opening="2026-05-25", start="2026-05-26")
+    preview = {key: [] for key in ("matches", "new", "no_sku", "problems", "to_publish", "orders")} | {
+        "directions": STRIPE, "orders_from": "2026-05-26", "start_notice": notice, "order_effect": "",
+        "stock_changes": 0, "posting_orders": 0, "tables": [], "uncounted": uncounted,
+    }
+    html = (await _client_get("/settings/connectors/stripe/first-sync?orders_from=2026-05-20",
+                              preview=AsyncMock(return_value=preview), directions=STRIPE)).text
+    assert 'id="first-sync-orders-from"' in html and 'value="2026-05-26"' in html
+    assert notice in html
+    for key in uncounted:
+        assert t("connectors.preview_uncounted", kind=t(f"connectors.flow_{key}")) in html
+    assert (t("connectors.preview_nothing") in html) is (not uncounted)
     assert t("connectors.preview_match_title") not in html
 
 

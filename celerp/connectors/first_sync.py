@@ -43,6 +43,12 @@ class FirstSyncPreview:
     order_effect: str = ""
     start_notice: str = ""  # why the first day is later than the day picked, when it is
     stock_changes: int = 0  # matches whose store stock becomes Celerp's
+    # What the directions read, walked over entity_flows: the lists above the first sync
+    # fills (in that order), and each record that is on whose syncs no list counts before
+    # they run. Both empty: the directions read nothing.
+    tables: tuple[str, ...] = ()
+    uncounted: tuple[str, ...] = ()
+    new_created: bool = False  # the products new to Celerp are created, not left out
     # The receipt Start must hand back: a digest of every row above, with the connection
     # and store it was read from (_version).
     version: str = ""
@@ -85,6 +91,10 @@ def _version(connector: ConnectorBase, ctx: ConnectorContext, config_id: int, pr
 
 
 _LISTS = tuple(f.name for f in fields(FirstSyncPreview) if f.default_factory is list)
+# The lists each sync fills, so a record is counted by the rows its syncs show. Linking
+# products (the matches, new, no-SKU and problem lists) runs whenever products are on.
+_SYNC_LISTS = {"products": ("matches", "new", "no_sku", "problems"), "products_out": ("to_publish",),
+               "orders": ("orders",)}
 
 
 def order_effect(posting: int, total: int, service: str) -> str:
@@ -182,16 +192,25 @@ async def build_preview(
     connector: ConnectorBase, ctx: ConnectorContext, directions: dict, orders_from: date, start: datetime,
     config_id: int,
 ) -> FirstSyncPreview:
-    """What a first sync in ``directions``, importing orders from the day ``orders_from``
+    """What a first sync in ``directions``, importing from the day ``orders_from``
     (starting at ``start``, day_start), would do on the connection ``config_id``. Reads only: nothing is written to Celerp or to the
     platform. The directions are read as the full map Start saves, so the same choices
     give the same version however they were named."""
     directions = validate_directions(connector, directions)
     preview = FirstSyncPreview(directions=directions, orders_from=orders_from)
+    runs = {key: flow.runs(SyncDirection(directions[key])) for key, flow in connector.entity_flows.items()}
+    syncs = {sync for each in runs.values() for sync in each}
+    tables = set()
     if flow_direction(connector, "products", directions) != SyncDirection.OFF:
         await _preview_products(connector, ctx, directions, preview)
+        tables |= {"matches", "new", "no_sku", "problems"}
+        preview.new_created = "products" in syncs
+    tables |= {name for sync in syncs for name in _SYNC_LISTS.get(sync, ())}
+    preview.tables = tuple(name for name in _LISTS if name in tables)
+    preview.uncounted = tuple(key for key, each in runs.items()
+                              if each and not any(sync in _SYNC_LISTS for sync in each))
 
-    if entity_allowed(connector, "orders", directions):
+    if "orders" in syncs:
         orders = await connector.preview_orders(ctx, start)
         preview.orders = _newest_first([
             {"id": o.id, "number": o.number, "status": o.status, "created": o.created,
