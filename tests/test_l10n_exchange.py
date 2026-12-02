@@ -1,0 +1,332 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""EN 16931 exchange: an issued invoice or credit note downloads as UBL and CII built from one
+model, a profile serializer adds its rules over the UBL writer, and a received UBL or CII file is
+read safely, checked term by term, filed under Received and booked as a bill or debit note that
+keeps the file as its original."""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from l10n_b_support import pdf_text, ui, zz_company
+from l10n_compliance_support import admit
+from tax_money_support import company, contact, doc, finalized, get, line, ok
+from test_l10n_document_output import _language_contact
+from test_migration_lifecycle import _member_token
+
+_NS = ('xmlns="urn:oasis:names:specification:ubl:schema:xsd:{root}-2" '
+       'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
+       'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"')
+
+
+def _amount(tag: str, value) -> str:
+    return f'<cbc:{tag} currencyID="EUR">{value}</cbc:{tag}>'
+
+
+def _category(tag: str, rate) -> str:
+    return (f"<cac:{tag}><cbc:ID>S</cbc:ID><cbc:Percent>{rate}</cbc:Percent>"
+            f"<cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:{tag}>")
+
+
+def _allowance(charge: bool, value, rate=None) -> str:
+    category = _category("TaxCategory", rate) if rate is not None else ""
+    return (f"<cac:AllowanceCharge><cbc:ChargeIndicator>{'true' if charge else 'false'}</cbc:ChargeIndicator>"
+            f"{_amount('Amount', value)}{category}</cac:AllowanceCharge>")
+
+
+def ubl(*, root: str = "Invoice", lines: tuple = ((2, "50.00", "Consulting", 21),), allowance="0.00",
+        charge="0.00", paid="0.00", line_allowance: str | None = None, line_charge: str | None = None,
+        base_quantity=1, **terms) -> bytes:
+    """A UBL Invoice or CreditNote a supplier sent, its totals computed from ``lines``
+    (quantity, price per ``base_quantity`` units, name, VAT rate) and every term overridable by
+    its business term id (``BT_1="..."``). Document allowances and charges carry the first line's
+    VAT category."""
+    q = Decimal("0.01")
+    nets, by_rate = [], {}
+    for qty, price, _name, rate in lines:
+        net = (Decimal(str(qty)) * Decimal(price) / Decimal(str(base_quantity))).quantize(q)
+        if line_allowance is not None:
+            net -= Decimal(line_allowance)
+        nets.append(net)
+        by_rate[rate] = by_rate.get(rate, Decimal(0)) + net
+    bt106 = sum(nets, Decimal(0))
+    bt109 = bt106 - Decimal(allowance) + Decimal(charge)
+    first_rate = lines[0][3]
+    by_rate[first_rate] += Decimal(charge) - Decimal(allowance)
+    taxes = {r: (v * Decimal(str(r)) / 100).quantize(q) for r, v in by_rate.items()}
+    bt110 = sum(taxes.values(), Decimal(0))
+    t = {"BT_1": "SUP-1001", "BT_2": "2026-10-05", "BT_9": "2026-11-04",
+         "BT_3": "381" if root == "CreditNote" else "380", "BT_5": "EUR", "BT_27": "Proveedor Fixture SL",
+         "BT_31": "ESB12345678", "BT_44": "Buyer", "BT_106": bt106, "BT_107": allowance,
+         "BT_108": charge, "BT_109": bt109, "BT_110": bt110, "BT_112": bt109 + bt110, "BT_113": paid,
+         "BT_114": "0.00", "BT_115": bt109 + bt110 - Decimal(paid)}
+    t.update(terms)
+    kind = "CreditNote" if root == "CreditNote" else "Invoice"
+    quantity_tag = "CreditedQuantity" if kind == "CreditNote" else "InvoicedQuantity"
+    subtotals = "".join(
+        f"<cac:TaxSubtotal>{_amount('TaxableAmount', terms.get('BT_116', by_rate[r]))}"
+        f"{_amount('TaxAmount', terms.get('BT_117', taxes[r]))}{_category('TaxCategory', r)}</cac:TaxSubtotal>"
+        for r in by_rate)
+    body = "".join(
+        f"<cac:{kind}Line><cbc:ID>{n}</cbc:ID>"
+        f'<cbc:{quantity_tag} unitCode="C62">{terms.get("BT_129", qty)}</cbc:{quantity_tag}>'
+        f"{_amount('LineExtensionAmount', terms.get('BT_131', nets[n - 1]))}"
+        f"{_allowance(False, line_allowance) if line_allowance is not None else ''}"
+        f"{_allowance(True, line_charge) if line_charge is not None else ''}"
+        f"<cac:Item><cbc:Name>{terms.get('BT_153', name)}</cbc:Name>"
+        f"{_category('ClassifiedTaxCategory', terms.get('BT_152', rate))}</cac:Item>"
+        f"<cac:Price>{_amount('PriceAmount', price)}"
+        f'<cbc:BaseQuantity unitCode="C62">{base_quantity}</cbc:BaseQuantity></cac:Price></cac:{kind}Line>'
+        for n, (qty, price, name, rate) in enumerate(lines, 1))
+    party = "<cac:{0}><cac:Party>{1}<cac:PartyLegalEntity><cbc:RegistrationName>{2}</cbc:RegistrationName>" \
+            "</cac:PartyLegalEntity></cac:Party></cac:{0}>"
+    seller_id = f"<cac:PartyIdentification><cbc:ID>{t['BT_31']}</cbc:ID></cac:PartyIdentification>" \
+        if t["BT_31"] is not None else ""
+    xml = (f'<?xml version="1.0" encoding="UTF-8"?><{root} {_NS.format(root=root)}>'
+           "<cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID>"
+           f"<cbc:ID>{t['BT_1']}</cbc:ID><cbc:IssueDate>{t['BT_2']}</cbc:IssueDate>"
+           + (f"<cbc:DueDate>{t['BT_9']}</cbc:DueDate>" if kind == "Invoice" else "")
+           + f"<cbc:{kind}TypeCode>{t['BT_3']}</cbc:{kind}TypeCode>"
+           f"<cbc:DocumentCurrencyCode>{t['BT_5']}</cbc:DocumentCurrencyCode>"
+           + party.format("AccountingSupplierParty", seller_id, t["BT_27"])
+           + party.format("AccountingCustomerParty", "", t["BT_44"])
+           + (_allowance(False, allowance, first_rate) if allowance != "0.00" else "")
+           + (_allowance(True, charge, first_rate) if charge != "0.00" else "")
+           + f"<cac:TaxTotal>{_amount('TaxAmount', t['BT_110'])}{subtotals}</cac:TaxTotal>"
+           "<cac:LegalMonetaryTotal>"
+           f"{_amount('LineExtensionAmount', t['BT_106'])}{_amount('TaxExclusiveAmount', t['BT_109'])}"
+           f"{_amount('TaxInclusiveAmount', t['BT_112'])}{_amount('AllowanceTotalAmount', t['BT_107'])}"
+           f"{_amount('ChargeTotalAmount', t['BT_108'])}{_amount('PrepaidAmount', t['BT_113'])}"
+           f"{_amount('PayableRoundingAmount', t['BT_114'])}{_amount('PayableAmount', t['BT_115'])}"
+           f"</cac:LegalMonetaryTotal>{body}</{root}>")
+    return xml.encode()
+
+
+async def _import(client, auth, data: bytes, name: str = "invoice.xml"):
+    return await client.post("/docs/import-einvoice", headers=auth["headers"], follow_redirects=False,
+                             files={"file": (name, data, "application/xml")})
+
+
+async def _imported(client, auth, data: bytes) -> str:
+    r = await _import(client, auth, data)
+    assert r.status_code == 302, r.text
+    assert r.headers["location"].startswith("/docs/received/rcv:")
+    return r.headers["location"].rsplit("/", 1)[-1]
+
+
+async def _received(client, auth) -> list[dict]:
+    return ok(await client.get("/docs/received", headers=auth["headers"]))["items"]
+
+
+async def _book(client, auth, rid: str) -> dict:
+    r = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return await get(client, auth, r.json()["id"])
+
+
+def _original(draft: dict) -> dict:
+    found = [f for f in draft.get("files") or [] if f.get("document_tag") == "original"]
+    assert len(found) == 1, draft.get("files")
+    return found[0]
+
+
+async def _download(client, auth, doc_id: str, fmt: str, **params):
+    return await client.get(f"/docs/{doc_id}/{fmt}", headers=auth["headers"], params=params)
+
+
+async def test_viewer_document_language_print_and_ubl(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", "es")
+    inv = await finalized(client, auth, await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21")],
+                                                  contact_id=cid))
+    viewer = {"Authorization": "Bearer " + await _member_token(session, auth["company_id"], "viewer",
+                                                                "viewer-l10n@example.com")}
+    printed = await ui(auth, "GET", f"/docs/{inv['id']}/print", headers=viewer)
+    assert printed.status_code == 200 and "Factura" in printed.text, printed.text
+    pdf = await client.get(f"/docs/{inv['id']}/pdf", headers=viewer)
+    assert pdf.status_code == 200 and "Factura" in pdf_text(pdf.content)
+    r = await client.get(f"/docs/{inv['id']}/ubl", headers=viewer)
+    assert r.status_code == 200 and r.content.startswith(b"<?xml"), r.text
+    assert inv["ref_id"].encode() in r.content
+
+    # Every edit route stays closed to a viewer.
+    for r in (await client.patch(f"/docs/{inv['id']}", headers=viewer, json={"fields_changed": {}}),
+              await client.post("/docs", headers=viewer, json={"doc_type": "invoice", "line_items": []}),
+              await client.post(f"/docs/{inv['id']}/void", headers=viewer, json={}),
+              await client.post("/docs/import-einvoice", headers=viewer,
+                                files={"file": ("invoice.xml", ubl(), "application/xml")})):
+        assert r.status_code == 403, r.text
+
+
+async def test_ubl_cii_roundtrip_en16931(client, session, monkeypatch):
+    from celerp.exchange import cii
+    from celerp.exchange import ubl as ubl_io
+
+    auth = await zz_company(client, session, "zzPH", "USD")
+    cid = await contact(client, auth, "Buyer Inc", "customer")
+    for doc_type, type_code, root in (("invoice", "380", b"<Invoice"), ("credit_note", "381", b"<CreditNote")):
+        issued = await finalized(client, auth, await doc(client, auth, doc_type,
+                                                         [line(100.0, quantity=3), line(25.5)], contact_id=cid))
+        u = await _download(client, auth, issued["id"], "ubl")
+        c = await _download(client, auth, issued["id"], "cii")
+        assert u.status_code == 200 and c.status_code == 200, (u.text, c.text)
+        assert root in u.content and b"CrossIndustryInvoice" in c.content
+        model = ubl_io.read(u.content)
+        assert cii.read(c.content) == model
+        assert ubl_io.read(ubl_io.write(model)) == model and cii.read(cii.write(model)) == model
+        assert model.number == issued["ref_id"] and model.type_code == type_code
+        assert model.currency == "USD" and model.total == Decimal(str(issued["total"]))
+        assert len(model.lines) == 2
+
+    # A profile serializer adds its rules over the UBL writer.
+    with admit(monkeypatch, "celerp_l10n_zzph"):
+        r = await _download(client, auth, issued["id"], "ubl", profile="zz-peppol")
+        assert r.status_code == 200 and b"urn:zz:peppol:3.0" in r.content, r.text
+        r = await _download(client, auth, issued["id"], "ubl", profile="nobody")
+        assert r.status_code == 422 and "nobody" in r.text, r.text
+
+    # S8 refusals: a draft, a type the exchange does not carry, another company's document.
+    draft = await doc(client, auth, "invoice", [line(10.0)], contact_id=cid)
+    for fmt in ("ubl", "cii"):
+        r = await _download(client, auth, draft, fmt)
+        assert r.status_code == 409 and "Issue the invoice first" in r.text, r.text
+    order = await doc(client, auth, "purchase_order", [line(10.0)])
+    r = await _download(client, auth, order, "ubl")
+    assert r.status_code == 409 and "purchase order" in r.text.lower().replace("_", " "), r.text
+    other = await company(session, "USD")
+    r = await _download(client, other, issued["id"], "ubl")
+    assert r.status_code == 404, r.text
+
+
+async def test_received_ubl_imports_bill_with_original(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    data = ubl()
+    rid = await _imported(client, auth, data)
+    row = next(i for i in await _received(client, auth) if i["id"] == rid)
+    assert row["doc_type"] == "invoice" and row["sender_name"] == "Proveedor Fixture SL"
+    assert row["sender_doc_number"] == "SUP-1001" and row["total"] == 121.0
+    assert row["book_target"] == {"kind": "doc", "type": "bill"}
+    bill = await _book(client, auth, rid)
+    assert bill["doc_type"] == "bill" and bill["status"] == "draft" and bill["total"] == 121.0
+    original = _original(bill)
+    assert original["filename"].endswith(".xml")
+    r = await client.get(f"/docs/{bill['id']}/files/{original['file_id']}", headers=auth["headers"])
+    assert r.status_code == 200 and r.content == data
+
+    # A CII file another company's Celerp wrote, through the file input on the import page.
+    sender = await zz_company(client, session, "zzES", "EUR")
+    issued = await finalized(client, sender, await doc(client, sender, "invoice", [line(80.0, "zzes-iva-21")],
+                                                       contact_id=await contact(client, sender, "Buyer", "customer")))
+    cii_file = (await _download(client, sender, issued["id"], "cii")).content
+    r = await ui(auth, "POST", "/docs/import/shared-file", follow_redirects=False,
+                 files={"bundle": ("factura.xml", cii_file, "application/xml")})
+    assert r.status_code == 303 and r.headers["location"].startswith("/docs/received/rcv:"), r.text
+    bill = await _book(client, auth, r.headers["location"].rsplit("/", 1)[-1])
+    assert bill["doc_type"] == "bill" and bill["total"] == issued["total"]
+    assert _original(bill)["filename"] == "factura.xml"
+
+    # A received credit note books as a debit note draft.
+    note = await finalized(client, sender, await doc(client, sender, "credit_note", [line(40.0)],
+                                                     contact_id=issued["contact_id"]))
+    rid = await _imported(client, auth, (await _download(client, sender, note["id"], "ubl")).content)
+    debit = await _book(client, auth, rid)
+    assert debit["doc_type"] == "debit_note" and debit["total"] == note["total"]
+    _original(debit)
+
+
+async def test_received_einvoice_revision_and_book(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    rid = await _imported(client, auth, ubl())
+
+    # The same file again adds nothing.
+    assert await _imported(client, auth, ubl()) == rid
+    assert [i["revision_count"] for i in await _received(client, auth)] == [1]
+
+    # Changed totals, same seller and number: a new revision of the same record.
+    assert await _imported(client, auth, ubl(lines=((3, "50.00", "Consulting", 21),))) == rid
+    row = ok(await client.get(f"/docs/received/{rid}", headers=auth["headers"]))
+    assert row["revision_count"] == 2 and row["total"] == 181.5
+
+    # The same number from another seller is another record; with no seller id the name is the key.
+    other = await _imported(client, auth, ubl(BT_31=None, BT_27="Otro Proveedor"))
+    assert other != rid and len(await _received(client, auth)) == 2
+
+    # No contact for the seller: the draft keeps the sender's fields and no contact.
+    bill = await _book(client, auth, rid)
+    assert bill["contact_name"] == "Proveedor Fixture SL" and not bill.get("contact_id")
+    assert bill["total"] == 181.5
+
+    # Book of a booked file returns its draft.
+    again = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    assert again.status_code == 200 and again.json()["id"] == bill["id"], again.text
+
+
+async def test_einvoice_terms_validated(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cases = [
+        ("BT-1", {"BT_1": ""}), ("BT-1", {"BT_1": "N" * 65}),
+        ("BT-2", {"BT_2": "2026-13-01"}), ("BT-2", {"BT_2": ""}), ("BT-9", {"BT_9": "soon"}),
+        ("BT-3", {"BT_3": "384"}), ("BT-5", {"BT_5": "XXX"}),
+        ("BT-27", {"BT_27": ""}), ("BT-27", {"BT_27": "S" * 501}), ("BT-44", {"BT_44": "B" * 501}),
+        ("BT-31", {"BT_31": "I" * 101}),
+        ("BT-129", {"BT_129": "two"}), ("BT-131", {"BT_131": "99.00"}), ("BT-153", {"BT_153": "L" * 2001}),
+        ("BT-152", {"BT_152": 150}),
+        ("BT-106", {"BT_106": "90.00"}), ("BT-109", {"BT_109": "90.00"}), ("BT-110", {"BT_110": "30.00"}),
+        ("BT-112", {"BT_112": "130.00"}), ("BT-115", {"BT_115": "10.00"}),
+        ("BT-116", {"BT_116": "80.00"}), ("BT-117", {"BT_117": "30.00"}),
+        ("BG-28", {"line_charge": "5.00"}),
+    ]
+    for term, change in cases:
+        r = await _import(client, auth, ubl(**change))
+        assert r.status_code == 422 and term in r.text, (term, change, r.text)
+    assert await _received(client, auth) == []
+
+    # Folded terms: a line allowance is the line discount, document allowances and charges become
+    # the flat discount and shipping, the price is per base quantity, and a stated payment is
+    # shown but books nothing.
+    rid = await _imported(client, auth, ubl(
+        lines=((4, "50.00", "Consulting", 21),), base_quantity=2,
+        line_allowance="10.00", allowance="5.00", charge="7.00", paid="20.00"))
+    row = ok(await client.get(f"/docs/received/{rid}", headers=auth["headers"]))
+    assert row["stated_paid"] == 20.0
+    bill = await _book(client, auth, rid)
+    (consulting,) = bill["line_items"]
+    assert consulting["unit_price"] == 25.0 and consulting["quantity"] == 4
+    assert consulting["discount_pct"] == 10.0
+    assert bill["discount"] == 5.0 and bill["shipping"] == 7.0
+    assert not bill.get("amount_paid")
+
+    # A VAT rate with no purchase code books with no code; a matching rate books its code.
+    rid = await _imported(client, auth, ubl(BT_1="SUP-1002", lines=(
+        (1, "100.00", "Consulting", 21), (1, "100.00", "Freight", 15))))
+    consulting, freight = (await _book(client, auth, rid))["line_items"]
+    assert [t.get("code_id") is not None for t in consulting["taxes"]] == [True]
+    assert all(t.get("code_id") is None for t in freight.get("taxes") or [])
+
+
+async def test_malformed_xml_refused_and_entities_blocked(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    good = ubl().decode()
+    head, root = '<?xml version="1.0" encoding="UTF-8"?>', good.split("?>", 1)[1]
+    laughs = "".join(f'<!ENTITY l{n} "{"&l%d;" % (n - 1) * 10}">' for n in range(1, 8))
+    cases = {
+        "malformed": good[:-20].encode(),
+        "dtd": f"{head}<!DOCTYPE Invoice [<!ELEMENT Invoice ANY>]>{root}".encode(),
+        "entity": f'{head}<!DOCTYPE Invoice [<!ENTITY e "boom">]>{root.replace("Consulting", "&e;")}'.encode(),
+        "external": (f'{head}<!DOCTYPE Invoice [<!ENTITY e SYSTEM "file:///etc/passwd">]>'
+                     f'{root.replace("Consulting", "&e;")}').encode(),
+        "laughs": (f'{head}<!DOCTYPE Invoice [<!ENTITY l0 "ha">{laughs}]>'
+                   f'{root.replace("Consulting", "&l7;")}').encode(),
+        "too large": good.replace("<cbc:CustomizationID>", f"<!--{'x' * (5 * 1024 * 1024)}--><cbc:CustomizationID>",
+                                  1).encode(),
+        "other root": (f'{head}<Order xmlns="urn:oasis:names:specification:ubl:schema:xsd:Order-2">'
+                       "<cbc:ID xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:"
+                       "CommonBasicComponents-2\">PO-1</cbc:ID></Order>").encode(),
+    }
+    for name, data in cases.items():
+        r = await _import(client, auth, data)
+        assert r.status_code == 422, (name, r.status_code, r.text[:300])
+        assert "root:" not in r.text and "boom" not in r.text, name
+    assert await _received(client, auth) == []
+    docs = ok(await client.get("/docs", headers=auth["headers"]))
+    assert not (docs.get("items") if isinstance(docs, dict) else docs)
