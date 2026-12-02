@@ -9529,5 +9529,8 @@
   "tax_id.not_checked": "Not checked",
   "field.contact_tax_ids": "All tax numbers",
   "dashboard.tax_upgrade_identities_moved": "{n} tax numbers moved to dated rows",
-  "dashboard.tax_upgrade_identities_to_check": "{n} tax numbers kept under Other to check"
+  "dashboard.tax_upgrade_identities_to_check": "{n} tax numbers kept under Other to check",
+  "contacts.tax_ids_title": "Tax numbers",
+  "contacts.tax_ids_add": "Add tax number",
+  "tax_id.scheme_other": "Other"
 }

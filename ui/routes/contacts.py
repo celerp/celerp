@@ -33,11 +33,15 @@ from celerp.services.permissions import role_has_permission
 from ui.i18n import t, get_lang
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
+from ui.components.table import editable_cell
+from celerp.localization import applied_pack
+from celerp.localization.identity import OTHER, default_scheme
+from celerp.localization.taxcodes import list_fingerprint
 
 logger = logging.getLogger(__name__)
 
 _PER_PAGE = 50
-_EDITABLE = {"name", "company_name", "website", "currency", "phone", "email", "billing_address", "shipping_address", "tax_id", "credit_limit", "payment_terms", "contact_type", "price_list"}
+_EDITABLE = {"name", "company_name", "website", "currency", "phone", "email", "billing_address", "shipping_address", "credit_limit", "payment_terms", "contact_type", "price_list"}
 
 # Contact table schemas - built from a shared base to stay DRY.
 # Only show_in_table differs: customers surface credit_limit; vendors surface payment_terms.
@@ -51,7 +55,6 @@ _CONTACT_SCHEMA_BASE = [
     {"key": "website",          "label": "contacts.field_website",         "type": "text",  "editable": True,  "show_in_table": False},
     {"key": "billing_address",  "label": "contacts.field_billing_address", "type": "text",  "editable": True,  "show_in_table": True},
     {"key": "shipping_address", "label": "contacts.field_shipping_address","type": "text",  "editable": True,  "show_in_table": False},
-    {"key": "tax_id",           "label": "th.tax_id",                      "type": "text",  "editable": True,  "show_in_table": False},
     {"key": "currency",         "label": "th.currency",                    "type": "text",  "editable": True,  "show_in_table": False},
     {"key": "credit_limit",     "label": "th.credit_limit",                "type": "money", "editable": True,  "show_in_table": False},
     {"key": "payment_terms",    "label": "label.payment_terms",            "type": "text",  "editable": True,  "show_in_table": False},
@@ -223,7 +226,7 @@ def _contact_info_card(
         ("name", t("th.name")), ("company_name", t("th.company")), ("email", t("th.email")), ("phone", t("th.phone")),
         ("website", t("contacts.field_website")), ("billing_address", t("contacts.field_billing_address")),
         ("shipping_address", t("contacts.field_shipping_address")),
-        ("tax_id", t("th.tax_id")), ("currency", t("th.currency")),
+        ("currency", t("th.currency")),
     ]
     fields = [(k, lbl) for k, lbl in fields if k not in hide_fields]
     attrs = {"hx_swap_oob": "outerHTML:#contact-info-card"} if oob else {}
@@ -256,6 +259,73 @@ def _settings_card(c: dict, *, read_only: bool = False) -> FT:
         H3(t("page.settings"), cls="section-title"),
         Table(*[Tr(Td(label, cls="detail-label"), _contact_display_cell(cid, key, c.get(key), read_only=read_only)) for key, label in fields], cls="detail-table"),
         cls="detail-card section-card",
+    )
+
+
+# A tax number row's columns, each with its cell editor type.
+_TAX_ID_FIELDS = {"scheme": "select", "number": "text", "label": "text", "valid_from": "date"}
+
+
+def _scheme_labels(settings: dict) -> dict[str, str]:
+    """Each kind of tax number the country pack lists, by its label, then Other."""
+    return {**{s["scheme"]: s["label"] for s in applied_pack(settings).get("identity_schemes") or []},
+            OTHER: t("tax_id.scheme_other")}
+
+
+def _tax_id_cell(cid: str, idx: int, field: str, row: dict, settings: dict, message: str | None = None,
+                 *, read_only: bool = False) -> FT:
+    """One cell of a tax number row; the number carries the country check's message under it."""
+    value = row.get(field)
+    if field == "scheme":
+        value = _scheme_labels(settings).get(value, value)
+    shown = (str(value) if value not in (None, "") else EMPTY,
+             *([Div(message, cls="form-hint")] if field == "number" and message else []))
+    if read_only:
+        return Td(*shown)
+    return Td(*shown, title=t("documents.click_to_edit"), hx_get=f"/contacts/{cid}/tax-ids/{idx}/{field}/edit",
+              hx_target="this", hx_swap="outerHTML", hx_trigger="click", cls="cell cell--clickable")
+
+
+def _tax_id_editor(cid: str, idx: int, field: str, row: dict, settings: dict) -> FT:
+    """The editor of one tax number cell; its save sends the fingerprint of the list shown."""
+    base = f"/contacts/{cid}/tax-ids/{idx}/{field}"
+    options = list(_scheme_labels(settings).items()) if field == "scheme" else None
+    return editable_cell(f"{cid}-{idx}", field, row.get(field), cell_type=_TAX_ID_FIELDS[field], options=options,
+                         searchable=field == "scheme", patch_url=base, restore_url=f"{base}/display",
+                         aria_label=t(f"th.{'type' if field == 'scheme' else field}"),
+                         include="#tax-ids-fingerprint")
+
+
+def _tax_ids_section(contact: dict, settings: dict, *, read_only: bool = False, adding: bool = False) -> FT:
+    """The contact's dated tax numbers, one click-to-edit row each. Contact detail and Company
+    Details (the company's own contact) both show this one section. ``adding`` opens a new row
+    whose number is being typed; it is saved with the country's default kind of number."""
+    cid = contact.get("entity_id") or contact.get("id") or ""
+    rows = contact.get("tax_ids") or []
+    messages = contact.get("tax_id_messages") or []
+    body = [
+        Tr(*[_tax_id_cell(cid, i, f, row, settings, messages[i] if i < len(messages) else None, read_only=read_only)
+             for f in _TAX_ID_FIELDS],
+           Td("" if read_only else Button(
+               t("btn.remove"), hx_post=f"/contacts/{cid}/tax-ids/{i}/remove", hx_include="#tax-ids-fingerprint",
+               hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--small btn--secondary")))
+        for i, row in enumerate(rows)
+    ]
+    if adding and not read_only:
+        new = {"scheme": default_scheme(settings)}
+        body.append(Tr(_tax_id_cell(cid, len(rows), "scheme", new, settings, read_only=True),
+                       _tax_id_editor(cid, len(rows), "number", new, settings), Td(EMPTY), Td(EMPTY), Td("")))
+    elif not rows:
+        body.append(Tr(*[Td(EMPTY) for _ in _TAX_ID_FIELDS], Td("")))
+    return Div(
+        H3(t("contacts.tax_ids_title"), cls="section-title"),
+        Input(type="hidden", id="tax-ids-fingerprint", name="fingerprint", value=list_fingerprint(rows)),
+        Table(Thead(Tr(Th(t("th.type")), Th(t("th.number")), Th(t("th.label")), Th(t("th.valid_from")), Th(""))),
+              Tbody(*body), cls="data-table"),
+        "" if read_only or adding else Button(
+            t("contacts.tax_ids_add"), hx_get=f"/contacts/{cid}/tax-ids/_section?adding=1",
+            hx_target="#tax-ids-section", hx_swap="outerHTML", cls="btn btn--secondary btn--small"),
+        cls="detail-card section-card", id="tax-ids-section",
     )
 
 
@@ -950,6 +1020,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
             cls="detail-layout",
         ),
         *([_addresses_section(contact, read_only=read_only)] if show_contact_addresses else []),
+        _tax_ids_section(contact, company.get("settings") or {}, read_only=read_only),
         *(extra_sections or []),
         _tab_bar(cid, reload_documents=docs_error is not None) if docs_on else
         _tab_bar(cid, active="files", lead_tabs=[("files", t("label.files"), None)], documents=False),
@@ -1349,8 +1420,8 @@ def setup_routes(app):
         except Exception:
             company = {}
         # Organized like a customer/vendor page: Contact Info card (the company's identity - name, email,
-        # phone, tax id) on the left, a Settings card (currency/timezone/fiscal, plus business
-        # type for roles that may change it) on the right, then the
+        # phone) on the left, a Settings card (currency/timezone/fiscal, plus business
+        # type for roles that may change it) on the right, then the dated tax numbers, then the
         # billing/shipping address book, then tabs. Files is the FIRST tab (the company's whole file
         # library, with a quick-upload dropzone); Documents/Notes/Activity follow. No tags / financial cards.
         from ui.routes.settings import _company_settings_card
@@ -1377,6 +1448,7 @@ def setup_routes(app):
                 ), cls="detail-col-right"),
                 cls="detail-layout",
             ),
+            _tax_ids_section(contact, company.get("settings") or {}),
             _addresses_section(contact),
             _tab_bar(sid, active="company-files",
                      lead_tabs=[("company-files", t("label.files"), "/finance/company-files/_section")],
@@ -1982,6 +2054,124 @@ def setup_routes(app):
             name = contact.get("name") or ""
             return cell, Span(name, id="contact-name-title", hx_swap_oob="true"), Span(name, id="contact-name-crumb", hx_swap_oob="true")
         return cell
+
+    # ── Tax numbers: one click-to-edit row per dated number ──────────────
+    # Every save sends the whole list with the fingerprint of the list it was edited from, so a
+    # save made on a list someone else changed since is refused; the section is then re-read and
+    # swapped in whole, with the refusal as a toast.
+
+    async def _tax_ids_state(request: Request, token: str, contact_id: str) -> tuple[dict, dict, bool] | FT:
+        """(contact, company settings, read only), or the cell-error paragraph to show instead."""
+        try:
+            contact = await api.get_contact(token, contact_id)
+            company = await api.get_company(token)
+        except APIError as e:
+            if e.status == 401:
+                raise
+            return P(str(e.detail), cls="cell-error")
+        settings = company.get("settings") or {}
+        read_only = (not role_has_permission(settings, _get_role(request), "edit_contacts")
+                     or _identity_read_only(contact, company))
+        return contact, settings, read_only
+
+    async def _tax_ids_reply(request: Request, token: str, contact_id: str, *, adding: bool = False,
+                             refused: str | None = None):
+        state = await _tax_ids_state(request, token, contact_id)
+        if not isinstance(state, tuple):
+            return state
+        contact, settings, read_only = state
+        headers = {"HX-Retarget": "#tax-ids-section", "HX-Reswap": "outerHTML"}
+        if refused is not None:
+            headers |= toast_header(refused, "error")
+        return html_response(_tax_ids_section(contact, settings, read_only=read_only, adding=adding),
+                             headers=headers)
+
+    async def _save_tax_ids(request: Request, token: str, contact: dict, rows: list[dict], fingerprint: str):
+        cid = contact.get("entity_id") or contact.get("id") or ""
+        try:
+            await api.patch_contact(token, cid, {"tax_ids": {
+                "old": contact.get("tax_ids") or [], "new": rows, "old_fingerprint": fingerprint}})
+        except APIError as e:
+            if e.status == 401:
+                raise
+            return await _tax_ids_reply(request, token, cid, refused=str(e.detail))
+        return await _tax_ids_reply(request, token, cid)
+
+    @app.get("/contacts/{contact_id}/tax-ids/_section")
+    async def tax_ids_section(request: Request, contact_id: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        return await _tax_ids_reply(request, token, contact_id, adding=request.query_params.get("adding") == "1")
+
+    @app.get("/contacts/{contact_id}/tax-ids/{idx}/{field}/edit")
+    async def tax_id_edit(request: Request, contact_id: str, idx: int, field: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        state = await _tax_ids_state(request, token, contact_id)
+        if not isinstance(state, tuple):
+            return state
+        contact, settings, read_only = state
+        rows = contact.get("tax_ids") or []
+        if field not in _TAX_ID_FIELDS or not 0 <= idx < len(rows):
+            return P(t("error.invalid_value"), cls="cell-error")
+        if read_only:
+            return await tax_id_display(request, contact_id, idx, field)
+        return _tax_id_editor(contact_id, idx, field, rows[idx], settings)
+
+    @app.get("/contacts/{contact_id}/tax-ids/{idx}/{field}/display")
+    async def tax_id_display(request: Request, contact_id: str, idx: int, field: str):
+        """The display cell again (the Escape cancel handler); Escape on a new row drops the row."""
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        state = await _tax_ids_state(request, token, contact_id)
+        if not isinstance(state, tuple):
+            return state
+        contact, settings, read_only = state
+        rows = contact.get("tax_ids") or []
+        if field not in _TAX_ID_FIELDS or not 0 <= idx < len(rows):
+            return await _tax_ids_reply(request, token, contact_id)
+        messages = contact.get("tax_id_messages") or []
+        return _tax_id_cell(contact_id, idx, field, rows[idx], settings,
+                            messages[idx] if idx < len(messages) else None, read_only=read_only)
+
+    @app.patch("/contacts/{contact_id}/tax-ids/{idx}/{field}")
+    async def tax_id_patch(request: Request, contact_id: str, idx: int, field: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        value = str(form.get("value", "")).strip()
+        state = await _tax_ids_state(request, token, contact_id)
+        if not isinstance(state, tuple):
+            return state
+        contact, settings, _ = state
+        rows = [dict(r) for r in contact.get("tax_ids") or []]
+        if field not in _TAX_ID_FIELDS or not 0 <= idx <= len(rows) or (idx == len(rows) and field != "number"):
+            return P(t("error.invalid_value"), cls="cell-error")
+        if idx == len(rows):
+            rows.append({"scheme": default_scheme(settings), "number": value, "label": "", "valid_from": None})
+        else:
+            rows[idx][field] = (value or None) if field == "valid_from" else value
+        return await _save_tax_ids(request, token, contact, rows, str(form.get("fingerprint", "")))
+
+    @app.post("/contacts/{contact_id}/tax-ids/{idx}/remove")
+    async def tax_id_remove(request: Request, contact_id: str, idx: int):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        form = await request.form()
+        state = await _tax_ids_state(request, token, contact_id)
+        if not isinstance(state, tuple):
+            return state
+        contact = state[0]
+        rows = [dict(r) for r in contact.get("tax_ids") or []]
+        if not 0 <= idx < len(rows):
+            return P(t("error.invalid_value"), cls="cell-error")
+        rows.pop(idx)
+        return await _save_tax_ids(request, token, contact, rows, str(form.get("fingerprint", "")))
 
     @app.post("/contacts/{contact_id}/tags/add")
     async def contact_add_tag(request: Request, contact_id: str):

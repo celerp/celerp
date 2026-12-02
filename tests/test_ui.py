@@ -1122,7 +1122,7 @@ class TestCompanySwitcher:
         """Settings company tab → 'New company' button links to setup wizard."""
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Acme", "currency": "USD", "timezone": "UTC", "fiscal_year_start": "01-01", "tax_id": "", "phone": "", "email": "", "address": "", "settings": {}})),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Acme", "currency": "USD", "timezone": "UTC", "fiscal_year_start": "01-01", "phone": "", "email": "", "address": "", "settings": {}})),
             patch("ui.api_client.get_taxes", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])),
             patch("ui.api_client.get_users", new=AsyncMock(return_value={"items": [], "total": 0})),
@@ -1198,7 +1198,7 @@ _VALUATION = {"item_count": 10, "active_item_count": 8, "total_cost": 5000.0, "t
 _DOC_SUMMARY = {"ar_outstanding": 100.0, "ar_total": 500.0, "invoice_count": 3}
 _COMPANIES = [{"company_id": "c1", "company_name": "Test Corp", "role": "admin"}]
 _CONTACTS = [{"entity_id": "ct:1", "name": "Alice", "phone": "555", "email": "a@b.c",
-              "tax_id": "T1", "credit_limit": 1000, "contact_type": "customer"}]
+              "credit_limit": 1000, "contact_type": "customer"}]
 _DOCS = [{"entity_id": "d:1", "doc_number": "INV-001", "doc_type": "invoice", "contact_name": "Alice",
           "issue_date": "2026-01-01", "due_date": "2026-02-01", "total_amount": 100, "outstanding_balance": 50,
           "status": "sent"}]
@@ -1656,7 +1656,7 @@ class TestCRMPage:
     @pytest.mark.asyncio
     async def test_crm_empty_values_show_double_dash(self, ui_client):
         contact = {"entity_id": "ct:2", "name": "Bob", "phone": None, "email": "",
-                   "tax_id": "", "credit_limit": None, "contact_type": "customer"}
+                   "credit_limit": None, "contact_type": "customer"}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_contact", new=AsyncMock(return_value=contact)),
@@ -1664,6 +1664,113 @@ class TestCRMPage:
         ):
             r = await ui_client.get("/contacts/ct:2")
         assert b"--" in r.content
+
+
+_NIF_PACK = {"identity_schemes": [{"scheme": "es-nif", "label": "NIF", "default": True}]}
+_TAX_ROWS = [{"scheme": "es-nif", "number": "1234", "label": "", "valid_from": None},
+             {"scheme": "other", "number": "VAT-9", "label": "EU", "valid_from": "2026-11-01"}]
+_TAX_CONTACT = {"entity_id": "ct:7", "name": "Cliente", "contact_type": "customer", "tax_ids": _TAX_ROWS,
+                "tax_id_messages": ["A NIF is 8 digits and a letter", None]}
+
+
+class TestContactTaxNumbers:
+    """The tax numbers section: one click-to-edit row per dated number; each save sends the whole
+    list with the fingerprint of the list shown, and the section comes back whole."""
+
+    @staticmethod
+    def _mocks(contact=None, patched=None):
+        return (
+            patch("ui.api_client.get_contact", new=AsyncMock(return_value=contact or _TAX_CONTACT)),
+            patch("ui.api_client.get_company", new=AsyncMock(return_value={"settings": {}})),
+            patch("ui.api_client.patch_contact", new=patched or AsyncMock(return_value={})),
+            patch("ui.routes.contacts.applied_pack", return_value=_NIF_PACK),
+            patch("celerp.localization.identity.applied_pack", return_value=_NIF_PACK),
+        )
+
+    @pytest.mark.asyncio
+    async def test_contact_page_lists_numbers_with_check_message(self, ui_client):
+        from celerp.localization.taxcodes import list_fingerprint
+        ui_client.cookies.update(_authed())
+        m = self._mocks()
+        with m[0], m[1], m[2], m[3], m[4], patch("ui.api_client.list_contact_docs",
+                                                 new=AsyncMock(return_value={"items": [], "total": 0})):
+            r = await ui_client.get("/contacts/ct:7")
+        body = r.text
+        assert r.status_code == 200
+        assert 'id="tax-ids-section"' in body and "Tax numbers" in body
+        assert "A NIF is 8 digits and a letter" in body and "VAT-9" in body
+        assert ">NIF<" in body and ">Other<" in body
+        assert f'value="{list_fingerprint(_TAX_ROWS)}"' in body
+        assert 'hx-get="/contacts/ct:7/tax-ids/1/valid_from/edit"' in body
+        assert "/field/tax_id/edit" not in body
+
+    @pytest.mark.asyncio
+    async def test_edit_sends_whole_list_with_fingerprint(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.patch("/contacts/ct:7/tax-ids/1/label", data={"value": "EU VAT", "fingerprint": "fp1"})
+        assert r.status_code == 200
+        assert r.headers["HX-Retarget"] == "#tax-ids-section" and r.headers["HX-Reswap"] == "outerHTML"
+        change = patched.await_args.args[2]["tax_ids"]
+        assert change["old_fingerprint"] == "fp1" and change["old"] == _TAX_ROWS
+        assert change["new"] == [_TAX_ROWS[0], {**_TAX_ROWS[1], "label": "EU VAT"}]
+
+    @pytest.mark.asyncio
+    async def test_cleared_valid_from_saves_as_no_date(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            await ui_client.patch("/contacts/ct:7/tax-ids/1/valid_from", data={"value": "", "fingerprint": "fp"})
+        assert patched.await_args.args[2]["tax_ids"]["new"][1]["valid_from"] is None
+
+    @pytest.mark.asyncio
+    async def test_add_opens_number_editor_and_saves_default_kind(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            opened = await ui_client.get("/contacts/ct:7/tax-ids/_section?adding=1")
+            dropped = await ui_client.get("/contacts/ct:7/tax-ids/2/number/display")
+            await ui_client.patch("/contacts/ct:7/tax-ids/2/number", data={"value": "B1234567X", "fingerprint": "fp"})
+        assert 'hx-patch="/contacts/ct:7/tax-ids/2/number"' in opened.text
+        assert "Add tax number" not in opened.text
+        # Escape on the new row gives the section back without it.
+        assert dropped.headers["HX-Retarget"] == "#tax-ids-section"
+        assert "/tax-ids/2/number" not in dropped.text and "Add tax number" in dropped.text
+        assert patched.await_args.args[2]["tax_ids"]["new"][2] == {
+            "scheme": "es-nif", "number": "B1234567X", "label": "", "valid_from": None}
+
+    @pytest.mark.asyncio
+    async def test_remove_drops_the_row(self, ui_client):
+        patched = AsyncMock(return_value={})
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            await ui_client.post("/contacts/ct:7/tax-ids/0/remove", data={"fingerprint": "fp"})
+        assert patched.await_args.args[2]["tax_ids"]["new"] == [_TAX_ROWS[1]]
+
+    @pytest.mark.asyncio
+    async def test_refused_save_keeps_section_and_shows_reason(self, ui_client):
+        from ui.api_client import APIError
+        patched = AsyncMock(side_effect=APIError(409, "Someone changed these tax numbers since you opened them"))
+        ui_client.cookies.update(_authed())
+        m = self._mocks(patched=patched)
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.patch("/contacts/ct:7/tax-ids/0/number", data={"value": "X", "fingerprint": "old"})
+        assert r.headers["HX-Retarget"] == "#tax-ids-section"
+        assert "Someone changed these tax numbers" in r.headers["HX-Trigger"]
+        assert re.search(r">\s*1234\s*<", r.text)
+
+    @pytest.mark.asyncio
+    async def test_no_numbers_shows_dashes(self, ui_client):
+        ui_client.cookies.update(_authed())
+        m = self._mocks(contact={"entity_id": "ct:8", "name": "Bob", "contact_type": "customer"})
+        with m[0], m[1], m[2], m[3], m[4]:
+            r = await ui_client.get("/contacts/ct:8/tax-ids/_section")
+        assert r.text.count("--") >= 4 and "Add tax number" in r.text
 
 
 class TestDocsPage:
@@ -4260,7 +4367,7 @@ class TestSortableColumns:
 
     @pytest.mark.asyncio
     async def test_crm_table_has_sort_links(self, ui_client):
-        contacts = [{"entity_id": "c:1", "name": "Acme", "phone": "1", "email": "a@a.example", "tax_id": "", "credit_limit": 1000, "contact_type": "customer"}]
+        contacts = [{"entity_id": "c:1", "name": "Acme", "phone": "1", "email": "a@a.example", "credit_limit": 1000, "contact_type": "customer"}]
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": contacts, "total": len(contacts)})),
@@ -15660,7 +15767,7 @@ class TestPriceLists:
     async def test_contact_detail_shows_price_list(self, ui_client):
         """Contact detail page includes a Price List field."""
         contact = {"entity_id": "c:1", "name": "Acme", "email": "", "phone": "", "address": "",
-                    "tax_id": "", "credit_limit": 0, "payment_terms": "", "contact_type": "customer",
+                    "credit_limit": 0, "payment_terms": "", "contact_type": "customer",
                     "price_list": "Wholesale", "tags": []}
         ui_client.cookies.update(_authed())
         with (
