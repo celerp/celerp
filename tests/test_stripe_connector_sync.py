@@ -985,10 +985,12 @@ def _settled_kinds():
     return sorted(k for k, rule in connector._LIVENESS.items() if rule == connector._SETTLED)
 
 
+@pytest.mark.parametrize("listed", [True, False], ids=["listed_again", "past_the_watermark"])
 @pytest.mark.parametrize("kind", _settled_kinds())
-async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(stripe_company, kind):
+async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(stripe_company, kind, listed):
     """Every carried kind that asks a person to settle an invoice in Celerp: once the Celerp
-    invoice is paid, the next run drops it without asking the relay anything about it."""
+    invoice is paid, the next run drops it without asking the relay anything about it, whether
+    Stripe lists the invoice again or the run reads only what changed since its watermark."""
     from celerp.accounting_roles import refusal
     from celerp.connectors.base import ConnectorContext
     from celerp.connectors.stripe import StripeConnector
@@ -1007,8 +1009,9 @@ async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(strip
     assert r.status_code < 300, r.text
     co.relay.requests.clear()
     carried = [{"id": "in_outside", "label": "EX-0301", "reason": refusal(kind, "listed")}]
+    since = None if listed else datetime.now(timezone.utc)
     result = await StripeConnector().sync_orders(ConnectorContext(company_id=co.cid, access_token=""),
-                                                 attention=carried)
+                                                 since=since, attention=carried)
     assert result.ok and not [a for a in result.attention if a["id"] == "in_outside"], result.attention
     assert not [q for q in co.relay.requests if "in_outside" in str(q.url) or q.url.path.endswith("/adopt")]
 
