@@ -24,7 +24,7 @@ from decimal import Decimal
 from functools import lru_cache
 
 from celerp.services.money import CURRENCY_DP
-from shipped_sources import APP_ROOTS, shipped_sources
+from shipped_sources import APP_ROOTS, MODULE_ROOT, shipped_sources
 
 # What money.py hands back as an exact money figure: a value worked out from one of these is
 # money in Decimal until it leaves through an exit.
@@ -194,7 +194,7 @@ def _decimal_names(scope: ast.AST, inherited: frozenset[str] = frozenset()) -> s
     while True:
         before = len(names)
         for n in _own_nodes(scope):
-            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None \
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and n.value is not None \
                     and _is_decimal(n.value, names):
                 for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
                     names |= _targets(target)
@@ -353,16 +353,21 @@ def _float_zero(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and type(node.value) is float
 
 
+def _bindings(scope: ast.AST):
+    """(target, value) of every plain binding of a scope (``=``, an annotated ``=``, ``:=``), a tuple
+    unpacked from a tuple paired element by element (``a, b = x, y``)."""
+    for n in _own_nodes(scope):
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+            for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(target, ast.Tuple) and isinstance(n.value, ast.Tuple) and len(target.elts) == len(n.value.elts):
+                    yield from zip(target.elts, n.value.elts)
+                else:
+                    yield target, n.value
+
+
 def _bound(scope: ast.AST, kind) -> set[str]:
     """Names a scope binds to a value of ``kind`` (``lines = []``, ``entries, bases = [], []``)."""
-    names: set[str] = set()
-    for n in _own_nodes(scope):
-        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-            for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                pairs = zip(target.elts, n.value.elts) if isinstance(target, ast.Tuple) and isinstance(n.value, ast.Tuple) \
-                    else [(target, n.value)]
-                names |= {t.id for t, v in pairs if isinstance(t, ast.Name) and kind(v)}
-    return names
+    return {t.id for t, v in _bindings(scope) if isinstance(t, ast.Name) and kind(v)}
 
 
 def _keyed_add(node: ast.AST) -> tuple[ast.AST, ast.AST, bool] | None:
@@ -408,7 +413,7 @@ def _field_arithmetic(node: ast.AST, held: set[int]) -> bool:
 
 
 # What turns an amount into the text a screen, a printed page, an export or an input shows.
-_SHOWN = {"fmt_money", "_fmt_money", "money_display", "money_text", "input_money", "totals_chips", "csv_amount"}
+_SHOWN = frozenset({"fmt_money", "_fmt_money", "money_display", "money_text", "input_money", "totals_chips", "csv_amount"})
 
 
 def _float_read(node: ast.AST, floats: set[str]) -> bool:
@@ -420,51 +425,146 @@ def _float_read(node: ast.AST, floats: set[str]) -> bool:
 
 
 def _float_names(scope: ast.AST, inherited: frozenset[str]) -> set[str]:
-    """Names a scope binds to a float of an amount, with those of the scopes around it."""
+    """Names a scope binds to a float of an amount, with those of the scopes around it: a dict
+    holding one is bound too, so the float is followed through a key it is kept under."""
     names = set(inherited)
     while True:
         before = len(names)
-        for n in _own_nodes(scope):
-            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and not _collection(n.value) \
-                    and _float_read(n.value, names):
-                for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                    names |= {t for t in _targets(target) if not _name_not_money(t)}
+        for target, value in _bindings(scope):
+            if _float_read(value, names) if not _collection(value) else \
+                    isinstance(value, ast.Dict) and any(_float_read(v, names) for v in value.values):
+                names |= {t for t in _targets(target) if not _name_not_money(t)}
         if len(names) == before:
             return names
 
 
-def _reaching(tree: ast.AST, sinks: set[str], first_only: bool = False) -> dict[str, set[int | str]]:
-    """The functions of ``tree`` that hand one of their parameters to a sink (every argument of it,
-    or only its first), directly or through another such function: name -> the positions and
-    names of those parameters."""
-    reach: dict[str, set[int | str]] = {}
+def _walked(node: ast.AST) -> list[ast.AST]:
+    """``ast.walk(node)``, walked once and kept on the node: the reach rules read it again per sink."""
+    if (out := node.__dict__.get("_walked")) is None:
+        out = node.__dict__["_walked"] = list(ast.walk(node))
+    return out
 
-    def reaches(call: ast.Call, param: str) -> bool:
+
+def _same_value(node: ast.AST) -> set[str]:
+    """The names whose own value ``node`` is, under another form: a name, either side of ``or``, either
+    branch of a choice, or the argument of a call that hands its value back (to_decimal, abs)."""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.BoolOp):
+        return set().union(*map(_same_value, node.values))
+    if isinstance(node, ast.IfExp):
+        return _same_value(node.body) | _same_value(node.orelse)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _PASS_THROUGH | _MONEY_DECIMALS:
+        return set().union(*map(_same_value, node.args))
+    return set()
+
+
+def _reaching(tree: ast.AST, sinks: set[str], first_only: bool = False,
+              seed: dict[str, set[int | str]] | None = None) -> dict[str, set[int | str]]:
+    """The functions of ``tree`` that hand one of their parameters to a sink (every argument of it,
+    or only its first), directly or through another such function (one of ``tree``'s own, or one
+    of ``seed``, those it imports): name -> the positions and names of those parameters."""
+    reach: dict[str, set[int | str]] = {name: set(params) for name, params in (seed or {}).items()}
+
+    def reaches(fn: ast.AST, call: ast.Call, param: str) -> bool:
         if _name(call) in sinks:
             args = call.args[:1] if first_only else [*call.args, *(k.value for k in call.keywords)]
         else:
             args = [a for i, a in enumerate(call.args) if i in reach[_name(call)]] \
                 + [k.value for k in call.keywords if k.arg in reach[_name(call)]]
-        return any(isinstance(v, ast.Name) and v.id == param for a in args for v in _value_nodes(a))
+        return any(isinstance(v, ast.Name) and v.id in carried(fn, param) for a in args for v in _value_nodes(a))
+
+    aliases: dict[tuple[int, str], set[str]] = {}
+
+    def carried(fn: ast.AST, param: str) -> set[str]:     # the parameter and the names fn binds to its value
+        if (key := (id(fn), param)) not in aliases:
+            names = {param}
+            while True:
+                before = len(names)
+                for target, value in _bindings(fn):
+                    if _same_value(value) & names:
+                        names |= _targets(target)
+                if len(names) == before:
+                    break
+            aliases[key] = names
+        return aliases[key]
 
     while True:
         before = sum(map(len, reach.values()))
-        for fn in ast.walk(tree):
+        for fn in _walked(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name in sinks:
                 continue
-            calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and (_name(c) in sinks or _name(c) in reach)]
+            calls = [c for c in _walked(fn) if isinstance(c, ast.Call) and (_name(c) in sinks or _name(c) in reach)]
             params = [*enumerate(fn.args.posonlyargs + fn.args.args), *((None, a) for a in fn.args.kwonlyargs)]
             for i, param in params:
-                if any(reaches(c, param.arg) for c in calls):
+                if any(reaches(fn, c, param.arg) for c in calls):
                     reach.setdefault(fn.name, set()).update({param.arg} if i is None else {i, param.arg})
         if sum(map(len, reach.values())) == before:
             return reach
 
 
+def _module_name(rel: str) -> str:
+    """The import name of an app source (a bundled module's package sits two folders down)."""
+    parts = rel.removesuffix(".py").split("/")
+    parts = (parts[2:] or parts) if parts[0] == MODULE_ROOT else parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+@lru_cache(maxsize=None)
+def _app_modules() -> dict[str, tuple[str, object]]:
+    return {_module_name(rel): (rel, path) for rel, path in shipped_sources(APP_ROOTS)}
+
+
+@lru_cache(maxsize=None)
+def _parsed(path) -> ast.AST:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+_WORKING: set[tuple[str, str]] = set()     # (module, sinks) being worked out: an import cycle
+
+
+@lru_cache(maxsize=None)
+def _module_reach(module: str, sinks: frozenset[str], first_only: bool) -> dict[str, set[int | str]]:
+    entry = _app_modules().get(module)             # money.py's own functions are the primitives
+    if entry is None or entry[0] == _MONEY_PY or (module, sinks) in _WORKING:
+        return {}
+    _WORKING.add((module, sinks))
+    try:
+        return _reach(_parsed(entry[1]), sinks, first_only)
+    finally:
+        _WORKING.discard((module, sinks))
+
+
+def _imported_reach(tree: ast.AST, sinks: frozenset[str], first_only: bool) -> dict[str, set[int | str]]:
+    """The functions ``tree`` imports from another app module that hand one of their parameters to
+    a sink, under the name ``tree`` calls them by (a module imported whole: its functions' names)."""
+    out: dict[str, set[int | str]] = {}
+    for n in _walked(tree):
+        if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            reach = _module_reach(n.module, sinks, first_only)
+            for a in n.names:
+                if f"{n.module}.{a.name}" in _app_modules():
+                    out.update(_module_reach(f"{n.module}.{a.name}", sinks, first_only))
+                elif a.name in reach:
+                    out[a.asname or a.name] = reach[a.name]
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                out.update(_module_reach(a.name, sinks, first_only))
+    return out
+
+
+def _reach(tree: ast.AST, sinks: frozenset[str], first_only: bool = False) -> dict[str, set[int | str]]:
+    """``_reaching`` through the module's own functions and those it imports, worked out once per tree."""
+    cache = tree.__dict__.setdefault("_reach", {})
+    if (sinks, first_only) not in cache:
+        cache[sinks, first_only] = _reaching(tree, sinks, first_only, _imported_reach(tree, sinks, first_only))
+    return cache[sinks, first_only]
+
+
 def _shown(tree: ast.AST) -> dict[str, set[int | str]]:
-    """The formatters (every argument shown), with the module's own functions that show one of
-    their parameters through one."""
-    return _reaching(tree, _SHOWN)
+    """The formatters (every argument shown), with the module's own functions, and those it
+    imports from another app module, that show one of their parameters through one."""
+    return _reach(tree, _SHOWN)
 
 
 def _args_to(call: ast.Call, reach: dict[str, set[int | str]]) -> list[ast.AST]:
@@ -510,7 +610,7 @@ def _request_field(node: ast.AST, params: set[str], local: dict[str, ast.AST]) -
     return isinstance(owner, ast.Name) and (owner.id in params or (owner.id in local and _request_field(local[owner.id], params, {})))
 
 
-_ROUNDERS = {"round_money", "to_stored_float"}
+_ROUNDERS = frozenset({"round_money", "to_stored_float"})
 
 
 def _request_rounded(scope: ast.AST, rounding: dict[str, set[int | str]]) -> list[ast.Call]:
@@ -538,8 +638,7 @@ def _request_rounded(scope: ast.AST, rounding: dict[str, set[int | str]]) -> lis
             and any(money_field(a) and _request_field(a, params, local) for a in handed(n))]
 
 
-def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None,
-               shared_rounding: dict[str, set[int | str]] | None = None) -> list[tuple[int, str]]:
+def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
     that scope and the scopes around it bind to money Decimals (and the functions that hand one
     back: the module's own, or ``shared``, those of the whole app)."""
@@ -547,7 +646,7 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None,
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
     held = _held(tree)
     shown = _shown(tree)
-    rounding = _reaching(tree, _ROUNDERS, first_only=True) | (shared_rounding or {})
+    rounding = _reach(tree, _ROUNDERS, first_only=True)
     todo: list[tuple[ast.AST, frozenset[str], frozenset[str]]] = [
         (tree, _money_functions(tree) if shared is None else shared, frozenset())]
     while todo:
@@ -586,16 +685,11 @@ def _declared_money(tree: ast.AST) -> set[str]:
 def app_doors() -> list[str]:
     """Every door in the app outside money.py, as "path:line rule": a money function of any module
     is followed into every other one."""
-    trees = {rel: ast.parse(path.read_text(encoding="utf-8")) for rel, path in shipped_sources(APP_ROOTS)}
+    trees = {rel: _parsed(path) for rel, path in shipped_sources(APP_ROOTS)}
     shared = frozenset().union(*(_declared_money(t) | _money_functions(t)     # money.py's own figures are
                                  for rel, t in trees.items() if rel != _MONEY_PY))  # _MONEY_DECIMALS
-    rounding: dict[str, set[int | str]] = {}               # a function of any module that rounds
-    for rel, tree in trees.items():                        # a parameter into storage
-        if rel != _MONEY_PY:
-            for name, params in _reaching(tree, _ROUNDERS, first_only=True).items():
-                rounding.setdefault(name, set()).update(params)
     return [f"{rel}:{line} {rule}" for rel, tree in trees.items() if rel != _MONEY_PY
-            for line, rule in exit_doors(tree, shared, rounding)]
+            for line, rule in exit_doors(tree, shared)]
 
 
 def test_no_money_leaves_money_py_by_another_rule():
@@ -641,6 +735,16 @@ _SCRATCH = {
         "def f(payload: TransferCreate):\n    return [round_money(s.amount, 'USD') for s in payload.allocation]\n",
     "a request amount handed to a function that rounds it":
         "def g(x, *, amount):\n    return round_money(amount, 'USD')\ndef f(payload):\n    return g(1, amount=payload.amount)\n",
+    "a float of an amount kept in a dict, then shown":
+        "def f(r, c):\n    d = {'v': to_float(r['total'])}\n    return fmt_money(d['v'], c)\n",
+    "a float of an amount unpacked from a tuple, then shown":
+        "def f(r, c):\n    a, b = to_float(r['debit']), to_float(r['credit'])\n    return fmt_money(a, c)\n",
+    "a float of an amount bound by :=, then shown":
+        "def f(r, c):\n    if (v := to_float(r['total'])):\n        return fmt_money(v, c)\n",
+    "a float of an amount shown by another module's helper":
+        "from ui.components.bank_groups import money\ndef f(r, c):\n    return money(to_float(r['balance']), c)\n",
+    "a float of an amount shown by another module's helper, renamed":
+        "from ui.components.journal import posting_money as cell\ndef f(r, c):\n    return cell(to_float(r['debit']), c)\n",
     "a request amount rounded through a name":
         "def f(body):\n    amount = body.get('amount') or 0\n    return to_stored_float(amount, 'USD')\n",
 }

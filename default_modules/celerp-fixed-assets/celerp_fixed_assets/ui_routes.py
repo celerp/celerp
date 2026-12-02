@@ -63,7 +63,7 @@ from ui.i18n import refusal_text, t
 from ui.routes.csv_import import read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
-from celerp.services.money import money_number, to_decimal, to_float
+from celerp.services.money import SIDES, money_number, to_decimal, to_float
 
 from celerp_fixed_assets.operations import DESCRIPTIVE_FIELDS, MODULE, RESPONSIBLE
 from celerp_fixed_assets.projections import OPENING_AMOUNTS
@@ -674,7 +674,7 @@ def _restated_table(years: list[dict], currency: str) -> FT:
 
 
 def _lines_table(lines: list[dict], currency: str) -> FT:
-    rows = [Tr(Td(ln.get("label") or ln["account"]), *(_posting_td(ln.get(side), currency) for side in ("debit", "credit")))
+    rows = [Tr(Td(ln.get("label") or ln["account"]), *(_posting_td(ln.get(side), currency) for side in SIDES))
             for ln in lines]
     return Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.debit")),
                           _money_th(t("fixed_assets.credit")))), Tbody(*rows), cls="data-table")

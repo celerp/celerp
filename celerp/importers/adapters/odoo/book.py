@@ -623,7 +623,7 @@ class _Reader:
         for code, target in booked.items():
             if difference := target - money_total(x.amount for x in carrying[code]):
                 if carrying[code]:
-                    carrying[code][-1].amount += difference
+                    carrying[code][-1].amount = money_total((carrying[code][-1].amount, difference))
                 elif last is not None:
                     last.taxes.append(LineTax(code, difference))
         for x in (x for ln in lines for x in ln.taxes):
@@ -640,7 +640,8 @@ class _Reader:
                     if x.code is None or book.tax_codes[x.code].rate >= 0:
                         kept.append(x)
                     else:
-                        withheld[book.tax_account_for(x.code)] -= x.amount
+                        account = book.tax_account_for(x.code)
+                        withheld[account] = money_total((withheld[account], x.amount.copy_negate()))
                 ln.taxes = kept
             total = money_total((total, money_total(withheld.values())))
             tax_total = money_total((tax_total, money_total(withheld.values())))

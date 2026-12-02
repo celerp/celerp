@@ -4468,6 +4468,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_class_cell',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_classes_card x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_money_td',
+           'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_posting_td',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_money_th',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_readings_card x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_tax_pools_table x2',
