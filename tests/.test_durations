@@ -33246,5 +33246,10 @@
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[celerp/modules/importer.py:install_from_zip-install_from_zip]": 0.019218782195821404,
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[celerp/services/company_backup.py:read_backup-read_backup]": 0.01594954077154398,
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[default_modules/celerp-inventory/celerp_inventory/routes_attachments.py:bulk_attach_files-files/bulk]": 0.36347986315377057,
-    "tests/test_embedded_pg_manager.py::test_a_data_folder_is_held_by_the_rule_electron_shares[base is a link to a folder that is missing (a disk not mounted)]": 0.06855286797508597
+    "tests/test_embedded_pg_manager.py::test_a_data_folder_is_held_by_the_rule_electron_shares[base is a link to a folder that is missing (a disk not mounted)]": 0.06855286797508597,
+    "tests/test_embedded_pg_manager.py::test_a_command_on_an_unreadable_database_folder_says_what_to_check": 0.0851131381932646,
+    "tests/test_embedded_pg_manager.py::test_embedded_mode_is_unavailable_when_its_package_cannot_be_imported": 0.006017185980454087,
+    "tests/test_import_archive_bound.py::test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing": 0.0060160409193485975,
+    "tests/test_import_xero_snapshot.py::test_xero_refund_listed_before_any_invoice_payment_is_read_the_same": 0.714202944887802,
+    "tests/test_migration_scan_store.py::test_a_scan_belongs_to_the_company_it_was_started_in": 0.019702297868207097
 }
