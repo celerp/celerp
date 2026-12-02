@@ -32737,5 +32737,11 @@
     "tests/test_stripe_connector_sync.py::test_stripe_payment_import_waits_for_a_system_recovery[local_restore]": 0.6892538559623063,
     "tests/test_stripe_connector_sync.py::test_stripe_payment_import_waits_for_a_system_recovery[relay_generation_stale]": 0.6916426979005337,
     "tests/test_stripe_connector_sync.py::test_stripe_payment_import_waits_for_a_system_recovery[relay_recovery_pending]": 0.7212406019680202,
-    "tests/test_stripe_connector_sync.py::test_unlinked_payments_follow_the_relay_cursor_past_empty_pages": 0.5064096050336957
+    "tests/test_stripe_connector_sync.py::test_unlinked_payments_follow_the_relay_cursor_past_empty_pages": 0.5064096050336957,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_a_lost_answer_leaves_one_side_billing_or_lists_it[hand_back]": 3.7904783932026476,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_a_lost_answer_leaves_one_side_billing_or_lists_it[take_over]": 2.3863339037634432,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_a_retry_after_an_undone_takeover_is_refused_and_the_page_offers_a_new_preview": 2.1852884250693023,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_stripe_billing_resumed_in_stripe_after_a_takeover_is_listed": 2.0938140691723675,
+    "default_modules/celerp-subscriptions/tests/test_stripe_subscriptions.py::test_takeover_asks_stripe_as_the_company_under_the_current_generation": 1.3302701697684824,
+    "tests/test_stripe_connector_sync.py::test_an_unlinked_payment_the_books_refused_is_imported_once_they_take_it": 1.0481910747475922
 }
