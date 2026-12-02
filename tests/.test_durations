@@ -32844,5 +32844,10 @@
     "tests/test_first_sync_requests.py::test_a_later_opening_date_never_moves_an_imported_connections_boundary[imported_from0-upgrade-stripe]": 0.38101398828439415,
     "tests/test_first_sync_requests.py::test_a_later_opening_date_never_moves_an_imported_connections_boundary[imported_from0-upgrade-woocommerce]": 0.22881461610086262,
     "tests/test_first_sync_requests.py::test_a_later_opening_date_never_moves_an_imported_connections_boundary[imported_from0-upgrade-xero]": 0.24369094078429043,
-    "tests/test_first_sync_requests.py::test_the_date_importers_are_the_connectors_that_filter_orders_by_date": 0.004583974834531546
+    "tests/test_first_sync_requests.py::test_the_date_importers_are_the_connectors_that_filter_orders_by_date": 0.004583974834531546,
+    "tests/test_connector_deferred_pacing.py::test_a_queued_outbound_identity_stopped_before_its_work_is_paced[account_shared]": 0.4959170431829989,
+    "tests/test_connector_deferred_pacing.py::test_an_abandoned_first_sync_stopped_before_its_work_is_paced[account_shared]": 0.2768540608230978,
+    "tests/test_connector_rerun_pacing.py::test_a_delivery_not_run_is_tried_again_only_after_its_retry_time[account_shared]": 0.1847265399992466,
+    "tests/test_connector_rerun_pacing.py::test_the_sweeper_tries_a_refused_rerun_once_per_retry_time[account_shared]": 0.24067183304578066,
+    "tests/test_ui/test_first_sync_preview.py::test_every_refusal_reads_as_its_own_sentence_on_the_card_never_as_its_code[account_shared]": 0.009222154039889574
 }
