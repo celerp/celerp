@@ -1392,6 +1392,42 @@ async def get_taxes(token: str) -> list[dict]:
         return _raise(await c.get("/companies/me/taxes")).json()
 
 
+def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
+    return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
+
+
+async def tax_returns(token: str, params: dict) -> dict:
+    """GET /tax-returns: the company's return types, its prepared or filed returns (filtered
+    by ``params``) and any module that could not list its types."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/tax-returns", params=params)).json()
+
+
+async def tax_return_periods(token: str, rtype: str) -> list[dict]:
+    """GET /tax-returns/{type}/periods: the module's periods of a return type, newest first."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(f"/tax-returns/{_segment(rtype)}/periods")).json()["periods"]
+
+
+async def tax_return(token: str, rtype: str, period: str, box: str | None = None) -> dict:
+    """GET one tax return's figures, or one box's lines with ``box``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get(_tax_return_path(rtype, period), params={"box": box} if box else {})).json()
+
+
+async def tax_return_action(token: str, rtype: str, period: str, action: str, body: dict | None = None) -> dict:
+    """POST a tax return action (prepare, file, amend, lines/classify, lines/exclude,
+    lines/unmark); the answer is the return as it stands after it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(_tax_return_path(rtype, period, action), json=body)).json()
+
+
+async def tax_return_export(token: str, rtype: str, period: str) -> httpx.Response:
+    """POST .../export: the module's file of the return as the API sent it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(_tax_return_path(rtype, period, "export")))
+
+
 async def patch_taxes(token: str, taxes: list[dict], fingerprint: str) -> dict:
     """Save the whole list, edited from the list whose list_fingerprint is ``fingerprint``."""
     async with _api_client(token) as c:

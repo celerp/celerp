@@ -213,7 +213,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, monkeypatch):  
         expect(tab.get_by_text(prev).first).to_be_visible()
         tab.goto(f"{ui_server}/reports/tax-returns/{RTYPE}/{prev}", wait_until="domcontentloaded")
         tab.get_by_role("button", name="Prepare").click()
-        expect(tab.get_by_text(d["old"]).first).to_be_visible()
+        expect(tab.get_by_text(d["old"].removeprefix("doc:")).first).to_be_visible()
         expect(tab.get_by_role("button", name="Classify").first).to_be_visible()
     finally:
         ctx.close()
