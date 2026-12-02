@@ -13,18 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from l10n_compliance_support import COUNTRY_MODULE, admit
+from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, contact, doc, finalized, line
 
 REPO = Path(__file__).resolve().parent.parent
 PACKS = REPO / "tests" / "fixtures" / "l10n" / "packs"
 B_BLOCKS = ("identity_schemes", "subdivisions", "subdivision_rules", "fields", "legal")
 NUMBER = "123456789"
-
-
-@pytest.fixture
-def zz_modules(monkeypatch):
-    yield from admit(monkeypatch, *COUNTRY_MODULE.values())
 
 
 async def _zz_company(client, session, country: str = "zzPH") -> dict:

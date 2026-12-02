@@ -9,7 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from l10n_b_support import pdf_text, ui, zz_company
-from l10n_compliance_support import admit
+from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, contact, doc, finalized, get, line, ok
 from test_l10n_document_output import _language_contact
 from test_migration_lifecycle import _member_token
@@ -158,7 +158,7 @@ async def test_viewer_document_language_print_and_ubl(client, session):
         assert r.status_code == 403, r.text
 
 
-async def test_ubl_cii_roundtrip_en16931(client, session, monkeypatch):
+async def test_ubl_cii_roundtrip_en16931(client, session, zz_modules):
     from celerp.exchange import cii
     from celerp.exchange import ubl as ubl_io
 
@@ -179,11 +179,10 @@ async def test_ubl_cii_roundtrip_en16931(client, session, monkeypatch):
         assert len(model.lines) == 2
 
     # A profile serializer adds its rules over the UBL writer.
-    with admit(monkeypatch, "celerp_l10n_zzph"):
-        r = await _download(client, auth, issued["id"], "ubl", profile="zz-peppol")
-        assert r.status_code == 200 and b"urn:zz:peppol:3.0" in r.content, r.text
-        r = await _download(client, auth, issued["id"], "ubl", profile="nobody")
-        assert r.status_code == 422 and "nobody" in r.text, r.text
+    r = await _download(client, auth, issued["id"], "ubl", profile="zz-peppol")
+    assert r.status_code == 200 and b"urn:zz:peppol:3.0" in r.content, r.text
+    r = await _download(client, auth, issued["id"], "ubl", profile="nobody")
+    assert r.status_code == 422 and "nobody" in r.text, r.text
 
     # S8 refusals: a draft, a type the exchange does not carry, another company's document.
     draft = await doc(client, auth, "invoice", [line(10.0)], contact_id=cid)

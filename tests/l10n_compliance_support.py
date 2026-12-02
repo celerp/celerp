@@ -7,6 +7,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 MODULES = Path(__file__).resolve().parent / "fixtures" / "l10n" / "modules"
 COUNTRY_MODULE = {"zzPH": "celerp_l10n_zzph", "zzES": "celerp_l10n_zzes", "zzET": "celerp_l10n_zzet"}
 
@@ -34,3 +36,9 @@ def admit(monkeypatch, *names: str, handlers: dict[tuple[str, str], str] | None 
     yield [MODULES / name for name in names]
     for name in names:
         slots.unregister_module(name)
+
+
+@pytest.fixture
+def zz_modules(monkeypatch):
+    """Every fixture country module admitted for the test."""
+    yield from admit(monkeypatch, *COUNTRY_MODULE.values())
