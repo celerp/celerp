@@ -743,9 +743,9 @@ def _income_lines(settings: dict, allocations: dict | None, incomes: dict[str, s
         if index in incomes and code != default:
             own[code] = own.get(code, _Dec(0)) + to_decimal(share["base"])
     rest = to_decimal(revenue) - money_total(own.values())
-    lines = [_line(default, R.SALES_REVENUE, credit=to_stored_float(rest))] if rest else []
-    return lines + [_line(code, R.DEFERRED_REVENUE, credit=to_stored_float(amount)) if code == deferred
-                    else _revenue_line(settings, code, credit=to_stored_float(amount)) for code, amount in own.items()]
+    lines = [_line(default, R.SALES_REVENUE, credit=rest)] if rest else []
+    return lines + [_line(code, R.DEFERRED_REVENUE, credit=amount) if code == deferred
+                    else _revenue_line(settings, code, credit=amount) for code, amount in own.items()]
 
 
 async def _gift_lines(session, company_id, doc: dict, settings: dict) -> set[int]:
@@ -1193,8 +1193,8 @@ async def _restate_receivable(session, *, company_id, user_id, doc_id: str, sett
     receivable. Posts nothing when ``gap`` is 0."""
     if not gap:
         return
-    entries = [_origin_line(settings, ar, R.RECEIVABLE, debit=to_stored_float(max(gap, _Dec(0))),
-                            credit=to_stored_float(max(-gap, _Dec(0))))]
+    entries = [_origin_line(settings, ar, R.RECEIVABLE, debit=max(gap, _Dec(0)),
+                            credit=max(-gap, _Dec(0)))]
     entries = await _with_fx_difference(session, company_id, entries)
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=je_id, record_id=doc_id,
@@ -2042,8 +2042,8 @@ async def create_for_imported_document(
     """
     suffix = suffix or _IMPORTED_DOC_SUFFIX[doc_type]
     gap = money_total(e.get("debit") for e in entries) - money_total(e.get("credit") for e in entries)
-    party = {"account": party_account, "debit": to_stored_float(max(-gap, _Dec(0))),
-             "credit": to_stored_float(max(gap, _Dec(0)))}
+    party = {"account": party_account, "debit": max(-gap, _Dec(0)),
+             "credit": max(gap, _Dec(0))}
     if contact_id:
         party["contact"] = contact_id
     je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}.get(suffix, f"imported.{suffix}")
@@ -2157,7 +2157,7 @@ def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], 
     to ``by_account`` so the lines sum to ``total`` exactly."""
     codes = sorted(code for code, v in by_account.items() if v > 0)
     shares = allocate_pro_rata(total, [to_decimal(by_account[c]) for c in codes], currency)
-    return [_lot_line(settings, code, debit=to_stored_float(share) if debit else 0.0,
+    return [_lot_line(settings, code, debit=share if debit else 0.0,
                       credit=0.0 if debit else to_stored_float(share))
             for code, share in zip(codes, shares) if share]
 
@@ -2242,7 +2242,7 @@ async def create_for_landed_capitalisation(
         held = _Dec(0)
     acc = await resolve_many(session, company_id, list(spent)) if spent else {}
     entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
-               *(_line(acc[role], role, debit=to_stored_float(amount)) for role, amount in sorted(spent.items())),
+               *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items())),
                *await _clearing_lines(session, company_id, doc_id, settings, credits, currency, debit=False)]
     await _emit_auto_posted_je(
         session,
@@ -2391,7 +2391,7 @@ def _return_difference(gain: _Dec, difference: _Dec, shrinkage: _Dec = _Dec(0)) 
 
 
 def _return_difference_lines(acc: dict, held: dict[AccountRole, _Dec]) -> list[dict]:
-    return [_line(acc[role], role, debit=to_stored_float(max(amt, _Dec(0))), credit=to_stored_float(max(-amt, _Dec(0))))
+    return [_line(acc[role], role, debit=max(amt, _Dec(0)), credit=max(-amt, _Dec(0)))
             for role, amt in held.items() if amt]
 
 
@@ -2460,7 +2460,7 @@ async def create_for_supplier_return(
             ts=day,
             entries=[
                 *_return_difference_lines(acc, held),
-                *(_goods_line(key, credit=to_stored_float(max(c, _Dec(0))), debit=to_stored_float(max(-c, _Dec(0))))
+                *(_goods_line(key, credit=max(c, _Dec(0)), debit=max(-c, _Dec(0)))
                   for key, c in revalued.items()),
             ],
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
@@ -2493,10 +2493,10 @@ async def create_for_supplier_return(
         acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE]),
                                                        *([R.TAX_INPUT] if tax_d else []),
                                                        *(role for role, amt in settled.items() if amt)])
-        ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=to_stored_float(payable_d)) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, debit=to_stored_float(payable_d)))
-        goods_lines = [_line(acc[k], k, credit=to_stored_float(amt)) if isinstance(k, AccountRole)
-                       else _lot_line(settings, k, credit=to_stored_float(amt))
+        ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=payable_d) if ap
+                   else _line(acc[R.PAYABLE], R.PAYABLE, debit=payable_d))
+        goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
+                       else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
         await _emit_auto_posted_je(
             session,
@@ -2509,16 +2509,16 @@ async def create_for_supplier_return(
             ts=day,
             entries=await _with_fx_difference(session, company_id, [
                 ap_line, *goods_lines, *_return_difference_lines(acc, settled),
-                *([_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=to_stored_float(tax_d))] if tax_d else [])]),
+                *([_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=tax_d)] if tax_d else [])]),
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     landed = {code: round_money(v, currency) for code, v in sorted(landed_by_account.items())}
     landed_total = money_total(landed.values())
     if any(landed.values()):
         acc = await resolve_many(session, company_id, [R.STOCK_SHRINKAGE])
-        entries = [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=to_stored_float(max(landed_total, _Dec(0))),
-                            credit=to_stored_float(max(-landed_total, _Dec(0))))] if landed_total else []),
-                   *(_lot_line(settings, code, debit=to_stored_float(max(-v, _Dec(0))), credit=to_stored_float(max(v, _Dec(0))))
+        entries = [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=max(landed_total, _Dec(0)),
+                            credit=max(-landed_total, _Dec(0)))] if landed_total else []),
+                   *(_lot_line(settings, code, debit=max(-v, _Dec(0)), credit=max(v, _Dec(0)))
                      for code, v in landed.items() if v)]
         await _emit_auto_posted_je(
             session,
@@ -2565,7 +2565,7 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     if not back or payable is None:
         return
     total = money_total(back.values())
-    ap = {**payable, "debit": to_stored_float(max(-total, _Dec(0))), "credit": to_stored_float(max(total, _Dec(0)))}
+    ap = {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))}
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2575,7 +2575,7 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         idem_posted=je_idempotency_key(doc_id, f"items.returned.bill:{revert_count}", "p"),
         memo=f"Auto JE for {doc_id} tax and exchange difference of its returns, reversed with the bill",
         ts=await entry_day(session, company_id),
-        entries=[*(_line(code, role, debit=to_stored_float(max(v, _Dec(0))), credit=to_stored_float(max(-v, _Dec(0))))
+        entries=[*(_line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0)))
                    for (code, role), v in sorted(back.items())), ap],
         metadata_={"trigger": "doc.reverted_to_draft", "doc_id": doc_id},
     )
@@ -2675,7 +2675,7 @@ async def create_for_receipt_undone(
         memo=f"Auto JE for {doc_id} goods received undone",
         ts=await entry_day(session, company_id),
         entries=[*(_bill_debit_line(acc, t, to_stored_float(a)) for t, a in debits.items()),
-                 *(_lot_line(settings, c, credit=to_stored_float(a)) for c, a in credits.items())],
+                 *(_lot_line(settings, c, credit=a) for c, a in credits.items())],
         metadata_={"trigger": "doc.receive_undone", "doc_id": doc_id},
     )
 
@@ -2804,7 +2804,7 @@ async def create_for_bill_conversion(
         for key, amount in booked.items():
             net[key] = net.get(key, _Dec(0)) - amount
         entries = [{"account": acct, "account_roles": list(roles),
-                    "debit": to_stored_float(max(v, _Dec(0))), "credit": to_stored_float(max(-v, _Dec(0))),
+                    "debit": max(v, _Dec(0)), "credit": max(-v, _Dec(0)),
                     **({"source_lines": sorted(source_lines[key])} if key in source_lines else {}),
                     **({"fund_id": fund} if fund else {})}
                    for key, v in net.items() if v for acct, roles, fund in [key]]
@@ -2970,12 +2970,12 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
             amount = round_money(d * received_fraction(s), base_currency) if stock else _Dec(0)
             if amount:
                 in_stock += amount
-                e = {**e, "debit": to_stored_float(d - amount)}
+                e = {**e, "debit": d - amount}
             if to_decimal(e["debit"]):
                 held.append((e, s, basis))
         if in_stock:
             held.append((_line(await resolve(session, company_id, R.RETAINED_EARNINGS), R.RETAINED_EARNINGS,
-                               debit=to_stored_float(in_stock)), None, None))
+                               debit=in_stock), None, None))
         return [*held, (entries[-1], None, CONTROL)]
     carried = []
     for e, s, d, basis in zip(entries, sources, debits, bases):
@@ -3709,10 +3709,10 @@ async def create_for_merge_reclassification(
     total = money_total(reclass.moves.values())
     lines = []
     if total != 0:
-        lines.append(_lot_line(settings, reclass.destination, debit=to_stored_float(max(total, _Dec(0))),
-                               credit=to_stored_float(max(-total, _Dec(0)))))
+        lines.append(_lot_line(settings, reclass.destination, debit=max(total, _Dec(0)),
+                               credit=max(-total, _Dec(0))))
     for code, a in reclass.moves.items():
-        lines.append(_lot_line(settings, code, debit=to_stored_float(max(-a, _Dec(0))), credit=to_stored_float(max(a, _Dec(0)))))
+        lines.append(_lot_line(settings, code, debit=max(-a, _Dec(0)), credit=max(a, _Dec(0))))
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=merge_reclass_je_id(merged_id), record_id=None,
         idem_create=je_idempotency_key(merged_id, "item.merged.reclass", "c"),
@@ -5343,13 +5343,13 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     shrinkage = total
     if sent_back is not None and total > 0:
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
-    entries = [*(_lot_line(settings, code, debit=to_stored_float(max(v, _Dec(0))),
-                           credit=to_stored_float(max(-v, _Dec(0)))) for code, v in left.items())]
+    entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
+                           credit=max(-v, _Dec(0))) for code, v in left.items())]
     for role, amount in ((R.STOCK_SHRINKAGE, shrinkage), (R.COGS, total - shrinkage)):
         if amount:
             entries.append(_line(await resolve(session, company_id, role), role,
-                                 debit=to_stored_float(max(-amount, _Dec(0))),
-                                 credit=to_stored_float(max(amount, _Dec(0)))))
+                                 debit=max(-amount, _Dec(0)),
+                                 credit=max(amount, _Dec(0))))
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -5497,13 +5497,13 @@ async def create_for_audit_adjustment(
     settings = await current_settings(session, company_id)
     entries: list[dict] = []
     if shrink_d > 0:
-        entries.append(_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=to_stored_float(shrink_d)))
-        entries += [_lot_line(settings, code, credit=to_stored_float(a))
+        entries.append(_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=shrink_d))
+        entries += [_lot_line(settings, code, credit=a)
                     for code, a in lost.items() if a]
     if over_d > 0:
-        entries += [_lot_line(settings, code, debit=to_stored_float(a))
+        entries += [_lot_line(settings, code, debit=a)
                     for code, a in gained.items() if a]
-        entries.append(_line(acc[R.STOCK_GAIN], R.STOCK_GAIN, credit=to_stored_float(over_d)))
+        entries.append(_line(acc[R.STOCK_GAIN], R.STOCK_GAIN, credit=over_d))
     await create_for_line_adjustment(
         session, company_id=company_id, user_id=user_id, list_id=list_id,
         kind="audit", entries=entries, cycle=cycle, recorded=recorded,
@@ -5683,7 +5683,7 @@ async def book_opening_inventory(
         idem_posted=f"opening-inv:{company_id}:p:{version}",
         memo="Opening inventory balance (pre-system stock)",
         entries=[
-            *(_line(code, R.INVENTORY_OPENING, debit=to_stored_float(v)) for code, v in sorted(split.items())),
+            *(_line(code, R.INVENTORY_OPENING, debit=v) for code, v in sorted(split.items())),
             _line(acc[R.RETAINED_EARNINGS], R.RETAINED_EARNINGS, credit=needed),
         ],
         metadata_={"trigger": "opening_inventory.auto"},

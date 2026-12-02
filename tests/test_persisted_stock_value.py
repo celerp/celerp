@@ -65,3 +65,29 @@ async def test_cost_edit_count_split_and_transform_keep_each_account_equal_to_it
         "child_quantity": 2, "child_cost_total": 0.005})
     assert r.status_code == 200, r.text
     await assert_settled(client, session, auth)
+
+
+async def test_a_count_writes_off_lots_whose_total_a_float_cannot_hold(client, session, auth):
+    """Two lots of 450,000,000,000,000.06 counted to zero post shrinkage of exactly their sum:
+    the posting step writes the total as the parts a stored float keeps, as fulfilment does."""
+    r = await client.post("/companies/me/locations", headers=auth["headers"], json={"name": f"PSV-{uuid.uuid4().hex[:6]}", "type": "warehouse"})
+    assert r.status_code == 200, r.text
+    loc = r.json()["id"]
+    lots = []
+    for _ in range(2):
+        r = await client.post("/items", headers=auth["headers"], json={
+            "sku": f"PSV-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece",
+            "status": "available", "cost_total": "450000000000000.06", "location_id": loc})
+        assert r.status_code == 200, r.text
+        lots.append(r.json()["id"])
+    r = await client.post("/lists/audit", headers=auth["headers"], json={"location_id": loc})
+    assert r.status_code == 200, r.text
+    audit = r.json()["id"]
+    assert (await client.post(f"/lists/{audit}/finalize", headers=auth["headers"])).status_code == 200
+    for lot in lots:
+        r = await client.patch(f"/lists/{audit}/line/{lot}", headers=auth["headers"], json={"counted_qty": 0})
+        assert r.status_code == 200, r.text
+    r = await client.post(f"/lists/{audit}/adjust", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert r.json()["shrinkage_value"] == "900000000000000.12"
+    await assert_settled(client, session, auth)
