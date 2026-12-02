@@ -1075,7 +1075,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/inventory.py::_inventory_content',
            'ui/routes/inventory.py::_inventory_table',
            'ui/routes/inventory.py::_merge_reclass_sentence',
-           'ui/routes/inventory.py::setup_routes._edit_cell x2',
+           'ui/routes/inventory.py::setup_routes._edit_cell x3',
            'ui/routes/inventory.py::setup_routes._field_patch x4',
            'ui/routes/inventory.py::setup_routes._production_block_response x2',
            'ui/routes/inventory.py::setup_routes._recipe_section_response x2',

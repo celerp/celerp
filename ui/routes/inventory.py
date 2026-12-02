@@ -64,7 +64,7 @@ from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
 from celerp.services.lot_origin import is_draft
-from celerp.output.doc_print import fmt_rate, input_rate
+from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
 from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit
 from celerp.services.line_measures import FULL, proposed_sell_qty, splitting_allowed, stored_sell_qty
@@ -2564,8 +2564,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return cell
             paired = virtual_fields[field].get("paired_with", "")
             try:
-                total = to_float(item.get(paired) or 0) * float(item.get("quantity") or 0)
-                display_val = f"{total:.2f}" if total != 0 else ""
+                total = to_decimal(item.get(paired)) * to_decimal(item.get("quantity"))
+                display_val = input_money(total, company.get("currency")) if total else ""
             except (ValueError, TypeError):
                 display_val = ""
             return editable_cell(entity_id=entity_id, field=field, value=display_val,

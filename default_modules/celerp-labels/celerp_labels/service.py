@@ -403,9 +403,11 @@ def render_label_pdf(
 
                 # Resolve position: explicit x/y override auto-stack
                 if field.get("x") is not None and field.get("y") is not None:
-                    x_pt = to_float(field["x"]) * mm
+                    x_mm = float(field["x"])
+                    y_mm = float(field["y"])
+                    x_pt = x_mm * mm
                     # y in template is from top; reportlab uses bottom-origin
-                    y_pt = h_mm * mm - to_float(field["y"]) * mm - line_h
+                    y_pt = h_mm * mm - y_mm * mm - line_h
                 else:
                     x_pt = 2 * mm
                     y_pt = auto_y - line_h

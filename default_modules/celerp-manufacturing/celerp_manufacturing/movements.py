@@ -70,7 +70,7 @@ from celerp.services.lot_origin import (
     refuse_draft,
     value_moved,
 )
-from celerp.services.money import allocate_pro_rata, money_total, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import allocate_pro_rata, money_display, money_text, money_total, round_money, to_decimal, to_stored_float, to_float
 from celerp.services.record_quantities import (EPS, extra_to_receive, main_receipts, outstanding_inputs, outstanding_output,
                                                run_name, run_outputs)
 from celerp.services.units import build_unit_map, get_company_units, require_moving_fits_units, validate_line_quantity
@@ -212,9 +212,6 @@ class _Op:
     def ref(self) -> str:
         """The run as people see it, for the memos of the entries it posts."""
         return run_reference(self.order_id)
-
-    def round(self, value) -> Decimal:
-        return round_money(value, self.currency)
 
     async def emit(self, entity_id: str, entity_type: str, event_type: str, data: dict, key: str,
                    location_id=None, metadata: dict | None = None):
@@ -420,7 +417,7 @@ async def _issue(op: _Op, run: Projection, wanted: list[dict], rk: str, request:
             raise refuse(409, "insufficient_stock",
                          f"Only {max(free, 0.0):g} of {sku} is in stock and not reserved; {line['quantity']:g} is needed.",
                          sku=sku, available=max(free, 0.0), needed=line["quantity"])
-        befores[item_id] = op.round(held)
+        befores[item_id] = round_money(held, op.currency)
         if op.books and befores[item_id]:
             lot_account(s)  # stock whose inventory account is not known cannot move
 
@@ -500,12 +497,12 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         if inp is None:
             raise refuse(422, "not_an_input", f"{line['item_id']} is not a component of this run.",
                          item=line["item_id"])
-        have = float(inp.get("issued_qty") or 0)
-        if line["quantity"] > have + EPS:
+        issued_qty = float(inp.get("issued_qty") or 0)
+        if line["quantity"] > issued_qty + EPS:
             lot = await op.session.get(Projection, {"company_id": op.company_id, "entity_id": line["item_id"]})
             sku = ((lot.state or {}).get("sku") if lot is not None else None) or line["item_id"]
-            raise refuse(409, "over_return", f"Only {have:g} of {sku} was issued to this run, so no more can be "
-                         "returned.", sku=sku, issued=have)
+            raise refuse(409, "over_return", f"Only {issued_qty:g} of {sku} was issued to this run, so no more can be "
+                         "returned.", sku=sku, issued=issued_qty)
     if not wanted:
         return {"returned": [], "value": "0"}
     if float(state.get("received_qty") or 0) > EPS or state.get("receipts"):
@@ -519,9 +516,10 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         inp = inputs[line["item_id"]]
         if "issued_value" not in inp:
             raise _reconcile()
-        have, recorded = float(inp.get("issued_qty") or 0), to_decimal(inp["issued_value"])
-        values[line["item_id"]] = (recorded if line["quantity"] >= have - EPS
-                                   else op.round(recorded * to_decimal(line["quantity"]) / to_decimal(have)))
+        issued_qty, recorded = float(inp.get("issued_qty") or 0), to_decimal(inp["issued_value"])
+        values[line["item_id"]] = (recorded if line["quantity"] >= issued_qty - EPS
+                                   else round_money(recorded * to_decimal(line["quantity"]) / to_decimal(issued_qty),
+                                                    op.currency))
 
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.services import topped_up_cost
@@ -543,7 +541,7 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
                          "returned to it.",
                          sku=s.get("sku") or item_id, status=s.get("status"))
         await require_unit_precision(op.session, op.company_id, [(s, line["quantity"])])
-        befores[item_id] = None if off_books else op.round(held)
+        befores[item_id] = None if off_books else round_money(held, op.currency)
         if op.books and values[item_id]:
             lot_account(s)
 
@@ -568,13 +566,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         target = befores[item_id] + value
         # The lot takes back exactly the value issued; whether its goods cost is known
         # follows the one top-up rule (topped_up_cost).
-        known = {k: v for k, v in topped_up_cost(s, float(value)).items() if k == GOODS_COST_UNKNOWN}
+        known = {k: v for k, v in topped_up_cost(s, to_stored_float(value)).items() if k == GOODS_COST_UNKNOWN}
         await op.emit(item_id, "item", "item.quantity.adjusted",
                       {**adjusted, "cost_base": to_stored_float(target - landed, what="field.cost_total"), **known},
                       f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
         after = await op.session.get(Projection, {"company_id": op.company_id, "entity_id": item_id},
                                      populate_existing=True)
-        if op.round(held_value(after) or 0) != target:
+        if round_money(held_value(after) or 0, op.currency) != target:
             raise refuse(409, "return_value", f"{s.get('sku') or item_id} cannot take back exactly the value "
                          "it was issued at, so nothing was returned.", sku=s.get("sku") or item_id)
         if value and op.books:
@@ -643,7 +641,8 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     if extra_id is not None:
         amount = _ZERO
     else:
-        amount = wip if qty >= outstanding - EPS else op.round(wip * to_decimal(qty) / to_decimal(outstanding))
+        amount = (wip if qty >= outstanding - EPS
+                  else round_money(wip * to_decimal(qty) / to_decimal(outstanding), op.currency))
     wip_code = state.get("wip_account_code")
     if op.books:
         code = await resolve(op.session, op.company_id, AccountRole.INVENTORY_PURCHASED)
@@ -1113,7 +1112,8 @@ async def _require_untouched(op: _Op, row: Projection | None, lot_id: str, quant
     held = held_value(row) if s else None
     if (not s or await listing_record(op.session, op.company_id, lot_id) is not None or not marks or any(op.order_id not in ((d or {}).get(_ORDER_MARK), (m or {}).get(_ORDER_MARK)) for d, m in marks)
             or abs(float(s.get("quantity") or 0) - quantity) > EPS or float(s.get("reserved_quantity") or 0) > EPS
-            or s.get("status_doc_id") or not is_item_available(s) or held is None or op.round(held) != value):
+            or s.get("status_doc_id") or not is_item_available(s) or held is None
+            or round_money(held, op.currency) != value):
         sku = s.get("sku") or lot_id
         raise refuse(409, "output_changed",
                      f"{sku} has changed since this run produced it (it was sold, moved, split, adjusted, "
@@ -1629,7 +1629,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
     values: dict[str, Decimal] = {}
     for line in components:
         item_id = line.get("item_id")
-        value = op.round(to_decimal(line.get("value")))
+        value = round_money(to_decimal(line.get("value")), op.currency)
         to_stored_float(value, line.get("value"))  # a value given is stored: refused, named as given, when it cannot be
         if item_id not in needed or item_id in values or value < 0:
             label = await sku(item_id)
@@ -1672,10 +1672,10 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
             names = ", ".join(sorted(names))
             raise refuse(422, "reconcile_kept",
                          f"{names}, received from this run, cannot be re-costed (it was split, sold in part, "
-                         f"transformed, used or written off before this release) and keeps the {op.round(fixed)} it "
-                         f"was given, more than the {op.round(total)} stated. Give the value that was issued to "
-                         "this run, at least that much.", lots=names, kept=str(op.round(fixed)),
-                         issued=str(op.round(total)))
+                         f"transformed, used or written off before this release) and keeps the {money_display(fixed, op.currency)} it "
+                         f"was given, more than the {money_display(total, op.currency)} stated. Give the value that was issued to "
+                         "this run, at least that much.", lots=names, kept=money_text(fixed, op.currency),
+                         issued=money_text(total, op.currency))
         weights = [to_decimal(r["quantity"]) for r, k in zip(legacy, kept) if not k]
         rest = to_decimal(made) - sum((to_decimal(r["quantity"]) for r in legacy), _ZERO)
         weights += [rest] if rest > 0 else []

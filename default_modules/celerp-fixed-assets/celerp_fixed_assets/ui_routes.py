@@ -1099,8 +1099,8 @@ def _disposal_fields(asset: dict | None, today: str) -> list[FT]:
 
 def _part(share) -> str | None:
     """The share of an asset a partial disposal took off, as a percent; None when the whole asset left."""
-    part = Decimal(str(share or 1))
-    return None if part >= 1 else f"{(part * 100).quantize(Decimal('0.01')).normalize():f}%"
+    part_share = Decimal(str(share or 1))
+    return None if part_share >= 1 else f"{(part_share * 100).quantize(Decimal('0.01')).normalize():f}%"
 
 
 def _disposal_card(asset: dict, movements: list[dict], currency: str) -> FT | str:
@@ -1759,7 +1759,7 @@ def _mark_form(action: str, item: dict, *hidden: FT) -> FT:
 def _recon_accounts_table(accounts: list[dict], currency: str) -> FT:
     rows = [Tr(Td(a["label"]), _money_td(a["ledger"], currency),
                _money_td(a["registered"], currency),
-               _money_td(str(Decimal(a["ledger"]) - Decimal(a["registered"])), currency),
+               _money_td(str(to_decimal(a["ledger"]) - to_decimal(a["registered"])), currency),
                Td(t(f"fixed_assets.recon_status.{_RECON_STATUS[a['status']]}"))) for a in accounts]
     table = Table(Thead(Tr(Th(t("fixed_assets.account")), _money_th(t("fixed_assets.recon_ledger")),
                            _money_th(t("fixed_assets.recon_registered")), _money_th(t("fixed_assets.difference")),

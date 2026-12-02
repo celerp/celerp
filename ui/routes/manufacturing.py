@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
 
 from ui.components.icons import icon
 from fasthtml.common import *
@@ -31,7 +30,7 @@ from celerp.services.business_time import business_today
 from celerp.services.ledger_display import run_reference
 from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, output_skus
 from ui.components.encode import call, EVENT, html_response, safe_url, THIS
-from celerp.services.money import to_float
+from celerp.services.money import to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +413,7 @@ def _reconcile_panel(run_id: str, needs: dict, accounts: list[dict], *, key: str
         account_picker("account", accounts, value=account, aria_label=t("manufacturing.reconcile_account")),
         P(t("manufacturing.reconcile_account_hint"), cls="hint"),
         *[P(t("manufacturing.reconcile_room", account=code, room=room), cls="hint")
-          for code, room in (needs.get("rooms") or {}).items() if Decimal(room)],
+          for code, room in (needs.get("rooms") or {}).items() if to_decimal(room)],
         cls="form-field",
     ) if accounts else ""
     return Div(

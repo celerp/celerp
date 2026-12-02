@@ -41,7 +41,7 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
-from celerp.services.money import to_float
+from celerp.services.money import to_decimal, to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -96,7 +96,7 @@ def _new_attempt(state: dict) -> dict:
 
 def _line_signatures(invoice: dict) -> Counter:
     def number(value) -> Decimal:
-        return Decimal(str(value if value is not None else 0))
+        return to_decimal(value)
 
     return Counter(
         (line.get("Description") or "", number(line.get("Quantity")),

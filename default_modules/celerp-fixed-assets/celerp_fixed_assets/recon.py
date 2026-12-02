@@ -212,7 +212,7 @@ async def _register(session, company_id, classes: dict, surplus: str | None, cut
             cls = classes.get(_class_at(asset, day))
             if cls is None or not chosen:
                 continue
-            figures = {k: Decimal(v) for k, v in fold_movements(chosen).items() if k != "quantity"}
+            figures = {k: to_decimal(v) for k, v in fold_movements(chosen).items() if k != "quantity"}
             kept = asset.get("surplus_account") or surplus
             for account, amount in _balances(fixaccount.accounts_at(cls, day), figures, kept).items():
                 target[account] = target.get(account, Decimal(0)) + amount

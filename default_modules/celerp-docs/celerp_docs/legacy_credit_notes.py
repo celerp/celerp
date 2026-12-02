@@ -202,7 +202,7 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
     while its invoice is in draft) with the notice lines it adds, or None when it was
     left as it is."""
     from celerp.models.projections import Projection
-    from celerp.services.money import round_money, to_decimal
+    from celerp.services.money import round_money, to_decimal, to_stored_float
     from celerp_docs.routes import emit_credit_settlement, legacy_credit_reduction
 
     invoice = await session.get(Projection, {"company_id": company_id, "entity_id": invoice_id}, populate_existing=True)
@@ -254,7 +254,7 @@ async def _settle(session: AsyncSession, company_id, invoice_id: str, cn_id: str
             session, company_id, None, cn_id, note, outstanding=left - settled,
             credited=round_money(note.get("credited") or 0, currency) + settled, idempotency_key=f"credit-note-backfill:{cn_id}:credit-note",
             metadata={"source_credit_note": cn_id, "credit_note_effect": "reduced",
-                      "credit_amount": float(settled), SOURCE: True})
+                      "credit_amount": to_stored_float(settled), SOURCE: True})
     await _post(session, company_id, cn_id, note, inv, label)
     lines: list = [("settled", number)]
     unsettled = reduction - settled

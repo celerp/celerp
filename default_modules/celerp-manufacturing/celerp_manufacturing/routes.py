@@ -753,10 +753,10 @@ def _peg(row: dict) -> None:
         q = float(d.get("quantity") or 0)
         free = min(remaining, q - d["reserved"])
         remaining -= free
-        cov = d["reserved"] + free
-        d["covered"] = round(cov, 4)
-        d["shortfall"] = round(max(0.0, q - cov), 4)
-        d["coverage"] = "covered" if cov >= q else ("partial" if cov > 0 else "short")
+        covered_qty = d["reserved"] + free
+        d["covered"] = round(covered_qty, 4)
+        d["shortfall"] = round(max(0.0, q - covered_qty), 4)
+        d["coverage"] = "covered" if covered_qty >= q else ("partial" if covered_qty > 0 else "short")
     row["to_make"] = max(0.0, row["demand"] - row["on_hand"] - row["in_progress"])
 
 

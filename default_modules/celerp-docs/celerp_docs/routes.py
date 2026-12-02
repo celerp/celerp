@@ -7642,16 +7642,17 @@ def _line_reach_bits(lots: list[tuple[str, float]], whole_only: dict[str, float]
     that may not be split share that those lots make up (bit n set: n units), each widened by
     what the lots that may be split hold; None when those lots share no unit of at most
     ``_LINE_TAKES_PLACES`` decimals, or past ``_LINE_TAKES_BITS`` multiples in all."""
-    values = [whole_only[lot] for lot, q in lots
+    unit_qtys = [whole_only[lot] for lot, q in lots
               if lot in whole_only and q >= whole_only[lot] - eps and whole_only[lot] > eps]
     scale = next((10 ** p for p in range(_LINE_TAKES_PLACES + 1)
-                  if all(abs(round(w * 10 ** p) / 10 ** p - w) <= 1e-12 * max(1.0, w) for w in values)), None)
+                  if all(abs(round(unit_qty * 10 ** p) / 10 ** p - unit_qty) <= 1e-12 * max(1.0, unit_qty)
+                         for unit_qty in unit_qtys)), None)
     if scale is None:
         return None
-    step = math.gcd(*(round(w * scale) for w in values)) or 1
+    step = math.gcd(*(round(unit_qty * scale) for unit_qty in unit_qtys)) or 1
     unit = step / scale
     top = math.floor((qty + eps) / unit)
-    if top < 0 or (len(values) + 1) * (top + 1) > _LINE_TAKES_BITS:
+    if top < 0 or (len(unit_qtys) + 1) * (top + 1) > _LINE_TAKES_BITS:
         return None
     mask = (1 << (top + 1)) - 1
     after, split = [1], [0.0]
@@ -11325,8 +11326,8 @@ def _plan_line_carve(line: dict, parcel_state: dict, unit_map: dict) -> dict | N
 def _less_credited_line(line: dict, share: float) -> dict:
     """An invoice line cut to the ``share`` of it a credit note left to ship: its quantity
     and any weight or pieces it states, in proportion."""
-    return {**line, **{k: to_float(line[k]) * share for k in ("quantity", "weight", "pieces")
-                       if line.get(k) is not None}}
+    return {**line, **{qty_key: float(line[qty_key]) * share for qty_key in ("quantity", "weight", "pieces")
+                       if line.get(qty_key) is not None}}
 
 
 async def _fulfill_lines_impl(
@@ -11437,8 +11438,9 @@ async def _fulfill_lines_impl(
                     checks.append(("pcs", (proj.state.get("attributes") or {}).get("pieces"), line.get("pieces")))
                 if not is_weight_unit(sell_by, unit_map):
                     checks.append(("weight", proj.state.get("weight"), line.get("weight")))
-                bad = next(((n, p, v) for n, p, v in checks
-                            if p is not None and v is not None and abs(to_float(v) - to_float(p)) > 1e-9), None)
+                bad = next(((n, held_qty, stated_qty) for n, held_qty, stated_qty in checks
+                            if held_qty is not None and stated_qty is not None
+                            and abs(float(stated_qty) - float(held_qty)) > 1e-9), None)
                 if bad:
                     blocked.append(f"{sku}: invoicing the whole quantity must take all {to_float(bad[1]):g} {bad[0]} "
                                    f"(got {to_float(bad[2]):g})")
@@ -13587,8 +13589,8 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
             continue
         lot = added.setdefault(x["item_id"], dict.fromkeys(_RECEIPT_MEASURES, 0.0))
         for measure in _RECEIPT_MEASURES:
-            stated = x.get(measure)
-            lot[measure] = None if lot[measure] is None or stated is None else lot[measure] + to_float(stated)
+            stated_qty = x.get(measure)
+            lot[measure] = None if lot[measure] is None or stated_qty is None else lot[measure] + float(stated_qty)
     if not added:
         return added
     first_receipt = await _standing_receipt_since(session, company_id, entity_id)

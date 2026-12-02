@@ -57,7 +57,8 @@ def line_gross_weight(line: dict, item_state: dict, qty_is_weight: bool) -> tupl
         return None, ""
     try:
         qty = float(line.get("quantity") or 0)
-        return (to_float(per_unit) * qty) or None, str(item_state.get("gross_weight_unit") or "")
+        unit_weight = float(per_unit)
+        return (unit_weight * qty) or None, str(item_state.get("gross_weight_unit") or "")
     except (TypeError, ValueError):
         return None, ""
 

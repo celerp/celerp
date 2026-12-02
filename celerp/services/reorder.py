@@ -104,18 +104,19 @@ async def suggest_reorder(
         )
     )).all()
 
-    total_out = 0.0
+    qty_out = 0.0
     for event_type, data in rows:
         key, sign = _OUTBOUND_QTY_KEYS[event_type]
         try:
-            total_out += sign * to_float((data or {}).get(key, 0) or 0)
+            moved_qty = float((data or {}).get(key, 0) or 0)
+            qty_out += sign * moved_qty
         except (TypeError, ValueError):
             continue
 
-    if total_out <= 0:
+    if qty_out <= 0:
         return {"reorder_point": None, "reorder_qty": None}
 
-    avg_daily_out = total_out / _VELOCITY_WINDOW_DAYS
+    avg_daily_out = qty_out / _VELOCITY_WINDOW_DAYS
     return {
         "reorder_point": int(math.ceil(avg_daily_out * _LEAD_DAYS)) + _SAFETY,
         "reorder_qty": int(math.ceil(avg_daily_out * _REVIEW_DAYS)),

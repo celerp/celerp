@@ -187,8 +187,8 @@ def _carrying(layers: list[Layer]) -> Decimal:
     return money_total(_carrying_of(ly) for ly in layers)
 
 
-def _life(method, policy_life, params: dict) -> Decimal:
-    return to_decimal(params.get("total_units", 0)) if method.uses_readings else Decimal(policy_life)
+def _life(method, life_months, params: dict) -> Decimal:
+    return to_decimal(params.get("total_units", 0)) if method.uses_readings else Decimal(life_months)
 
 
 def _keep_end_life(layers: list[Layer], index: int, weights: list[Decimal]) -> Decimal:

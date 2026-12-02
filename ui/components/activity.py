@@ -992,15 +992,15 @@ def _delta_detail(data: dict) -> FT | None:
     if delta is None:
         return None
     try:
-        dv = to_float(delta)
+        weight_delta = float(delta)
     except (TypeError, ValueError):
         return None
-    if round(dv, 6) == 0:
+    if round(weight_delta, 6) == 0:
         return None
     unit = str(data.get("weight_unit") or "").strip()
-    text = f"{t('inv.split_delta')}: {fmt_qty(dv)}{(' ' + unit) if unit else ''}"
+    text = f"{t('inv.split_delta')}: {fmt_qty(weight_delta)}{(' ' + unit) if unit else ''}"
     attrs = {"title": t("inv.split_delta_tooltip")}
-    if dv < 0:
+    if weight_delta < 0:
         attrs["cls"] = "cell--negative"
     return Span(text, **attrs)
 

@@ -392,7 +392,7 @@ def method_params(method: str, params) -> dict:
                 raise refuse("fixed_assets.err_true_or_false", name=name)
             out[name] = value
             continue
-        amount = Decimal(_money(value, name))
+        amount = to_decimal(_money(value, name))
         if amount == 0:
             raise refuse("fixed_assets.err_more_than_zero", field=name)
         out[name] = str(amount)

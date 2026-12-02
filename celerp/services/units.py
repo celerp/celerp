@@ -149,7 +149,7 @@ def unit_decimals(sell_by: str | None, unit_map: dict[str, dict]) -> int | None:
 def sum_quantities(quantities, decimals: int | None) -> float:
     """Quantities added exactly and rounded to the unit's decimal places (none: as summed), so
     0.1 and 0.2 carat make 0.3, never the float sum 0.30000000000000004."""
-    quantity = sum((Decimal(str(to_float(q or 0))) for q in quantities), Decimal(0))
+    quantity = sum((Decimal(str(to_float(qty or 0))) for qty in quantities), Decimal(0))
     if decimals is not None:
         quantity = quantity.quantize(Decimal(10) ** -decimals, rounding=ROUND_HALF_UP)
     return to_float(quantity)
@@ -175,10 +175,10 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
         raise HTTPException(status_code=422, detail=detail)
 
 
-def _typed(value) -> float:
+def _typed(quantity) -> float:
     """A quantity as a float; text is read through money's one reader (money.money_number), so
     text that is no number ("12_50", "1e3") raises TypeError like any other non-number."""
-    return float(money_number(value) if isinstance(value, str) else value)
+    return float(money_number(quantity) if isinstance(quantity, str) else quantity)
 
 
 def _finer_than(value, decimals: int) -> bool:
@@ -196,9 +196,9 @@ def _positive(value) -> bool:
         return False
 
 
-def _places(value) -> int:
+def _places(quantity) -> int:
     """The decimal places a stored quantity uses (0.275 -> 3)."""
-    return max(0, -Decimal(str(to_float(value))).normalize().as_tuple().exponent)
+    return max(0, -Decimal(str(to_float(quantity))).normalize().as_tuple().exponent)
 
 
 def _line_unit(line: dict, item_unit: dict[str, str]) -> str | None:
@@ -519,12 +519,12 @@ def validate_line_quantity(
     validate_quantity(qty, decimals, label=label)
 
 
-def plain_number(value: float) -> str:
+def plain_number(quantity: float) -> str:
     """A number with every digit it holds and no trailing zeros, never rounded to a few
     significant digits or written in exponent form (12345.678 stays 12345.678, 7.0 is 7).
     It is rounded to 10 places first, the precision quantity writers round to, so a float
     sum such as 0.1 + 0.2 reads 0.3."""
-    return format(Decimal(str(round(value, 10) + 0.0)).normalize(), "f")
+    return format(Decimal(str(round(quantity, 10) + 0.0)).normalize(), "f")
 
 
 def format_qty(value, unit_name: str | None, unit_map: dict[str, dict]) -> str:

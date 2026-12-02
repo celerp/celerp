@@ -96,7 +96,7 @@ def doc_still_moving(state: dict, shipped: Callable[[dict], bool]) -> list[tuple
 
 
 def _unreceived(line: dict) -> float:
-    ordered, received = (Decimal(str(to_float(line.get(key) or 0))) for key in ("quantity", "quantity_received"))
+    ordered, received = (Decimal(str(float(line.get(qty_key) or 0))) for qty_key in ("quantity", "quantity_received"))
     return float(ordered - received)
 
 

@@ -109,7 +109,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -1170,13 +1170,13 @@ def _list_value(flat: dict, price_list: str, currency: str) -> Decimal | None:
     return round_money(to_decimal(unit) * to_decimal(qty), currency)
 
 
-def _unit_total(total: Decimal, unit: str, unit_map: dict[str, dict]) -> float:
-    """A summed amount at its unit's configured precision; a unit with no configured
+def _unit_total(quantity: Decimal, unit: str, unit_map: dict[str, dict]) -> float:
+    """A summed quantity at its unit's configured precision; a unit with no configured
     precision (a legacy name) is reported exactly as summed."""
     decimals = (unit_map.get(unit) or {}).get("decimals")
     if decimals is None:
-        return to_float(total)
-    return to_float(total.quantize(Decimal(10) ** -int(decimals), rounding=ROUND_HALF_UP))
+        return float(quantity)
+    return float(quantity.quantize(Decimal(10) ** -int(decimals), rounding=ROUND_HALF_UP))
 
 
 def result_aggregates(
@@ -3985,8 +3985,8 @@ async def restock_measures(session: AsyncSession, *, company_id, user_id, lot_id
             return None
         if old is None:
             return delta if old_qty <= 1e-9 and delta > 0 else None
-        value = round(old + delta, 10)
-        return value if value >= 0 else None
+        measure_qty = round(old + delta, 10)
+        return measure_qty if measure_qty >= 0 else None
 
     fields_changed: dict[str, dict] = {}
     old_weight = _read_float(lot_state, "weight")
@@ -5443,8 +5443,8 @@ async def export_items_csv(
                 if total_key == "cost_price_total" and row.get("cost_total") not in (None, ""):
                     row[total_key] = exported_cost_text(row)
                 elif row.get(price_col) not in (None, ""):
-                    row[total_key] = float(round_money(
-                        to_decimal(row[price_col]) * to_decimal(row.get("quantity") or 0), currency))
+                    row[total_key] = money_text(
+                        to_decimal(row[price_col]) * to_decimal(row.get("quantity") or 0), currency)
             # The measure the sell unit already IS derives from quantity: the stored companion
             # field is absent on fresh items and can go stale after sales. Matches the table.
             sell_by = row.get("sell_by")

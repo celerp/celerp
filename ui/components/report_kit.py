@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from decimal import Decimal
 from urllib.parse import urlencode
 
 from fasthtml.common import *
@@ -222,7 +223,7 @@ def je_source_label(entry: dict, csv_export: bool = False) -> str:
     return t(key, "en") if csv_export else t(key)
 
 
-def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | None, float | None]:
+def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | Decimal | None, float | Decimal | None]:
     """A journal line's foreign-currency amounts, or (None, None) when the line
     carries no rate.
 
@@ -244,8 +245,8 @@ def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | No
     if not rate or not fx_currency:
         return (None, None)
     rate_d = to_decimal(rate)
-    fx_debit = float(round_money(to_decimal(debit) / rate_d, fx_currency)) if debit else None
-    fx_credit = float(round_money(to_decimal(credit) / rate_d, fx_currency)) if credit else None
+    fx_debit = round_money(to_decimal(debit) / rate_d, fx_currency) if debit else None
+    fx_credit = round_money(to_decimal(credit) / rate_d, fx_currency) if credit else None
     return (fx_debit, fx_credit)
 
 

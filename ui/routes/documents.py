@@ -1632,11 +1632,11 @@ def _to_purchase_qty(sell_qty: float, factor: float, decimals: int | None) -> fl
     """
     if sell_qty <= 0:
         return 0
-    raw = sell_qty / (factor or 1)
+    raw_qty = sell_qty / (factor or 1)
     if decimals is None:
-        return round(raw, 4)
+        return round(raw_qty, 4)
     q = 10 ** int(decimals)
-    return math.ceil(raw * q) / q
+    return math.ceil(raw_qty * q) / q
 
 
 def _reorder_po_line(item: dict, currency: str, unit_decimals: int | None = None) -> dict:

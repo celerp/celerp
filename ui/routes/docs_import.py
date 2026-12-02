@@ -185,7 +185,7 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
         data["amount_paid"] = to_stored_float(total - outstanding, what="label.paid")
     except HTTPException as e:
         return t("import.record_refused", entity_id=number, refusal=refusal_text(e.detail))
-    data["amount_outstanding"] = float(outstanding)
+    data["amount_outstanding"] = to_stored_float(outstanding)
     return None
 
 

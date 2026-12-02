@@ -114,8 +114,9 @@ def tax_rates(book: Book) -> None:
         if "%" in code.name and head.replace(".", "", 1).isdigit():
             code.rate = to_decimal(head)
         else:
-            rates = {(x.amount * 100 / ln.net).quantize(Decimal("0.1")) for d in book.documents.values()
-                     for ln in d.lines for x in ln.taxes if x.code == code.name and ln.net}
+            pcts = (x.amount * 100 / ln.net for d in book.documents.values()
+                    for ln in d.lines for x in ln.taxes if x.code == code.name and ln.net)
+            rates = {pct.quantize(Decimal("0.1")) for pct in pcts}
             code.rate = rates.pop() if len(rates) == 1 else ZERO
         if code.rate:
             # A source that names each rate's own account keeps it; others post to the tax account.
