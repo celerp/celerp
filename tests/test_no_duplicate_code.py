@@ -775,7 +775,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/payments.py::<module>',
            'celerp/services/payments.py::_apply_parked_refunds',
            'celerp/services/payments.py::_apply_refund',
-           'celerp/services/payments.py::_fee_amount x3',
+           'celerp/services/payments.py::_fee_amount x2',
            'celerp/services/payments.py::create_checkout',
            'celerp/services/payments.py::receive_dispute x4',
            'celerp/services/payments.py::receive_fees x4',

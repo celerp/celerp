@@ -7,6 +7,7 @@ an available item back to draft is a separately permissioned, guarded action.
 from __future__ import annotations
 
 import pytest
+from decimal import Decimal
 
 from celerp.services.pricing import is_cost_list_name  # noqa: E402
 from test_helpers import create_item, grant_permission, perm_setup, merge_items, reserve_item, doc_version  # noqa: E402
@@ -561,14 +562,14 @@ async def test_draft_excluded_from_valuation_totals_but_counted(client, session)
 
     val = (await client.get("/items/valuation", headers=ctx["admin_h"])).json()
     base_count = val["active_item_count"]
-    base_cost = val.get("cost_total", 0.0)
+    base_cost = Decimal(val.get("cost_total", "0"))
     assert val["count_by_status"].get("draft", 0) >= 1
     # 5 pcs at cost 40 = 200 must NOT be in the cost total while draft.
 
     assert (await _make_available(client, ctx["admin_h"], item_id)).status_code == 200
     val2 = (await client.get("/items/valuation", headers=ctx["admin_h"])).json()
     assert val2["active_item_count"] == base_count + 1
-    assert val2.get("cost_total", 0.0) == pytest.approx(base_cost + 200.0)
+    assert Decimal(val2.get("cost_total", "0")) == base_cost + 200
     assert val2["count_by_status"].get("draft", 0) == val["count_by_status"]["draft"] - 1
 
 

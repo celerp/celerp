@@ -71,7 +71,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
     books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, require_line_amount, round_money,
-    split_to_base, to_base, to_decimal, to_float, to_stored_float,
+    split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
 from celerp.schemas.numbers import ExactAmount, FiniteFloat, PositiveFloat
@@ -2374,10 +2374,10 @@ async def profit_and_loss(
     return {
         "date_from": date_from,
         "date_to": date_to,
-        "revenue": {"lines": revenue_lines, "total": to_float(total_revenue)},
-        "cogs": {"lines": cogs_lines, "total": to_float(total_cogs)},
-        "gross_profit": to_float(gross_profit),
-        "expenses": {"lines": expense_lines, "total": to_float(total_expenses)},
+        "revenue": {"lines": revenue_lines, "total": money_text(total_revenue, base)},
+        "cogs": {"lines": cogs_lines, "total": money_text(total_cogs, base)},
+        "gross_profit": money_text(gross_profit, base),
+        "expenses": {"lines": expense_lines, "total": money_text(total_expenses, base)},
         "net_profit": money_text(gross_profit - total_expenses, base),
     }
 

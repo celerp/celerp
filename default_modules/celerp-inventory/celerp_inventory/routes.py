@@ -1222,7 +1222,7 @@ def result_aggregates(
         "quantity_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(quantity_by_unit.items())},
         "weight_by_unit": {k: _unit_total(v, k, unit_map) for k, v in sorted(weight_by_unit.items())},
         "pieces_total": None if pieces_total is None else float(pieces_total),
-        "price_totals": {k: to_float(v) for k, v in price_totals.items()},
+        "price_totals": {k: money_text(v, currency) for k, v in price_totals.items()},
         "price_missing": price_missing,
     }
 
@@ -1633,7 +1633,7 @@ async def get_valuation(
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
 
     price_totals_out = {
-        k: to_float(v) for k, v in price_totals.items()
+        k: money_text(v, currency) for k, v in price_totals.items()
         if show_cost or k not in _cost_pl_names
     }
 
@@ -1642,8 +1642,8 @@ async def get_valuation(
         "active_item_count": active_item_count,
         "price_totals": price_totals_out,
         # Backward-compatible keys for existing UI
-        "wholesale_total": to_float(price_totals.get("Wholesale", Decimal(0))),
-        "retail_total": to_float(price_totals.get("Retail", Decimal(0))),
+        "wholesale_total": money_text(price_totals.get("Wholesale", Decimal(0)), currency),
+        "retail_total": money_text(price_totals.get("Retail", Decimal(0)), currency),
         "category_counts": dict(sorted(category_counts.items(), key=lambda x: -x[1])),
         # total_scoped_count backs the "All" tab: every row the list shows, valued or
         # not (some items may have no category and won't appear in category_counts)
@@ -1651,7 +1651,7 @@ async def get_valuation(
         "count_by_status": count_by_status,
     }
     if show_cost:
-        result["cost_total"] = to_float(price_totals.get("Cost", Decimal(0)))
+        result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)
     return result
 
 

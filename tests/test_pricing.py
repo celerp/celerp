@@ -436,8 +436,8 @@ async def test_valuation_includes_derived_totals(client):
     await _create_item(client, h, retail_price=719, quantity=1)
 
     after = (await client.get("/items/valuation", headers=h)).json()["price_totals"]
-    assert after["Retail"] - before.get("Retail", 0) == pytest.approx(100 * 2 + 719)
-    assert after["Trade"] - before.get("Trade", 0) == pytest.approx(70 * 2 + 505)
+    assert Decimal(after["Retail"]) - Decimal(before.get("Retail", "0")) == 100 * 2 + 719
+    assert Decimal(after["Trade"]) - Decimal(before.get("Trade", "0")) == 70 * 2 + 505
 
 
 @pytest.mark.asyncio
@@ -456,8 +456,8 @@ async def test_fractional_quantity_holds_end_to_end(client):
 
     after = (await client.get("/items/valuation", headers=h)).json()["price_totals"]
     # Valuation totals are rounded to the company currency (USD cents).
-    assert after["Retail"] - before.get("Retail", 0) == pytest.approx(15.285 * 35.56, abs=0.01)
-    assert after["Trade"] - before.get("Trade", 0) == pytest.approx(10.0 * 35.56, abs=0.01)
+    assert Decimal(after["Retail"]) - Decimal(before.get("Retail", "0")) == Decimal("543.53")  # 15.285 x 35.56
+    assert Decimal(after["Trade"]) - Decimal(before.get("Trade", "0")) == Decimal("355.60")  # 10 x 35.56
 
 
 @pytest.mark.asyncio

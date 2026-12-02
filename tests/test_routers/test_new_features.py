@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pytest
+from decimal import Decimal
 
 
 # ---------------------------------------------------------------------------
@@ -324,8 +325,8 @@ async def test_pnl_empty(client):
     assert r.status_code == 200
     data = r.json()
     assert data["net_profit"] == "0.00"
-    assert data["revenue"]["total"] == 0.0
-    assert data["gross_profit"] == 0.0
+    assert data["revenue"]["total"] == "0.00"
+    assert data["gross_profit"] == "0.00"
 
 
 @pytest.mark.asyncio

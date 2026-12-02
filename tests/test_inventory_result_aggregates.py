@@ -15,6 +15,7 @@ import re
 import uuid
 
 import pytest
+from celerp.services.money import money_text
 from sqlalchemy import select
 
 from celerp.services.auth import get_token_claims
@@ -127,7 +128,7 @@ def _expected(rows: list[dict], price_lists: list[str]) -> dict:
         "quantity_by_unit": {k: pytest.approx(v) for k, v in qty.items()},
         "weight_by_unit": {k: pytest.approx(v) for k, v in weight.items()},
         "pieces_total": None if pieces is None else pytest.approx(pieces),
-        "price_totals": {k: pytest.approx(v) for k, v in totals.items()},
+        "price_totals": {k: money_text(v, "USD") for k, v in totals.items()},
         "price_missing": missing,
     }
 
@@ -184,12 +185,12 @@ async def test_default_view_totals(client, seeded):
     assert agg["quantity_by_unit"] == {"piece": 5, "carat": 2}
     assert agg["weight_by_unit"] == {"carat": 3.5, "gram": 2}
     assert agg["pieces_total"] == 5
-    assert agg["price_totals"]["Cost"] == 860
+    assert agg["price_totals"]["Cost"] == "860.00"
     # Retail: 300x2 + 50x3 + 900x0.75; GEM-1 has no retail price and is counted, not zeroed.
-    assert agg["price_totals"]["Retail"] == 1425
+    assert agg["price_totals"]["Retail"] == "1425.00"
     assert agg["price_missing"]["Retail"] == 1
     # Derived list priced through the pricing machinery (half of Retail).
-    assert agg["price_totals"]["Trade"] == 712.5
+    assert agg["price_totals"]["Trade"] == "712.50"
     assert agg["price_missing"]["Trade"] == 1
     assert agg["price_missing"]["Cost"] == 0
 
@@ -205,7 +206,7 @@ async def test_cost_totals_hidden_without_cost_visibility(client, seeded):
     agg = (await _list(client, seeded["operator_h"]))["aggregates"]
     assert "Cost" not in agg["price_totals"]
     assert "Cost" not in agg["price_missing"]
-    assert agg["price_totals"]["Retail"] == 1425
+    assert agg["price_totals"]["Retail"] == "1425.00"
 
 
 async def test_holdings_and_sold_totals_unchanged(client, seeded):
@@ -238,9 +239,9 @@ async def seeded_currency(client, session, seeded, request):
 
 
 @pytest.mark.parametrize("seeded_currency, retail, cost", [
-    ("KWD", 3.704, 1.235),   # 3 decimals
-    ("CLF", 3.7035, 1.2346),  # 4 decimals
-    ("JPY", 4.0, 1.0),        # 0 decimals
+    ("KWD", "3.704", "1.235"),   # 3 decimals
+    ("CLF", "3.7035", "1.2346"),  # 4 decimals
+    ("JPY", "4", "1"),        # 0 decimals
 ], indirect=["seeded_currency"])
 async def test_price_totals_round_in_company_currency(client, seeded_currency, retail, cost):
     agg = (await _list(client, seeded_currency["admin_h"], category="ring"))["aggregates"]
@@ -279,10 +280,10 @@ async def test_money_totals_round_each_row_before_summing(client, session, seede
         "item:agg-ring-1": {"cost_total": 0.005}, "item:agg-ring-2": {"cost_total": 0.005},
     }, currency="USD")
     h = seeded["admin_h"]
-    assert (await _list(client, h, category="ring"))["aggregates"]["price_totals"]["Cost"] == 0.02
+    assert (await _list(client, h, category="ring"))["aggregates"]["price_totals"]["Cost"] == "0.02"
     r = await client.get("/items/valuation", headers=h, params={"category": "ring"})
     assert r.status_code == 200, r.text
-    assert r.json()["price_totals"]["Cost"] == 0.02
+    assert r.json()["price_totals"]["Cost"] == "0.02"
 
 
 async def test_quantities_keep_each_unit_precision(client, session, seeded):

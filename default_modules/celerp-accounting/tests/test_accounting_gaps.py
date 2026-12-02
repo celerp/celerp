@@ -17,6 +17,7 @@ NOTE: Company registration seeds the full default chart of accounts.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -221,7 +222,7 @@ async def test_accounting_pnl_sections(client):
 
     # Revenue is credit-normal → amount should be positive
     rev_line = next(l for l in body["revenue"]["lines"] if l["code"] == "4100")
-    assert rev_line["amount"] > 0
+    assert Decimal(rev_line["amount"]) > 0
 
 
 @pytest.mark.asyncio
@@ -419,8 +420,8 @@ async def test_pnl_payment_visible_after_receiving(client):
     assert r2.status_code == 200, r2.text
     data = r2.json()
     # Revenue line (4100) should show revenue, and trial balance should have bank debit
-    assert data["revenue"]["total"] > 0, "Revenue must be non-zero after payment recorded in window"
-    assert data["net_profit"] > 0, "Net profit must be positive with no expenses recorded"
+    assert Decimal(data["revenue"]["total"]) > 0, "Revenue must be non-zero after payment recorded in window"
+    assert Decimal(data["net_profit"]) > 0, "Net profit must be positive with no expenses recorded"
 
 
 @pytest.mark.asyncio
@@ -441,8 +442,8 @@ async def test_pnl_payment_excluded_outside_date_range(client):
     assert r2.status_code == 200, r2.text
     data = r2.json()
     # Revenue (finalization) is in 2025, payment is in 2025 - both outside 2026 window
-    assert data["revenue"]["total"] == 0.0
-    assert data["net_profit"] == 0.0
+    assert data["revenue"]["total"] == "0.00"
+    assert data["net_profit"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -463,7 +464,7 @@ async def test_pnl_finalization_visible_on_same_day(client):
     })
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data["revenue"]["total"] > 0, "Same-day finalized invoice must appear in P&L with date_to=today"
+    assert Decimal(data["revenue"]["total"]) > 0, "Same-day finalized invoice must appear in P&L with date_to=today"
 
 
 # ---------------------------------------------------------------------------
@@ -486,10 +487,10 @@ async def test_ledger_returns_lines_for_account(client):
     assert len(data["lines"]) == 1
     line = data["lines"][0]
     assert line["date"] == "2026-03-01"
-    assert line["credit"] == 500.0
-    assert line["debit"] == 0.0
+    assert line["credit"] == "500.00"
+    assert line["debit"] == "0.00"
     # credit-normal account: credit increases balance → balance should be positive
-    assert line["balance"] == pytest.approx(500.0)
+    assert line["balance"] == "500.00"
 
 
 @pytest.mark.asyncio
@@ -511,8 +512,8 @@ async def test_ledger_running_balance_accumulates(client):
     lines = r.json()["lines"]
     assert len(lines) == 2
     # Sorted by date; running balance after each line
-    assert lines[0]["balance"] == pytest.approx(200.0)
-    assert lines[1]["balance"] == pytest.approx(500.0)
+    assert lines[0]["balance"] == "200.00"
+    assert lines[1]["balance"] == "500.00"
 
 
 @pytest.mark.asyncio
@@ -587,8 +588,8 @@ async def test_ledger_debit_normal_account_balance(client):
     assert r.status_code == 200, r.text
     lines = r.json()["lines"]
     assert len(lines) == 2
-    assert lines[0]["balance"] == pytest.approx(400.0)
-    assert lines[1]["balance"] == pytest.approx(300.0)
+    assert lines[0]["balance"] == "400.00"
+    assert lines[1]["balance"] == "300.00"
 
 
 @pytest.mark.asyncio

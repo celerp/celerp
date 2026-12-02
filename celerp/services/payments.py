@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select
 
 from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
-from celerp.services.money import money_total, round_money, to_decimal
+from celerp.services.money import figure_text, money_total, round_money, to_decimal
 from ui.i18n import t
 from celerp.accounting_roles import Refused
 
@@ -455,7 +455,7 @@ _FEE_UNRECORDABLE = ("deleted", "unmatched", "currency", "books")
 
 def _fee_amount(fees: dict) -> str:
     amount = abs(stripe_amount(fees["total_minor"], fees["currency"]))
-    return f"{amount:.{_stripe_exponent(fees['currency'])}f} {fees['currency'].upper()}"
+    return f"{figure_text(amount)} {fees['currency'].upper()}"
 
 
 async def _fee_recorded(session, cid, doc_id: str, document: str, fees: dict, account: str) -> None:
@@ -522,7 +522,7 @@ def dispute_status_key(dispute: dict) -> str:
 
 
 def dispute_amount(amount_minor: int, currency: str) -> str:
-    return f"{stripe_amount(amount_minor, currency):.{_stripe_exponent(currency)}f} {currency.upper()}"
+    return f"{figure_text(stripe_amount(amount_minor, currency))} {currency.upper()}"
 
 
 @_on_invoices

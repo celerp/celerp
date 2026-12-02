@@ -7,6 +7,7 @@ from celerp.services.money import to_decimal
 import uuid
 
 import pytest
+from decimal import Decimal
 
 
 async def _register(client) -> str:
@@ -95,8 +96,8 @@ async def test_dashboard_inventory_valuation_non_zero_with_priced_items(client):
 
     r0 = await client.get("/items/valuation", headers=_h(token))
     assert r0.status_code == 200
-    base_cost = r0.json()["cost_total"]
-    base_retail = r0.json()["retail_total"]
+    base_cost = Decimal(r0.json()["cost_total"])
+    base_retail = Decimal(r0.json()["retail_total"])
 
     r1 = await client.post("/items", headers=_h(token), json={
         "status": "available", "sku": "VAL-C", "name": "Priced Item C", "quantity": 5,
@@ -113,8 +114,8 @@ async def test_dashboard_inventory_valuation_non_zero_with_priced_items(client):
     assert r.status_code == 200
     val = r.json()
     # 5*10 + 3*5 = 65 cost added; 5*20 + 3*15 = 145 retail added
-    delta_cost = val["cost_total"] - base_cost
-    delta_retail = val["retail_total"] - base_retail
+    delta_cost = Decimal(val["cost_total"]) - base_cost
+    delta_retail = Decimal(val["retail_total"]) - base_retail
     assert delta_cost == pytest.approx(65.0, abs=0.01), \
         f"cost delta should be 65.0 but got {delta_cost}"
     assert delta_retail == pytest.approx(145.0, abs=0.01), \

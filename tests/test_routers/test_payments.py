@@ -587,7 +587,7 @@ async def test_pnl_shows_revenue_after_finalize(client):
     )
     assert r.status_code == 200
     data = r.json()
-    assert data["revenue"]["total"] == pytest.approx(150.0, abs=0.01), (
+    assert data["revenue"]["total"] == "150.00", (
         f"Expected revenue=150 but got {data['revenue']['total']}. "
         "Finalization JE may be missing ts or account 4100 not in report."
     )
@@ -1059,7 +1059,7 @@ async def test_direct_bill_finalize_creates_expense_je(client):
     assert r.status_code == 200
     data = r.json()
     # Must have at least one expense line (6950 misc expense for service with no SKU)
-    assert data["expenses"]["total"] > 0, "Expense total must be non-zero after finalizing a direct bill"
+    assert Decimal(data["expenses"]["total"]) > 0, "Expense total must be non-zero after finalizing a direct bill"
     expense_codes = {line["code"] for line in data["expenses"]["lines"]}
     assert "6950" in expense_codes, "Misc expense account 6950 must have balance from direct bill"
 
@@ -1101,7 +1101,7 @@ async def test_pnl_expense_does_not_appear_for_draft_bill(client):
 
     r = await client.get("/accounting/pnl", headers=_h(token))
     assert r.status_code == 200
-    assert r.json()["expenses"]["total"] == 0.0, "Draft bill must not create any expense JE"
+    assert r.json()["expenses"]["total"] == "0.00", "Draft bill must not create any expense JE"
 
 
 @pytest.mark.asyncio
@@ -1141,7 +1141,7 @@ async def test_bill_real_world_flow_blank_create_then_patch_lines(client):
 
     # Step 4: P&L must show the expense
     pnl = (await client.get("/accounting/pnl", headers=h)).json()
-    assert pnl["expenses"]["total"] > 0, "Expense must appear on P&L after finalizing blank-created bill"
+    assert Decimal(pnl["expenses"]["total"]) > 0, "Expense must appear on P&L after finalizing blank-created bill"
 
     # Step 5: Trial balance - 6950 must have a debit entry
     tb = (await client.get("/accounting/trial-balance", headers=h)).json()

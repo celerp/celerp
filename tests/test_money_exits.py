@@ -215,7 +215,32 @@ def _is_decimal(node: ast.AST, names: set[str]) -> bool:
     read as a Decimal is none) or a name bound to one."""
     return any((isinstance(n, ast.Call) and _name(n) in _MONEY_DECIMALS and bool(n.args)
                 and not _constant(n.args[0]) and not _not_money(n.args[0]))
+               or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in names)
                or (isinstance(n, ast.Name) and n.id in names) for n in _value_nodes(node))
+
+
+def _money_functions(tree: ast.AST) -> frozenset[str]:
+    """Functions of ``tree`` that hand back a money Decimal (alone, in a tuple or either branch
+    of a conditional), so a name bound from a call to one holds money too."""
+    fns: set[str] = set()
+
+    def figure(value: ast.AST, decimals: set[str]) -> bool:
+        if isinstance(value, ast.Tuple):
+            return any(figure(v, decimals) for v in value.elts)
+        if isinstance(value, ast.IfExp):
+            return figure(value.body, decimals) or figure(value.orelse, decimals)
+        return isinstance(value, (ast.Call, ast.BinOp, ast.UnaryOp)) and _is_decimal(value, decimals)
+
+    while True:
+        before = len(fns)
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name not in fns:
+                decimals = _decimal_names(fn, frozenset(fns))
+                if any(isinstance(r, ast.Return) and r.value is not None and figure(r.value, decimals)
+                       for r in _own_nodes(fn)):
+                    fns.add(fn.name)
+        if len(fns) == before:
+            return frozenset(fns)
 
 
 def _door(call: ast.Call, decimals: set[str], operand: bool) -> str | None:
@@ -259,11 +284,12 @@ def _format_door(node: ast.AST, decimals: set[str]) -> bool:
 
 def exit_doors(tree: ast.AST) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
-    that scope and the scopes around it bind to money Decimals."""
+    that scope and the scopes around it bind to money Decimals (and the module's functions that
+    hand one back)."""
     found: set[tuple[int, str]] = set()
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
     held = _held(tree)
-    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, frozenset())]
+    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree))]
     while todo:
         scope, inherited = todo.pop()
         decimals = _decimal_names(scope, inherited)
@@ -306,6 +332,8 @@ _SCRATCH = {
     "a column that cuts cents": "x = mapped_column(Numeric(20, 2))\n",
     "float arithmetic": "def f(row):\n    return to_float(row['amount']) * 2\n",
     "a price times a quantity": "def f(unit, qty):\n    pools = {}\n    pools['k'] = to_float(unit) * qty\n",
+    "a total handed back by a helper":
+        "def _s(r):\n    return [], to_decimal(r['a'])\ndef f(r):\n    _l, t = _s(r)\n    return to_float(t)\n",
 }
 
 
