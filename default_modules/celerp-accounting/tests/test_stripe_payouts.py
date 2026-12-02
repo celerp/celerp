@@ -1130,3 +1130,69 @@ async def test_another_companys_card_payments_keep_its_money_out_of_this_company
     result = await sync(co, "journals")
     assert result.ok, result.errors
     assert await _balance(co, operating, TODAY) == 40.0
+
+
+def _stripe_oracle(co, start_day: str) -> str:
+    """What Stripe held at the start of ``start_day``: its balance now less every balance move
+    it lists from that day on."""
+    held = sum(row["amount"] for part in ("available", "pending") for row in co.relay.balance[part])
+    later = sum(t["amount"] for t in co.relay.balance_transactions
+                if datetime.fromtimestamp(t["created"], timezone.utc) + timedelta(hours=7)
+                >= datetime.fromisoformat(start_day).replace(tzinfo=timezone.utc))
+    return f"{(held - later) / 100:.2f}"
+
+
+@pytest.mark.parametrize("case", ["normal", "raised_start", "no_opening_date", "shared", "relay_down",
+                                  "balance_down", "reading"])
+async def test_opening_figure_answers_each_case_against_the_stripe_oracle(
+        stripe_company, accounting_running, monkeypatch, case):
+    """The opening figure route, case by case: with no opening balance date there is nothing
+    to compare; while another company takes card payments on the account, or Stripe cannot be
+    read, or its history is still being read, no figure is offered (with the reason where
+    there is one); otherwise the figure is Stripe's balance at the end of the day before the
+    import starts (the opening date, or the day a retired company's payments end), equal to
+    the balance Stripe reports now less every move it lists from the import start on."""
+    import httpx
+    from celerp.connectors.stripe import BalanceReadUnfinished
+
+    co = stripe_company
+    stripe_bank, _operating = await _held_balance(co, monkeypatch)
+    date, start_day = IMPORT_FROM, "2026-03-02"
+    if case == "raised_start":
+        co.relay.context["import_not_before"] = "2026-03-12T05:00:00+00:00"
+        date, start_day = "2026-03-12", "2026-03-13"
+    elif case == "no_opening_date":
+        assert (await _books(co, opening_balance_date=None)).status_code == 200
+    elif case == "shared":
+        co.relay.context["payment_companies"] = [str(uuid.uuid4())]
+    elif case == "relay_down":
+        co.relay.answer = {"/tokens/stripe/context": httpx.Response(503)}
+    elif case == "balance_down":
+        co.relay.balance = None
+    elif case == "reading":
+        async def reading(_instant):
+            raise BalanceReadUnfinished(7)
+        monkeypatch.setattr("celerp.connectors.stripe.balance_at", reading)
+
+    r = await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)
+    assert r.status_code == 200, r.text
+    answer = r.json()
+    if case == "no_opening_date":
+        assert answer == {"date": None, "balances": []}
+        return
+    assert answer["date"] == date, answer
+    reason = (answer.get("reason") or {}).get("message_key")
+    if case in ("normal", "raised_start"):
+        (row,) = answer["balances"]
+        assert row["figure"] == _stripe_oracle(co, start_day), answer
+        assert row["currency"] == "USD" and row["bank_id"] == stripe_bank["id"]
+        # The card payment the bank holds is on 10 March: after the normal start, so nothing
+        # is carried; inside the raised start's figure, so the bank carries it and the
+        # amount to set is the figure less it.
+        carried = 40 if case == "raised_start" else 0
+        assert row["books"] == f"{carried:.2f}"
+        assert row["amount"] == f"{float(row['figure']) - carried:.2f}", answer
+    else:
+        assert answer["balances"] is None, answer
+        assert reason == {"shared": "connectors.account_shared",
+                          "reading": "connectors.stripe_balance_reading"}.get(case), answer
