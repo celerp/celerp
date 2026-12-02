@@ -6,7 +6,7 @@
   "routes": ["/ai"],
   "permission": "use_ai_assistant",
   "order": 1,
-  "checked": "c5d1f1ef638528e8d024575bd8ddab5b45b6cb28ee6c4c88b21c81b1d07dd064",
+  "checked": "b160a0bc493570daec5da8649e35c366b1bf929aaeb637b464be30039126169c",
   "steps": [
     {
       "text": "Open {ai} from the sidebar. Without a Celerp account it shows example conversations and a {create} button; eligible free accounts with a verified email address receive AI questions at no cost.",
