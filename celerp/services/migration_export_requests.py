@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from celerp.importers.adapters.registry import get_adapter
 from celerp.services import company_backup_files as files
 from celerp.services import migration_scan_store as store
-from celerp.services.company_handoff_crypto import MAX_CIPHERTEXT, decrypt_file
+from celerp.services.company_handoff_crypto import decrypt_file, max_ciphertext
 from celerp.services.company_handoff_links import spaces_object_url
 from celerp.services.company_handoff_sender import cloud_json, decode_key, encode_key
 from ui.i18n import t
@@ -125,7 +125,7 @@ async def _download(client: httpx.AsyncClient, request_id: uuid.UUID, file: dict
                 total = 0
                 async for chunk in incoming.aiter_bytes(chunk_size=1024 * 1024):
                     total += len(chunk)
-                    if total > MAX_CIPHERTEXT:
+                    if total > max_ciphertext():
                         raise HTTPException(status_code=413, detail=t("migration.err_export_file_name_too_large", name=name))
                     target.write(chunk)
     except (httpx.HTTPError, TimeoutError) as exc:

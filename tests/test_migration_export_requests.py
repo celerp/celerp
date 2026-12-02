@@ -302,6 +302,69 @@ def test_the_key_is_kept_privately_and_swept_of_partial_writes(tmp_path, monkeyp
 
 def test_the_upload_limit_the_cloud_request_links_mirror():
     """MAX_AGGREGATE_BYTES is authoritative; the cloud's export and move request links mirror it
-    as their per-file limit and pin the same number on their side."""
+    as their largest file, each request source's own file limit as that source's, and the
+    encrypted format's overhead, and pin the same numbers on their side."""
+    from celerp.importers.adapters import registry
+    from celerp.services.company_handoff_crypto import OVERHEAD
     from celerp.services.migration_scan_store import MAX_AGGREGATE_BYTES
-    assert MAX_AGGREGATE_BYTES == 2 * 1024 ** 3
+    assert MAX_AGGREGATE_BYTES == 2 * 1024 ** 3 and OVERHEAD == 40
+    limits = {a.key: max(s.max_bytes for s in a.artifact_specs) for a in registry.list_adapters()}
+    assert limits == {"manager_io": 2 * 1024 ** 3, "odoo": 2 * 1024 ** 3, "xero": 512 * 1024 ** 2,
+                      "quickbooks_online": 512 * 1024 ** 2, "qbd": 512 * 1024 ** 2,
+                      "sage50": 512 * 1024 ** 2, "express": 512 * 1024 ** 2}
+    assert max(limits.values()) <= MAX_AGGREGATE_BYTES
+
+
+LIMIT = 64 * 1024
+
+
+async def _receive(monkeypatch, tmp_path, plain: bytes):
+    """`plain`, encrypted as the client's browser does, through the download and decryption of
+    a received request file, with the upload limit set to LIMIT."""
+    from fastapi import HTTPException
+
+    from celerp.services import migration_export_requests as mer
+    from celerp.services import migration_scan_store as store
+
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", LIMIT)
+    rid, fid, secret = uuid.uuid4(), uuid.uuid4().hex, os.urandom(32)
+
+    async def grant(method, path, **kwargs):
+        return {"download_url": f"https://b.nyc3.digitaloceanspaces.com/export-requests/{rid.hex}/{fid}"}
+
+    monkeypatch.setattr(mer, "_cloud", grant)
+    body = _encrypt(secret, plain)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))) as client:
+        try:
+            return (await mer._download(client, rid, {"id": fid, "name": "Company.QBW"}, tmp_path, secret)).read_bytes()
+        except HTTPException as exc:
+            return exc
+
+
+@pytest.mark.asyncio
+async def test_a_received_file_of_exactly_the_upload_limit_is_downloaded_and_decrypted(monkeypatch, tmp_path):
+    """The relay takes a file up to the upload limit plus the encryption's overhead; the owner's
+    Celerp downloads and decrypts every such file, and refuses the next byte by name. The limit
+    is read from MAX_AGGREGATE_BYTES alone: setting it moves every hop."""
+    plain = os.urandom(LIMIT)
+    assert await _receive(monkeypatch, tmp_path, plain) == plain
+    refused = await _receive(monkeypatch, tmp_path, plain + b"x")
+    assert (refused.status_code, refused.detail) == (413, t("migration.err_export_file_name_too_large", name="Company.QBW"))
+
+
+def test_the_company_copy_limit_is_the_upload_limit(monkeypatch, tmp_path):
+    from celerp.services import migration_scan_store as store
+    from celerp.services.company_handoff_crypto import OVERHEAD, decrypt_file, encrypt_file
+
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", LIMIT)
+    key, source, blob, back = os.urandom(32), tmp_path / "copy", tmp_path / "blob", tmp_path / "back"
+    source.write_bytes(os.urandom(LIMIT))
+    assert encrypt_file(source, blob, key) == LIMIT + OVERHEAD
+    decrypt_file(blob, back, key)
+    assert back.read_bytes() == source.read_bytes()
+    source.write_bytes(os.urandom(LIMIT + 1))
+    with pytest.raises(ValueError):
+        encrypt_file(source, blob, key)
+    blob.write_bytes(blob.read_bytes() + b"x")
+    with pytest.raises(ValueError):
+        decrypt_file(blob, back, key)

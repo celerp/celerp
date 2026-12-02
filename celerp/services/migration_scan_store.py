@@ -57,8 +57,10 @@ SEVERAL = "several"
 SEVERAL_TTL_SECONDS = 24 * 3600
 MAX_ARTIFACTS = 1                     # one native file per scan
 MAX_SEVERAL_FILES = 50                # a Move several companies upload: one file per client
-# The most one upload may hold. Authoritative: the cloud's export and move request links
-# mirror it as their per-file limit, and a test on each side pins the same number.
+# The most one upload may hold, and the most any source's own file limit may be. Authoritative:
+# the encrypted request and company copy files derive their limit from it
+# (company_handoff_crypto.max_ciphertext); the cloud's export and move request links mirror it as
+# their largest file and each source's limit as that source's, and a test on each side pins them.
 MAX_AGGREGATE_BYTES = 2 * 1024**3
 
 EXPIRED = "migration.err_scan_expired"
