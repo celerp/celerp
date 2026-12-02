@@ -34,6 +34,7 @@ from celerp.output.branding import BRAND_TEXT as _BRAND_TEXT, brand_url as _bran
 from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value
 from celerp.tax_regimes import tax_entries
+from celerp.output.doc_print import rate_digits
 from celerp.services.money import money_display, to_decimal, to_float
 
 # DejaVu Sans (Unicode-capable - supports currency symbols like ฿, ₹, €, etc.) ships
@@ -116,31 +117,20 @@ def _fmt_money(value: Any, currency: str = "USD") -> str:
 def _fmt_rate(value: Any, currency: str = "USD") -> str:
     """Format a unit price (rate) on a printed document: at least currency precision, up to the rate
     cap, trailing zeros trimmed - so unit_price x quantity visibly reconciles to the line total."""
-    from celerp.services.money import currency_dp as _cdp, rate_dp as _rdp
-    try:
-        v = to_float(value)
-    except (TypeError, ValueError):
+    v = to_decimal(value, tolerant=True)
+    if v is None:
         return "-"
-    symbol = _CURRENCY_SYMBOLS.get(currency, currency)
-    lo, hi = _cdp(currency or "USD"), _rdp(currency or "USD")
-    s = f"{v:,.{hi}f}"
-    if "." in s:
-        intp, frac = s.split(".")
-        frac = frac.rstrip("0")
-        if len(frac) < lo:
-            frac = frac.ljust(lo, "0")
-        s = f"{intp}.{frac}" if frac else intp
-    return f"{symbol}\u00a0{s}"
+    return f"{_CURRENCY_SYMBOLS.get(currency, currency)}\u00a0{rate_digits(v, currency, ',')}"
 
 
 def _fmt_qty(value: Any) -> str:
     """Format quantity: preserve meaningful decimals (3.52 ct), drop trailing zeros."""
     try:
-        f = to_float(value)
-        if f == int(f):
-            return str(int(f))
+        qty = to_float(value)
+        if qty == int(qty):
+            return str(int(qty))
         # Strip trailing zeros but keep meaningful decimals
-        return f"{f:.4f}".rstrip("0").rstrip(".")
+        return f"{qty:.4f}".rstrip("0").rstrip(".")
     except (TypeError, ValueError):
         return str(value)
 
@@ -438,7 +428,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
     ]
     # The stored header discount and shipping are part of the stored total, so both are shown
     # for the rows to add up.
-    discount_amount = to_float(doc.get("discount_amount") or 0)
+    discount_amount = to_decimal(doc.get("discount_amount"))
     if discount_amount:
         totals_data.append([Paragraph("Discount", s["total_label"]),
                             Paragraph("-" + _fmt_money(discount_amount, currency), s["total_value"])])
@@ -452,7 +442,7 @@ def generate_document_pdf(doc: dict[str, Any], company: dict[str, Any] | None = 
             ])
     else:
         totals_data.append([Paragraph("Tax", s["total_label"]), Paragraph(_fmt_money(tax, currency), s["total_value"])])
-    shipping = to_float(doc.get("shipping") or 0)
+    shipping = to_decimal(doc.get("shipping"))
     if shipping:
         totals_data.append([Paragraph("Shipping", s["total_label"]), Paragraph(_fmt_money(shipping, currency), s["total_value"])])
     totals_data.append([Paragraph("Total", s["total_label"]), Paragraph(_fmt_money(total, currency), s["total_value"])])

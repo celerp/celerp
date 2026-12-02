@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
 from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
-from celerp.services.money import document_line_amount, money_display, money_text, to_decimal, to_float, money_total
+from celerp.services.money import document_discount_amount, document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
 from celerp.tax_regimes import country_name
@@ -115,7 +115,7 @@ def money_step(currency: str | None) -> str:
     return f"{Decimal(1).scaleb(-_cdp(currency or 'USD')):f}"
 
 
-def _signed(value: float, digits: str, currency: str | None) -> str:
+def _signed(value: Decimal, digits: str, currency: str | None) -> str:
     """``digits`` after the currency symbol, with the minus sign in front of both
     (-$50.00, not $-50.00); a figure that shows as zero carries no sign."""
     shown = f"{currency_symbol(currency)}{digits}"
@@ -125,29 +125,23 @@ def _signed(value: float, digits: str, currency: str | None) -> str:
 def fmt_rate(value: str | float, currency: str | None = None) -> str:
     """Format a unit price (a RATE): currency symbol + at least currency_dp decimals, up to rate_dp,
     with trailing zeros beyond currency precision trimmed (15.28, 15.285, 15.30 - never 15.2850)."""
-    try:
-        v = to_float(value)
-    except (ValueError, TypeError):
-        return EMPTY
-    return _signed(v, _rate_digits(abs(v), currency, ","), currency)
+    v = to_decimal(value, tolerant=True)
+    return EMPTY if v is None else _signed(v, rate_digits(abs(v), currency, ","), currency)
 
 
 def input_rate(value: str | float, currency: str | None = None) -> str:
     """A unit price as an editable number input holds it: the digits of :func:`fmt_rate`
     without symbol or grouping (9000.00, 15.285)."""
-    try:
-        v = to_float(value)
-    except (ValueError, TypeError):
-        return ""
-    return ("-" if v < 0 else "") + _rate_digits(abs(v), currency, "")
+    v = to_decimal(value, tolerant=True)
+    return "" if v is None else ("-" if v < 0 else "") + rate_digits(abs(v), currency, "")
 
 
-def _rate_digits(v: float, currency: str | None, grouping: str) -> str:
+def rate_digits(v: Decimal, currency: str | None, grouping: str) -> str:
     """At least currency_dp decimals and up to rate_dp, trailing zeros beyond currency
     precision trimmed; ``grouping`` is the thousands separator ("," or "")."""
-    from celerp.services.money import currency_dp as _cdp, rate_dp as _rdp
-    lo, hi = _cdp(currency or "USD"), _rdp(currency or "USD")
-    s = f"{v:{grouping}.{hi}f}"
+    from celerp.services.money import currency_dp as _cdp, round_rate
+    lo = _cdp(currency or "USD")
+    s = format(round_rate(v, currency or "USD"), f"{grouping}f")
     if "." in s:
         intp, frac = s.split(".")
         frac = frac.rstrip("0")
@@ -483,12 +477,10 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         totals_rows = [Tr(Td("Subtotal", cls="label"), Td(_money(subtotal), cls="amount"))]
         # Header (whole-document) discount, when set. grand_total/total already reflects it.
-        _disc_amt = list_totals["discount_amount"] if list_totals else to_float(doc.get("discount_amount") or 0)
+        _disc_amt = list_totals["discount_amount"] if list_totals else document_discount_amount(doc, subtotal, currency)
         _disc_raw = to_float(doc.get("discount") or 0)
         _disc_type = doc.get("discount_type") or "flat"
-        if not list_totals and not _disc_amt and _disc_raw:
-            _disc_amt = subtotal * _disc_raw / 100 if _disc_type == "percentage" else _disc_raw
-        if _disc_amt > 0.005:
+        if _disc_amt and to_decimal(_disc_amt) > 0:
             _dlabel = f"Discount ({_disc_raw:g}%)" if _disc_type == "percentage" and _disc_raw else "Discount"
             totals_rows.append(Tr(Td(_dlabel, cls="label"), Td(f"-{_money(_disc_amt)}", cls="amount")))
         if to_float(tax_total or 0):

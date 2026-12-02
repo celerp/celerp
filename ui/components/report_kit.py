@@ -223,7 +223,7 @@ def je_source_label(entry: dict, csv_export: bool = False) -> str:
     return t(key, "en") if csv_export else t(key)
 
 
-def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | Decimal | None, float | Decimal | None]:
+def fx_line_amounts(debit: Decimal, credit: Decimal, line: dict) -> tuple[str | float | Decimal | None, str | float | Decimal | None]:
     """A journal line's foreign-currency amounts, or (None, None) when the line
     carries no rate.
 

@@ -6568,7 +6568,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
         p_method = p.get("method", "")
         p_bank = p.get("bank_account", "")
         p_ref = p.get("reference", "")
-        p_amount = to_float(p.get("amount", 0))
+        p_amount = to_decimal(p.get("amount", 0))
         p_source = p.get("source_doc_id") or ""
         p_target = p.get("target_doc_id") or ""
 
@@ -7462,7 +7462,7 @@ def _stored_doc_tax_rows(doc: dict, currency: str | None, can_edit: bool) -> FT:
     rows = []
     for i, dtax in enumerate(doc_taxes):
         readable = isinstance(dtax, dict)
-        amount = to_float(dtax.get("amount") or 0) if readable else 0.0
+        amount = to_decimal(dtax.get("amount") if readable else 0)
         name = (dtax.get("code") or t("documents.tax")) if readable else tax_text(dtax)
         remove = (Button("×", type="button", cls="btn-disc-edit", title=t("btn.remove"),
                          aria_label=t("documents.remove_doc_tax"), onclick=call('celerpRemoveDocTax', i))
@@ -7558,8 +7558,8 @@ def _fixed_amounts_text(amounts: dict | None, currency: str) -> str:
     -$100.00", leaving out the ones that are zero; a discount reads as taken off."""
     parts = []
     for key, label in _FIXED_AMOUNT_LABELS:
-        amount = to_float((amounts or {}).get(key) or 0)
-        if abs(amount) > 0.005:
+        amount = round_money((amounts or {}).get(key) or 0, currency)
+        if amount:
             parts.append(f"{t(label)} {fmt_money(-amount if key == 'discount' else amount, currency)}")
     return ", ".join(parts)
 
@@ -7653,8 +7653,8 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
     if preview.get("problems"):
         return Div(*binding, P(refusal_text(preview["problems"]), cls="cell-error"))
     taken = _fixed_amounts_text(preview.get("fixed_taken"), currency)
-    total = to_float((preview.get("totals_after") or {}).get("total") or 0)
-    left = to_float(((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0)
+    total = (preview.get("totals_after") or {}).get("total") or 0
+    left = ((preview.get("left_on_memo") or {}).get("fixed") or {}).get("still_on_memo") or 0
     return Div(*binding,
                P(t("documents.draw_takes_fixed", amounts=taken)) if taken else "",
                P(t("documents.draw_preview_totals", total=fmt_money(total, currency))),
@@ -7662,16 +7662,16 @@ def _draw_panel_preview(memo: dict, preview: dict) -> FT:
                P(refusal_text(preview["skipped_notice"]), cls="text-muted") if preview.get("skipped_notice") else "")
 
 
-def _header_discount_row(doc: dict, discount: float, currency: str):
+def _header_discount_row(doc: dict, discount: Decimal, currency: str):
     """The totals panel's whole-document discount row, or None when there is none. A save puts
     the server's row back in place of the page's estimate (_celerpShowStoredMoney)."""
-    if discount <= 0.005:
+    if round_money(discount, currency) <= 0:
         return None
-    raw = to_float(doc.get("discount") or 0)
+    pct = to_float(doc.get("discount") or 0)
     # doc.discount carries its trailing colon ("Discount:"); for the % variant build from the
     # colon-less label.discount and re-add the colon after the percentage.
-    label = (f"{t('label.discount')} ({raw:g}%):"
-             if doc.get("discount_type") == "percentage" and raw else t("doc.discount"))
+    label = (f"{t('label.discount')} ({pct:g}%):"
+             if doc.get("discount_type") == "percentage" and pct else t("doc.discount"))
     return Div(Span(label, cls="total-label"),
                Span(f"-{fmt_money(discount, currency)}", id="doc-header-discount", cls="total-value"),
                id="doc-header-discount-row", cls="total-row")
@@ -7757,7 +7757,7 @@ def _doc_money(doc: dict) -> dict:
     line_tax_rows, stored_tax_rows = _doc_tax_rows(doc, currency, doc.get("status") == "draft")
     return {"tax_rows_html": to_markup(line_tax_rows), "stored_tax_rows_html": to_markup(stored_tax_rows),
             "subtotal": fmt_money(doc.get("subtotal") or 0, currency),
-            "discount_row_html": to_markup(_header_discount_row(doc, to_float(doc.get("discount_amount") or 0), currency)),
+            "discount_row_html": to_markup(_header_discount_row(doc, to_decimal(doc.get("discount_amount")), currency)),
             "total": fmt_money((doc.get("subtotal") if customs else total) or 0, currency),
             "outstanding": fmt_money(doc_value(doc, "amount_outstanding") or 0, currency)}
 

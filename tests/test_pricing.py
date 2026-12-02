@@ -539,13 +539,13 @@ def test_readonly_price_cells_oob_refresh_fragments():
     from fasthtml.common import to_xml
     from ui.routes.inventory import _readonly_price_cells
 
-    unit, total = _readonly_price_cells("trade_price", 505.0, 2.0, True, 6, oob=True)
+    unit, total = _readonly_price_cells("trade_price", 505.0, 2.0, True, oob=True, currency="USD")
     html = to_xml(unit) + to_xml(total)
-    assert 'id="derived_unit_trade_price"' in html and "505" in html
-    assert 'id="derived_total_trade_price"' in html and "1010.00" in html
+    assert 'id="derived_unit_trade_price"' in html and "$505.00" in html
+    assert 'id="derived_total_trade_price"' in html and "$1,010.00" in html
     assert html.count('hx-swap-oob="true"') == 2
     # An unpriced derived list refreshes to the empty placeholder, not a stale number
-    unit_empty, _ = _readonly_price_cells("trade_price", 0.0, 2.0, True, 6, oob=True)
+    unit_empty, _ = _readonly_price_cells("trade_price", 0.0, 2.0, True, oob=True, currency="USD")
     assert "--" in to_xml(unit_empty)
 
 

@@ -532,9 +532,9 @@ def _kpi(label: str, value: str, cls_suffix: str = "") -> FT:
 
 def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: bool = True) -> FT:
     """Render the KPI summary bar for sales/purchases reports."""
-    total_rev = to_float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
-    total_cost = to_float(data.get("total_cost", 0) or 0)
-    gross_profit = to_float(data.get("gross_profit", 0) or 0)
+    total_rev = to_decimal(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
+    total_cost = to_decimal(data.get("total_cost", 0) or 0)
+    gross_profit = to_decimal(data.get("gross_profit", 0) or 0)
     is_purchases = bool(to_decimal(data.get("total_spend") or 0) and not to_decimal(data.get("total_revenue") or 0))
 
     kpis = []
@@ -661,9 +661,9 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
         if key in ("total", "total_cost", "gross_profit", "avg_price", "avg_unit_cost", "unit_price"):
             return Td(fmt_money(val, currency), cls=css)
         if key == "margin_pct":
-            v = to_float(val or 0)
-            color_cls = " report-kpi__value--positive" if v >= 0 else " report-kpi__value--negative"
-            return Td(Span(f"{v:.1f}%", cls=f"report-kpi__value{color_cls}"), cls=css)
+            margin = to_float(val or 0)
+            color_cls = " report-kpi__value--positive" if margin >= 0 else " report-kpi__value--negative"
+            return Td(Span(f"{margin:.1f}%", cls=f"report-kpi__value{color_cls}"), cls=css)
         link = l.get("_link", "")
         if key == "label" and link:
             return Td(A(str(val) or EMPTY, href=safe_url(link), cls="link"), cls=css)

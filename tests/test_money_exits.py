@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import re
 from decimal import Decimal
+from functools import lru_cache
 
 from celerp.services.money import CURRENCY_DP
 from shipped_sources import APP_ROOTS, shipped_sources
@@ -68,6 +69,12 @@ def _not_money(node: ast.AST) -> bool:
     if isinstance(node, ast.Call) and _name(node) in _MONEY_DECIMALS and node.args:
         return _not_money(node.args[0])
     return _says_not_money(_words(node))
+
+
+@lru_cache(maxsize=None)
+def _name_not_money(name: str) -> bool:
+    """A name whose words say it is no money (the app's money function names, judged once)."""
+    return _not_money(ast.Name(id=name))
 
 
 def _says_not_money(words: set[str]) -> bool:
@@ -129,7 +136,12 @@ def _money_figure(node: ast.AST) -> bool:
 
 
 def _name(call: ast.Call) -> str:
-    return ast.unparse(call.func).split(".")[-1]
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ast.unparse(func).split(".")[-1]
 
 
 def _constant(node: ast.AST) -> bool:
@@ -162,13 +174,16 @@ _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 def _own_nodes(scope: ast.AST) -> list[ast.AST]:
     """The nodes of ``scope`` itself: every node under it but those of a function nested in it,
-    which is its own scope."""
+    which is its own scope. Walked once per scope and kept on it: every rule reads it."""
+    if (out := getattr(scope, "_own", None)) is not None:
+        return out
     out, todo = [], list(ast.iter_child_nodes(scope))
     while todo:
         n = todo.pop()
         out.append(n)
         if not isinstance(n, _SCOPES):
             todo.extend(ast.iter_child_nodes(n))
+    scope._own = out
     return out
 
 
@@ -185,7 +200,7 @@ def _decimal_names(scope: ast.AST, inherited: frozenset[str] = frozenset()) -> s
                     names |= _targets(target)
             elif isinstance(n, (ast.For, ast.comprehension)) and _is_decimal(n.iter, names):
                 names |= _targets(n.target)
-        names = {name for name in names if not _not_money(ast.Name(id=name))}
+        names = {name for name in names if not _name_not_money(name)}
         if len(names) == before:
             return names
 
@@ -299,6 +314,18 @@ def _formatted(node: ast.AST) -> list[ast.AST]:
     return []
 
 
+def _fixed_point(node: ast.AST) -> list[ast.AST]:
+    """The values ``node`` writes at a fixed number of places (f"{v:,.2f}", format(v, ".2f")):
+    how an amount is shown; a "g" spec trims a quantity or a ratio."""
+    if isinstance(node, ast.FormattedValue):
+        spec = ast.unparse(node.format_spec).rstrip("'\"") if node.format_spec is not None else ""
+        return [node.value] if spec.endswith(("f", "F")) else []
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "format" and len(node.args) == 2:
+        spec = node.args[1]
+        return node.args[:1] if isinstance(spec, ast.Constant) and str(spec.value).endswith(("f", "F")) else []
+    return _formatted(node)
+
+
 def _format_door(node: ast.AST, decimals: set[str]) -> bool:
     """A money Decimal written through a format spec."""
     return any(_is_decimal(value, decimals) and not _not_money(value) for value in _formatted(node))
@@ -376,6 +403,65 @@ def _field_arithmetic(node: ast.AST, held: set[int]) -> bool:
         for k, v in zip(node.keys, node.values))
 
 
+# What turns an amount into the text a screen, a printed page, an export or an input shows.
+_SHOWN = {"fmt_money", "_fmt_money", "money_display", "money_text", "input_money", "totals_chips", "csv_amount"}
+
+
+def _float_read(node: ast.AST, floats: set[str]) -> bool:
+    """``node`` carries a float of an amount: float() or to_float() of a value that is no constant
+    and not shown to be no money, or a name bound to one."""
+    return any((isinstance(n, ast.Call) and _name(n) in ("float", "to_float") and bool(n.args)
+                and not _constant(n.args[0]) and not _not_money(n.args[0]))
+               or (isinstance(n, ast.Name) and n.id in floats) for n in _value_nodes(node))
+
+
+def _float_names(scope: ast.AST, inherited: frozenset[str]) -> set[str]:
+    """Names a scope binds to a float of an amount, with those of the scopes around it."""
+    names = set(inherited)
+    while True:
+        before = len(names)
+        for n in _own_nodes(scope):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and not _collection(n.value) \
+                    and _float_read(n.value, names):
+                for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    names |= {t for t in _targets(target) if not _name_not_money(t)}
+        if len(names) == before:
+            return names
+
+
+def _shown(tree: ast.AST) -> dict[str, set[int | str]]:
+    """The formatters (every argument shown), with the module's own functions that show one of
+    their parameters through one: name -> the positions and names of those parameters."""
+    shown: dict[str, set[int | str]] = {}
+
+    def reaches(call: ast.Call, param: str) -> bool:
+        args = [*call.args, *(k.value for k in call.keywords)] if _name(call) in _SHOWN \
+            else [a for i, a in enumerate(call.args) if i in shown[_name(call)]] \
+            + [k.value for k in call.keywords if k.arg in shown[_name(call)]]
+        return any(isinstance(v, ast.Name) and v.id == param for a in args for v in _value_nodes(a))
+
+    while True:
+        before = sum(map(len, shown.values()))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name in _SHOWN:
+                continue
+            calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and (_name(c) in _SHOWN or _name(c) in shown)]
+            for i, param in enumerate(fn.args.args):
+                if any(reaches(c, param.arg) for c in calls):
+                    shown.setdefault(fn.name, set()).update((i, param.arg))
+        if sum(map(len, shown.values())) == before:
+            return shown
+
+
+def _shown_args(call: ast.Call, shown: dict[str, set[int | str]]) -> list[ast.AST]:
+    """The arguments of ``call`` that end up shown as money text."""
+    name = _name(call)
+    if name in _SHOWN:
+        return [*call.args, *(k.value for k in call.keywords)]
+    return [a for i, a in enumerate(call.args) if i in shown.get(name, ())] \
+        + [k.value for k in call.keywords if k.arg in shown.get(name, ())]
+
+
 def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
     that scope and the scopes around it bind to money Decimals (and the functions that hand one
@@ -383,17 +469,24 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
     found: set[tuple[int, str]] = set()
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
     held = _held(tree)
-    todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree) if shared is None else shared)]
+    shown = _shown(tree)
+    todo: list[tuple[ast.AST, frozenset[str], frozenset[str]]] = [
+        (tree, _money_functions(tree) if shared is None else shared, frozenset())]
     while todo:
-        scope, inherited = todo.pop()
+        scope, inherited, inherited_reads = todo.pop()
         decimals, collections, floats = _decimal_names(scope, inherited), _bound(scope, _collection), _bound(scope, _float_zero)
+        reads = _float_names(scope, inherited_reads)
         for node in _own_nodes(scope):
             if isinstance(node, _SCOPES):
-                todo.append((node, frozenset(decimals)))
+                todo.append((node, frozenset(decimals), frozenset(reads)))
             if isinstance(node, ast.Call):
                 rule = None if id(node) in held else _door(node, decimals, id(node) in operands)
                 if rule:
                     found.add((node.lineno, rule))
+                if any(_float_read(a, reads) for a in _shown_args(node, shown)):
+                    found.add((node.lineno, "float shown as money"))
+            if any(_float_read(v, reads) and not _not_money(v) for v in _fixed_point(node)):
+                found.add((node.lineno, "float shown as money"))
             if _format_door(node, decimals):
                 found.add((node.lineno, "exit format spec"))
             if _field_arithmetic(node, held):
@@ -450,6 +543,13 @@ _SCRATCH = {
     "a Decimal total in a percent format": "def f(rows):\n    total = money_total(rows)\n    return '%.2f' % total\n",
     "a Decimal total in a format template": "def f(rows):\n    total = money_total(rows)\n    return '{:.2f}'.format(total)\n",
     "a total a helper hands back by name": "def _s(r):\n    t = to_decimal(r['a'])\n    return t\ndef f(r):\n    return to_float(_s(r))\n",
+    "a float of an amount shown as money": "def f(row):\n    return fmt_money(to_float(row['total']), 'USD')\n",
+    "a float of an amount shown through a name": "def f(row):\n    v = to_float(row.get('total') or 0)\n    return fmt_money(v, 'USD')\n",
+    "a float of an amount shown through a module helper":
+        "def _cell(val, c):\n    return fmt_money(val, c) if val else ''\ndef f(row):\n    return _cell(to_float(row['debit']), 'USD')\n",
+    "a float of an amount shown through a helper's later parameter":
+        "def _row(doc, discount, c):\n    return Span(fmt_money(discount, c))\ndef f(doc):\n    return _row(doc, to_float(doc['discount_amount']), 'USD')\n",
+    "a float of an amount written at its currency's places": "def f(value, c):\n    return f\"{to_float(value):.{currency_dp(c)}f}\"\n",
     "a total handed back by a helper":
         "def _s(r):\n    return [], to_decimal(r['a'])\ndef f(r):\n    _l, t = _s(r)\n    return to_float(t)\n",
 }

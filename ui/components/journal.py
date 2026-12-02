@@ -19,7 +19,7 @@ from urllib.parse import quote_plus
 
 from fasthtml.common import *
 
-from celerp.services.money import EXCHANGE_RATE_DP, to_decimal, to_float
+from celerp.services.money import EXCHANGE_RATE_DP, to_decimal
 from ui.components.report_kit import (
     fname_date, fx_line_amounts, href, je_source_label, period_subtitle,
 )
@@ -205,14 +205,14 @@ def _source_cell(row: dict):
     return row["source"]
 
 
-def _money(val, currency: str | None) -> str:
+def posting_money(val, currency: str | None) -> str:
     """A money cell, blank when that side of the posting is unused.
 
     A journal is read down one money column at a time, so the unused side is left
     empty rather than marked; the general ledger and the trial balance leave it the
     same way.
     """
-    return fmt_money(val, currency) if val else ""
+    return fmt_money(val, currency) if val and to_decimal(val, tolerant=True) else ""
 
 
 def money_or_empty(val, currency: str | None) -> str:
@@ -348,15 +348,15 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
 
 def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting under its entry heading: the account, and the amount."""
-    debit = to_float(row.get("debit") or 0)
-    credit = to_float(row.get("credit") or 0)
+    debit = to_decimal(row.get("debit"))
+    credit = to_decimal(row.get("credit"))
     cells = [
         Td(""),
         Td(""),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip(),
            style="padding-left:2rem"),
-        Td(_money(debit, currency), cls="cell--number"),
-        Td(_money(credit, currency), cls="cell--number"),
+        Td(posting_money(debit, currency), cls="cell--number"),
+        Td(posting_money(credit, currency), cls="cell--number"),
     ]
     if has_fx:
         fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
@@ -404,8 +404,8 @@ def _item_or_note(row: dict) -> FT:
 
 def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     """One posting standing on its own, with what was sold on it."""
-    debit = to_float(row.get("debit") or 0)
-    credit = to_float(row.get("credit") or 0)
+    debit = to_decimal(row.get("debit"))
+    credit = to_decimal(row.get("credit"))
     fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
     fx_currency = row.get("fx_currency")
     qty = row.get("quantity")
@@ -418,13 +418,13 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(fx_currency or currency or EMPTY, cls="cell--mono"),
         Td(f"{to_decimal(qty).normalize():f}" if qty else EMPTY, cls="cell--number"),
         Td(money_or_empty(row.get("unit_price"), fx_currency or currency), cls="cell--number"),
-        Td(_money(debit, currency), cls="cell--number"),
-        Td(_money(credit, currency), cls="cell--number"),
+        Td(posting_money(debit, currency), cls="cell--number"),
+        Td(posting_money(credit, currency), cls="cell--number"),
     ]
     if has_fx:
         cells += [
-            Td(_money(fx_debit, fx_currency), cls="cell--number"),
-            Td(_money(fx_credit, fx_currency), cls="cell--number"),
+            Td(posting_money(fx_debit, fx_currency), cls="cell--number"),
+            Td(posting_money(fx_credit, fx_currency), cls="cell--number"),
         ]
     return cells
 
@@ -546,8 +546,8 @@ def journal_csv_rows(data: dict, *, items: bool, currency: str = "") -> list[lis
     rows = [r for r in journal_rows(data, items=items, newest_first=items)
             if r["kind"] == "line"]
     for row in rows:
-        debit = to_float(row.get("debit") or 0)
-        credit = to_float(row.get("credit") or 0)
+        debit = to_decimal(row.get("debit"))
+        credit = to_decimal(row.get("credit"))
         fx_d, fx_c = fx_line_amounts(debit, credit, row)
         fx_debit = fx_d if fx_d else ""
         fx_credit = fx_c if fx_c else ""

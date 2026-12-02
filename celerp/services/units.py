@@ -537,12 +537,12 @@ def format_qty(value, unit_name: str | None, unit_map: dict[str, dict]) -> str:
     if value is None or value == "":
         return ""
     try:
-        f = to_float(value)
+        qty = to_float(value)
     except (ValueError, TypeError):
         return str(value)
     if unit_name and unit_name in unit_map:
         decimals = unit_map[unit_name].get("decimals", None)
         if decimals is not None:
-            return f"{f:.{decimals}f}"
+            return f"{qty:.{decimals}f}"
     # Unknown unit: no precision to apply, so show the value as stored.
-    return plain_number(f)
+    return plain_number(qty)

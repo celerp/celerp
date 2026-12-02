@@ -3885,7 +3885,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
         child_sku = await _next_transform_sku(token, item.get("sku", ""))
 
-        fmt = lambda v, d=2: f"{to_float(v):.{d}f}" if v is not None else ""
+        fmt = lambda qty, d=2: f"{to_float(qty):.{d}f}" if qty is not None else ""
 
         unit_select = Select(
             *[Option(display_unit(u), value=u, selected=(u == parent_sell_by)) for u in unit_names],
@@ -4447,13 +4447,12 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             try:
                 item_after = await api.get_item(token, entity_id)
                 company_after = await api.get_company(token)
-                rdp = rate_dp((company_after.get("currency") or "").strip() or "USD")
                 qty_after = float(item_after.get("quantity") or 0)
                 for pl in derived_lists:
                     name = pl.get("name", "")
                     unit, total = _readonly_price_cells(
                         price_key(name), resolve_price(item_after, name),
-                        qty_after, qty_after > 0, rdp, oob=True, currency=company_after.get("currency"),
+                        qty_after, qty_after > 0, oob=True, currency=company_after.get("currency"),
                     )
                     oob_cells.extend([unit, total])
             except APIError:
@@ -5661,7 +5660,7 @@ def _cost_door_text(item: dict, currency: str | None, per_unit: bool) -> str:
     if value is None or not goods_cost_known(item):
         return ""
     currency = currency or "USD"
-    return input_rate(value, currency) if per_unit else f"{to_float(value):.{currency_dp(currency)}f}"
+    return input_rate(value, currency) if per_unit else input_money(value, currency)
 
 
 def _cost_written_back(item: dict, typed: str, opened: str | None, currency: str | None, per_unit: bool) -> dict | None:
@@ -7605,23 +7604,15 @@ def _item_detail_tabs(
     )
 
 
-def _fmt_rate(v: float, rdp: int) -> str:
-    """Plain numeric string for a unit price: full saved rate precision, trailing
-    zeros trimmed (15.285, not 15.28 and not 15.2850)."""
-    s = f"{v:.{rdp}f}"
-    return s.rstrip("0").rstrip(".") if "." in s else s
-
-
-def _readonly_price_cells(conventional_key: str, price_val: float, qty: float,
-                          has_qty: bool, rdp: int, oob: bool = False, currency: str | None = None):
+def _readonly_price_cells(conventional_key: str, price_val, qty: float,
+                          has_qty: bool, oob: bool = False, currency: str | None = None):
     """The unit/total value spans of a read-only pricing row.
 
     Shared by the pricing form render and the price-save response: after a base
     price saves, the same spans return as out-of-band swaps so derived rows update
     immediately without re-rendering the form or moving the user's focus."""
-    from celerp.output.doc_print import fmt_rate
-    unit_val = (fmt_rate(price_val, currency) if currency else _fmt_rate(price_val, rdp)) if price_val else ""
-    total_val = (fmt_money(price_val * qty, currency) if currency else f"{price_val * qty:.2f}") if price_val and has_qty else ""
+    unit_val = fmt_rate(price_val, currency) if price_val else ""
+    total_val = fmt_money(to_decimal(price_val) * to_decimal(qty), currency) if price_val and has_qty else ""
     oob_kw = {"hx_swap_oob": "true"} if oob else {}
     unit = Span(unit_val or EMPTY, cls="form-input form-input--readonly",
                 id=f"derived_unit_{conventional_key}", **oob_kw)
@@ -7731,13 +7722,13 @@ def _pricing_form(entity_id: str, item: dict, price_lists: list[dict], currency:
             # The cost doors open on the text a save is read against (_cost_door_text).
             unit_val, total_val = (_cost_door_text(item, currency, per_unit) for per_unit in (True, False))
         else:
-            unit_val = _fmt_rate(price_val, rdp) if price_val else ""
-            total_val = f"{price_val * qty:.{cdp}f}" if price_val and has_qty else ""
+            unit_val = input_rate(price_val, currency) if price_val else ""
+            total_val = input_money(to_decimal(price_val) * to_decimal(qty), currency) if price_val and has_qty else ""
         if not editable:
             # Read-only display: recipe-managed cost (edited on the Manufacturing tab)
             # or a derived price list (computed from the base price list). The value spans
             # carry ids so a base-price save can refresh them out-of-band.
-            unit_span, total_span = _readonly_price_cells(conventional_key, price_val, qty, has_qty, rdp, currency=currency)
+            unit_span, total_span = _readonly_price_cells(conventional_key, price_val, qty, has_qty, currency=currency)
             return (
                 Td(pl_name, cls="detail-label"),
                 Td(_cur(unit_span), cls="cell--right"),
@@ -7819,8 +7810,8 @@ def _pricing_form(entity_id: str, item: dict, price_lists: list[dict], currency:
         cards.append(_card(t("inventory.card_sell_prices"), sell_lists, editable=True, note=note))
 
     if str(item.get("status") or "").lower() == "sold" and item.get("sold_price") is not None:
-        sold_val = to_float(item["sold_price"])
-        unit_span, total_span = _readonly_price_cells("sold_price", sold_val, qty, has_qty, rdp, currency=currency)
+        sold_val = to_decimal(item["sold_price"], tolerant=True)
+        unit_span, total_span = _readonly_price_cells("sold_price", sold_val, qty, has_qty, currency=currency)
         cards.append(section_card(
             t("inventory.card_sold_price"),
             Table(Thead(Tr(*price_headers())),
