@@ -21,6 +21,8 @@ const SETTERS = "\n;module.exports.setMainWindow = (win) => { mainWindow = win; 
   ";module.exports.setupAutoUpdater = () => setupAutoUpdater();\n" +
   ";module.exports.windowsPrivateRoot = () => windowsPrivateRoot();\n" +
   ";module.exports.serverCommand = (asgiApp, port) => serverCommand(asgiApp, port);\n" +
+  ";module.exports.setEmbeddedPostgres = (cls) => { EmbeddedPostgres = cls; };\n" +
+  ";module.exports.startPostgres = (port) => startPostgres(port);\n" +
   ";module.exports.publishApiPort = () => publishApiPort();\n" +
   ";module.exports.withdrawApiPort = () => withdrawApiPort();\n" +
   ";module.exports.startServer = (which, dbUrl, cfg) => { apiPort = apiPort || 9; uiPort = uiPort || 9; " +
@@ -81,6 +83,7 @@ function loadAppMain({ app = {}, dialog = {}, shell = {}, extraFakes = {}, resou
            setServices: mod.exports.setServices, postgresLauncher: mod.exports.postgresLauncher,
            windowsPrivateRoot: mod.exports.windowsPrivateRoot, setupAutoUpdater: mod.exports.setupAutoUpdater,
            serverCommand: mod.exports.serverCommand, startServer: mod.exports.startServer,
+           setEmbeddedPostgres: mod.exports.setEmbeddedPostgres, startPostgres: mod.exports.startPostgres,
            publishApiPort: mod.exports.publishApiPort, withdrawApiPort: mod.exports.withdrawApiPort,
            menuItem: (label) => menuTemplate.flatMap((menu) => menu.submenu ?? []).find((item) => item.label === label) };
 }

@@ -70,14 +70,14 @@ async function installed({ stopDatabase = async () => {}, confirm = 1, exitedDat
     }),
   };
   const windowsInitdb = {
-    ...require("../windows-initdb"),
+    ...require("../cluster-setup"),
     postgresPaths: () => {
       if (pathsError) throw new Error(pathsError);
       return { dataDir: path.join(privateRoot, "postgres"), privateRoot };
     },
   };
   const loaded = loadAppMain({ app, dialog, platform: "win32", resourcesPath: path.join(root, "resources"),
-                               extraFakes: { "./windows-initdb": windowsInitdb } });
+                               extraFakes: { "./cluster-setup": windowsInitdb } });
   const [api, ui] = await Promise.all([server(), server()]);
   started.push(api, ui);
   const database = {

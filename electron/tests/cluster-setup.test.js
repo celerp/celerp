@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Noah Severs
 // SPDX-License-Identifier: BUSL-1.1
 //
-// The first database setup on Windows either completes or leaves nothing behind:
+// The first database setup, on every OS, either completes or leaves nothing behind:
 // initdb writes into a separate folder that is moved into place only when it
 // succeeds, so a setup cut short is simply run again on the next start and a
 // folder holding someone's data, or one Celerp did not make, is never deleted.
@@ -10,7 +10,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { initialiseClusterOnce, postgresPaths } = require("../windows-initdb");
+const { initialiseClusterOnce, postgresPaths } = require("../cluster-setup");
 
 function dataDirIn(root = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-pg-"))) {
   const dataDir = path.join(root, "pg");
@@ -18,11 +18,26 @@ function dataDirIn(root = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-pg-"))) 
   return dataDir;
 }
 
-// Stands in for initdb: fills the folder it is given like a finished cluster.
-const goodInitdb = jest.fn(async (target) => {
-  fs.mkdirSync(path.join(target, "base"), { recursive: true });
+// A finished cluster: initdb writes the postgres database (OID 5) last.
+function finishedCluster(target) {
+  for (const oid of ["1", "4", "5"]) fs.mkdirSync(path.join(target, "base", oid), { recursive: true });
   fs.writeFileSync(path.join(target, "PG_VERSION"), "17\n");
-});
+}
+
+// Stands in for initdb: fills the folder it is given like a finished cluster.
+const goodInitdb = jest.fn(async (target) => finishedCluster(target));
+
+// What a release that ran initdb straight into the data folder left when the
+// setup was cut off: some of initdb's own files and no postgres database.
+function cutOffInPlace(dataDir, { version = true } = {}) {
+  fs.mkdirSync(path.join(dataDir, "base", "1"), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "pg_wal"), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "global"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, "base", "1", "1259"), "partial");
+  fs.writeFileSync(path.join(dataDir, "postgresql.conf"), "partial");
+  fs.writeFileSync(path.join(dataDir, "pg_hba.conf"), "partial");
+  if (version) fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
+}
 
 beforeEach(() => goodInitdb.mockClear());
 
@@ -41,11 +56,19 @@ test("the data folder not existing yet is fine", async () => {
   expect(fs.existsSync(path.join(dataDir, "PG_VERSION"))).toBe(true);
 });
 
-test("an existing cluster is left alone", async () => {
+test.each([
+  ["a finished cluster", (dataDir) => finishedCluster(dataDir)],
+  ["a cluster holding an app database", (dataDir) => {
+    cutOffInPlace(dataDir);
+    fs.mkdirSync(path.join(dataDir, "base", "16384"));
+  }],
+])("%s is left alone", async (_name, make) => {
   const dataDir = dataDirIn();
-  fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
+  make(dataDir);
+  const before = fs.readdirSync(dataDir).sort();
   await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(false);
   expect(goodInitdb).not.toHaveBeenCalled();
+  expect(fs.readdirSync(dataDir).sort()).toEqual(before);
 });
 
 test("a failed setup rejects, leaves the data folder as it was and cleans up after itself", async () => {
@@ -171,12 +194,12 @@ describe("two starts setting up at once", () => {
   test("a start that finds the setup finished while it waited leaves the cluster alone", async () => {
     const dataDir = dataDirIn();
     let calls = 0;
-    const existsSync = fs.existsSync;
-    const finishedMeanwhile = (p) => {
-      if (p === path.join(dataDir, "PG_VERSION") && calls++ === 1) fs.writeFileSync(p, "17\n");
-      return existsSync(p);
+    const readdirSync = fs.readdirSync;
+    const finishedMeanwhile = (p, ...rest) => {
+      if (p === path.join(dataDir, "base") && calls++ === 1) finishedCluster(dataDir);
+      return readdirSync(p, ...rest);
     };
-    const spy = jest.spyOn(fs, "existsSync").mockImplementation(finishedMeanwhile);
+    const spy = jest.spyOn(fs, "readdirSync").mockImplementation(finishedMeanwhile);
     try {
       await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(false);
     } finally {
@@ -199,18 +222,42 @@ test("a data folder holding files but no cluster is never deleted; the user is t
   expect(fs.readFileSync(path.join(dataDir, "something-of-theirs"), "utf8")).toBe("keep me");
 });
 
-test("a cluster an older version left half set up is kept exactly as it is", async () => {
-  // Older versions ran initdb straight into the data folder, so a setup cut short
-  // there can leave PG_VERSION without a usable cluster. Starting it then fails
-  // with a message (windows-start-errors.js); nothing here may touch it.
+test.each([
+  ["after initdb wrote PG_VERSION", { version: true }],
+  ["before initdb wrote PG_VERSION", { version: false }],
+])("a first setup an older release cut off in the data folder %s is set up again", async (_n, how) => {
+  // Older releases ran initdb straight into the data folder. What a cut-off run
+  // left there holds no database, so it is replaced by a finished setup.
   const dataDir = dataDirIn();
-  fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
-  fs.mkdirSync(path.join(dataDir, "base", "1"), { recursive: true });
-  fs.writeFileSync(path.join(dataDir, "base", "1", "1259"), "partial");
-  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(false);
+  cutOffInPlace(dataDir, how);
+  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(true);
+  expect(goodInitdb).toHaveBeenCalledWith(`${dataDir}.init`);
+  expect(fs.readdirSync(path.join(dataDir, "base")).sort()).toEqual(["1", "4", "5"]);
+  expect(fs.existsSync(path.join(dataDir, "postgresql.conf"))).toBe(false);
+  expect(fs.readdirSync(path.dirname(dataDir))).toEqual(["pg"]);
+});
+
+test("a cut-off setup that gains a database while the new one is made is kept", async () => {
+  // Checked again just before the removal: only a folder holding no data is removed.
+  const dataDir = dataDirIn();
+  cutOffInPlace(dataDir);
+  const runInitdb = async (target) => {
+    finishedCluster(target);
+    fs.mkdirSync(path.join(dataDir, "base", "16384"));
+  };
+  await expect(initialiseClusterOnce({ dataDir, runInitdb })).resolves.toBe(false);
+  expect(fs.existsSync(path.join(dataDir, "base", "16384"))).toBe(true);
+  expect(fs.readFileSync(path.join(dataDir, "postgresql.conf"), "utf8")).toBe("partial");
+  expect(fs.readdirSync(path.dirname(dataDir))).toEqual(["pg"]);
+});
+
+test("a cut-off setup that also holds a file initdb never writes is kept; the user is told what to do", async () => {
+  const dataDir = dataDirIn();
+  cutOffInPlace(dataDir);
+  fs.writeFileSync(path.join(dataDir, "something-of-theirs"), "keep me");
+  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).rejects.toThrow(/holds files but no database/);
   expect(goodInitdb).not.toHaveBeenCalled();
-  expect(fs.readdirSync(dataDir).sort()).toEqual(["PG_VERSION", "base"]);
-  expect(fs.readFileSync(path.join(dataDir, "base", "1", "1259"), "utf8")).toBe("partial");
+  expect(fs.readFileSync(path.join(dataDir, "something-of-theirs"), "utf8")).toBe("keep me");
 });
 
 // Postgres on Windows reads its paths in the ANSI code page, so under an account

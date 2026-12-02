@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Noah Severs
 // SPDX-License-Identifier: BUSL-1.1
 //
-// The first database setup on Windows either completes or leaves nothing behind.
+// The first database setup, on every OS, either completes or leaves nothing behind.
 // initdb writes into a separate setup folder next to the data folder, which is
 // moved into place only when initdb succeeds. A setup cut short (the app closed,
 // the PC switched off) leaves only the setup folder, which the next start clears
 // and runs again. Only a setup folder this code made is ever deleted: its identity
 // is recorded in an owner file before initdb writes anything into it, and a lock
-// file keeps two starts from setting up at the same time. A setup folder without
-// a matching owner file, or a data folder that holds files but no cluster, stops
-// the start with a message saying what to do.
+// file keeps two starts from setting up at the same time. Older releases ran initdb
+// straight into the data folder; what a cut-off run left there (initdb's own files,
+// no database) is replaced by a finished setup. A setup folder without a matching
+// owner file, or a data folder that holds other files but no cluster, stops the
+// start with a message saying what to do.
 "use strict";
 
 const fs = require("fs");
@@ -46,6 +48,30 @@ function writeDurably(file, body, flag = "w") {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// The postgres database's fixed OID (PostgreSQL 15 on), which initdb creates last,
+// and the first OID an app database gets. The same rule as embedded_pg._holds_cluster.
+const POSTGRES_DB = "5";
+const FIRST_USER_OID = 16384;
+
+/** `dataDir` holds a cluster initdb finished, or one with an app database in it. */
+function holdsCluster(dataDir) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(dataDir, "base"));
+  } catch {
+    return false;
+  }
+  return names.some((n) => n === POSTGRES_DB || (/^\d+$/.test(n) && Number(n) >= FIRST_USER_OID));
+}
+
+// Every name initdb writes at the top of a data folder.
+const INITDB_ENTRY = /^(PG_VERSION|base|global|pg_[a-z_]+(\.conf)?|postgresql(\.auto)?\.conf|postmaster\.(opts|pid))$/;
+
+/** `dataDir` holds only what an initdb cut off inside it left: no database, no other file. */
+function onlyCutOffSetup(dataDir) {
+  return !holdsCluster(dataDir) && fs.readdirSync(dataDir).every((n) => INITDB_ENTRY.test(n));
 }
 
 function busy(dataDir) {
@@ -132,7 +158,7 @@ async function renameWhenReleased(from, to, now, sleep) {
  */
 async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIsRunning, now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
-  if (fs.existsSync(path.join(dataDir, "PG_VERSION"))) return false;
+  if (holdsCluster(dataDir)) return false;
   const staging = `${dataDir}.init`;
   const ownerFile = `${staging}.owner`;
   const lockFile = `${staging}.lock`;
@@ -140,9 +166,8 @@ async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIs
   takeLock(lockFile, dataDir, isRunning, now);
   try {
     // Another start may have finished the setup while this one waited for the lock.
-    if (fs.existsSync(path.join(dataDir, "PG_VERSION"))) return false;
-    const existing = fs.existsSync(dataDir) ? fs.readdirSync(dataDir) : [];
-    if (existing.length > 0) {
+    if (holdsCluster(dataDir)) return false;
+    if (fs.existsSync(dataDir) && !onlyCutOffSetup(dataDir)) {
       throw new Error(
         `The database folder ${dataDir} holds files but no database. Move that folder ` +
         "somewhere else (keep it if it may hold data), then start Celerp again.");
@@ -155,8 +180,12 @@ async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIs
     try {
       writeDurably(ownerFile, `${folderIdentity(staging)}\n`);
       await runInitdb(staging);
-      // Windows cannot rename onto an existing folder; this one is empty (checked above).
-      if (fs.existsSync(dataDir)) fs.rmdirSync(dataDir);
+      // No OS renames onto a folder that holds files, so what a cut-off setup left is
+      // removed first, checked again here: a folder that gained a database is kept.
+      if (fs.existsSync(dataDir)) {
+        if (!onlyCutOffSetup(dataDir)) return false;
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
       await renameWhenReleased(staging, dataDir, now, sleep);
       created = true;
     } finally {

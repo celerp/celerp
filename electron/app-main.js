@@ -240,7 +240,7 @@ const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
 const { windowsStartFailure, clusterStartFailure, logSince } = require("./windows-start-errors");
-const { initialiseClusterOnce, postgresPaths } = require("./windows-initdb");
+const { initialiseClusterOnce, postgresPaths } = require("./cluster-setup");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
@@ -341,7 +341,7 @@ function windowsPrivateRoot() {
 
 let windowsPgPathsCache = null;
 
-/** Windows: the folders Postgres runs from and keeps its data in (windows-initdb.js postgresPaths). */
+/** Windows: the folders Postgres runs from and keeps its data in (cluster-setup.js postgresPaths). */
 function windowsPgPaths() {
   windowsPgPathsCache ??= postgresPaths({
     dataDir: PG_DATA_DIR,
@@ -361,7 +361,7 @@ function pgDataDir() {
   return process.platform === "win32" && !IS_DEV ? windowsPgPaths().dataDir : PG_DATA_DIR;
 }
 
-// Windows-only first-boot initdb that mirrors embedded-postgres's initialise()
+// Windows first-boot initdb that mirrors embedded-postgres's initialise()
 // (same args/auth so the cluster is identical and .start() can connect), but with
 // stdio disabled so initdb's stderr cannot fill an unread pipe and deadlock.
 // initialiseClusterOnce runs it into a setup folder that is moved into place only
@@ -447,7 +447,7 @@ async function startPostgres(dbPort) {
 
   const dbPassword = getBundledDbPassword();
   const pgOutput = outputTail();
-  pgInstance = new EmbeddedPostgres({
+  const options = {
     databaseDir: dataDir,
     // Windows runs the server from a path it can read (windowsPgPaths).
     ...(process.platform === "win32" && !IS_DEV && { postgresBinary: path.join(windowsPgPaths().nativeDir, "bin", "postgres.exe") }),
@@ -460,21 +460,21 @@ async function startPostgres(dbPort) {
     initdbFlags: ["--encoding=UTF8"],
     launcher: postgresLauncher(),
     onLog: (message) => { pgOutput.add(message); console.log(message); },
-  });
+  };
+  pgInstance = new EmbeddedPostgres(options);
 
-  // Only run initdb on first boot — PG_VERSION is written by initdb and
-  // signals that the cluster is already initialised. Calling initialise()
-  // on an existing data directory causes initdb to exit non-zero and crash.
-  const pgVersionFile = path.join(dataDir, "PG_VERSION");
-  if (!fs.existsSync(pgVersionFile)) {
-    // First boot: create the cluster. On Windows we initialise it ourselves (see
-    // initialisePostgresWindows) because embedded-postgres is ESM and imports the
-    // builtin child_process.spawn — our spawn wrapper can't reach it — and its
-    // initialise() leaves initdb's stderr unread, which deadlocks initdb on
-    // Windows (tiny pipe buffer). Both paths run only when PG_VERSION is absent.
-    await (process.platform === "win32"
-      ? initialisePostgresWindows(dbPassword)
-      : pgInstance.initialise());
+  // First boot: create the cluster in a setup folder that is moved into place only
+  // once initdb finished (cluster-setup.js), so a setup cut off at any step is run
+  // again on the next start. On Windows we run initdb ourselves (see
+  // initialisePostgresWindows) because embedded-postgres is ESM and imports the
+  // builtin child_process.spawn (our spawn wrapper can't reach it) and its
+  // initialise() leaves initdb's stderr unread, which deadlocks initdb on
+  // Windows (tiny pipe buffer).
+  if (process.platform === "win32") {
+    await initialisePostgresWindows(dbPassword);
+  } else {
+    const runInitdb = (target) => new EmbeddedPostgres({ ...options, databaseDir: target }).initialise();
+    await initialiseClusterOnce({ dataDir, runInitdb });
   }
   try {
     await pgInstance.start();
