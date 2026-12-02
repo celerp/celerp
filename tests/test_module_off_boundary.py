@@ -901,7 +901,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "list_item_for_external_identity", "list_items_modified_since_last_sync",
         "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed",
         "upsert_invoice_from_stripe", "upsert_credit_note_from_stripe", "stripe_invoice_adoption",
-        "stripe_payment_books", "update_contact_from_stripe", "place_stripe_invoice",
+        "stripe_invoices_settled", "stripe_payment_books", "update_contact_from_stripe", "place_stripe_invoice",
         "upsert_agreement_from_stripe", "record_stripe_payout",
         "record_stripe_balance_move", "settle_stripe_customer_credit")},
     (_UPSERT_PY, "stripe_opening_balance"):

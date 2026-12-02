@@ -956,6 +956,61 @@ async def test_invoice_payment_not_in_stripe_is_listed_with_its_reason(stripe_co
     assert await doc_of(co, "in_outside") is not None and await doc_of(co, "in_else") is not None
 
 
+def _settled_kinds():
+    from celerp.connectors import stripe as connector
+    return sorted(k for k, rule in connector._LIVENESS.items() if rule == connector._SETTLED)
+
+
+@pytest.mark.parametrize("kind", _settled_kinds())
+async def test_carried_entry_asking_to_settle_drops_once_celerp_settled_it(stripe_company, kind):
+    """Every carried kind that asks a person to settle an invoice in Celerp: once the Celerp
+    invoice is paid, the next run drops it without asking the relay anything about it."""
+    from celerp.accounting_roles import refusal
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.stripe import StripeConnector
+
+    co = stripe_company
+    await turned_on(co)
+    outside = invoice("in_outside", number="EX-0301")
+    outside["payments"]["data"] = []
+    outside["paid_out_of_band"] = True
+    co.relay.add(outside)
+    assert [a for a in (await sync(co)).attention if a["id"] == "in_outside"]
+    doc = await doc_of(co, "in_outside")
+    r = await co.api.post(f"/docs/{doc.get('entity_id') or doc.get('id')}/payment", headers=co.headers, json={
+        "amount": float(doc["amount_outstanding"]), "method": "cash", "bank_account": "1111",
+        "payment_date": doc["issue_date"]})
+    assert r.status_code < 300, r.text
+    co.relay.requests.clear()
+    carried = [{"id": "in_outside", "label": "EX-0301", "reason": refusal(kind, "listed")}]
+    result = await StripeConnector().sync_orders(ConnectorContext(company_id=co.cid, access_token=""),
+                                                 attention=carried)
+    assert result.ok and not [a for a in result.attention if a["id"] == "in_outside"], result.attention
+    assert not [q for q in co.relay.requests if "in_outside" in str(q.url) or q.url.path.endswith("/adopt")]
+
+
+async def test_every_carried_kind_has_a_liveness_rule():
+    """Each reason a Stripe sync lists a record with (a catalog key catalog_refusal or refusal
+    is given in the connector) has its rule for the next run (_LIVENESS)."""
+    import ast
+    import inspect
+
+    from celerp.connectors import stripe as connector
+
+    tree = ast.parse(inspect.getsource(connector))
+    keys = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("catalog_refusal", "refusal"):
+            arg = node.args[0]
+            if isinstance(arg, ast.Subscript):  # RELAY_REFUSED[code], _MODULE_OFF[off]
+                keys |= set(getattr(connector, arg.value.id).values())
+            elif isinstance(arg, ast.IfExp):
+                keys |= {getattr(connector, arg.body.id), getattr(connector, arg.orelse.id)}
+            else:
+                keys.add(arg.value if isinstance(arg, ast.Constant) else getattr(connector, arg.id))
+    assert keys and keys <= set(connector._LIVENESS), keys - set(connector._LIVENESS)
+
+
 async def test_unlinked_payment_lands_unmatched(stripe_company):
     co = stripe_company
     await turned_on(co)

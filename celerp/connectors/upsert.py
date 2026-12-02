@@ -162,6 +162,11 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     return await docs_svc.stripe_invoice_adoption(company_id, invoice)
 
 
+async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> set[str]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.stripe_invoices_settled(company_id, invoice_ids)
+
+
 async def stripe_payment_books(company_id: str, currency: str) -> dict:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.stripe_payment_books(company_id, currency)

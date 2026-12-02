@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 import celerp.connectors.upsert as _upsert
-from celerp.accounting_roles import catalog_refusal, refusal_detail
+from celerp.accounting_roles import catalog_refusal, refusal, refusal_detail
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -156,6 +156,34 @@ _ADOPT_DONE = frozenset({"celerp_payment"})
 _ISSUED = frozenset({"open", "paid", "uncollectible"})
 _RELISTED = "connectors.stripe_relisted"
 _RELISTED_ALL = "connectors.stripe_relisted_all"
+_NOT_RECORDED = "connectors.stripe_not_recorded"
+
+# How the next run knows a carried attention entry is still true, by the reason it was listed
+# with (_kind): _still_true judges each before Stripe is asked about any of them.
+# - SETTLED: it asks a person to settle the invoice in Celerp (record its payment, write it
+#   off, apply a credit memo, allocate a payment imported elsewhere), so it drops once the
+#   Celerp invoice needs nothing more, with no Stripe read;
+# - BOOKS: a balance move, judged again from what the books hold (_balance_moves);
+# - RETRIED: read from Stripe again and retried, as Stripe or a module must change first; a
+#   reason of the books or of an import refused (refusal_detail) is one too;
+# - RUN: the run's line about itself, never carried.
+_SETTLED, _BOOKS, _RETRIED, _RUN = "settled", "books", "retried", "run"
+_LIVENESS = {
+    **dict.fromkeys((_PAID_OUTSIDE, _UNCOLLECTIBLE, _BALANCE_UNHELD, _NOT_RECORDED,
+                     *RELAY_REFUSED.values()), _SETTLED),
+    **dict.fromkeys((_BALANCE_UNPOSTED, _BALANCE_AFTER_MARK, _BALANCE_FEE, _BALANCE_FEE_NOTICED,
+                     _BALANCE_REST, _BALANCE_THEN_MARK), _BOOKS),
+    **dict.fromkeys((_GONE, *_MODULE_OFF.values()), _RETRIED),
+    **dict.fromkeys((_RELISTED, _RELISTED_ALL), _RUN),
+}
+
+
+def _kind(entry: dict[str, Any]) -> str:
+    """The liveness rule of an attention entry (_LIVENESS), by its reason's catalog key (the
+    first line of a reason of several)."""
+    reason = entry.get("reason")
+    first = reason[0] if isinstance(reason, list) and reason else reason
+    return _LIVENESS.get(first.get("message_key") if isinstance(first, dict) else None, _RETRIED)
 
 
 def _event_object(event: dict[str, Any]) -> tuple[str, str] | None:
@@ -383,7 +411,8 @@ class StripeConnector(ConnectorBase):
             if code not in _ADOPT_DONE:
                 result.attention.append({"id": object_id, "label": label, "reason": (
                     catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
-                    else detail.get("message") or catalog_refusal("connectors.stripe_not_recorded", code=code))})
+                    else refusal(_NOT_RECORDED, detail["message"], code=code) if detail.get("message")
+                    else catalog_refusal(_NOT_RECORDED, code=code))})
             return
         resp.raise_for_status()
         if resp.json().get("status") == "paid_outside_stripe":
@@ -413,11 +442,22 @@ class StripeConnector(ConnectorBase):
                 objects.append(obj)
         return objects
 
+    @needs_modules("celerp-docs")
+    async def _still_true(self, ctx: ConnectorContext, entries: list[dict] | None) -> list[dict]:
+        """The attention entries still true by their kind's rule (_LIVENESS), judged from Celerp
+        alone: one asking a person to settle an invoice drops once its Celerp invoice needs
+        nothing more."""
+        entries = list(entries or [])
+        asks = [str(e["id"]) for e in entries if _kind(e) == _SETTLED and str(e.get("id") or "").startswith("in_")]
+        settled = await _upsert.stripe_invoices_settled(ctx.company_id, asks) if asks else set()
+        return [e for e in entries if not (_kind(e) == _SETTLED and e.get("id") in settled)]
+
     @staticmethod
     def _carried(result: SyncResult, attention: list[dict] | None, seen: set) -> None:
-        """What this run did not read again stays listed, as it was (a refused payment)."""
-        listed = seen | {e.get("id") for e in result.attention} | {"relisted"}
-        result.attention += [e for e in attention or [] if e.get("id") not in listed]
+        """What this run did not read again stays listed, as it was (a refused payment); the
+        run's own lines are its own (_RUN)."""
+        listed = seen | {e.get("id") for e in result.attention}
+        result.attention += [e for e in attention or [] if e.get("id") not in listed and _kind(e) != _RUN]
 
     async def _sync_each(self, entity: SyncEntity, resource: str, prefix: str, since: datetime | None,
                          orders_from: datetime | None, attention: list[dict] | None, step, off: str) -> SyncResult:
@@ -506,6 +546,7 @@ class StripeConnector(ConnectorBase):
         result, objects = await self._pull(SyncEntity.ORDERS, "invoices", since, orders_from)
         if not result.ok:
             return result
+        attention = await self._still_true(ctx, attention)
         start = _watermark(since)
         try:
             if start is None:
@@ -531,6 +572,7 @@ class StripeConnector(ConnectorBase):
         except (httpx.HTTPError, CheckoutPaused) as exc:
             return _failed(result, exc)
         self._carried(result, attention, seen)
+        result.attention = await self._still_true(ctx, result.attention)
         return result
 
     @needs_modules("celerp-docs")

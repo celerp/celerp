@@ -1752,12 +1752,41 @@ def _stripe_payment_refs(invoice: dict) -> list[str]:
     return refs
 
 
+def _settled_in_celerp(state: dict) -> bool:
+    """Whether an imported invoice needs nothing more in Celerp: void, or owing nothing (paid,
+    written off, settled by credit), by the rule the payment projection marks it paid by."""
+    from celerp.services.doc_balance import is_owed
+
+    return state.get("status") == "void" or not is_owed(state)
+
+
+async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> set[str]:
+    """The Stripe invoice ids among ``invoice_ids`` whose imported Celerp invoice needs nothing
+    more (_settled_in_celerp); one not imported is not among them."""
+    import uuid
+
+    import sqlalchemy as sa
+
+    from celerp.db import SessionLocal
+    from celerp.models.projections import Projection
+
+    entity_ids = {f"doc:stripe:invoice:{i}": i for i in invoice_ids}
+    if not entity_ids:
+        return set()
+    async with SessionLocal() as session:
+        rows = (await session.execute(sa.select(Projection.entity_id, Projection.state).where(
+            Projection.company_id == uuid.UUID(str(company_id)),
+            Projection.entity_id.in_(entity_ids)))).all()
+    return {entity_ids[entity_id] for entity_id, state in rows if _settled_in_celerp(state or {})}
+
+
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
     imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
-    it (credit settled it), it is not a live imported invoice, or every payment of it is already on it or recorded
-    on an invoice by a person. The books are the invoice's own (payment_books); a refusal
-    raises StripeListed."""
+    it (credit settled it), it is not a live imported invoice, every payment of it is already on
+    it or recorded on an invoice by a person, or (paid outside Stripe) the invoice needs nothing
+    more in Celerp (_settled_in_celerp). The books are the invoice's own (payment_books); a
+    refusal raises StripeListed."""
     import uuid
 
     from celerp.db import SessionLocal
@@ -1783,7 +1812,7 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             refs = _stripe_payment_refs(invoice)
             on_doc = {p.get("reference") for p in state.get("payments") or []}
             waiting = [r for r in refs if r not in on_doc and await recorded_on(session, r) is None]
-            if refs and not waiting:
+            if (refs and not waiting) or (not refs and _settled_in_celerp(state)):
                 return None
             return entity_id, await payment_books(session, cid, state)
 
