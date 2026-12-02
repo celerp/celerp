@@ -381,3 +381,29 @@ async def test_a_new_amount_past_the_ceiling_is_refused(client, session, named):
                          idempotency_key=uuid.uuid4().hex, metadata_={})
     assert getattr(refused.value, "status_code", None) == 422, refused.value
     await session.rollback()
+
+
+async def test_post_again_copies_an_older_signed_line_on_its_side_and_a_foreign_line_in_its_currency(client, session):
+    """Post again prefills a new journal from an entry an older release stored with a credit as
+    a negative debit and a line kept in euros: the credit reads as a credit and the euro line
+    keeps its currency, rate and euro amount, so the copy posts as it is."""
+    co = await B.company(client)
+    h = co["h"]
+    code = (await B.bank(client, h, currency="EUR", name="Euro Bank"))["chart_account_code"]
+    r = await client.post("/accounting/journal-entries", headers=h, json={
+        "ts": DAY, "memo": "Accrual", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{"account": code, "debit": 100.0, "currency": "EUR", "rate": 1.1},
+                    {"account": "4100", "credit": 110.0}]})
+    assert r.status_code == 200, r.text
+    je_id = r.json()["je_id"]
+    await _stored_before(session, co, je_id,
+                         lambda e: e | {"debit": -110.0, "credit": 0.0} if e["account"] == "4100" else e)
+    r = await client.get(f"/accounting/journal-entries/{je_id}/prefill", headers=h)
+    assert r.status_code == 200, r.text
+    entries = r.json()["entries"]
+    assert [(e["account"], e["debit"], e["credit"], e.get("currency"), e.get("rate")) for e in entries] == [
+        (code, 100.0, 0, "EUR", 1.1), ("4100", 0, 110.0, None, None)], entries
+    r = await client.post("/accounting/journal-entries", headers=h, json={
+        "ts": r.json()["ts"], "memo": "Accrual again", "idempotency_token": uuid.uuid4().hex,
+        "entries": [{k: v for k, v in e.items() if v is not None} for e in entries]})
+    assert r.status_code == 200, r.text

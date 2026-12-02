@@ -217,11 +217,10 @@ def setup_routes(app):
             if error is None:
                 error = (no_access_text(e) if e.status == 403
                          else e.detail or t("acct.error_loading_data"))
-        # Copied amounts arrive as numbers and show at the currency's precision;
+        # Copied amounts arrive as numbers and show at their line's currency precision;
         # typed amounts stay as they were typed.
-        dp = currency_dp(base_currency)
-        lines = [{**line, **{k: f"{line[k]:.{dp}f}" for k in SIDES
-                             if isinstance(line.get(k), float)}}
+        lines = [{**line, **{k: f"{line[k]:.{currency_dp(line.get('currency') or base_currency)}f}"
+                             for k in SIDES if isinstance(line.get(k), float)}}
                  for line in lines]
         return await base_shell(
             page_header(t("acct.new_journal_entry", get_lang(request))),
@@ -254,7 +253,8 @@ def setup_routes(app):
                 date_hint = t("acct.post_again_date_hint", date=copied["source_ts"])
                 lines = [{"account": l.get("account") or "", "contact": l.get("contact") or "",
                           "debit": to_float(l["debit"]) if l.get("debit") else "",
-                          "credit": to_float(l["credit"]) if l.get("credit") else ""}
+                          "credit": to_float(l["credit"]) if l.get("credit") else "",
+                          "currency": l.get("currency") or "", "rate": l.get("rate") or ""}
                          for l in copied.get("entries") or []]
             except APIError as e:
                 # Post again is chosen on Client companies, so a missing entry leads back there.

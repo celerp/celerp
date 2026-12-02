@@ -13,6 +13,7 @@ is never sent at all: the document carries it.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -975,9 +976,20 @@ async def prefill(session: AsyncSession, company_id: uuid.UUID, je_id: str) -> d
         day = lock + timedelta(days=1)
     return {"memo": state.get("memo") or "", "ts": day.isoformat(),
             "source_ts": str(state.get("ts") or "")[:10],
-            "entries": [{"account": l.get("account"), "debit": l.get("debit") or 0,
-                         "credit": l.get("credit") or 0, "contact": l.get("contact")}
-                        for l in state.get("entries") or []]}
+            "entries": [_typed_line(leg) for line in state.get("entries") or []
+                        for leg in line_sides(line)]}
+
+
+def _typed_line(line: Mapping) -> dict:
+    """A posted journal line as the journal form takes it: a line kept in another currency as
+    that currency, its rate and its amounts in it (the form converts them as it posted them),
+    any other as its amounts in the books' currency."""
+    currency = (line.get("fx_currency") or "").upper()
+    foreign = currency and (line.get("fx_debit") or line.get("fx_credit"))
+    prefix = "fx_" if foreign else ""
+    return {"account": line.get("account"), "debit": line.get(prefix + "debit") or 0,
+            "credit": line.get(prefix + "credit") or 0, "contact": line.get("contact"),
+            **({"currency": currency, "rate": line.get("fx_rate")} if foreign else {})}
 
 
 async def synced_source(session: AsyncSession, company_id: uuid.UUID, entity_type: str,

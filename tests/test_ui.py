@@ -1921,6 +1921,26 @@ class TestAccountingPage:
         assert 'value="45.0"' not in page
 
     @pytest.mark.asyncio
+    async def test_post_again_keeps_a_foreign_line_in_its_currency(self, ui_client):
+        """A copied line kept in euros fills the form with its currency, its rate and its
+        amount at the euro's precision, in books kept in yen."""
+        copied = {"ts": "2026-10-18", "source_ts": "2026-09-30", "memo": "Rent", "entries": [
+            {"account": "1000", "debit": 100.5, "credit": 0, "contact": None, "currency": "EUR", "rate": 160.25},
+            {"account": "1000", "debit": 0, "credit": 16105.0, "contact": None}]}
+        ui_client.cookies.update(_authed())
+        with patch("ui.api_client.journal_prefill", new=AsyncMock(return_value=copied)), \
+             patch("ui.api_client.get_chart",
+                   new=AsyncMock(return_value={"items": _CHART, "total": len(_CHART)})), \
+             patch("ui.api_client.get_company", new=AsyncMock(return_value={"currency": "JPY"})), \
+             patch("ui.api_client.list_contacts",
+                   new=AsyncMock(return_value={"items": [], "total": 0})):
+            r = await ui_client.get("/accounting/journal/new?from=je-1")
+        page = r.content.decode()
+        assert 'name="debit_0" value="100.50"' in page and 'name="rate_0" value="160.25"' in page, page
+        assert 'name="credit_1" value="16105"' in page
+        assert 'value="EUR" selected' in page or 'name="currency_0" value="EUR"' in page
+
+    @pytest.mark.asyncio
     async def test_post_again_says_why_the_date_differs_from_the_copied_entry(self, ui_client):
         """Post again dates the new entry on the first open day; the form says so and names
         the copied entry's own date, so the change is never silent."""
