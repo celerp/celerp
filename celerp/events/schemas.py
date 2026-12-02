@@ -1464,6 +1464,12 @@ class SysOnlineFeeNoticed(BaseModel):
     by: Literal["notice", "listing"]
 
 
+class SysOnlineFeeWithdrawn(BaseModel):
+    # The Undo of a Stripe balance move's mark took back the fee ask its listing made
+    # (auto_je.withdraw_fee_ask): the fee is no longer the person's to record by hand.
+    transaction_id: str
+
+
 class SysOlderStockPlaced(BaseModel):
     # One placement of older stock (lot_origin._place): the account its lots were placed
     # on, what each inventory account held beyond its stock before (rooms), the value
@@ -1837,6 +1843,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "sys.older_stock.placed": SysOlderStockPlaced,
     "sys.older_stock.corrected": SysOlderStockCorrected,
     "sys.online_fee.noticed": SysOnlineFeeNoticed,
+    "sys.online_fee.withdrawn": SysOnlineFeeWithdrawn,
 
     # Lists
     "list.created": ListCreated,

@@ -32,10 +32,11 @@ def test_event_type_values() -> None:
     assert EventType.SYS_OLDER_STOCK_PLACED == "sys.older_stock.placed"
     assert EventType.SYS_OLDER_STOCK_CORRECTED == "sys.older_stock.corrected"
     assert EventType.SYS_ONLINE_FEE_NOTICED == "sys.online_fee.noticed"
+    assert EventType.SYS_ONLINE_FEE_WITHDRAWN == "sys.online_fee.withdrawn"
     assert EventType.DOC_LINES_INVOICED == "doc.lines_invoiced"
     assert EventType.DOC_LINES_RETURNED == "doc.lines_returned"
     assert EventType.LIST_FILE_DESCRIPTION_UPDATED == "list.file_description_updated"
-    assert len(EventType) == 144
+    assert len(EventType) == 145
 
 
 def test_log_level_default_is_info() -> None:

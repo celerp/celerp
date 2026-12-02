@@ -10,6 +10,7 @@ duplicate JEs regardless of trigger source (API, import, doctor repair).
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from datetime import date, datetime
@@ -1573,8 +1574,9 @@ def stripe_balance_key(transaction_id: str, stage: str = "c") -> str:
 
 
 def online_fee_notice_key(transaction_id: str) -> str:
-    """The idempotency key (and entity) of the record that a person was asked about one
-    provider transaction's fee (sys.online_fee.noticed, written only by ask_about_fee)."""
+    """The entity of the record that a person was asked about one provider transaction's fee
+    (sys.online_fee.noticed, written only by ask_about_fee, and sys.online_fee.withdrawn,
+    only by withdraw_fee_ask), and the idempotency key of its first ask."""
     return f"online-fee-notice:{online_fees_token(transaction_id)}"
 
 
@@ -1584,12 +1586,21 @@ def online_fee_notice_key(transaction_id: str) -> str:
 FEE_ASKERS = ("notice", "listing")
 
 
-async def fee_asked(session, company_id, transaction_id: str) -> str | None:
-    """Who asked a person about one provider transaction's fee (FEE_ASKERS), None if no one."""
-    from celerp.events.engine import find_event_by_idempotency
+async def _fee_ask(session, company_id, transaction_id: str) -> dict:
+    """The record of the asks about one provider transaction's fee: who asks now (``by``, None
+    once withdrawn) and how many asks were made (``asks``); empty when none was."""
+    from celerp.models.projections import Projection
 
-    event = await find_event_by_idempotency(session, company_id, online_fee_notice_key(transaction_id))
-    return None if event is None else event.data["by"]
+    row = (await session.execute(_select(Projection.state).where(
+        Projection.company_id == uuid.UUID(str(company_id)),
+        Projection.entity_id == online_fee_notice_key(transaction_id)))).scalar_one_or_none()
+    return row or {}
+
+
+async def fee_asked(session, company_id, transaction_id: str) -> str | None:
+    """Who asks a person about one provider transaction's fee (FEE_ASKERS), None if no one
+    does (never asked, or the ask was withdrawn: withdraw_fee_ask)."""
+    return (await _fee_ask(session, company_id, transaction_id)).get("by")
 
 
 async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> str | None:
@@ -1606,14 +1617,31 @@ async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> st
     for booked in (online_fees_key(transaction_id), stripe_balance_key(transaction_id)):
         if await find_event_by_idempotency(session, company_id, booked) is not None:
             return None
-    asked = await fee_asked(session, company_id, transaction_id)
+    record = await _fee_ask(session, company_id, transaction_id)
+    asked, asks = record.get("by"), record.get("asks", 0)
     if asked is None:
         key = online_fee_notice_key(transaction_id)
         await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
                          event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
-                         source="system", idempotency_key=key, metadata_={},
+                         source="system", idempotency_key=f"{key}:{asks}" if asks else key, metadata_={},
                          data={"transaction_id": transaction_id, "by": by})
     return asked or by
+
+
+async def withdraw_fee_ask(session, company_id, transaction_id: str) -> None:
+    """Take back the ask the Stripe balance sync's listing made about one transaction's fee,
+    when a person undoes the mark that recorded the move by hand: the fee is no longer theirs,
+    so a later fee report books it and the listing asks again when it shows the fee as a line
+    of its own (ask_about_fee). A notice's ask stays: it was sent. The caller commits."""
+    from celerp.events.engine import emit_event
+
+    record = await _fee_ask(session, company_id, transaction_id)
+    if record.get("by") == "listing":
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.withdrawn", actor_id=None, location_id=None,
+                         source="system", idempotency_key=f"{key}:withdrawn:{record['asks']}", metadata_={},
+                         data={"transaction_id": transaction_id})
 
 
 async def create_for_online_fees(

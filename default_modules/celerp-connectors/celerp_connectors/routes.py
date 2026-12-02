@@ -1023,8 +1023,9 @@ async def _set_stripe_balance_move_reconciled(
     A mark says the person recorded what the listing showed, which held the move's fee
     either as a line of its own or inside the whole amount, so the fee counts as asked of
     them (auto_je.ask_about_fee, nothing when it is in the books) in the same transaction:
-    no notice asks for it again and its fee report does not book it a second time."""
-    from celerp.services.auto_je import ask_about_fee
+    no notice asks for it again and its fee report does not book it a second time. An unmark
+    takes that ask back (auto_je.withdraw_fee_ask), so the fee is booked or asked again."""
+    from celerp.services.auto_je import ask_about_fee, withdraw_fee_ask
 
     not_listed = refusal("connectors.stripe_balance_not_listed",
                          "This Stripe balance move is not waiting to be marked reconciled. "
@@ -1033,7 +1034,9 @@ async def _set_stripe_balance_move_reconciled(
         session, company_id, "stripe", SyncEntity.JOURNALS.value, txn_id, signature,
         unsigned=not_listed, changed=not_listed, missing=not_listed,
     )
-    if signature is not None and int((entry.get("move") or {}).get("fee") or 0):
+    if signature is None:
+        await withdraw_fee_ask(session, uuid.UUID(str(company_id)), txn_id)
+    elif int((entry.get("move") or {}).get("fee") or 0):
         await ask_about_fee(session, uuid.UUID(str(company_id)), txn_id, "listing")
     await session.commit()
     return {"entry": entry}

@@ -914,3 +914,33 @@ async def test_balance_fee_keeps_books_equal_to_stripe(stripe_company, accountin
     assert (await co.ui.post(url, data=vals, headers={"HX-Request": "true"})).status_code == 200
     for day, stripe in (("2026-03-01", 253.0), ("2026-03-04", 253.0), ("2026-03-05", 250.0), (TODAY, 250.0)):
         assert await _balance(co, stripe_bank, day) == stripe, day
+
+
+@pytest.mark.parametrize("notice_first", [False, True])
+async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
+        stripe_company, accounting_running, monkeypatch, notice_first):
+    """A mark asks the person for the move's fee (they recorded it with the move); its Undo takes
+    that ask back, so a later fee report books the fee again, and a second mark asks again. A fee a
+    notice already asked for stays asked: that notice was sent."""
+    from celerp.db import SessionLocal
+    from celerp.services.auto_je import ask_about_fee, fee_asked
+    co = stripe_company
+    await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [{**balance_txn("txn_t", 9000, FEE, kind="topup"), "amount": 9150, "fee": 150}]
+    assert (await sync(co, "journals")).ok
+    if notice_first:
+        async with SessionLocal() as session:
+            assert await ask_about_fee(session, co.cid, "txn_t", "notice") == "notice"
+            await session.commit()
+
+    async def asked():
+        async with SessionLocal() as session:
+            return await fee_asked(session, co.cid, "txn_t")
+
+    url = "/connectors/stripe/balance-moves/txn_t/reconciled"
+    expected = "notice" if notice_first else "listing"
+    for _ in range(2):
+        assert (await co.api.post(url, headers=co.headers, json={"signature": "txn_t"})).status_code == 200
+        assert await asked() == expected
+        assert (await co.api.delete(url, headers=co.headers)).status_code == 200
+        assert await asked() == ("notice" if notice_first else None)
