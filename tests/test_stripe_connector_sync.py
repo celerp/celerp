@@ -1298,28 +1298,88 @@ async def test_stripe_account_change_is_not_refused_as_another_store(stripe_comp
     assert (await sync(co)).ok
 
 
-async def test_refused_unlinked_payment_stays_listed(stripe_company):
-    """A payment that pays no invoice, refused because another installation imported it,
-    stays listed on a later run that does not read it again, and is not asked for twice.
-    A run that fails reading Stripe in between leaves the list as it was."""
+# Every refusal the relay can answer a payment record with (RELAY_REFUSED), one it words itself
+# and one it does not word: each is asked for again on the next sync.
+_ADOPT_REFUSALS = {
+    "adopted_elsewhere": {"code": "adopted_elsewhere", "message": "adopted elsewhere"},
+    "adopted_for_another_destination": {"code": "adopted_for_another_destination", "message": "elsewhere here"},
+    "payment_not_admitted": {"code": "payment_not_admitted", "message": "Online payment is closed for this company"},
+    "worded": {"code": "invoice_held", "message": "The relay says why"},
+    "unworded": {"code": "invoice_held"},
+}
+
+
+@pytest.mark.parametrize("paid_as", ["payment_intent", "charge"])
+@pytest.mark.parametrize("refused", sorted(_ADOPT_REFUSALS))
+async def test_a_refused_unlinked_payment_is_asked_again_until_it_is_recorded(stripe_company, refused, paid_as):
+    """A payment that pays no invoice which the relay refuses is listed with the refusal; Stripe
+    lists it only in the run its watermark covers, so each later run asks for it again, still
+    listed while the refusal holds, and recorded, and off the list, once it no longer does. A
+    run that fails reading Stripe in between leaves the list as it was."""
     co = stripe_company
     await turned_on(co)
-    pay = {"id": "pi_else", "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+    pid = ("pi_" if paid_as == "payment_intent" else "ch_") + "refused"
+    pay = {"id": pid, "object": paid_as, "amount_received": 2500, "currency": "usd",
            "created": epoch("2026-03-10T10:00:00")}
     co.relay.unlinked = [pay]
     co.relay.add(pay)
-    co.relay.adopt_answer["pi_else"] = httpx.Response(
-        409, json={"detail": {"code": "adopted_elsewhere", "message": "adopted elsewhere"}})
+    co.relay.adopt_answer[pid] = httpx.Response(409, json={"detail": _ADOPT_REFUSALS[refused]})
     first = await sync(co)
-    assert first.ok and {a["id"]: reason_text(a) for a in first.attention} == {
-        "pi_else": "Imported by another Celerp installation"}, first.attention
+    assert first.ok and [a["id"] for a in first.attention] == [pid] and reasons(first)[0], first.attention
+    co.relay.unlinked = []
     co.relay.answer = {"/api/unlinked_payments": httpx.Response(503)}
     failed = await sync(co)
     assert not failed.ok and failed.errors[0].startswith("Stripe API error"), failed.errors
     co.relay.answer = {}
-    second = await sync(co)
-    assert second.ok and [a["id"] for a in second.attention] == ["pi_else"], second.attention
-    assert [a["object_id"] for a in co.relay.adopted] == ["pi_else"]
+    still = await sync(co)
+    assert still.ok and [a["id"] for a in still.attention] == [pid], still.attention
+    assert [a["object_id"] for a in co.relay.adopted] == [pid, pid]
+    co.relay.adopt_answer.clear()
+    recorded = await sync(co)
+    assert recorded.ok and not recorded.attention, recorded.attention
+    assert [a["object_id"] for a in co.relay.adopted] == [pid, pid, pid]
+    assert [d["reference"] for d in co.relay.pending] == [pid]
+    assert (await sync(co)).ok and len(co.relay.adopted) == 3
+
+
+@pytest.mark.parametrize("refused", sorted(_ADOPT_REFUSALS))
+async def test_a_refused_invoice_payment_is_asked_again_until_it_is_recorded(stripe_company, refused):
+    """An imported invoice whose Stripe payment the relay refuses is listed with the refusal,
+    read again and asked for again on each later run, and drops off once its payment is in."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_refused", number="EX-0310"))
+    co.relay.adopt_answer["in_refused"] = httpx.Response(409, json={"detail": _ADOPT_REFUSALS[refused]})
+    first = await sync(co)
+    assert first.ok and [a["id"] for a in first.attention] == ["in_refused"], first.attention
+    asks = len(co.relay.adopted)
+    still = await sync(co)
+    assert still.ok and [a["id"] for a in still.attention] == ["in_refused"], still.attention
+    assert len(co.relay.adopted) == asks + 1
+    co.relay.adopt_answer.clear()
+    recorded = await sync(co)
+    await co.relay.deliver()
+    assert recorded.ok and not recorded.attention, recorded.attention
+    doc = await doc_of(co, "in_refused")
+    assert float(doc["amount_outstanding"]) == 0, doc
+
+
+async def test_a_customer_listed_as_gone_is_read_again_until_stripe_has_it(stripe_company):
+    """A customer change whose customer Stripe does not return is listed as gone and read again
+    on each later run, which no longer lists it once Stripe returns it."""
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_c", cust=customer("cus_c", email="old@example.com")))
+    co.relay.change("customer.updated", customer("cus_c", email="new@example.com"))
+    co.relay.gone("cus_c")
+    first = await sync(co)
+    assert first.ok and [a["id"] for a in first.attention] == ["cus_c"], first.attention
+    co.relay.events.clear()  # the watermark has passed the change: only the list names it now
+    still = await sync(co)
+    assert still.ok and [a["id"] for a in still.attention] == ["cus_c"], still.attention
+    co.relay.add(customer("cus_c", email="new@example.com"))
+    back = await sync(co)
+    assert back.ok and not back.attention and back.updated == 1, (back.attention, back.updated)
 
 
 

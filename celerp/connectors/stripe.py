@@ -73,7 +73,8 @@ _GONE = "connectors.stripe_gone"
 _MODULE_OFF = {"celerp-subscriptions": "connectors.stripe_subscriptions_off",
                "celerp-accounting": "connectors.stripe_accounting_off"}
 # The resource a listed Stripe object is read again from, by its id's prefix.
-_RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "sub_": "subscriptions", "po_": "payouts"}
+_RESOURCE_BY_PREFIX = {"in_": "invoices", "cn_": "credit_notes", "cus_": "customers", "sub_": "subscriptions",
+                       "po_": "payouts"}
 _UNCOLLECTIBLE = "connectors.stripe_uncollectible"
 _PAID_OUTSIDE = "connectors.stripe_paid_outside"
 _BALANCE_UNHELD = "connectors.stripe_balance_unheld"
@@ -166,12 +167,14 @@ _NOT_RECORDED = "connectors.stripe_not_recorded"
 
 # How the next run knows a carried attention entry is still true, by the reason it was listed
 # with (_kind): _still_true judges each before Stripe is asked about any of them.
-# - SETTLED: it asks a person to settle the invoice in Celerp (record its payment, write it
-#   off, apply a credit memo, allocate a payment imported elsewhere), so it drops once the
+# - SETTLED: on an invoice, it asks a person to settle it in Celerp (record its payment, write
+#   it off, apply a credit memo, allocate a payment imported elsewhere), so it drops once the
 #   Celerp invoice needs nothing more, with no Stripe read;
 # - BOOKS: a balance move, judged again from what the books hold (_balance_moves);
-# - RETRIED: read from Stripe again and retried, as Stripe or a module must change first; a
-#   reason of the books or of an import refused (refusal_detail) is one too;
+# - RETRIED: asked for again on the next run (an object read from Stripe again and retried, a
+#   payment that pays no invoice adopted again), as Stripe, the relay, the books or a module
+#   must change first; a reason of the books or of an import refused (refusal_detail), one no
+#   rule names, and a SETTLED reason on anything but an invoice are retried too;
 # - RUN: the run's line about itself, never carried.
 _SETTLED, _BOOKS, _RETRIED, _RUN = "settled", "books", "retried", "run"
 _LIVENESS = {
@@ -186,10 +189,12 @@ _LIVENESS = {
 
 def _kind(entry: dict[str, Any]) -> str:
     """The liveness rule of an attention entry (_LIVENESS), by its reason's catalog key (the
-    first line of a reason of several)."""
+    first line of a reason of several) and the object it names: only an invoice can be settled
+    in Celerp, so anything else is retried, as is a reason no rule names."""
     reason = entry.get("reason")
     first = reason[0] if isinstance(reason, list) and reason else reason
-    return _LIVENESS.get(first.get("message_key") if isinstance(first, dict) else None, _RETRIED)
+    kind = _LIVENESS.get(first.get("message_key") if isinstance(first, dict) else None, _RETRIED)
+    return _RETRIED if kind == _SETTLED and not str(entry.get("id") or "").startswith("in_") else kind
 
 
 def _event_object(event: dict[str, Any]) -> tuple[str, str] | None:
@@ -214,6 +219,10 @@ def _watermark(since: datetime | None) -> datetime | None:
     return since - _EVENT_OVERLAP
 
 
+# The objects the relay lists as payments that pay no invoice.
+_PAYMENTS = frozenset({"payment_intent", "charge"})
+
+
 def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
     """The import boundary: whether an object is one Stripe sync brings in, created on or after
     import-from as the lists read them. A payment counts from when it settled (``settled``, as
@@ -222,7 +231,7 @@ def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
     A customer change follows the contact imported for it, so it is never bounded by date."""
     if obj.get("object") == "customer" or orders_from is None:
         return True
-    at = obj.get("settled") if obj.get("object") in ("payment_intent", "charge") else obj.get("created")
+    at = obj.get("settled") if obj.get("object") in _PAYMENTS else obj.get("created")
     return at is not None and int(at) >= orders_from.timestamp()
 
 
@@ -495,11 +504,12 @@ class StripeConnector(ConnectorBase):
         return result, list({o["id"]: o for o in objects}.values())
 
     async def _adopt(self, company_id: str, object_id: str, label: str,
-                     entity_id: str | None, books: dict, result: SyncResult) -> None:
+                     entity_id: str | None, books: dict, result: SyncResult, kept: dict | None = None) -> None:
         """Ask the relay to record the payments Stripe holds for one invoice (or one payment
         that pays no invoice); the relay delivers them as it delivers every card payment.
         It carries the installation's payment generation, as every new payment does. A
-        refusal a person must act on is listed; a relay or Stripe failure raises, and so does
+        refusal a person must act on is listed, with what ``kept`` holds for the next run to ask
+        again (_adopt_unlinked); a relay or Stripe failure raises, and so does
         CheckoutPaused while a System Recovery restore is unconfirmed (never listed)."""
         generation = await checkout_generation()
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
@@ -512,14 +522,15 @@ class StripeConnector(ConnectorBase):
             if code in _PAUSED_CODES:
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
-                result.attention.append({"id": object_id, "label": label, "reason": (
+                result.attention.append({**(kept or {}), "id": object_id, "label": label, "reason": (
                     catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
                     else refusal(_NOT_RECORDED, detail["message"], code=code) if detail.get("message")
                     else catalog_refusal(_NOT_RECORDED, code=code))})
             return
         resp.raise_for_status()
         if resp.json().get("status") == "paid_outside_stripe":
-            result.attention.append({"id": object_id, "label": label, "reason": catalog_refusal(_PAID_OUTSIDE)})
+            result.attention.append({**(kept or {}), "id": object_id, "label": label,
+                                     "reason": catalog_refusal(_PAID_OUTSIDE)})
 
     # -- Syncs -----------------------------------------------------------------
 
@@ -551,7 +562,7 @@ class StripeConnector(ConnectorBase):
         alone: one asking a person to settle an invoice drops once its Celerp invoice needs
         nothing more."""
         entries = list(entries or [])
-        asks = [str(e["id"]) for e in entries if _kind(e) == _SETTLED and str(e.get("id") or "").startswith("in_")]
+        asks = [str(e["id"]) for e in entries if _kind(e) == _SETTLED]
         settled = await _upsert.stripe_invoices_settled(ctx.company_id, asks) if asks else set()
         return [e for e in entries if not (_kind(e) == _SETTLED and e.get("id") in settled)]
 
@@ -656,7 +667,7 @@ class StripeConnector(ConnectorBase):
                 objects += await self._list("credit_notes", orders_from)
             seen = {o["id"] for o in objects} | {e["id"] for e in result.attention}
             async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-                objects += await self._reread(client, attention, ("in_", "cn_"), seen, result)
+                objects += await self._reread(client, attention, ("in_", "cn_", "cus_"), seen, result)
             kinds = {"customer": 0, "invoice": 1, "credit_note": 2}
             ordered = sorted({o["id"]: o for o in objects}.values(),
                              key=lambda o: kinds.get(o.get("object"), len(kinds)))
@@ -669,7 +680,7 @@ class StripeConnector(ConnectorBase):
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, orders_from, result)
             for entry in attention or []:
-                if entry.get("currency") and entry.get("id") not in seen:
+                if entry.get("object") in _PAYMENTS and _kind(entry) == _RETRIED and entry.get("id") not in seen:
                     seen.add(entry["id"])
                     await self._adopt_unlinked(ctx, entry, orders_from, result)
         except (httpx.HTTPError, CheckoutPaused) as exc:
@@ -700,23 +711,22 @@ class StripeConnector(ConnectorBase):
                               orders_from: datetime | None, result: SyncResult) -> None:
         """Ask the relay to record a Stripe payment that pays no invoice, kept among the
         unmatched in its own currency, when it settled inside the import boundary
-        (_imports_from). One the company's books refuse is listed with its currency and
-        settlement, so each later run tries it again until the books take it: Stripe lists
-        it once, in the run its watermark covers."""
+        (_imports_from). One the company's books or the relay refuse is listed with its
+        currency and settlement, so each later run asks for it again until it is recorded:
+        Stripe lists it once, in the run its watermark covers."""
         company_id = ctx.company_id
         payment_id = str(payment["id"])
         currency = str(payment.get("currency") or "")
+        kept = {"currency": currency, "object": payment.get("object"), "settled": payment.get("settled")}
         if not _imports_from(payment, orders_from):
             log.warning("stripe.sync_orders payment %s settled before import-from: not recorded", payment_id)
             return
         try:
             books = await _upsert.stripe_payment_books(company_id, currency)
         except ValueError as exc:
-            result.attention.append({"id": payment_id, "label": payment_id, "currency": currency,
-                                     "object": payment.get("object"), "settled": payment.get("settled"),
-                                     "reason": refusal_detail(exc)})
+            result.attention.append({**kept, "id": payment_id, "label": payment_id, "reason": refusal_detail(exc)})
             return
-        await self._adopt(company_id, payment_id, payment_id, None, books, result)
+        await self._adopt(company_id, payment_id, payment_id, None, books, result, kept)
 
     @needs_modules("celerp-docs", "celerp-contacts")
     async def _import(self, ctx: ConnectorContext, obj: dict[str, Any],
