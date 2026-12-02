@@ -1983,9 +1983,13 @@ def setup_routes(app):
         # Inject category options into the schema's category field
         cat_names = sorted(cat_schemas.keys())
         loc_names = [loc.get("name", "") for loc in locations if loc.get("name")]
+        # A chapter 99 code reads under the country pack's service label (the HS code field
+        # is also the service code).
+        is_service = str(item.get("hs_code") or "").startswith("99")
         schema = [
             {**f, "type": "select", "options": cat_names} if f.get("key") == "category"
             else {**f, "type": "select", "options": loc_names, "editable": True} if f.get("key") == "location_name"
+            else {**f, "label": f["service_label"]} if f.get("key") == "hs_code" and is_service and f.get("service_label")
             else f
             for f in schema
         ]

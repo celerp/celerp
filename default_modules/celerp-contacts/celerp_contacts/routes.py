@@ -23,6 +23,7 @@ from celerp.accounting_roles import CONSIGNOR_FIELD, Refused, catalog_refusal, r
 from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.localization.identity import checked_rows, document_day, identity_messages, printed_identity, refuse_stale
+from celerp.localization.pack_fields import pack_field_messages
 from celerp.localization.subdivision import check_subdivision
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -190,8 +191,12 @@ async def list_contacts(
 async def get_contact(contact_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_contact(session, company_id, contact_id)
     out = row.state | {"id": row.entity_id}
+    if out.get("tax_ids") or out.get("attributes"):
+        settings = await current_settings(session, company_id)
     if rows := out.get("tax_ids"):
-        out["tax_id_messages"] = identity_messages(rows, await current_settings(session, company_id))
+        out["tax_id_messages"] = identity_messages(rows, settings)
+    if attributes := out.get("attributes"):
+        out["field_messages"] = pack_field_messages("contact", attributes, settings)
     return out
 
 
@@ -209,8 +214,11 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
     services.require_contact_fields({k: (c or {}).get("new") for k, c in payload.fields_changed.items()},
                                     row.state or {})
     out: dict = {}
-    if (change := payload.fields_changed.get("tax_ids")) is not None:
+    if {"attributes", "tax_ids"} & set(payload.fields_changed):
         settings = await current_settings(session, company_id)
+    if (change := payload.fields_changed.get("attributes")) is not None:
+        out["field_messages"] = pack_field_messages("contact", change.get("new") or {}, settings)
+    if (change := payload.fields_changed.get("tax_ids")) is not None:
         held = (row.state or {}).get("tax_ids") or []
         refuse_stale(held, change.get("old_fingerprint"))
         change["new"] = checked_rows(change.get("new"), held, settings)

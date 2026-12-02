@@ -9535,5 +9535,9 @@
   "tax_id.scheme_other": "Other",
   "subdivision.err_no_country": "Set the address country first, then choose its region.",
   "subdivision.err_not_listed": "{code} is not one of the regions listed for {country}.",
-  "label.subdivision": "Region"
+  "label.subdivision": "Region",
+  "pack_field.err_number": "{label} should be a number",
+  "pack_field.err_pattern": "{label} is not in the format this country uses",
+  "hs_code.err_digits": "The {label} should have {digits} digits",
+  "pack_field.section_title": "Country fields"
 }

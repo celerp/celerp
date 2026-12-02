@@ -46,6 +46,7 @@ from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_l
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp.localization.identity import document_day
+from celerp.localization.pack_fields import pack_field_messages
 from celerp.localization.subdivision import line_tax_component
 from celerp.localization.taxcodes import LineTaxEntry, LineTaxSnapshot
 from celerp.services.field_schema import reject_system_item_fields
@@ -1961,6 +1962,8 @@ async def _memo_fixed_taken(session: AsyncSession, company_id, entity_id: str, s
 async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id)
     doc = shown_state(row.state) | {"id": row.entity_id, "version": row.version}
+    if attributes := doc.get("attributes"):
+        doc["field_messages"] = pack_field_messages("document", attributes, await current_settings(session, company_id))
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
@@ -2285,6 +2288,8 @@ async def patch_doc(entity_id: str, payload: DocPatch, company_id: str = Depends
     await _refuse_synced(session, company_id, entity_id)
     result = await write_doc_patch(session, company_id, role, settings, user, entity_id, payload)
     await session.commit()
+    if (change := payload.fields_changed.get("attributes")) is not None:
+        result = {**result, "field_messages": pack_field_messages("document", (change or {}).get("new") or {}, settings)}
     return result
 
 

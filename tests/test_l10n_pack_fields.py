@@ -116,3 +116,26 @@ async def test_field_schema_contacts_documents(client, session, zz_modules):
     r = await patch_contact(client, et, et_contact, {"attributes": {"new": {"et_staff": "many"}}})
     assert r.status_code == 200 and r.json()["field_messages"].get("et_staff"), r.text
     assert (await contact_state(client, et, et_contact))["attributes"]["et_staff"] == "many"
+
+
+async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
+    auth = await zz_company(client, session)
+    cid = await contact(client, auth, "Buyer PH", "customer")
+    inv = await doc(client, auth, "invoice", [{"description": "Service", "quantity": 1, "unit_price": 10.0}],
+                    contact_id=cid)
+
+    editor = await ui(auth, "GET", f"/contacts/{cid}/pack-fields/ph_rdo/edit")
+    assert editor.status_code == 200 and f"/contacts/{cid}/pack-fields/ph_rdo" in editor.text, editor.text
+    saved = await ui(auth, "PATCH", f"/contacts/{cid}/pack-fields/ph_rdo", data={"value": "12"})
+    assert saved.status_code == 200 and "The RDO code is three digits" in saved.text, saved.text
+    assert (await contact_state(client, auth, cid))["attributes"]["ph_rdo"] == "12"
+    page = await ui(auth, "GET", f"/contacts/{cid}")
+    assert "The RDO code is three digits" in page.text
+
+    # A key the pack does not declare is not editable and saves nothing.
+    refused = await ui(auth, "PATCH", f"/contacts/{cid}/pack-fields/es_cnae", data={"value": "1234"})
+    assert "es_cnae" not in ((await contact_state(client, auth, cid)).get("attributes") or {}), refused.text
+
+    saved = await ui(auth, "PATCH", f"/docs/{inv}/pack-fields/ph_or_number", data={"value": "OR-0002"})
+    assert saved.status_code == 200 and "OR-0002" in saved.text, saved.text
+    assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0002"

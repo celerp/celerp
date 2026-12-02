@@ -35,6 +35,7 @@ from ui.components.list_page import date_range_select, filter_field, filter_pane
 from ui.security import not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
+from ui.components.pack_fields import add_pack_field_routes, pack_fields_card
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
 from celerp.services.background import spawn_background
 from celerp.services.payments import dispute_status_key
@@ -1920,7 +1921,20 @@ async def _doc_notes_section_response(token: str, entity_id: str, is_list: bool)
     )
 
 
+async def _pack_fields_state(request: Request, token: str, entity_id: str) -> tuple[dict, dict, dict, bool]:
+    doc = await api.get_doc(token, entity_id)
+    settings = (await api.get_company(token)).get("settings") or {}
+    return (doc.get("attributes") or {}, doc.get("field_messages") or {}, settings,
+            not role_has_permission(settings, _get_role(request), "edit_documents"))
+
+
+async def _save_pack_fields(token: str, entity_id: str, attributes: dict) -> dict:
+    doc = await api.get_doc(token, entity_id)
+    return await api.patch_doc(token, entity_id, {"attributes": attributes}, expected_version=doc.get("version"))
+
+
 def setup_routes(app):
+    add_pack_field_routes(app, "/docs/{entity_id}", "document", _pack_fields_state, _save_pack_fields, _token)
 
     @app.get("/docs")
     async def docs_page(request: Request):
@@ -11876,6 +11890,9 @@ async function celerpCsvImport(input, entityId) {
                 if not is_list else "")),
             cls="doc-meta-bar",
         ),
+        pack_fields_card(f"/docs/{doc.get('id') or doc.get('entity_id')}", "document", settings or {},
+                         doc.get("attributes"), doc.get("field_messages"),
+                         read_only=not role_has_permission(settings or {}, role, "edit_documents")),
         # Company (left) + Contact/Ship To (right, stacked)
         Div(
             Div(

@@ -20,6 +20,7 @@ from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
+from ui.components.pack_fields import add_pack_field_routes, pack_fields_card
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
@@ -1041,6 +1042,8 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
         ),
         *([_addresses_section(contact, company.get("settings") or {}, read_only=read_only)] if show_contact_addresses else []),
         _tax_ids_section(contact, company.get("settings") or {}, read_only=read_only),
+        pack_fields_card(f"/contacts/{cid}", "contact", company.get("settings") or {}, contact.get("attributes"),
+                         contact.get("field_messages"), read_only=read_only),
         *(extra_sections or []),
         _tab_bar(cid, reload_documents=docs_error is not None) if docs_on else
         _tab_bar(cid, active="files", lead_tabs=[("files", t("label.files"), None)], documents=False),
@@ -1065,7 +1068,19 @@ _CONTACT_IMPORT_LABEL_KEYS = {
 }
 
 
+async def _pack_fields_state(request: Request, token: str, contact_id: str) -> tuple[dict, dict, dict, bool]:
+    contact = await api.get_contact(token, contact_id)
+    settings = (await api.get_company(token)).get("settings") or {}
+    return (contact.get("attributes") or {}, contact.get("field_messages") or {}, settings,
+            not role_has_permission(settings, _get_role(request), "edit_contacts"))
+
+
+async def _save_pack_fields(token: str, contact_id: str, attributes: dict) -> dict:
+    return await api.patch_contact(token, contact_id, {"attributes": attributes})
+
+
 def setup_routes(app):
+    add_pack_field_routes(app, "/contacts/{entity_id}", "contact", _pack_fields_state, _save_pack_fields, _token)
 
     # ── /contacts/customers ───────────────────────────────────────────────
 

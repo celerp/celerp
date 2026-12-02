@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, refusal
+from celerp.localization.pack_fields import hs_code_label, pack_fields
 from celerp.models.company import Company
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS
 from celerp.services.pricing import PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, price_key, price_lists_in
@@ -286,9 +287,10 @@ def _with_missing_defaults(stored: list[dict], defaults: list[dict]) -> list[dic
 
 
 async def get_effective_field_schema(
-    session: AsyncSession, company_id, category: str | None = None
+    session: AsyncSession, company_id, category: str | None = None, entity: str = "item"
 ) -> list[dict]:
-    """Return the effective item field schema for the given company/category.
+    """Return the effective field schema of ``entity`` (item, contact, document) for the
+    given company/category. Contacts and documents carry only the country pack's fields.
 
     Price columns are dynamically generated from the company's configured
     price lists (settings["price_lists"]), not hardcoded.
@@ -302,12 +304,36 @@ async def get_effective_field_schema(
         _uuid.UUID(str(company_id)) if isinstance(company_id, str) else company_id,
     )
     if co is None:
-        return DEFAULT_ITEM_SCHEMA
-    return effective_field_schema(co.settings or {}, category)
+        return DEFAULT_ITEM_SCHEMA if entity == "item" else []
+    return effective_field_schema(co.settings or {}, category, entity)
 
 
-def effective_field_schema(settings: dict, category: str | None = None) -> list[dict]:
-    """The effective item field schema the company settings ``settings`` give (get_effective_field_schema)."""
+def _pack_schema_fields(settings: dict, entity: str, position: float) -> list[dict]:
+    """The country pack's ``entity`` fields as schema rows, after ``position``."""
+    return [{"key": row["key"], "label": row["label"], "type": row.get("type", "text"),
+             "editable": True, "required": False, "options": [], "visible_to_roles": [],
+             "position": position + i / 100, "show_in_table": False}
+            for i, row in enumerate(pack_fields(settings, entity), start=1)]
+
+
+def _with_pack_item_fields(settings: dict, schema: list[dict]) -> list[dict]:
+    """``schema`` with the pack's commodity code label on ``hs_code`` (a label the company
+    renamed stays), its ``service_label`` for a chapter 99 code, and the pack's item fields
+    it lacks after the last field."""
+    label = hs_code_label(settings)
+    service = hs_code_label(settings, "99")
+    service = service if service != label else None
+    out = [{k: v for k, v in f.items() if k != "label_key"} | {"label": label, "service_label": service}
+           if label and f["key"] == "hs_code" and f.get("label_key") else f for f in schema]
+    keys = {f["key"] for f in out}
+    last = max((float(f.get("position") or 0) for f in out), default=0)
+    return out + [f for f in _pack_schema_fields(settings, "item", last) if f["key"] not in keys]
+
+
+def effective_field_schema(settings: dict, category: str | None = None, entity: str = "item") -> list[dict]:
+    """The effective ``entity`` field schema the company settings ``settings`` give (get_effective_field_schema)."""
+    if entity != "item":
+        return _pack_schema_fields(settings, entity, 0)
     # Build base schema: stored fields + any missing _BASE_FIELDS defaults
     stored: list[dict] = settings.get("item_schema") or _BASE_FIELDS
     price_lists = price_lists_in(settings)
@@ -347,7 +373,7 @@ def effective_field_schema(settings: dict, category: str | None = None) -> list[
         {**f, "visible_to_roles": []} if f["key"] in NON_HIDEABLE_FIELD_KEYS else f
         for f in base_schema
     ]
-    return _rehydrate_builtin_metadata(base_schema)
+    return _with_pack_item_fields(settings, _rehydrate_builtin_metadata(base_schema))
 
 
 def field_visibility(settings: dict) -> dict[str, list[str]]:

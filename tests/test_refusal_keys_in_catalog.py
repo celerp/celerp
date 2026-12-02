@@ -281,6 +281,12 @@ def _peer_lines_keys() -> list[str]:
 
 
 _DYNAMIC_KEY_SITES = {
+    # celerp/localization/identity.py: _refuse(key, row, ...) wraps refusal(key, row=...) for
+    # the tax number row rule
+    "celerp/localization/identity.py": [
+        "tax_id.err_row_date", "tax_id.err_row_scheme", "tax_id.err_row_label",
+        "tax_id.err_row_number", "tax_id.err_row_duplicate",
+    ],
     # statement_reader.py: _too_long names each over-long field by its label key from _LINE_LIMITS
     # and _HEADER_LIMITS
     "default_modules/celerp-accounting/celerp_accounting/statement_reader.py": [

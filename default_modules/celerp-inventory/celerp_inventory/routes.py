@@ -2835,11 +2835,26 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         source="api",
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
+    messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
     if changed_keys & COST_ITEM_KEYS:
-        return await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event)
+        return {**await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event),
+                **messages}
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **messages}
+
+
+def _item_field_messages(fields_changed: dict, settings: dict) -> dict[str, str]:
+    """The country pack's message per changed item field that breaks its rule (the commodity
+    code digit count, a pack item field's type, pattern or module check); the value saves."""
+    from celerp.localization.pack_fields import hs_code_message, pack_field_messages
+
+    values = {k: (fc or {}).get("new") for k, fc in fields_changed.items() if k != "attributes"}
+    values |= (fields_changed.get("attributes") or {}).get("new") or {}
+    out = pack_field_messages("item", values, settings)
+    if "hs_code" in fields_changed and (message := hs_code_message(values.get("hs_code"), settings)):
+        out["hs_code"] = message
+    return out
 
 
 async def _restate_cost_or_409(session: AsyncSession, company_id, **event) -> dict:
