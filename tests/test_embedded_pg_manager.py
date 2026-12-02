@@ -243,3 +243,51 @@ def test_a_cluster_initdb_finished_or_holding_data_is_never_rebuilt(tmp_path, mo
     monkeypatch.setattr(embedded_pg, "_ensure_app_database", lambda h, p: None)
     assert embedded_pg.ensure_cluster(tmp_path).endswith("/celerp?host=/sock")
     assert (pgdata / "base" / databases[-1] / "keep").read_text() == "rows"
+
+
+def _boot_fakes(monkeypatch, initdb):
+    monkeypatch.setattr(embedded_pg, "_initdb", initdb)
+    monkeypatch.setattr(embedded_pg, "_start", lambda p: ("/sock", None))
+    monkeypatch.setattr(embedded_pg, "_ensure_app_database", lambda h, p: None)
+    monkeypatch.setattr(embedded_pg, "stop_cluster", lambda c: None)
+    monkeypatch.setattr(embedded_pg, "_force_stop_postmaster", lambda p: None)
+
+
+def _finished_initdb(built):
+    def initdb(pgdata):
+        built.append(pgdata)
+        _cluster(pgdata, "1", "4", "5")
+    return initdb
+
+
+def test_a_first_setup_cut_off_in_place_is_built_again_beside_it_and_moved_in(tmp_path, monkeypatch):
+    """An earlier release ran initdb in the data folder itself and was cut off: the folder holds no
+    database, so it is removed and the cluster is built in a separate folder, then moved into place."""
+    pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), "1", "4")
+    (pgdata / "half").write_text("left by a cut-off initdb")
+    built = []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert built == [pgdata.with_name(pgdata.name + "-initdb")]
+    assert not built[0].exists() and (pgdata / "base" / "5").is_dir() and not (pgdata / "half").exists()
+
+
+def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(tmp_path, monkeypatch):
+    """initdb stopped part way (window closed, time bound) leaves only the separate folder: the data
+    folder is never created, so the next start removes what was left and builds again."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+
+    def cut_off(staging):
+        (staging / "base").mkdir(parents=True)
+        (staging / "partial").write_text("cut off")
+        raise RuntimeError("embedded PostgreSQL initdb failed")
+
+    _boot_fakes(monkeypatch, cut_off)
+    with pytest.raises(RuntimeError, match="initdb failed"):
+        embedded_pg.ensure_cluster(tmp_path)
+    assert not pgdata.exists()
+    built = []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert built and (pgdata / "base" / "5").is_dir() and not (pgdata / "partial").exists()
+    assert not pgdata.with_name(pgdata.name + "-initdb").exists()
