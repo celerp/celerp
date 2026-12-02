@@ -36,6 +36,12 @@ from shipped_sources import CORE_ROOT, MODULE_ROOT, UI_ROOT
 _OFF = "The {} module is turned off for your company."
 _STARTS = "The {} module starts after Celerp restarts."
 
+
+def _run_refusal(key: str, **params) -> dict:
+    """The keyed refusal a sync run keeps, so the card reads it in the reader's language."""
+    from celerp.accounting_roles import catalog_refusal
+    return catalog_refusal(key, **params)
+
 # ── Not started: a fresh process with the real loader ────────────────────────
 
 _FRESH = textwrap.dedent("""
@@ -478,9 +484,9 @@ async def test_a_sync_run_before_its_module_starts_fails_with_the_refusal_alone(
     the watermark stays where it was."""
     result = await _orders_run(woo_store, monkeypatch, _not_fetched())
 
-    assert result.errors == [_STARTS.format("Documents")]
+    assert result.errors == [_run_refusal("modules.starts_after_restart", module="Documents")]
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_STARTS.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.starts_after_restart", module="Documents")]}]
 
 
 @pytest.mark.asyncio
@@ -493,7 +499,7 @@ async def test_a_company_that_turned_documents_off_has_its_order_sync_refused(wo
 
     await _orders_run(woo_store, monkeypatch, _not_fetched())
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_OFF.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Documents")]}]
 
     await _turn_off(woo_store[0], None)
     store = AsyncMock(return_value=[])
@@ -516,7 +522,7 @@ async def test_a_deleted_store_product_before_inventory_starts_is_recorded(woo_s
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "product.deleted", {"id": 88})
     assert await _history(woo_store[0]) == [
-        {"entity": "products", "status": "failed", "errors": [_STARTS.format("Inventory")]}]
+        {"entity": "products", "status": "failed", "errors": [_run_refusal("modules.starts_after_restart", module="Inventory")]}]
     assert await _reruns(woo_store[0]) == []
 
 
@@ -527,7 +533,7 @@ async def test_a_deleted_store_product_with_inventory_off_is_recorded(woo_store,
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "product.deleted", {"id": 88})
     assert await _history(woo_store[0]) == [
-        {"entity": "products", "status": "failed", "errors": [_OFF.format("Inventory")]}]
+        {"entity": "products", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Inventory")]}]
     assert await _reruns(woo_store[0]) == []
 
 
@@ -563,7 +569,7 @@ async def test_an_order_webhook_refused_while_modules_change_is_handled_again(wo
     monkeypatch.setattr(woo_store[1], "_paginate", store)
     await _webhook(woo_store, "order.updated")
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [str(ModuleBusy("celerp-docs"))]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.use_busy", module="Documents")]}]
     assert await _reruns(woo_store[0]) == ["orders"]
 
     await retry_due(woo_store[0])
@@ -599,7 +605,7 @@ async def test_an_order_webhook_for_a_company_that_turned_documents_off_is_not_h
     monkeypatch.setattr(woo_store[1], "_paginate", _not_fetched())
     await _webhook(woo_store, "order.updated")
     assert await _history(woo_store[0]) == [
-        {"entity": "orders", "status": "failed", "errors": [_OFF.format("Documents")]}]
+        {"entity": "orders", "status": "failed", "errors": [_run_refusal("modules.off_for_company", module="Documents")]}]
     assert await _reruns(woo_store[0]) == []
 
 

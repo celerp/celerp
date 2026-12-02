@@ -23,7 +23,7 @@ from celerp_connectors.routes import (
     set_item_sync,
     store_credentials,
 )
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 
 RELAY = "https://relay.test"
 WOO_DEFAULTS = {"products": "outbound", "stock": "outbound", "orders": "inbound", "customers": "off"}
@@ -185,7 +185,9 @@ async def test_store_requires_https_store_url(monkeypatch):
     with url_p, hdr_p:
         result = await store_credentials("woocommerce", _creds("http://store.test"), "company-test", None, _session())
     assert result["error"] == "store_unreachable"
-    assert result["detail"] == t("error.url_invalid", "en")
+    # Kept as its keyed refusal, so the connect card reads it in the person's language.
+    assert result["detail"]["message_key"] == "error.url_invalid"
+    assert refusal_text(result["detail"]) == t("error.url_invalid", "en")
 
 
 @pytest.mark.asyncio
