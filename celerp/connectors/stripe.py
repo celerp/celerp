@@ -181,12 +181,15 @@ def _watermark(since: datetime | None) -> datetime | None:
 
 
 def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
-    """Whether a changed object is one Stripe sync brings in: created on or after import-from,
-    as the lists read them. A customer change follows the contact imported for it, so it is
-    never bounded by date."""
+    """The import boundary: whether an object is one Stripe sync brings in, created on or after
+    import-from as the lists read them. A payment counts from when it settled (``settled``, as
+    the relay's listing names it): one settled before is in the Stripe balance on import-from,
+    which the opening figure already holds, and one that names no settlement is never taken.
+    A customer change follows the contact imported for it, so it is never bounded by date."""
     if obj.get("object") == "customer" or orders_from is None:
         return True
-    return int(obj.get("created") or 0) >= orders_from.timestamp()
+    at = obj.get("settled") if obj.get("object") in ("payment_intent", "charge") else obj.get("created")
+    return at is not None and int(at) >= orders_from.timestamp()
 
 
 _PAUSED = "Stripe payments wait until Celerp Connect confirms a System Recovery restore."
@@ -520,11 +523,11 @@ class StripeConnector(ConnectorBase):
                     await self._settle_credit(ctx, obj, result)
             for payment in await self._list("unlinked_payments", start or orders_from):
                 seen.add(payment["id"])
-                await self._adopt_unlinked(ctx, payment, result)
+                await self._adopt_unlinked(ctx, payment, orders_from, result)
             for entry in attention or []:
                 if entry.get("currency") and entry.get("id") not in seen:
                     seen.add(entry["id"])
-                    await self._adopt_unlinked(ctx, entry, result)
+                    await self._adopt_unlinked(ctx, entry, orders_from, result)
         except (httpx.HTTPError, CheckoutPaused) as exc:
             return _failed(result, exc)
         self._carried(result, attention, seen)
@@ -549,18 +552,23 @@ class StripeConnector(ConnectorBase):
 
     @needs_modules("celerp-docs")
     async def _adopt_unlinked(self, ctx: ConnectorContext, payment: dict[str, Any],
-                              result: SyncResult) -> None:
+                              orders_from: datetime | None, result: SyncResult) -> None:
         """Ask the relay to record a Stripe payment that pays no invoice, kept among the
-        unmatched in its own currency. One the company's books refuse is listed with its
-        currency, so each later run tries it again until the books take it: Stripe lists it
-        once, in the run its watermark covers."""
+        unmatched in its own currency, when it settled inside the import boundary
+        (_imports_from). One the company's books refuse is listed with its currency and
+        settlement, so each later run tries it again until the books take it: Stripe lists
+        it once, in the run its watermark covers."""
         company_id = ctx.company_id
         payment_id = str(payment["id"])
         currency = str(payment.get("currency") or "")
+        if not _imports_from(payment, orders_from):
+            log.warning("stripe.sync_orders payment %s settled before import-from: not recorded", payment_id)
+            return
         try:
             books = await _upsert.stripe_payment_books(company_id, currency)
         except ValueError as exc:
             result.attention.append({"id": payment_id, "label": payment_id, "currency": currency,
+                                     "object": payment.get("object"), "settled": payment.get("settled"),
                                      "reason": refusal_detail(exc)})
             return
         await self._adopt(company_id, payment_id, payment_id, None, books, result)

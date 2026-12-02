@@ -1004,6 +1004,27 @@ async def test_unlinked_payments_follow_the_relay_cursor_past_empty_pages(stripe
     assert cursors == [None, "ev:1", "ev:2", "ev:3"]
 
 
+async def test_unlinked_payment_recorded_only_when_it_settled_since_import_from(stripe_company):
+    """The import boundary on the adopt path: whatever a listing names, a payment made and
+    settled before import-from (in the Stripe opening figure) is not recorded, nor one that
+    names no settlement; one made before and settled after it is, as is one made after it."""
+    co = stripe_company
+    await turned_on(co)  # import-from 2026-01-01, Bangkok
+    payments = {"pi_before": ("2025-12-20T10:00:00", "2025-12-25T10:00:00"),
+                "pi_unknown": ("2025-12-20T10:00:00", None),
+                "pi_across": ("2025-12-20T10:00:00", "2026-01-03T10:00:00"),
+                "pi_after": ("2026-01-05T10:00:00", "2026-01-05T10:00:00")}
+    listed = [{"id": pid, "object": "payment_intent", "amount": 2500, "currency": "usd",
+               "created": epoch(made), "settled": settled and epoch(settled)}
+              for pid, (made, settled) in payments.items()]
+    for payment in listed:
+        co.relay.add(payment)
+    co.relay.answer = {"/api/unlinked_payments": httpx.Response(200, json={
+        "object": "list", "data": listed, "has_more": False, "next_cursor": None})}
+    assert (await sync(co)).ok
+    assert sorted(a["object_id"] for a in co.relay.adopted) == ["pi_across", "pi_after"]
+
+
 async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
     # A payment with no invoice in a currency Celerp cannot keep is listed with its reason;
     # the run goes on and nothing is recorded for it.

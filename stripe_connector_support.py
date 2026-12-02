@@ -204,7 +204,10 @@ class StripeRelay:
             # while more follow; one page unless the test sets unlinked_pages.
             pages = self.unlinked_pages or [self.unlinked]
             n = int(request.url.params.get("cursor", "ev:0").split(":")[1] or 0)
-            data = [p for p in pages[n] if p["created"] >= since]
+            # Each names when it settled (a card payment as it is made), and the listing
+            # keeps those settled since.
+            data = [{"settled": p["created"], **p} for p in pages[n]]
+            data = [p for p in data if p["settled"] >= since]
             more = n + 1 < len(pages)
             return httpx.Response(200, json={"object": "list", "data": data, "has_more": more,
                                              "next_cursor": f"ev:{n + 1}" if more else None})
