@@ -67,7 +67,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
 from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, document_line_amount, line_moves, money_text, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -4977,7 +4977,7 @@ async def create_for_doc_cogs_adjustment(
         ts=ts,
         entries=entries,
         metadata_={
-            "trigger": trigger, "doc_id": doc_id, "cogs_delta": to_stored_float(money_total(rounded.values())),
+            "trigger": trigger, "doc_id": doc_id, "cogs_delta": money_text(money_total(rounded.values()), currency),
             **(context or {}),
         },
     )
@@ -5179,7 +5179,7 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
     return copies
 
 
-async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str, lot_costs: dict[str, float], cycle: int = 0, ts: str | None = None) -> None:
+async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str, lot_costs: dict[str, _Dec], cycle: int = 0, ts: str | None = None) -> None:
     """Create COGS JE when a doc is fulfilled: Debit COGS / Credit Inventory.
 
     lot_costs is the cost each shipped lot takes off the books, relieved on the
@@ -5206,7 +5206,7 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
     )
 
 
-async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, float], je_suffix: str,
+async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec], je_suffix: str,
                                      received_at: str) -> None:
     """Reversing COGS JE when goods are returned via credit note: Debit Inventory / Credit COGS.
 
@@ -5263,7 +5263,7 @@ async def create_for_consigned_return_bought(
     )
 
 
-async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, float], unique_suffix: str,
+async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec], unique_suffix: str,
                                    undone_at: str) -> None:
     """Reverse the COGS reversal JE when a receive-return is undone: Debit COGS / Credit Inventory.
 

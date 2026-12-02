@@ -7,6 +7,8 @@ import re
 import uuid
 
 import pytest
+
+from celerp.services.money import to_decimal
 from sqlalchemy import select
 
 from celerp.models.ledger import LedgerEntry
@@ -835,7 +837,7 @@ async def test_summary_awaiting_payment_total_is_outstanding(client, session):
     r = await client.get("/docs/summary?doc_type=invoice", headers=_h(token))
     assert r.status_code == 200
     data = r.json()
-    assert abs(data.get("awaiting_payment_total", -1) - 500.0) < 0.01, (
+    assert to_decimal(data.get("awaiting_payment_total", -1)) == 500, (
         f"awaiting_payment_total should be 500, got {data.get('awaiting_payment_total')}"
     )
 
@@ -921,18 +923,18 @@ async def test_summary_counters_and_totals_comprehensive(client, session):
     assert s["draft_count"] == 1, f"draft_count: {s['draft_count']}"
     assert s["all_issued_count"] == 4, f"all_issued_count: {s['all_issued_count']}"
     assert s["awaiting_payment_count"] == 3, f"awaiting_payment_count: {s['awaiting_payment_count']}"
-    assert abs(s["awaiting_payment_total"] - 8000.0) < 0.01, (
+    assert to_decimal(s["awaiting_payment_total"]) == 8000, (
         f"awaiting_payment_total: {s['awaiting_payment_total']} (expected 8000: 2000+3000+3000 outstanding)"
     )
     assert s.get("paid_count", s["count_by_status"].get("paid", 0)) == 1, f"paid_count: {s}"
-    assert abs(s["paid_total"] - 5000.0) < 0.01, f"paid_total: {s['paid_total']}"
+    assert to_decimal(s["paid_total"]) == 5000, f"paid_total: {s['paid_total']}"
     assert s["overdue_count"] == 0, f"overdue_count: {s['overdue_count']}"
-    assert abs(s.get("overdue_total", 0)) < 0.01, f"overdue_total: {s.get('overdue_total')}"
-    assert abs(s["all_issued_total"] - 14000.0) < 0.01, (
+    assert to_decimal(s.get("overdue_total", 0)) == 0, f"overdue_total: {s.get('overdue_total')}"
+    assert to_decimal(s["all_issued_total"]) == 14000, (
         f"all_issued_total: {s['all_issued_total']} (expected 14000: 2000+3000+4000+5000)"
     )
-    assert abs(s["draft_total"] - 1000.0) < 0.01, f"draft_total: {s['draft_total']}"
-    assert abs(s["void_total"] - 6000.0) < 0.01, f"void_total: {s['void_total']}"
+    assert to_decimal(s["draft_total"]) == 1000, f"draft_total: {s['draft_total']}"
+    assert to_decimal(s["void_total"]) == 6000, f"void_total: {s['void_total']}"
 
 
 @pytest.mark.asyncio
@@ -953,7 +955,7 @@ async def test_summary_sent_total_is_outstanding_not_face_value(client, session)
 
     r = await client.get("/docs/summary?doc_type=invoice", headers=_h(token))
     s = r.json()
-    assert abs(s["sent_total"] - 600.0) < 0.01, (
+    assert to_decimal(s["sent_total"]) == 600, (
         f"sent_total should be 600 (outstanding), got {s['sent_total']}"
     )
 
@@ -1022,7 +1024,7 @@ async def test_receive_return_on_credit_note(client, session):
     assert len(data["received_items"]) == 1
     assert data["received_items"][0]["quantity"] == 2
     # cost_price resolved from sold inventory records (cost_price=40 each, qty=2)
-    assert data["total_cogs_reversed"] == pytest.approx(80.0)
+    assert to_decimal(data["total_cogs_reversed"]) == 80
     # CN projection should have return_received_items
     cn_state = (await client.get(f"/docs/{cn_id}", headers=h)).json()
     assert len(cn_state.get("return_received_items", [])) == 1

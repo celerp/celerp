@@ -216,7 +216,7 @@ async def test_audit_adjust_uses_fresh_locked_item_state(_db_engine):
         await stock.commit()
 
         result = await asyncio.wait_for(task, timeout=10)
-        assert result["shrinkage_value"] == 30.0
+        assert result["shrinkage_value"] == "30.00"
         async with factory() as s:
             item = await s.get(Projection, {"company_id": company_id, "entity_id": item_id})
             je = await s.get(

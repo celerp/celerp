@@ -4,7 +4,9 @@
 """Tests for document fulfillment: fulfill/revert lines, memos, reservations and lifecycle wiring."""
 
 from __future__ import annotations
-from celerp.services.money import to_decimal, to_float
+from decimal import Decimal
+
+from celerp.services.money import money_total, to_decimal, to_float
 
 import uuid
 from datetime import datetime
@@ -1077,7 +1079,29 @@ async def test_fulfill_spans_across_lots_specific_id_cogs(client, session, auth,
     led = (await client.get(f"/ledger?entity_id={doc_id}", headers=h)).json()["items"]
     fulfilled = next((e for e in led if e.get("event_type") == "doc.fulfilled"), None)
     assert fulfilled is not None
-    assert abs(float(fulfilled["data"].get("total_cogs", 0)) - 140.0) < 1e-6
+    assert money_total(fulfilled["data"]["total_cogs"]) == 140
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_whose_total_cost_no_float_keeps_ships(client, auth):
+    """Two lots costing 450,000,000,000,000.06 each sell on one invoice. Finalize posts that
+    cost exactly; shipping it stores the total cost as the parts that hold it, not a refusal."""
+    h = auth["headers"]
+    tag = uuid.uuid4().hex[:6]
+    ids = []
+    for n in "AB":
+        r = await client.post("/items", headers=h, json={"status": "available", "sku": f"BIG-{tag}-{n}", "name": n,
+                              "quantity": 1, "sell_by": "piece", "cost_price": "450000000000000.06"})
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["id"])
+    doc_id = await _create_and_finalize_invoice(client, auth, [
+        {"entity_id": i, "sku": f"BIG-{tag}-{n}", "name": n, "quantity": 1, "unit_price": 1, "sell_by": "piece"}
+        for i, n in zip(ids, "AB")])
+    r = await client.post(f"/docs/{doc_id}/fulfill-lines", headers=h, json={"line_entity_ids": ids})
+    assert r.status_code == 200, r.text
+    led = (await client.get(f"/ledger?entity_id={doc_id}", headers=h)).json()["items"]
+    fulfilled = next(e for e in led if e.get("event_type") == "doc.fulfilled")
+    assert money_total(fulfilled["data"]["total_cogs"]) == Decimal("900000000000000.12")
 
 
 # ---------------------------------------------------------------------------

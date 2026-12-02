@@ -447,7 +447,7 @@ async def test_adjust_overwrites_to_count_posts_je_and_is_undoable(client):
     r = await client.post(f"/lists/{audit}/adjust", headers=_h(t))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["adjusted"] == 2 and body["shrinkage_value"] == 20.0 and body["overage_value"] == 20.0
+    assert body["adjusted"] == 2 and body["shrinkage_value"] == "20.00" and body["overage_value"] == "20.00"
     assert body["skipped"] == 1  # C reported as skipped (uncounted), item untouched
 
     assert (await client.get(f"/items/{a}", headers=_h(t))).json()["quantity"] == 8  # new_qty == count
@@ -492,7 +492,7 @@ async def test_adjust_delta_uses_live_qty_not_frozen_snapshot(client):
     assert r.status_code == 200, r.text
     # Overwrite-to-count lands on exactly 8 (not 6 as frozen-delta would give); no value change vs live.
     assert (await client.get(f"/items/{a}", headers=_h(t))).json()["quantity"] == 8
-    assert r.json()["adjusted"] == 0 and r.json()["shrinkage_value"] == 0.0  # count == live -> nothing to post
+    assert r.json()["adjusted"] == 0 and r.json()["shrinkage_value"] == "0.00"  # count == live -> nothing to post
 
 
 @pytest.mark.asyncio

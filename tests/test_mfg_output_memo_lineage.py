@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.money import to_decimal
 from celerp.services.ledger_display import run_reference
 from celerp_manufacturing.routes import _all_item_states, _in_progress_by_item, _stock_by_product
 from mfg_runs import refusal, snapshot
@@ -146,6 +147,6 @@ async def test_a_return_of_open_output_sold_waits_for_completion(client, session
     await completes_recosted(client, session, auth, order)
     r = await back()
     assert r.status_code == 200, r.text
-    assert r.json()["total_cogs_reversed"] == 40.0
+    assert to_decimal(r.json()["total_cogs_reversed"]) == 40
     await assert_settled(client, session, auth)
     assert await _supply(session, auth, made) == (4.0, 0.0)

@@ -1036,7 +1036,7 @@ class DocFulfilled(BaseModel):
     fulfilled_by: str
     fulfilled_at: str = ""
     strategy: str
-    total_cogs: FiniteFloat
+    total_cogs: list[FiniteFloat]  # money.stored_parts: the floats that hold the total exactly
 
 
 class DocItemsReturned(BaseModel):

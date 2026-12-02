@@ -15,6 +15,8 @@ import uuid
 
 import pytest
 
+from celerp.services.money import round_money, to_decimal
+
 from stock_books import assert_settled
 from test_cost_restatement import _item, _state
 from test_landed_cost_pools import _b, _cost, _inv, _on_hand, _po_into, _received, _sell
@@ -139,7 +141,7 @@ async def test_audit_counts_down_by_one(client, session, auth, pooled):
         before = await _cost(session, auth, lot)
         out = await _audit(client, auth, lot, loc, counted)
         after = await _cost(session, auth, lot)
-        assert round(out["shrinkage_value"], 2) == round(before - after, 2), (out, before, after)
+        assert to_decimal(out["shrinkage_value"]) == round_money(to_decimal(before) - to_decimal(after), "USD"), (out, before, after)
         await assert_settled(client, session, auth)
     values = (await session.execute(select(LedgerEntry.data).where(
         LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == lot,

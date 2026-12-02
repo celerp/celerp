@@ -267,7 +267,7 @@ async def test_customer_case_cost_added_to_a_lot_sold_without_one(client, sessio
     assert await _doc_cogs(session, auth, ctx["doc"]) == 100.0
     doc_number = (await _state(session, auth, ctx["doc"]))["doc_number"]
     assert response.json()["cost_correction"] == {
-        "cogs_adjusted": [{"doc_number": doc_number, "amount": 100.0}], "cogs_unposted": []}
+        "cogs_adjusted": [{"doc_number": doc_number, "amount": "100.00"}], "cogs_unposted": []}
 
 
 @pytest.mark.asyncio
@@ -291,7 +291,7 @@ async def test_cost_added_through_the_price_endpoint(client, session):
     r = await client.post(f"/items/{item}/price", headers=auth["headers"],
                           json={"price_type": "cost_total", "new_price": 80.0})
     assert r.status_code == 200, r.text
-    assert r.json()["cost_correction"]["cogs_adjusted"][0]["amount"] == 80.0
+    assert r.json()["cost_correction"]["cogs_adjusted"][0]["amount"] == "80.00"
     assert await _doc_cogs(session, auth, ctx["doc"]) == 80.0
 
 

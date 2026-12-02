@@ -89,7 +89,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_text, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_text, money_total, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -4253,7 +4253,7 @@ async def unvoid_doc(entity_id: str, payload: DocUnvoidBody, company_id: str = D
                 "fulfilled_by": str(user.id),
                 "fulfilled_at": state.get("fulfilled_at", ""),
                 "strategy": "restored",
-                **({"total_cogs": 0.0} if pre_void_fulfillment == "fulfilled" else {"unfulfilled_items": []}),
+                **({"total_cogs": stored_parts(0)} if pre_void_fulfillment == "fulfilled" else {"unfulfilled_items": []}),
             },
             actor_id=user.id, location_id=None, source="api",
             idempotency_key=_step_key(key, "fulfillment"), metadata_={"restored_from_unvoid": True},
@@ -7000,7 +7000,7 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
             "fulfilled_by": str(actor_id), "fulfilled_at": max(m["date"] for m in lines),
             "strategy": "per_line", "ts": max(m["date"] for m in lines)}
     if all(i in full for i in stock_lines):
-        event_type, data = "doc.fulfilled", {**data, "total_cogs": to_stored_float(money_total(
+        event_type, data = "doc.fulfilled", {**data, "total_cogs": stored_parts(money_total(
             (m["cost"] for m in lines), await auto_je.company_currency(session, company_id)))}
     else:
         event_type = "doc.partially_fulfilled"
@@ -11572,7 +11572,7 @@ async def _fulfill_lines_impl(
             "fulfilled_by": str(uid),
             "fulfilled_at": now,
             "strategy": "per_line",
-            "total_cogs": to_stored_float(round_money(total_cogs, await auto_je.company_currency(session, company_id))),
+            "total_cogs": stored_parts(round_money(total_cogs, await auto_je.company_currency(session, company_id))),
             "ts": fulfillment_date,
         }
     else:
@@ -13165,8 +13165,7 @@ async def receive_return(
 
     # --- Create returned inventory items ---
     now = datetime.now(timezone.utc).isoformat()
-    total_cogs = 0.0
-    lot_costs: dict[str, float] = {}
+    lot_costs: dict[str, Decimal] = {}
     received_items = []
 
     _CORE_KEYS = frozenset({
@@ -13251,8 +13250,7 @@ async def receive_return(
                        **({VALUED_FROM_KEY: ref["id"]} if ref.get("id") else {})},
         )
         cost_price = item_data["cost_price"]
-        total_cogs += cost_price * quantity
-        lot_costs[item_id] = cost_price * quantity
+        lot_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
         received_items.append({
             "item_id": item_id,
             "sku": it.sku,
@@ -13262,7 +13260,8 @@ async def receive_return(
             "received_at": now,
         })
 
-    result = {"received_items": received_items, "total_cogs_reversed": total_cogs}
+    result = {"received_items": received_items, "total_cogs_reversed": money_text(
+        money_total(lot_costs.values()), await auto_je.company_currency(session, company_id))}
     await emit_event(
         session,
         company_id=company_id,
@@ -14861,8 +14860,8 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         await session.commit()
     return {
         "adjusted": adjusted, "skipped": skipped,
-        "shrinkage_value": to_stored_float(round_money(shrink_val, currency)),
-        "overage_value": to_stored_float(round_money(over_val, currency)),
+        "shrinkage_value": money_text(shrink_val, currency),
+        "overage_value": money_text(over_val, currency),
     }
 
 
