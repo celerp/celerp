@@ -125,9 +125,11 @@ def _win_port(pgdata: Path) -> int:
 
 # pg_ctl waits up to 60s itself; this bounds a tool that never returns.
 _TOOL_TIMEOUT = 180
+# initdb writes and syncs a whole cluster, which takes minutes on a slow disk under a virus scanner.
+_INITDB_TIMEOUT = 1200
 
 
-def _exec(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
+def _exec(cmd: list[str], cwd: str | None = None, timeout: int = _TOOL_TIMEOUT) -> subprocess.CompletedProcess:
     """Run a PostgreSQL tool, output through files rather than pipes.
 
     `pg_ctl start` leaves the server running, and on Windows the server
@@ -138,18 +140,19 @@ def _exec(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess
             tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
         try:
             r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                               env=_env(), cwd=cwd, timeout=_TOOL_TIMEOUT)
+                               env=_env(), cwd=cwd, timeout=timeout)
             code = r.returncode
         except subprocess.TimeoutExpired:
             code = -1
-            err.write(f"\ndid not finish within {_TOOL_TIMEOUT}s")
+            err.write(f"\ndid not finish within {timeout}s")
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(cmd, code, out.read(), err.read())
 
 
-def _run(cmd: list[str], fail_hint: str, cwd: str | None = None) -> subprocess.CompletedProcess:
-    r = _exec(cmd, cwd=cwd)
+def _run(cmd: list[str], fail_hint: str, cwd: str | None = None,
+         timeout: int = _TOOL_TIMEOUT) -> subprocess.CompletedProcess:
+    r = _exec(cmd, cwd=cwd, timeout=timeout)
     if r.returncode:
         raise RuntimeError(
             f"{fail_hint} (rc={r.returncode})\n"
@@ -169,13 +172,48 @@ def _initdb(pgdata: Path) -> None:
     # Relative single-component -D with cwd at the parent: initdb then creates
     # exactly one directory and never walks the ancestor chain, which
     # misfires on some Windows environments (GitHub runners error "File
-    # exists" on existing intermediates).
+    # exists" on existing intermediates). initdb creates the leaf itself:
+    # pre-creating it trips the same walk ("could not create directory ...").
     _run(
         [_tool("initdb"), "-D", pgdata.name, "-U", "postgres", "-A", "trust",
          "-E", "UTF8", "--locale-provider=libc"],
         "embedded PostgreSQL initdb failed",
         cwd=str(pgdata.parent),
+        timeout=_INITDB_TIMEOUT,
     )
+
+
+# The postgres database's fixed OID (PostgreSQL 15 on); initdb creates it last, and app databases
+# get OIDs from 16384 up.
+_POSTGRES_DB = "5"
+_FIRST_USER_OID = 16384
+
+
+def _holds_cluster(pgdata: Path) -> bool:
+    """`pgdata` holds a cluster initdb finished, or one with an app database in it."""
+    try:
+        names = [p.name for p in (pgdata / "base").iterdir()]
+    except OSError:
+        return False
+    return _POSTGRES_DB in names or any(n.isdigit() and int(n) >= _FIRST_USER_OID for n in names)
+
+
+def _build_cluster(config_dir: Path, pgdata: Path) -> None:
+    """Build the cluster in a sibling directory and move it into place only once initdb finished,
+    so a cut-off initdb (window closed, a slow disk past its time bound) never leaves a cluster
+    a later start boots. Whatever an unfinished build left is removed first: it holds no data,
+    since the app database is created only after initdb."""
+    import shutil
+
+    staging = pgdata.with_name(pgdata.name + "-initdb")
+    shutil.rmtree(staging, ignore_errors=True)
+    # Checked again at the removal: a cluster that gained a database since is kept (the move
+    # into place below then fails instead), so only a directory holding no data is removed.
+    if pgdata.exists() and not _holds_cluster(pgdata):  # a release that ran initdb in place was cut off
+        wipe(config_dir)
+    # The same single-component name as pgdata, created by initdb itself (see _initdb).
+    _initdb(staging)
+    os.replace(staging, pgdata)
 
 
 def _start(pgdata: Path) -> tuple[str, int | None]:
@@ -281,11 +319,8 @@ def ensure_cluster(config_dir: Path, *, own: bool = False) -> str:
     config_dir = config_dir.resolve()
     pgdata = pgdata_dir(config_dir)
 
-    if not (pgdata / "PG_VERSION").exists():
-        # Let initdb create the pgdata leaf itself (its parent exists above).
-        # Pre-creating it trips Windows initdb's ancestor walk ("could not
-        # create directory ...: File exists").
-        _initdb(pgdata)
+    if not _holds_cluster(pgdata):
+        _build_cluster(config_dir, pgdata)
     host, port = _start(pgdata)
     if own:
         _own(pgdata)

@@ -109,9 +109,7 @@ def test_stop_while_pg_ctl_start_waits_still_stops_the_server_at_exit(tmp_path):
 def test_ensure_cluster_takes_over_a_running_cluster_only_when_owning(tmp_path, own):
     """A cluster left running by a crashed server is stopped at exit by the
     next server (own=True); other commands leave it running."""
-    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
-    pgdata.mkdir(parents=True)
-    (pgdata / "PG_VERSION").write_text("17")
+    pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), "1", "4", "5")
     with patch.object(embedded_pg, "_is_running", return_value=True), \
          patch.object(embedded_pg, "_ensure_app_database"), \
          patch("subprocess.run", side_effect=_ok), \
@@ -146,18 +144,6 @@ def test_initdb_failure_surfaces_output(tmp_path):
     with patch("subprocess.run", side_effect=_fail):
         with pytest.raises(RuntimeError, match="initdb failed"):
             embedded_pg._initdb(tmp_path)
-
-
-def test_ensure_cluster_skips_initdb_when_initialized(tmp_path, monkeypatch):
-    pgdata = embedded_pg.pgdata_dir(tmp_path)
-    pgdata.mkdir(parents=True)
-    (pgdata / "PG_VERSION").write_text("17")
-    monkeypatch.setattr(embedded_pg, "_initdb",
-                        lambda *_: (_ for _ in ()).throw(AssertionError("initdb ran")))
-    monkeypatch.setattr(embedded_pg, "_start", lambda p: ("/sock", None))
-    monkeypatch.setattr(embedded_pg, "_ensure_app_database", lambda h, p: None)
-    uri = embedded_pg.ensure_cluster(tmp_path)
-    assert uri.endswith("/celerp?host=/sock")
 
 
 def test_wipe_stops_then_removes(tmp_path):
@@ -225,6 +211,35 @@ def test_tool_that_leaves_a_process_running_returns():
 
 
 def test_tool_that_never_returns_fails_the_step(tmp_path, monkeypatch):
-    monkeypatch.setattr(embedded_pg, "_TOOL_TIMEOUT", 1)
     with pytest.raises(RuntimeError, match="did not finish within 1s"):
-        embedded_pg._run([sys.executable, "-c", "import time; time.sleep(30)"], "stuck")
+        embedded_pg._run([sys.executable, "-c", "import time; time.sleep(30)"], "stuck", timeout=1)
+
+
+def test_initdb_gets_its_own_longer_time_bound(tmp_path):
+    """initdb on a slow disk under a virus scanner outlasts the other tools' bound; cutting it off
+    is what left clusters a later start could not use."""
+    with patch("subprocess.run", side_effect=_ok) as run:
+        embedded_pg._initdb(tmp_path / "pgdata")
+    assert run.call_args.kwargs["timeout"] == embedded_pg._INITDB_TIMEOUT > embedded_pg._TOOL_TIMEOUT
+
+
+def _cluster(pgdata, *databases):
+    """A cluster directory as initdb leaves it, holding `databases` (by OID directory)."""
+    (pgdata / "base").mkdir(parents=True)
+    (pgdata / "PG_VERSION").write_text("17")
+    for oid in databases:
+        (pgdata / "base" / oid).mkdir()
+    return pgdata
+
+
+@pytest.mark.parametrize("databases", [("1", "4", "5"), ("1", "4", "16384")],
+                         ids=["finished", "holds-an-app-database"])
+def test_a_cluster_initdb_finished_or_holding_data_is_never_rebuilt(tmp_path, monkeypatch, databases):
+    pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), *databases)
+    (pgdata / "base" / databases[-1] / "keep").write_text("rows")
+    monkeypatch.setattr(embedded_pg, "_initdb",
+                        lambda *_: (_ for _ in ()).throw(AssertionError("initdb ran")))
+    monkeypatch.setattr(embedded_pg, "_start", lambda p: ("/sock", None))
+    monkeypatch.setattr(embedded_pg, "_ensure_app_database", lambda h, p: None)
+    assert embedded_pg.ensure_cluster(tmp_path).endswith("/celerp?host=/sock")
+    assert (pgdata / "base" / databases[-1] / "keep").read_text() == "rows"

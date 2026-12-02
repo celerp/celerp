@@ -375,3 +375,43 @@ def test_restore_of_bad_dump_raises(config_dir, monkeypatch):
     bad.write_bytes(b"not a dump")
     with pytest.raises(RuntimeError, match="input file does not appear to be a valid archive"):
         backup.restore_database_file(bad, uri)
+
+
+def _reaches_app_database(uri: str) -> bool:
+    engine = create_engine(_sync(uri))
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text("SELECT current_database()")).scalar() == "celerp"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the cut-off initdb stand-in is a POSIX shell script")
+def test_an_initdb_cut_off_after_it_began_is_rebuilt_on_the_next_start(config_dir, monkeypatch, tmp_path):
+    """initdb writes PG_VERSION early and the postgres database last. One cut off in between (the
+    window closed, a slow disk past the tool's time bound) leaves nothing a later start boots:
+    the next start builds the cluster again and reaches the app database."""
+    cut_off = tmp_path / "initdb"
+    cut_off.write_text('#!/bin/sh\nmkdir "$2" && echo 17 > "$2/PG_VERSION" && mkdir "$2/global"\nexit 1\n')
+    cut_off.chmod(0o755)
+    real = embedded_pg._tool
+    monkeypatch.setattr(embedded_pg, "_tool", lambda name: str(cut_off) if name == "initdb" else real(name))
+    with pytest.raises(RuntimeError, match="initdb failed"):
+        embedded_pg.ensure_cluster(config_dir)
+    monkeypatch.setattr(embedded_pg, "_tool", real)
+
+    assert _reaches_app_database(embedded_pg.ensure_cluster(config_dir))
+
+
+def test_a_cluster_an_earlier_release_left_unfinished_is_rebuilt(config_dir):
+    """A release that ran initdb in place could leave a cluster without its postgres database
+    (initdb creates it last, the app database after it): the next start rebuilds it, since it
+    can hold no data, and reaches the app database."""
+    import shutil
+
+    config_dir.mkdir(parents=True)
+    pgdata = embedded_pg.pgdata_dir(config_dir.resolve())
+    embedded_pg._initdb(pgdata)
+    shutil.rmtree(pgdata / "base" / "5")
+
+    assert _reaches_app_database(embedded_pg.ensure_cluster(config_dir))
