@@ -221,7 +221,7 @@ def money_or_empty(val, currency: str | None) -> str:
     An attribute is not a posting: a row with no unit price has none to show, and
     saying so beats a blank cell that reads as one that failed to load.
     """
-    return fmt_money(val, currency) if val else EMPTY
+    return fmt_money(val, currency) if val and to_decimal(val) else EMPTY
 
 
 def fmt_exchange_rate(rate) -> str:

@@ -6,6 +6,7 @@ The clock is frozen years away from the machine's own date, at an instant where 
 company's day is ahead of the UTC day (Bangkok) or behind it (Honolulu), so a surface
 that still reads the server's date or the UTC day answers for the wrong day."""
 from __future__ import annotations
+from celerp.services.money import to_float, money_total
 
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -84,8 +85,8 @@ async def test_dashboard_counts_overdue_by_the_company_day(co, client, session):
 async def test_aging_counts_days_past_due_from_the_company_day(co, client, session):
     await _invoices_due(session, co)
     lines = (await client.get("/reports/ar-aging", headers=co.headers)).json()["lines"]
-    assert sum(line["current"] for line in lines) == pytest.approx(50)
-    assert sum(line["d30"] for line in lines) == pytest.approx(50)
+    assert to_float(money_total(line["current"] for line in lines)) == pytest.approx(50)
+    assert to_float(money_total(line["d30"] for line in lines)) == pytest.approx(50)
 
 
 async def test_overdue_reminder_uses_the_company_day(co, session):

@@ -18,6 +18,7 @@ Final coverage gap closers targeting:
 - manufacturing.py 328, 359, 372, 414  (order validations + step endpoint)
 """
 from __future__ import annotations
+from celerp.services.money import to_float
 
 import json
 import uuid
@@ -160,10 +161,10 @@ async def test_reports_ap_aging_all_buckets(client):
     body = r.json()
     assert "lines" in body
     totals = {ln["supplier_id"]: ln for ln in body["lines"]}
-    assert totals.get("sup-20d", {}).get("d30", 0) >= 100.0
-    assert totals.get("sup-45d", {}).get("d60", 0) >= 100.0
-    assert totals.get("sup-75d", {}).get("d90", 0) >= 100.0
-    assert totals.get("sup-100d", {}).get("d90plus", 0) >= 100.0
+    assert to_float(totals.get("sup-20d", {}).get("d30", 0)) >= 100.0
+    assert to_float(totals.get("sup-45d", {}).get("d60", 0)) >= 100.0
+    assert to_float(totals.get("sup-75d", {}).get("d90", 0)) >= 100.0
+    assert to_float(totals.get("sup-100d", {}).get("d90plus", 0)) >= 100.0
     assert "sup-zero" not in totals
 
 

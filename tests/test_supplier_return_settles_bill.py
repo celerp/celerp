@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.money import money_total, to_float
 from stock_books import assert_settled
 from test_cost_restatement import _set_cost, _state
 from test_lot_value_boundary import GAIN, SHRINKAGE, _role
@@ -22,7 +23,7 @@ from ui.i18n import t, refusal_text
 async def _aged(client, auth) -> float:
     r = await client.get("/reports/ap-aging", headers=auth["headers"])
     assert r.status_code == 200, r.text
-    return sum(line["total"] for line in r.json()["lines"])
+    return to_float(money_total(line["total"] for line in r.json()["lines"]))
 
 
 async def _received_bill(client, session, auth, *, finalize_first: bool) -> tuple[str, str]:

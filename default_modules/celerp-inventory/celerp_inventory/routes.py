@@ -137,13 +137,13 @@ _IMPORT_PERMISSIONS = ["edit_inventory_amounts", "manage_company_settings", "set
 _get_company_units = get_company_units
 
 
-def _to_int_pieces(val) -> int:
+def _to_int_pieces(pieces) -> int:
     """A pieces value as an int, tolerating float strings like '25.0'. Text is read by money's one
     reader, so "12_50" or "1e3" is refused naming the field, never read as another count; a count
     that is not whole (2.5) is refused, never rounded or cut to another count."""
     from celerp.schemas.numbers import _as_typed
     try:
-        number = to_float(_as_typed(val))
+        number = to_float(_as_typed(pieces))
         whole = int(number)
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(status_code=422, detail=catalog_refusal(
@@ -4321,7 +4321,7 @@ class MergePlan:
     fingerprint: str
 
 
-def _merged_cost(sources: list[Projection], value: float, resulting_qty: float) -> dict:
+def _merged_cost(sources: list[Projection], value: Decimal, resulting_qty: float) -> dict:
     """The cost fields of a merged lot's item.created. It keeps its sources' value; their
     landed pools carry summed per "<bill>::<kind>", and cost_total names the goods part, the
     rest of the value. The goods cost is known only when every source that is not empty
@@ -4338,9 +4338,10 @@ def _merged_cost(sources: list[Projection], value: float, resulting_qty: float) 
         waiting = {p.state.get("cost_price") for p in sources}
         if (not counted and not float(resulting_qty) and len(waiting) == 1 and None not in waiting
                 and all(goods_cost_known(p.state) for p in sources)):
-            return {"cost_price": to_float(next(iter(waiting)))}
+            (cost_price,) = waiting
+            return {"cost_price": to_float(cost_price)}
         return {}
-    out: dict = {"cost_total": round_basis(value - sum(pools.values()))}
+    out: dict = {"cost_total": round_basis(value - money_total(pools.values()))}
     if pools:
         out["landed_costs"] = pools
     if unknown:
@@ -4533,7 +4534,7 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     total_weight = sum(weights) if len(weights) == len(source_projections) else None
     # The merged lot keeps the value its sources record, which is what the books carry
     # for them (lot_origin.recorded_value): a source with no cost adds nothing.
-    merged_cost_total = to_float(money_total(recorded_value(p.state) for p in source_projections))
+    merged_cost_total = money_total(recorded_value(p.state) for p in source_projections)
 
     expiry_dates = sorted(e for p in source_projections if (e := _get_expiry(p)))
     earliest_expiry = expiry_dates[0] if expiry_dates else None
@@ -4589,8 +4590,8 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
             # the merged item carries NO pieces. See issue #197.
             coerced = [_num_pieces(_read_pieces(p.state)) for p in source_projections]
             if coerced and all(v is not None for v in coerced):
-                total = money_total(coerced)
-                resolved_attrs["pieces"] = int(total) if total == total.to_integral_value() else to_float(total)
+                total_pieces = money_total(coerced)
+                resolved_attrs["pieces"] = int(total_pieces) if total_pieces == total_pieces.to_integral_value() else to_float(total_pieces)
             # else: at least one source lacks pieces → omit the key (no value)
             continue
         # Collect raw attribute values (preserve original type for numeric fields). Read from

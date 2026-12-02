@@ -69,17 +69,24 @@ def _constant(node: ast.AST) -> bool:
 
 
 def _stored_read(node: ast.AST) -> bool:
-    """A value read back as it was stored: a key, an item or an attribute, or one of those with a
-    blank-to-zero fallback (``row.get("amount") or 0``), never a figure worked out."""
+    """A value read back as it was stored or typed: a key, an item, an attribute or a regex group
+    of typed text, or one of those with a blank-to-zero fallback (``row.get("amount") or 0``),
+    never a figure worked out."""
     if isinstance(node, ast.BoolOp):
         return all(_stored_read(v) or _constant(v) for v in node.values)
     if isinstance(node, ast.Call):
-        return isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+        return isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "group")
     return isinstance(node, (ast.Subscript, ast.Attribute, ast.Name))
 
 
 def _targets(node: ast.AST) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    """The names an assignment to ``node`` binds: an item set (``out[key] = ...``) binds the
+    container, never the key it is set under."""
+    if isinstance(node, (ast.Subscript, ast.Attribute, ast.Starred)):
+        return _targets(node.value)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return set().union(*map(_targets, node.elts))
+    return {node.id} if isinstance(node, ast.Name) else set()
 
 
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 
 from __future__ import annotations
+from celerp.services.money import to_decimal
 
 import uuid
 
@@ -56,8 +57,8 @@ async def test_dashboard_kpis_inventory_values_computed_correctly(client):
     r0 = await client.get("/dashboard/kpis", headers=_h(token))
     assert r0.status_code == 200
     inv0 = r0.json()["inventory"]
-    base_cost = inv0.get("total_value_cost", 0)
-    base_retail = inv0.get("total_value_retail", 0)
+    base_cost = to_decimal(inv0.get("total_value_cost", 0))
+    base_retail = to_decimal(inv0.get("total_value_retail", 0))
     assert base_cost > 0, "demo item cost should be non-zero after seeder fix"
     assert base_retail > 0, "demo item retail should be non-zero after seeder fix"
 
@@ -76,11 +77,11 @@ async def test_dashboard_kpis_inventory_values_computed_correctly(client):
     assert r.status_code == 200
     inv = r.json()["inventory"]
     # 5*10 + 3*5 = 65 cost added; 5*20 + 3*15 = 145 retail added
-    delta_cost = inv["total_value_cost"] - base_cost
-    delta_retail = inv["total_value_retail"] - base_retail
-    assert delta_cost == pytest.approx(65.0, abs=0.01), \
+    delta_cost = to_decimal(inv["total_value_cost"]) - base_cost
+    delta_retail = to_decimal(inv["total_value_retail"]) - base_retail
+    assert delta_cost == 65, \
         f"cost delta should be 65.0 but got {delta_cost}"
-    assert delta_retail == pytest.approx(145.0, abs=0.01), \
+    assert delta_retail == 145, \
         f"retail delta should be 145.0 but got {delta_retail}"
 
 

@@ -4,6 +4,7 @@
 """Tests for document fulfillment: fulfill/revert lines, memos, reservations and lifecycle wiring."""
 
 from __future__ import annotations
+from celerp.services.money import to_decimal
 
 import uuid
 from datetime import datetime
@@ -3209,4 +3210,4 @@ async def test_dashboard_memo_out_counts_and_values_what_is_still_out(client, se
 
     after = (await client.get("/dashboard/kpis", headers=auth["headers"])).json()["inventory"]
     assert after["items_on_memo"] - before["items_on_memo"] == 2
-    assert after["memo_out_value"] - before["memo_out_value"] == 1250.0
+    assert to_decimal(after["memo_out_value"]) - to_decimal(before["memo_out_value"]) == 1250.0

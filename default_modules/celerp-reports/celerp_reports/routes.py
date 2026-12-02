@@ -20,7 +20,8 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.money import document_line_amount, money_total, round_money, to_decimal, to_float
+from celerp.services.auto_je import company_currency
+from celerp.services.money import document_line_amount, money_text, money_total, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
 
@@ -59,6 +60,18 @@ def _doc_cogs(inv: dict) -> Decimal:
     )
 
 
+def _profit(revenue: Decimal, cost: Decimal, books: str) -> dict:
+    """A report row's revenue, cost and gross profit, each as the API answers a figure."""
+    return {"total_revenue": money_text(revenue, books), "total_cost": money_text(cost, books),
+            "gross_profit": money_text(revenue - cost, books)}
+
+
+def _margin_pct(revenue: Decimal, cost: Decimal) -> float:
+    """Gross profit as a percentage of revenue, to one place (0 with no revenue): a ratio, not money."""
+    margin_pct = (revenue - cost) / revenue * 100 if revenue else Decimal(0)
+    return float(round(margin_pct, 1))
+
+
 def _in_range(ts: str | None, date_from: str | None, date_to: str | None) -> bool:
     if not ts:
         return True
@@ -93,6 +106,7 @@ async def _aging(session: AsyncSession, company_id: uuid.UUID, *, party: str, de
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
 
     today = await company_today(session, company_id)
+    books = await company_currency(session, company_id)
     buckets: dict[str, dict[str, Decimal]] = defaultdict(lambda: {key: Decimal(0) for key, _ in _BUCKETS})
     names: dict[str, str] = {}
 
@@ -115,10 +129,10 @@ async def _aging(session: AsyncSession, company_id: uuid.UUID, *, party: str, de
     lines = [{
         f"{party}_id": pid,
         f"{party}_name": names.get(pid, pid),
-        **{key: to_float(b[key]) for key, _ in _BUCKETS},
-        "total": to_float(sum(b.values())),
+        **{key: money_text(b[key], books) for key, _ in _BUCKETS},
+        "total": money_text(money_total(b.values()), books),
     } for pid, b in sorted(buckets.items(), key=lambda x: names.get(x[0], x[0]))]
-    totals = {label: to_float(sum(b[key] for b in buckets.values())) for key, label in _BUCKETS}
+    totals = {label: money_text(money_total(b[key] for b in buckets.values()), books) for key, label in _BUCKETS}
     return {"as_of": today.isoformat(), "lines": lines, "buckets": totals}
 
 
@@ -180,6 +194,7 @@ async def sales_report(
     """
     rows = (await session.execute(select(Projection.state, party_name_sql(party="customer")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
+    books = await company_currency(session, company_id)
 
     # Only finalized (non-void, non-draft) invoices, each with the name its customer shows by
     invoices = [
@@ -202,17 +217,14 @@ async def sales_report(
             data[cid]["total_cost"] += _doc_cogs(inv)
         lines = []
         for cid, d in sorted(data.items(), key=lambda x: -x[1]["total_revenue"]):
-            rev = to_float(d["total_revenue"])
-            cost = to_float(d["total_cost"])
-            gp = rev - cost
+            rev = d["total_revenue"]
+            cost = d["total_cost"]
             lines.append({
                 "customer_id": cid,
                 "customer_name": d["name"],
                 "invoice_count": d["invoice_count"],
-                "total_revenue": rev,
-                "total_cost": cost,
-                "gross_profit": gp,
-                "margin_pct": round(gp / rev * 100, 1) if rev else 0,
+                **_profit(rev, cost, books),
+                "margin_pct": _margin_pct(rev, cost),
             })
 
     elif group_by == "item":
@@ -229,17 +241,14 @@ async def sales_report(
                 data[iid]["total_cost"] += (to_decimal(line.get("cost_price") or 0, tolerant=True) or Decimal(0)) * (to_decimal(line.get("quantity") or 0, tolerant=True) or Decimal(0))
         lines = []
         for iid, d in sorted(data.items(), key=lambda x: -x[1]["qty_sold"]):
-            rev = to_float(d["total_revenue"])
-            cost = to_float(d["total_cost"])
-            gp = rev - cost
+            rev = d["total_revenue"]
+            cost = d["total_cost"]
             lines.append({
                 "item_id": iid,
                 "item_name": d["name"],
                 "qty_sold": float(d["qty_sold"]),
-                "total_revenue": rev,
-                "total_cost": cost,
-                "gross_profit": gp,
-                "avg_price": round(rev / float(d["qty_sold"]), 2) if d["qty_sold"] else 0,
+                **_profit(rev, cost, books),
+                "avg_price": money_text(rev / d["qty_sold"], books) if d["qty_sold"] else money_text(0, books),
             })
 
     elif group_by == "price_range":
@@ -288,19 +297,16 @@ async def sales_report(
                 data_pr[key]["total_cost"] += cost_price * qty
         lines = []
         for entry in data_pr.values():
-            rev = to_float(entry["total_revenue"])
-            cost = to_float(entry["total_cost"])
-            gp = rev - cost
+            rev = entry["total_revenue"]
+            cost = entry["total_cost"]
             lines.append({
                 "item_id": entry["item_id"],
                 "item_name": entry["item_name"],
-                "unit_price": to_float(entry["unit_price"]),
+                "unit_price": money_text(entry["unit_price"], books),
                 "price_range": entry["price_range"],
                 "qty_sold": float(entry["qty_sold"]),
-                "total_revenue": rev,
-                "total_cost": cost,
-                "gross_profit": gp,
-                "margin_pct": round(gp / rev * 100, 1) if rev else 0,
+                **_profit(rev, cost, books),
+                "margin_pct": _margin_pct(rev, cost),
             })
         # Sort by price range bucket order then item name
         _bucket_order = {lbl: i for i, (_, _, lbl) in enumerate(_BUCKETS)}
@@ -318,15 +324,12 @@ async def sales_report(
             data[key]["total_cost"] += _doc_cogs(inv)
         lines = []
         for key in sorted(data):
-            rev = to_float(data[key]["total_revenue"])
-            cost = to_float(data[key]["total_cost"])
-            gp = rev - cost
+            rev = data[key]["total_revenue"]
+            cost = data[key]["total_cost"]
             lines.append({
                 "period": key,
                 "invoice_count": data[key]["invoice_count"],
-                "total_revenue": rev,
-                "total_cost": cost,
-                "gross_profit": gp,
+                **_profit(rev, cost, books),
             })
 
     total_revenue = money_total(l["total_revenue"] for l in lines)
@@ -338,9 +341,7 @@ async def sales_report(
         "date_from": date_from,
         "date_to": date_to,
         "lines": lines,
-        "total_revenue": to_float(total_revenue),
-        "total_cost": to_float(total_cost),
-        "gross_profit": to_float(total_revenue - total_cost),
+        **_profit(total_revenue, total_cost, books),
     }
 
 
@@ -360,8 +361,6 @@ async def purchases_report(
     """Purchasing report from purchase order projections."""
     rows = (await session.execute(select(Projection.state, party_name_sql(party="supplier")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
-    from celerp.services.auto_je import company_currency
-
     books = await company_currency(session, company_id)
 
     pos = [
@@ -385,7 +384,7 @@ async def purchases_report(
                 "supplier_id": sid,
                 "supplier_name": d["name"],
                 "po_count": d["po_count"],
-                "total_spend": to_float(d["total_spend"]),
+                "total_spend": money_text(d["total_spend"], books),
             }
             for sid, d in sorted(data.items(), key=lambda x: -x[1]["total_spend"])
         ]
@@ -405,8 +404,8 @@ async def purchases_report(
                 "item_id": iid,
                 "item_name": d["name"],
                 "qty_purchased": float(d["qty_purchased"]),
-                "total_spend": to_float(d["total_spend"]),
-                "avg_unit_cost": float(round_money(to_decimal(d["total_spend"]) / to_decimal(d["qty_purchased"]), books)) if d["qty_purchased"] else 0,
+                "total_spend": money_text(d["total_spend"], books),
+                "avg_unit_cost": money_text(d["total_spend"] / d["qty_purchased"], books) if d["qty_purchased"] else money_text(0, books),
             }
             for iid, d in sorted(data.items(), key=lambda x: -x[1]["total_spend"])
         ]
@@ -460,10 +459,10 @@ async def purchases_report(
             lines.append({
                 "item_id": entry["item_id"],
                 "item_name": entry["item_name"],
-                "unit_price": to_float(entry["unit_price"]),
+                "unit_price": money_text(entry["unit_price"], books),
                 "price_range": entry["price_range"],
                 "qty_purchased": float(entry["qty_purchased"]),
-                "total_spend": to_float(entry["total_spend"]),
+                "total_spend": money_text(entry["total_spend"], books),
             })
         lines.sort(key=lambda l: (_bucket_order_po.get(l["price_range"], 99), l["item_name"].lower()))
 
@@ -478,7 +477,7 @@ async def purchases_report(
             {
                 "period": key,
                 "po_count": data[key]["po_count"],
-                "total_spend": to_float(data[key]["total_spend"]),
+                "total_spend": money_text(data[key]["total_spend"], books),
             }
             for key in sorted(data)
         ]
@@ -491,7 +490,7 @@ async def purchases_report(
         "date_from": date_from,
         "date_to": date_to,
         "lines": lines,
-        "total_spend": total_spend,
+        "total_spend": money_text(total_spend, books),
     }
 
 

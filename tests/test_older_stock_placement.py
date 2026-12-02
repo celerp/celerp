@@ -236,7 +236,7 @@ async def test_accounts_holding_more_than_the_stock_leave_the_difference_unresol
     (notice,) = await _notices(session, auth, _PLACED)
     assert notice.body == i18n.t("notice.older_stock_placed.body", "en", **notice.i18n["params"])
     assert await _off_books(session, auth) == [
-        {"kind": "unresolved_difference", "account": "1130-P", "amount": 10.0}]
+        {"kind": "unresolved_difference", "account": "1130-P", "amount": "10.00"}]
 
 
 async def test_existing_upgraded_company_with_unplaced_lots_is_placed_at_the_next_start(session, client, auth):
@@ -510,7 +510,7 @@ async def test_an_unresolved_difference_is_named_for_review_until_it_is_correcte
     await _startup(session)
     (placement,) = (await _view(client, auth))["placements"]
     assert (await _view(client, auth))["reconciliation"] == {"state": "review", "waiting": 0, "reasons": [], "open": [
-        {"placement": placement["pid"], "account": "1130-P", "kind": "unresolved", "amount": 10.0}]}
+        {"placement": placement["pid"], "account": "1130-P", "kind": "unresolved", "amount": "10.00"}]}
 
     r = await client.post("/accounting/older-stock/corrections", headers=auth["headers"],
                           json={"placements": [placement["pid"]], "kind": "recognize"})
@@ -838,9 +838,9 @@ async def test_moving_all_matching_lots_moves_every_page_as_one_undoable_move(se
     view = await _view(client, auth, q="OLD-000")
     assert len(view["lots"]) == 50
     shown = view["matching"]
-    assert (shown["count"], shown["value"]) == (100, 100.0)
+    assert (shown["count"], shown["value"]) == (100, "100.00")
     every = (await _view(client, auth))["matching"]
-    assert (every["count"], every["value"]) == (120, 140.0) and every["selection"] != shown["selection"]
+    assert (every["count"], every["value"]) == (120, "140.00") and every["selection"] != shown["selection"]
 
     key = uuid.uuid4().hex
     r = await _move_all(client, auth, shown["selection"], "1130-P", key=key, q="OLD-000")
@@ -940,7 +940,7 @@ async def test_moving_all_is_refused_when_one_lot_left_the_filter_and_another_jo
     for lot in lots[:2]:
         await _renamed(client, auth, lot, "Older lot", "Shelf A")
     shown = (await _view(client, auth, q="shelf a"))["matching"]
-    assert (shown["count"], shown["value"]) == (2, 2.0)
+    assert (shown["count"], shown["value"]) == (2, "2.00")
 
     await _renamed(client, auth, lots[1], "Shelf A", "Older lot")
     await _renamed(client, auth, lots[2], "Older lot", "Shelf A")
@@ -952,7 +952,7 @@ async def test_moving_all_is_refused_when_one_lot_left_the_filter_and_another_jo
     assert await _accounts(session, auth, lots) == ["1130-OB"] * 3
 
     now = (await _view(client, auth, q="shelf a"))["matching"]
-    assert (now["count"], now["value"]) == (2, 2.0) and now["selection"] != shown["selection"]
+    assert (now["count"], now["value"]) == (2, "2.00") and now["selection"] != shown["selection"]
     r = await _move_all(client, auth, now["selection"], "1130-P", q="shelf a")
     assert r.status_code == 200, r.text
     assert await _accounts(session, auth, lots) == ["1130-P", "1130-OB", "1130-P"]
@@ -1070,8 +1070,8 @@ async def test_the_older_stock_tab_opens_with_where_reconciliation_stands(ui_cli
     assert "Retained earnings" in summary and 'href="/settings/accounting?tab=posting-accounts"' in summary
 
     review = {"state": "review", "waiting": 0, "reasons": [], "open": [
-        {"placement": "p1", "account": "1130-P", "kind": "unresolved", "amount": 10.0},
-        {"placement": "p2", "account": "1130-OB", "kind": "provisional", "amount": 150.0}]}
+        {"placement": "p1", "account": "1130-P", "kind": "unresolved", "amount": "10.00"},
+        {"placement": "p2", "account": "1130-OB", "kind": "provisional", "amount": "150.00"}]}
     body, _ = await _tab(ui_client, {**_VIEW, "reconciliation": review})
     summary = body.split('id="older-stock-reconciliation"')[1].split("</div>")[0]
     assert "Review needed" in summary and "sales continue normally" in summary
