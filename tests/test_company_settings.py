@@ -7,7 +7,7 @@ Covers:
     and PATCH /companies/me/books the books settings (currency, fiscal_year_start);
     GET /companies/me returns them
   - Merging: PATCH with a subset does not clobber other settings keys
-  - api_client._flatten_company exposes tax_id, phone, address at top level
+  - api_client._flatten_company exposes tax_ids, phone, address at top level
   - Accounting routes exist (chart, P&L, balance sheet, trial balance)
     when celerp-accounting module is loaded
   - cli._config_to_env sets MODULE_DIR
@@ -134,7 +134,7 @@ async def test_patch_company_name_direct(client):
 # ---------------------------------------------------------------------------
 
 def test_flatten_company_exposes_settings_fields():
-    """_flatten_company must expose tax_id, phone, address, currency etc. at top level."""
+    """_flatten_company must expose tax_ids, phone, address, currency etc. at top level."""
     from ui.api_client import _flatten_company
 
     raw = {
@@ -145,7 +145,7 @@ def test_flatten_company_exposes_settings_fields():
             "currency": "SGD",
             "timezone": "Asia/Singapore",
             "fiscal_year_start": "04-01",
-            "tax_id": "T1234567X",
+            "tax_ids": [{"scheme": "other", "number": "T1234567X", "label": "", "valid_from": None}],
             "phone": "+65-6123-4567",
             "address": "1 Marina Blvd",
         },
@@ -154,7 +154,7 @@ def test_flatten_company_exposes_settings_fields():
     assert flat["currency"] == "SGD"
     assert flat["timezone"] == "Asia/Singapore"
     assert flat["fiscal_year_start"] == "04-01"
-    assert flat["tax_id"] == "T1234567X"
+    assert flat["tax_ids"] == [{"scheme": "other", "number": "T1234567X", "label": "", "valid_from": None}]
     assert flat["phone"] == "+65-6123-4567"
     assert flat["address"] == "1 Marina Blvd"
 
@@ -164,7 +164,7 @@ def test_flatten_company_missing_settings_fields_are_none():
     from ui.api_client import _flatten_company
 
     flat = _flatten_company({"id": "x", "name": "X", "slug": "x", "settings": {}})
-    assert flat["tax_id"] is None
+    assert flat["tax_ids"] is None
     assert flat["phone"] is None
     assert flat["address"] is None
     assert flat["currency"] is None

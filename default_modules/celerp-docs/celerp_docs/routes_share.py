@@ -546,7 +546,7 @@ async def revoke_share_link(
 # Public endpoints (no auth)
 # ---------------------------------------------------------------------------
 
-async def _letterhead(session: AsyncSession, company_id) -> dict:
+async def _letterhead(session: AsyncSession, company_id, issue_date=None) -> dict:
     """Company letterhead fields for the shared document - the DB-side mirror
     of the UI's resolution: the company's self-contact first, company
     settings as the fallback."""
@@ -562,7 +562,7 @@ async def _letterhead(session: AsyncSession, company_id) -> dict:
         if crow is not None and crow.entity_type == "contact":
             contact_state = crow.state or {}
     prepared = prepare_document_output(
-        {}, company={"name": company.name, "settings": cfg}, self_contact=contact_state,
+        {"issue_date": issue_date}, company={"name": company.name, "settings": cfg}, self_contact=contact_state,
     )
     return {
         key: prepared.get(key) or ""
@@ -579,7 +579,9 @@ async def _resolve_share_contact(session: AsyncSession, company_id, state: dict)
     crow = await session.get(Projection, (company_id, cid))
     if crow is None or crow.entity_type != "contact":
         return
-    state.update(prepare_document_output(state, contact=crow.state or {}))
+    from celerp.services.account_roles import current_settings
+    settings = await current_settings(session, company_id)
+    state.update(prepare_document_output(state, company={"settings": settings}, contact=crow.state or {}))
 
 
 async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) -> str:
@@ -654,7 +656,7 @@ async def view_shared_doc(
         state.setdefault("doc_type", "list")
         if not state.get("issue_date"):
             state["issue_date"] = state.get("created_at") or state.get("date")
-    for key, value in (await _letterhead(session, share_row.company_id)).items():
+    for key, value in (await _letterhead(session, share_row.company_id, state.get("issue_date"))).items():
         if key not in state and value:
             state[key] = value
     await _resolve_share_contact(session, share_row.company_id, state)

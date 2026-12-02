@@ -99,6 +99,16 @@ def identity_messages(rows: list[dict], settings: dict) -> list[str | None]:
     return out
 
 
+def document_day(value, settings: dict) -> dt.date:
+    """The day a document's tax numbers are read on: its date, else today where the company is."""
+    from celerp.services.business_time import business_today
+
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return business_today(settings.get("timezone"))
+
+
 def printed_identity(rows: list[dict] | None, settings: dict, day: dt.date) -> str:
     """The number to print on ``day``: the row in force then under the applied pack's default
     scheme (``other`` when the pack names none); empty when there is none."""

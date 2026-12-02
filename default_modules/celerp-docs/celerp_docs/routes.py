@@ -45,6 +45,7 @@ from celerp_docs.doc_money import (DOC_MONEY_INPUTS, refuse_negative_taxes, paym
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
+from celerp.localization.identity import document_day
 from celerp.localization.taxcodes import LineTaxEntry, LineTaxSnapshot
 from celerp.services.field_schema import reject_system_item_fields
 from celerp.services.locations import require_company_location, require_ship_from
@@ -2050,10 +2051,11 @@ async def get_doc_pdf(
     doc = row.state | {"entity_id": row.entity_id}
 
     company_row = await session.get(Company, company_id)
-    company = ({"name": company_row.name} | (company_row.settings or {}) if company_row else {}) | {"id": company_id}
+    settings = (company_row.settings or {}) if company_row else {}
+    company = ({"name": company_row.name} if company_row else {}) | settings | {"id": company_id, "settings": settings}
     self_contact: dict = {}
     if company_row:
-        self_id = (company_row.settings or {}).get("self_contact_id")
+        self_id = settings.get("self_contact_id")
         if self_id:
             self_row = await session.get(Projection, (company_id, self_id))
             if self_row is not None and self_row.entity_type == "contact":
@@ -9847,7 +9849,7 @@ async def _reprice_catalog_lines(
     return updated_lines, repriced, skipped, effective_currency
 
 
-_CONTACT_SNAPSHOT_FIELDS: tuple[str, ...] = tuple(contact_snapshot({}))
+_CONTACT_SNAPSHOT_FIELDS: tuple[str, ...] = tuple(contact_snapshot({}, {}, _date.min))
 
 
 CHOSEN_TERMS: tuple[str, ...] = ("currency", "price_list", "payment_terms", "due_date", "prices_include_tax")
@@ -9935,7 +9937,8 @@ async def _contact_selection_values(
 
     cstate = contact.state or {}
     _assert_contact_side(cstate, kind, state)
-    values.update(contact_snapshot(cstate))
+    day = document_day(client_values.get("issue_date") or state.get("issue_date"), settings)
+    values.update(contact_snapshot(cstate, settings, day))
     if kind == "doc" and "payment_terms" in chosen:
         values["payment_terms"] = state.get("payment_terms")
     elif kind == "doc":

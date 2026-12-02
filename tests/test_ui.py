@@ -12419,7 +12419,7 @@ class TestCompanyAllFilesView:
 
 
 class TestCompanyLetterhead:
-    """Document letterhead reads identity (name/phone/tax_id/email + billing address) from the company's
+    """Document letterhead reads identity (name/phone/tax number/email + billing address) from the company's
     self-contact - the Contact Info card / address book is the edit point - falling back to settings."""
 
     @pytest.mark.asyncio
@@ -12427,7 +12427,7 @@ class TestCompanyLetterhead:
         from ui.routes.documents import _company_letterhead
         with (
             patch("ui.api_client.get_company", new=AsyncMock(return_value={"name": "Workspace", "settings": {"self_contact_id": "contact:self"}})),
-            patch("ui.api_client.get_contact", new=AsyncMock(return_value={"name": "Owner Person", "company_name": "Real Co Ltd", "phone": "555", "tax_id": "TAX9", "email": "x@co.test", "addresses": [{"address_type": "billing", "line1": "1 Main St", "city": "Town"}]})),
+            patch("ui.api_client.get_contact", new=AsyncMock(return_value={"name": "Owner Person", "company_name": "Real Co Ltd", "phone": "555", "tax_ids": [{"scheme": "other", "number": "TAX9", "label": "", "valid_from": None}], "email": "x@co.test", "addresses": [{"address_type": "billing", "line1": "1 Main St", "city": "Town"}]})),
         ):
             lh = await _company_letterhead("tok")
         assert lh["company_name"] == "Real Co Ltd"          # business name, not person/workspace name

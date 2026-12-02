@@ -3,6 +3,7 @@
 """Choosing a List customer runs the same contact workflow as a document."""
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -33,7 +34,7 @@ _CONTACT = {
     "company_name": "Acme Corp",
     "email": "alice@acme.example",
     "phone": "555-0001",
-    "tax_id": "TX-1",
+    "tax_ids": [{"scheme": "other", "number": "TX-1", "label": "", "valid_from": None}],
     "currency": "EUR",
     "price_list": "Wholesale",
     "payment_terms": "Net 30",
@@ -194,20 +195,20 @@ async def test_contact_pickers_post_the_page_version(ui_client):
 def test_contact_snapshot_address_precedence():
     from celerp_contacts.references import contact_snapshot
 
-    snap = contact_snapshot(_CONTACT)
+    snap = contact_snapshot(_CONTACT, {}, date(2026, 1, 1))
     assert snap["contact_name"] == "Alice"
     assert snap["contact_billing_address"] == "Default billing"
     assert snap["contact_shipping_address"] == "Default shipping"
     assert snap["shipping_attn"] == "Dock B"
 
     no_default = {**_CONTACT, "addresses": [a for a in _CONTACT["addresses"] if not a.get("is_default")]}
-    snap = contact_snapshot(no_default)
+    snap = contact_snapshot(no_default, {}, date(2026, 1, 1))
     assert snap["contact_billing_address"] == "First billing"
     assert snap["contact_shipping_address"] == "First shipping"
     assert snap["shipping_attn"] == "Dock A"
 
     legacy = {**_CONTACT, "addresses": []}
-    snap = contact_snapshot(legacy)
+    snap = contact_snapshot(legacy, {}, date(2026, 1, 1))
     assert snap["contact_billing_address"] == "Legacy billing"
     assert snap["contact_shipping_address"] == "Legacy shipping"
     assert snap["shipping_attn"] == ""
@@ -215,4 +216,4 @@ def test_contact_snapshot_address_precedence():
     structured = {**_CONTACT, "addresses": [
         {"address_type": "billing", "line1": "1 Main St", "city": "Springfield", "is_default": True},
     ]}
-    assert "1 Main St" in contact_snapshot(structured)["contact_billing_address"]
+    assert "1 Main St" in contact_snapshot(structured, {}, date(2026, 1, 1))["contact_billing_address"]

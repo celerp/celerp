@@ -34,8 +34,8 @@ def _blank_str(v) -> bool:
 
 
 async def backfill_self_contact_identity(session: AsyncSession, company_id) -> bool:
-    """Sync the company's identity onto its self-contact where missing: the scalar fields tax_id / phone
-    / email from company settings, and a billing address from the default Location. Company setup stored
+    """Sync the company's identity onto its self-contact where missing: phone and email and the tax
+    number rows from company settings, and a billing address from the default Location. Company setup stored
     these on company settings + the Head Office Location, but the Company Details page and the document
     letterhead read the self-contact - so without this they show blank there. Idempotent: each piece is
     skipped when the self-contact already has it. Returns True if anything was added."""
@@ -50,9 +50,18 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
     settings = company.settings or {}
     changed = False
 
-    # 1. Scalar identity (tax_id / phone / email): copy from settings where the self-contact is blank.
-    fields = {f: settings.get(f) for f in ("tax_id", "phone", "email")
+    # 1. Scalar identity (phone / email): copy from settings where the self-contact is blank.
+    fields = {f: settings.get(f) for f in ("phone", "email")
               if _blank_str(state.get(f)) and not _blank_str(settings.get(f))}
+    if _blank(state.get("tax_ids")) and not _blank(settings.get("tax_ids")):
+        await emit_event(
+            session, company_id=company_id, entity_id=sid, entity_type="contact",
+            event_type="crm.contact.updated",
+            data={"fields_changed": {"tax_ids": {"new": settings["tax_ids"]}}},
+            actor_id=None, location_id=None, source="migration",
+            idempotency_key=f"self-migrate:tax_ids:{sid}", metadata_={},
+        )
+        changed = True
     if fields:
         await emit_event(
             session, company_id=company_id, entity_id=sid, entity_type="contact",
@@ -87,7 +96,7 @@ async def backfill_self_contact_identity(session: AsyncSession, company_id) -> b
 # Identity fields filled onto the winner from the vendor record only when the winner's value is blank.
 # Customer record wins; vendor fills gaps (owner-approved precedence, Q1).
 _BACKFILL_FIELDS = (
-    "name", "company_name", "email", "phone", "tax_id", "website", "currency",
+    "name", "company_name", "email", "phone", "tax_ids", "website", "currency",
     "billing_address", "shipping_address", "payment_terms",
 )
 

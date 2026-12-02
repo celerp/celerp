@@ -3,6 +3,8 @@
 """Pure customer-facing document data fallback."""
 from __future__ import annotations
 
+from celerp.localization.identity import document_day, printed_identity
+
 
 def _company_value(company: dict, key: str):
     value = company.get(key)
@@ -45,6 +47,8 @@ def prepare_document_output(
     company = company or {}
     self_contact = self_contact or {}
     contact = contact or {}
+    settings = company.get("settings") or {}
+    day = document_day(out.get("issue_date"), settings)
 
     # "terms" is the historical customer-facing field. Internal "notes" is
     # deliberately never a fallback here.
@@ -70,7 +74,7 @@ def prepare_document_output(
             or _address_text(_company_value(company, "address"))
         ),
         "company_phone": self_contact.get("phone") or _company_value(company, "phone") or "",
-        "company_tax_id": self_contact.get("tax_id") or _company_value(company, "tax_id") or "",
+        "company_tax_id": printed_identity(self_contact.get("tax_ids") or settings.get("tax_ids"), settings, day),
         "company_email": self_contact.get("email") or _company_value(company, "email") or "",
         "company_website": self_contact.get("website") or _company_value(company, "website") or "",
     }
@@ -85,7 +89,7 @@ def prepare_document_output(
         "contact_company_name": contact.get("company_name") or "",
         "contact_email": contact.get("email") or "",
         "contact_phone": contact.get("phone") or "",
-        "contact_tax_id": contact.get("tax_id") or "",
+        "contact_tax_id": printed_identity(contact.get("tax_ids"), settings, day),
         "contact_billing_address": contact.get("billing_address") or contact.get("address") or _address_text(billing),
         "contact_shipping_address": contact.get("shipping_address") or _address_text(shipping),
         "contact_billing_attn": billing.get("attn") or "",

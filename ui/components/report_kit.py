@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from fasthtml.common import *
 from starlette.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 
+from celerp.localization.identity import document_day, printed_identity
 from celerp.services.business_time import business_today
 from celerp.services.csv_export import csv_safe
 from celerp.services.money import round_money, to_decimal
@@ -250,12 +251,15 @@ def fx_line_amounts(debit: float, credit: float, line: dict) -> tuple[float | No
 
 
 def report_header(company: dict, title: str, subtitle: str = "") -> FT:
-    """Professional report header for print views."""
+    """Professional report header for print views; the company's tax number is the one in force
+    today."""
+    settings = company.get("settings") or {}
+    tax_id = printed_identity(settings.get("tax_ids"), settings, document_day(None, settings))
     return Div(
         Div(
             H1(company.get("name", ""), cls="report-company-name"),
             P(company.get("address", ""), cls="report-company-address") if company.get("address") else None,
-            P(f"{t('doc.tax_id')} {company['tax_id']}", cls="report-company-taxid") if company.get("tax_id") else None,
+            P(f"{t('doc.tax_id')} {tax_id}", cls="report-company-taxid") if tax_id else None,
         ),
         Div(
             H2(title, cls="report-title"),

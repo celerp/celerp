@@ -144,7 +144,7 @@ def _relay_rejected(rs: dict) -> bool:
     return rs.get("relay_status") == "error"
 
 
-async def _company_letterhead(token: str) -> dict:
+async def _company_letterhead(token: str, issue_date=None) -> dict:
     """The company's letterhead identity (name/address/phone/tax_id/email/website) for documents.
 
     The company's identity is edited on its self-contact (the Contact Info card + address book on Finance
@@ -166,7 +166,7 @@ async def _company_letterhead(token: str) -> dict:
                     break
         except Exception:
             pass
-    prepared = prepare_document_output({}, company=company, self_contact=contact)
+    prepared = prepare_document_output({"issue_date": issue_date}, company=company, self_contact=contact)
     return {
         key: prepared.get(key) or ""
         for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website")
@@ -182,7 +182,7 @@ async def _merge_company_letterhead(token: str, state: dict) -> dict:
     document remains printable without it.
     """
     try:
-        for key, value in (await _company_letterhead(token)).items():
+        for key, value in (await _company_letterhead(token, state.get("issue_date"))).items():
             if key not in state and value:
                 state[key] = value
     except Exception:
