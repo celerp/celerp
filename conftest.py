@@ -155,7 +155,7 @@ os.environ["CELERP_TEST_NULLPOOL"] = "1"
 import uuid
 
 import pytest_asyncio
-from sqlalchemy import event as sa_event, text
+from sqlalchemy import Select, event as sa_event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -1385,8 +1385,13 @@ async def client(session: AsyncSession):
             turn["wrote"] = True
 
     def _executed(state):
+        # A select compiles to SELECT or WITH, never a write verb: only a statement sent as
+        # text is compiled to read its verb, since compiling every query costs more than it runs.
+        if not _IN_REQUEST.get() or turn["wrote"]:
+            return
         if (state.is_insert or state.is_update or state.is_delete
-                or str(state.statement).lstrip("( \n").lower().startswith(_WRITE_VERBS)):
+                or (not isinstance(state.statement, Select)
+                    and str(state.statement).lstrip("( \n").lower().startswith(_WRITE_VERBS))):
             _wrote()
 
     def _durable(committed):
