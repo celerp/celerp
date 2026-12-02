@@ -340,3 +340,11 @@ def test_a_data_folder_is_held_by_the_rule_electron_shares(tmp_path, monkeypatch
         embedded_pg.ensure_cluster(tmp_path)
     monkeypatch.undo()
     assert {str(p.relative_to(pgdata)): p.read_bytes() for p in pgdata.rglob("*") if p.is_file()} == files
+
+
+def test_embedded_mode_is_unavailable_when_its_package_cannot_be_imported(monkeypatch):
+    """Without the celerp-postgres package the embedded backend says it cannot run and has no
+    tools, so callers fall back to the external database guidance."""
+    monkeypatch.setitem(sys.modules, "celerp_postgres", None)  # its import now fails
+    assert embedded_pg.is_available() is False
+    assert embedded_pg.bin_dir() is None

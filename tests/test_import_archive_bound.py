@@ -111,6 +111,16 @@ def test_a_file_kept_twice_is_charged_twice(monkeypatch):
     assert reader.unpacking.held == 200
 
 
+def test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing(opened):
+    """As zipfile answers, a name the archive does not hold is a KeyError for each way of
+    reading, and nothing is charged or opened."""
+    reader = tabular.BoundedZip(zipfile.ZipFile(io.BytesIO(_zip({"a": b"1"}))))
+    for read in (reader.read, reader.open, lambda member: reader.read_all([member])):
+        with pytest.raises(KeyError):
+            read("missing.csv")
+    assert (reader.unpacking.held, reader.unpacking.streamed, reader.streamed, opened) == (0, 0, set(), [])
+
+
 def test_held_and_streamed_are_counted_apart(monkeypatch):
     archive = zipfile.ZipFile(io.BytesIO(_zip({"a": b"1" * 100, "b": b"2" * 100})))
     monkeypatch.setattr(tabular, "MAX_HELD", 150)

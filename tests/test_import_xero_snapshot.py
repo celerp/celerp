@@ -1843,6 +1843,26 @@ def test_xero_refunded_overpayment_leaves_the_customer_owing_what_xero_says(tmp_
     assert not [ln for j in book.journals if j.source == ADJUSTMENT for ln in j.lines if ln.account == "610"]
 
 
+def test_xero_refund_listed_before_any_invoice_payment_is_read_the_same(tmp_path, books):
+    """Xero lists payments in no set order: a refund of an overpayment listed first, before
+    any payment of an invoice, is read exactly as the same refund listed last."""
+    import copy
+    from dataclasses import replace
+
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload, _ = _refunded_overpayment(books)
+    first = copy.deepcopy(payload)
+    pages = first["pages"]["Payments"]
+    pages[0]["body"]["Payments"].insert(0, pages[-1]["body"]["Payments"].pop())
+    (tmp_path / "last").mkdir()
+    (tmp_path / "first").mkdir()
+    books_read = [read_xero(_artifacts(tmp_path / n, p)) for n, p in (("last", payload), ("first", first))]
+    refunds = [replace(next(j for j in b.journals if j.key == "J:Payments:refund-1"), number="")
+               for b in books_read]  # numbered in the order read
+    assert refunds[0] == refunds[1] and refunds[0].settles == refunds[1].settles == {}
+    assert books_read[0].aged == books_read[1].aged
+
+
 def test_xero_refund_of_a_refused_overpayment_is_left_to_the_trial_balance(tmp_path, books):
     """Xero would not share Overpayments, so the read goes on without them: a refund of one is
     left to the trial balance like the overpayment itself, never a refusal of the whole read."""
