@@ -29,6 +29,7 @@ from sqlalchemy import select
 
 from company_backup_support import company, owner, token
 from fixtures.manager_io.support import artifact
+from celerp.importers.adapters.exports.xero import RECORD_IDS
 from fixtures.xero_snapshot import build
 from migration_support import FakeAdapter, Interrupted, assert_rebuilds_from_ledger, auth, count, fake_bytes, interrupt_after, maker, multipart, real_client, real_engine  # noqa: F401
 from shipped_sources import shipped_sources, ui_sources
@@ -1287,6 +1288,74 @@ def test_xero_snapshot_one_contact_two_documents_of_one_number_each_kept(tmp_pat
     assert sorted(d.total for d in docs) == sorted(Decimal(str(r["Total"])) for r in (first, second))
     build_ledger(book, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
     assert all(d.journal for d in docs) and len({d.journal for d in docs}) == 2
+
+
+def _read_twice(payload: dict, resource: str, row) -> None:
+    """*row* read again on the resource's last page, as a paged read returns a record that moved
+    between two page reads."""
+    from celerp.importers.adapters.exports.xero import collection
+    collection(resource, payload["pages"][resource][-1]["body"]).append(row)
+
+
+def _book_facts(book) -> tuple:
+    return (book.documents, [(j.key, j.date, j.lines, j.settles) for j in book.journals], book.contacts,
+            book.accounts, book.items, book.tax_codes, book.object_counts, book.skipped, book.company_name)
+
+
+@pytest.mark.parametrize("resource", sorted(RECORD_IDS))
+def test_xero_snapshot_record_read_twice_is_one_record(tmp_path, books, resource):
+    """One Xero record is at most one record of the books: read twice unchanged (a paged read can
+    return it on two pages), it is kept once and the books are those of a single read; changed
+    between the two reads, the snapshot is refused naming the record, never imported twice."""
+    import copy
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.xero import collection, read_xero
+    payload = build.snapshot(build.every_kind(books))
+    once = read_xero(_artifacts(tmp_path, payload, "once.json"))
+    first = next(r for page in payload["pages"][resource] for r in collection(resource, page["body"])
+                 if r.get(RECORD_IDS[resource]))
+    _read_twice(payload, resource, copy.deepcopy(first))
+    assert _book_facts(read_xero(_artifacts(tmp_path, payload, "twice.json"))) == _book_facts(once)
+    collection(resource, payload["pages"][resource][-1]["body"])[-1]["UpdatedDateUTC"] = "/Date(1767225600000+0000)/"
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload, "changed.json"))
+    total = sum(len(collection(resource, page["body"])) for page in payload["pages"][resource])
+    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource=resource, index=total,
+                                   field=RECORD_IDS[resource])
+
+
+async def test_xero_invoice_read_twice_imports_its_open_amount_once(real_engine, monkeypatch, tmp_path, books):
+    """An open invoice read on two pages imports as one document: the open sales documents in the
+    company equal the open sales documents Xero holds, so they tie to the receivable control."""
+    import copy
+    from celerp.models.projections import Projection
+    from test_migration_e2e import _passing, migrate_set
+    read = build.pages(books)
+    first = next(r for p in read["Invoices"] for r in p["body"]["Invoices"]
+                 if r["Status"] == "AUTHORISED" and r["Type"] == "ACCREC" and r["AmountDue"] > 0)
+    xero_open: dict[str, Decimal] = defaultdict(Decimal)
+    for resource, kind, field, sign in (("Invoices", "ACCREC", "AmountDue", 1),
+                                        ("CreditNotes", "ACCRECCREDIT", "RemainingCredit", -1)):
+        for r in (r for p in read[resource] for r in p["body"][resource]):
+            if r["Type"] == kind and r["Status"] in ("AUTHORISED", "PAID"):
+                xero_open[r["CurrencyCode"]] += sign * Decimal(str(r[field]))
+    _read_twice({"pages": read}, "Invoices", copy.deepcopy(first))
+    data = json.dumps(build.snapshot(books, read=read)).encode()
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", data)], {"mode": "full_history"},
+                                      monkeypatch, tmp_path, fetched=True)
+    assert rejected == []
+    _passing(run)
+    async with maker(real_engine)() as s:
+        docs = [p.state for p in (await s.execute(select(Projection).where(
+            Projection.company_id == run.company_id, Projection.entity_type == "doc"))).scalars()]
+    open_ar: dict[str, Decimal] = defaultdict(Decimal)
+    for doc in docs:
+        if doc.get("doc_type") in ("invoice", "credit_note") and doc.get("status") not in ("draft", "void"):
+            sign = 1 if doc["doc_type"] == "invoice" else -1
+            open_ar[doc.get("currency") or build.BASE] += sign * Decimal(str(doc.get("amount_outstanding") or 0))
+    assert {c: v for c, v in open_ar.items() if v} == {c: v for c, v in xero_open.items() if v}
+    assert sum(1 for doc in docs if doc.get("doc_type") == "invoice"
+               and first["InvoiceNumber"] in (doc.get("ref_id"), doc.get("doc_number"))) == 1
 
 
 def test_xero_snapshot_bank_transaction_tax_posts_to_its_tax_account(tmp_path, books):

@@ -58,6 +58,12 @@ SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items
                       "Reports/TrialBalance")
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
+# Each record's Xero id. A paged read can return a record on two pages (edited between the reads,
+# it moves): read twice unchanged it is one record; changed between the reads the snapshot is refused.
+RECORD_IDS = {"Organisation": "OrganisationID", "Accounts": "AccountID", "TaxRates": "TaxType",
+              "Contacts": "ContactID", "Items": "ItemID", "Invoices": "InvoiceID", "CreditNotes": "CreditNoteID",
+              "Payments": "PaymentID", "BankTransactions": "BankTransactionID", "ManualJournals": "ManualJournalID",
+              "Overpayments": "OverpaymentID", "Prepayments": "PrepaymentID"}
 # Xero may refuse these under the granted access; the trial balance adjustment then covers them.
 REFUSABLE = ("Overpayments", "Prepayments")
 TRIAL_BALANCE = "Reports/TrialBalance"
@@ -128,17 +134,28 @@ def year_ends(ends: tuple[int, int], first: date, last: date) -> list[date]:
 
 
 class _Records:
-    """One resource's records across its stored reads, each read by a typed accessor that refuses
-    a missing or mistyped field naming the resource and the record's 1-based position."""
+    """One resource's records across its stored reads, each Xero id once (RECORD_IDS), each read by
+    a typed accessor that refuses a missing or mistyped field naming the resource and the record's
+    1-based position."""
 
     def __init__(self, snapshot: dict, resource: str) -> None:
         self.resource = resource
         self.rows: list[dict] = []
+        id_field, seen, read = RECORD_IDS[resource], {}, 0
         for page in snapshot["pages"].get(resource, []):
             rows = collection(resource, page.get("body") if isinstance(page, dict) else None)
             if rows is None:
-                raise ScanError(t(FIELD, resource=resource, index=len(self.rows) + 1, field=_body_key(resource)))
-            self.rows += rows
+                raise ScanError(t(FIELD, resource=resource, index=read + 1, field=_body_key(resource)))
+            for row in rows:
+                read += 1
+                record_id = row.get(id_field) if isinstance(row, dict) else None
+                if not isinstance(record_id, str):
+                    self.rows.append(row)
+                elif record_id not in seen:
+                    seen[record_id] = row
+                    self.rows.append(row)
+                elif seen[record_id] != row:
+                    raise ScanError(t(FIELD, resource=resource, index=read, field=id_field))
 
     def __iter__(self):
         for index, row in enumerate(self.rows, 1):
