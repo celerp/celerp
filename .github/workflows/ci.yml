@@ -150,9 +150,13 @@ jobs:
           retention-days: 30
 
   process:
-    name: Process tests
+    name: Process tests ${{ matrix.group }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
 
     services:
       postgres:
@@ -186,7 +190,9 @@ jobs:
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run process tests
+      # Split by tests/.test_durations like the unit shards, under the same slow-runner
+      # budget (tests/test_ci_shard_split.py).
+      - name: Run process tests (shard ${{ matrix.group }}/2)
         env:
           ALLOW_INSECURE_JWT: "true"
           CELERP_LOCK_RANK_DIR: lockgraph
@@ -195,6 +201,8 @@ jobs:
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
         run: >
           timeout 600 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
+          --splits 2 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --durations-path tests/.test_durations
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
 
@@ -202,7 +210,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lockgraph-process
+          name: lockgraph-process-${{ matrix.group }}
           path: lockgraph/
           if-no-files-found: ignore
 
@@ -210,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: census-shard-process
+          name: census-shard-process-${{ matrix.group }}
           path: ${{ runner.temp }}/mutation-census
           if-no-files-found: error
           retention-days: 7

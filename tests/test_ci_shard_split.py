@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""The unit and browser shards split their suites by the measured durations in
+"""The unit, process and browser shards split their suites by the measured durations in
 tests/.test_durations. A shard's own `timeout N` is the only budget: a shard costs about 80 s
 of collection on top of its measured share, and a slow runner stretches the run by up to 1.6
 times (177 s against 110 s to the first 7% at one head), so the split keeps
@@ -29,8 +29,8 @@ from shard_durations import (  # noqa: E402
     ROOT, dev_extra, durations, flag, split_jobs, stale, ids_the_job_runs, tooling_unlike_ci, unmeasured,
 )
 
-# The first test collects every job's tests, two jobs of up to 600 s each.
-pytestmark = pytest.mark.timeout(1200)
+# The first test collects every job's tests, three jobs of up to 600 s each.
+pytestmark = pytest.mark.timeout(1800)
 
 SLOW_RUNNER = 1.6
 COLLECTION_S = 80
@@ -38,8 +38,8 @@ COLLECTION_S = 80
 SHAPES_THE_SPLIT = ("pytest", "pytest-playwright", "pytest-split")
 
 
-def test_the_unit_and_browser_jobs_split_by_the_file():
-    assert set(split_jobs()) == {"shard", "browser"}
+def test_the_unit_process_and_browser_jobs_split_by_the_file():
+    assert set(split_jobs()) == {"shard", "process", "browser"}
 
 
 def test_the_tooling_is_what_ci_installs():
