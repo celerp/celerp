@@ -31,7 +31,7 @@ from ui.routes.settings_connectors import (
 # Sentinel catalog: one unmistakable value per mechanism the connectors tab renders.
 _XX = {
     "connectors.how_shopify_1": "XX_STEP1",              # module-level step-key dict
-    "connectors.entity_products": "XX_PRODUCTS",         # module-level entity-label dict
+    "connectors.entity_products_out": "XX_PRODUCTS",     # module-level entity-label dict
     "connectors.consumer_key_placeholder": "XX_CONSUMER_KEY",  # form placeholder
     "enum.sync_status.success": "XX_SUCCESS",            # raw-enum display label
     "connectors.unknown_connector": "XX_UNKNOWN {platform}",   # interpolated error
@@ -71,7 +71,7 @@ def test_entity_label_translates_in_status_table():
     # Module-level entity-label dict resolved at render time.
     run = SimpleNamespace(finished_at=datetime.now(timezone.utc), status="success",
                           created_count=1, updated_count=0, errors=None)
-    out = to_xml(_entity_status_table({"products": run}, "xx"))
+    out = to_xml(_entity_status_table("shopify", {"products_out": run}, "xx"))
     assert "XX_PRODUCTS" in out
 
 

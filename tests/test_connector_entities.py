@@ -53,8 +53,8 @@ def test_every_entity_has_a_label(lang):
     from ui.routes.settings_connectors import _entity_label
 
     for entity in (*base.INBOUND_ENTITIES, *base.OUTBOUND_ENTITIES):
-        assert _entity_label(entity, lang) != entity, entity
-    assert _entity_label("documents_out", lang) != _entity_label("attachments_out", lang)
+        assert _entity_label("unlisted", entity, lang) != entity, entity
+    assert _entity_label("celerp", "documents_out", lang) != _entity_label("celerp", "attachments_out", lang)
 
 
 @pytest.mark.asyncio
@@ -123,7 +123,7 @@ def test_status_view_names_records_and_aligns_numbers():
     from datetime import datetime, timezone
     run = SimpleNamespace(finished_at=datetime.now(timezone.utc), status="success",
                           created_count=1, updated_count=0, errors=[])
-    table = to_xml(_entity_status_table({"documents_out": run}))
+    table = to_xml(_entity_status_table("celerp", {"documents_out": run}))
     headers = table.split("<thead>")[1].split("</thead>")[0]
     # Changes are words: their header is a plain label, left like the cells under it;
     # only Issues stays a number column.

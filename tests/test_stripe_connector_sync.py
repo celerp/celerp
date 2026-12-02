@@ -293,7 +293,31 @@ async def test_every_connector_record_kind_has_a_label():
     from ui.routes.settings_connectors import _ENTITY_LABELS, _entity_label
 
     assert not sorted({(c.name, k) for c in all_connectors() for k in c.entity_flows if k not in _ENTITY_LABELS})
-    assert _entity_label("payouts", "en") == "Payouts"
+    assert _entity_label("stripe", "payouts", "en") == "Payouts"
+
+
+@pytest.mark.parametrize("lang", ["en", "th"])
+async def test_a_card_names_each_incoming_sync_as_its_direction_picker_does(lang):
+    """Each sync that comes in is labelled on the card and its status table by the kind of
+    record its connector sets a direction for: Stripe's journals sync reads as Payouts,
+    never as journal entries from an accountant."""
+    from types import SimpleNamespace
+
+    from fasthtml.common import to_xml
+    from celerp.connectors.base import INBOUND_ENTITIES, entity_flow_label, flow_of
+    from celerp.connectors.registry import all_connectors
+    from ui.i18n import t
+    from ui.routes.settings_connectors import _entity_label, _entity_status_table
+
+    for c in all_connectors():
+        for entity in INBOUND_ENTITIES:
+            if (flow := flow_of(c, entity)) is not None:
+                assert _entity_label(c.name, entity, lang) == entity_flow_label(flow, lang), (c.name, entity)
+    run = SimpleNamespace(finished_at=datetime.now(timezone.utc), status="success",
+                          created_count=1, updated_count=0, errors=[])
+    table = to_xml(_entity_status_table("stripe", {"journals": run, "orders": run}, lang))
+    assert t("connectors.flow_payouts", lang) in table and t("connectors.flow_invoices", lang) in table
+    assert t("connectors.entity_journals", lang) not in table
 
 
 async def test_stripe_invoice_bad_currency_listed(stripe_company):

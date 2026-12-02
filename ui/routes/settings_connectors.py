@@ -176,17 +176,19 @@ def sync_failure_reason(raw, service: str, lang: str | None = None) -> str:
     return f"{record.group(1)}: {reason}" if record else reason
 
 
-def _sync_reasons(runs: dict, service: str, lang: str = "en") -> FT:
+def _sync_reasons(runs: dict, platform: str, lang: str = "en") -> FT:
     """Why the latest sync of each record type had problems, in plain words, shown under
     the status table; the Failed and Issues badges link here. Identical reasons are
     listed once."""
+    from celerp.connectors.registry import service_name
+    service = service_name(platform)
     items = []
     for e in _ENTITY_ORDER:
         r = runs.get(e)
         if r is None or getattr(r, "finished_at", None) is None:
             continue
         reasons = dict.fromkeys(sync_failure_reason(x, service, lang) for x in (getattr(r, "errors", None) or []))
-        items += [Li(Strong(_entity_label(e, lang)), ": ", reason) for reason in reasons]
+        items += [Li(Strong(_entity_label(platform, e, lang)), ": ", reason) for reason in reasons]
     if not items:
         return Span()
     return Div(
@@ -519,9 +521,18 @@ _ENTITY_LABELS: dict[str, str] = {
 }
 
 
-def _entity_label(entity: str, lang: str = "en") -> str:
-    """Translated display label for a sync entity type, resolved at render time.
-    Unknown entities degrade honestly to their raw value."""
+def _entity_label(platform: str, entity: str, lang: str = "en") -> str:
+    """Translated display label for a sync entity type, resolved at render time. A sync
+    that comes in reads as the kind of record the connector sets its direction on (Stripe's
+    journals sync is its Payouts), so the card names it as the direction picker does;
+    a push keeps its own label. Unknown entities degrade honestly to their raw value."""
+    from celerp.connectors.base import entity_flow_label, flow_of
+    try:
+        flow = flow_of(get_connector(platform), entity) if entity in INBOUND_ENTITIES else None
+    except KeyError:
+        flow = None
+    if flow is not None:
+        return entity_flow_label(flow, lang)
     key = _ENTITY_LABELS.get(entity)
     return t(key, lang) if key else entity
 
@@ -599,7 +610,7 @@ def _status_badge_for(status: str, lang: str = "en", has_reasons: bool = False,
     return Span(label, cls=f"badge {cls}")
 
 
-def _entity_status_table(runs: dict, lang: str = "en", attention: dict[str, int] | None = None) -> FT:
+def _entity_status_table(platform: str, runs: dict, lang: str = "en", attention: dict[str, int] | None = None) -> FT:
     """Per-entity sync status table. Shared by the detail view and the polling fragment.
     ``attention`` counts each entity's records still waiting on a person."""
     attention = attention or {}
@@ -614,7 +625,7 @@ def _entity_status_table(runs: dict, lang: str = "en", attention: dict[str, int]
         counts = "…" if running else _changes(r, lang)
         errs = list(getattr(r, "errors", None) or [])
         rows.append(Tr(
-            Td(_entity_label(e, lang)),
+            Td(_entity_label(platform, e, lang)),
             Td(when),
             Td(_status_badge_for("running" if running else r.status, lang, has_reasons=bool(errs),
                                  attention=attention.get(e, 0))),
@@ -766,15 +777,14 @@ def _connector_status_view(
     is needed only where a request can fail mid-poll, as in the modules restart panel);
     when all entities are terminal it renders WITHOUT the trigger, stopping the poll.
     aria-live announces it."""
-    from celerp.connectors.registry import service_name
     polling = force_poll or _any_in_progress(runs)
     attrs: dict = {}
     if polling:
         attrs = {"hx_get": f"/settings/connectors/{platform}/status?polling=1",
                  "hx_trigger": "load delay:2s", "hx_swap": "outerHTML"}
     return Div(
-        _entity_status_table(runs, lang, _open_attention_by_entity(attention)),
-        _sync_reasons(runs, service_name(platform), lang),
+        _entity_status_table(platform, runs, lang, _open_attention_by_entity(attention)),
+        _sync_reasons(runs, platform, lang),
         _attention_list(platform, list(attention), lang),
         id=f"connector-status-{platform}",
         cls="connector-status-view",
@@ -1109,7 +1119,7 @@ def _connector_card(
 
     # ── Synced entities pills ─────────────────────────────────────────────────
     entity_pills = Div(
-        *[Span(_entity_label(e, lang), cls="connector-entity-pill") for e in entities],
+        *[Span(_entity_label(cid, e, lang), cls="connector-entity-pill") for e in entities],
         cls="connector-entity-row",
     )
 
