@@ -393,7 +393,7 @@ def topped_up_cost(state: dict, added: float) -> dict:
     basis = goods_basis(state)
     if basis is None and not added:
         return {}
-    out: dict = {"cost_base": round_basis((basis or 0.0) + added)}
+    out: dict = {"cost_base": round_basis(money_total([basis, added]))}
     if goods_cost_empty(state):
         if state.get(GOODS_COST_UNKNOWN):
             out[GOODS_COST_UNKNOWN] = False

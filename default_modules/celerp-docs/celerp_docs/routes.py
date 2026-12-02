@@ -5979,7 +5979,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
     _recv_barcode_idx = 0
     added_to_lot: dict[int, dict] = {}  # line -> what it added to a lot already on hand
     line_lot_account: dict[int, str] = {}  # line -> inventory account of the lot it added stock to
-    landed_by_account: dict[str, float] = {}  # landed cost capitalised, per receiving lot's account
+    landed_by_account: dict[str, Decimal] = {}  # landed cost capitalised, per receiving lot's account
     purchased_account = await new_lot_account(session, company_id, AccountRole.INVENTORY_PURCHASED)
 
     for line_no, (it, (conversion, stock_qty_received, received_cost)) in enumerate(zip(payload.received_items, priced)):
@@ -6118,7 +6118,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
             if _landed:
                 item_data["landed_costs"] = {f"{entity_id}::{k}": amount for k, amount in _landed.items()}
                 for _k, _amount in _landed.items():
-                    landed_drawdown[_k] = round_basis(landed_drawdown.get(_k, 0.0) + _amount)
+                    landed_drawdown[_k] = round_basis(money_total([landed_drawdown.get(_k), _amount]))
             if not is_consignment:
                 # Received goods are booked as purchased inventory, so the lot records that account.
                 item_data[LOT_ACCOUNT_FIELD] = purchased_account
@@ -6148,8 +6148,8 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 line_lot_account[line_no] = lot_account(parcel.state)
                 if _landed:
                     code = line_lot_account[line_no]
-                    landed_by_account[code] = landed_by_account.get(code, 0.0) + sum(
-                        u * stock_qty_received for u in _landed.values())
+                    landed_by_account[code] = money_total([landed_by_account.get(code), *(
+                        round_basis(to_decimal(u) * to_decimal(stock_qty_received)) for u in _landed.values())])
 
     # What this receipt did with each line it received: stock lines add stock, the rest none.
     line_counts = {"stock": 0, "expense": 0, "asset": 0}
@@ -6187,7 +6187,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
             idx = received_line_index(order_lines, it.model_dump())
             by_line = debits.setdefault(target, {})
             n = idx + 1 if idx is not None else None
-            by_line[n] = by_line.get(n, 0.0) + received_cost
+            by_line[n] = money_total([by_line.get(n), received_cost])
             booked.append({"item": line_label(order_lines[idx]) if idx is not None else (it.sku or it.name or ""),
                            "quantity": float(it.quantity_received), "cost": received_cost})
         await auto_je.create_for_po_receipt(
@@ -13721,7 +13721,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
         lot_state = item_rows.get(lot) or {}
         sku = lot_state.get("sku") or lot
         free = _free_on_hand(lot_state)
-        left = round_basis((goods_basis(lot_state) or 0.0) - cost)
+        left = round_basis(money_total([goods_basis(lot_state), -to_decimal(cost)]))
         if free + 1e-9 < qty:
             blocked.append(refusal(
                 "docs.undo_lot_short",
@@ -13762,7 +13762,7 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             # The receipt added its goods' cost to the lot, so undoing it takes that cost back.
             # The landed cost other purchases put on the lot stays with it.
             # The pre-flight refused any undo that would take more than the lot carries.
-            adjustment["cost_base"] = round_basis((goods_basis(lot_state) or 0.0) - cost)
+            adjustment["cost_base"] = round_basis(money_total([goods_basis(lot_state), -to_decimal(cost)]))
         pools = lot_state.get("landed_costs") or {}
         if any(k.startswith(f"{entity_id}::") for k in pools):
             # The landed cost this document put on the lot leaves with its voided capitalisation.
