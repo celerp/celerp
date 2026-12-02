@@ -13,6 +13,7 @@ import re
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import (ledger_rows, old_bill, old_contact, old_invoice, old_item, old_shape_company,
                                 upgrade, upgrade_identities)
 from tax_money_support import (_key, doc, finalized, get, line, ok, pay, post, rebuild_divergence, role_funds,
@@ -229,10 +230,12 @@ async def test_migration_negative_rates_to_withholding(client, session):
     assert await rebuild_divergence(session, auth["company_id"]) == []
 
 
-async def test_projection_rebuild_matches_stored(client, session):
-    """After the upgrade's events, the tax identity move included, a replay of the ledger builds
-    the stored projections; a projection changed behind the ledger's back is reported."""
+async def test_projection_rebuild_matches_stored(client, session, zz_modules):
+    """After the upgrade's events, the tax identity move included, and after a tax return is
+    prepared and filed, a replay of the ledger builds the stored projections; a projection changed
+    behind the ledger's back is reported."""
     from celerp.services.company_lock import lock_company
+    from test_l10n_tax_returns import _file, _issued, _ph, _prepare, day, period
 
     auth = await old_shape_company(session)
     bill = await old_bill(session, auth)
@@ -241,6 +244,12 @@ async def test_projection_rebuild_matches_stored(client, session):
     await upgrade(session, auth)
     await upgrade_identities(session, auth)
     assert await rebuild_divergence(session, auth["company_id"]) == []
+
+    filer, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, filer, "invoice", [line(100.0, c["vat"])], day())
+    ok(await _file(client, filer, "2550Q", per, (await _prepare(client, filer, "2550Q", per))["digest"]))
+    assert await rebuild_divergence(session, filer["company_id"]) == []
 
     await lock_company(session, auth["company_id"])
     row = (await session.execute(select(Projection).where(

@@ -11,7 +11,7 @@ from tax_money_support import ISSUE, PAID, codes, company, contact, doc, finaliz
 from test_tax_money_withholding import _wht
 
 
-async def test_withholding_certificate_fields(client, session):
+async def test_contact_tax_ids_by_period(client, session):
     from celerp.localization.taxcodes import TaxIdentity, identity_on
     auth = await company(session)
     tin = [{"scheme": "TIN", "number": "111", "label": "TIN", "valid_from": "2026-01-01"}]

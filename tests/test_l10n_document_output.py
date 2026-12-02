@@ -138,3 +138,32 @@ async def test_withheld_amount_payable_on_print(client, session):
                       contact_id=await contact(client, auth, "Otro", "customer"))
     for text in await _printed(client, auth, plain):
         assert t("documents.withheld") not in text and t("documents.amount_payable") not in text
+
+
+async def test_doc_email_in_document_language(client, session, monkeypatch):
+    import asyncio
+
+    from celerp.services.email import EmailResult
+    from ui.i18n import _DOC_TYPE_LABEL_KEYS
+
+    captured: dict = {}
+    done = asyncio.Event()
+
+    async def _fake(to, subject, body_html, body_text="", **kw):
+        captured.update(subject=subject, html=body_html, text=body_text)
+        done.set()
+        return EmailResult(True, "test transport")
+
+    monkeypatch.setattr("celerp.services.email.send_email", _fake)
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", "es")
+    doc_id = (await finalized(client, auth, await doc(client, auth, "invoice", [line(10.0)], contact_id=cid)))["id"]
+
+    ok(await client.post(f"/docs/{doc_id}/send", headers=auth["headers"], json={"sent_to": "cliente@shop.example"}))
+    await asyncio.wait_for(done.wait(), timeout=5)
+    label_es = t(_DOC_TYPE_LABEL_KEYS["invoice"], lang="es")
+    assert label_es != t(_DOC_TYPE_LABEL_KEYS["invoice"], lang="en")
+    assert label_es in captured["subject"], captured["subject"]
+    assert t(_DOC_TYPE_LABEL_KEYS["invoice"], lang="en") not in captured["subject"]
+    assert not captured["text"].startswith("Hi "), captured["text"]
+    assert "Amount:" not in captured["text"] and "Amount:" not in captured["html"]
