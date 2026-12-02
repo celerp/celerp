@@ -33245,5 +33245,6 @@
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[celerp/importers/tabular.py:_xlsx_lines-workbook_lines]": 0.01841770112514496,
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[celerp/modules/importer.py:install_from_zip-install_from_zip]": 0.019218782195821404,
     "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[celerp/services/company_backup.py:read_backup-read_backup]": 0.01594954077154398,
-    "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[default_modules/celerp-inventory/celerp_inventory/routes_attachments.py:bulk_attach_files-files/bulk]": 0.36347986315377057
+    "tests/test_zip_opens.py::test_each_way_runs_the_preflight_of_the_open_it_is_listed_for[default_modules/celerp-inventory/celerp_inventory/routes_attachments.py:bulk_attach_files-files/bulk]": 0.36347986315377057,
+    "tests/test_embedded_pg_manager.py::test_a_data_folder_is_held_by_the_rule_electron_shares[base is a link to a folder that is missing (a disk not mounted)]": 0.06855286797508597
 }
