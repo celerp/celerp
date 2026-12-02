@@ -9216,6 +9216,7 @@
   "field.operation_id": "Thao tác",
   "field.order_id": "Đơn hàng",
   "field.txn_id": "Biến động số dư",
+  "field.payment_id": "Thanh toán",
   "field.orders_from": "Đơn hàng từ",
   "field.orientation": "Hướng trang",
   "field.original_count": "Số lượng ban đầu",

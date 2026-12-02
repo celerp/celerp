@@ -9216,6 +9216,7 @@
   "field.operation_id": "操作",
   "field.order_id": "注文",
   "field.txn_id": "残高の動き",
+  "field.payment_id": "支払",
   "field.orders_from": "注文元",
   "field.orientation": "向き",
   "field.original_count": "元の件数",

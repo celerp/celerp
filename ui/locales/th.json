@@ -9216,6 +9216,7 @@
   "field.operation_id": "การดำเนินการ",
   "field.order_id": "คำสั่งซื้อ",
   "field.txn_id": "รายการเคลื่อนไหวยอดเงิน",
+  "field.payment_id": "การชำระเงิน",
   "field.orders_from": "คำสั่งซื้อจาก",
   "field.orientation": "แนวการจัดวาง",
   "field.original_count": "จำนวนเดิม",

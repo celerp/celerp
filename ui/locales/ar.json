@@ -9216,6 +9216,7 @@
   "field.operation_id": "العملية",
   "field.order_id": "الطلب",
   "field.txn_id": "حركة الرصيد",
+  "field.payment_id": "دفعة",
   "field.orders_from": "طلبات من",
   "field.orientation": "الاتجاه",
   "field.original_count": "العدد الأصلي",

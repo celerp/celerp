@@ -9216,6 +9216,7 @@
   "field.operation_id": "Operasi",
   "field.order_id": "Pesanan",
   "field.txn_id": "Pergerakan saldo",
+  "field.payment_id": "Pembayaran",
   "field.orders_from": "Pesanan dari",
   "field.orientation": "Orientasi",
   "field.original_count": "Jumlah awal",

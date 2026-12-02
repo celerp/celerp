@@ -9216,6 +9216,7 @@
   "field.operation_id": "Opération",
   "field.order_id": "Commande",
   "field.txn_id": "Mouvement du solde",
+  "field.payment_id": "Paiement",
   "field.orders_from": "Commandes provenant de",
   "field.orientation": "Orientation",
   "field.original_count": "Nombre initial",

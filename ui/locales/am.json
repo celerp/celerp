@@ -9216,6 +9216,7 @@
   "field.operation_id": "ክወና",
   "field.order_id": "ትዕዛዝ",
   "field.txn_id": "የቀሪ ሂሳብ እንቅስቃሴ",
+  "field.payment_id": "ክፍያ",
   "field.orders_from": "ትዕዛዞች ከ",
   "field.orientation": "አቅጣጫ አቀማመጥ",
   "field.original_count": "የመጀመሪያ ብዛት",

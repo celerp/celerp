@@ -9217,6 +9217,7 @@
   "field.operation_id": "Operation",
   "field.order_id": "Order",
   "field.txn_id": "Balance move",
+  "field.payment_id": "Payment",
   "field.orders_from": "Orders from",
   "field.orientation": "Orientation",
   "field.original_count": "Original count",

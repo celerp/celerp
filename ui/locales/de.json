@@ -9216,6 +9216,7 @@
   "field.operation_id": "Vorgang",
   "field.order_id": "Auftrag",
   "field.txn_id": "Saldobewegung",
+  "field.payment_id": "Zahlung",
   "field.orders_from": "Bestellungen von",
   "field.orientation": "Ausrichtung",
   "field.original_count": "Ursprüngliche Anzahl",
