@@ -151,7 +151,7 @@ async def classify(session, company_id, at: str) -> list[dict]:
             out.append(_unit(f"line:{je_id}:{source}", rule, unit["account"], amount, day, je_id,
                              unit.get("description") or memo, source=source,
                              reason=claim.get("reason") if rule == 4 else None, claimed=claim is not None))
-            rest[unit["account"]] -= amount
+            rest[unit["account"]] = money_total((rest[unit["account"]], to_decimal(amount).copy_negate()))
         out += [_unit(f"rest:{je_id}:{account}", 6, account, amount, day, je_id, memo)
                 for account, amount in sorted(rest.items()) if amount]
     return out

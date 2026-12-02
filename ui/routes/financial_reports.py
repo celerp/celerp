@@ -37,7 +37,7 @@ from ui.config import get_token as _token
 from ui.i18n import t, get_lang
 from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import to_decimal, to_float
+from celerp.services.money import money_total, to_decimal, to_float
 from ui.routes.reports import (
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
@@ -1586,7 +1586,7 @@ def setup_routes(app):
             for line in row.get("lines", []):
                 debit = to_decimal(line.get("debit") or 0)
                 credit = to_decimal(line.get("credit") or 0)
-                running += (debit - credit) if debit_normal else (credit - debit)
+                running = money_total((running, (debit - credit) if debit_normal else (credit - debit)))
                 rows.append([code, name, line.get("date", ""), line.get("source_ref") or "",
                              line.get("memo", ""), csv_amount(debit, currency),
                              csv_amount(credit, currency), csv_amount(running, currency)])

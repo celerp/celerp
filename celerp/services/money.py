@@ -182,8 +182,18 @@ def money_total(values: Iterable[_MoneyInput], currency: str | None = None) -> D
     """The one sum of amounts: each read exactly (to_decimal), added as Decimals, and rounded
     once to ``currency`` when one is given. Every total, balance and difference of stored
     amounts is taken here, never as a sum of floats or of separately rounded parts, so two
-    readers of the same rows always show the same figure."""
-    total = sum((to_decimal(v) for v in values), Decimal(0))
+    readers of the same rows always show the same figure.
+
+    The sum is exact in any order at any size an earlier release could store: it is added in a
+    context holding every digit from the largest operand's first to the smallest one's last (the
+    ambient context holds 28, so 1E+28 + 1 - 1E+28 came to 0 or 1 by order)."""
+    ds = [to_decimal(v) for v in values]
+    finite = [d for d in ds if d.is_finite()]
+    digits = max((d.adjusted() for d in finite), default=0) - min((d.as_tuple().exponent for d in finite), default=0)
+    exact = Context(prec=max(getcontext().prec, digits + len(str(len(ds))) + 2))
+    total = Decimal(0)
+    for d in ds:
+        total = exact.add(total, d)
     return total if currency is None else round_money(total, currency)
 
 

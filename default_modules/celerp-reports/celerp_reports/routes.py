@@ -214,8 +214,8 @@ async def sales_report(
             cid = inv.get("contact_id") or inv.get("customer_id") or "Unlinked"
             data[cid]["name"] = "Unlinked" if cid == "Unlinked" else (inv["_party_shown"] or EMPTY)
             data[cid]["invoice_count"] += 1
-            data[cid]["total_revenue"] += to_decimal(inv.get("total"), tolerant=True) or Decimal(0)
-            data[cid]["total_cost"] += _doc_cogs(inv)
+            data[cid]["total_revenue"] = money_total((data[cid]["total_revenue"], to_decimal(inv.get("total"), tolerant=True) or Decimal(0)))
+            data[cid]["total_cost"] = money_total((data[cid]["total_cost"], _doc_cogs(inv)))
         lines = []
         for cid, d in sorted(data.items(), key=lambda x: -x[1]["total_revenue"]):
             rev = d["total_revenue"]
@@ -238,7 +238,7 @@ async def sales_report(
                 iid = line.get("item_id") or line.get("entity_id") or "Unlinked"
                 data[iid]["name"] = line.get("name") or line.get("description") or iid
                 data[iid]["qty_sold"] += to_decimal(line.get("quantity") or 1, tolerant=True) or Decimal(0)
-                data[iid]["total_revenue"] += _line_amount(line, inv)
+                data[iid]["total_revenue"] = money_total((data[iid]["total_revenue"], _line_amount(line, inv)))
                 data[iid]["total_cost"] += (to_decimal(line.get("cost_price") or 0, tolerant=True) or Decimal(0)) * (to_decimal(line.get("quantity") or 0, tolerant=True) or Decimal(0))
         lines = []
         for iid, d in sorted(data.items(), key=lambda x: -x[1]["qty_sold"]):
@@ -294,7 +294,7 @@ async def sales_report(
                         "total_cost": Decimal(0),
                     }
                 data_pr[key]["qty_sold"] += qty
-                data_pr[key]["total_revenue"] += line_total
+                data_pr[key]["total_revenue"] = money_total((data_pr[key]["total_revenue"], line_total))
                 data_pr[key]["total_cost"] += cost_price * qty
         lines = []
         for entry in data_pr.values():
@@ -321,8 +321,8 @@ async def sales_report(
             ts = inv.get("date") or inv.get("created_at") or ""
             key = _period_key(ts, period)
             data[key]["invoice_count"] += 1
-            data[key]["total_revenue"] += to_decimal(inv.get("total"), tolerant=True) or Decimal(0)
-            data[key]["total_cost"] += _doc_cogs(inv)
+            data[key]["total_revenue"] = money_total((data[key]["total_revenue"], to_decimal(inv.get("total"), tolerant=True) or Decimal(0)))
+            data[key]["total_cost"] = money_total((data[key]["total_cost"], _doc_cogs(inv)))
         lines = []
         for key in sorted(data):
             rev = data[key]["total_revenue"]
@@ -380,7 +380,7 @@ async def purchases_report(
             sid = po.get("contact_id") or po.get("supplier_id") or "Unlinked"
             data[sid]["name"] = "Unlinked" if sid == "Unlinked" else (po["_party_shown"] or EMPTY)
             data[sid]["po_count"] += 1
-            data[sid]["total_spend"] += to_decimal(po.get("total"), tolerant=True) or Decimal(0)
+            data[sid]["total_spend"] = money_total((data[sid]["total_spend"], to_decimal(po.get("total"), tolerant=True) or Decimal(0)))
         lines = [
             {
                 "supplier_id": sid,
@@ -400,7 +400,7 @@ async def purchases_report(
                 iid = line.get("item_id") or line.get("entity_id") or "Unlinked"
                 data[iid]["name"] = line.get("name") or line.get("description") or iid
                 data[iid]["qty_purchased"] += to_decimal(line.get("quantity") or 1, tolerant=True) or Decimal(0)
-                data[iid]["total_spend"] += _line_amount(line, po)
+                data[iid]["total_spend"] = money_total((data[iid]["total_spend"], _line_amount(line, po)))
         lines = [
             {
                 "item_id": iid,
@@ -454,7 +454,7 @@ async def purchases_report(
                         "total_cost": Decimal(0),
                     }
                 data_pr_po[key]["qty_purchased"] += qty
-                data_pr_po[key]["total_spend"] += line_total
+                data_pr_po[key]["total_spend"] = money_total((data_pr_po[key]["total_spend"], line_total))
                 data_pr_po[key]["total_cost"] += cost_price * qty
         lines = []
         for entry in data_pr_po.values():
@@ -474,7 +474,7 @@ async def purchases_report(
             ts = po.get("date") or po.get("created_at") or ""
             key = _period_key(ts, period)
             data[key]["po_count"] += 1
-            data[key]["total_spend"] += to_decimal(po.get("total"), tolerant=True) or Decimal(0)
+            data[key]["total_spend"] = money_total((data[key]["total_spend"], to_decimal(po.get("total"), tolerant=True) or Decimal(0)))
         lines = [
             {
                 "period": key,

@@ -342,8 +342,8 @@ async def _client_lines(session: AsyncSession, grant, journal: _Journal) -> list
             if mapped is None:
                 raise HTTPException(409, "A line names a contact that has not been sent yet.")
             stored["contact"] = mapped
-        debits += to_decimal(line.debit)
-        credits += to_decimal(line.credit)
+        debits = money_total((debits, to_decimal(line.debit)))
+        credits = money_total((credits, to_decimal(line.credit)))
         entries.append(stored)
     if debits != credits or debits == 0:
         raise HTTPException(422, "The journal entry does not balance.")

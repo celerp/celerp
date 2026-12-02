@@ -403,7 +403,7 @@ def roll_forward(schedules: dict[str, dict], journals: dict[str, dict], runs: li
     for entry_id, entry in journals.items():
         parsed = parse_run(entry_id)
         if parsed and entry.get("status") == "posted" and _day(entry) <= date_to and parsed[0][0] in schedules:
-            recognized[parsed[0][0]] += to_decimal(posted_amount(entry, schedules[parsed[0][0]]["deferred_account"]))
+            recognized[parsed[0][0]] = money_total((recognized[parsed[0][0]], to_decimal(posted_amount(entry, schedules[parsed[0][0]]["deferred_account"]))))
     for sid, schedule in schedules.items():
         source = journals.get(str(schedule.get("source_je"))) or {}
         held = Decimal(0)

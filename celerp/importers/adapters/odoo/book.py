@@ -614,7 +614,7 @@ class _Reader:
         booked: dict[str | None, Decimal] = defaultdict(lambda: ZERO)
         for r in rows:
             if r.get("tax_line_id") and r["account_id"] in self.accounts:
-                booked[self.taxes.get(r["tax_line_id"])] += amount(r)
+                booked[self.taxes.get(r["tax_line_id"])] = money_total((booked[self.taxes.get(r["tax_line_id"])], amount(r)))
         carrying: dict[str | None, list[LineTax]] = defaultdict(list)
         for ln in lines:
             for x in ln.taxes:
@@ -642,8 +642,8 @@ class _Reader:
                     else:
                         withheld[book.tax_account_for(x.code)] -= x.amount
                 ln.taxes = kept
-            total += money_total(withheld.values())
-            tax_total += money_total(withheld.values())
+            total = money_total((total, money_total(withheld.values())))
+            tax_total = money_total((tax_total, money_total(withheld.values())))
         number = move["name"] if move["name"] and move["name"] != "/" else f"Draft {move['id']}"
         if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t("migration.err_odoo_doc_total", number=number))
@@ -669,7 +669,7 @@ class _Reader:
         rates = [self.rates[i] for i in taxes]
         out = [LineTax(self.taxes[i], round_money(net * rate / 100, currency) if any(rates) else ZERO)
                for i, rate in zip(taxes, rates)]
-        out[-1].amount += tax - money_total(x.amount for x in out)
+        out[-1].amount = money_total((out[-1].amount, tax - money_total(x.amount for x in out)))
         return out
 
     def _line_kind(self, row: Row) -> str | None:
@@ -705,8 +705,8 @@ class _Reader:
                         note.applied[doc.key] = note.applied.get(doc.key, ZERO) + self._applied(
                             r, other, sides[other], note)
                 elif move in self.posted:
-                    out[move][doc.key] += self._applied(r, side, sides[side], doc)
-                    base[move] += to_decimal(r["amount"])
+                    out[move][doc.key] = money_total((out[move][doc.key], self._applied(r, side, sides[side], doc)))
+                    base[move] = money_total((base[move], to_decimal(r["amount"])))
         return {move: dict(docs) for move, docs in out.items()}, dict(base)
 
     def _applied(self, partial: Row, side: str, line: Row, doc: Document) -> Decimal:
@@ -757,7 +757,7 @@ class _Reader:
             for r in self.lines.values():
                 if r["move_id"] in self.posted and self.accounts.get(r["account_id"]) in codes \
                         and r["partner_id"] in self.partners:
-                    owed[self.partners[r["partner_id"]]] += to_decimal(r["amount_residual"])
+                    owed[self.partners[r["partner_id"]]] = money_total((owed[self.partners[r["partner_id"]]], to_decimal(r["amount_residual"])))
             book.aged[side] = (on, dict(owed))
 
     # ── Stock ────────────────────────────────────────────────────────────────
@@ -883,7 +883,7 @@ class _Reader:
                     on_hand[book.holdings[key].item] += to_decimal(r["quantity"])
         value: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in layers:
-            value[self.products[r["product_id"]]] += to_decimal(r["value"])
+            value[self.products[r["product_id"]]] = money_total((value[self.products[r["product_id"]]], to_decimal(r["value"])))
         for code in {*value, *(book.stock_item(k) for k in (*on_hand, *(m.item for m in moves)))}:
             book.stock[code] = (on_hand[code], value[code] if valued else None)
         for key in book.holdings:

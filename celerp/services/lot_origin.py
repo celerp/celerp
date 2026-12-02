@@ -1698,7 +1698,7 @@ async def _move(session: AsyncSession, company_id, moves: list[tuple[Projection,
                          metadata_={"move": move_id, **({"undo_of": undo_of} if undo_of else {}),
                                     **({"request": request} if request else {})})
         net[new], net[old] = net.get(new, Decimal("0")) + value, net.get(old, Decimal("0")) - value
-        total += value
+        total = money_total((total, value))
     lines = ([_lot_line(settings, c, debit=v) for c, v in sorted(net.items()) if v > 0]
              + [_lot_line(settings, c, credit=-v) for c, v in sorted(net.items()) if v < 0])
     if lines:
@@ -2203,13 +2203,13 @@ async def older_stock_view(session: AsyncSession, company_id, account: str | Non
     for lot in held:
         if lot["account"]:
             _account(lot["account"])["lots"] += 1
-            _account(lot["account"])["value"] += to_decimal(lot["value"])
+            _account(lot["account"])["value"] = money_total((_account(lot["account"])["value"], to_decimal(lot["value"])))
     code = Projection.state["account"].as_string().label("code")
     totals = select(code, *(func.coalesce(func.sum(Projection.state[f].as_numeric(28, 10)), 0) for f in _PLACED_AMOUNTS)).where(
         Projection.company_id == company_id, Projection.entity_type == PLACEMENT).group_by(code)
     for code, *amounts in (await session.execute(totals)).all():
         for f, amount in zip(_PLACED_AMOUNTS, amounts):
-            _account(code)[f] += to_decimal(amount)
+            _account(code)[f] = money_total((_account(code)[f], to_decimal(amount)))
     for row in summary.values():
         for f in ("value", *_PLACED_AMOUNTS):
             row[f] = money_text(row[f], currency)

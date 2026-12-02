@@ -8,7 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 
-from celerp.services.money import money_text, to_decimal
+from celerp.services.money import money_total, money_text, to_decimal
 
 # The money buckets a movement carries, as signed amounts.
 BUCKETS = ("cost", "accumulated_depreciation", "accumulated_impairment", "revaluation_surplus")
@@ -38,7 +38,7 @@ def fold_movements(movements: list[dict]) -> dict:
     quantity = Decimal(0)
     for mv in movements:
         for k in BUCKETS:
-            out[k] += to_decimal((mv.get("amounts") or {}).get(k))
+            out[k] = money_total((out[k], to_decimal((mv.get("amounts") or {}).get(k))))
         quantity += to_decimal(mv.get("quantity"))
     return {**{k: str(v) for k, v in out.items()}, "quantity": _whole(quantity)}
 

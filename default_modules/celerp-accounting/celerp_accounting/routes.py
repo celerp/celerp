@@ -1603,7 +1603,7 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
     if posted > 0 and abs(residual) <= rounding_room:
         for i, line in enumerate(lines):
             if to_decimal(line.get(side) or 0) == posted and not to_decimal(line.get(other) or 0):
-                amounts[-1] += residual
+                amounts[-1] = money_total((amounts[-1], residual))
                 rows = [_item_row(line, side, d, a, base) for d, a in zip(doc_lines, amounts)]
                 return lines[:i] + rows + lines[i + 1:], "expanded"
 
@@ -2091,7 +2091,7 @@ async def account_ledger(
             # balance, journal, and general ledger treat them: excluded once a
             # start date is set, included otherwise.
             if date_from and (not ts or ts < date_from):
-                opening += _signed(amounts[0], amounts[1])
+                opening = money_total((opening, _signed(amounts[0], amounts[1])))
                 continue
             if ts and date_to and ts > date_to:
                 continue
@@ -2115,7 +2115,7 @@ async def account_ledger(
     running = opening
     for line in lines:
         d, c = to_decimal(line["debit"]), to_decimal(line["credit"])
-        running += _signed(d, c)
+        running = money_total((running, _signed(d, c)))
         line["balance"] = money_text(running, base)
 
     return {
@@ -2426,7 +2426,7 @@ async def balance_sheet(
             "synthetic": True,
             "href_pnl": True,
         })
-        total_equity += unclosed_income
+        total_equity = money_total((total_equity, unclosed_income))
 
     total_l_e = total_liabilities + total_equity
 
@@ -4390,7 +4390,7 @@ async def cash_flow(
     for cat in ("operating", "investing", "financing"):
         lines = _lines(cat)
         subtotal = money_total(l["amount"] for l in lines)
-        direct_total += subtotal
+        direct_total = money_total((direct_total, subtotal))
         direct_sections[cat] = {"lines": lines, "total": money_text(subtotal, base)}
 
     # Revenue and expenses are credit-normal and debit-normal respectively, so the
@@ -4989,14 +4989,14 @@ async def close_fiscal_year(
                 continue
             closing_entries.append({"account": code, "debit": to_stored_float(max(-balance, Decimal(0))),
                                     "credit": to_stored_float(max(balance, Decimal(0))), **tag})
-            fund_net -= balance
+            fund_net = money_total((fund_net, to_decimal(balance).copy_negate()))
         if fund_net:
             restricted = (funds.get(fund_id or "") or {}).get("restricted")
             closing_entries.append({"account": None, "debit": to_stored_float(max(-fund_net, Decimal(0))),
                                     "credit": to_stored_float(max(fund_net, Decimal(0))), **tag})
             net_assets.append((closing_entries[-1], AccountRole.RESTRICTED_NET_ASSETS if restricted
                                else AccountRole.RETAINED_EARNINGS))
-        net_income += fund_net
+        net_income = money_total((net_income, fund_net))
 
     if not closing_entries:
         raise HTTPException(status_code=422, detail=t("acct.err_close_nothing"))

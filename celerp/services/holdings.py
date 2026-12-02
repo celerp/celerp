@@ -223,7 +223,7 @@ def value_total(values: Iterable[Decimal | str | None], base_currency: str) -> t
         if v is None:
             missing += 1
         else:
-            total += to_decimal(v)
+            total = money_total((total, to_decimal(v)))
     return money_text(total, base_currency), missing
 
 

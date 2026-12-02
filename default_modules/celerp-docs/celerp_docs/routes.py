@@ -6580,11 +6580,11 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
                 rest = [x for x in others if held[x] > 0]
                 for x, given in zip(rest, allocate_pro_rata(take - gives, [held[x] for x in rest], currency)
                                     if take > gives and rest else []):
-                    pools[x][k] -= given
+                    pools[x][k] = money_total((pools[x][k], to_decimal(given).copy_negate()))
                 if emptied and carved_from and own > gives:
                     pools[e.lot][k] = Decimal(0)
                     pools.setdefault(carved_from, {})[k] = pools.get(carved_from, {}).get(k, Decimal(0)) + own - gives
-                back[k] += max(take, gives)
+                back[k] = money_total((back[k], max(take, gives)))
                 sent.setdefault(e.lot, {})[k] = sent.get(e.lot, {}).get(k, Decimal(0)) + max(take, gives)
             own_done += units
             line_done[line] = line_before + units
@@ -6608,7 +6608,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
             left -= within
         if left > 1e-12:
             for k, amount in share(e.lot, left, held).items():
-                sold[k] += amount
+                sold[k] = money_total((sold[k], amount))
     rows = {lot: h.row for lot, h in family_of.items()} or {lot_id: freight.row}
     for lot in {*pools, *sent} - rows.keys():
         rows[lot] = await session.get(Projection, {"company_id": company_id, "entity_id": lot})
@@ -6622,7 +6622,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
             if amount and r is not None and in_stock(r.state) and float(r.state.get("quantity") or 0) > 0:
                 kept.setdefault(r, {})[k] = amount
             elif amount:
-                sold[k] += amount  # with no units in stock it left with the goods
+                sold[k] = money_total((sold[k], amount))  # with no units in stock it left with the goods
     return _FreightSpread(sold, back, kept, {rows[lot]: kinds_ for lot, kinds_ in sent.items() if rows[lot] is not None})
 
 
@@ -8015,14 +8015,14 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                     back = raised - done_gain if whole else Decimal(0)
                 back = min(max(back, value, Decimal(0)), max(raised - done_gain, Decimal(0)))
                 loss = min(max(back - value, Decimal(0)), max(lowered - (done_gain - done_value), Decimal(0)))
-            gain += back
-            restated_loss += loss
+            gain = money_total((gain, back))
+            restated_loss = money_total((restated_loss, loss))
             restated = back - loss
             restated_back[it.item_id] = (done_value + restated, done_gain + back)
             if restated or back:
                 returned[-1].update({"value_returned": to_stored_float(restated), "gain_returned": to_stored_float(back)})
             if charging:
-                tax += to_decimal(billed_lot) * charging.tax_rate(root, line_index)
+                tax = money_total((tax, to_decimal(billed_lot) * charging.tax_rate(root, line_index)))
             if root in added:
                 # What the document charged for the units it takes back, so its next return
                 # out of the lot is charged at its price too, whatever the lot carried.
@@ -11527,7 +11527,7 @@ async def _fulfill_lines_impl(
     for idx, proj, take, full in shipments:
         lot_id = proj.entity_id if full else next(children)
         lot = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
-        total_cogs += auto_je.lot_cost_of_sale(lot.state)
+        total_cogs = money_total((total_cogs, auto_je.lot_cost_of_sale(lot.state)))
         shipped.append(lot_id)
         await emit_event(
             session,
@@ -14836,9 +14836,9 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
             origin = lot_account(item.state)
             bucket[origin] = to_decimal(bucket.get(origin)) + to_decimal(value)
         if cqf < live:
-            shrink_val += value
+            shrink_val = money_total((shrink_val, value))
         else:
-            over_val += value
+            over_val = money_total((over_val, value))
         await emit_event(
             session, company_id=company_id, entity_id=item_id, entity_type="item",
             event_type="item.quantity.adjusted",

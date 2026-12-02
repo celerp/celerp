@@ -91,7 +91,7 @@ def _position(books: runs.Books, asset: dict, movements: list[dict], day: str) -
             raise setup.refuse("fixed_assets.err_enter_reading_value_number_first", value=missing[0], number=asset['number'])
         restated = {parse_period(p.period): p.amount for p in planned.periods}
         never = runs.full_schedule(asset, base, books.settings, month)
-        shadow -= money_total(p.amount for p in never.periods)
+        shadow = money_total((shadow, to_decimal(money_total(p.amount for p in never.periods)).copy_negate()))
     caught_up = money_total(restated.get(k, _ZERO) - charged.get(k, _ZERO) for k in {*restated, *charged} if k <= month)
     later = money_total(v for k, v in charged.items() if k > month)
     accumulated = to_decimal(asset.get(_AD)) + caught_up - later

@@ -162,7 +162,7 @@ def _notice_parts(c: dict) -> list[dict]:
 
 def _count_posted(c: dict, cogs, ts) -> None:
     c["posted"] += 1
-    c["total"] += to_decimal(cogs)
+    c["total"] = money_total((c["total"], to_decimal(cogs)))
     day = str(ts)[:10] if ts else None
     if day:
         if c["earliest"] is None or day < c["earliest"]:

@@ -443,7 +443,7 @@ async def _issue(op: _Op, run: Projection, wanted: list[dict], rk: str, request:
         if moved and op.books:
             code = lot_account(after.state or {})
             credits[code] = credits.get(code, _ZERO) - moved
-        total += moved
+        total = money_total((total, moved))
         # Each component's own value, so a return gives back exactly what it took, and
         # whether its goods cost was known, which the run's output keeps.
         issued.append({**line, "value": str(moved), **({} if goods_cost_known(s) else {GOODS_COST_UNKNOWN: True})})
@@ -847,7 +847,7 @@ def value_waste(run_state: dict, waste_items: list[dict], currency: str,
         have, recorded = float(inp.get("issued_qty") or 0), to_decimal(inp["issued_value"])
         value = recorded if qty >= have - EPS else round_money(recorded * to_decimal(qty) / to_decimal(have), currency)
         lines.append({"item_id": item_id, "quantity": qty, "value": str(value)})
-        total += value
+        total = money_total((total, value))
     return lines, total
 
 
@@ -1306,7 +1306,7 @@ async def legacy_in_production(*, session: AsyncSession, company_id) -> Decimal:
     facts = await consumed_facts(session, company_id, _ORDER_MARK, set(runs)) if runs else {}
     total = money_total(v for per in facts.values() for _, v in per.values())
     for order, state in sorted(runs.items()):
-        total -= money_total(r["value"] for r in await legacy_output(session, company_id, order, state) or [])
+        total = money_total((total, to_decimal(money_total(r["value"] for r in await legacy_output(session, company_id, order, state) or [])).copy_negate()))
     return total
 
 
@@ -1684,7 +1684,7 @@ async def reconcile(session: AsyncSession, company_id, user_id, order_id: str, c
             value = r["value"] if k else next(shares)
             receipts.append({"lot_item_id": r["lot_item_id"], "quantity": r["quantity"], "value": str(value),
                              **({"fixed": True} if k else {})})
-            transferred += value
+            transferred = money_total((transferred, value))
             carried += r["value"]
     amount = total - carried  # what the books get from the account: the lots already carry the rest
 

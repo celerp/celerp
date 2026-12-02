@@ -39,7 +39,7 @@ _NOT_MONEY = {"qty", "quantity", "quantities", "weight", "pct", "percent", "perc
               "margin", "markup", "received", "fulfilled", "returned", "shipped", "available", "held", "taken",
               "remaining", "consumed", "produced", "yield", "capacity", "level", "points", "tokens", "lat", "lng",
               "counted", "cq", "onhand", "hand", "stock", "avail", "at", "expires", "mins", "tolerance", "scale", "dim",
-              "after", "every", "picked", "seq", "queue", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded", "shortfall", "fingerprint"}
+              "after", "every", "picked", "seq", "queue", "depth", "needed", "needs", "unlotted", "holds", "retry", "discarded", "shortfall", "fingerprint", "fraction"}
 _EXITS = {"float", "to_float", "round"}
 _NUMERIC_SCALE = max(CURRENCY_DP.values())
 
@@ -284,6 +284,42 @@ def _format_door(node: ast.AST, decimals: set[str]) -> bool:
     return spec is not None and _is_decimal(value, decimals) and not _not_money(value)
 
 
+# Values that are no figure: a collection or text added to another.
+_NOT_FIGURES = (ast.List, ast.ListComp, ast.Tuple, ast.Set, ast.SetComp, ast.Dict, ast.DictComp, ast.GeneratorExp,
+                ast.JoinedStr)
+
+
+def _collection(node: ast.AST) -> bool:
+    """A collection or text: a literal or comprehension, either branch of a choice, a slice of one."""
+    if isinstance(node, ast.IfExp):
+        return _collection(node.body) or _collection(node.orelse)
+    if isinstance(node, ast.Subscript):
+        return _collection(node.value)
+    return isinstance(node, _NOT_FIGURES)
+
+
+def _collections(scope: ast.AST) -> set[str]:
+    """Names a scope binds to a collection (``lines = []``, ``entries, bases = [], []``)."""
+    names: set[str] = set()
+    for n in _own_nodes(scope):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+            for target in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                pairs = zip(target.elts, n.value.elts) if isinstance(target, ast.Tuple) and isinstance(n.value, ast.Tuple) \
+                    else [(target, n.value)]
+                names |= {t.id for t, v in pairs if isinstance(t, ast.Name) and _collection(v)}
+    return names
+
+
+def _running_sum(node: ast.AST, decimals: set[str], collections: set[str]) -> bool:
+    """A money Decimal added up in place (total += to_decimal(amount)): the ambient context holds
+    28 digits, so the total of amounts an earlier release could store depends on their order."""
+    return isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Add, ast.Sub)) \
+        and not _constant(node.value) and not _collection(node.value) \
+        and not (isinstance(node.target, ast.Name) and node.target.id in collections) \
+        and (_is_decimal(node.value, decimals) or _is_decimal(node.target, decimals)) \
+        and not _not_money(node.target) and not _not_money(node.value)
+
+
 def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
     that scope and the scopes around it bind to money Decimals (and the functions that hand one
@@ -294,7 +330,7 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
     todo: list[tuple[ast.AST, frozenset[str]]] = [(tree, _money_functions(tree) if shared is None else shared)]
     while todo:
         scope, inherited = todo.pop()
-        decimals = _decimal_names(scope, inherited)
+        decimals, collections = _decimal_names(scope, inherited), _collections(scope)
         for node in _own_nodes(scope):
             if isinstance(node, _SCOPES):
                 todo.append((node, frozenset(decimals)))
@@ -304,6 +340,8 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
                     found.add((node.lineno, rule))
             if _format_door(node, decimals):
                 found.add((node.lineno, "exit format spec"))
+            if _running_sum(node, decimals, collections):
+                found.add((node.lineno, "summer +="))
     return sorted(found)
 
 
@@ -346,6 +384,7 @@ _SCRATCH = {
     "a column that cuts cents": "x = mapped_column(Numeric(20, 2))\n",
     "float arithmetic": "def f(row):\n    return to_float(row['amount']) * 2\n",
     "a price times a quantity": "def f(unit, qty):\n    pools = {}\n    pools['k'] = to_float(unit) * qty\n",
+    "a running Decimal total": "def f(rows):\n    t = Decimal(0)\n    for r in rows:\n        t += to_decimal(r['a'])\n    return t\n",
     "a total handed back by a helper":
         "def _s(r):\n    return [], to_decimal(r['a'])\ndef f(r):\n    _l, t = _s(r)\n    return to_float(t)\n",
 }

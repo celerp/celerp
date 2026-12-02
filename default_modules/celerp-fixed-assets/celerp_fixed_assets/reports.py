@@ -84,17 +84,17 @@ def _roll(movements: list[dict], start: str, end: str) -> dict[str, Decimal]:
         ai = to_decimal(amounts.get("accumulated_impairment"))
         op, day = mv.get("operation"), mv["posting_date"]
         if op in runs.OPENING_OPERATIONS or day < start:
-            out["cost_opening"] += cost
-            out["depreciation_opening"] += ad
-            out["impairment_opening"] += ai
+            out["cost_opening"] = money_total((out["cost_opening"], cost))
+            out["depreciation_opening"] = money_total((out["depreciation_opening"], ad))
+            out["impairment_opening"] = money_total((out["impairment_opening"], ai))
             continue
         if day > end:
             continue
-        out[_COST_COLUMNS.get(op, "additions")] += cost
+        out[_COST_COLUMNS.get(op, "additions")] = money_total((out[_COST_COLUMNS.get(op, "additions")], cost))
         charge = _charge(mv)
-        out["depreciation_charge"] += charge
-        out["depreciation_disposals" if _COST_COLUMNS.get(op) == "disposals" else "depreciation_other"] += ad - charge
-        out["impairment_disposals" if _COST_COLUMNS.get(op) == "disposals" else "impairment_charge"] += ai
+        out["depreciation_charge"] = money_total((out["depreciation_charge"], charge))
+        out["depreciation_disposals" if _COST_COLUMNS.get(op) == "disposals" else "depreciation_other"] = money_total((out["depreciation_disposals" if _COST_COLUMNS.get(op) == "disposals" else "depreciation_other"], ad - charge))
+        out["impairment_disposals" if _COST_COLUMNS.get(op) == "disposals" else "impairment_charge"] = money_total((out["impairment_disposals" if _COST_COLUMNS.get(op) == "disposals" else "impairment_charge"], ai))
     out["cost_closing"] = money_total(out[k] for k in COST_COLUMNS[:-1])
     out["depreciation_closing"] = money_total(out[k] for k in DEPRECIATION_COLUMNS[:-1])
     out["impairment_closing"] = money_total(out[k] for k in IMPAIRMENT_COLUMNS[:-1])
@@ -158,7 +158,7 @@ async def schedule(session, company_id, date_from, date_to) -> dict:
             group = groups.setdefault(class_id, {"id": class_id, "name": (classes.get(class_id) or {}).get("name"),
                                                  "figures": {k: _ZERO for k in FIGURES}, "assets": []})
             for k in FIGURES:
-                group["figures"][k] += figures[k]
+                group["figures"][k] = money_total((group["figures"][k], figures[k]))
             group["assets"].append({"id": asset_id, "number": asset.get("number"), "name": asset.get("name"),
                                     **_shown(figures, currency)})
     totals = {k: money_total(g["figures"][k] for g in groups.values()) for k in FIGURES}

@@ -383,8 +383,8 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         native: dict[tuple[str, str | None], Decimal] = defaultdict(lambda: ZERO)
         for sign, postings in ((1, ledger.postings), (-1, imported_postings)):
             for p in postings:
-                balance[(p.account, p.contact)] += sign * p.amount
-                native[(p.account, p.contact)] += sign * p.native
+                balance[(p.account, p.contact)] = money_total((balance[(p.account, p.contact)], sign * p.amount))
+                native[(p.account, p.contact)] = money_total((native[(p.account, p.contact)], sign * p.native))
         holders = foreign_holders(book)
         ledger.opening = [Posting(ledger.opening_key, "opening", cutover, account, amount, contact=contact,
                                   native=native[(account, contact)] if (contact or account) in holders else amount)

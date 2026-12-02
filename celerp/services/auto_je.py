@@ -557,7 +557,7 @@ async def compute_doc_cogs(
                 result.by_account[code] = result.by_account.get(code, _Dec(0)) + to_decimal(share)
         result.allocations[str(index)] = {
             "lots": lots, "provisional_qty": provisional_qty, "amount": amount}
-        result.total += amount
+        result.total = money_total((result.total, amount))
     return result
 
 
@@ -1634,7 +1634,7 @@ async def create_for_online_fees(
     converted = _Dec(0)
     entries: list[dict] = []
     for label, name in parts:
-        running += stripe_amount(fees[name], fees["currency"])
+        running = money_total((running, stripe_amount(fees[name], fees["currency"])))
         total = to_decimal(to_base(running, rate, base))
         signed = total - converted
         converted = total
@@ -2286,7 +2286,7 @@ def _base_debits(parts: list[tuple[object, _Dec]], base_total: float, rate, base
     debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
     goods = [i for i, (part, _) in enumerate(parts) if isinstance(part, int)] or range(len(debits))
     largest = max(goods, key=lambda i: debits[i])
-    debits[largest] += to_decimal(base_total) - money_total(debits)
+    debits[largest] = money_total((debits[largest], to_decimal(base_total) - money_total(debits)))
     return debits
 
 
@@ -2343,7 +2343,7 @@ async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: di
             continue
         for e in row.state.get("entries") or []:
             for role in set(sides).intersection(line_roles(settings, e)):
-                out[role] += to_decimal(e.get(sides[role]) or 0)
+                out[role] = money_total((out[role], to_decimal(e.get(sides[role]) or 0)))
     return out
 
 
@@ -2659,7 +2659,7 @@ async def create_for_receipt_undone(
         amount = min(round_money(cost, currency), max(booked.get(code, _Dec(0)), _Dec(0)))
         if amount <= 0 or account == code:
             continue
-        booked[code] -= amount
+        booked[code] = money_total((booked[code], to_decimal(amount).copy_negate()))
         credits[code] = credits.get(code, _Dec(0)) + amount
         debits[target] = debits.get(target, _Dec(0)) + amount
     if not credits:
@@ -2797,8 +2797,8 @@ async def create_for_bill_conversion(
                 if left and unfilled[slot] and (unfilled[slot] > 0) == (left > 0):
                     take = min(abs(left), abs(unfilled[slot])) * (1 if left > 0 else -1)
                     net[slot] = net.get(slot, _Dec(0)) + take
-                    unfilled[slot] -= take
-                    left -= take
+                    unfilled[slot] = money_total((unfilled[slot], to_decimal(take).copy_negate()))
+                    left = money_total((left, to_decimal(take).copy_negate()))
             if left:
                 net[key] = net.get(key, _Dec(0)) + left
         for key, amount in booked.items():
@@ -5020,8 +5020,8 @@ async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) 
             qty = float(lot.get("qty") or 0)
             keep = min(qty, free)
             claimed[lot["lot_entity_id"]] = claimed.get(lot["lot_entity_id"], 0.0) + keep
-            cost += to_decimal(qty) * to_decimal(lot.get("unit_cost"))
-            kept_cost += to_decimal(keep) * to_decimal(lot.get("unit_cost"))
+            cost = money_total((cost, to_decimal(qty) * to_decimal(lot.get("unit_cost"))))
+            kept_cost = money_total((kept_cost, to_decimal(keep) * to_decimal(lot.get("unit_cost"))))
             cut += qty - keep
             if keep > 1e-9:
                 lots.append({**lot, "qty": keep})

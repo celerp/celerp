@@ -296,7 +296,7 @@ def _closed(sid: str, schedule: Mapping, ledger: Ledger, at: date, currency: str
         amount = round_money(to_decimal(segment["amount"]) * ((cut - start).days + 1) / ((end - start).days + 1), currency)
         for month, _, planned in _month_runs(segment, currency):
             if (live := ledger.live((sid, index, month))) is not None:
-                amount += to_decimal(posted_amount(live, schedule["deferred_account"])) - planned
+                amount = money_total((amount, to_decimal(posted_amount(live, schedule["deferred_account"])) - planned))
         kept.append({"start": segment["start"], "end": cut.isoformat(), "amount": to_stored_float(amount)})
     return kept
 

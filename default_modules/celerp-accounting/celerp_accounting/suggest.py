@@ -385,7 +385,7 @@ def ladder_rungs(lines: list[dict], ctx: LadderContext) -> tuple[dict, list[dict
                                      "total": Decimal(0), "sample": line["description"], "line_ids": [],
                                      "answer": answer})
         g["count"] += 1
-        g["total"] += to_decimal(line["amount"])
+        g["total"] = money_total((g["total"], to_decimal(line["amount"])))
         g["line_ids"].append(line["id"])
     return out, list(residue.values())
 

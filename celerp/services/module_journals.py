@@ -235,7 +235,7 @@ async def recognized_balances(session, company_id, module: str,
 
     def add(key, entry):
         if key in balances:
-            balances[key] += to_decimal(entry.get("debit")) - to_decimal(entry.get("credit"))
+            balances[key] = money_total((balances[key], to_decimal(entry.get("debit")) - to_decimal(entry.get("credit"))))
 
     def ledger_day(own: bool, entity_id: str, source: str | None) -> str:
         """The date an entry stands in the ledger from, for the ledger keys ("" for none)."""

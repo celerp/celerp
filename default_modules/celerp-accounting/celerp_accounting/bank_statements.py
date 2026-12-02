@@ -731,7 +731,7 @@ async def bank_groups(bank_id: uuid.UUID, view: str = Query("open", pattern=f"^(
         g = groups.setdefault((_group_key(line), direction), {"key": _group_key(line), "direction": direction,
                                                               "count": 0, "total": Decimal(0), "lines": []})
         g["count"] += 1
-        g["total"] += to_decimal(row.amount)
+        g["total"] = money_total((g["total"], to_decimal(row.amount)))
         g["lines"].append(line)
     for g in groups.values():
         g["ticked"] = all(_starts_ticked(l) for l in g["lines"])

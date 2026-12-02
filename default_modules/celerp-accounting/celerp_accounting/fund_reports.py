@@ -88,7 +88,7 @@ async def fund_balance_sheet(session: AsyncSession, company_id, *, as_of: str | 
     for column in columns:
         net = _net_assets(held.get(None if column["id"] == UNRESTRICTED else column["id"], {}), accounts)
         column["net_assets"] = money_text(net, base)
-        restricted += net if column["restricted"] else 0
+        restricted = money_total((restricted, net if column["restricted"] else 0))
     total = money_total(_net_assets(by, accounts) for by in held.values())
     return {"as_of": as_of, "funds": columns, "accounts": rows,
             "restricted_net_assets": money_text(restricted, base),
@@ -157,13 +157,13 @@ async def fund_activity(session: AsyncSession, company_id, *, date_from: str | N
             fund = figures.setdefault(_key(line_fund(funds, line)), dict.fromkeys(_COLUMNS, Decimal(0)))
             change = line_change(line)
             if account.account_type in _HOLDINGS:
-                fund["closing"] += change
+                fund["closing"] = money_total((fund["closing"], change))
                 if before:
-                    fund["opening"] += change
+                    fund["opening"] = money_total((fund["opening"], change))
             elif before or je_type == YEAR_CLOSE:
                 continue
             elif account.account_type in ("expense", "cogs"):
-                fund["spent"] += change
+                fund["spent"] = money_total((fund["spent"], change))
             elif account.account_type == "equity":
                 fund[_MOVEMENT_COLUMN.get(je_type, "received")] -= change
             else:

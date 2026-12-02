@@ -1215,7 +1215,7 @@ def result_aggregates(
             if value is None:
                 price_missing[name] += 1
             else:
-                price_totals[name] += value
+                price_totals[name] = money_total((price_totals[name], value))
     return {
         "item_count": len(result),
         # By unit name, never by the rows' storage order (which any item edit changes).
@@ -1627,7 +1627,7 @@ async def get_valuation(
         for pl in _price_lists:
             value = _list_value(flat, pl.get("name", ""), currency)
             if value is not None:
-                price_totals[pl.get("name", "")] += value
+                price_totals[pl.get("name", "")] = money_total((price_totals[pl.get("name", "")], value))
 
     _cost_pl_names = {pl.get("name", "") for pl in _price_lists if is_cost_list_name(pl.get("name", ""))}
     show_cost = role_has_permission(settings, role, "view_inventory_costs")

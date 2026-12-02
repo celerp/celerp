@@ -11952,8 +11952,8 @@ def _doc_gl_impact_section(data: dict, entity_id: str, currency: str | None) -> 
         label = _gl_entry_heading(entry, ref) or t("documents.gl_impact_entry_for", ref=ref, date=date)
         for n, line in enumerate(entry.get("lines") or []):
             if not voided:
-                debit_total += to_decimal(line.get("debit") or 0)
-                credit_total += to_decimal(line.get("credit") or 0)
+                debit_total = money_total((debit_total, to_decimal(line.get("debit") or 0)))
+                credit_total = money_total((credit_total, to_decimal(line.get("credit") or 0)))
             rows.append(Tr(
                 Td(ref or EMPTY, cls="gl-impact-source"),
                 Td(A(label, href="/accounting?q=" + quote_plus(ref or str(entry.get("je_id") or "")),

@@ -126,14 +126,14 @@ class DocsMigrationSink:
             state = row.state or {}
             doc_type, currency = str(state.get("doc_type") or ""), str(state.get("currency") or "")
             counts[(doc_type, currency)] += 1
-            totals[(doc_type, currency)] += to_decimal(state.get("total") or 0)
+            totals[(doc_type, currency)] = money_total((totals[(doc_type, currency)], to_decimal(state.get("total") or 0)))
             status = str(state.get("status") or "")
             statuses[f"{doc_type}:{_SOURCE_STATUS.get(status, 'awaiting_payment')}"] += 1
             owed[source_id] = outstanding_balance(state)
             for payment in state.get("payments", []):
                 if payment.get("method") == "migration" and payment.get("status") == "active":
                     kind = _SETTLEMENT_KIND.get(doc_type, doc_type)
-                    allocated[(kind, str(payment.get("currency") or currency))] += to_decimal(payment["amount"])
+                    allocated[(kind, str(payment.get("currency") or currency))] = money_total((allocated[(kind, str(payment.get("currency") or currency))], to_decimal(payment["amount"])))
         out = []
         for e in wanted:
             if e.measure == ReconciliationMeasure.DOCUMENT_COUNT:

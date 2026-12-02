@@ -358,7 +358,7 @@ def _aging(book: Book, tables: list[Table]) -> None:
                 if not contact:
                     continue
                 home = money(tb.value(row, "open balance"), tb.name)
-                owed[contact] += home if sales else -home
+                owed[contact] = money_total((owed[contact], home if sales else -home))
                 doc = find_document(book, sales, tb.value(row, "num"), contact) if tb.value(row, "num") else None
                 if doc is not None:
                     foreign = tb.value(row, "foreign open balance")

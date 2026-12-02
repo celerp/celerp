@@ -46,7 +46,7 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import implied_rate, require_doc_rate, round_money, to_stored_float, money_total
+from celerp.services.money import to_decimal, implied_rate, require_doc_rate, round_money, to_stored_float, money_total
 from celerp.services.ledger_rows import journal_rows
 from celerp_accounting import import_service
 from celerp_accounting.import_service import JOURNAL_CREATED, AccImportRecord
@@ -177,13 +177,13 @@ class AccountingMigrationSink:
                         continue
                     balance = round_money(balance * require_doc_rate(state, base), base)
                     if doc_type == "invoice":
-                        open_ar += balance
+                        open_ar = money_total((open_ar, balance))
                     elif doc_type == "credit_note":
-                        open_ar -= balance
+                        open_ar = money_total((open_ar, to_decimal(balance).copy_negate()))
                     elif doc_type == "bill":
-                        open_ap += balance
+                        open_ap = money_total((open_ap, balance))
                     elif doc_type == "debit_note":
-                        open_ap -= balance
+                        open_ap = money_total((open_ap, to_decimal(balance).copy_negate()))
             if len(found) != len(set(doc_ids)):
                 raise ValueError("An imported document could not be measured for reconciliation")
         out: list[DestinationMeasurement] = []

@@ -142,7 +142,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
         comp["unit_cost"] = to_stored_float(round_rate(child_cost, currency), what="field.unit_cost")
         comp["line_cost"] = to_stored_float(round_money(line, currency), what="field.cost_total")
         if materials is not None:
-            materials += line
+            materials = money_total((materials, line))
 
     labor = money_total(_labor_line_cost(l) for l in recipe.get("labor", []))
     overhead = money_total(o.get("amount") for o in recipe.get("overhead", []))

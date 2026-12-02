@@ -182,7 +182,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     allocated: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
     for key, lines in ledger.allocations.items():
         s = book.settlements[key]
-        allocated[(s.kind, book.currency_code(s.currency))] += money_total(amount for _, amount in lines)
+        allocated[(s.kind, book.currency_code(s.currency))] = money_total((allocated[(s.kind, book.currency_code(s.currency))], money_total(amount for _, amount in lines)))
     for (kind, currency), amount in sorted(allocated.items()):
         add(M.SETTLEMENT_ALLOCATION, kind, currency, amount)
     return ReconciliationExpectations(expectations=rows)

@@ -706,8 +706,8 @@ class _Reader:
                     carried = self.carried.get((side, paid, contact), "")
                     unmatched |= bool(paid) and doc is None and not carried
                     if paid:
-                        applied += abs(posted)
-                        discounts += money(tb.value(row, "discount amount"), where)
+                        applied = money_total((applied, abs(posted)))
+                        discounts = money_total((discounts, money(tb.value(row, "discount amount"), where)))
                     account = tb.value(row, "g/l account") or (self.party_accounts[doc.key] if doc is not None else carried)
                     if paid and not account:
                         # Applied to a record the export does not hold, with its G/L Account empty: the account
@@ -720,7 +720,7 @@ class _Reader:
                         lines.append(GLLine(self.account(tb.value(first, "discount account")), discount_sign * discount,
                                             None, tb.value(row, "description"), currency=self.book.base))
                     if doc is not None:
-                        settles[doc.key] += -discount_sign * posted
+                        settles[doc.key] = money_total((settles[doc.key], -discount_sign * posted))
                 _balanced(where, layout.label, lines)
                 # The total paid on invoices, where the template exports it, is what the lines apply to them,
                 # with or without the discounts taken: any other figure says the lines are not the whole payment.
@@ -819,7 +819,7 @@ class _Reader:
                         continue
                     contact = self.contact(current, sales, layout.label)
                     due = money(tb.value(row, "amount due"), tb.name)
-                    owed[contact] += due if sales else -due
+                    owed[contact] = money_total((owed[contact], due if sales else -due))
                     doc = find_document(self.book, sales, number, contact)
                     if doc is not None:
                         doc.amount_due = abs(due)

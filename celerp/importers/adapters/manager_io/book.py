@@ -955,12 +955,12 @@ def _activity_journals(book: Book, name: str, key: str, m: Message) -> list[Jour
             units = raw.decimal(7) if raw.values(7) else Decimal(1)
             amount = round_money(to_decimal(raw.decimal(3)) * units, code)
             lines.append(_posting(account, amount, description=raw.str(6)))
-            net += amount
+            net = money_total((net, amount))
         for raw in m.messages(4):
             (account,) = _payslip_item(book, raw.guid(3), "PayslipDeductionItem")
             amount = to_decimal(raw.decimal(2))
             lines.append(_posting(account, -amount, description=raw.str(4)))
-            net -= amount
+            net = money_total((net, to_decimal(amount).copy_negate()))
         for raw in m.messages(5):
             expense, liability = _payslip_item(book, raw.guid(3), "PayslipContributionItem")
             amount = to_decimal(raw.decimal(2))
@@ -1880,7 +1880,7 @@ def _revaluations(book: Book) -> None:
             price = max((p for p in dated if p.date <= day), key=lambda p: (p.date, p.key)).price
             change = round_money(units * price, book.base_code or "") - balances.through(investment, day) - revalued
             if change:
-                revalued += change
+                revalued = money_total((revalued, change))
                 _install(book, f"{investment}:revaluation:{day.isoformat()}", "InvestmentRevaluation", day,
                          f"Revaluation of {book.accounts[investment].name} at market price.",
                          [_posting(investment, change), _posting(INVESTMENT_GAINS, -change)])

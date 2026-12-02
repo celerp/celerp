@@ -127,7 +127,7 @@ async def _held(session, company_id, settings: dict, sale: dict) -> dict[str, li
             if roles:
                 slot = held.setdefault(e["account"], [set(), Decimal(0)])
                 slot[0] |= roles
-                slot[1] += to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
+                slot[1] = money_total((slot[1], to_decimal(e.get("credit")) - to_decimal(e.get("debit"))))
     return held
 
 

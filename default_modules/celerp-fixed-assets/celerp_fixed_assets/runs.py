@@ -223,9 +223,9 @@ def engine_movements(asset: dict, movements: list[dict], currency: str) -> list:
         else:
             left = Decimal(int(new.get("life_months") or 0) - max(month_index(on) - (start or month_index(on)), 0))
         cost = money_total(v for d, v in by_day.items() if d <= m["effective_date"])
-        cost += money_total(d["amounts"].get("cost") for d in disposals if d["effective_date"] <= m["effective_date"])
+        cost = money_total((cost, money_total(d["amounts"].get("cost") for d in disposals if d["effective_date"] <= m["effective_date"])))
         if first is not None:
-            cost += totals["cost"]
+            cost = money_total((cost, totals["cost"]))
         out.append(EstimateChange(on, max(left, Decimal(0)), round_money(cost * to_decimal(new["residual_percent"]) / 100,
                                                                           currency),
                                   method=new["method"], params=new.get("params") or {},
@@ -482,7 +482,7 @@ async def plan_run(session, company_id, month: int, today: date, user_id) -> tup
     for k in open_months if charges else []:
         lines = _lines(items[k])
         month_total = money_total(it["amount"] for it in items[k])
-        total += month_total
+        total = money_total((total, month_total))
         months.append({"month": period_label(k), "total": money_text(month_total, currency),
                        "lines": operations._journal_view(lines, currency)["lines"], "assets": _by_asset(items[k], currency),
                        "exceptions": list(held[k].values())})

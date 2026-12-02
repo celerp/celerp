@@ -321,8 +321,8 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
                     before=str(amount), after=str(rounded)))
             entry[prefix + side] = to_stored_float(rounded, amount, posted=copy)
             if not prefix:
-                given[side] += amount
-                kept[side] += rounded  # what is stored: to_stored_float above refused what a float would not keep
+                given[side] = money_total((given[side], amount))
+                kept[side] = money_total((kept[side], rounded))  # what is stored: to_stored_float above refused what a float would not keep
         if judged and not line_moves(entry):
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_no_amount"))
     for debits, credits in ((kept["debit"], kept["credit"]), (given["debit"], given["credit"])):
@@ -1104,7 +1104,7 @@ def _fund_parts(amount: Decimal, weights: list, currency: str) -> list[Decimal]:
         return [amount]
     parts = allocate_pro_rata(amount, weights, currency)
     largest = max(range(len(parts)), key=lambda i: (abs(parts[i]), -i))
-    parts[largest] += amount - money_total(parts)
+    parts[largest] = money_total((parts[largest], amount - money_total(parts)))
     return parts
 
 

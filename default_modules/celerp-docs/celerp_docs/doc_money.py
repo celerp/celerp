@@ -408,7 +408,7 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         if line_taxes:
             resolved, amount = _recompute_tax_applications(line_taxes, base, currency)
             line["taxes"] = resolved
-            line_tax_total += amount
+            line_tax_total = money_total((line_tax_total, amount))
             has_line_tax = True
         elif rate:
             line_tax_total += round_money(base * rate / 100, currency)
