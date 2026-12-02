@@ -3250,8 +3250,8 @@
   "docs_import.share_link_label": "Link de compartilhamento",
   "docs_import.invalid_share_link": "Este não é um link de compartilhamento do Celerp. Cole o link completo que você recebeu.",
   "docs_import.celerp_file_hint": "Se o link não estiver acessível, abra-o em um navegador, baixe o arquivo .celerp e envie-o aqui.",
-  "docs_import.celerp_file_label": "Arquivo do Celerp (.celerp)",
-  "docs_import.no_celerp_file": "Escolha um arquivo .celerp para enviar.",
+  "docs_import.celerp_file_label": "Celerp file (.celerp) or e-invoice (.xml)",
+  "docs_import.no_celerp_file": "Choose a .celerp file or an e-invoice (.xml) to upload.",
   "docs_import.upsert_label": "número do documento",
   "docs_import.entity_documents": "documentos",
   "docs_import.treatment_title": "Como cada documento entra nos livros",
@@ -9591,5 +9591,7 @@
   "doc.download_ubl": "UBL e-invoice",
   "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",
   "doc.download_cii": "CII e-invoice",
-  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file"
+  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file",
+  "exchange.err_unreadable": "This e-invoice cannot be imported. {reason}",
+  "received.th_stated_paid": "Paid, as the sender states"
 }

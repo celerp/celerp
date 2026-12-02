@@ -190,3 +190,131 @@ def amount(text: str | None, term: str) -> Decimal:
 def number(value: Decimal) -> str:
     """A decimal as XML text, without an exponent."""
     return format(value, "f")
+
+
+# Received files: the V7 term rules, then the document the file books as.
+
+_MAX_NUMBER, _MAX_PARTY, _MAX_SELLER_ID, _MAX_LINE_NAME = 64, 500, 100, 2000
+_HUNDRED = Decimal(100)
+
+
+def _iso_date(value: str | None, term: str) -> None:
+    from datetime import date
+
+    try:
+        date.fromisoformat(value or "")
+    except ValueError:
+        raise Unreadable(f"{term} is not a date (YYYY-MM-DD).") from None
+    if len(value or "") != 10:
+        raise Unreadable(f"{term} is not a date (YYYY-MM-DD).")
+
+
+def _close(term: str, stated: Decimal, computed: Decimal, tolerance: Decimal, what: str) -> None:
+    if abs(stated - computed) > tolerance:
+        raise Unreadable(f"{term} is {number(stated)} but {what} {number(computed)}.")
+
+
+def check(invoice: Invoice) -> None:
+    """The V7 rules of a received invoice's terms, each failure raising Unreadable naming the
+    term: field lengths and formats, the type code, the currency, every line's amount, and the
+    document totals (BG-22) and tax breakdown (BG-23) against the lines, within one minor unit
+    per line."""
+    from celerp.services.currencies import CURRENCY_CODES
+    from celerp.services.money import currency_dp
+
+    if len(invoice.number) > _MAX_NUMBER:
+        raise Unreadable(f"BT-1 is longer than {_MAX_NUMBER} characters.")
+    _iso_date(invoice.issue_date, "BT-2")
+    if invoice.due_date is not None:
+        _iso_date(invoice.due_date, "BT-9")
+    if invoice.type_code not in (INVOICE, CREDIT_NOTE):
+        raise Unreadable(f"BT-3 is {invoice.type_code}: only an invoice (380) or a credit note (381) is imported.")
+    if invoice.currency not in CURRENCY_CODES:
+        raise Unreadable(f"BT-5 {invoice.currency} is not a currency code this app knows.")
+    for term, party in (("BT-27", invoice.seller), ("BT-44", invoice.buyer)):
+        if len(party.name) > _MAX_PARTY:
+            raise Unreadable(f"{term} is longer than {_MAX_PARTY} characters.")
+    seller_id = invoice.seller.tax_id
+    if seller_id is not None and (len(seller_id) > _MAX_SELLER_ID or any(ord(c) < 32 for c in seller_id)):
+        raise Unreadable(f"BT-31 must be 1 to {_MAX_SELLER_ID} characters with no control characters.")
+
+    unit = Decimal(1).scaleb(-currency_dp(invoice.currency))
+    taxable: dict[tuple[str, Decimal], Decimal] = {}
+    for line in invoice.lines:
+        if len(line.name) > _MAX_LINE_NAME:
+            raise Unreadable(f"BT-153 of line {line.id} is longer than {_MAX_LINE_NAME} characters.")
+        if not ZERO <= line.rate <= _HUNDRED:
+            raise Unreadable(f"BT-152 of line {line.id} is {number(line.rate)}: a rate is 0 to 100.")
+        if line.charge:
+            raise Unreadable(f"BG-28 on line {line.id}: a line charge cannot be booked. Ask the sender to "
+                             "include it in the line price.")
+        if line.base_quantity <= 0:
+            raise Unreadable(f"BT-149 of line {line.id} must be more than 0.")
+        _close("BT-131", line.net, line.quantity * line.price / line.base_quantity - (line.allowance or ZERO),
+               unit, f"line {line.id} quantity times price is")
+        key = (line.category, line.rate)
+        taxable[key] = taxable.get(key, ZERO) + line.net
+    tolerance = unit * len(invoice.lines)
+    allowances = sum((a.amount for a in invoice.allowances if not a.charge), ZERO)
+    charges = sum((a.amount for a in invoice.allowances if a.charge), ZERO)
+    for a in invoice.allowances:
+        key = (a.category, a.rate)
+        taxable[key] = taxable.get(key, ZERO) + (a.amount if a.charge else -a.amount)
+    _close("BT-106", invoice.line_total, sum((line.net for line in invoice.lines), ZERO), tolerance,
+           "the lines add up to")
+    _close("BT-107", invoice.allowance_total, allowances, tolerance, "the allowances (BG-20) add up to")
+    _close("BT-108", invoice.charge_total, charges, tolerance, "the charges (BG-21) add up to")
+    _close("BT-109", invoice.tax_exclusive, invoice.line_total - invoice.allowance_total + invoice.charge_total,
+           tolerance, "BT-106 - BT-107 + BT-108 is")
+    for sub in invoice.tax_subtotals:
+        _close("BT-116", sub.taxable, taxable.get((sub.category, sub.rate), ZERO), tolerance,
+               f"the lines in category {sub.category} at {number(sub.rate)}% add up to")
+        _close("BT-117", sub.tax, sub.taxable * sub.rate / _HUNDRED, unit, f"{number(sub.rate)}% of BT-116 is")
+    _close("BT-110", invoice.tax_total, sum((sub.tax for sub in invoice.tax_subtotals), ZERO), tolerance,
+           "the tax breakdown (BT-117) adds up to")
+    _close("BT-112", invoice.total, invoice.tax_exclusive + invoice.tax_total, tolerance, "BT-109 + BT-110 is")
+    _close("BT-115", invoice.payable, invoice.total - invoice.prepaid + invoice.rounding, tolerance,
+           "BT-112 - BT-113 + BT-114 is")
+
+
+def check_recomputed(invoice: Invoice, tax, total) -> None:
+    """The invoice's tax (BT-110) and total (BT-112) against the document recomputed from it
+    locally, within one minor unit per line; Unreadable naming the term otherwise."""
+    from celerp.services.money import currency_dp, to_decimal
+
+    tolerance = Decimal(1).scaleb(-currency_dp(invoice.currency)) * len(invoice.lines)
+    _close("BT-110", invoice.tax_total, to_decimal(tax), tolerance, "the lines' VAT recomputes to")
+    _close("BT-112", invoice.total, to_decimal(total), tolerance, "the document recomputes to")
+
+
+def _tax(category: str, rate: Decimal) -> list[dict]:
+    return [{"code": category, "rate": float(rate)}] if rate else []
+
+
+def to_document(invoice: Invoice) -> dict:
+    """The document a checked received invoice files as, in the shape a shared document has: the
+    sender's view (an invoice or a credit note), the seller as the sending company, each line's
+    price per one unit (BT-146 over BT-149) with its allowance (BG-27) as the line discount, the
+    document allowances (BG-20) and charges (BG-21) as the flat discount and the shipping, and the
+    amount the seller states as paid (BT-113) as ``stated_paid``. Amounts are recomputed from
+    this by whoever stores it."""
+    lines = []
+    for line in invoice.lines:
+        price = line.price / line.base_quantity
+        gross = line.quantity * price
+        lines.append({
+            "name": line.name, "quantity": float(line.quantity), "unit_price": float(price),
+            "discount_pct": float(line.allowance / gross * _HUNDRED) if line.allowance and gross else 0.0,
+            "taxes": _tax(line.category, line.rate),
+        })
+    charge = next((a for a in invoice.allowances if a.charge), None)
+    return {
+        "doc_type": "credit_note" if invoice.type_code == CREDIT_NOTE else "invoice",
+        "ref_id": invoice.number, "issue_date": invoice.issue_date, "due_date": invoice.due_date,
+        "currency": invoice.currency, "company_name": invoice.seller.name,
+        "company_tax_id": invoice.seller.tax_id, "contact_company_name": invoice.buyer.name,
+        "line_items": lines, "discount_type": "flat",
+        "discount": float(invoice.allowance_total), "shipping": float(invoice.charge_total),
+        "shipping_taxes": _tax(charge.category, charge.rate) if charge else [],
+        "stated_paid": float(invoice.prepaid),
+    }

@@ -35,7 +35,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import Refused, refusal_detail
+from celerp.accounting_roles import Refused, catalog_refusal, refusal_detail
 from celerp.config import settings
 from celerp.db import get_session
 from celerp.downloads import content_disposition
@@ -45,7 +45,7 @@ from celerp.models.share import DocShareToken, is_active as share_is_active
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.money import document_line_amount, round_money, to_decimal, to_stored_float
-from celerp.services.permissions import require_permission
+from celerp.services.permissions import get_current_company_settings, require_permission
 from celerp.services.outbound_url import validate_public_base_url
 from celerp.output.doc_print import (
     IMPORT_ACCEPT_URL, INVOICE_LAYOUT_DOC_TYPES,
@@ -90,7 +90,7 @@ _DOC_STR_FIELDS = frozenset({
     "customer_note", "payment_terms", "discount_type", "carrier", "tracking",
 })
 _DOC_NUM_FIELDS = frozenset({
-    "discount", "shipping", "subtotal", "tax", "tax_rate", "total",
+    "discount", "shipping", "subtotal", "tax", "tax_rate", "total", "stated_paid",
 })
 _LINE_STR_FIELDS = frozenset({
     "sku", "name", "description", "unit", "sell_by", "weight_unit",
@@ -854,6 +854,66 @@ async def import_bundle_upload(
             raise HTTPException(status_code=422, detail=t("documents.err_request_body_not_valid_json"))
 
     return await _import_bundle(bundle, company_id, user.id, session, None)
+
+
+def _purchase_codes(document: dict, company_settings: dict) -> None:
+    """Give each received line tax the company's purchase tax code at its rate on the issue
+    date (matching_tax), so the bill books under that code; a rate no purchase code charges
+    keeps its plain rate and no code."""
+    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for
+
+    day = tax_day(document, company_settings.get("timezone"))
+    codes = taxes_for(side_taxes(company_settings, "bill"), "bill")
+    for line in document.get("line_items") or []:
+        taxes = line.get("taxes") or []
+        for i, tax in enumerate(taxes):
+            match = matching_tax(codes, "", float(tax.get("rate") or 0), day)
+            if match is not None:
+                taxes[i] = {**line_tax(match, day, "purchase"), "amount": tax.get("amount")}
+
+
+@public_router.post("/docs/import-einvoice", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs/received"}, summary="Import an e-invoice file a supplier sent (UBL or CII) and file it under Received.")
+async def import_einvoice(
+    request: Request,
+    company_id: _uuid.UUID = Depends(get_current_company_id),
+    _: None = require_permission("edit_documents"),
+    user=Depends(get_current_user),
+    company_settings: dict = Depends(get_current_company_settings),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """File a received EN 16931 e-invoice (multipart field ``file``) under Received with the
+    file kept as its original. Its terms are checked (en16931.check) and its money recomputed
+    locally; a file that fails is refused naming the term, and nothing is filed."""
+    from celerp.exchange import en16931, read
+    from celerp.services.attachments import storing
+
+    async with request.form(max_files=1) as form:
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(status_code=422, detail=t("documents.err_share_no_file"))
+        raw = await upload.read(en16931.MAX_BYTES + 1)
+        filename = (upload.filename or "e-invoice.xml")[:_MAX_STR]
+    try:
+        invoice = read(raw)
+        en16931.check(invoice)
+        document = _sanitize_bundle_doc(en16931.to_document(invoice))
+        en16931.check_recomputed(invoice, document.get("tax"), document.get("total"))
+    except en16931.Unreadable as exc:
+        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=str(exc)))
+    _purchase_codes(document, company_settings)
+    seller = invoice.seller
+    bundle = {"source": {"installation": "en16931", "company": seller.tax_id or seller.name,
+                         "document": invoice.number}}
+    async with storing(session, company_id) as store:
+        # Stored as plain text: the bytes are kept exactly, and never served as markup.
+        meta = await store.file(raw, filename, "text/plain")
+        rid = await received.record_received(session, company_id, user.id, bundle=bundle, document=document,
+                                             link=None, original=meta)
+        row = await session.get(Projection, (company_id, rid), populate_existing=True)
+        kept = (row.state or {}).get("original") or {}
+        if kept.get("id") != meta["id"]:
+            await store.discard(meta)
+    return Response(status_code=302, headers={"Location": f"/docs/received/{rid}"})
 
 
 # ---------------------------------------------------------------------------

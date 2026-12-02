@@ -3250,8 +3250,8 @@
   "docs_import.share_link_label": "ลิงก์แชร์",
   "docs_import.invalid_share_link": "นี่ไม่ใช่ลิงก์แชร์ของ Celerp กรุณาวางลิงก์ฉบับเต็มที่คุณได้รับ",
   "docs_import.celerp_file_hint": "หากเปิดลิงก์ไม่ได้ ให้เปิดในเบราว์เซอร์ ดาวน์โหลดไฟล์ .celerp แล้วอัปโหลดที่นี่",
-  "docs_import.celerp_file_label": "ไฟล์ Celerp (.celerp)",
-  "docs_import.no_celerp_file": "เลือกไฟล์ .celerp ที่จะอัปโหลด",
+  "docs_import.celerp_file_label": "Celerp file (.celerp) or e-invoice (.xml)",
+  "docs_import.no_celerp_file": "Choose a .celerp file or an e-invoice (.xml) to upload.",
   "docs_import.upsert_label": "เลขที่เอกสาร",
   "docs_import.entity_documents": "เอกสาร",
   "docs_import.treatment_title": "เอกสารแต่ละฉบับเข้าสู่บัญชีอย่างไร",
@@ -9591,5 +9591,7 @@
   "doc.download_ubl": "UBL e-invoice",
   "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",
   "doc.download_cii": "CII e-invoice",
-  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file"
+  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file",
+  "exchange.err_unreadable": "This e-invoice cannot be imported. {reason}",
+  "received.th_stated_paid": "Paid, as the sender states"
 }

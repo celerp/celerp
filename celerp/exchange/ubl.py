@@ -154,7 +154,11 @@ def _read_allowance(el: Element, terms: tuple[str, str, str]) -> tuple[bool, Dec
 
 def read(data: bytes) -> Invoice:
     """The EN 16931 invoice in a UBL Invoice or CreditNote; Unreadable names what is wrong."""
-    root = parse(data)
+    return from_root(parse(data))
+
+
+def from_root(root: Element) -> Invoice:
+    """``read`` of a file already parsed (en16931.parse)."""
     kind = next((k for k in ("Invoice", "CreditNote") if root.tag == f"{{{_ROOT.format(kind=k)}}}{k}"), None)
     if kind is None:
         raise Unreadable("The file is not a UBL Invoice or CreditNote.")

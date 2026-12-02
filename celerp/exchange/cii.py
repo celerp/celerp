@@ -153,7 +153,11 @@ def _read_party(el: Element | None, name_term: str) -> Party:
 
 def read(data: bytes) -> Invoice:
     """The EN 16931 invoice in a CII CrossIndustryInvoice; Unreadable names what is wrong."""
-    root = parse(data)
+    return from_root(parse(data))
+
+
+def from_root(root: Element) -> Invoice:
+    """``read`` of a file already parsed (en16931.parse)."""
     if root.tag != _q("rsm:CrossIndustryInvoice"):
         raise Unreadable("The file is not a CII CrossIndustryInvoice.")
     head = root.find(_q("rsm:ExchangedDocument"))

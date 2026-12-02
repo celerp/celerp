@@ -388,7 +388,8 @@ def shared_import_panel(*, error: str | None = None, link: str = "") -> FT:
         Form(
             Div(
                 Label(t("docs_import.celerp_file_label"), For="celerp-file", cls="form-label"),
-                Input(type="file", id="celerp-file", name="bundle", accept=".celerp,application/json", required=True),
+                Input(type="file", id="celerp-file", name="bundle", accept=".celerp,application/json,.xml,application/xml,text/xml",
+                      required=True),
                 cls="form-group",
             ),
             Button(t("btn.import"), cls="btn btn--secondary", type="submit"),
@@ -522,6 +523,8 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
         (t("received.th_issue_date"), format_value(r.get("issue_date"), "date")),
         (t("received.th_due_date"), format_value(r.get("due_date"), "date")),
         (t("received.th_total"), format_value(r.get("total"), "money", r.get("currency"))),
+        *([(t("received.th_stated_paid"), format_value(r["stated_paid"], "money", r.get("currency")))]
+          if r.get("stated_paid") else []),
         (t("received.th_state"), _state_badge(r.get("revision_state") or "")),
         (t("received.th_first_received"), format_value(r.get("first_received_at"), "date")),
         (t("received.th_original"), _external_link(r.get("source_link"))),
@@ -671,7 +674,7 @@ def setup_routes(app):
 
     @app.post("/docs/import/shared-file")
     async def docs_import_shared_file(request: Request):
-        """Import a document from a downloaded .celerp file."""
+        """Import a document from a downloaded .celerp file, or a supplier's e-invoice (.xml)."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
@@ -679,8 +682,11 @@ def setup_routes(app):
         if not getattr(upload, "size", None):
             return await _import_page(request, shared_error=t("docs_import.no_celerp_file"))
         try:
-            # Streamed on to the API, which enforces the bundle size limit.
-            doc_path = await api.import_doc_bundle(token, upload.filename or "shared.celerp", upload.file)
+            # Streamed on to the API, which enforces the size limit.
+            if (upload.filename or "").lower().endswith(".xml"):
+                doc_path = await api.import_einvoice(token, upload.filename, upload.file)
+            else:
+                doc_path = await api.import_doc_bundle(token, upload.filename or "shared.celerp", upload.file)
         except APIError as e:
             return await _import_page(request, shared_error=str(e.detail))
         return RedirectResponse(doc_path, status_code=303)

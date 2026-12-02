@@ -3250,8 +3250,8 @@
   "docs_import.share_link_label": "共有リンク",
   "docs_import.invalid_share_link": "これは Celerp の共有リンクではありません。受け取ったリンクをすべて貼り付けてください。",
   "docs_import.celerp_file_hint": "リンクにアクセスできない場合は、ブラウザで開いて .celerp ファイルをダウンロードし、ここでアップロードしてください。",
-  "docs_import.celerp_file_label": "Celerp ファイル (.celerp)",
-  "docs_import.no_celerp_file": ".celerp ファイルを選択してください。",
+  "docs_import.celerp_file_label": "Celerp file (.celerp) or e-invoice (.xml)",
+  "docs_import.no_celerp_file": "Choose a .celerp file or an e-invoice (.xml) to upload.",
   "docs_import.upsert_label": "書類番号",
   "docs_import.entity_documents": "書類",
   "docs_import.treatment_title": "各書類の帳簿への計上方法",
@@ -9591,5 +9591,7 @@
   "doc.download_ubl": "UBL e-invoice",
   "doc.download_ubl_tip": "Download this document as a UBL e-invoice file",
   "doc.download_cii": "CII e-invoice",
-  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file"
+  "doc.download_cii_tip": "Download this document as a UN/CEFACT CII e-invoice file",
+  "exchange.err_unreadable": "This e-invoice cannot be imported. {reason}",
+  "received.th_stated_paid": "Paid, as the sender states"
 }

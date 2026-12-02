@@ -1766,15 +1766,22 @@ async def import_shared_doc(token: str, share_page: str) -> str:
     return _received_doc_path(r)
 
 
-async def import_doc_bundle(token: str, filename: str, content: BinaryIO) -> str:
-    """Import a downloaded .celerp bundle; returns its Received entry's UI path."""
+async def _import_received_file(token: str, path: str, field: str, filename: str, content: BinaryIO,
+                                mime: str) -> str:
     async with _local_error_mapping():
         async with _local_client(token, timeout=30.0, follow_redirects=False, bulk=True) as c:
-            r = await c.post(
-                "/docs/import-bundle",
-                files={"bundle": (filename, content, "application/json")},
-            )
+            r = await c.post(path, files={field: (filename, content, mime)})
     return _received_doc_path(r)
+
+
+async def import_doc_bundle(token: str, filename: str, content: BinaryIO) -> str:
+    """Import a downloaded .celerp bundle; returns its Received entry's UI path."""
+    return await _import_received_file(token, "/docs/import-bundle", "bundle", filename, content, "application/json")
+
+
+async def import_einvoice(token: str, filename: str, content: BinaryIO) -> str:
+    """Import a supplier's UBL or CII e-invoice; returns its Received entry's UI path."""
+    return await _import_received_file(token, "/docs/import-einvoice", "file", filename, content, "application/xml")
 
 
 async def list_received(token: str) -> list[dict]:

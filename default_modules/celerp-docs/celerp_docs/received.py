@@ -57,6 +57,7 @@ class BookTarget(NamedTuple):
 # Types missing here stay in Received for review only.
 BOOK_TARGETS: dict[str, BookTarget] = {
     "invoice": BookTarget("doc", "bill"),
+    "credit_note": BookTarget("doc", "debit_note"),
     "proforma": BookTarget("doc", "purchase_order"),
     "quotation": BookTarget("doc", "purchase_order"),
     "purchase_order": BookTarget("list", "quotation"),
@@ -197,6 +198,7 @@ def apply_received_event(state: dict, event_type: str, data: dict) -> dict:
                 "due_date": document.get("due_date"),
                 "total": document.get("total"),
                 "currency": document.get("currency"),
+                "original": data.get("original"),
             })
     elif event_type == "received_doc.booked":
         s["booked"] = {
@@ -248,11 +250,14 @@ async def record_received(
     bundle: dict,
     document: dict,
     link: str | None,
+    original: dict | None = None,
 ) -> str:
     """Store a sanitized document in Received and return its id. Caller commits.
 
     The same revision over the same link changes nothing, and the same revision
-    over a refreshed link only records the new link."""
+    over a refreshed link only records the new link. ``original`` is the stored
+    file the document was read from (store_file metadata), kept with the revision
+    it brings; a repeat keeps the file of the revision it repeats."""
     digest = document_digest(document)
     source = source_identity(bundle, link, digest)
     rid = received_id(source.installation, source.company, source.document)
@@ -290,6 +295,7 @@ async def record_received(
             "digest": digest,
             "received_at": datetime.now(timezone.utc).isoformat(),
             "document": document,
+            "original": original,
         },
         actor_id=actor_id,
         location_id=None,
@@ -315,9 +321,9 @@ _COUNTERPARTY = {
     "contact_billing_address": "company_address",
     "contact_tax_id": "company_tax_id",
 }
-# A document line carries its discount inside line_total; a list line keeps the
-# percentage it was given.
-_DOC_LINE_FIELDS = ("name", "description", "quantity", "unit", "unit_price", "line_total", "taxes", "tax_rate", "pieces", "weight")
+# A document line carries its discount inside line_total and shows the percentage
+# beside it; a list line keeps the percentage it was given.
+_DOC_LINE_FIELDS = ("name", "description", "quantity", "unit", "unit_price", "discount_pct", "line_total", "taxes", "tax_rate", "pieces", "weight")
 _LIST_LINE_FIELDS = ("name", "description", "quantity", "unit", "unit_price", "discount_pct", "line_total", "pieces", "weight")
 # Amounts a document always holds, with the value an absent one has on create.
 _DOC_TOTALS = {
@@ -441,45 +447,63 @@ async def book(session: AsyncSession, company_id, rid: str, *, role: str, settin
 
     The draft is made through the canonical create path for its kind, and the
     version recorded is that create event's own id. The draft and the booked marker
-    commit together, under the company lock the booking judged under."""
+    commit together, under the company lock the booking judged under. A document
+    read from a file (an e-invoice) gives the draft its own copy of that file,
+    tagged "original"; a file no longer in storage books the draft without it."""
+    from celerp.services.attachments import storing
     from celerp_docs.routes import DocCreatePayload, ListCreatePayload, create_doc_record, create_list_record
 
-    with one_unit(session):
-        state = (await _received_row(session, company_id, rid)).state or {}
-        if state.get("booked"):
-            booked = state["booked"]
-            return {"id": booked["target_id"], "kind": booked["target_kind"]}
-        target = BOOK_TARGETS.get(state.get("doc_type") or "")
-        if target is None:
-            raise HTTPException(
-                status_code=422,
-                detail=t("documents.err_received_not_bookable"),
-            )
-        document = state.get("document") or {}
-        if (reason := unrepresentable(document, target)) is not None:
-            raise HTTPException(status_code=422, detail=reason)
-        fields = {k: v for k, v in managed_fields(document, target).items() if v is not None}
-        common = {"status": "draft", "source_received_id": rid, "idempotency_key": f"book:{rid}:{company_id}"}
-        if target.kind == "list":
-            created = await create_list_record(
-                ListCreatePayload(list_type=target.type, **common, **fields),
-                company_id, role, settings, user, session, commit=False, origin="shared_document",
-            )
-        else:
-            created = await create_doc_record(
-                DocCreatePayload(doc_type=target.type, **common, **fields),
-                company_id, role, settings, user, session, commit=False, origin="shared_document",
-            )
-        await _emit(session, company_id, rid, "received_doc.booked", {
-            "target_id": created["id"],
-            "target_kind": target.kind,
-            "target_type": target.type,
-            "revision_seq": state["current_seq"],
-            "revision_digest": state["current_digest"],
-            "target_version": created["event_id"],
-        }, user, f"{rid}:booked:{company_id}")
-    await session.commit()
+    async with storing(session, company_id) as store:
+        with one_unit(session):
+            state = (await _received_row(session, company_id, rid)).state or {}
+            if state.get("booked"):
+                booked = state["booked"]
+                return {"id": booked["target_id"], "kind": booked["target_kind"]}
+            target = BOOK_TARGETS.get(state.get("doc_type") or "")
+            if target is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=t("documents.err_received_not_bookable"),
+                )
+            document = state.get("document") or {}
+            if (reason := unrepresentable(document, target)) is not None:
+                raise HTTPException(status_code=422, detail=reason)
+            fields = {k: v for k, v in managed_fields(document, target).items() if v is not None}
+            common = {"status": "draft", "source_received_id": rid, "idempotency_key": f"book:{rid}:{company_id}"}
+            if target.kind == "list":
+                created = await create_list_record(
+                    ListCreatePayload(list_type=target.type, **common, **fields),
+                    company_id, role, settings, user, session, commit=False, origin="shared_document",
+                )
+            else:
+                created = await create_doc_record(
+                    DocCreatePayload(doc_type=target.type, **common, **fields),
+                    company_id, role, settings, user, session, commit=False, origin="shared_document",
+                )
+            if state.get("original"):
+                await _attach_original(session, company_id, store, state["original"], created["id"], rid, user)
+            await _emit(session, company_id, rid, "received_doc.booked", {
+                "target_id": created["id"],
+                "target_kind": target.kind,
+                "target_type": target.type,
+                "revision_seq": state["current_seq"],
+                "revision_digest": state["current_digest"],
+                "target_version": created["event_id"],
+            }, user, f"{rid}:booked:{company_id}")
     return {"id": created["id"], "kind": target.kind}
+
+
+async def _attach_original(session: AsyncSession, company_id, store, original: dict, doc_id: str, rid: str,
+                           user) -> None:
+    """Attach to the draft ``doc_id`` its own copy of the file a received document was read from."""
+    from celerp.services.attachments import MAX_FILE_BYTES, attach_file, get_backend
+
+    content = await get_backend().read_stored(str(company_id), original["id"], original["mime"], MAX_FILE_BYTES)
+    if not content:
+        return
+    meta = await store.file(content, original["filename"], original["mime"])
+    await attach_file(session, company_id, "doc", doc_id, meta, user.id, document_tag="original",
+                      idempotency_key=f"book:{rid}:original:{company_id}")
 
 
 _NOT_DRAFT = "documents.err_booked_not_draft"
@@ -580,6 +604,7 @@ def _summary(row: Projection, target: Projection | None) -> dict:
         "due_date": s.get("due_date"),
         "total": s.get("total"),
         "currency": s.get("currency"),
+        "stated_paid": (s.get("document") or {}).get("stated_paid"),
         "first_received_at": s.get("first_received_at"),
         "last_received_at": s.get("last_received_at"),
         "revision_count": len(s.get("revisions") or []),

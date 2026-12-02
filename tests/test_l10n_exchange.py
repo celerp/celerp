@@ -209,7 +209,7 @@ async def test_received_ubl_imports_bill_with_original(client, session):
     assert bill["doc_type"] == "bill" and bill["status"] == "draft" and bill["total"] == 121.0
     original = _original(bill)
     assert original["filename"].endswith(".xml")
-    r = await client.get(f"/docs/{bill['id']}/files/{original['file_id']}", headers=auth["headers"])
+    r = await client.get(f"/docs/{bill['id']}/files/{original['id']}", headers=auth["headers"])
     assert r.status_code == 200 and r.content == data
 
     # A CII file another company's Celerp wrote, through the file input on the import page.
