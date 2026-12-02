@@ -140,6 +140,9 @@ async def test_a_client_uploads_the_one_file_and_it_is_scanned_as_the_migration_
     # The email names the one file the source reads and how to export it.
     (spec,) = QuickBooksOnlineAdapter().artifact_specs
     assert posted["items"] == [{"label": spec.label, "menu": QuickBooksOnlineAdapter().accepts, "range": ""}]
+    # The request says it is read from one file, so its link takes one (the relay pins the same).
+    from celerp.services.migration_export_requests import REQUEST_FILES
+    assert posted["files"] == REQUEST_FILES == 1
     assert {k: posted[k] for k in body} == body
     secret = _decode(posted["key"])
 

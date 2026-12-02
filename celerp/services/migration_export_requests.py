@@ -32,6 +32,9 @@ from ui.i18n import t
 ACCOUNT_NEEDED = "migration.export_request_account_needed"
 UNCONFIRMED = "migration.export_request_unconfirmed"
 SEVERAL_FILES = "migration.err_export_request_several_files"
+# The files one request is read from. Sent with the request, so its link takes no more; the relay
+# keeps an export set's larger count only for requests from releases that send none.
+REQUEST_FILES = 1
 CLOSED = ("revoked", "expired")
 _TEXT_MAX = 160
 _EMAIL_MAX = 320
@@ -73,7 +76,7 @@ async def send_request(*, operation_id: uuid.UUID, firm_name: str, client_name: 
                "client_name": required_text(client_name, "client name"),
                "recipient": required_email(recipient, "client email"), "reply_to": required_email(reply_to, "reply-to email"),
                "source": adapter.key,
-               "items": [{"label": spec.label, "menu": adapter.accepts, "range": ""}]}
+               "items": [{"label": spec.label, "menu": adapter.accepts, "range": ""}], "files": REQUEST_FILES}
     key = await asyncio.to_thread(files.export_request_key, operation_id)
     if key is None:
         key = encode_key(os.urandom(32))
@@ -160,7 +163,7 @@ async def add_files(request_id: uuid.UUID, *, owner: store.ScanOwner):
         raise HTTPException(status_code=422, detail=t(store.XERO_UPLOADED))
     if not uploaded:
         raise HTTPException(status_code=422, detail=t("migration.err_no_files_have_arrived_yet_they"))
-    if len(uploaded) > 1:
+    if len(uploaded) > REQUEST_FILES:
         raise HTTPException(status_code=422, detail=t(SEVERAL_FILES, count=len(uploaded)))
     key = await asyncio.to_thread(_key_for, row)
     try:
