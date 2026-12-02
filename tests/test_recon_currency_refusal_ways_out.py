@@ -302,7 +302,7 @@ async def test_a_legacy_shared_account_whose_second_bank_has_no_lines_gets_one_c
     r = await client.patch(f"/accounting/bank-accounts/{gbp['id']}", headers=h, json={"currency": "EUR"})
     assert r.status_code == 200, r.text
     balances = await _balances(client, h)
-    assert (balances["Euro Bank"], balances["Pound Bank"]) == (110.0, 110.0), balances
+    assert (balances["Euro Bank"], balances["Pound Bank"]) == ("110.00", "110.00"), balances
 
 
 async def test_a_legacy_shared_account_whose_banks_both_have_lines_is_left_by_moving_one(client, session):
@@ -315,7 +315,7 @@ async def test_a_legacy_shared_account_whose_banks_both_have_lines_is_left_by_mo
     r = await _fx_line_je(client, h, [_fx(code, "GBP", 50.0, 65.0), {"account": "4100", "debit": 0, "credit": 65.0}])
     assert r.status_code == 200, r.text
     balances = await _balances(client, h)
-    assert (balances["Euro Bank"], balances["Pound Bank"]) == (100.0, 50.0), balances
+    assert (balances["Euro Bank"], balances["Pound Bank"]) == ("100.00", "50.00"), balances
     new = await bank(client, h, currency="GBP", opening=0.0, name="New Pound Bank", number="0003")
     r = await _fx_line_je(client, h, [_fx(code, "GBP", 50.0, 65.0, debit=False),
                                       _fx(new["chart_account_code"], "GBP", 50.0, 65.0)])
@@ -325,7 +325,7 @@ async def test_a_legacy_shared_account_whose_banks_both_have_lines_is_left_by_mo
     r = await _fx_line_je(client, h, [_fx(code, "EUR", 10.0, 11.0), {"account": "4100", "debit": 0, "credit": 11.0}])
     assert r.status_code == 200, r.text
     balances = await _balances(client, h)
-    assert balances["Euro Bank"] == 110.0 and balances["New Pound Bank"] == 50.0, balances
+    assert balances["Euro Bank"] == "110.00" and balances["New Pound Bank"] == "50.00", balances
     r = await _fx_line_je(client, h, [_fx(code, "JPY", 1000.0, 7.0), {"account": "4100", "debit": 0, "credit": 7.0}])
     assert r.status_code == 422 and refusal_text(r.json()["detail"]) == t(
         "acct.err_je_bank_currency", account=code, currency="EUR or GBP"), r.text

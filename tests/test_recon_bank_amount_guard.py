@@ -22,7 +22,7 @@ import uuid
 import pytest
 
 from celerp.services.auto_je import company_currency
-from celerp.services.money import currency_dp, round_money, to_base, to_stored_float
+from celerp.services.money import currency_dp, money_text, round_money, to_base, to_stored_float
 from test_recon_guard import _company, _created_data, _refused
 from test_reconciliation_history import admin, bank, complete, completed, match, start
 
@@ -69,7 +69,7 @@ async def test_balance_shown_is_the_reconciliation_figure_and_completed_lines_ar
     je_ids = [await _post(client, h, b, a, rate) for a in amounts]
     listed = next(x for x in (await client.get("/accounting/bank-accounts", headers=h)).json()["items"]
                   if x["id"] == b["id"])
-    expected = to_stored_float(round_money(sum(amounts), currency))
+    expected = money_text(sum(amounts), currency)
     assert listed["balance"] == expected
     sid = (await start(client, h, b["id"], "2026-09-30", listed["balance"])).json()["id"]
     assert (await match(client, h, sid, je_ids)).status_code == 200

@@ -9,6 +9,7 @@ Banks whose labels block each other's correction are corrected together, in one 
 action, and a correction of one alone says how."""
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -51,9 +52,9 @@ async def test_a_completed_reconciliation_of_a_books_currency_bank_reads_the_sam
 
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
     assert je in [e["je_id"] for e in recon["reconciled_entries"]], recon
-    assert recon["matched_balance"] == OPENING + 110.0 and recon["difference"] == 0, recon
-    assert (await _get_bank(client, h, usd))["balance"] == OPENING + 110.0
-    assert (await _get_bank(client, h, eur))["balance"] == 100.0
+    assert Decimal(recon["matched_balance"]) == OPENING + 110.0 and Decimal(recon["difference"]) == 0, recon
+    assert Decimal((await _get_bank(client, h, usd))["balance"]) == OPENING + 110.0
+    assert (await _get_bank(client, h, eur))["balance"] == "100.00"
 
 
 async def _mislabelled_pair(client, h, session):
@@ -72,7 +73,7 @@ async def test_two_mislabelled_banks_on_one_ledger_account_are_corrected_togethe
     r = await client.patch(f"/accounting/bank-accounts/{a['id']}", headers=h, json={"currency": "USD", "together": True})
     assert r.status_code == 200, r.text
     assert [(await _get_bank(client, h, x))["currency"] for x in (a, b)] == ["USD", "USD"]
-    assert (await _get_bank(client, h, a))["balance"] == 50.0
+    assert (await _get_bank(client, h, a))["balance"] == "50.00"
 
     r = await client.patch(f"/accounting/bank-accounts/{b['id']}", headers=h, json={"currency": "EUR", "together": True})
     assert r.status_code == 200, r.text

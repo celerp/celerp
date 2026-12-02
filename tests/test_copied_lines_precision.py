@@ -103,7 +103,7 @@ async def test_a_fund_reversal_on_a_foreign_bank_keeps_the_amount_in_the_bank_cu
     assert fx == sorted([(ids["U1"], 100.0, None), (ids["U2"], None, 100.0)])
     bank = next(b for b in (await client.get("/accounting/bank-accounts", headers=h)).json()["items"]
                 if b["chart_account_code"] == code)
-    assert bank["balance"] == 500.0, bank
+    assert bank["balance"] == "500.00", bank
 
 
 @pytest.mark.parametrize("named", ["stored", "absent"])

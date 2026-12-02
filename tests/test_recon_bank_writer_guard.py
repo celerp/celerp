@@ -380,10 +380,10 @@ async def test_a_fund_movement_on_a_foreign_bank_posts_and_the_bank_still_reads_
     moved = r.json()["je_id"]
     eur = next(b for b in (await client.get("/accounting/bank-accounts", headers=h)).json()["items"]
                if b["chart_account_code"] == code)
-    assert eur["balance"] == 500.0 and eur["relabel_to"] is None, eur
+    assert eur["balance"] == "500.00" and eur["relabel_to"] is None, eur
     sid = (await start(client, h, eur["id"], "2026-09-30", 500)).json()["id"]
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert [(e["je_id"] == moved, e["amount"]) for e in recon["unreconciled_entries"]] == [(False, 500.0)], recon
+    assert [(e["je_id"] == moved, e["amount"]) for e in recon["unreconciled_entries"]] == [(False, "500.00")], recon
 
 
 async def _finalized_invoice(client, h):

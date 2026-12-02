@@ -723,7 +723,6 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::bill_line_base',
            'celerp/services/auto_je.py::bill_line_charges',
            'celerp/services/auto_je.py::book_opening_inventory',
-           'celerp/services/auto_je.py::company_currency',
            'celerp/services/auto_je.py::create_for_online_fees x4',
            'celerp/services/auto_je.py::opening_held_documents',
            'celerp/services/auto_je.py::payment_bank_fx',

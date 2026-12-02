@@ -1491,7 +1491,7 @@ def _doc_item_lines(doc: dict, base: str) -> list[dict]:
             "unit": li.get("unit") or li.get("sell_by"),
             "unit_price": li.get("unit_price"),
             "fx_amount": money_text(line_total, currency),
-            "amount": money_text(split_to_base([line_total], rate, base)[0], base),
+            "amount": split_to_base([line_total], rate, base)[0],
         })
     return out
 
@@ -1527,7 +1527,7 @@ def _item_row(line: dict, side: str, doc_line: dict, amount: Decimal, base: str)
     return {
         **line,
         side: money_text(amount, base),
-        other: 0.0,
+        other: money_text(Decimal(0), base),
         f"fx_{side}": doc_line["fx_amount"] if line.get("fx_currency") else None,
         f"fx_{other}": None,
         "item": doc_line["item"],

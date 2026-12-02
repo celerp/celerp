@@ -9,6 +9,7 @@ posted with, and the totals stay what they were.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -125,10 +126,10 @@ async def test_a_stored_line_that_moves_nothing_is_not_shown_and_stays_stored(cl
         r = await client.get(path, headers=h)
         assert r.status_code == 200, r.text
         rows = list(_rows_for(r.json(), je_id))
-        assert all(row.get("debit") or row.get("credit") for row in rows), (path, rows)
+        assert all(Decimal(row.get("debit") or 0) or Decimal(row.get("credit") or 0) for row in rows), (path, rows)
         if "ledger/2120" not in path:
             assert rows, path
     journal = (await client.get("/accounting/journal", headers=h)).json()
-    assert round(journal["total_debit"] - before["total_debit"], 2) == 41.18
+    assert Decimal(journal["total_debit"]) - Decimal(before["total_debit"]) == Decimal("41.18")
     assert journal["total_debit"] == journal["total_credit"]
     assert (await _state(session, {"company_id": company_id}, je_id))["entries"] == stored

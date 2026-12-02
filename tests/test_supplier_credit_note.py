@@ -9,6 +9,7 @@ note a return raised undoes the whole return: the goods are back in stock at the
 the return's entries are reversed and the bill holds them again."""
 from __future__ import annotations
 
+from decimal import Decimal
 import json
 import re
 import uuid
@@ -73,10 +74,10 @@ def _index(state: dict, method: str) -> int:
     return p["index"]
 
 
-async def _trial_balance(client, auth) -> dict[str, float]:
+async def _trial_balance(client, auth) -> dict[str, Decimal]:
     r = await client.get("/accounting/trial-balance", headers=auth["headers"])
     assert r.status_code == 200, r.text
-    return {line["code"]: round(line["net"], 2) for line in r.json()["lines"] if round(line["net"], 2)}
+    return {line["code"]: Decimal(line["net"]) for line in r.json()["lines"] if Decimal(line["net"])}
 
 
 def _code(r) -> str:

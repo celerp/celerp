@@ -11,6 +11,7 @@ on and adds a restricted fund before the sync runs."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -167,10 +168,10 @@ async def test_held_lines_carry_balance_per_fund(real_client, real_engine, monke
     [item] = await _held(real_client, tok)
     bank, expense = item["fund_lines"]
     assert bank["account"] == BANK and expense["account"] == EXPENSE
-    assert bank["balances"][fund] == 60.0
+    assert bank["balances"][fund] == "60.00"
     async with AsyncSession(real_engine) as session:
         held = await fund_account_balances(session, uuid.UUID(str(client_company)))
-    assert bank["balances"].get("unrestricted", 0.0) == float(held.get(None, {}).get(BANK, 0))
+    assert Decimal(bank["balances"].get("unrestricted", 0)) == held.get(None, {}).get(BANK, 0)
     assert fund not in expense["balances"]
     # A record held for an account, not a fund, carries no fund lines.
     assert all("fund_lines" not in i for i in (await real_client.get(

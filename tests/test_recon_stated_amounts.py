@@ -12,6 +12,7 @@ contradicting and agreeing lines, sessions completed by either release, and a se
 older release left on the same ledger account (the shared-account cases)."""
 from __future__ import annotations
 
+from decimal import Decimal
 import random
 import uuid
 
@@ -80,7 +81,7 @@ async def test_a_completed_reconciliation_keeps_its_balance_and_names_contradict
             for e in shown["stated_entries"]:
                 assert e["stated_amount"] != e["amount"], e
         one = (await _readers(client, h, usd, sid))[0]
-        assert (one["matched_balance"], one["difference"]) == (balance, 0), (seed, sid == old, one)
+        assert (Decimal(one["matched_balance"]), Decimal(one["difference"])) == (balance, 0), (seed, sid == old, one)
 
 
 async def test_the_review_note_names_each_contradicting_entry_with_both_amounts(client, session):
@@ -103,7 +104,7 @@ async def test_the_review_note_names_each_contradicting_entry_with_both_amounts(
     assert r.status_code == 200 and r.json()["status"] == "open", r.text
     reopened = (await _readers(client, h, usd, sid))[0]
     # Open, it reads the books' amount, as every new match does, and still names the entry.
-    assert reopened["matched_balance"] == OPENING + 110.0 and reopened["stated_entries"], reopened
+    assert Decimal(reopened["matched_balance"]) == OPENING + 110.0 and reopened["stated_entries"], reopened
 
 
 async def test_review_names_only_the_contradicting_row_of_a_journal_with_two_bank_rows(client, session):
@@ -132,4 +133,4 @@ async def test_review_names_only_the_contradicting_row_of_a_journal_with_two_ban
     for shown in await _readers(client, h, usd, sid):
         assert shown["needs_review"] is True, shown
         assert [(e["je_id"], e["amount"], e["stated_amount"]) for e in shown["stated_entries"]] == \
-            [(je, 110.0, 100.0)], shown
+            [(je, "110.00", "100.00")], shown

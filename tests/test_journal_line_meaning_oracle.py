@@ -30,6 +30,7 @@ import pytest
 
 from celerp.models.projections import Projection
 from celerp.services.currencies import CURRENCIES
+from celerp.services.money import money_text
 
 pytestmark = pytest.mark.asyncio
 
@@ -251,10 +252,10 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
     assert held >= Decimal(10) ** 15, held
     ledger = await client.get(f"/accounting/ledger/{cash}", headers=auth["headers"])
     assert ledger.status_code == 200, ledger.text
-    assert ledger.json()["closing_balance"] == float(held), (held, ledger.json()["closing_balance"])
+    assert Decimal(ledger.json()["closing_balance"]) == held, (held, ledger.json()["closing_balance"])
     banks = await client.get("/accounting/bank-accounts", headers=auth["headers"])
     assert banks.status_code == 200, banks.text
-    assert [b["balance"] for b in banks.json()["items"] if b["chart_account_code"] == cash] == [float(held)], held
+    assert [b["balance"] for b in banks.json()["items"] if b["chart_account_code"] == cash] == [money_text(held, base)], held
 
     # The typed door refuses an amount past the books' bound as invalid input, never a server error.
     for amount in (1e15, 1e16 + 2, 1e100):

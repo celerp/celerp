@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -590,7 +591,7 @@ async def test_pnl_shows_revenue_after_finalize(client):
         f"Expected revenue=150 but got {data['revenue']['total']}. "
         "Finalization JE may be missing ts or account 4100 not in report."
     )
-    assert data["net_profit"] > 0
+    assert Decimal(data["net_profit"]) > 0
 
 
 # ---------------------------------------------------------------------------
@@ -762,7 +763,7 @@ async def test_payment_after_deletion_gets_its_own_journal_entry(client):
     # 2026-01-25 receipt, so cash is not understated.
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
     new_lines = [l for l in ledger["lines"] if l["date"] == "2026-01-25"]
-    assert new_lines and new_lines[0]["debit"] == pytest.approx(100.0, abs=0.01)
+    assert new_lines and new_lines[0]["debit"] == "100.00"
 
 
 @pytest.mark.asyncio
@@ -804,7 +805,7 @@ async def test_payment_index_skips_legacy_minted_keys(client, session):
     # And its journal entry is real: the bank ledger shows the receipt.
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
     feb = [l for l in ledger["lines"] if l["date"] == "2026-02-01"]
-    assert feb and feb[0]["debit"] == pytest.approx(120.0, abs=0.01)
+    assert feb and feb[0]["debit"] == "120.00"
 
 
 @pytest.mark.asyncio
@@ -889,8 +890,8 @@ async def test_cn_refund_credits_the_bank(client):
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
     refund_lines = [l for l in ledger["lines"] if l["date"] == "2026-03-05"]
     assert refund_lines
-    assert refund_lines[0]["credit"] == pytest.approx(60.0, abs=0.01)
-    assert refund_lines[0]["debit"] == 0.0
+    assert refund_lines[0]["credit"] == "60.00"
+    assert refund_lines[0]["debit"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -916,8 +917,8 @@ async def test_cn_refund_void_returns_the_cash(client):
     assert r.status_code == 200, r.text
 
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
-    net = sum(l["debit"] - l["credit"] for l in ledger["lines"])
-    assert net == pytest.approx(0.0, abs=0.01)
+    net = sum(Decimal(l["debit"]) - Decimal(l["credit"]) for l in ledger["lines"])
+    assert net == 0
 
 
 @pytest.mark.asyncio
@@ -1082,7 +1083,7 @@ async def test_direct_bill_payment_reduces_ap(client):
     assert "1111" in tb, "Bank account 1111 must appear on trial balance after bill payment"
     bank = tb["1111"]
     # Paying money out: bank is credited -> total_credit > 0
-    assert bank["total_credit"] > 0, "Bank must have credit entries when paying a bill (outflow)"
+    assert Decimal(bank["total_credit"]) > 0, "Bank must have credit entries when paying a bill (outflow)"
 
 
 @pytest.mark.asyncio
@@ -1146,11 +1147,11 @@ async def test_bill_real_world_flow_blank_create_then_patch_lines(client):
     tb = (await client.get("/accounting/trial-balance", headers=h)).json()
     tb_map = {line["code"]: line for line in tb["lines"]}
     assert "6950" in tb_map, "Misc expense account 6950 must have a balance"
-    assert tb_map["6950"]["total_debit"] > 0, "6950 must have debit entries from bill finalization"
+    assert Decimal(tb_map["6950"]["total_debit"]) > 0, "6950 must have debit entries from bill finalization"
 
     # Step 6: AP must be balanced (finalize credits AP, payment would debit it)
     assert "2110" in tb_map
-    assert tb_map["2110"]["total_credit"] == pytest.approx(5885.0, abs=0.01)
+    assert tb_map["2110"]["total_credit"] == "5885.00"
 
 
 @pytest.mark.asyncio
@@ -1250,4 +1251,4 @@ async def test_a_payment_moved_up_by_an_older_deletion_is_given_back_on_the_book
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
     given_back = [line for line in ledger["lines"] if line["date"] in ("2026-01-20", "2026-01-21")]
     assert sorted((line["date"], line["credit"]) for line in given_back) == [
-        ("2026-01-20", pytest.approx(100.0)), ("2026-01-21", pytest.approx(100.0))]
+        ("2026-01-20", "100.00"), ("2026-01-21", "100.00")]

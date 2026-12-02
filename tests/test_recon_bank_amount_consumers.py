@@ -32,7 +32,7 @@ async def test_foreign_bank_balance_is_shown_in_its_own_currency(client, session
     tok, h = await admin(client)
     b = await bank(client, h, currency="EUR", opening=0)
     await fx_deposit(client, h, b, 100, 1.08, 108)
-    assert (await _listed(client, h, b["id"]))["balance"] == 100.0
+    assert (await _listed(client, h, b["id"]))["balance"] == "100.00"
     async with _ui_as(tok) as ui:
         page = (await ui.get("/settings/accounting?tab=bank-accounts")).text
     assert fmt_money(100.0, "EUR") in page and fmt_money(108.0, "EUR") not in page
@@ -90,11 +90,11 @@ async def test_movement_too_small_for_the_books_currency_is_kept_and_reconciles(
     r = await client.post(f"/docs/{inv}/refund", headers=h, json={
         "payment_index": 0, "amount": 40, "payment_date": "2026-09-12"})
     assert r.status_code == 200, r.text
-    assert (await _listed(client, h, b["id"]))["balance"] == 60.0
+    assert (await _listed(client, h, b["id"]))["balance"] == "60"
     sid = (await start(client, h, b["id"], "2026-09-30", 60)).json()["id"]
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
     entries = {e["je_id"]: e["amount"] for e in recon["unreconciled_entries"]}
-    assert sorted(entries.values()) == [-40.0, 100.0], entries
+    assert sorted(entries.values()) == ["-40", "100"], entries
     assert (await match(client, h, sid, list(entries))).status_code == 200
     await complete(client, h, sid)
 
@@ -109,7 +109,7 @@ async def test_manual_entry_too_small_for_the_books_currency_is_posted_and_shown
         "entries": [{"account": b["chart_account_code"], "debit": 100, "credit": 0, "currency": "VND", "rate": 0.000039},
                     {"account": "4100", "debit": 0, "credit": 100, "currency": "VND", "rate": 0.000039}]})
     assert r.status_code == 200, r.text
-    assert (await _listed(client, h, b["id"]))["balance"] == 100.0
+    assert (await _listed(client, h, b["id"]))["balance"] == "100"
     journal = (await client.get("/accounting/journal", headers=h)).json()
     lines = [l for e in journal["entries"] if e["memo"] == "Small deposit" for l in e["lines"]]
-    assert len(lines) == 2 and {l["debit"] for l in lines} == {0.0}, lines
+    assert len(lines) == 2 and {l["debit"] for l in lines} == {"0.00"}, lines

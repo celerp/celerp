@@ -9,6 +9,7 @@ holds is flagged for review, never corrected."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 import asyncio
 import html
 import re
@@ -469,7 +470,7 @@ async def test_books_currency_correction_and_its_undo(client, session):
     async def to(currency):
         return await client.patch(f"/accounting/bank-accounts/{b['id']}", json={"currency": currency}, headers=h)
     assert (await to("GBP")).status_code == 409
-    for target, balance in (("USD", 200.0), ("THB", None), ("USD", 200.0)):
+    for target, balance in (("USD", "200.00"), ("THB", None), ("USD", "200.00")):
         assert (await to("GBP")).status_code == 409
         r = await to(target)
         assert r.status_code == 200 and r.json()["currency"] == target and r.json()["balance"] == balance, r.text
@@ -570,8 +571,8 @@ async def test_foreign_currency_account_reconciles_in_its_own_currency(client, s
     sid = (await start(client, h, b["id"], "2026-09-30", 1850)).json()["id"]
     assert (await match(client, h, sid, [je])).status_code == 200
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["reconciled_entries"][0]["amount"] == 1850
-    assert got["book_balance"] == 1850 and got["difference"] == 0 and got["balanced"] is True
+    assert got["reconciled_entries"][0]["amount"] == "1850"
+    assert got["book_balance"] == "1850" and got["difference"] == "0" and got["balanced"] is True
     await complete(client, h, sid)
     items = (await history(client, h, b["id"])).json()["items"]
     assert items[0]["needs_review"] is False
@@ -634,7 +635,7 @@ async def test_completed_balances_and_events_are_never_rewritten(client, session
     assert (await session.execute(text(snapshot))).all() == before
     assert (await session.execute(text("SELECT count(*) FROM ledger"))).scalar() == events
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["status"] == "completed" and got["difference"] == 0 and got["needs_review"] is False
+    assert got["status"] == "completed" and Decimal(got["difference"]) == 0 and got["needs_review"] is False
 
 
 async def test_a_difference_of_one_minor_unit_offers_the_write_off(client, session):
@@ -644,7 +645,7 @@ async def test_a_difference_of_one_minor_unit_offers_the_write_off(client, sessi
     sid = (await start(client, h, b["id"], "2026-09-30", 1000.001)).json()["id"]
     assert (await match(client, h, sid, [je])).status_code == 200
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["difference"] == 0.001 and got["balanced"] is False
+    assert got["difference"] == "0.001" and got["balanced"] is False
     async with _ui_as(tok) as ui:
         page = (await ui.get(f"/accounting/reconcile/bank/{b['id']}")).text
     assert f'hx-post="/accounting/reconcile/bank/{b["id"]}/statement/{sid}/write-off"' in page

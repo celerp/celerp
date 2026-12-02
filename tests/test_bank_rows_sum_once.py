@@ -43,12 +43,12 @@ async def test_two_sub_cent_rows_read_one_cent_everywhere(client, session):
     ids = await _two_sub_cent_deposits(client, h, session, b)
     listed = next(x for x in (await client.get("/accounting/bank-accounts", headers=h)).json()["items"]
                   if x["id"] == b["id"])
-    assert listed["balance"] == 0.01
+    assert listed["balance"] == "0.01"
     sid = (await start(client, h, b["id"], "2026-09-30", 0.01)).json()["id"]
     assert (await match(client, h, sid, ids)).status_code == 200
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert recon["book_balance"] == 0.01
-    assert recon["matched_balance"] == 0.01 and recon["difference"] == 0.0, recon
+    assert recon["book_balance"] == "0.01"
+    assert recon["matched_balance"] == "0.01" and recon["difference"] == "0.00", recon
     await complete(client, h, sid)
 
 
@@ -64,5 +64,5 @@ async def test_a_completed_reconciliation_keeps_its_statement_and_names_the_diff
     for je in ids:
         await _stored_at(session, b, je, 0.004)
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert recon["statement_balance"] == 0.02
-    assert recon["matched_balance"] == 0.01 and recon["difference"] == 0.01 and recon["needs_review"], recon
+    assert recon["statement_balance"] == "0.02"
+    assert recon["matched_balance"] == "0.01" and recon["difference"] == "0.01" and recon["needs_review"], recon

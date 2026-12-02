@@ -58,7 +58,7 @@ async def test_payment_and_refund_into_a_bank_kept_in_the_invoice_currency_recon
     sid = (await start(client, h, b["id"], "2026-09-30", 60)).json()["id"]
     recon = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
     entries = {e["je_id"]: e["amount"] for e in recon["unreconciled_entries"]}
-    assert sorted(entries.values()) == [-40.0, 100.0], entries
+    assert sorted(entries.values()) == ["-40.00", "100.00"], entries
     assert (await match(client, h, recon["id"], list(entries))).status_code == 200
     await complete(client, h, recon["id"])
 

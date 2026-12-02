@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from ui.i18n import refusal_text
 from celerp.accounting_roles import period_locked_refusal
 
@@ -250,7 +251,7 @@ async def test_import_paid_invoice_creates_jes(client, session):
     # Trial balance should show data
     r = await client.get("/accounting/trial-balance", headers=_h(token))
     tb = r.json()
-    assert tb["total_debit"] > 0
+    assert Decimal(tb["total_debit"]) > 0
     assert tb["balanced"]
 
 
