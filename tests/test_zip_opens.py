@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import io
 import struct
+import sys
 import types
 import zipfile
 from pathlib import Path
@@ -40,21 +41,27 @@ DAMAGED_TAILS = {
 }
 
 # Every function that opens an uploaded zip, each behind the zip preflight, and each way an upload
-# reaches it.
+# reaches it: each way must run that function's preflight (test below), so a way refused before it
+# fails here rather than passing on the earlier refusal. Xero is not an upload way of files.py:_members:
+# a Xero snapshot is fetched by its sign-in, and an upload naming Xero is refused before any file is read.
 PREFLIGHT_CALLERS = {
     "celerp/importers/tabular.py:_xlsx_lines": ("read_table", "read_table_at_header", "workbook_lines"),
-    "celerp/importers/adapters/exports/files.py:_members": ("scan", "scan:xero", "scan:quickbooks_online"),
+    "celerp/importers/adapters/exports/files.py:_members": ("scan", "scan:quickbooks_online"),
     "celerp/importers/adapters/odoo/dump.py:__init__": ("scan:odoo",),
     "celerp/importers/adapters/sage50/book.py:_members": ("scan:sage50",),
-    "celerp/importers/adapters/express/adapter.py:_zip_files": ("scan:express",),
-    # Detection runs every adapter, so the plain scan way above probes these opens too.
-    "celerp/importers/adapters/sage50/book.py:matches": (),
-    "celerp/importers/adapters/express/adapter.py:matches": (),
+    # Detection runs every adapter, so the plain scan way reaches these too.
+    "celerp/importers/adapters/sage50/book.py:matches": ("scan",),
+    "celerp/importers/adapters/express/adapter.py:matches": ("scan", "scan:express"),
+    # No upload way: an upload reaches this open only after matches above opened the same file
+    # behind the same preflight, so a damaged directory is refused there first.
+    "celerp/importers/adapters/express/adapter.py:_zip_files": (),
     "celerp/modules/importer.py:install_from_zip": ("install_from_zip",),
     "celerp/services/company_backup.py:read_backup": ("read_backup",),
     f"{ATTACHMENTS}:bulk_attach_files": ("files/bulk",),
 }
-WAYS = [way for ways in PREFLIGHT_CALLERS.values() for way in ways]
+WAYS = list(dict.fromkeys(way for ways in PREFLIGHT_CALLERS.values() for way in ways))
+# The name each scan way uploads under: a Sage 50 backup is read by its .ptb name, whatever it holds.
+UPLOAD_NAMES = {"scan:sage50": "books.ptb"}
 
 # The zip opens that read no upload, so neither the preflight nor a damaged-zip refusal applies.
 TRUSTED_OPENS = {
@@ -151,13 +158,33 @@ async def _refusal(way: str, data: bytes, client, monkeypatch, tmp_path) -> str:
         r = await _bulk(client, data)
     else:
         monkeypatch.setattr(settings, "data_dir", tmp_path)
-        r = await scan_upload(client, data, name="books.zip", source=way.partition(":")[2] or None)
+        r = await scan_upload(client, data, name=UPLOAD_NAMES.get(way, "books.zip"),
+                              source=way.partition(":")[2] or None)
     assert r.status_code == 422, r.text
     return refusal_text(r.json()["detail"])
 
 
+def _preflighted(monkeypatch) -> set[str]:
+    """Each function (as PREFLIGHT_CALLERS names it) that runs the zip preflight from now on."""
+    from celerp.importers import tabular
+
+    fits, callers = tabular.zip_directory_fits, set()
+
+    def spy(file):
+        code = sys._getframe(1).f_code
+        callers.add(f"{Path(code.co_filename).resolve().relative_to(ROOT).as_posix()}:{code.co_name}")
+        return fits(file)
+
+    for module in list(sys.modules.values()):
+        if getattr(module, "zip_directory_fits", None) is fits:
+            monkeypatch.setattr(module, "zip_directory_fits", spy)
+    return callers
+
+
 def _unreadable(way: str) -> tuple[str, ...]:
     """What `way` says of a zip it cannot read, as main says it."""
+    if way == "scan:sage50":
+        return ("books.ptb cannot be read.",)
     if way.startswith("scan"):
         return ('Celerp cannot read "books.zip" yet.',) if way == "scan" else ('"books.zip" is not a',)
     return {"install_from_zip": (t("module_import.not_zip"),),
@@ -173,6 +200,16 @@ async def test_a_zip_whose_end_records_do_not_parse_is_refused_as_unreadable(cli
     attachment zip read such a file as zipfile does: unreadable, never a server error."""
     message = await _refusal(way, DAMAGED_TAILS[tail], client, monkeypatch, tmp_path)
     assert message.startswith(_unreadable(way)), message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("where", "way"), [(where, way) for where, ways in PREFLIGHT_CALLERS.items() for way in ways])
+async def test_each_way_runs_the_preflight_of_the_open_it_is_listed_for(client, monkeypatch, tmp_path, where, way):
+    """A way refused before the open's preflight probes nothing there, so it fails here instead of
+    passing the damaged-zip test above on the earlier refusal."""
+    preflighted = _preflighted(monkeypatch)
+    message = await _refusal(way, DAMAGED_TAILS["directory_of_300_mib_after_a_body"], client, monkeypatch, tmp_path)
+    assert where in preflighted, f"{way} never reached the preflight of {where}: {message}"
 
 
 def _damaged_member(name: str, damage: str) -> bytes:
