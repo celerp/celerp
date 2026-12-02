@@ -109,13 +109,13 @@ async def test_doc_summary_follows_contact_and_search_filters(client):
     await _invoice(client, tok, 7, contact_id="c:2", contact_name="Bob")
 
     everything = (await client.get("/docs/summary?doc_type=invoice", headers=_h(tok))).json()
-    assert everything["draft_total"] == 49, everything
+    assert everything["draft_total"] == "49.00", everything
 
     by_contact = (await client.get("/docs/summary?doc_type=invoice&contact_id=c:2", headers=_h(tok))).json()
-    assert by_contact["draft_total"] == 7, by_contact
+    assert by_contact["draft_total"] == "7.00", by_contact
 
     by_search = (await client.get("/docs/summary?doc_type=invoice&q=alice", headers=_h(tok))).json()
-    assert by_search["draft_total"] == 42, by_search
+    assert by_search["draft_total"] == "42.00", by_search
 
 
 @pytest.mark.asyncio
@@ -354,8 +354,8 @@ async def test_doc_summary_totals_are_in_the_company_currency(client, session):
     r = await client.get("/docs/summary", headers=_h(tok))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ar_total"] == 127.0
-    assert body["ar_outstanding"] == 127.0
+    assert body["ar_total"] == "127.00"
+    assert body["ar_outstanding"] == "127.00"
     assert body["unvalued_count"] == 1
     assert body["invoice_unvalued_count"] == 1
     assert body["invoice_count"] == 4
@@ -372,7 +372,7 @@ async def test_doc_summary_counts_a_text_amount_as_unvalued(client, session):
 
     r = await client.get("/docs/summary", headers=_h(tok))
     assert r.status_code == 200, r.text
-    assert r.json()["ar_total"] == 5.0
+    assert r.json()["ar_total"] == "5.00"
     assert r.json()["unvalued_count"] == 1
 
 

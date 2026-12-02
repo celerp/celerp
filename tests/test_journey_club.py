@@ -178,7 +178,7 @@ async def test_e2e1_spending_release_transfer_year_close_and_donor_statement(cli
 
     spent = await _paid_bill(client, auth, "Library shelving", 200.0, None)
     items = (await client.get("/accounting/funds/release-spending", headers=h)).json()["items"]
-    assert [(i["je_id"], i["left"]) for i in items] == [(spent, 200)]
+    assert [(i["je_id"], i["left"]) for i in items] == [(spent, "200.00")]
     backing = [{"je_id": spent, "line_index": items[0]["line_index"], "amount": "200"}]
     r = await _fund_post(client, auth, "release", fund=f["R"], to_fund=None, backing=backing)
     assert r.status_code == 200, r.text
