@@ -304,6 +304,8 @@ async def test_xero_limits_pause_the_fetch_and_stop_ends_it(real_engine, real_cl
 
 @pytest.mark.parametrize("door, answer, shown", [
     ("Xero 403", httpx.Response(403, json={"Title": "Forbidden"}), "migration.xero_read_refused"),
+    ("list past the relay's size limit", httpx.Response(413, json={"detail": "Xero sent more data than expected."}),
+     "migration.xero_read_too_large"),
     ("200 without its list", httpx.Response(200, json={"Status": "OK"}), "migration.xero_read_unusable"),
     ("200 that is not JSON", httpx.Response(200, content=b"<html>busy</html>"), "migration.xero_read_unusable"),
 ])
