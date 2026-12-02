@@ -6,39 +6,16 @@ a module whose pack tags or minimum pack version the applied pack does not meet 
 install, and at start its entries are not read and governed issue is refused."""
 from __future__ import annotations
 
-import io
-import zipfile
 from pathlib import Path
 from typing import get_args
 
 import pytest
 
 from l10n_b_support import zz_company
+from l10n_c_support import module_dir, module_zip  # noqa: F401 (fixture)
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 
 GOVERNED_KINDS = ("authority_transport", "fiscal_fixtures", "record_chain", "submission_kinds")
-
-
-def _module_zip(manifest_extra: str) -> bytes:
-    """The zzPH fixture module, renamed as a module of the user's own, as a zip whose manifest
-    gains ``manifest_extra`` keys."""
-    buf = io.BytesIO()
-    root = MODULES / "celerp_l10n_zzph"
-    with zipfile.ZipFile(buf, "w") as zf:
-        for path in root.glob("*.py"):
-            text = path.read_text()
-            if path.name == "__init__.py":
-                text = text.replace('"version": "0.1.0",', '"version": "0.1.0",\n    ' + manifest_extra, 1)
-            zf.writestr(f"zzph_compliance/{path.name}", text.replace("celerp_l10n_zzph", "zzph_compliance"))
-    return buf.getvalue()
-
-
-@pytest.fixture()
-def module_dir(tmp_path, monkeypatch):
-    d = tmp_path / "modules"
-    d.mkdir()
-    monkeypatch.setenv("MODULE_DIR", str(d))
-    return d
 
 
 def test_compliance_slots_open_to_non_first_party(zz_modules):
@@ -77,7 +54,7 @@ def test_module_pack_tag_mismatch_installs_refused(module_dir):
     notice = "This module needs pack tags or version"
     for extra in ('"pack_tags": ["zz-not-in-any-pack"],', '"min_pack_version": "99.0",'):
         with pytest.raises(ModuleImportError) as refused:
-            install_from_zip(_module_zip(extra))
+            install_from_zip(module_zip(extra))
         assert notice in str(refused.value)
         assert not (module_dir / "zzph_compliance").exists()
     cases = {
@@ -91,7 +68,7 @@ def test_module_pack_tag_mismatch_installs_refused(module_dir):
     }
     for key, extra in cases.items():
         with pytest.raises(ModuleImportError) as refused:
-            install_from_zip(_module_zip(extra))
+            install_from_zip(module_zip(extra))
         assert key in str(refused.value), (key, str(refused.value))
 
 

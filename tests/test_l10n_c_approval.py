@@ -1,0 +1,299 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""The approved baseline and the fiscal check: approval records pin the running module per
+taxpayer; an app update whose regulated outputs differ, or whose check cannot compare, is held
+before the database changes; a newer compliance module is stored as a candidate until every
+approved taxpayer authorizes it; a fixture digest changed at start blocks governed issue."""
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+import time
+import zipfile
+from datetime import datetime, timezone
+
+import pytest
+
+from l10n_b_support import ui, zz_company
+from l10n_c_support import (  # noqa: F401 (fixtures)
+    data_dir, governed, module_dir, module_zip, obliged, record,
+)
+from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
+from tax_money_support import doc, finalized, line, ok
+from test_update_service import FakeSteps, _staged, cfg_dir  # noqa: F401 (fixture)
+
+from celerp.services import update
+
+HELD = "Held by the fiscal check"
+WAITING = "Installed, waiting for approval"
+
+
+def _digests(fixtures: list[dict]) -> dict:
+    return {f["name"]: f["expected_digest"] for f in fixtures}
+
+
+class GateSteps(FakeSteps):
+    """Fake update steps whose fiscal check answers ``answer``, or raises it when it is an
+    exception."""
+
+    def __init__(self, answer):
+        super().__init__()
+        self.answer = answer
+
+    def fiscal_gate(self, target):
+        self._do("fiscal_gate")
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+async def test_approval_records(client, session, monkeypatch, data_dir):
+    """[S9] [V7] [X16] Register approved baseline writes an approval row equal to the running
+    install's build, module, version and digests; other kinds append, newest first; a later
+    approval supersedes; each V7 case is refused naming its key; a raising submission_kinds
+    shows the S9 message and records no classification."""
+    from celerp.compliance import records
+
+    import celerp_l10n_zzph.compliance as zzph
+
+    for _ in admit(monkeypatch, "celerp_l10n_zzph"):
+        auth = await zz_company(client, session, "zzPH")
+        await obliged(client, auth)
+        empty = await ui(auth, "GET", "/settings/tax-compliance/approval")
+        assert empty.status_code == 200 and "No module version has been checked yet" in empty.text
+        assert ok(await client.get("/compliance/records", headers=auth["headers"])) == []
+
+        first = ok(await record(client, auth, "approval", reference="AUTH-1"))
+        running = await records.baseline(session, auth["company_id"])
+        assert first["body"] == running
+        assert running["module"] == "celerp_l10n_zzph" and running["module_version"] == "0.1.0"
+        assert running["baseline_digests"] == _digests(zzph.fixtures())
+        assert running["app_build"] == update.installed_version()
+        assert set(running) == {"app_build", "module", "module_version", "module_digest", "config_digest",
+                                "dependency_digests", "baseline_digests"}
+
+        ok(await record(client, auth, "submission", module_version="0.1.0",
+                        body={"key": "cas_notification", "state": "required"}))
+        ok(await record(client, auth, "approval", reference="AUTH-2"))
+        rows = ok(await client.get("/compliance/records", headers=auth["headers"]))
+        assert [r["kind"] for r in rows] == ["approval", "submission", "approval"]
+        assert (await records.approved(session, auth["company_id"]))["reference"] == "AUTH-2"
+        page = await ui(auth, "GET", "/settings/tax-compliance/approval")
+        assert page.text.index("AUTH-2") < page.text.index("AUTH-1")
+
+        for fields, key in (
+            ({"kind": "promotion"}, "kind"),
+            ({"kind": "approval"}, "reference"),
+            ({"kind": "approval", "reference": "AUTH-3", "body": {"module_version": "9.9.9"}}, "body"),
+            ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "minor"}}, "classification"),
+            ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "reapproved"}}, "reference"),
+            ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "non_material"}}, "module_version"),
+            ({"kind": "submission", "module_version": "0.1.0", "body": {"key": "cas_notification", "state": "done"}}, "state"),
+            ({"kind": "authorization", "module_version": "0.2.0", "reference": "AUTH-4"}, "module_version"),
+        ):
+            kind = fields.pop("kind")
+            r = await record(client, auth, kind, **fields)
+            assert r.status_code == 422, (key, r.text)
+            assert r.json()["detail"]["params"]["field"] == key
+
+        monkeypatch.setattr(zzph, "DIGEST_SALT", "changed at start")
+        from celerp.compliance import gate
+        monkeypatch.setattr(gate, "STARTUP", gate.startup_check())
+        refused = await record(client, auth, "approval", reference="AUTH-5")
+        assert refused.status_code == 409, refused.text
+
+    for _ in admit(monkeypatch, "celerp_l10n_zzph",
+                   handlers={("submission_kinds", "zzPH"): "broken_handlers:raising"}):
+        page = await ui(auth, "GET", "/settings/tax-compliance/approval")
+        assert "The compliance module celerp_l10n_zzph could not list its submissions" in page.text
+        r = await record(client, auth, "classification", module_version="0.1.0", reference="AUTH-6",
+                         body={"classification": "reapproved"})
+        assert r.status_code == 409
+        assert not [x for x in await records.rows(session, auth["company_id"]) if x.kind == "classification"]
+
+
+async def test_update_held_when_regulated_outputs_differ(client, session, zz_modules, data_dir, cfg_dir, monkeypatch):
+    """[S8] [X11] A candidate with a differing output digest, or a check that crashes or times
+    out, ends FAILED fiscal_held before migrate; the old install runs on; the card names the
+    taxpayer, the differences and the next step; the database is untouched; a patch release is
+    held the same way."""
+    from celerp.compliance import gate, records
+
+    import celerp_l10n_zzph.compliance as zzph
+
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH")
+    name = ok(await client.get("/companies/me", headers=auth["headers"]))["name"]
+    monkeypatch.setattr(zzph, "DIGEST_SALT", "second build")
+    held = await gate.evaluate(session, {"celerp_l10n_zzph": zzph.fixtures()})
+    assert held["held"] is True and held["taxpayers"] == [name]
+    assert held["differences"] == ["book", "invoice", "journal", "return"]
+    evidence = [r for r in await records.rows(session, auth["company_id"]) if r.kind == "evidence"]
+    assert len(evidence) == 1 and json.loads(evidence[0].body)["differences"] == held["differences"]
+    unknown = await gate.evaluate(session, {"celerp_l10n_zzph": RuntimeError("fixtures crashed")})
+    assert unknown["held"] is True and unknown["differences"] == ["could not compare"]
+
+    assert "fiscal_held" in update.REASON_CODES
+    assert update.GATE_TIMEOUT_SECONDS == 600
+    for target, answer in (("1.1.0", held),
+                           ("1.1.1", RuntimeError("gate crashed")),
+                           ("1.0.1", subprocess.TimeoutExpired("gate", 600))):
+        steps = GateSteps(answer)
+        result, children = update.run_update(target, steps)
+        assert steps.calls == ["dump", "stage", "fiscal_gate"], target
+        assert children == () and _staged() == []
+        assert result["outcome"] == update.FAILED and result["reason"] == "fiscal_held"
+        card = update.status(owner=True)["last_result"]
+        assert card["reason"] == "fiscal_held" and card["next_step"]
+        if answer is held:
+            assert card["taxpayers"] == [name] and card["differences"] == held["differences"]
+        else:
+            assert card["differences"] == ["could not compare"]
+    assert update.installed_version() == "1.0.0"
+    assert HELD.lower() in update.reason_text("fiscal_held").lower()
+
+
+async def test_update_activates_when_outputs_identical(client, session, zz_modules, data_dir, cfg_dir):
+    """[S8] Identical outputs let the update through and record the evidence row; no
+    classification is recorded by that."""
+    from celerp.compliance import gate, records
+
+    import celerp_l10n_zzph.compliance as zzph
+
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH")
+    answer = await gate.evaluate(session, {"celerp_l10n_zzph": zzph.fixtures()})
+    assert answer["held"] is False and answer["differences"] == []
+    kinds = [r.kind for r in await records.rows(session, auth["company_id"])]
+    assert kinds.count("evidence") == 1 and "classification" not in kinds
+
+    steps = GateSteps(answer)
+    result, children = update.run_update("1.1.0", steps)
+    assert steps.calls == ["dump", "stage", "fiscal_gate", "migrate", "verify"]
+    assert result["outcome"] == update.OK and children == ("api", "ui")
+
+
+async def test_auto_update_refused_with_approval(client, session, zz_modules, data_dir, cfg_dir, monkeypatch):
+    """[S8] auto_update_tick skips while any approval exists: never applied automatically."""
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH", authorize=False)
+    monkeypatch.setattr(update, "auto_enabled", lambda: True)
+    monkeypatch.setattr(update, "in_install_window", lambda now, tz: True)
+    monkeypatch.setattr(update, "request_available", lambda automatic=False: "1.1.0")
+    restarts: list = []
+    target = await update.auto_update_tick(session, datetime.now(timezone.utc), lambda: restarts.append(1))
+    assert target is None and restarts == []
+
+
+def _installed_version(path) -> str:
+    from celerp.modules.loader import read_manifest
+    return str(read_manifest(path)["version"])
+
+
+async def test_module_update_staged_until_approved(client, session, monkeypatch, module_dir, data_dir):
+    """[S7] [S9] [V7] [X17] Each install path lands a newer version as a candidate kept past a
+    restart and 15 minutes; the same or an older version is refused; with no approval it
+    activates at once with the restart badge. With an approval a newer zzPH is stored, not
+    running; Modules names the taxpayers not yet authorized; the pinned version keeps issuing
+    until the last authorization activates it; a fault in the second rename restores the
+    previous copy."""
+    from celerp.modules import importer, marketplace_stage
+    from celerp.modules.importer import ModuleImportError, install_from_folder, install_from_zip
+
+    own = module_dir / "zzph_compliance"
+    candidates = data_dir / "module_candidates"
+    assert install_from_zip(module_zip(version="0.1.0"))["version"] == "0.1.0"
+    for version in ("0.1.0", "0.0.9"):
+        with pytest.raises(ModuleImportError):
+            install_from_zip(module_zip(version=version))
+        src = data_dir / f"src-{version}"
+        zipfile.ZipFile(io.BytesIO(module_zip(version=version))).extractall(src)
+        with pytest.raises(ModuleImportError):
+            install_from_folder(src / "zzph_compliance")
+        assert _installed_version(own) == "0.1.0"
+    info = install_from_zip(module_zip(version="0.2.0"))
+    assert info["activated"] is True and info["restart"] is True
+    assert _installed_version(own) == "0.2.0" and not (candidates / "zzph_compliance").exists()
+
+    # A fault in the second rename puts the installed copy back.
+    real_replace = importer.os.replace
+
+    def failing(src, dst):
+        if str(src).startswith(str(candidates)):
+            raise OSError("disk went away")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(importer.os, "replace", failing)
+    with pytest.raises(ModuleImportError) as fault:
+        install_from_zip(module_zip(version="0.3.0"))
+    assert str(module_dir) in str(fault.value) or str(candidates) in str(fault.value)
+    monkeypatch.setattr(importer.os, "replace", real_replace)
+    assert _installed_version(own) == "0.2.0" and not (module_dir / ".zzph_compliance.previous").exists()
+    # A start finding the previous copy and no installed one restores it.
+    real_replace(own, module_dir / ".zzph_compliance.previous")
+    importer.recover_candidates()
+    assert _installed_version(own) == "0.2.0"
+
+    # With an approval the official zzPH module waits as a candidate.
+    shutil.copytree(MODULES / "celerp_l10n_zzph", module_dir / "celerp_l10n_zzph",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for _ in admit(monkeypatch, "celerp_l10n_zzph", "celerp_l10n_zzes"):
+        auth = await zz_company(client, session, "zzPH")
+        await governed(client, auth, "zzPH")
+        name = ok(await client.get("/companies/me", headers=auth["headers"]))["name"]
+        info = install_from_zip(module_zip(version="0.2.0", name="celerp_l10n_zzph"), official=True)
+        assert info["activated"] is False
+        assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.1.0"
+        assert _installed_version(candidates / "celerp_l10n_zzph") == "0.2.0"
+        # Kept past a restart and past the stage expiry.
+        now = time.time()
+        monkeypatch.setattr(marketplace_stage.time, "time", lambda: now + marketplace_stage.TTL_SECONDS + 60)
+        marketplace_stage._sweep_expired()
+        importer.recover_candidates()
+        assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
+        page = await ui(auth, "GET", "/settings/modules")
+        assert WAITING in page.text and name in page.text and "/settings/tax-compliance/approval" in page.text
+        # The pinned version keeps issuing.
+        es = await zz_company(client, session, "zzES")
+        es_doc = await doc(client, es, "invoice", [line(50.0)])
+        assert (await finalized(client, es, es_doc))["status"] == "final"
+
+        early = await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7")
+        assert early.status_code == 422 and early.json()["detail"]["params"]["field"] == "classification"
+        ok(await record(client, auth, "classification", module_version="0.2.0",
+                        body={"classification": "non_material"}))
+        for kind in ("cas_notification", "pti_amendment", "eis_retesting"):
+            ok(await record(client, auth, "submission", module_version="0.2.0",
+                            body={"key": kind, "state": "not_required"}))
+        assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
+        ok(await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7"))
+        assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.2.0"
+        assert importer.candidates() == {}
+
+
+async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
+    """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
+    ungoverned issue continues."""
+    from celerp.compliance import gate
+
+    import celerp_l10n_zzph.compliance as zzph
+
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH")
+    plain = await zz_company(client, session, "zzPH")
+    monkeypatch.setattr(zzph, "DIGEST_SALT", "changed at start")
+    monkeypatch.setattr(gate, "STARTUP", gate.startup_check())
+    assert gate.STARTUP
+
+    doc_id = await doc(client, auth, "invoice", [line(100.0)])
+    r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"], json={})
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["params"]["reason"] == "startup_check" and "/settings/tax-compliance" in detail["params"]["next_step"]
+    s1 = await ui(auth, "GET", "/settings/tax-compliance")
+    assert detail["params"]["next_step"] in s1.text or "fiscal check" in s1.text.lower()
+
+    other = await doc(client, plain, "invoice", [line(100.0)])
+    assert (await finalized(client, plain, other))["status"] == "final"
