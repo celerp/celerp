@@ -26,6 +26,7 @@ from celerp.connectors.base import (
     entity_allowed,
     waits_message,
 )
+from celerp.connectors.execution import AdmissionBusy, ExecutionBusy, ExecutionError, ExecutionRefused, LeaseLost
 from celerp.connectors.first_sync import orders_start
 from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 from celerp.modules.boundary import ModuleBusy, ModuleRefused
@@ -44,7 +45,6 @@ _EXECUTION_REFUSAL_KEYS = {"direction_off": "connectors.fail_direction", "relay_
 def stop_reason(connector: ConnectorBase, exc: BaseException) -> str:
     """What a person reads about connector work that *exc* refused or stopped, with
     what to do next."""
-    from celerp.connectors.execution import AdmissionBusy, ExecutionBusy, ExecutionError, ExecutionRefused, LeaseLost
     from ui.i18n import t
 
     service = connector.display_name
@@ -55,10 +55,16 @@ def stop_reason(connector: ConnectorBase, exc: BaseException) -> str:
     if isinstance(exc, (ExecutionBusy, AdmissionBusy)):
         return t("connectors.fail_busy")
     if isinstance(exc, ExecutionRefused):
-        return exc.detail or t(_EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"),
-                               service=service)
-    key = "connectors.sync_stopped" if isinstance(exc, ExecutionError) else "error.connector_sync_error"
-    return t(key, service=service, detail=str(exc) or type(exc).__name__)
+        return _refusal_reason(exc, service)
+    return t("connectors.sync_stopped" if isinstance(exc, ExecutionError) else "error.connector_sync_error",
+             service=service, detail=str(exc) or type(exc).__name__)
+
+
+def _refusal_reason(exc: ExecutionRefused, service: str) -> str:
+    """Why the connection refused the work: the text the refusal carries, else its reason's."""
+    from ui.i18n import t
+
+    return exc.detail or t(_EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"), service=service)
 
 
 def implements(connector: ConnectorBase, entity: str) -> bool:

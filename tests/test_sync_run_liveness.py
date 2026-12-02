@@ -206,3 +206,17 @@ def test_the_guard_flags_a_second_ending_writer(tmp_path):
         "    session.add(SyncRun(status='failed'))\n"
         "    await session.execute(sa.text('UPDATE sync_runs SET finished_at = now()'))\n")
     assert len(run_row_writers([("celerp/mutant.py", mutant)])) == 3
+
+
+def test_a_refused_execution_says_the_refusal_not_the_generic_stop():
+    """A refusal reads as its own reason, or the text it carries; any other stop of the
+    execution reads as the generic one."""
+    from types import SimpleNamespace
+
+    from celerp.connectors.execution import ExecutionError, ExecutionRefused
+    from celerp.connectors.sync_runner import stop_reason
+
+    shop_ = SimpleNamespace(display_name="Shop")
+    assert stop_reason(shop_, ExecutionRefused("not_connected")) == t("error.connector_not_connected", service="Shop")
+    assert stop_reason(shop_, ExecutionRefused("store_changed", "Another store")) == "Another store"
+    assert stop_reason(shop_, ExecutionError("boom")) == t("connectors.sync_stopped", service="Shop", detail="boom")
