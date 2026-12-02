@@ -1029,15 +1029,15 @@ async def test_first_party_module_claims_its_projection_prefix_first(
 
 
 def test_kernel_projection_prefixes_cover_the_core_folded_modules():
-    """Core handles the system events and every prefix a core-folded module
-    declares; admission claims all of them before any module."""
+    """Core handles the system and tax return events and every prefix a
+    core-folded module declares; admission claims all of them before any module."""
     default_modules = Path(loader.__file__).parents[2] / "default_modules"
     folded = [default_modules / name for name in loader.CORE_FOLDED]
     declared = {item["prefix"] for path in folded if path.is_dir()
                 for item in (loader.read_manifest(path).get("slots") or {}).get(
                     "projection_handler", [])}
     assert "mp." in declared
-    assert slots.KERNEL_PROJECTION_PREFIXES == {"sys."} | declared
+    assert slots.KERNEL_PROJECTION_PREFIXES == {"sys.", "tax_return."} | declared
 
 
 def _official_zip(name: str, files: dict[str, str] | None = None) -> bytes:

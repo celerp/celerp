@@ -1,0 +1,135 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Tax returns (``celerp.compliance.returns``): list, read, prepare, classify or exclude lines,
+export, file and amend a return the company's compliance module defines."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from celerp.compliance import returns
+from celerp.db import get_session
+from celerp.downloads import content_disposition
+from celerp.models.company import Company
+from celerp.services.auth import get_current_company_id, get_current_user
+from celerp.services.business_time import business_today
+from celerp.services.company_lock import locked_company
+from celerp.services.permissions import require_permission
+from ui.i18n import t
+
+router = APIRouter(prefix="/tax-returns", tags=["tax returns"], dependencies=[Depends(get_current_user)])
+_READ = {"x-celerp-agent": True}
+_RETURN = "/{rtype}/{period}"
+
+
+class Digest(BaseModel):
+    digest: str = Field(min_length=1, max_length=128)
+
+
+class Amend(Digest):
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class LineRef(Digest):
+    doc_id: str = Field(min_length=1, max_length=200)
+    line_index: int = Field(ge=0, le=100000)
+
+
+class Classify(LineRef):
+    code_id: str | None = Field(default=None, max_length=200)
+
+
+class Exclude(LineRef):
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+async def _company(session: AsyncSession, company_id, *, lock: bool = False):
+    company = await (locked_company(session, company_id) if lock else session.get(Company, company_id))
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    return company
+
+
+@router.get("", openapi_extra=_READ, summary="List the tax return types the company's compliance module gives and the returns prepared or filed, newest period first.")
+async def list_returns(type: str | None = None, status: str | None = None, period: str | None = None,
+                       company_id=Depends(get_current_company_id),
+                       _: None = require_permission("manage_accounting"),
+                       session: AsyncSession = Depends(get_session)) -> dict:
+    return await returns.listing(session, await _company(session, company_id), type, status, period)
+
+
+@router.get("/{rtype}/periods", openapi_extra=_READ, summary="List the periods of a tax return type, newest first, as the compliance module's calendar gives them.")
+async def list_periods(rtype: str, company_id=Depends(get_current_company_id),
+                       _: None = require_permission("manage_accounting"),
+                       session: AsyncSession = Depends(get_session)) -> dict:
+    settings = dict((await _company(session, company_id)).settings or {})
+    return {"periods": returns.periods(settings, rtype, business_today(settings.get("timezone")))}
+
+
+@router.get(_RETURN, openapi_extra=_READ, summary="Show a tax return's boxes, unclassified and excluded lines, missing certificates and reconciliation, or one box's lines.")
+async def get_return(rtype: str, period: str, box: str | None = None, company_id=Depends(get_current_company_id),
+                     _: None = require_permission("manage_accounting"),
+                     session: AsyncSession = Depends(get_session)) -> dict:
+    return await returns.read(session, await _company(session, company_id), rtype, period, box)
+
+
+@router.post(_RETURN + "/prepare", openapi_extra={"x-celerp-agent": True}, summary="Prepare a tax return: sum the period's issued documents into its boxes and record the figures.")
+async def prepare(rtype: str, period: str, company_id=Depends(get_current_company_id), user=Depends(get_current_user),
+                  _: None = require_permission("manage_accounting"),
+                  session: AsyncSession = Depends(get_session)) -> dict:
+    return await returns.prepare(session, await _company(session, company_id, lock=True), user.id, rtype, period)
+
+
+@router.post(_RETURN + "/export", openapi_extra={"x-celerp-agent": True}, summary="Download a tax return in the file format the compliance module writes for the authority.")
+async def export(rtype: str, period: str, company_id=Depends(get_current_company_id),
+                 _: None = require_permission("manage_accounting"),
+                 session: AsyncSession = Depends(get_session)) -> Response:
+    content, media_type = await returns.export(session, await _company(session, company_id), rtype, period)
+    suffix = {"application/json": "json", "application/xml": "xml", "text/csv": "csv",
+              "application/pdf": "pdf"}.get(media_type.split(";")[0], "bin")
+    return Response(content=content, media_type=media_type,
+                    headers={"Content-Disposition": content_disposition("attachment", f"{rtype}-{period}.{suffix}")})
+
+
+@router.post(_RETURN + "/file", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-confirm": True}, summary="File a prepared tax return: record its figures as submitted and lock the books through the period end. Filing cannot be undone; correct it with an amendment.")
+async def file(rtype: str, period: str, payload: Digest, company_id=Depends(get_current_company_id),
+               user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+               session: AsyncSession = Depends(get_session)) -> dict:
+    return await returns.file(session, await _company(session, company_id, lock=True), user.id, rtype, period,
+                              payload.digest)
+
+
+@router.post(_RETURN + "/amend", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-confirm": True}, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
+async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_current_company_id),
+                user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                session: AsyncSession = Depends(get_session)) -> dict:
+    return await returns.amend(session, await _company(session, company_id, lock=True), user.id, rtype, period,
+                               payload.reason, payload.digest)
+
+
+async def _mark(session, company_id, user, rtype, period, action, payload: LineRef, **extra) -> dict:
+    return await returns.mark(session, await _company(session, company_id, lock=True), user.id, rtype, period,
+                              action, payload.doc_id, payload.line_index, payload.digest, **extra)
+
+
+@router.post(_RETURN + "/lines/classify", openapi_extra={"x-celerp-agent": True}, summary="Classify an unclassified line of a tax return with a tax code; the document itself is not changed.")
+async def classify(rtype: str, period: str, payload: Classify, company_id=Depends(get_current_company_id),
+                   user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                   session: AsyncSession = Depends(get_session)) -> dict:
+    return await _mark(session, company_id, user, rtype, period, "classify", payload, code_id=payload.code_id)
+
+
+@router.post(_RETURN + "/lines/exclude", openapi_extra={"x-celerp-agent": True}, summary="Leave an unclassified line out of a tax return, with the reason; the document itself is not changed.")
+async def exclude(rtype: str, period: str, payload: Exclude, company_id=Depends(get_current_company_id),
+                  user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                  session: AsyncSession = Depends(get_session)) -> dict:
+    return await _mark(session, company_id, user, rtype, period, "exclude", payload, reason=payload.reason)
+
+
+@router.post(_RETURN + "/lines/unmark", openapi_extra={"x-celerp-agent": True}, summary="Undo the classification or exclusion of a tax return line before the return is filed.")
+async def unmark(rtype: str, period: str, payload: LineRef, company_id=Depends(get_current_company_id),
+                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                 session: AsyncSession = Depends(get_session)) -> dict:
+    return await _mark(session, company_id, user, rtype, period, "unmark", payload)

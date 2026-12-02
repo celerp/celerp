@@ -1504,6 +1504,57 @@ class SysLocalizationApplied(BaseModel):
     kept: list[dict]
 
 
+# Tax returns (celerp/compliance/returns.py): every event carries ``date``, the business day it
+# was recorded, which the period lock is checked against.
+class TaxReturnPrepared(BaseModel):
+    type: str
+    period: str
+    start: str
+    end: str
+    digest: str
+    boxes: list[dict]
+    module: str | None
+    module_name: str | None
+    date: str
+
+
+class TaxReturnFiled(BaseModel):
+    boxes: list[dict]
+    digest: str
+    module: str | None
+    module_name: str | None
+    module_version: str
+    date: str
+
+
+class TaxReturnAmended(BaseModel):
+    reason: str
+    boxes: list[dict]
+    digest: str
+    date: str
+
+
+class TaxReturnLineClassified(BaseModel):
+    doc_id: str
+    line_index: int
+    code_id: str
+    report_tags: list[str]
+    date: str
+
+
+class TaxReturnLineExcluded(BaseModel):
+    doc_id: str
+    line_index: int
+    reason: str
+    date: str
+
+
+class TaxReturnLineUnmarked(BaseModel):
+    doc_id: str
+    line_index: int
+    date: str
+
+
 # Subscription schemas - open/permissive since subscription data is user-defined
 class SubCreated(BaseModel):
     model_config = {"extra": "allow"}
@@ -1844,6 +1895,12 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "sys.older_stock.placed": SysOlderStockPlaced,
     "sys.older_stock.corrected": SysOlderStockCorrected,
     "sys.localization.applied": SysLocalizationApplied,
+    "tax_return.prepared": TaxReturnPrepared,
+    "tax_return.filed": TaxReturnFiled,
+    "tax_return.amended": TaxReturnAmended,
+    "tax_return.line_classified": TaxReturnLineClassified,
+    "tax_return.line_excluded": TaxReturnLineExcluded,
+    "tax_return.line_unmarked": TaxReturnLineUnmarked,
 
     # Lists
     "list.created": ListCreated,

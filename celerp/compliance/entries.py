@@ -56,7 +56,8 @@ def module_name(kind: str, key: str) -> str | None:
     return owner[1] if owner else None
 
 
-def _version(module: str) -> str:
+def module_version(module: str) -> str:
+    """The loaded version of ``module``, or an empty string."""
     from celerp.modules.loader import loaded_modules
 
     return next((str(m.get("version", "")) for m in loaded_modules() if m.get("name") == module), "")
@@ -78,5 +79,5 @@ def ask(kind: str, key: str, settings: dict | None, method: str | None, *args):
         return answer
     module = SLOT.module_of(kind, key)[0]
     _log.warning("Tax compliance %s %r (%s) from %s %s failed: %s",
-                 kind, key, method or "handler", module, _version(module), failure)
+                 kind, key, method or "handler", module, module_version(module), failure)
     return NOT_CHECKED

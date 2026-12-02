@@ -104,5 +104,5 @@ async def test_permissions_b_path_ids_refused(client, session, zz_modules):
     order = await doc(client, auth, "purchase_order", [line(100.0)])
     for fmt in ("ubl", "cii"):
         _status(await client.get(f"/docs/{draft}/{fmt}", headers=h), 409, "Issue the invoice first")
-        _status(await client.get(f"/docs/{order}/{fmt}", headers=h), 409, "purchase")
+        _status(await client.get(f"/docs/{order}/{fmt}", headers=h), 409, "Purchase Order")
 

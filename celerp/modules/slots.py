@@ -220,8 +220,8 @@ FIRST_PARTY_SLOTS = frozenset({"inventory_in_production", "demo_records", "backg
                                "periodic_operation", "on_company_restored", "on_company_module_enabled"})
 
 # projection_handler prefixes core handles itself: system events (registered at
-# startup, celerp.main) and the core-folded connectors' declared prefixes.
-KERNEL_PROJECTION_PREFIXES = frozenset({"sys.", "mp.", "shop.sync."})
+# startup, celerp.main), tax returns and the core-folded connectors' declared prefixes.
+KERNEL_PROJECTION_PREFIXES = frozenset({"sys.", "tax_return.", "mp.", "shop.sync."})
 
 
 def projection_prefixes_overlap(a: str, b: str) -> bool:

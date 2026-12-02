@@ -147,6 +147,28 @@ async def settle(session, company_id, user_id, doc_ids, day: str | None) -> None
             await _post(session, company_id, user_id, doc_id, state, MOVE, moves, day)
 
 
+async def share_due_in(session, company_id, settings: dict, doc_id: str, state: dict, days: tuple[str, str]) -> Decimal:
+    """The share of a document's cash-basis tax that fell due from the first to the last ISO day
+    of ``days``: what its settle and cut-off entries dated then moved off the pending role, over
+    what its issue put there (a move undone by a later settle counts against its own day)."""
+    from celerp.services.ledger_rows import entry_rows
+    pending = _roles(state)[0].value
+    prefix = f"je:auto:{doc_id}:"
+    issued = moved = Decimal(0)
+    for row in (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+            Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all():
+        family = row.entity_id[len(prefix):].split(":")[0]
+        for _, entry, day in entry_rows(row.entity_id, row.state):
+            net = sum((to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+                       for e in entry.get("entries") or [] if pending in line_roles(settings, e)), Decimal(0))
+            if family not in (MOVE, CUTOFF):
+                issued += net
+            elif days[0] <= day <= days[1]:
+                moved += net
+    return moved / -issued if issued else Decimal(0)
+
+
 def _cutoff(settings: dict, issue_day: str) -> dt.date | None:
     """The cut-off of a document issued on ``issue_day`` under the applied pack, if it declares one."""
     rule = cash_basis_cutoff(settings)
