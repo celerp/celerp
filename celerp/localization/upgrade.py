@@ -10,7 +10,9 @@ withheld through a negative tax keep what they owe: the withholding moves out of
 exactly one code becomes that code's id. Each document and item change is a keyed ledger event
 written beside its projection, so a replay builds the same state. What needs the company's
 attention is stored as ``settings.upgrade_notice``; a company that holds one has been upgraded
-and is left as it is, so running the upgrade again writes nothing.
+and is left as it is, so running the upgrade again writes nothing. A second step moves the
+company's and contacts' single free-text tax id into dated identity rows and adds what it moved to
+the same notice.
 
 The core is synchronous on a SQLAlchemy connection, so the alembic revision and a session
 (through ``run_sync``) share it. JSON is read and written as text in Python, never cast on the
@@ -167,23 +169,25 @@ def _unmatched(state: dict, settings: dict) -> int:
 
 
 def _write_event(conn, company_id, entity_id: str, entity_type: str, event_type: str, state: dict,
-                 change: dict) -> None:
-    """The keyed ``event_type`` row moving ``change`` onto ``state``, and the projection as its
-    handler builds it: fields set and, for a document, amount_outstanding recomputed from what
-    it owes (amount_due, unchanged by the move) less what was paid or credited."""
-    new_state = {**state, **change}
+                 change: dict, removed: frozenset = frozenset(), key: str | None = None) -> None:
+    """The ``event_type`` row keyed ``key`` (default ``tax-upgrade:<entity_id>``) moving ``change``
+    onto ``state`` and taking the ``removed`` keys off it, and the projection as its handler builds
+    it: fields set, keys removed and, for a document, amount_outstanding recomputed from what it
+    owes (amount_due, unchanged by the move) less what was paid or credited."""
+    new_state = {k: v for k, v in {**state, **change}.items() if k not in removed}
     if entity_type == "doc":
         from celerp_docs.doc_projections import _payment_balances
         from celerp.services.money import to_stored_float
         new_state["amount_outstanding"] = to_stored_float(
             _payment_balances(new_state, new_state.get("amount_paid", 0))[1])
     fields = {k: {"old": state.get(k), "new": v} for k, v in change.items()}
+    fields.update({k: {"old": state.get(k), "removed": True} for k in removed})
     conn.execute(sa.text(
         "INSERT INTO ledger (company_id, entity_id, entity_type, event_type, data, source, idempotency_key, "
         "metadata, ts) VALUES (CAST(:c AS uuid), :e, :t, :ev, CAST(:d AS json), :s, :k, CAST(:m AS json), now()) "
         "ON CONFLICT (company_id, idempotency_key) DO NOTHING"),
         {"c": str(company_id), "e": entity_id, "t": entity_type, "ev": event_type,
-         "d": dump_existing_json({"fields_changed": fields}), "s": SOURCE, "k": f"tax-upgrade:{entity_id}",
+         "d": dump_existing_json({"fields_changed": fields}), "s": SOURCE, "k": key or f"tax-upgrade:{entity_id}",
          "m": json.dumps({"reason": "tax_upgrade"})})
     conn.execute(sa.text(
         "UPDATE projections SET state = CAST(:s AS json), version = version + 1, updated_at = now() "
@@ -234,3 +238,62 @@ def upgrade_connection(conn, company_id) -> dict:
 async def upgrade_company(session, company_id) -> dict:
     """upgrade_connection on the session's connection; the caller commits."""
     return await session.run_sync(lambda s: upgrade_connection(s.connection(), company_id))
+
+
+def _contact_country(state: dict) -> str | None:
+    """The country of a contact's default billing address (its first billing address when none is
+    marked default), or None."""
+    billing = [a for a in state.get("addresses") or () if a.get("address_type") == "billing"]
+    chosen = next((a for a in billing if a.get("is_default")), billing[0] if billing else None)
+    return (chosen or {}).get("country") or None
+
+
+def upgrade_identities_connection(conn, company_id) -> dict:
+    """Move one company's free-text tax ids into identity rows on ``conn`` and return this run's
+    counts: entities given a row and rows kept whole under ``other`` for the company to check.
+
+    The settings ``tax_id`` becomes one row through ``legacy_identity_row`` (the applied pack's
+    country; an empty value gives no row) and leaves the settings. Each contact holding ``tax_id``
+    gets a keyed ``crm.contact.updated`` event setting ``tax_ids`` and removing ``tax_id``, its
+    country taken from the default billing address, else the company's. Non-zero counts are added
+    to ``upgrade_notice`` and clear ``upgrade_notice_dismissed`` so the banner shows them. A run
+    after the move finds no ``tax_id`` and writes nothing."""
+    from celerp.localization import identity
+    from celerp.localization.identity import OTHER
+    settings = decode_json_value(conn.execute(sa.text(
+        "SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid) FOR UPDATE"),
+        {"c": str(company_id)}).scalar()) or {}
+    applied = (settings.get("localization") or {}).get("country")
+    counts = {"tax_identities_moved": 0, "tax_identities_to_check": 0}
+
+    def rows_for(value, country) -> list[dict]:
+        number = str(value or "").strip()
+        if not number:
+            return []
+        row, _ = identity.legacy_identity_row(number, country or applied, settings)
+        counts["tax_identities_moved"] += 1
+        counts["tax_identities_to_check"] += row["scheme"] == OTHER
+        return [row]
+
+    had_company_id = "tax_id" in settings
+    if had_company_id:
+        rows = rows_for(settings.pop("tax_id"), applied)
+        if rows:
+            settings["tax_ids"] = rows
+    for entity_id, state in _projections(conn, company_id, "contact"):
+        if "tax_id" in state:
+            _write_event(conn, company_id, entity_id, "contact", "crm.contact.updated", state,
+                         {"tax_ids": rows_for(state["tax_id"], _contact_country(state))},
+                         removed=frozenset({"tax_id"}), key=f"tax-ids:{entity_id}")
+    if any(counts.values()):
+        settings.setdefault("upgrade_notice", {}).update(counts)
+        settings.pop("upgrade_notice_dismissed", None)
+    if had_company_id or any(counts.values()):
+        conn.execute(sa.text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
+                     {"s": dump_existing_json(settings), "c": str(company_id)})
+    return counts
+
+
+async def upgrade_identities(session, company_id) -> dict:
+    """upgrade_identities_connection on the session's connection; the caller commits."""
+    return await session.run_sync(lambda s: upgrade_identities_connection(s.connection(), company_id))

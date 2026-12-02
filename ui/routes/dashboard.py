@@ -1079,13 +1079,15 @@ def _older_stock_banner(settings: dict, role: str) -> FT | str:
                cls="info-banner", id="older-stock-banner")
 
 
-# What the tax codes upgrade left to check: (notice key, catalog key, page that resolves it).
+# What the tax codes and tax numbers upgrades left to check: (notice key, catalog key, page that resolves it).
 _TAX_UPGRADE_OUTCOMES = (
     ("country_missing", "dashboard.tax_upgrade_country", "/settings/general?tab=company"),
     ("codes_without_category", "dashboard.tax_upgrade_categories", "/settings/sales?tab=taxes"),
     ("unmapped_roles", "dashboard.tax_upgrade_roles", POSTING_ACCOUNTS_PATH),
     ("bills_awaiting_correction", "dashboard.tax_upgrade_bills", "/settings/taxes/withholding-corrections"),
     ("unmatched_item_tax_codes", "dashboard.tax_upgrade_items", "/inventory"),
+    ("tax_identities_moved", "dashboard.tax_upgrade_identities_moved", "/contacts"),
+    ("tax_identities_to_check", "dashboard.tax_upgrade_identities_to_check", "/contacts"),
 )
 
 

@@ -9527,5 +9527,7 @@
   "tax_id.err_row_duplicate": "Row {row}: another {scheme} number starts on the same date. Change the date or remove one of the rows.",
   "tax_id.err_stale": "Tax numbers changed since this page loaded. Reload the page and make the change again.",
   "tax_id.not_checked": "Not checked",
-  "field.contact_tax_ids": "All tax numbers"
+  "field.contact_tax_ids": "All tax numbers",
+  "dashboard.tax_upgrade_identities_moved": "{n} tax numbers moved to dated rows",
+  "dashboard.tax_upgrade_identities_to_check": "{n} tax numbers kept under Other to check"
 }
