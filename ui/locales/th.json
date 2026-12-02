@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "บันทึกแล้ว",
   "connectors.preview_orders_from": "นำเข้าคำสั่งซื้อที่สั่งตั้งแต่วันที่",
   "connectors.preview_orders_from_hint": "คำสั่งซื้อก่อนวันที่นี้มักถูกบันทึกบัญชีไว้แล้ว หากนำเข้าอีกครั้งจะทำให้บันทึกรายได้ซ้ำ",
+  "connectors.preview_orders_from_opening": "ยอดยกมาของคุณครอบคลุมทุกรายการจนถึง {opening} แล้ว จึงเริ่มนำเข้าตั้งแต่ {start}",
   "connectors.preview_apply": "แสดง",
   "connectors.preview_match_title": "สินค้าที่พบในทั้งสองระบบ",
   "connectors.preview_match_keep": "เชื่อมโยงและคงค่าของ Celerp (แนะนำ)",

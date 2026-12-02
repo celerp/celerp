@@ -180,6 +180,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         Input(type="hidden", name="preview_version", value=preview.get("version") or "",
               id=f"first-sync-preview-version-{platform}"),
         dated,
+        P(preview["start_notice"], cls="flash flash--info") if "orders" in tabs and preview.get("start_notice") else Span(),
         P(preview.get("order_effect") or "", cls="flash flash--info") if "orders" in tabs else Span(),
         nav,
         _section(platform, preview, show, lang) if show else P(t("connectors.preview_nothing", lang)),
@@ -382,7 +383,7 @@ def setup_first_sync_routes(app) -> None:
             body = Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"),
                        id=f"first-sync-preview-{platform}")
         else:
-            start_date = orders_from or str(preview["orders_from"])[:10]
+            start_date = str(preview["orders_from"])[:10]
             body = _preview_body(platform, preview, show, start_date, lang)
         if request.query_params.get("fragment"):
             return body

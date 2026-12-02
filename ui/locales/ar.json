@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "سُجّلت",
   "connectors.preview_orders_from": "استيراد الطلبات المقدمة في هذا التاريخ أو بعده",
   "connectors.preview_orders_from_hint": "غالبًا ما تكون الطلبات الأقدم من هذا التاريخ مسجلة في دفاترك بالفعل. سيؤدي استيرادها مجددًا إلى احتساب إيراداتها مرتين.",
+  "connectors.preview_orders_from_opening": "تغطي أرصدتك الافتتاحية بالفعل كل شيء حتى {opening}، لذا يبدأ الاستيراد في {start}.",
   "connectors.preview_apply": "عرض",
   "connectors.preview_match_title": "المنتجات الموجودة في النظامين",
   "connectors.preview_match_keep": "ربط المنتجات والاحتفاظ بقيم Celerp (موصى به)",

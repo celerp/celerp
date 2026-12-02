@@ -284,7 +284,9 @@ async def record_stripe_balance_move(company_id: str, move: dict,
 
 
 async def stripe_opening_balance(company_id: str) -> dict:
-    """The Stripe balance on the company's opening balance date beside the books, per
+    """The Stripe balance at the end of the day before the Stripe connection's first import
+    day (first_sync.orders_start_day: the day after the company's opening balance date, or
+    a later import-from date) beside the books on that day, per
     currency Stripe holds: {date, balances} with each balance {currency, figure} and, for the
     currency of the Stripe balance bank account (stripe_deposit_account), its bank_id,
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
@@ -293,7 +295,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
     (None when books is). ``balances`` is None when Stripe cannot say, with ``reason`` when
     the answer is that Stripe's history back to that date is still being read; with no
     opening balance date there is nothing to compare, so none."""
-    from datetime import date, time, timedelta
+    from datetime import timedelta
     from decimal import Decimal
 
     import httpx
@@ -302,7 +304,10 @@ async def stripe_opening_balance(company_id: str) -> dict:
     from celerp.connectors.stripe import BalanceReadUnfinished, balance_at
     from celerp.db import SessionLocal
     from celerp.models.company import Company
-    from celerp.services.business_time import company_timezone
+    import sqlalchemy as sa
+
+    from celerp.connectors.first_sync import orders_start
+    from celerp.models.connector_config import ConnectorConfig
     from celerp.services.money import round_money, to_decimal
     from celerp.services.payments import stripe_amount
     from celerp_accounting.routes import _je_entries_for_account, _opening_je_id
@@ -310,13 +315,17 @@ async def stripe_opening_balance(company_id: str) -> dict:
     cid = uuid.UUID(str(company_id))
     async with SessionLocal() as session:
         settings = (await session.get(Company, cid)).settings or {}
-        day = settings.get("opening_balance_date") or None
-        if not day:
+        if not settings.get("opening_balance_date"):
             return {"date": None, "balances": []}
+        # The figure holds what Stripe settled before the first day the connection imports,
+        # so each settled amount is counted once: in the figure, or as a record.
+        orders_from = await session.scalar(sa.select(ConnectorConfig.orders_from).where(
+            ConnectorConfig.company_id == str(cid), ConnectorConfig.connector == "stripe"))
+        start = await orders_start(session, cid, orders_from)
+        day = (start.date() - timedelta(days=1)).isoformat()
         bank = await _bank(session, cid, settings.get("stripe_deposit_account"))
-        tz = await company_timezone(session, cid)
         try:
-            held = await balance_at(datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), tz))
+            held = await balance_at(start)
         except httpx.HTTPError:
             return {"date": day, "balances": None}
         except BalanceReadUnfinished as e:

@@ -38,7 +38,7 @@ from agreement_kit import freeze_instant  # noqa: E402
 
 from migration_support import maker, real_client, real_engine  # noqa: E402,F401
 from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
-    balance_txn, payout, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
+    balance_txn, epoch, payout, reasons, runs_earlier, stripe_company, stripe_relay, sync, turned_on,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -743,6 +743,69 @@ async def test_balance_moves_inside_the_opening_figure_post_and_list_nothing(
     result = await sync(co, "journals")
     assert result.ok and not result.attention and result.created == 0, reasons(result)
     assert await _balance(co, stripe_bank) == 0
+
+
+async def _posted(co, je_id: str) -> bool:
+    import sqlalchemy as sa
+    from celerp.models.projections import Projection
+
+    async with maker(co.engine)() as s:
+        return await s.scalar(sa.select(Projection.entity_id).where(
+            Projection.company_id == co.cid, Projection.entity_id == je_id)) is not None
+
+
+# Each settled amount is a distinct power of two, so the opening figure names the ones it holds.
+_SETTLED = {"2026-02-20T03:00:00": 1, "2026-03-01T10:00:00": 2, "2026-03-10T03:00:00": 4, "2026-03-16T03:00:00": 8}
+
+
+@pytest.mark.parametrize("import_from", ["2026-02-15", IMPORT_FROM, "2026-03-15"])
+async def test_each_settled_stripe_amount_is_counted_once_whatever_import_from(
+        stripe_company, accounting_running, monkeypatch, import_from):
+    # The opening balance date is IMPORT_FROM; import-from falls before it, on it or after it.
+    # A top-up (a balance move) and a card payment without an invoice settle on each of: before
+    # the opening date, on it (17:00 in the company's UTC+7), between it and the later
+    # import-from, and after both. Each is counted exactly once: in the opening figure, or
+    # taken up by the sync (a move posted or listed to record, a payment asked to be recorded);
+    # never both, never neither.
+    import sqlalchemy as sa
+    from celerp.models.connector_config import ConnectorConfig
+
+    co = stripe_company
+    await _setup(co, monkeypatch)
+    async with maker(co.engine)() as s:
+        await s.execute(sa.update(ConnectorConfig).where(ConnectorConfig.company_id == str(co.cid))
+                        .values(orders_from=datetime.fromisoformat(import_from).date()))
+        await s.commit()
+    for at, n in _SETTLED.items():
+        pay = {"id": f"pi_{n}", "object": "payment_intent", "amount_received": 100 * n * 16,
+               "currency": "usd", "created": epoch(at)}
+        co.relay.unlinked.append(pay)
+        co.relay.add(pay)
+        co.relay.balance_transactions += [balance_txn(f"txn_t{n}", 100 * n, at, kind="topup"),
+                                          {**balance_txn(f"txn_c{n}", 100 * n * 16, at), "source": f"pi_{n}"}]
+    held = sum(1700 * n for n in _SETTLED.values())
+    co.relay.balance = {"object": "balance", "available": [{"amount": held, "currency": "usd"}], "pending": []}
+
+    assert (await sync(co, "orders")).ok
+    moves = await sync(co, "journals")
+    assert moves.ok, reasons(moves)
+    answer = (await co.api.get("/connectors/stripe/opening-balance", headers=co.headers)).json()
+    # Each settlement moves 17 * n dollars (a top-up of n, a payment of 16 * n).
+    units, rest = divmod(round(float(answer["balances"][0]["figure"]) * 100), 1700)
+    assert rest == 0, answer
+    in_figure = {n for n in _SETTLED.values() if units & n}
+
+    # A top-up is posted, or listed for a person to record.
+    listed = {e["id"] for e in moves.attention}
+    recorded_moves = {n for n in _SETTLED.values()
+                      if f"txn_t{n}" in listed or await _posted(co, f"je:auto:stripe-balance:txn_t{n}")}
+    asked = {int(str(b["object_id"])[3:]) for b in co.relay.adopted if str(b["object_id"]).startswith("pi_")}
+    every = set(_SETTLED.values())
+    assert in_figure.isdisjoint(recorded_moves) and in_figure | recorded_moves == every, (in_figure, recorded_moves)
+    assert in_figure.isdisjoint(asked) and in_figure | asked == every, (in_figure, asked)
+    # The figure is Stripe's balance at the start of the first day the connection imports.
+    first = max(datetime.fromisoformat(import_from).date(), datetime.fromisoformat(IMPORT_FROM).date() + timedelta(days=1))
+    assert answer["date"] == (first - timedelta(days=1)).isoformat()
 
 
 async def test_charges_whose_payment_is_not_in_celerp_are_listed_and_holds_skipped(

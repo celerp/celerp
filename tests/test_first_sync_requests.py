@@ -281,6 +281,76 @@ async def test_the_order_date_is_the_company_business_day_for_the_default_and_a_
     assert config.orders_from == date(2026, 5, 20)
 
 
+async def test_the_first_import_day_never_falls_on_or_before_the_opening_balance_date(
+        store_owner, store_answers, real_engine, monkeypatch):
+    """What happened up to the opening balance date (25 May) is in the opening balances, so
+    any connector imports from the day after it: a picked 20 May is previewed, saved and
+    imported as 26 May, with a line saying why; a picked 28 May stays as picked, with no
+    line. With neither an import-from date nor an opening balance date, nothing bounds the
+    import."""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from celerp import connectors
+    from celerp.connectors.base import SyncEntity, SyncResult
+    from celerp.connectors.first_sync import orders_start
+    from celerp.connectors.sync_runner import run_connector_sync
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.services import background
+
+    await _set_company_zone(real_engine, store_owner.cid, "UTC")
+    async with maker(real_engine)() as s:
+        assert await orders_start(s, store_owner.cid, None) is None
+        await s.execute(sa.text(
+            "UPDATE companies SET settings = (settings::jsonb "
+            "|| '{\"opening_balance_date\": \"2026-05-25\"}'::jsonb)::json WHERE id = :c"), {"c": store_owner.cid})
+        await s.commit()
+    directions = {"orders": "inbound"}
+    await connected(store_owner.cid, PLATFORM, directions, first_sync="pending")
+    handed: dict[str, datetime] = {}
+
+    async def _preview_orders(self, ctx, orders_from):
+        handed["preview"] = orders_from
+        return []
+
+    async def _sync_orders(self, ctx, since=None, orders_from=None, **_kw):
+        handed["import"] = orders_from
+        return SyncResult(entity=SyncEntity.ORDERS)
+
+    woo = type(connectors.get(PLATFORM))
+    monkeypatch.setattr(woo, "preview_orders", _preview_orders)
+    monkeypatch.setattr(woo, "sync_orders", _sync_orders)
+    headers = {"Authorization": f"Bearer {store_owner.tok}"}
+    url = f"/connectors/{PLATFORM}/first-sync/preview"
+    later = (await store_owner.api.get(url, params={"orders_from": "2026-05-28"}, headers=headers)).json()
+    assert later["orders_from"] == "2026-05-28" and later["start_notice"] == ""
+    raised = (await store_owner.api.get(url, params={"orders_from": "2026-05-20"}, headers=headers)).json()
+    assert raised["orders_from"] == "2026-05-26"
+    assert raised["start_notice"] == ("Your opening balances already cover everything up to 2026-05-25, "
+                                      "so the import starts on 2026-05-26.")
+    assert handed["preview"] == datetime(2026, 5, 26, tzinfo=ZoneInfo("UTC"))
+    page = await store_owner.ui.get(f"/settings/connectors/{PLATFORM}/first-sync", params={"orders_from": "2026-05-20"})
+    assert raised["start_notice"] in page.text and 'value="2026-05-26"' in page.text
+
+    before = set(background._BG_TASKS)
+    r = await store_owner.api.post(f"/connectors/{PLATFORM}/first-sync", headers=headers, json={
+        "directions": directions, "match": "keep", "orders_from": "2026-05-20",
+        "preview_version": raised["version"]})
+    assert r.status_code == 200, r.text
+    await asyncio.wait_for(_settled(set(background._BG_TASKS) - before), 30)
+    assert handed["import"] == datetime(2026, 5, 26, tzinfo=ZoneInfo("UTC"))
+    async with maker(real_engine)() as s:
+        config = (await s.scalars(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == store_owner.cid, ConnectorConfig.connector == PLATFORM))).one()
+        assert config.orders_from == date(2026, 5, 26)
+        # An import-from date left empty starts at the opening balance date's next day too.
+        config.orders_from = None
+        await s.commit()
+    del handed["import"]
+    await run_connector_sync(connectors.get(PLATFORM), store_owner.cid, purpose="manual_sync")
+    assert handed["import"] == datetime(2026, 5, 26, tzinfo=ZoneInfo("UTC"))
+
+
 # How each connector's order-date filter reads in what it asks its platform: the fetch it
 # goes through for both the preview and the import, and the filter taken from that call.
 _ORDER_DATE_FILTERS = {

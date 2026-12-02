@@ -40,6 +40,7 @@ class FirstSyncPreview:
     orders: list[dict] = field(default_factory=list)
     posting_orders: int = 0
     order_effect: str = ""
+    start_notice: str = ""  # why the first day is later than the day picked, when it is
     stock_changes: int = 0  # matches whose store stock becomes Celerp's
     # The receipt Start must hand back: a digest of every row above, with the connection
     # and store it was read from (_version).
@@ -99,13 +100,31 @@ def _status_key(connector: ConnectorBase, status: str) -> str | None:
     return f"connectors.order_status_{label}" if label else None
 
 
-async def orders_start(session, company_id, orders_from: date) -> datetime:
-    """The earliest order date a connector reads, the same for the preview and every import:
-    midnight starting the day ``orders_from`` in the company's business time zone at the
-    time of the request, so the day stays the one the person picked when the zone changes."""
+async def orders_start_day(session, company_id, orders_from: date | None) -> date | None:
+    """The first day a connector imports, the same for the preview and every import: the
+    day ``orders_from`` the person picked, but never on or before the company's opening
+    balance date, whose balances already hold what happened up to it, so a settled amount
+    is counted once, in the opening figure or as a record. None when neither is set."""
+    from datetime import timedelta
+
+    import sqlalchemy as sa
+
+    from celerp.models.company import Company
+
+    settings = await session.scalar(sa.select(Company.settings).where(Company.id == company_id)) or {}
+    opening = settings.get("opening_balance_date")
+    days = [d for d in (orders_from, opening and date.fromisoformat(opening) + timedelta(days=1)) if d]
+    return max(days) if days else None
+
+
+async def orders_start(session, company_id, orders_from: date | None) -> datetime | None:
+    """The earliest order time a connector reads: midnight starting orders_start_day in the
+    company's business time zone at the time of the request, so the day stays the one the
+    person picked when the zone changes. None when there is no first day."""
     from celerp.services.business_time import company_timezone
 
-    return datetime.combine(orders_from, time(), tzinfo=await company_timezone(session, company_id))
+    day = await orders_start_day(session, company_id, orders_from)
+    return day and datetime.combine(day, time(), tzinfo=await company_timezone(session, company_id))
 
 
 async def build_preview(

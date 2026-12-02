@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Registrado",
   "connectors.preview_orders_from": "Importar pedidos realizados a partir de",
   "connectors.preview_orders_from_hint": "Pedidos anteriores a essa data geralmente já estão na sua contabilidade. Importá-los de novo contabiliza a receita em duplicidade.",
+  "connectors.preview_orders_from_opening": "Seus saldos de abertura já cobrem tudo até {opening}, então a importação começa em {start}.",
   "connectors.preview_apply": "Mostrar",
   "connectors.preview_match_title": "Produtos encontrados nos dois sistemas",
   "connectors.preview_match_keep": "Vincular e manter valores do Celerp (recomendado)",

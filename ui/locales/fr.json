@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Enregistrée",
   "connectors.preview_orders_from": "Importer les commandes passées à partir du",
   "connectors.preview_orders_from_hint": "Les commandes antérieures à cette date figurent généralement déjà dans votre comptabilité. Les importer à nouveau comptabiliserait leur chiffre d'affaires deux fois.",
+  "connectors.preview_orders_from_opening": "Vos soldes d'ouverture couvrent déjà tout jusqu'au {opening}, donc l'import commence le {start}.",
   "connectors.preview_apply": "Afficher",
   "connectors.preview_match_title": "Produits présents dans les deux systèmes",
   "connectors.preview_match_keep": "Lier et conserver les valeurs de Celerp (recommandé)",

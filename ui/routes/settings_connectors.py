@@ -905,7 +905,8 @@ async def _stripe_books(token: str, lang: str) -> FT:
 
 
 async def _stripe_opening(token: str, lang: str, result: FT | None = None) -> FT:
-    """The Stripe balance on the opening balance date beside the Stripe bank's books, read at
+    """The Stripe balance on the day before the connection's first import day (the opening
+    balance date, or the day before a later import-from date) beside the Stripe bank's books, read at
     each render, with a button that sets the opening figure that makes them agree. The
     figure and date the button carries are checked against a fresh read when it is pressed.
     Setting it or undoing it redraws this block with ``result``, the answer, under the

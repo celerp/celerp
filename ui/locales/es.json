@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Registrado",
   "connectors.preview_orders_from": "Importar pedidos realizados a partir del día",
   "connectors.preview_orders_from_hint": "Los pedidos anteriores a esta fecha suelen estar ya contabilizados. Si los vuelve a importar, registrará sus ingresos por duplicado.",
+  "connectors.preview_orders_from_opening": "Tus saldos iniciales ya cubren todo hasta el {opening}, así que la importación empieza el {start}.",
   "connectors.preview_apply": "Mostrar",
   "connectors.preview_match_title": "Productos encontrados en ambos sistemas",
   "connectors.preview_match_keep": "Vincular y conservar los valores de Celerp (recomendado)",

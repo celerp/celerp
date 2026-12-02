@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Dicatat",
   "connectors.preview_orders_from": "Impor pesanan yang dibuat pada atau setelah",
   "connectors.preview_orders_from_hint": "Pesanan sebelum tanggal ini biasanya sudah tercatat dalam pembukuan Anda. Mengimpornya kembali akan menghitung pendapatannya dua kali.",
+  "connectors.preview_orders_from_opening": "Saldo awal Anda sudah mencakup semuanya hingga {opening}, jadi impor dimulai pada {start}.",
   "connectors.preview_apply": "Tampilkan",
   "connectors.preview_match_title": "Produk yang ditemukan di kedua sistem",
   "connectors.preview_match_keep": "Tautkan, pertahankan nilai Celerp (disarankan)",

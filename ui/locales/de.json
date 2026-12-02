@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Erfasst",
   "connectors.preview_orders_from": "Bestellungen importieren, die an oder nach diesem Datum aufgegeben wurden",
   "connectors.preview_orders_from_hint": "Bestellungen vor diesem Datum sind in der Regel bereits verbucht. Ein erneuter Import würde ihren Umsatz doppelt erfassen.",
+  "connectors.preview_orders_from_opening": "Ihre Eröffnungssalden decken bereits alles bis zum {opening} ab, daher beginnt der Import am {start}.",
   "connectors.preview_apply": "Anzeigen",
   "connectors.preview_match_title": "In beiden Systemen gefundene Produkte",
   "connectors.preview_match_keep": "Verknüpfen und Celerp-Werte beibehalten (empfohlen)",

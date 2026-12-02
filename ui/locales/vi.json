@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "Đã ghi nhận",
   "connectors.preview_orders_from": "Nhập đơn hàng được đặt từ ngày",
   "connectors.preview_orders_from_hint": "Các đơn hàng trước ngày này thường đã được ghi sổ. Nhập lại sẽ khiến doanh thu bị ghi nhận hai lần.",
+  "connectors.preview_orders_from_opening": "Số dư đầu kỳ của bạn đã bao gồm mọi thứ đến hết {opening}, nên việc nhập bắt đầu từ {start}.",
   "connectors.preview_apply": "Hiển thị",
   "connectors.preview_match_title": "Sản phẩm có trong cả hai hệ thống",
   "connectors.preview_match_keep": "Liên kết và giữ giá trị Celerp (đề xuất)",

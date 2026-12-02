@@ -673,12 +673,13 @@ async def stripe_account(
     return {"account": account.get("store_handle"), "name": account.get("display_name")}
 
 
-@router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance on the opening balance date beside the books, with the opening figure that makes them agree.")
+@router.get("/stripe/opening-balance", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Show the Stripe balance at the start of the first import day beside the books, with the opening figure that makes them agree.")
 async def stripe_opening_balance(
     company_id: Annotated[str, Depends(get_current_company_id)],
     _: None = require_permission("manage_integrations"),
 ) -> dict:
-    """Per currency Stripe holds, its balance on the company's opening balance date and,
+    """Per currency Stripe holds, its balance on the day before the connection's first import
+    day (the company's opening balance date, or the day before a later import-from date) and,
     for the Stripe balance bank account's currency, that bank's books on the date and the
     opening figure that makes them equal Stripe from then on. ``balances`` is None when
     Stripe cannot say now, and empty with no opening balance date."""
@@ -1098,23 +1099,32 @@ async def preview_first_sync(
 async def _read_preview(session: AsyncSession, connector, company_id, config_id: int, directions: dict,
                         orders_from: date | None):
     """The first sync's preview read from the store, outside any lock: what the preview
-    page shows and what Start compares the person's receipt with. Orders start on the day
-    ``orders_from``, the company's today when not given, where the import starts them
-    (first_sync.orders_start). Ends the session's transaction before the store is read."""
-    from celerp.connectors.first_sync import build_preview, orders_start
+    page shows and what Start compares the person's receipt with. Orders start where the
+    import starts them (first_sync.orders_start_day) from the day ``orders_from``, the
+    company's today when not given; a day the opening balance date moved later is the day
+    shown and saved, with a line saying why. Ends the session's transaction before the
+    store is read."""
+    from datetime import timedelta
+
+    from celerp.connectors.first_sync import build_preview, orders_start, orders_start_day
     from celerp.services.business_time import company_today
 
-    day = orders_from or await company_today(session, company_id)
+    picked = orders_from or await company_today(session, company_id)
+    day = await orders_start_day(session, company_id, picked)
     start = await orders_start(session, company_id, day)
     await session.commit()
     ctx = await _connector_context(str(company_id), connector.name)
     if ctx is None:
         raise HTTPException(status_code=409, detail=t("error.connector_not_connected", service=connector.display_name))
     try:
-        return await build_preview(connector, ctx, directions, day, start, config_id)
+        preview = await build_preview(connector, ctx, directions, day, start, config_id)
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail=t(
             "connectors.err_preview", service=connector.display_name, detail=exc)) from exc
+    if day != picked:
+        preview.start_notice = t("connectors.preview_orders_from_opening",
+                                 opening=day - timedelta(days=1), start=day)
+    return preview
 
 
 @router.get("/{connector_name}/first-sync/summary", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connection did and how to undo it.")

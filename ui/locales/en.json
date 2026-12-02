@@ -6834,6 +6834,7 @@
   "connectors.preview_recorded": "Recorded",
   "connectors.preview_orders_from": "Import orders placed on or after",
   "connectors.preview_orders_from_hint": "Orders before this date are usually in your books already. Importing them again counts their revenue twice.",
+  "connectors.preview_orders_from_opening": "Your opening balances already cover everything up to {opening}, so the import starts on {start}.",
   "connectors.preview_apply": "Show",
   "connectors.preview_match_title": "Products found in both",
   "connectors.preview_match_keep": "Link, keep Celerp values (recommended)",

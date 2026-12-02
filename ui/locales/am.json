@@ -6744,6 +6744,7 @@
   "connectors.preview_recorded": "ተመዝግቧል",
   "connectors.preview_orders_from": "ከዚህ ቀን ጀምሮ የተሰጡ ትዕዛዞችን አስገባ",
   "connectors.preview_orders_from_hint": "ከዚህ ቀን በፊት ያሉ ትዕዛዞች ብዙውን ጊዜ በሂሳብዎ ተመዝግበዋል። እንደገና ማስገባት ገቢን ሁለት ጊዜ እንዲመዘገብ ያደርጋል።",
+  "connectors.preview_orders_from_opening": "የመክፈቻ ቀሪ ሂሳቦችዎ እስከ {opening} ያለውን ሁሉ አስቀድመው ይሸፍናሉ፣ ስለዚህ ማስገባቱ በ{start} ይጀምራል።",
   "connectors.preview_apply": "አሳይ",
   "connectors.preview_match_title": "በሁለቱም ስርዓቶች የተገኙ ምርቶች",
   "connectors.preview_match_keep": "አገናኝና የCelerp እሴቶችን አቆይ (የሚመከር)",
