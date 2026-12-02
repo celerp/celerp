@@ -17,6 +17,13 @@ FROM = "2026-01-01"
 
 
 @pytest.fixture()
+def _mock_get_modules_default():
+    """Imported by a test module whose Modules page reads the real module list: it replaces
+    the shared fixture that answers every module list empty."""
+    yield
+
+
+@pytest.fixture()
 def module_dir(tmp_path, monkeypatch):
     """A module directory of the test's own."""
     d = tmp_path / "modules"

@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import copy
 import logging
+from datetime import date
 from typing import get_args
 
+from celerp.compliance.answers import InvalidAnswer, validate_answer
 from celerp.compliance.contracts import TaxComplianceKind
-from celerp.modules.keyed_slot import KeyedSlot
+from celerp.modules.keyed_slot import KeyedSlot, manifest_of
 
 _log = logging.getLogger(__name__)
 
@@ -30,26 +32,6 @@ SLOT = KeyedSlot("tax_compliance", get_args(TaxComplianceKind), {},
                  create=lambda handler: handler, problem=_not_callable, noun="tax compliance entry")
 
 
-def _rows(value, fields: tuple[str, ...]) -> bool:
-    return isinstance(value, list) and all(
-        isinstance(row, dict) and all(isinstance(row.get(f), str) for f in fields) for row in value)
-
-
-# (kind, method) -> whether an answer has the contract's shape.
-_SHAPES = {
-    ("id_validator", None): lambda v: v is None or isinstance(v, str),
-    ("legal_fields", None): lambda v: isinstance(v, dict) and all(
-        isinstance(k, str) and isinstance(m, str) for k, m in v.items()),
-    ("return_mapping", "types"): lambda v: _rows(v, ("type", "label")),
-    ("return_mapping", "periods"): lambda v: _rows(v, ("period", "start", "end")),
-    ("return_mapping", "boxes"): lambda v: _rows(v, ("box", "label")) and all(
-        isinstance(r.get("tags"), list) and all(isinstance(t, str) for t in r["tags"]) for r in v),
-    ("return_exporter", None): lambda v: isinstance(v, tuple) and len(v) == 2
-        and isinstance(v[0], bytes) and isinstance(v[1], str),
-    ("invoice_serializer", None): lambda v: isinstance(v, bytes),
-}
-
-
 def module_name(kind: str, key: str) -> str | None:
     """The display name of the module that fills (kind, key), or None."""
     owner = SLOT.module_of(kind, key)
@@ -58,25 +40,33 @@ def module_name(kind: str, key: str) -> str | None:
 
 def module_version(module: str) -> str:
     """The loaded version of ``module``, or an empty string."""
-    from celerp.modules.loader import loaded_modules
+    return str(manifest_of(module).get("version", ""))
 
-    return next((str(m.get("version", "")) for m in loaded_modules() if m.get("name") == module), "")
+
+def rule_version(module: str, day: date) -> dict | None:
+    """``{"version", "schema_version"}`` of the newest rule change in ``module``'s manifest
+    in force on ``day``; None when it declares none in force. Install and the slot reader
+    refuse a manifest whose changes are malformed (``celerp.modules.pack_admission``)."""
+    changes = [c for c in manifest_of(module).get("rule_changes") or []
+               if date.fromisoformat(c["effective"]) <= day]
+    if not changes:
+        return None
+    newest = max(changes, key=lambda c: c["effective"])
+    return {"version": newest["version"], "schema_version": newest["schema_version"]}
 
 
 def ask(kind: str, key: str, settings: dict | None, method: str | None, *args):
     """The answer of the handler for (kind, key), its ``method`` when the kind's handler is
     an object; None when the company has none; ``NOT_CHECKED`` when it failed."""
-    shape = _SHAPES[(kind, method)]
     if not SLOT.is_available(kind, key, settings):
         return None
     handler = SLOT.get(kind, key)
     try:
-        answer = (getattr(handler, method) if method else handler)(*copy.deepcopy(args))
-        failure = None if shape(answer) else "wrong shape"
+        return validate_answer(kind, (getattr(handler, method) if method else handler)(*copy.deepcopy(args)), method)
+    except InvalidAnswer:
+        failure = "wrong shape"
     except Exception as exc:  # a module's own code: contained, never fatal
         failure = type(exc).__name__
-    if failure is None:
-        return answer
     module = SLOT.module_of(kind, key)[0]
     _log.warning("Tax compliance %s %r (%s) from %s %s failed: %s",
                  kind, key, method or "handler", module, module_version(module), failure)

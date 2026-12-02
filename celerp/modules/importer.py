@@ -17,6 +17,7 @@ between surfaces:
     for Marketplace modules
   - size caps, zip-slip guards, symlink rejection
   - min_celerp_version gate against the running app
+  - pack admission (pack_tags, min_pack_version, rule_changes) against the loaded packs
   - collision refusal (existing module of the same name must be removed first)
 
 The importer only writes into the module directory; enabling and the restart
@@ -43,6 +44,7 @@ from typing import Mapping
 
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
 from celerp.modules.meta import write_meta
+from celerp.modules.pack_admission import refusal as pack_refusal
 from ui.i18n import t
 
 log = logging.getLogger(__name__)
@@ -558,6 +560,8 @@ def _finish(staged: Path, manifest: dict, *, official: bool = False,
         raise ModuleImportError(t("company.err_download_mismatch"))
     _validate_name(name, official=official)
     _check_min_version(manifest)
+    if refused := pack_refusal(manifest):
+        raise ModuleImportError(refused)
     with _one_install_at_a_time():
         return _land(staged, manifest, name, premium=premium, source=source)
 

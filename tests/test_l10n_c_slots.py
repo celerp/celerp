@@ -12,7 +12,7 @@ from typing import get_args
 import pytest
 
 from l10n_b_support import zz_company
-from l10n_c_support import module_dir, module_zip  # noqa: F401 (fixture)
+from l10n_c_support import _mock_get_modules_default, module_dir, module_zip  # noqa: F401 (fixtures)
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 
 GOVERNED_KINDS = ("authority_transport", "fiscal_fixtures", "record_chain", "submission_kinds")
@@ -72,23 +72,25 @@ def test_module_pack_tag_mismatch_installs_refused(module_dir):
         assert key in str(refused.value), (key, str(refused.value))
 
 
-async def test_module_pack_tag_mismatch_disables_slots(client, session, monkeypatch):
+async def test_module_pack_tag_mismatch_disables_slots(client, session, module_dir, monkeypatch):
     """[X8] At start a mismatched module's entries are unread: the slot answers none of its keys,
     the modules page shows the notice and a governed issue is refused naming the module."""
-    import sys
+    import shutil
 
     from celerp.compliance.entries import SLOT
+    from celerp.modules import loader
     from l10n_b_support import ui
 
-    monkeypatch.syspath_prepend(str(MODULES))
-    import celerp_l10n_zzph
-    assert celerp_l10n_zzph.__name__ in sys.modules
-    monkeypatch.setitem(celerp_l10n_zzph.PLUGIN_MANIFEST, "pack_tags", ["zz-not-in-any-pack"])
+    shutil.copytree(MODULES / "celerp_l10n_zzph", module_dir / "celerp_l10n_zzph",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     for _ in admit(monkeypatch, "celerp_l10n_zzph"):
         auth = await zz_company(client, session, "zzPH")
+        assert SLOT.get("authority_transport", "invoice") is not None
+        manifest = next(m for m in loader._loaded if m["name"] == "celerp_l10n_zzph")
+        monkeypatch.setitem(manifest, "pack_tags", ["zz-not-in-any-pack"])
         assert SLOT.get("authority_transport", "invoice") is None
-        page = await ui(auth, "GET", "/settings/modules")
-        assert "This module needs pack tags or version" in page.text
+        page = await ui(auth, "GET", "/modules")
+        assert "This module needs pack tags or version zz-not-in-any-pack" in page.text
         from celerp.compliance.guard import mismatched_modules
         assert mismatched_modules() == ["celerp_l10n_zzph"]
 

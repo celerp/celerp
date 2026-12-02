@@ -2288,6 +2288,7 @@ async def list_modules(
         loaded_modules, read_manifest_metadata,
     )
     from celerp.modules.meta import read_meta
+    from celerp.modules.pack_admission import refusal as pack_refusal
     from celerp.modules.registry import company_modules, dependents
 
     company = await session.get(Company, company_id)
@@ -2362,6 +2363,9 @@ async def list_modules(
                     # Why an enabled module is not running (import error, missing
                     # dependency, license) - the UI shows this instead of silence.
                     "load_error": load_errs.get(pkg_name),
+                    # Why a running module fills no slot: it needs pack tags or a pack
+                    # version no loaded country pack has.
+                    "pack_refusal": pack_refusal(loaded) if loaded else None,
                     # First-party bundled modules cannot be removed from the UI.
                     "is_default": is_default,
                     # A demoted default: named in the committed lock but its

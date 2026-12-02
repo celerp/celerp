@@ -280,6 +280,10 @@ def _local_panel(modules: list[dict], lang: str = "en",
                 title=t("modules.not_verified_tip", lang),
             ))
 
+        # A running module that fills no slot says what it needs, beside its state.
+        if m.get("pack_refusal"):
+            status_parts.append(Div(m["pack_refusal"], cls="flash flash--warning small"))
+
         dependents = [name_to_label.get(n, n) for n in (m.get("needed_by") or [])]
         if enabled:
             if dependents:

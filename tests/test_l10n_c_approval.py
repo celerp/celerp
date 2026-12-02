@@ -18,7 +18,7 @@ import pytest
 
 from l10n_b_support import ui, zz_company
 from l10n_c_support import (  # noqa: F401 (fixtures)
-    data_dir, governed, module_dir, module_zip, obliged, record,
+    _mock_get_modules_default, data_dir, governed, module_dir, module_zip, obliged, record,
 )
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 from tax_money_support import doc, finalized, line, ok
@@ -253,7 +253,7 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         marketplace_stage._sweep_expired()
         importer.recover_candidates()
         assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
-        page = await ui(auth, "GET", "/settings/modules")
+        page = await ui(auth, "GET", "/modules")
         assert WAITING in page.text and name in page.text and "/settings/tax-compliance/approval" in page.text
         # The pinned version keeps issuing.
         es = await zz_company(client, session, "zzES")
