@@ -42,7 +42,6 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
 from celerp.services.money import money_text, money_total, to_decimal, to_float, to_stored_float
-from celerp.services.auto_je import company_currency
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -602,6 +601,7 @@ async def _check_unbalanced_jes(
         )
     )).scalars().all()
 
+    from celerp.services.auto_je import company_currency
     base = await company_currency(session, company_id)
     unbalanced = []
     for je in jes:
@@ -1219,14 +1219,14 @@ async def run_doctor(
             await ProjectionEngine.rebuild(session, company_id=company_id)
             await session.commit()
 
-        total_found = sum(r["found"] for r in results)
-        total_fixed = sum(r["fixed"] for r in results)
+        found_count = sum(r["found"] for r in results)
+        fixed_count = sum(r["fixed"] for r in results)
 
         response: dict = {
             "mode": "fix" if fix else "dry-run",
             "checks_run": check_names,
-            "total_found": total_found,
-            "total_fixed": total_fixed,
+            "total_found": found_count,
+            "total_fixed": fixed_count,
             "rebuilt": rebuild and fix,
             "results": results,
             # Why the last start held the records back, with each failed step's error.

@@ -3539,9 +3539,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             detail["weight_after"] = running_weight
         if carves[i].rest_goods is not None:
             detail["cost_before"] = round_basis(
-                carves[i].rest_goods + carves[i].part_goods
-                + sum(carves[i].rest_landed.values()) + sum(carves[i].part_landed.values()))
-            detail["cost_after"] = round_basis(carves[i].rest_goods + sum(carves[i].rest_landed.values()))
+                money_total([carves[i].rest_goods, carves[i].part_goods,
+                             *carves[i].rest_landed.values(), *carves[i].part_landed.values()]))
+            detail["cost_after"] = round_basis(money_total([carves[i].rest_goods, *carves[i].rest_landed.values()]))
         children_detail.append(detail)
 
         # Preserve prices from parent via pricing events (excluding cost - carved below)
@@ -3952,7 +3952,7 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
         child_detail["weight_after"] = weight_after
     if carve.rest_goods is not None:
         child_detail["cost_before"] = to_float(parent.state.get("cost_total") or 0)
-        child_detail["cost_after"] = round_basis(carve.rest_goods + sum(carve.rest_landed.values()))
+        child_detail["cost_after"] = round_basis(money_total([carve.rest_goods, *carve.rest_landed.values()]))
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
                      data={"child_ids": [child_eid], "child_skus": [child_sku], "quantities": [child_qty],
@@ -4054,7 +4054,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # Kept at the parent's cost, the child carries the parent's landed pools beside its goods
     # cost; a cost the user restates is the child's goods cost entire.
     child_landed = dict(parent.state.get("landed_costs") or {}) if effective_cost == parent_cost_total else {}
-    child_goods = round_basis(effective_cost - sum(float(v or 0) for v in child_landed.values()))
+    child_goods = round_basis(to_decimal(effective_cost) - money_total(v or 0 for v in child_landed.values()))
     parent_location_id = parent.state.get("location_id")
     currency = settings.get("currency", "USD")
     parent_account = parent.state.get(LOT_ACCOUNT_FIELD)

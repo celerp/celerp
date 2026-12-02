@@ -12142,7 +12142,7 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
         "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",
         "total": lambda: (f"{t('chip.total', lang)}: "
-                          f"{fmt_money(sum(to_float(v or 0) for v in (chips.get('total_by_status') or {}).values()), currency)}"),
+                          f"{fmt_money(money_total(v or 0 for v in (chips.get('total_by_status') or {}).values()), currency)}"),
     }
     items = [Span(parts[k](), cls="doc-summary-item") for k in kinds]
     # Totals leave out documents that cannot be valued in the company currency; say how many

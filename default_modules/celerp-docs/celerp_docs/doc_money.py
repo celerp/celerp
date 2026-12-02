@@ -257,10 +257,10 @@ def memo_fixed_amounts(state: dict, out_by_line: dict[str, float]) -> dict:
     tax = to_decimal(0) if any(t["tax"] for t in takes) else unrated_tax(state)
     still = None
     if state.get("status") in MEMO_DRAW_STATUSES:
-        goods = sum((drawn_line_money(line, out_by_line.get(line.get("line_id"), 0),
-                                      [ln for t in takes for ln in t["lines"]
-                                       if ln["memo_line_id"] == line.get("line_id")], currency)
-                     for line in state.get("line_items") or [] if isinstance(line, dict)), to_decimal(0))
+        goods = money_total(drawn_line_money(line, out_by_line.get(line.get("line_id"), 0),
+                                [ln for t in takes for ln in t["lines"]
+                                 if ln["memo_line_id"] == line.get("line_id")], currency)
+               for line in state.get("line_items") or [] if isinstance(line, dict))
         still = to_stored_float(round_money(goods + shipping + tax - discount, currency),
                                 what="documents.memo_still_on_memo")
     return {"shipping": to_stored_float(round_money(shipping, currency)),
@@ -284,7 +284,7 @@ def released_header_money(state: dict, released: list[dict]) -> dict:
     for key, now in current.items():
         if key == "discount" and pct:
             continue
-        taken = sum((to_decimal(t.get(key) or 0) for t in released), to_decimal(0))
+        taken = money_total(t.get(key) or 0 for t in released)
         if taken and now:
             fields[key] = to_stored_float(round_money(now - min(taken, now), currency))
     return fields

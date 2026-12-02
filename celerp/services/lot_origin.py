@@ -291,8 +291,8 @@ def unexplained(settings: dict, entries: list[tuple[str, dict]], codes, gap: Dec
     placing (_place) and the books check (stock_off_books) both read a difference by."""
     moves = [to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
              for _, e in _uncertain_lines(settings, entries, set(codes))]
-    low = gap + sum((m for m in moves if m < 0), Decimal("0"))
-    high = gap + sum((m for m in moves if m > 0), Decimal("0"))
+    low = gap + money_total(m for m in moves if m < 0)
+    high = gap + money_total(m for m in moves if m > 0)
     return high if high < 0 else low if low > 0 else Decimal("0")
 
 
@@ -781,7 +781,7 @@ async def _place(session: AsyncSession, company_id) -> bool:
     target = (next((c for c in candidates if room[c] == owed), None)
               or (most if room[most] + uncertain.get(most, 0) > 0 else usable[0]))
     moved = {c: room[c] for c in room if c != target and room[c]}
-    gap = round_money(unexplained(settings, readable, list(room), sum(room.values(), Decimal("0")) - owed), currency)
+    gap = round_money(unexplained(settings, readable, list(room), money_total(room.values()) - owed), currency)
     stuck = [problems[r] for r in (purchased, opening) if r in problems and current.get(r) in moved]
     if stuck:
         await _notify_unmapped(session, company_id, "body_held", stuck)
@@ -1169,7 +1169,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
     kept: list[Projection] = []
     if books != value:
         retired = await _older_retired_stock(session, company_id, pending)
-        if not retired or books != round_money(value + sum((round_money(v, currency) for _, v in retired), Decimal("0")), currency):
+        if not retired or books != round_money(value + money_total(round_money(v, currency) for _, v in retired), currency):
             await _mark(session, company_id)
             return True
         kept = [r for r, _ in retired]

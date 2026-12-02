@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select
 
 from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import money_total, round_money, to_decimal
 from ui.i18n import t
 from celerp.accounting_roles import Refused
 
@@ -372,7 +372,7 @@ async def receive_fees(payload: dict) -> bool:
             or not isinstance(currency, str) or len(currency) != 3
             or not currency.isascii() or not currency.isalpha()
             or any(type(fees.get(key)) is not int or abs(fees[key]) > 10**14 for key in names)
-            or sum(fees[key] for key in names[:3]) != fees["total_minor"]):
+            or money_total(fees[key] for key in names[:3]) != fees["total_minor"]):
         return False
     try:
         when = datetime.fromisoformat(str(payload.get("occurred_at")))

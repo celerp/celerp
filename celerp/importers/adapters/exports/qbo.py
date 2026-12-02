@@ -302,7 +302,7 @@ def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:
                         leftover[key[:2]].append((target, key[2]))
         for (on, contact), rows in leftover.items():
             left = [j for (d, c, _), js in waiting.items() if (d, c) == (on, contact) for j in js]
-            if len(left) == 1 and sum(a for _, a in rows) == _settled_amount(book, left[0]):
+            if len(left) == 1 and money_total(a for _, a in rows) == _settled_amount(book, left[0]):
                 settles: dict[str, Decimal | None] = defaultdict(lambda: ZERO)
                 for doc, amount in rows:
                     settles[doc.key] += amount

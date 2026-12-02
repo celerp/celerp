@@ -2010,10 +2010,10 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                     if split_lots.get(i):
                         line["return_split_lots"] = split_lots[i]
                 # A lot lines share counts only this line's goods in it.
-                parts = [traced.line_parts.get((lot, i)) for lot, _ in lots]
-                if sum(p[0] - p[1] if p else sent_back.get(lot, 0.0) for p, (lot, _) in zip(parts, lots)) > 1e-9:
+                qty_parts = [traced.line_parts.get((lot, i)) for lot, _ in lots]
+                if sum(p[0] - p[1] if p else sent_back.get(lot, 0.0) for p, (lot, _) in zip(qty_parts, lots)) > 1e-9:
                     line["return_status"] = ("returned" if sum(p[1] if p else kept.get(lot, 0.0)
-                                                               for p, (lot, _) in zip(parts, lots)) <= 1e-9
+                                                               for p, (lot, _) in zip(qty_parts, lots)) <= 1e-9
                                              else "partial_returned")
                 lines[i] = line
             doc["line_items"] = lines
@@ -6855,7 +6855,7 @@ def _take_off_lines(by_line: dict[int | None, tuple[float, float]], units: float
 def _lot_additions(doc: dict) -> dict[str, tuple[float, float]]:
     """Lot id -> (stock quantity, cost) the document's receipts added to lots already on hand
     and that is still there: what came in, less what went back (_line_additions, all lines)."""
-    return {lot: (round_basis(sum(q for q, _ in by_line.values())), round_basis(sum(c for _, c in by_line.values())))
+    return {lot: (round_basis(sum(qty for qty, _ in by_line.values())), round_basis(money_total(c for _, c in by_line.values())))
             for lot, by_line in _line_additions(doc).items()}
 
 
@@ -7739,7 +7739,7 @@ async def _return_lines_as_lots(session: AsyncSession, company_id, doc_id: str, 
                 "docs.return_line_shared",
                 f"{_line_label(line)}: goods received on this line went into the same stock as another line's, "
                 "so they cannot be returned by line.", name=_line_label(line)))
-        free = sum(q for _, q in lots)
+        free = sum(qty for _, qty in lots)
         if ln.quantity_returned > free + 1e-9:
             raise HTTPException(status_code=422, detail=refusal(
                 "docs.return_line_not_on_hand",
@@ -13035,11 +13035,11 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
     parts: list[tuple[ReturnReceivedItem, dict, float]] = []
     for it in items:
         lots = [it.item_id] if it.item_id in left else of_sku(it.sku)
-        room = sum(left[lot] for lot in lots)
-        if it.quantity > room + 1e-9:
-            went = sum(sent[lot] for lot in lots)
+        room_qty = sum(left[lot] for lot in lots)
+        if it.quantity > room_qty + 1e-9:
+            went_qty = sum(sent[lot] for lot in lots)
             raise HTTPException(status_code=422, detail=(
-                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went:g}', value=f'{went - room:g}', max=f'{max(room, 0.0):g}')))
+                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went_qty:g}', value=f'{went_qty - room_qty:g}', max=f'{max(room_qty, 0.0):g}')))
         parts += [(it, shipped[lot], got) for lot, got in take(lots, it.quantity)]
     return parts
 
@@ -13376,7 +13376,7 @@ async def undo_receive_return(
     # Each lot leaves the books at what it carries now, which is what it was returned at
     # unless its cost changed since (consigned goods bought on a vendor bill).
     lot_costs = {iid: auto_je.lot_cost_of_sale(item_rows[iid]) for iid in item_ids if iid in item_rows}
-    total_cogs = sum(lot_costs.values())
+    total_cogs = money_total(lot_costs.values())
     if item_ids:
         came_in = {r["item_id"]: float(r.get("quantity") or 0) for r in received_items if r.get("item_id")}
         blocked = [why for iid in item_ids

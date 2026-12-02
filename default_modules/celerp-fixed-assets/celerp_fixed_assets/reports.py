@@ -151,8 +151,8 @@ async def schedule(session, company_id, date_from, date_to) -> dict:
         for class_id, held in _by_class(moved, closing).items():
             figures = _roll(held, start.isoformat(), end.isoformat())
             if class_id == closing:
-                figures["planned_not_posted"] = sum((forecast.get(asset_id) or {}).values(),
-                                                    caught_up.get(asset_id, _ZERO))
+                figures["planned_not_posted"] = money_total([caught_up.get(asset_id, _ZERO),
+                                                             *(forecast.get(asset_id) or {}).values()])
             if not any(figures.values()):
                 continue
             group = groups.setdefault(class_id, {"id": class_id, "name": (classes.get(class_id) or {}).get("name"),
@@ -222,7 +222,7 @@ async def depreciation(session, company_id, date_from, date_to) -> dict:
             "caught_up": [{**a, "amount": money_text(a["amount"], currency)} for a in owing],
             "totals": {"posted": money_text(money_total(m["posted"] for m in rows), currency),
                        "caught_up_next_run": money_text(behind, currency),
-                       "forecast": money_text(sum((m["forecast"] for m in rows), behind), currency)}}
+                       "forecast": money_text(money_total([behind, *(m["forecast"] for m in rows)]), currency)}}
 
 
 def _carrying(mv: dict) -> Decimal:

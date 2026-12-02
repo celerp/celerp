@@ -134,15 +134,15 @@ def shared_unit_total(measures) -> tuple[float, str] | None:
     """The sum of per-line ``(value, unit)`` measures and their unit, or None unless EVERY line
     carries a value in one shared, named unit. A partial sum would understate the total and a
     mixed one (kg plus carats) means nothing, so incomplete or mixed data has no total."""
-    values, units = [], set()
+    quantities, units = [], set()
     for value, unit in measures:
         if value in (None, "", 0) or not unit:
             return None
-        values.append(to_float(value))
+        quantities.append(to_float(value))
         units.add(unit)
     if len(units) != 1:
         return None
-    return sum(values), units.pop()
+    return sum(quantities), units.pop()
 
 
 def item_measure_meta(item: dict, unit_map: dict) -> dict:

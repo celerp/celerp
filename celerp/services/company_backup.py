@@ -876,10 +876,10 @@ class BackupFile:
 
     def summary(self) -> dict:
         m = self.manifest
-        tables = {t: meta["rows"] for t, meta in m["tables"].items()}
+        row_counts = {t: meta["rows"] for t, meta in m["tables"].items()}
         return {
             "backup_id": m["backup_id"], "company_name": m["company"]["name"], "created_at": m["created_at"],
-            "records": sum(tables.values()), "tables": tables, "attachments": len(m["attachments"]),
+            "records": sum(row_counts.values()), "tables": row_counts, "attachments": len(m["attachments"]),
             "provenance": m.get("provenance"),
         }
 

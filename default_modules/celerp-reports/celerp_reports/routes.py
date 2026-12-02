@@ -20,7 +20,6 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
-from celerp.services.auto_je import company_currency
 from celerp.services.money import document_line_amount, money_text, money_total, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
@@ -106,6 +105,7 @@ async def _aging(session: AsyncSession, company_id: uuid.UUID, *, party: str, de
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
 
     today = await company_today(session, company_id)
+    from celerp.services.auto_je import company_currency
     books = await company_currency(session, company_id)
     buckets: dict[str, dict[str, Decimal]] = defaultdict(lambda: {key: Decimal(0) for key, _ in _BUCKETS})
     names: dict[str, str] = {}
@@ -194,6 +194,7 @@ async def sales_report(
     """
     rows = (await session.execute(select(Projection.state, party_name_sql(party="customer")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
+    from celerp.services.auto_je import company_currency
     books = await company_currency(session, company_id)
 
     # Only finalized (non-void, non-draft) invoices, each with the name its customer shows by
@@ -361,6 +362,7 @@ async def purchases_report(
     """Purchasing report from purchase order projections."""
     rows = (await session.execute(select(Projection.state, party_name_sql(party="supplier")).where(
         Projection.company_id == company_id, Projection.entity_type == "doc"))).all()
+    from celerp.services.auto_je import company_currency
     books = await company_currency(session, company_id)
 
     pos = [

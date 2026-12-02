@@ -92,13 +92,13 @@ async def freeze_issued_customs_lists(session: AsyncSession) -> dict:
                           i18n={"title": f"{_NOTICE}.title", "body": f"{_NOTICE}.body"})
     if not failed and not any(staged.values()):
         await conn.run_sync(lambda c: set_meta(c, CUSTOMS_FREEZE_KEY, "done"))
-    total = sum(frozen.values())
-    waiting = sum(staged.values())
-    if total or failed or waiting:
+    frozen_count = sum(frozen.values())
+    staged_count = sum(staged.values())
+    if frozen_count or failed or staged_count:
         log.info("Saved item details on %d issued list(s); %d failed, %d company(ies) staged for a migration "
                  "or without Documents%s",
-                 total, failed, waiting, " (marker left unset; the next start retries)" if failed or waiting else "")
-    return {"frozen": total, "failed": failed, "staged": waiting}
+                 frozen_count, failed, staged_count, " (marker left unset; the next start retries)" if failed or staged_count else "")
+    return {"frozen": frozen_count, "failed": failed, "staged": staged_count}
 
 
 async def customs_freeze_hook(*, session: AsyncSession) -> None:

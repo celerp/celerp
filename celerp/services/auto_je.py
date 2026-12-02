@@ -1979,7 +1979,7 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
     currency) is what this receipt booked; the entry carries it, so the receipt's items
     are read from the receipt and not from the whole order."""
     currency = await company_currency(session, company_id)
-    rounded = {key: round_money(sum(by_line.values()), currency) for key, by_line in debits.items()}
+    rounded = {key: money_total(by_line.values(), currency) for key, by_line in debits.items()}
     total = money_total(rounded.values())
     if total <= 0:
         return
@@ -5186,7 +5186,7 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
     inventory account that lot is valued in. cycle must be incremented each time a doc is re-fulfilled (e.g. use doc revert_count so that
     fulfill → revert → re-fulfill produces distinct JE idempotency keys and entity IDs).
     """
-    if sum(lot_costs.values()) <= 0:
+    if money_total(lot_costs.values()) <= 0:
         return
     cycle_tag = f"fulfill-{cycle}" if cycle else "fulfill"
     # Use cycle-scoped deterministic idempotency keys so retries are safe (same key → no-op)
@@ -5215,7 +5215,7 @@ async def create_for_return_received(session, *, company_id, user_id, cn_id: str
     je_suffix names the receive-return call, so each return received on the credit note has its own entry.
     received_at is when the return recorded the goods received; the entry is dated its business day.
     """
-    if sum(lot_costs.values()) <= 0:
+    if money_total(lot_costs.values()) <= 0:
         return
     await _emit_auto_posted_je(
         session,
@@ -5272,7 +5272,7 @@ async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, 
     unique_suffix must be unique per call (e.g. a UUID) so repeated undo attempts each get their own JE.
     undone_at is when the undo was recorded; the entry is dated its business day.
     """
-    if sum(lot_costs.values()) <= 0:
+    if money_total(lot_costs.values()) <= 0:
         return
     await _emit_auto_posted_je(
         session,

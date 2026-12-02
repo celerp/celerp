@@ -222,7 +222,7 @@ def engine_movements(asset: dict, movements: list[dict], currency: str) -> list:
             left = to_decimal(new["params"].get("total_units")) - used
         else:
             left = Decimal(int(new.get("life_months") or 0) - max(month_index(on) - (start or month_index(on)), 0))
-        cost = sum(by_day.get(d, Decimal(0)) for d in by_day if d <= m["effective_date"])
+        cost = money_total(v for d, v in by_day.items() if d <= m["effective_date"])
         cost += money_total(d["amounts"].get("cost") for d in disposals if d["effective_date"] <= m["effective_date"])
         if first is not None:
             cost += totals["cost"]
