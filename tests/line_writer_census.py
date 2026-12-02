@@ -147,6 +147,11 @@ ROWS: dict[str, tuple[str, str]] = {
         "NON-LINE", "records the statement sent on the donor contact"),
     f"{_CORE}/collection.py::record_binding": ("NON-LINE", "records the payer's card on file on the contact"),
     f"{_CORE}/collection.py::set_attempt": ("NO-LINE-CHANGE", "records the invoice's automatic collection state"),
+    "celerp/localization/apply.py::_record": ("NON-LINE", "records a localization update or its undo"),
+    "celerp/services/withholding_correction.py::_mark": (
+        "NO-LINE-CHANGE", "records a bill's withholding correction flag"),
+    "ui/routes/documents.py::doc_tax_versions": (
+        "SEND", "Use the rate in force: stored lines with outdated taxes sent back as their code id"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
