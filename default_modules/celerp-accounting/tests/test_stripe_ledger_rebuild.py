@@ -37,6 +37,9 @@ _spec.loader.exec_module(seed_demo)
 
 pytestmark = pytest.mark.asyncio
 
+# The opening balance date is 2026-03-01 (_held_balance): only what Stripe finalized after it imports.
+_AFTER_OPENING = "2026-03-02T10:00:00"
+
 
 async def _stored(co) -> dict:
     async with co.engine.connect() as conn:
@@ -62,14 +65,14 @@ async def _paid_invoice_with_fees_and_refund(co) -> None:
     from celerp.connectors.upsert import stripe_payment_books
     from celerp.services.payments import receive_fees, receive_refund
 
-    co.relay.add(invoice("in_paid", number="EX-0100", amount=10000))
+    co.relay.add(invoice("in_paid", number="EX-0100", amount=10000, finalized=_AFTER_OPENING))
     assert (await sync(co)).ok
     await co.relay.deliver()
     doc = await doc_of(co, "in_paid")
     fees = {"version": 1, "currency": "usd", "transaction_id": "txn_fee_paid", "total_minor": 320,
             "processor_minor": 320, "platform_minor": 0, "other_minor": 0}
     assert await receive_fees({"company_id": co.cid, "entity_id": doc["entity_id"], "reference": "pi_paid",
-                               "fees": fees, "occurred_at": "2026-03-01T11:00:00+00:00"})
+                               "fees": fees, "occurred_at": "2026-03-02T11:00:00+00:00"})
     note = {"id": "cn_paid", "object": "credit_note", "invoice": "in_paid", "amount": 4000, "total": 4000,
             "currency": "usd", "status": "issued", "created": epoch("2026-03-05T10:00:00"),
             "number": "EX-0100-CN-01", "refunds": [{"refund": "re_paid", "amount_refunded": 4000}],
@@ -111,7 +114,7 @@ async def _opening_balance_set(co) -> None:
 async def _subscription_taken_over_and_billed(co, monkeypatch) -> None:
     sub = subscription()
     co.relay.add(sub, invoice("in_mar", number="EX-0200", subscription=sub["id"], period=MARCH,
-                              finalized="2026-03-01T01:00:00"))
+                              finalized="2026-03-02T01:00:00"))
     assert (await sync(co, "subscriptions")).ok
     assert (await sync(co, "orders")).ok
     eid = (await agreement_of(co, sub["id"]))["entity_id"]
