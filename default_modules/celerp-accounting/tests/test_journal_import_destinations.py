@@ -76,12 +76,11 @@ async def test_an_imported_journal_that_does_not_balance_is_refused(client, auth
 
 
 # An entry has two lines at least, each a positive amount on one side: the same side in the books'
-# currency and in any it was typed in, and an amount still there once kept at its currency's unit.
+# currency and in any it was typed in.
 _ONE_SIDED_POSITIVE = {
     "at least two lines": [[], [{"account": "6100", "debit": 10.0}]],
     "has no amount": [
         [{"account": "6100", "debit": 10.0}, {"account": "1111", "credit": 10.0}, {"account": "6200", "debit": 0.0}],
-        [{"account": "6100", "debit": 10.004}, {"account": "1111", "credit": 10.0}, {"account": "6200", "credit": 0.004}],
     ],
     "can't be negative": [
         [{"account": "6100", "debit": -10.0}, {"account": "1111", "credit": -10.0}],
@@ -144,34 +143,27 @@ async def test_an_imported_line_in_a_withdrawn_currency_is_stored(client, auth):
 @pytest.mark.parametrize("books, lines", [
     ("USD", [{"account": "6100", "debit": 10.004}, {"account": "6200", "credit": 10.0}]),
     ("JPY", [{"account": "6100", "debit": 100.49}, {"account": "6200", "credit": 100.0}]),
-    # Balanced as typed, but not once each line is kept at cents: 10.01 against 5.00 + 5.00.
+    # Balanced as typed, and finer than the cent: 10.005 against 5.0025 + 5.0025.
     ("USD", [{"account": "6100", "debit": 10.005}, {"account": "6200", "credit": 5.0025},
              {"account": "6300", "credit": 5.0025}]),
+    ("USD", [{"account": "6100", "debit": 10.004}, {"account": "6200", "credit": 10.004}]),
 ])
-async def test_an_imported_journal_off_by_less_than_the_books_smallest_unit_is_refused(client, session, auth, books, lines):
-    """300 entries each off by a fraction of a cent would leave the trial balance off by their
-    sum, so each is refused, however small its gap. (Expense accounts only: a bank keeps the
-    currency it was opened in, so a books-currency switch would leave it mislabelled.)"""
+async def test_an_imported_journal_finer_than_the_books_smallest_unit_is_refused_by_name(client, session, auth, books, lines):
+    """300 entries each finer than a cent would leave the trial balance off by their rounding, or
+    store figures nobody gave, so each is refused by name, balanced or not, never rounded.
+    (Expense accounts only: a bank keeps the currency it was opened in, so a books-currency
+    switch would leave it mislabelled.)"""
     await _keep_books_in(session, auth["company_id"], books)
     result = await _import_lines(client, auth, lines, copies=300)
     assert result["created"] == 0 and result["errors"], result
-    assert "doesn't balance" in str(result["errors"][0]), result
+    assert "acct.err_amount_minor_unit" in str(result["errors"][0]), result
     assert await _trial_balance_balanced(client, auth)
-
-
-async def test_an_imported_journal_is_stored_at_the_books_precision(client, session, auth):
-    je = f"je:{uuid.uuid4()}"
-    result = await _import_lines(client, auth, [{"account": "6100", "debit": 10.004}, {"account": "1111", "credit": 10.004}],
-                                 entity_id=je)
-    assert result["created"] == 1 and not result["errors"], result
-    stored = (await session.get(Projection, (auth["company_id"], je))).state["entries"]
-    assert [(e.get("debit"), e.get("credit")) for e in stored] == [(10.0, None), (None, 10.0)], stored
 
 
 async def test_a_foreign_amount_too_small_for_the_books_is_kept_with_its_books_side_empty(client, session, auth):
     je = f"je:{uuid.uuid4()}"
-    lines = [{"account": "6100", "debit": 0.0001, "fx_debit": 1.0, "fx_currency": "JPY", "fx_rate": 0.0001},
-             {"account": "6200", "credit": 0.0001, "fx_credit": 1.0, "fx_currency": "JPY", "fx_rate": 0.0001}]
+    lines = [{"account": "6100", "debit": 0, "fx_debit": 1.0, "fx_currency": "JPY", "fx_rate": 0.0001},
+             {"account": "6200", "credit": 0, "fx_credit": 1.0, "fx_currency": "JPY", "fx_rate": 0.0001}]
     result = await _import_lines(client, auth, lines, entity_id=je)
     assert result["created"] == 1 and not result["errors"], result
     stored = (await session.get(Projection, (auth["company_id"], je))).state["entries"]
@@ -376,13 +368,13 @@ async def _typed_and_imported(client, session, auth, fx, rate, books):
             [(await session.get(Projection, (auth["company_id"], e))).state["entries"][0] for e in (typed_je, je)]]
 
 
-async def test_a_typed_line_is_kept_at_its_currency_places_before_it_converts_as_an_imported_one_is(client, session, auth):
-    """EUR 10.0049 is kept as EUR 10.00, so typed it books 11.00 at 1.1, the line an importer sending
-    those figures stores."""
-    typed, imported = await _typed_and_imported(client, session, auth, 10.0049, 1.1, 11.0)
+async def test_a_typed_line_converts_as_an_imported_one_does(client, session, auth):
+    """EUR 10.00 typed books 11.00 at 1.1, the line an importer sending those figures stores."""
+    typed, imported = await _typed_and_imported(client, session, auth, 10.0, 1.1, 11.0)
     assert typed == imported and typed["debit"] == 11.0 and typed["fx_debit"] == 10.0, (typed, imported)
 
 
-async def test_a_typed_and_an_imported_line_meet_the_same_refusal(client, session, auth):
-    typed, imported = await _typed_and_imported(client, session, auth, 0.004, 1.1, 0.0)
+@pytest.mark.parametrize("fx, books", [(10.0049, 11.0), (0.004, 0.0)])
+async def test_a_typed_and_an_imported_line_finer_than_their_currency_meet_the_same_refusal(client, session, auth, fx, books):
+    typed, imported = await _typed_and_imported(client, session, auth, fx, 1.1, books)
     assert "EUR" in typed and typed in imported, (typed, imported)

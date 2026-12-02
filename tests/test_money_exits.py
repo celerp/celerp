@@ -214,12 +214,16 @@ def _value_nodes(node: ast.AST):
     """The nodes whose value ``node`` carries: never inside a money.py exit (its result is not a
     Decimal), a subscript key or a method's arguments (they pick the value, they are not it), or
     the arguments of any other function (what it hands back is its own value: a status, a
-    label, a flag)."""
+    label, a flag), or the test of a conditional (it picks the value) or a comparison (a flag)."""
     todo = [node]
     while todo:
         n = todo.pop()
         yield n
-        if isinstance(n, ast.Subscript):
+        if isinstance(n, ast.IfExp):
+            todo.extend((n.body, n.orelse))
+        elif isinstance(n, ast.Compare):
+            continue
+        elif isinstance(n, ast.Subscript):
             todo.append(n.value)
         elif isinstance(n, ast.Call):
             name = _name(n)
@@ -429,40 +433,113 @@ def _float_names(scope: ast.AST, inherited: frozenset[str]) -> set[str]:
             return names
 
 
-def _shown(tree: ast.AST) -> dict[str, set[int | str]]:
-    """The formatters (every argument shown), with the module's own functions that show one of
-    their parameters through one: name -> the positions and names of those parameters."""
-    shown: dict[str, set[int | str]] = {}
+def _reaching(tree: ast.AST, sinks: set[str], first_only: bool = False) -> dict[str, set[int | str]]:
+    """The functions of ``tree`` that hand one of their parameters to a sink (every argument of it,
+    or only its first), directly or through another such function: name -> the positions and
+    names of those parameters."""
+    reach: dict[str, set[int | str]] = {}
 
     def reaches(call: ast.Call, param: str) -> bool:
-        args = [*call.args, *(k.value for k in call.keywords)] if _name(call) in _SHOWN \
-            else [a for i, a in enumerate(call.args) if i in shown[_name(call)]] \
-            + [k.value for k in call.keywords if k.arg in shown[_name(call)]]
+        if _name(call) in sinks:
+            args = call.args[:1] if first_only else [*call.args, *(k.value for k in call.keywords)]
+        else:
+            args = [a for i, a in enumerate(call.args) if i in reach[_name(call)]] \
+                + [k.value for k in call.keywords if k.arg in reach[_name(call)]]
         return any(isinstance(v, ast.Name) and v.id == param for a in args for v in _value_nodes(a))
 
     while True:
-        before = sum(map(len, shown.values()))
+        before = sum(map(len, reach.values()))
         for fn in ast.walk(tree):
-            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name in _SHOWN:
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name in sinks:
                 continue
-            calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and (_name(c) in _SHOWN or _name(c) in shown)]
-            for i, param in enumerate(fn.args.args):
+            calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and (_name(c) in sinks or _name(c) in reach)]
+            params = [*enumerate(fn.args.posonlyargs + fn.args.args), *((None, a) for a in fn.args.kwonlyargs)]
+            for i, param in params:
                 if any(reaches(c, param.arg) for c in calls):
-                    shown.setdefault(fn.name, set()).update((i, param.arg))
-        if sum(map(len, shown.values())) == before:
-            return shown
+                    reach.setdefault(fn.name, set()).update({param.arg} if i is None else {i, param.arg})
+        if sum(map(len, reach.values())) == before:
+            return reach
+
+
+def _shown(tree: ast.AST) -> dict[str, set[int | str]]:
+    """The formatters (every argument shown), with the module's own functions that show one of
+    their parameters through one."""
+    return _reaching(tree, _SHOWN)
+
+
+def _args_to(call: ast.Call, reach: dict[str, set[int | str]]) -> list[ast.AST]:
+    """The arguments of ``call`` that a function of ``reach`` hands on to its sink."""
+    name = _name(call)
+    return [a for i, a in enumerate(call.args) if i in reach.get(name, ())] \
+        + [k.value for k in call.keywords if k.arg in reach.get(name, ())]
 
 
 def _shown_args(call: ast.Call, shown: dict[str, set[int | str]]) -> list[ast.AST]:
     """The arguments of ``call`` that end up shown as money text."""
-    name = _name(call)
-    if name in _SHOWN:
+    if _name(call) in _SHOWN:
         return [*call.args, *(k.value for k in call.keywords)]
-    return [a for i, a in enumerate(call.args) if i in shown.get(name, ())] \
-        + [k.value for k in call.keywords if k.arg in shown.get(name, ())]
+    return _args_to(call, shown)
 
 
-def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tuple[int, str]]:
+# A parameter that is a request's body: named so, or typed by a request model. A field of it is
+# text a person, an API client, an agent or an import typed.
+_REQUEST_NAMES = {"payload", "body", "form"}
+_REQUEST_MODEL = re.compile(r"(Body|In|Payload|Request|Create|Update|Patch)$")
+
+
+def _request_params(fn: ast.AST) -> set[str]:
+    if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return set()
+    args = fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
+    return {a.arg for a in args if a.arg in _REQUEST_NAMES
+            or (a.annotation is not None and _REQUEST_MODEL.search(ast.unparse(a.annotation).split("|")[0].strip()))}
+
+
+def _request_field(node: ast.AST, params: set[str], local: dict[str, ast.AST]) -> bool:
+    """Whether ``node`` is a field of a request parameter (``payload.amount``, ``body["total"]``,
+    ``payload.get("fee")``, ``payload.fee or 0``), directly or through a name bound to one."""
+    if isinstance(node, ast.BoolOp):
+        return _request_field(node.values[0], params, local)
+    if isinstance(node, ast.Name):
+        return node.id in local and _request_field(local[node.id], params, {})
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        node = node.func
+    if not isinstance(node, (ast.Attribute, ast.Subscript)):
+        return False
+    owner = node.value
+    return isinstance(owner, ast.Name) and (owner.id in params or (owner.id in local and _request_field(local[owner.id], params, {})))
+
+
+_ROUNDERS = {"round_money", "to_stored_float"}
+
+
+def _request_rounded(scope: ast.AST, rounding: dict[str, set[int | str]]) -> list[ast.Call]:
+    """round_money or to_stored_float of a request's amount, or a call handing one to a function
+    that rounds that parameter: a figure finer than its currency's minor unit is stored as another
+    figure. money_value refuses it by name instead."""
+    params = _request_params(scope)
+    if not params:
+        return []
+    nodes = _own_nodes(scope)
+    local = {n.targets[0].id: n.value for n in nodes if isinstance(n, ast.Assign) and len(n.targets) == 1
+             and isinstance(n.targets[0], ast.Name)}
+    local.update({g.target.id: g.iter for n in nodes if isinstance(n, ast.comprehension | ast.For)
+                  for g in [n] if isinstance(g.target, ast.Name)})
+
+    def handed(call: ast.Call) -> list[ast.AST]:
+        return call.args[:1] if _name(call) in _ROUNDERS else _args_to(call, rounding)
+    def money_field(node: ast.AST) -> bool:                # the field's own name judges it:
+        while isinstance(node, ast.BoolOp):                # ``share.amount`` is an amount
+            node = node.values[0]
+        if isinstance(node, ast.Attribute):
+            return not _name_not_money(node.attr)
+        return not _not_money(node)
+    return [n for n in nodes if isinstance(n, ast.Call)
+            and any(money_field(a) and _request_field(a, params, local) for a in handed(n))]
+
+
+def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None,
+               shared_rounding: dict[str, set[int | str]] | None = None) -> list[tuple[int, str]]:
     """(line, rule) of every door in ``tree``: each node judged in its own scope, with the names
     that scope and the scopes around it bind to money Decimals (and the functions that hand one
     back: the module's own, or ``shared``, those of the whole app)."""
@@ -470,12 +547,14 @@ def exit_doors(tree: ast.AST, shared: frozenset[str] | None = None) -> list[tupl
     operands = {id(side) for n in ast.walk(tree) if isinstance(n, ast.BinOp) for side in (n.left, n.right)}
     held = _held(tree)
     shown = _shown(tree)
+    rounding = _reaching(tree, _ROUNDERS, first_only=True) | (shared_rounding or {})
     todo: list[tuple[ast.AST, frozenset[str], frozenset[str]]] = [
         (tree, _money_functions(tree) if shared is None else shared, frozenset())]
     while todo:
         scope, inherited, inherited_reads = todo.pop()
         decimals, collections, floats = _decimal_names(scope, inherited), _bound(scope, _collection), _bound(scope, _float_zero)
         reads = _float_names(scope, inherited_reads)
+        found.update((n.lineno, "request amount rounded, not refused (money_value)") for n in _request_rounded(scope, rounding))
         for node in _own_nodes(scope):
             if isinstance(node, _SCOPES):
                 todo.append((node, frozenset(decimals), frozenset(reads)))
@@ -510,8 +589,13 @@ def app_doors() -> list[str]:
     trees = {rel: ast.parse(path.read_text(encoding="utf-8")) for rel, path in shipped_sources(APP_ROOTS)}
     shared = frozenset().union(*(_declared_money(t) | _money_functions(t)     # money.py's own figures are
                                  for rel, t in trees.items() if rel != _MONEY_PY))  # _MONEY_DECIMALS
+    rounding: dict[str, set[int | str]] = {}               # a function of any module that rounds
+    for rel, tree in trees.items():                        # a parameter into storage
+        if rel != _MONEY_PY:
+            for name, params in _reaching(tree, _ROUNDERS, first_only=True).items():
+                rounding.setdefault(name, set()).update(params)
     return [f"{rel}:{line} {rule}" for rel, tree in trees.items() if rel != _MONEY_PY
-            for line, rule in exit_doors(tree, shared)]
+            for line, rule in exit_doors(tree, shared, rounding)]
 
 
 def test_no_money_leaves_money_py_by_another_rule():
@@ -552,6 +636,13 @@ _SCRATCH = {
     "a float of an amount written at its currency's places": "def f(value, c):\n    return f\"{to_float(value):.{currency_dp(c)}f}\"\n",
     "a total handed back by a helper":
         "def _s(r):\n    return [], to_decimal(r['a'])\ndef f(r):\n    _l, t = _s(r)\n    return to_float(t)\n",
+    "a request amount rounded": "def f(payload: PaymentIn):\n    return round_money(payload.amount, 'JPY')\n",
+    "a request share's amount rounded":
+        "def f(payload: TransferCreate):\n    return [round_money(s.amount, 'USD') for s in payload.allocation]\n",
+    "a request amount handed to a function that rounds it":
+        "def g(x, *, amount):\n    return round_money(amount, 'USD')\ndef f(payload):\n    return g(1, amount=payload.amount)\n",
+    "a request amount rounded through a name":
+        "def f(body):\n    amount = body.get('amount') or 0\n    return to_stored_float(amount, 'USD')\n",
 }
 
 

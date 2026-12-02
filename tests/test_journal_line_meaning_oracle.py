@@ -6,15 +6,16 @@ through both doors a person uses, the journal import and the typed entry, and th
 each against its own reference predicate, computed here in Decimal from the stored precision of
 each figure. It asserts:
 
-- the import accepts a line exactly when the reference predicate holds;
+- the import accepts a line exactly when the reference predicate holds: F given finer than its
+  currency's minor unit is refused by name at both doors, never rounded into another figure;
 - the typed door, which works out B itself, stores the line the import stores for the same figures;
 - for each foreign currency, the books total (GL) of its lines and what the bank list reads from
   them (``_bank_amounts`` on a bank kept in that currency: each foreign amount at its stored rate)
   differ by no more than the lines' bounds;
 - an amount from a few units up to 1e100, given to more digits than a stored float keeps, is
   stored exactly as given or the entry is refused by name: an entry is accepted exactly when each
-  of its amounts, rounded to the books' unit, reads back from its stored float unchanged and below
-  the books' bound, and what is stored balances;
+  of its amounts is given to the books' unit, reads back from its stored float unchanged and below
+  the books' bound, and balances;
 - the accepted amounts, each in range, sum past the bound in one bank's account, and its ledger
   and the bank list read that balance as the exact sum of what is stored, never a refusal.
 """
@@ -65,10 +66,16 @@ def _bound(fx: Decimal, rate: Decimal, base: str, currency: str) -> Decimal:
     return _unit(base) + rate * _unit(currency) + fx * Decimal(10) ** -_RATE_DP / 2
 
 
+def _finer(fx: Decimal, currency: str) -> bool:
+    """F given finer than its currency's minor unit: refused by name, never rounded."""
+    return _q(fx, _dp(currency)) != fx
+
+
 def _means_one_figure(books: Decimal, fx: Decimal, rate: Decimal, base: str, currency: str) -> bool:
     """The reference predicate on the figures as they are stored."""
     stored_fx, stored_books, stored_rate = _q(fx, _dp(currency)), _q(books, _dp(base)), _q(rate, _RATE_DP)
-    return abs(stored_books - stored_fx * stored_rate) <= _bound(stored_fx, stored_rate, base, currency)
+    return (not _finer(fx, currency)
+            and abs(stored_books - stored_fx * stored_rate) <= _bound(stored_fx, stored_rate, base, currency))
 
 
 def _log_uniform(rng: random.Random, low: float, high: float) -> Decimal:
@@ -158,6 +165,11 @@ async def test_a_foreign_line_is_accepted_exactly_when_its_books_amount_is_its_a
         typed = await client.post("/accounting/journal-entries", headers=auth["headers"], json={
             "ts": "2026-03-01", "memo": "oracle", "idempotency_token": uuid.uuid4().hex,
             "entries": _lines(case, case["typed_books"], typed=True)})
+        if _finer(case["fx"], case["currency"]):
+            assert typed.status_code == 422, (base, case, typed.text)
+            assert typed.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", (base, case, typed.text)
+            assert imported is None, (base, case, imported)
+            continue
         assert typed.status_code == 200, (base, case, typed.text)
         typed_line = await _stored_line(session, company_id, typed.json()["je_id"])
         held.setdefault(case["currency"], []).append(typed_line)
@@ -214,7 +226,7 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         for n in range(62):
             total = _wide_amount(rng, base)
             # The owner's case among them: a debit and the same split over two credits, one of a single unit.
-            # A split one digit finer than the currency balances as given and may not once each line is rounded.
+            # A split one digit finer than the currency is refused by name, balanced or not: never rounded.
             pick, share = rng.random(), total * Decimal(repr(rng.uniform(0.1, 0.9)))
             part = total - _unit(base) if pick < 0.4 else _q(share, _dp(base) + (pick >= 0.7))
             amounts = (total, part, total - part)
@@ -222,9 +234,10 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
                 amounts = (Decimal("900000000000000"), Decimal("400000000000000"), Decimal("500000000000000"))
             rounded = [_q(a, _dp(base)) for a in amounts]
             storable = all(_kept(a, base) for a in amounts)
+            finer = list(amounts) != rounded
             cases.append({"je": f"je:{uuid.uuid4()}", "amounts": amounts, "rounded": rounded,
-                          "expected": storable and rounded[0] == rounded[1] + rounded[2],
-                          "unbalanced_once_rounded": storable and rounded[0] != rounded[1] + rounded[2]})
+                          "expected": storable and not finer and rounded[0] == rounded[1] + rounded[2],
+                          "finer_but_balanced": storable and finer and amounts[0] == amounts[1] + amounts[2]})
     r = await client.post("/accounting/import/batch", headers=auth["headers"], json={"records": [{
         "entity_id": case["je"], "event_type": "acc.journal_entry.created", "source": "csv",
         "idempotency_key": uuid.uuid4().hex,
@@ -245,7 +258,7 @@ async def test_an_amount_is_stored_exactly_as_given_or_refused(client, session, 
         assert stored[0] == stored[1] + stored[2], (base, case, stored)
         held += stored[0]
     assert 0 < accepted < len(cases), accepted   # the cases reach both sides of the rule
-    assert any(c["unbalanced_once_rounded"] for c in cases), base   # a journal that balances only before rounding
+    assert any(c["finer_but_balanced"] for c in cases), base   # a balanced journal finer than the unit, refused
 
     # Reading never refuses: the bank's balance, each amount in range, sums past the bound and reads
     # exactly as the sum of what is stored, in its ledger and in the bank list.

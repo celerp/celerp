@@ -2135,20 +2135,25 @@ async def test_manual_je_nothing_is_posted_to_the_difference_account_on_its_own(
     assert all(l["account"] != "6960" for l in entry["lines"])
 
 
-async def test_manual_je_line_keeps_its_own_currency_decimal_places_before_it_converts(client):
-    """A typed yen line is kept at whole yen, the place the currency itself uses, and the
-    books' amount is that stored yen amount at its rate, so the line means one figure."""
+async def test_manual_je_line_finer_than_its_own_currency_is_refused_and_a_whole_one_converts(client):
+    """A typed yen line finer than whole yen, the place the currency itself uses, is refused by
+    name, never rounded; a whole yen line books that yen amount at its rate, so it means one figure."""
     tok = await _reg(client)
     await _thb(client, tok)
     r = await _post_manual_je(client, tok, [
         _fx({"account": "1111", "debit": 100.5, "credit": 0}, "JPY", 0.25),
         {"account": "4100", "debit": 0, "credit": 25.25},
     ])
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
+    r = await _post_manual_je(client, tok, [
+        _fx({"account": "1111", "debit": 101, "credit": 0}, "JPY", 0.25),
+        {"account": "4100", "debit": 0, "credit": 25.25},
+    ])
     assert r.status_code == 200, r.text
 
     line = next(l for l in (await _journal(client, tok))["entries"][0]["lines"]
                 if l["account"] == "1111")
-    # 100.5 yen keeps whole yen, 101, and 101 yen at 0.25 is 25.25 in the books.
+    # 101 yen at 0.25 is 25.25 in the books.
     assert Decimal(line["fx_debit"]) == Decimal("101.0") and Decimal(line["debit"]) == Decimal("25.25")
 
 

@@ -759,15 +759,18 @@ class IncompleteMigrationError(Exception):
         super().__init__(f"{subject} no imported Celerp record: {counts}.")
 
 
+_REFUSAL_FIELDS = ("message_key", "params", "also")
+
+
 def _failure_details(exc: Exception) -> tuple[int, dict]:
     """The failed batch's rejected-record count and the extra error summary a failure carries."""
     if isinstance(exc, MigrationBatchError):
-        return len(exc.errors), {k: exc.refusal[k] for k in ("message_key", "params", "also") if k in exc.refusal}
+        return len(exc.errors), {k: exc.refusal[k] for k in _REFUSAL_FIELDS if k in exc.refusal}
     if isinstance(exc, IncompleteMigrationError):
         return 0, {"missing": record_identities(exc.missing)}
     if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
         # A domain refusal (catalog_refusal) is worded at read time, like a batch's.
-        return 0, {k: exc.detail[k] for k in ("message_key", "params") if k in exc.detail}
+        return 0, {k: exc.detail[k] for k in _REFUSAL_FIELDS if k in exc.detail}
     return 0, {}
 
 

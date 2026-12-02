@@ -440,7 +440,7 @@ async def test_recognition_autopost_keeps_to_the_pass_budget(client, session, au
 async def test_mid_term_amendment_replans_remainder(client, session, auth, monkeypatch):
     """An amendment closes the segment the day before it takes effect and plans what is left
     over the new period; the posted January run is untouched. One effective inside a posted
-    run is refused."""
+    run is refused, and so is a new total finer than the currency's minor unit."""
     _freeze(monkeypatch, "2026-01-05")
     plan = await _deferred_item(client, auth)
     doc = await _invoice(client, auth, [_service(plan, 900)])
@@ -451,6 +451,8 @@ async def test_mid_term_amendment_replans_remainder(client, session, auth, monke
     path = f"/accounting/recognition/schedules/{schedule['id']}/amend"
     r = await _post(client, auth, path, {"effective": "2026-01-10", "service_end": "2026-04-30", "reason": "Extended"})
     assert r.status_code == 409 and _key(r) == "recognition.err_amend_posted", r.text
+    r = await _post(client, auth, path, {"effective": "2026-02-15", "service_end": "2026-04-30", "amount": 1000.004})
+    assert r.status_code == 422 and _key(r) == "acct.err_amount_minor_unit", r.text   # never rounded to 1000.00
     r = await _post(client, auth, path, {"effective": "2026-02-15", "service_end": "2026-04-30", "reason": "Extended"})
     assert r.status_code == 200, r.text
     [amended] = await _schedules(session, auth, doc)

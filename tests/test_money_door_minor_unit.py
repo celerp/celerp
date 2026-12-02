@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """An amount typed at a money door that is finer than its currency's minor unit is refused by name
 (acct.err_amount_minor_unit), never rounded into another figure: bulk payment, payment refund,
-credit memo application and credit memo refund, in a 2-, 0- and 3-decimal currency."""
+credit memo application and credit memo refund, a journal line (in the books' currency or another),
+a transfer share and an import, in a 2-, 0- and 3-decimal currency."""
 from __future__ import annotations
 
 import uuid
@@ -102,3 +103,14 @@ async def test_a_journal_line_and_a_transfer_share_finer_than_the_minor_unit_are
     _refused(await client.post("/accounting/transfers", headers=h, json={
         "idempotency_key": uuid.uuid4().hex, "from_bank_id": first["id"], "to_bank_id": other["id"], "amount": kept,
         "date": "2026-09-21", "allocation": [{"fund": None, "amount": fine}]}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("currency,fine,kept", FIGURES)
+async def test_a_journal_line_typed_in_another_currency_finer_than_its_minor_unit_is_refused(client, session, currency, fine, kept):
+    h = (await _auth_company(session, "EUR"))["headers"]
+    bank = await _bank(client, h)
+    _refused(await client.post("/accounting/journal-entries", headers=h, json={
+        "ts": "2026-09-20", "memo": "Fine abroad", "idempotency_token": uuid.uuid4().hex, "entries": [
+            {"account": bank, "debit": fine, "credit": 0, "currency": currency, "rate": 2},
+            {"account": "3100", "debit": 0, "credit": fine * 2}]}))

@@ -300,7 +300,7 @@ async def test_a_line_on_an_account_two_bank_currencies_share_belongs_to_the_ban
     await post("GBP")
     await session.commit()
     with pytest.raises(HTTPException) as e:
-        await post("JPY")
+        await post("CHF")
     assert e.value.detail["message_key"] == "acct.err_je_bank_currency"
     assert "EUR or GBP" in e.value.detail["message"], e.value.detail
 

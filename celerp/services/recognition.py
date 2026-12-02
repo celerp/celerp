@@ -28,7 +28,7 @@ from sqlalchemy import select
 from celerp.accounting_roles import RECOGNIZE_FIELD, catalog_refusal
 from celerp.models.projections import Projection
 from celerp.services.document_lines import line_item_id
-from celerp.services.money import money_total, round_money, to_decimal, to_stored_float
+from celerp.services.money import money_total, money_value, round_money, to_decimal, to_stored_float
 
 GIFT_CATEGORIES = "gift_categories"
 SCHEDULE = "rev_schedule"
@@ -305,7 +305,8 @@ def amended_segments(sid: str, schedule: Mapping, ledger: Ledger, *, effective: 
                      amount=None) -> list[dict]:
     """The segments of an amendment taking effect on ``effective``: the schedule closed the day
     before, and a segment from ``effective`` through ``service_end`` holding the rest, or
-    ``amount`` (the schedule's new total) less what the closed segments hold. Refused while a
+    ``amount`` (the schedule's new total, refused by name when finer than the schedule's
+    currency's minor unit) less what the closed segments hold. Refused while a
     posted run covers a day from ``effective`` on (reverse those runs first), and when the
     period ends before it starts or the closed segments hold more than ``amount``."""
     currency = schedule["currency"]
@@ -313,7 +314,8 @@ def amended_segments(sid: str, schedule: Mapping, ledger: Ledger, *, effective: 
         raise HTTPException(status_code=409, detail=catalog_refusal(
             "recognition.err_amend_posted", effective=effective.isoformat()))
     kept = _closed(sid, schedule, ledger, effective, currency)
-    rest = to_decimal(_total(schedule.get("segments") or ()) if amount is None else amount) - _total(kept)
+    total = _total(schedule.get("segments") or ()) if amount is None else money_value(amount, currency, zero_ok=True)
+    rest = to_decimal(total) - _total(kept)
     if service_end < effective or rest < 0:
         raise HTTPException(status_code=422, detail=catalog_refusal(
             "recognition.err_amend_invalid", held=to_stored_float(_total(kept))))

@@ -20,6 +20,7 @@ import random
 import uuid
 
 import pytest
+from fastapi import HTTPException
 
 from celerp.services.auto_je import company_currency
 from celerp.services.money import currency_dp, money_text, round_money, to_base, to_stored_float
@@ -101,11 +102,9 @@ def _rounding_table(code: str) -> list[dict]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("currency,period", [("EUR", False), ("EUR", True), ("USD", True)])
-async def test_an_entry_the_rounding_moves_on_a_bank_is_judged_as_it_will_be_stored(client, session, currency, period):
-    """The bank guard reads the lines as they will be stored: an entry that leaves the bank as
-    given but moves it once each line is kept to the cent is refused, or stored leaving it."""
-    from celerp.models.projections import Projection
-
+async def test_an_entry_the_rounding_would_move_on_a_bank_is_refused_by_name(client, session, currency, period):
+    """An entry that leaves the bank as given but would move it once each line were kept to the
+    cent is refused by name (its amounts are finer than the cent), never rounded and stored."""
     _, h = await admin(client)
     b = await bank(client, h, currency=currency, opening=0, rate=1.1 if currency != "USD" else None)
     if period:
@@ -113,17 +112,11 @@ async def test_an_entry_the_rounding_moves_on_a_bank_is_judged_as_it_will_be_sto
     r = await client.post("/accounting/journal-entries", headers=h, json={
         "ts": "2026-09-10", "memo": "Rounding", "idempotency_token": uuid.uuid4().hex,
         "entries": _rounding_table(b["chart_account_code"])})
-    if r.status_code != 200:
-        assert r.status_code in (409, 422), r.text
-        return
-    row = await session.get(Projection, (await _company(session, b), r.json()["je_id"]), populate_existing=True)
-    moved = sum(round_money(ln.get("debit") or 0, "USD") - round_money(ln.get("credit") or 0, "USD")
-                for ln in row.state["entries"] if ln["account"] == b["chart_account_code"])
-    assert moved == 0, row.state["entries"]
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
 
 
 @pytest.mark.asyncio
-async def test_the_bank_guard_is_handed_the_lines_as_they_will_be_stored(client, session, monkeypatch):
+async def test_lines_finer_than_the_cent_are_refused_before_the_bank_guard_judges_them(client, session, monkeypatch):
     from test_recon_guard import _emit
 
     from celerp.services.journal_accounts import chart_access
@@ -141,12 +134,12 @@ async def test_the_bank_guard_is_handed_the_lines_as_they_will_be_stored(client,
 
     monkeypatch.setattr("celerp.services.journal_accounts.chart_access",
                         lambda: dataclasses.replace(access, guard_journal_change=guard))
-    await _emit(session, cid, f"je:{uuid.uuid4()}", "acc.journal_entry.created",
-                {"ts": "2026-09-10", "memo": "Rounding", "status": "posted",
-                 "entries": [{"debit": 0, "credit": 0, **ln} for ln in _rounding_table(b["chart_account_code"])]})
-    [data] = seen
-    assert sorted((ln["debit"], ln["credit"]) for ln in data["entries"]) == sorted(
-        [(10.01, 0.0), (0.0, 5.0), (0.0, 5.0), (0.0, 10.01), (5.0, 0.0), (5.0, 0.0)]), data["entries"]
+    with pytest.raises(HTTPException) as refused:
+        await _emit(session, cid, f"je:{uuid.uuid4()}", "acc.journal_entry.created",
+                    {"ts": "2026-09-10", "memo": "Rounding", "status": "posted",
+                     "entries": [{"debit": 0, "credit": 0, **ln} for ln in _rounding_table(b["chart_account_code"])]})
+    assert refused.value.detail["message_key"] == "acct.err_amount_minor_unit", refused.value.detail
+    assert seen == []
 
 # Every function in the accounting module that reads a journal line's amounts, and why
 # it reads them as it does. Reading through ``_bank_amounts`` (or ``_bank_line_amounts``,

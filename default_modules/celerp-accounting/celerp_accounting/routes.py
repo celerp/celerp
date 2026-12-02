@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, money_value, require_line_amount, round_money,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, money_value, require_line_amount, round_money, SIDES,
     split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -1816,8 +1816,8 @@ async def create_manual_journal_entry(
 
     await require_destinations(session, company_id, {line.account for line in payload.entries}, foreign_amounts=True)
 
-    # A line typed in a currency carries its amounts at that currency's precision (round_money,
-    # as the journal boundary keeps them) and what those convert to in the books' currency at
+    # A line typed in a currency carries its amounts at that currency's precision (money_value
+    # refuses a finer figure by name, as the journal boundary does) and what those convert to in the books' currency at
     # the rate typed (to_base, as an importer's books amount is; the books' own currency is as
     # typed, another one with no rate converts to nothing yet). The journal boundary judges what
     # each line means and the balance exactly as it does for an imported entry, so the same
@@ -1828,11 +1828,10 @@ async def create_manual_journal_entry(
         stored = {"account": line.account, "debit": line.debit, "credit": line.credit}
         currency = (line.currency or "").upper() or None
         if currency or line.rate is not None:
+            typed = {side: money_value(getattr(line, side) or 0, currency, zero_ok=True) for side in SIDES}
             if currency != base:
                 converted = line.rate is not None
-                stored.update(
-                    debit=to_base(round_money(line.debit, currency), line.rate, base) if converted else None,
-                    credit=to_base(round_money(line.credit, currency), line.rate, base) if converted else None)
+                stored.update({side: to_base(amount, line.rate, base) if converted else None for side, amount in typed.items()})
             stored.update(fx_debit=line.debit or None, fx_credit=line.credit or None,
                           fx_currency=currency, fx_rate=line.rate)
         # Only lines that name a party carry the key, so an entry with no party

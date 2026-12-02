@@ -201,7 +201,7 @@ def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> 
     """An amount typed at a money door (a bank's opening balance, a transfer, a payment, a
     fund movement) as money in ``currency``: refused when it is zero (unless ``zero_ok``),
     larger than the books can hold, or finer than the currency's minor unit, never rounded
-    into another figure."""
+    into another figure. Handed back at the currency's places, as round_money gives it."""
     from fastapi import HTTPException
 
     from celerp.accounting_roles import catalog_refusal
@@ -211,9 +211,10 @@ def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> 
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
     if amount == 0 and not zero_ok:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
-    if round_money(amount, currency) != amount:
+    kept = round_money(amount, currency)
+    if kept != amount:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_minor_unit", currency=currency))
-    return amount
+    return kept
 
 
 def money_text(v: _MoneyInput, currency: str | None) -> str:

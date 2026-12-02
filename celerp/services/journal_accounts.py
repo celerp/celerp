@@ -309,18 +309,23 @@ async def normalize_journal_entry(session: AsyncSession, company_id, data: dict,
         moving = {side for (_, side), amount in amounts.items() if amount > 0}
         if judged and len(moving) > 1:
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_je_both_sides"))
-        if judged and moving:
-            _judge_line_amounts(entry, amounts, moving.pop(), base, where)
         # A person's amount (typed, imported, an agent's or a peer's) is money as given: one finer
-        # than its currency's minor unit is refused by name (money_value), never rounded into
-        # another figure. An automatic posting's is kept at its currency's precision.
+        # than its currency's minor unit is refused by name (money_value) before the line is
+        # judged, never rounded into another figure. An automatic posting's is kept at its
+        # currency's precision.
         typed = judged and books_currency is None and not entry.get("posted_from")
+        kept_amounts = {}
         for (prefix, side), amount in amounts.items():
             currency = (entry.get("fx_currency") or "").upper() if prefix else ""
             # A new amount is held to the ceiling as given, before it is rounded (to_stored_float).
             held_amount = amount if copy else to_decimal(to_stored_float(amount, amount))
-            rounded = (amount if copy else money_value(held_amount, currency or base, zero_ok=True) if typed
-                       else round_money(held_amount, currency or base))
+            kept_amounts[prefix, side] = (amount if copy else money_value(held_amount, currency or base, zero_ok=True)
+                                          if typed else round_money(held_amount, currency or base))
+        if judged and moving:
+            _judge_line_amounts(entry, amounts, moving.pop(), base, where)
+        for (prefix, side), amount in amounts.items():
+            currency = (entry.get("fx_currency") or "").upper() if prefix else ""
+            rounded = kept_amounts[prefix, side]
             if rounded != amount and entry.get("posted_from"):
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "posting.split_not_conserved", account=entry["account"], currency=currency or base,
