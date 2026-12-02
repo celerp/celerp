@@ -126,6 +126,23 @@ async def test_a_price_difference_shows_through_the_price_formatter():
 
 
 @pytest.mark.asyncio
+async def test_a_problem_row_refused_keyed_shows_its_reason_never_its_dict():
+    """A product the preview could not match because a check refused it keeps the keyed
+    refusal (stored_refusal); the table shows its words, never the stored dict."""
+    from celerp.accounting_roles import Refused
+    from celerp.connectors.execution import stored_refusal
+
+    reason = stored_refusal(Refused("connectors.fail_store_unchecked", service="WooCommerce"),
+                            "woocommerce")
+    preview = PREVIEW | {"problems": [{"key": "9", "sku": "P-1", "name": "Shirt", "modified": None,
+                                       "reason": reason}]}
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=problems",
+                              preview=AsyncMock(return_value=preview))).text
+    assert t("connectors.fail_store_unchecked", service="WooCommerce") in html
+    assert "message_key" not in html
+
+
+@pytest.mark.asyncio
 async def test_the_orders_tab_states_the_accounting_effect_once():
     html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=orders")).text
     assert html.count(PREVIEW["order_effect"]) == 1
@@ -239,7 +256,8 @@ def test_every_refusal_reads_as_its_own_sentence_on_the_card_never_as_its_code(c
     person's language; the sync history reads it the same way."""
     from fasthtml.common import to_xml
 
-    from ui.routes.settings_connectors import _REFUSAL_REASONS, sync_failure_reason
+    from celerp.connectors.execution import REFUSAL_KEYS as _REFUSAL_REASONS
+    from ui.routes.settings_connectors import sync_failure_reason
     from ui.routes.settings_connectors_first_sync import first_sync_summary_card
 
     sentence = t(_REFUSAL_REASONS[code], "th", service="WooCommerce", companies=t("connectors.another_company", "th"))

@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from fasthtml.common import to_xml
 
 from ui.i18n import t
@@ -86,3 +88,71 @@ def test_connectors_list_summary_links_a_failed_sync_to_its_reasons():
     assert 'href="/settings/connectors/shopify#connector-sync-reasons"' in out
     ok = to_xml(_last_sync_info(_r(status="success", created_count=1), href="/settings/connectors/shopify"))
     assert "connector-sync-reasons" not in ok
+
+
+def _refusal_cases() -> dict:
+    """Every refusal that can reach a sync run, a first sync or a queued change: each
+    execution refusal with no detail of its own, the ones raised with a keyed detail
+    (another company named on a shared account, a store that changed or could not be
+    asked), and a module refusal; each with the sentence the reader must see in Thai."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.execution import REFUSAL_KEYS, REFUSALS, ExecutionRefused
+    from celerp.modules.boundary import ModuleBusy
+    from ui.i18n import language, refusal_text
+
+    another = t("connectors.another_company", "th")
+    cases = {code: (ExecutionRefused(code), t(REFUSAL_KEYS[code], "th", service="WooCommerce", companies=another))
+             for code in sorted(REFUSALS)}
+    cases["account_shared_named"] = (
+        ExecutionRefused("account_shared", catalog_refusal("connectors.account_shared", service="WooCommerce",
+                                                           companies="Shop Two")),
+        t("connectors.account_shared", "th", service="WooCommerce", companies="Shop Two"))
+    for code, key in (("store_changed", "error.store_changed"), ("store_unchecked", "error.store_unchecked")):
+        cases[f"{code}_text"] = (ExecutionRefused(code, t(key, service="WooCommerce", store="shop.example")),
+                                 t(key, "th", service="WooCommerce", store="shop.example"))
+    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
+
+    for exc_type, key in ((ConnectRequired, "connectors.connect_lapsed"),
+                          (ConnectorUpgradeRequired, "error.connector_update_needed")):
+        cases[exc_type.__name__] = (exc_type(key, service="WooCommerce"), t(key, "th", service="WooCommerce"))
+    busy = ModuleBusy("celerp-inventory")
+    with language("th"):
+        cases["module_busy"] = (busy, refusal_text(busy.detail))
+    return cases
+
+
+@pytest.mark.parametrize("case", sorted(_refusal_cases()))
+async def test_every_stored_refusal_reads_back_as_its_reason_and_next_step(case, monkeypatch):
+    """A refusal kept on a sync run, a first sync or a queued change reads back on the
+    connector card as its own sentence in the reader's language, never as a dict, a code
+    or the generic line."""
+    import json
+
+    from celerp.connectors import sync_runner
+    from celerp.connectors.execution import stored_refusal
+    from celerp.connectors.execution import stored_line
+    from ui.routes.settings_connectors_first_sync import first_sync_summary_card
+
+    exc, sentence = _refusal_cases()[case]
+    kept = []
+
+    async def record(company_id, connector_name, result):
+        kept.extend(result.errors)
+
+    monkeypatch.setattr(sync_runner, "_record_refusal", record)
+    await sync_runner.record_refused_run("c", "woocommerce", "products", exc)
+    run_error = json.loads(json.dumps(kept))[0]
+    stored = stored_refusal(exc, "woocommerce")
+    generic = t("connectors.fail_generic", "th", service="WooCommerce")
+    shown = {
+        "sync run": sync_failure_reason(run_error, "WooCommerce", "th"),
+        "queued change": sync_failure_reason(stored_line(exc, "woocommerce"), "WooCommerce", "th"),
+        "invoice send": sync_failure_reason(stored_line(exc, "woocommerce", "Invoice INV-1"), "WooCommerce", "th"),
+        "first sync": to_xml(first_sync_summary_card("woocommerce", {
+            "started_at": "2026-09-01T00:00:00+00:00", "state": "failed", "next_attempt_at": None,
+            "batch": None, "links": [], "invoices": [], "error": json.loads(json.dumps({"detail": stored}))}, "th")),
+    }
+    assert sentence and sentence != generic
+    for where, text in shown.items():
+        assert sentence in text, (where, text)
+        assert "message_key" not in text and generic not in text, (where, text)

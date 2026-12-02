@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+
 import logging
 import os
 import re
@@ -21,10 +23,10 @@ from ui.components.shell import secret_input
 from ui.components.activity import relative_time
 from ui.components.table import doc_href
 from ui.i18n import get_lang, refusal_text, t
-from ui.routes.settings import _check_permission, _token, authorize_in_process
+from ui.routes.settings import _check_permission, _refusal_message, _token, authorize_in_process
 from ui.security import is_safe_authorize_url
 
-from celerp.accounting_roles import PERIOD_LOCK_PATH
+from celerp.accounting_roles import PERIOD_LOCK_PATH, catalog_refusal
 from celerp.connectors.base import (
     INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency, entity_allowed,
 )
@@ -127,20 +129,6 @@ _FAILURE_REASONS: tuple[tuple[re.Pattern, str], ...] = tuple(
         (r"invalid stock quantity", "connectors.fail_stock"),
     )
 )
-# The words for each reason an execution is refused with (celerp.connectors.execution.REFUSALS,
-# the authority; a test holds every reason there to one here), stored as its bare code.
-_REFUSAL_REASONS = {
-    "account_shared": "connectors.account_shared",
-    "direction_off": "connectors.fail_direction",
-    "first_sync_missing": "connectors.fail_first_sync_not_started",
-    "first_sync_not_started": "connectors.fail_first_sync_not_started",
-    "first_sync_not_finished": "connectors.fail_first_sync_not_finished",
-    "not_connected": "connectors.fail_not_connected",
-    "products_need_attention": "connectors.fail_products_need_attention",
-    "relay_unavailable": "connectors.fail_relay_unavailable",
-    "store_changed": "connectors.fail_store_changed",
-    "store_unchecked": "connectors.fail_store_unchecked",
-}
 # A record-level error starts with what it was about ("SKU ABC-1: ...", "WooCommerce
 # product 12: ..."); the record stays in front of the reason.
 _RECORD_PREFIX = re.compile(r"^((?:[A-Za-z]+ )?(?:SKU|Invoice|Customer|Contact|Item|Product)\b[^:]*): (.*)$", re.DOTALL)
@@ -148,16 +136,43 @@ _SYNC_REASONS_ID = "connector-sync-reasons"
 _ATTENTION_ID = "connector-attention"
 
 
-def sync_failure_reason(raw: str, service: str, lang: str | None = None) -> str:
-    """The plain reason, with what to do, for one error a *service* sync stored. Never
-    echoes the raw text, which is an exception message, not something to act on."""
-    text = str(raw or "")
-    record = _RECORD_PREFIX.match(text)
-    cause = record.group(2) if record else text
-    key = _REFUSAL_REASONS.get(cause.strip()) or next(
-        (k for pattern, k in _FAILURE_REASONS if pattern.search(cause)), "connectors.fail_generic")
-    # A stored refusal is its bare code, so a sentence naming other companies names them generically.
-    reason = t(key, lang, service=service, companies=t("connectors.another_company", lang))
+def _stored_refusal(raw) -> dict | None:
+    """The keyed refusal a sync stored (execution.stored_refusal): as JSON in a sync run or
+    a first sync, as its JSON text in a queued change; a bare reason code as its words."""
+    from celerp.connectors.execution import REFUSAL_KEYS
+
+    if isinstance(raw, str) and raw.startswith("{"):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    if isinstance(raw, dict):
+        return raw if raw.get("message_key") else None
+    key = REFUSAL_KEYS.get(str(raw or "").strip())
+    return {"message_key": key, "message": "", "params": {}} if key else None
+
+
+def sync_failure_reason(raw, service: str, lang: str | None = None) -> str:
+    """The plain reason, with what to do, for one error a *service* sync stored: a stored
+    refusal in its own words, else the reason its exception text matches, each after the
+    record it was about. Never echoes the raw text, which is an exception message, not
+    something to act on."""
+    from ui.i18n import language
+
+    record = _RECORD_PREFIX.match(raw) if isinstance(raw, str) else None
+    cause = record.group(2) if record else raw
+    # A refusal is kept as its JSON after what it was about (execution.stored_line).
+    stored = _stored_refusal(cause)
+    if stored is None and isinstance(cause, str):
+        stored = _stored_refusal(cause.partition(": ")[2])
+    if stored is not None:
+        params = {"service": service, "companies": catalog_refusal("connectors.another_company"),
+                  **(stored.get("params") or {})}
+        with language(lang):
+            reason = refusal_text({**stored, "params": params})
+    else:
+        key = next((k for pattern, k in _FAILURE_REASONS if pattern.search(str(cause or ""))), "connectors.fail_generic")
+        reason = t(key, lang, service=service)
     return f"{record.group(1)}: {reason}" if record else reason
 
 
@@ -287,9 +302,11 @@ async def _fetch_catalog(relay_url: str, instance_id: str, token: str = "") -> t
     """Fetch connector catalog via API process proxy (which holds the gateway token).
     Returns (connectors, error_detail, needs_plan) - error_detail is "" on
     success; needs_plan means the relay refused with 402 (no entitled plan)."""
-    from ui.api_client import get_connectors_catalog
+    from ui.api_client import APIError, get_connectors_catalog
     try:
         return await get_connectors_catalog(token)
+    except APIError as exc:
+        return [], _refusal_message(exc), False
     except Exception as exc:
         return [], str(exc), False
 
@@ -1742,11 +1759,11 @@ async def _grant_action(request: Request, grant_id: str, action):
     try:
         await action(token, grant_id)
     except api.APIError as exc:
-        errors.append(str(exc))
+        errors.append(_refusal_message(exc))
     try:
         grants = (await api.accountant_peer_grants(token)).get("items", [])
     except api.APIError as exc:
-        errors.append(str(exc))
+        errors.append(_refusal_message(exc))
     table = _grants_table(grants, lang)
     table.children = (*(P(e, cls="flash flash--warning") for e in errors), *table.children)
     return html_response(table)
@@ -1787,7 +1804,7 @@ def setup_routes(app):
             grants = (await accountant_peer_grants(token)).get("items", [])
         except APIError as exc:
             grants = []
-            notice = P(str(exc), cls="flash flash--warning")
+            notice = P(_refusal_message(exc), cls="flash flash--warning")
         else:
             notice = ""
         # The firm name starts as the one this installation last sent a company copy with.
@@ -1843,7 +1860,7 @@ def setup_routes(app):
                 "scopes": scopes,
             })
         except api.APIError as exc:
-            return Span(str(exc), cls="flash flash--warning")
+            return Span(_refusal_message(exc), cls="flash flash--warning")
         try:
             link = pairing_link(address, issued.get("credential"))
         except (ValueError, TypeError, AttributeError):
@@ -1895,7 +1912,7 @@ def setup_routes(app):
         except APIError as exc:
             if exc.status == 402:  # no active/trialing subscription
                 return _entitlement_cta(lang)
-            return Span(exc.detail, cls="flash flash--warning")
+            return Span(_refusal_message(exc), cls="flash flash--warning")
         except Exception as exc:
             return Span(str(exc), cls="flash flash--warning")
 
@@ -2029,7 +2046,7 @@ def setup_routes(app):
         try:
             revoke_result = await delete_connector_credentials(token, platform, force=force)
         except APIError as exc:
-            revoke_result = {"ok": False, "detail": exc.detail}
+            revoke_result = {"ok": False, "detail": exc.data or exc.detail}
         except Exception as exc:
             revoke_result = {"ok": False, "detail": str(exc)}
         if not revoke_result.get("ok"):
@@ -2070,7 +2087,7 @@ def setup_routes(app):
         if (err := _validate_platform(platform)):
             return err
 
-        from ui.api_client import reset_unassigned_connector
+        from ui.api_client import APIError, reset_unassigned_connector
         from ui.config import RELAY_URL
         from ui.i18n import get_lang
 
@@ -2079,6 +2096,8 @@ def setup_routes(app):
         force = request.query_params.get("force") == "1"
         try:
             result = await reset_unassigned_connector(token, platform, force=force)
+        except APIError as exc:
+            result = {"ok": False, "detail": exc.data or exc.detail}
         except Exception as exc:
             result = {"ok": False, "detail": str(exc)}
         if not result.get("ok"):

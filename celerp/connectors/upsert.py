@@ -23,6 +23,7 @@ async def import_store_product(
     collects what it did; it acts only on the store products its preview showed, each
     resolving to the item shown, and any other waits on a person."""
     from celerp.connectors.base import ExternalImportRecord
+    from celerp.connectors.execution import stored_line
     from celerp_inventory.services import upsert_external_product
     from ui.i18n import t
 
@@ -48,7 +49,7 @@ async def import_store_product(
                 ctx.company_id, platform=connector.name, sku=sku, record=record, **options, **fields,
             )
     except Exception as exc:
-        errors.append(f"SKU {sku}: {exc}")
+        errors.append(stored_line(exc, connector.name, f"SKU {sku}"))
         return None
     result.record(outcome)
     if outcome == "unreviewed":

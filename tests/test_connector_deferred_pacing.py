@@ -50,7 +50,7 @@ def _stopping(monkeypatch, stop: str, context) -> list:
         return None if stop == "no_context" else context(cid)
 
     async def refusing(ex, connector):
-        raise execution.ExecutionRefused(stop, f"refused: {stop}")
+        raise execution.ExecutionRefused(stop)
 
     monkeypatch.setattr("celerp.connectors.relay_token.fetch_context", AsyncMock(side_effect=fetch))
     if stop in REFUSALS:

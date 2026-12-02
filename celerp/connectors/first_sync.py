@@ -199,6 +199,7 @@ async def _preview_products(
         resolve_external_product,
         sellable_quantities,
     )
+    from celerp.connectors.execution import stored_refusal
     from celerp.connectors.product_links import external_link_for_state
 
     remote_products = await connector.preview_products(ctx)
@@ -218,7 +219,7 @@ async def _preview_products(
                 found = await resolve_external_product(
                     session, cid, connector.name, remote.product_id, remote.variation_id, sku=remote.sku)
             except ValueError as exc:
-                preview.problems.append({**row, "reason": str(exc)})
+                preview.problems.append({**row, "reason": stored_refusal(exc, connector.name)})
                 continue
             if found is None:
                 preview.new.append(row)

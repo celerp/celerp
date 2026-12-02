@@ -121,7 +121,7 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
         table = _table(
             [(t("connectors.preview_sku", lang), False), (t("connectors.preview_store_name", lang, service=service), False),
              (t("connectors.preview_reason", lang), False)],
-            [[_cell(r.get("sku")), _cell(r.get("name")), _cell(r.get("reason"))]
+            [[_cell(r.get("sku")), _cell(r.get("name")), _cell(refusal_text(r.get("reason")))]
              for r in preview["problems"]], lang)
     elif show == "publish":
         hint = t("connectors.preview_publish_hint", lang, service=service)

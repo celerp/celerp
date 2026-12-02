@@ -400,7 +400,8 @@ class SyncResult:
     created: int = 0
     updated: int = 0
     skipped: int = 0
-    errors: list[str] | None = None
+    # Each error a line of text, or a refusal kept as its keyed refusal (execution.stored_refusal).
+    errors: list[str | dict] | None = None
     # Records the run could not import and that a person must resolve, one
     # dict per record: {"id", "label", "reason"}. They do not fail the run;
     # the next run retries them and keeps the ones that still fail. A sync

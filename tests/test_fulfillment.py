@@ -1002,7 +1002,10 @@ async def test_fulfill_split_secondary_overshoot_is_refused(client, auth):
     fr = await client.post(f"/docs/{doc_id}/fulfill-lines", headers=auth["headers"],
                            json={"line_entity_ids": [item_id]})
     assert fr.status_code == 409, fr.text
-    assert fr.json()["detail"]["message_key"] == "lines.cannot_split"
+    detail = fr.json()["detail"]
+    assert detail["message_key"] == "lines.cannot_split"
+    # The refusal that stopped the split stays keyed inside, so it reads in the person's language.
+    assert detail["params"]["reason"]["message_key"], detail
     mother = (await client.get(f"/items/{item_id}", headers=auth["headers"])).json()
     assert (float(mother["quantity"]), float(mother["weight"]), mother["status"]) == (5, 15, "available")
     doc = (await client.get(f"/docs/{doc_id}", headers=auth["headers"])).json()

@@ -22,6 +22,7 @@ import json
 from celerp.accounting_roles import catalog_refusal, refusal_detail
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
 from celerp.services.outbound_url import validate_public_base_url
+from celerp.connectors.execution import stored_line
 from celerp.connectors.util import money
 from celerp.connectors.images import _CERT_TAGS, pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
@@ -351,7 +352,7 @@ class WooCommerceConnector(ConnectorBase):
         try:
             products, read_errors, incomplete_parents = await self._store_products(ctx, params)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [f"WooCommerce API error: {exc}"]
+            result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
         errors += read_errors
 
@@ -389,7 +390,7 @@ class WooCommerceConnector(ConnectorBase):
                     ctx, seen_identities, incomplete_parents
                 )
             except Exception as exc:
-                errors.append(f"Product reconciliation: {exc}")
+                errors.append(stored_line(exc, self.name, "Product reconciliation"))
 
         result.errors = errors or None
         result.attention = _upsert.carried_attention(attention, pending, processed)
@@ -418,7 +419,7 @@ class WooCommerceConnector(ConnectorBase):
                 try:
                     variations = await self._paginate(ctx, f"/products/{pid}/variations")
                 except (httpx.HTTPStatusError, ValueError) as exc:
-                    errors.append(f"Product {pid} variations: {exc}")
+                    errors.append(stored_line(exc, self.name, f"Product {pid} variations"))
                     incomplete.add(pid)
                     continue
                 for var in variations:
@@ -849,7 +850,7 @@ class WooCommerceConnector(ConnectorBase):
                     ctx, "/orders", params={"include": ",".join(chunk)}
                 )
             except (httpx.HTTPStatusError, ValueError) as exc:
-                result.errors = [f"WooCommerce API error: {exc}"]
+                result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
                 # Orders already retried keep their new outcome; the rest
                 # stay as carried.
                 result.attention = [
@@ -879,7 +880,7 @@ class WooCommerceConnector(ConnectorBase):
         try:
             orders = await self._paginate(ctx, "/orders", params=params or None)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [f"WooCommerce API error: {exc}"]
+            result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             result.attention = list(pending.values())
             return result
 
@@ -901,7 +902,7 @@ class WooCommerceConnector(ConnectorBase):
                         ctx, "/orders", params={"include": ",".join(chunk), "_fields": "id"}
                     )
                 except (httpx.HTTPStatusError, ValueError) as exc:
-                    result.errors = [f"WooCommerce API error: {exc}"]
+                    result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
                     break
                 present_ids = {str(order.get("id")) for order in present}
                 await _hold_missing([order_id for order_id in chunk if order_id not in present_ids])
@@ -935,7 +936,7 @@ class WooCommerceConnector(ConnectorBase):
                 ctx.company_id, platform="woocommerce"
             )
         except Exception as exc:
-            result.errors = [f"Failed to load items: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load items")]
             return result
 
         base_url, auth = _base_url(ctx), _auth(ctx)
@@ -975,7 +976,7 @@ class WooCommerceConnector(ConnectorBase):
                         })
                         _raise_for_status(resp)
                     except Exception as exc:
-                        errors.append(f"WooCommerce product {product_id}: {exc}")
+                        errors.append(stored_line(exc, self.name, f"WooCommerce product {product_id}"))
                         continue
                     agreed.update({k: fingerprint(v) for k, v in send.items()})
                 if images_changed:
@@ -1006,7 +1007,7 @@ class WooCommerceConnector(ConnectorBase):
                 try:
                     await _upsert.record_link_push(ctx, self.name, item, link, {LINK_KEY: agreed, **updates})
                 except Exception as exc:
-                    errors.append(f"WooCommerce product {product_id}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"WooCommerce product {product_id}"))
                     continue
                 result.updated += 1
 
@@ -1066,7 +1067,7 @@ class WooCommerceConnector(ConnectorBase):
                     _raise_for_status(resp)
                     result.updated += 1
                 except Exception as exc:
-                    errors.append(f"WooCommerce product {product_id}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"WooCommerce product {product_id}"))
         result.errors = errors or None
         return result
 
@@ -1081,7 +1082,7 @@ class WooCommerceConnector(ConnectorBase):
             result = SyncResult(
                 entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND
             )
-            result.errors = [f"Failed to load inventory: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             return result
         return await self._sync_inventory_items_out(ctx, items)
 
@@ -1099,7 +1100,7 @@ class WooCommerceConnector(ConnectorBase):
             result = SyncResult(
                 entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND
             )
-            result.errors = [f"Failed to load inventory: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             return result
         if not selected:
             return SyncResult(

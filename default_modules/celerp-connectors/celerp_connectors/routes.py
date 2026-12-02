@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, refusal, refusal_detail
 from celerp.connectors.base import SyncEntity
+from celerp.connectors.execution import stored_refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
@@ -128,11 +129,6 @@ async def _connector_context(company_id: str, connector_name: str, **kwargs):
     return await _relay_answer(fetch_context(company_id, connector_name, **kwargs))
 
 
-# The message key for each reason an execution refuses that carries no message of its own.
-_EXECUTION_REFUSAL_KEYS = {"direction_off": "connectors.fail_direction", "relay_unavailable": "error.relay_unreachable",
-                           "not_connected": "error.connector_not_connected"}
-
-
 @contextlib.contextmanager
 def _execution_refusals(connector):
     """A person's connector work refused by its execution, as the answer they see."""
@@ -147,11 +143,7 @@ def _execution_refusals(connector):
     except ExecutionBusy as exc:
         raise HTTPException(status_code=409, detail=t("connectors.fail_busy")) from exc
     except ExecutionRefused as exc:
-        if exc.detail:
-            raise HTTPException(status_code=409, detail=exc.detail) from exc
-        raise HTTPException(status_code=409, detail=t(
-            _EXECUTION_REFUSAL_KEYS.get(exc.reason, "connectors.err_first_sync_needed"),
-            service=connector.display_name)) from exc
+        raise HTTPException(status_code=409, detail=stored_refusal(exc, connector.name)) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
@@ -467,7 +459,7 @@ async def store_credentials(
                 reject_fragment=True,
             )
         except ValueError as exc:
-            return {"ok": False, "error": "store_unreachable", "detail": str(exc)}
+            return {"ok": False, "error": "store_unreachable", "detail": stored_refusal(exc, connector_name)}
         try:
             from celerp.services.outbound_url import fetch_public_bytes
             probe = await fetch_public_bytes(
@@ -488,7 +480,7 @@ async def store_credentials(
                     "detail": f"store returned {probe.status_code}",
                 }
         except Exception as exc:
-            return {"ok": False, "error": "store_unreachable", "detail": str(exc)}
+            return {"ok": False, "error": "store_unreachable", "detail": stored_refusal(exc, connector_name)}
 
     elif connector_name == "celerp":
         import json
@@ -549,7 +541,7 @@ async def store_credentials(
         proven = await prove_store(session, company_id, connector, store_ctx)
     except ConnectorStoreChangedError as exc:
         await session.rollback()
-        return {"ok": False, "error": "store_changed", "detail": str(exc)}
+        return {"ok": False, "error": "store_changed", "detail": stored_refusal(exc, connector_name)}
 
     try:
         config, ownership_created = await claim_connector_ownership(
@@ -577,7 +569,7 @@ async def store_credentials(
         await bind_connector_store(session, company_id, connector, store_ctx, proven=proven)
     except ConnectorStoreChangedError as exc:
         await session.rollback()
-        return {"ok": False, "error": "store_changed", "detail": str(exc)}
+        return {"ok": False, "error": "store_changed", "detail": stored_refusal(exc, connector_name)}
 
     try:
         if connector_name in PRODUCT_CHANNEL_PLATFORMS:

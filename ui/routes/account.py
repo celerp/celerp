@@ -34,7 +34,7 @@ from ui.api_client import APIError
 from ui.components.shell import toast_header
 from ui.config import PRIVACY_POLICY_URL, RELAY_URL
 from ui.i18n import t, get_lang, tier_label
-from ui.routes.settings import _token
+from ui.routes.settings import _refusal_message, _token
 from ui.security import is_safe_authorize_url, owner_refusal
 from celerp.services.auth import ROLE_LEVELS as _ROLE_LEVELS
 from ui.components.encode import call, html_response, safe_url
@@ -516,7 +516,7 @@ def setup_routes(app):
         try:
             res = await api.account_signup(token, email)
         except APIError as e:
-            res = {"error": e.detail or str(e)}
+            res = {"error": _refusal_message(e)}
         if res.get("error"):
             methods = await signup_methods(token)
             return account_panel(lang, panel_id=panel_id,

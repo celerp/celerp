@@ -26,6 +26,7 @@ from celerp.connectors.base import (
     flow_direction,
     waits_message,
 )
+from celerp.connectors.execution import stored_line
 from celerp.connectors.first_sync import import_start
 from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 from celerp.modules.boundary import ModuleBusy, ModuleRefused
@@ -218,8 +219,10 @@ async def run_first_sync(connector: ConnectorBase, ctx: ConnectorContext) -> lis
                         else {"state": "failed"} for r in resources}
         done = all(row.progress[r]["state"] == "completed" for r in resources)
         row.state = "completed" if done else "failed"
+        # The first failing sync's first error as it was stored (a keyed refusal or its
+        # text), so the card reads its reason in the reader's language.
         row.error = None if done else {
-            "detail": "; ".join(e for f in results if not f.ok for e in (f.errors or [])[:1])}
+            "detail": next((e for f in results if not f.ok for e in (f.errors or [])[:1]), "")}
         batch = await _first_sync_batch(session, row) if done else None
         if batch is not None and not batch.entity_ids:
             await session.delete(batch)
@@ -282,7 +285,7 @@ async def _pace_first_sync(company_id, connector_name: str, exc: Exception) -> N
     (execution._pacing): one only the person can clear, or no longer called for, needs
     attention with the reason; one whose cause can clear on its own waits its backoff with
     the reason shown, and the sweeper tries it again; a busy one is left as it was."""
-    from celerp.connectors.execution import _pace, _pacing
+    from celerp.connectors.execution import _pace, _pacing, stored_refusal
     from celerp.db import get_session_ctx
     from celerp.models.connector_first_sync import ConnectorFirstSync
 
@@ -295,7 +298,7 @@ async def _pace_first_sync(company_id, connector_name: str, exc: Exception) -> N
     async with get_session_ctx() as session:
         row = await _locked_first_sync(session, str(company_id), connector_name)
         if row is not None and row.state in ("starting", "running"):
-            row.error = {"detail": str(exc)}
+            row.error = {"detail": stored_refusal(exc, connector_name)}
             await session.flush()
             await _pace(session, ConnectorFirstSync.__tablename__, "retry", *_first_sync_key(company_id, connector_name))
         await session.commit()
@@ -358,11 +361,12 @@ async def fail_first_sync(company_id, connector_name: str, exc: BaseException) -
 
     from celerp.db import get_session_ctx
 
-    from celerp.connectors.execution import _pace
+    from celerp.connectors.execution import _pace, stored_refusal
     from celerp.models.connector_first_sync import ConnectorFirstSync
 
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-    reason = {"key": "connectors.err_read_only_key"} if status in (401, 403) else {"detail": str(exc)}
+    reason = ({"key": "connectors.err_read_only_key"} if status in (401, 403)
+              else {"detail": stored_refusal(exc, connector_name)})
     async with get_session_ctx() as session:
         row = await _locked_first_sync(session, str(company_id), connector_name)
         if row is not None and row.state in ("starting", "running"):
@@ -556,8 +560,11 @@ async def _finish_run(run_id, company_id, connector, entity, result, started_at,
 async def record_refused_run(company_id, connector_name: str, entity: str, exc: Exception) -> None:
     """Record on the store's sync history a run of *entity* that *exc* refused before
     anything was fetched or changed, in the refusal's own words."""
+    from celerp.connectors.execution import stored_refusal
+
     await _record_refusal(company_id, connector_name, SyncResult(
-        entity=entity, direction=entity_direction(entity), errors=[str(exc)], busy=isinstance(exc, ModuleBusy),
+        entity=entity, direction=entity_direction(entity), errors=[stored_refusal(exc, connector_name)],
+        busy=isinstance(exc, ModuleBusy),
         final=not isinstance(exc, ModuleBusy)))
 
 
@@ -658,7 +665,10 @@ async def run_sync(
         except ExecutionError:
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
-            result = SyncResult(entity=entity, direction=effective_direction, errors=[str(exc)],
+            from celerp.connectors.execution import stored_refusal
+
+            result = SyncResult(entity=entity, direction=effective_direction,
+                                errors=[stored_refusal(exc, connector.name)],
                                 busy=isinstance(exc, ModuleBusy), final=not isinstance(exc, ModuleBusy))
         except NotImplementedError:
             result = SyncResult(
@@ -671,7 +681,7 @@ async def run_sync(
             result = SyncResult(
                 entity=entity,
                 direction=effective_direction,
-                errors=[f"Unexpected error: {exc}"],
+                errors=[stored_line(exc, connector.name, "Unexpected error")],
             )
 
         finished_at = datetime.now(timezone.utc)

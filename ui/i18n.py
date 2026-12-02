@@ -568,13 +568,18 @@ def set_lang(lang: str) -> None:
 
 
 @contextmanager
-def english():
-    """Read text in English inside the block, whatever the request's language."""
-    token = _current_lang.set("en")
+def language(lang: str | None):
+    """Read text in ``lang`` inside the block (the context language when None)."""
+    token = _current_lang.set(lang or _current_lang.get())
     try:
         yield
     finally:
         _current_lang.reset(token)
+
+
+def english():
+    """Read text in English inside the block, whatever the request's language."""
+    return language("en")
 
 
 def current_lang() -> str:

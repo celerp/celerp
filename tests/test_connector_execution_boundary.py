@@ -227,7 +227,8 @@ async def test_every_execution_proves_the_store_first(unbound_shop, monkeypatch,
         async with connector_execution(cid, "woocommerce", purpose, [resource]):
             ran.append(purpose)
     assert (refused.value.reason, ran) == ("store_changed", [])
-    assert "does not have them" in refused.value.detail
+    assert refused.value.detail["message_key"] == "error.store_changed"
+    assert "does not have them" in refused.value.detail["message"]
     assert await _bound_store(cid) is None
 
     same_store.return_value = True
@@ -267,7 +268,7 @@ async def test_a_first_sync_on_another_store_registers_no_webhook_and_says_why(u
     reconcile.assert_not_awaited()
     async with get_session_ctx() as session:
         row = await session.get(ConnectorFirstSync, (cid, "woocommerce"))
-        assert row.state == "failed" and "does not have them" in row.error["detail"]
+        assert row.state == "failed" and row.error["detail"]["message_key"] == "error.store_changed"
 
 
 async def test_a_sync_refused_for_another_store_is_on_the_sync_history(unbound_shop, monkeypatch):

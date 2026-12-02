@@ -97,6 +97,20 @@ REFUSALS = {
 # store is not the one the records came from, or it could not be asked; card payments for
 # another company go to the account (relay_token.AccountShared).
 SHOWN_REFUSALS = ("store_changed", "store_unchecked", "account_shared")
+# The words for each refusal above, with what to do (a test holds every reason in REFUSALS
+# to one here): a refusal raised with no keyed detail of its own is stored as this.
+REFUSAL_KEYS = {
+    "account_shared": "connectors.account_shared",
+    "direction_off": "connectors.fail_direction",
+    "first_sync_missing": "connectors.fail_first_sync_not_started",
+    "first_sync_not_started": "connectors.fail_first_sync_not_started",
+    "first_sync_not_finished": "connectors.fail_first_sync_not_finished",
+    "not_connected": "connectors.fail_not_connected",
+    "products_need_attention": "connectors.fail_products_need_attention",
+    "relay_unavailable": "connectors.fail_relay_unavailable",
+    "store_changed": "connectors.fail_store_changed",
+    "store_unchecked": "connectors.fail_store_unchecked",
+}
 # Work a person starts that reaches the store: once it has proved the store, the connection's
 # deferred work waiting for a retry time or parked is due (resume_reruns).
 PERSON_PURPOSES = ("first_sync", "manual_sync", "item_publish")
@@ -121,15 +135,56 @@ class ExecutionBusy(ExecutionError):
 
 
 class ExecutionRefused(ExecutionError):
-    """The connection is not in a state where this work may run. ``reason`` names why;
-    ``detail``, when given, is what the person is told (its message)."""
+    """The connection is not in a state where this work may run. ``reason`` names why and
+    is its text; ``detail``, when given, is the keyed refusal the person is told (a
+    ``refusal``, naming what only the place that refused knows)."""
 
-    def __init__(self, reason: str, detail: str | None = None) -> None:
+    def __init__(self, reason: str, detail=None) -> None:
         if reason not in REFUSALS:
             raise ValueError(f"unknown execution refusal {reason!r}")
-        super().__init__(detail or reason)
+        keyed = _keyed(detail)
+        if detail is not None and keyed is None:
+            raise TypeError(f"an execution refusal's detail is a keyed refusal, not {detail!r}")
+        super().__init__(reason)
         self.reason = reason
-        self.detail = detail
+        self.detail = keyed
+
+
+def _keyed(detail) -> dict | None:
+    """``detail`` as a keyed refusal: a ``refusal`` as it is, a t() text as its key's
+    refusal; None for anything that carries no key."""
+    from celerp.accounting_roles import catalog_refusal
+    from ui.i18n import Text
+
+    if isinstance(detail, Text):
+        return catalog_refusal(detail.key, **detail.params)
+    return detail if isinstance(detail, dict) and detail.get("message_key") else None
+
+
+def stored_refusal(exc: BaseException, connector_name: str) -> dict | str:
+    """What a person's refused request answers, and what a sync run, a first sync or a
+    queued change keeps, of ``exc``, so every reader shows the reason and what to do in the
+    reader's own language: a refusal is kept as its
+    keyed refusal (code, English, params), an execution refusal with no detail of its own
+    as the words for its reason; anything else as its text."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors.registry import service_name
+
+    if isinstance(exc, ExecutionRefused) and exc.detail is None:
+        return catalog_refusal(REFUSAL_KEYS[exc.reason], service=service_name(connector_name),
+                               companies=catalog_refusal("connectors.another_company"))
+    return _keyed(refusal_detail(exc)) or str(exc)
+
+
+def stored_line(exc: BaseException, connector_name: str, about: str = "") -> str:
+    """One error line a sync or a queued change keeps of ``exc``, after what it was about
+    ("SKU A-1"): a refusal as its keyed refusal's JSON (stored_refusal), which the card
+    reads back in the reader's own language; anything else as its text."""
+    from celerp.json_text import dump_json
+
+    stored = stored_refusal(exc, connector_name)
+    text = dump_json(stored) if isinstance(stored, dict) else stored
+    return (f"{about}: {text}" if about else text)[:2000]
 
 
 class AdmissionBusy(ExecutionError):

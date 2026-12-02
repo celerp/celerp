@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient
+from celerp.connectors.execution import stored_line
 from celerp.connectors.util import money
 from celerp.connectors.base import (
     ConnectorBase,
@@ -253,7 +254,7 @@ class QuickBooksConnector(ConnectorBase):
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
             except Exception as exc:
-                errors.append(f"SKU {sku}: {exc}")
+                errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
         result.errors = errors or None
         log.info(
@@ -311,7 +312,7 @@ class QuickBooksConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_invoice_from_quickbooks(ctx.company_id, inv, first_sync))
             except Exception as exc:
-                errors.append(f"Invoice {inv.get('DocNumber')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('DocNumber')}"))
 
         result.errors = errors or None
         log.info(
@@ -339,7 +340,7 @@ class QuickBooksConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer))
             except Exception as exc:
-                errors.append(f"Customer {customer.get('Id')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Customer {customer.get('Id')}"))
 
         result.errors = errors or None
         return result
@@ -359,7 +360,7 @@ class QuickBooksConnector(ConnectorBase):
         try:
             invoices = await _upsert.list_unsynced_invoices(ctx.company_id, platform="quickbooks")
         except Exception as exc:
-            result.errors = [f"Failed to load invoices: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
         base = f"{_API_BASE}/{realm_id}"
@@ -397,7 +398,7 @@ class QuickBooksConnector(ConnectorBase):
                         await _upsert.mark_doc_pushed(ctx.company_id, inv["entity_id"], "quickbooks", qb_id)
                     result.created += 1
                 except Exception as exc:
-                    errors.append(f"Invoice {inv.get('ref_id')}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"Invoice {inv.get('ref_id')}"))
 
         result.errors = errors or None
         log.info(

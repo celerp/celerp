@@ -2982,3 +2982,16 @@ async def test_an_update_rollback_after_a_failed_restore_can_be_repeated(tmp_pat
         assert "zz_extra" not in await _tables(real_engine)
     finally:
         await _execute(real_engine, "DROP TABLE IF EXISTS zz_source, zz_extra")
+
+
+def test_an_archive_naming_a_bad_module_keeps_the_name_rule_keyed(tmp_path):
+    """The name rule a module in the archive breaks stays keyed inside the refusal, so the
+    person reads it in their own language, never as text written in another."""
+    from celerp.accounting_roles import Refused
+    from celerp.services import backup_import
+
+    with pytest.raises(Refused) as refused:
+        backup_import.validate_archive(_archive(tmp_path / "a.celerp-backup", modules=["bad/name"]))
+    detail = refused.value.detail
+    assert detail["message_key"] == "backup.err_meta_module_name_invalid"
+    assert detail["params"]["reason"]["message_key"].startswith("module_import.")

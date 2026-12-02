@@ -8064,8 +8064,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 await session.rollback()
                 if isinstance(exc, HTTPException):
                     raise
-                raise HTTPException(status_code=409, detail=refusal(
-                    "lines.cannot_split", f"Cannot split {sku}: {exc}", sku=sku, reason=str(exc)))
+                raise HTTPException(status_code=409, detail=catalog_refusal(
+                    "lines.cannot_split", sku=sku, reason=refusal_detail(exc)))
             returned[-1]["returned_lot_id"] = gone
         for pool, extra in gone_extra.items():
             # The goods carry what they took of the lineage's landed cost, so taking the bill
@@ -11112,8 +11112,8 @@ async def _apply_split_plan(
             )
         except ValueError as exc:
             sku = str(lot.state.get("sku") or "")
-            raise HTTPException(status_code=409, detail=refusal(
-                "lines.cannot_split", f"Cannot split {sku}: {exc}", sku=sku, reason=str(exc)))
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "lines.cannot_split", sku=sku, reason=refusal_detail(exc)))
         children.append(child_eid)
         if split.get("line") is not None:
             li = new_lines[split["line"]]
@@ -12118,9 +12118,8 @@ async def _revert_lines_impl(row: Projection, body: RevertLinesRequest, indices:
             except ValueError as exc:
                 raise HTTPException(
                     status_code=409,
-                    detail=refusal("docs.return_partial_failed",
-                                   f"Cannot return part of {_sku_p}: {exc}",
-                                   sku=_sku_p, reason=str(exc)),
+                    detail=catalog_refusal("docs.return_partial_failed",
+                                           sku=_sku_p, reason=refusal_detail(exc)),
                 )
             returned_brief.append({"item_id": child_eid, "sku": _sku_p, "quantity": qty_back})
 
@@ -12535,8 +12534,8 @@ async def _write_draw(session, company_id, role: str, settings: dict, user, comp
                     action="invoice")
             except ValueError as exc:
                 sku = str(part.state.get("sku") or "")
-                raise HTTPException(status_code=409, detail=refusal(
-                    "docs.draw_partial_failed", f"Cannot invoice part of {sku}: {exc}", sku=sku, reason=str(exc)))
+                raise HTTPException(status_code=409, detail=catalog_refusal(
+                    "docs.draw_partial_failed", sku=sku, reason=refusal_detail(exc)))
             lot_ids.append(child)
         line["item_id"] = lot_ids[0]
         take_line["lot_ids"] = lot_ids
