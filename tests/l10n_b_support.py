@@ -64,3 +64,11 @@ async def ui(auth, method: str, path: str, headers: dict | None = None, **kwargs
                                cookies={"celerp_token": token}) as client:
             return await client.request(method, path, **kwargs)
 
+
+
+def pdf_text(data: bytes) -> str:
+    """The text of every page of a PDF."""
+    import io
+
+    import pypdf
+    return "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(io.BytesIO(data)).pages)

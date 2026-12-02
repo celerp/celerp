@@ -1,0 +1,140 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Printed documents in the document language with the country's legal layout: the language is
+the contact's, else the company's, else English, and an issued document keeps it; print, PDF and
+the share page render one layout with the pack title, both parties' tax identities, the tax
+summary by rate and component, Withheld and Amount payable, and the pack's reverse charge
+wording."""
+from __future__ import annotations
+
+from l10n_b_support import company_tax_ids, patch_contact, patch_settings, pdf_text, ui, zz_company
+from tax_money_support import code, codes, contact, doc, finalized, get, line, ok
+from ui.i18n import t
+
+
+async def _printed(client, auth, doc_id: str) -> list[str]:
+    """The document's print view and its PDF, as text."""
+    printed = await ui(auth, "GET", f"/docs/{doc_id}/print")
+    assert printed.status_code == 200, printed.text
+    pdf = await client.get(f"/docs/{doc_id}/pdf", headers=auth["headers"])
+    assert pdf.status_code == 200, pdf.text
+    return [printed.text, pdf_text(pdf.content)]
+
+
+async def _language_contact(client, auth, name: str, lang: str | None) -> str:
+    cid = await contact(client, auth, name, "customer")
+    if lang is not None:
+        r = await patch_contact(client, auth, cid, {"document_language": {"new": lang}})
+        assert r.status_code == 200, r.text
+    return cid
+
+
+async def _issued_language(client, auth, cid: str) -> str:
+    return (await finalized(client, auth, await doc(client, auth, "invoice", [line(10.0)], contact_id=cid)))[
+        "document_language"]
+
+
+async def test_document_language_default_and_override(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    plain = await _language_contact(client, auth, "Plain", None)
+    assert await _issued_language(client, auth, plain) == "en"
+
+    assert (await patch_settings(client, auth, {"document_language": "es"})).status_code == 200
+    french = await _language_contact(client, auth, "Client FR", "fr")
+    assert await _issued_language(client, auth, plain) == "es"
+    assert await _issued_language(client, auth, french) == "fr"
+
+    # Clearing the contact's choice falls back to the company's.
+    assert (await patch_contact(client, auth, french, {"document_language": {"new": None}})).status_code == 200
+    assert await _issued_language(client, auth, french) == "es"
+
+    # V3: a language the app does not have is refused, naming it.
+    for r in (await patch_settings(client, auth, {"document_language": "xx"}),
+              await patch_contact(client, auth, plain, {"document_language": {"new": "xx"}})):
+        assert r.status_code == 422 and "xx" in r.text, r.text
+
+
+async def test_document_language_frozen_on_issue(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", "es")
+    inv = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21")], contact_id=cid)
+    assert (await finalized(client, auth, inv))["document_language"] == "es"
+
+    assert (await patch_contact(client, auth, cid, {"document_language": {"new": "en"}})).status_code == 200
+    assert (await get(client, auth, inv))["document_language"] == "es"
+    for text in await _printed(client, auth, inv):
+        assert "Factura" in text
+
+
+async def test_pdf_renders_document_language(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", "es")
+    inv = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21")], contact_id=cid)
+    for text in await _printed(client, auth, inv):
+        assert "Factura" in text
+        for key in ("th.description", "th.qty"):
+            assert t(key, lang="es") in text and t(key, lang="en") not in text, key
+
+
+async def test_share_page_renders_document_language(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", "es")
+    inv = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21")], contact_id=cid)
+    await finalized(client, auth, inv)
+    token = ok(await client.post(f"/docs/{inv}/share", headers=auth["headers"]))["token"]
+    page = await client.get(f"/share/{token}")
+    assert page.status_code == 200, page.text
+    assert "Factura" in page.text and t("th.description", lang="es") in page.text
+    assert "IVA 21%" in page.text and "21.00" in page.text
+
+
+async def test_pack_legal_title_and_tax_summary(client, session):
+    auth = await zz_company(client, session)
+    assert (await company_tax_ids(client, auth, [
+        {"scheme": "ph-tin", "number": "111111111", "label": "TIN", "valid_from": None}])).status_code == 200
+    cid = await contact(client, auth, "Buyer PH", "customer", tax_ids=[
+        {"scheme": "ph-tin", "number": "333333333", "label": "TIN", "valid_from": None}])
+    inv = await doc(client, auth, "invoice", [line(100.0, "zzph-vat-12"), line(200.0, "zzph-vat-12-inter")],
+                    contact_id=cid)
+    for text in await _printed(client, auth, inv):
+        assert "Sales Invoice" in text
+        assert "111111111" in text and "333333333" in text
+        # One summary row per rate and component, each with its own tax.
+        assert "VAT 12%" in text and "12.00" in text
+        assert "VAT 12% interregional" in text and "24.00" in text
+
+
+async def _with_reverse_charge(client, auth) -> str:
+    kept = ok(await client.get("/companies/me/taxes", headers=auth["headers"]))
+    saved = await codes(client, auth, [*kept, code("Reverse charge", 0.0, "sales", "reverse_charge")])
+    return saved["Reverse charge"]["id"]
+
+
+async def test_reverse_charge_wording_printed(client, session):
+    es = await zz_company(client, session, "zzES", "EUR")
+    inv = await doc(client, es, "invoice", [line(100.0, await _with_reverse_charge(client, es))],
+                    contact_id=await contact(client, es, "Buyer EU", "customer"))
+    for text in await _printed(client, es, inv):
+        assert "Reverse charge: article 84 of the VAT law." in text
+
+    # A pack with no reverse charge wording prints none and still prints.
+    et = await zz_company(client, session, "zzET", "ETB")
+    inv = await doc(client, et, "invoice", [line(100.0, await _with_reverse_charge(client, et))],
+                    contact_id=await contact(client, et, "Buyer", "customer"))
+    for text in await _printed(client, et, inv):
+        assert "article 84" not in text and "reverse charge:" not in text.lower()
+
+
+async def test_withheld_amount_payable_on_print(client, session):
+    auth = await zz_company(client, session, "zzES", "EUR")
+    inv = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21", "zzes-irpf-15")],
+                    contact_id=await contact(client, auth, "Cliente", "customer"))
+    for text in await _printed(client, auth, inv):
+        assert t("documents.withheld") in text and "15.00" in text
+        assert t("documents.amount_payable") in text and "106.00" in text
+
+    # Nothing withheld: neither row prints.
+    plain = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21")],
+                      contact_id=await contact(client, auth, "Otro", "customer"))
+    for text in await _printed(client, auth, plain):
+        assert t("documents.withheld") not in text and t("documents.amount_payable") not in text

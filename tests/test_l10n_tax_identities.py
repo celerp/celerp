@@ -8,14 +8,11 @@ document read the number in force on the document date; the self contact and imp
 carry the list."""
 from __future__ import annotations
 
-import io
-
-import pypdf
 import pytest
 from sqlalchemy import select
 
 from celerp.localization.taxcodes import list_fingerprint
-from l10n_b_support import (company_tax_ids, contact_state, patch_contact, settings, ui,
+from l10n_b_support import (company_tax_ids, contact_state, patch_contact, pdf_text, settings, ui,
                             zz_company)
 from l10n_compliance_support import COUNTRY_MODULE, admit
 from tax_money_support import ISSUE, contact, doc, finalized, get, line, ok
@@ -36,10 +33,6 @@ async def _contact_tax_ids(client, auth, cid: str, rows: list[dict]):
     """Save a contact's tax identities from the list last read."""
     old = list_fingerprint((await contact_state(client, auth, cid)).get("tax_ids") or [])
     return await patch_contact(client, auth, cid, {"tax_ids": {"new": rows, "old_fingerprint": old}})
-
-
-def _pdf_text(data: bytes) -> str:
-    return "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(io.BytesIO(data)).pages)
 
 
 async def test_tax_ids_list_company_and_contact(client, session):
@@ -141,7 +134,7 @@ async def test_tax_id_census_readers_use_identity(client, session):
         assert printed.status_code == 200, printed.text
         pdf = await client.get(f"/docs/{doc_id}/pdf", headers=auth["headers"])
         assert pdf.status_code == 200, pdf.text
-        for text in (printed.text, _pdf_text(pdf.content)):
+        for text in (printed.text, pdf_text(pdf.content)):
             assert seller in text and buyer in text
             assert not any(number in text for number in other)
 
