@@ -17,6 +17,7 @@ import datetime
 import io
 import lzma
 import math
+import posixpath
 import re
 import unicodedata
 import zipfile
@@ -135,30 +136,52 @@ class Unpacking:
             raise MemberTooLarge(name)
 
 
+class DuplicateMember(zipfile.BadZipFile):
+    """A zip that lists two files at one path, once folders like `a/../` or `./` and letter case
+    are set aside. One of ZIP_ERRORS, so a reader refuses it as a zip it cannot read: no tool
+    that makes a backup or export writes one, and a reader could not tell which is meant."""
+
+
+def member_path(name: str) -> str:
+    """The path a file of a zip stands for: `a/../b` and `./b` are `b`, in any letter case."""
+    return posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/").casefold()
+
+
 class BoundedZip:
     """Every read of a file from a zip an importer makes, so no upload makes it hold more than
-    MAX_HELD or unpack more than MAX_UNPACKED, whatever the zip declares. A file is charged once,
-    however often it is opened."""
+    MAX_HELD or unpack more than MAX_UNPACKED, whatever the zip declares. Each file of the zip is
+    one entry of its own directory, found by path (DuplicateMember refuses a zip where two share
+    one), and is charged at the size the zip lists for it before a byte of it is unpacked: on
+    every read that keeps it, once for the reads that stream through it. A name or ZipInfo a
+    caller passes only says which entry to read; the zip's own entry is what is charged and read."""
 
     def __init__(self, archive: zipfile.ZipFile) -> None:
         self.archive = archive
         self.unpacking = Unpacking()
-        self.charged: set[str] = set()
+        self.entries: dict[str, zipfile.ZipInfo] = {}
+        for info in archive.infolist():
+            if not info.is_dir() and self.entries.setdefault(member_path(info.filename), info) is not info:
+                raise DuplicateMember(info.filename)
+        self.streamed: set[str] = set()
 
     def _admit(self, member: str | zipfile.ZipInfo, held: bool) -> zipfile.ZipInfo:
-        info = member if isinstance(member, zipfile.ZipInfo) else self.archive.getinfo(member)
-        if info.filename not in self.charged:
+        path = member_path(member.filename if isinstance(member, zipfile.ZipInfo) else member)
+        info = self.entries.get(path)
+        if info is None:
+            raise KeyError(path)
+        if held or path not in self.streamed:
             self.unpacking.admit(info.filename, info.file_size, info.compress_size, held=held)
-            self.charged.add(info.filename)
+        if not held:
+            self.streamed.add(path)
         return info
 
     def read(self, member: str | zipfile.ZipInfo) -> bytes:
         """One file, read whole and kept: charged to what the upload holds."""
         return read_zip_member(self.archive, self._admit(member, held=True))
 
-    def read_all(self, members: Iterable[zipfile.ZipInfo]) -> dict[str, bytes]:
+    def read_all(self, members: Iterable[str | zipfile.ZipInfo]) -> dict[str, bytes]:
         """Each of `members` by file name, all charged before any is read."""
-        infos = [self._admit(info, held=True) for info in members]
+        infos = [self._admit(member, held=True) for member in members]
         return {info.filename: read_zip_member(self.archive, info) for info in infos}
 
     def open(self, member: str | zipfile.ZipInfo) -> IO[bytes]:

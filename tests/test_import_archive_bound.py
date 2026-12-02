@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import warnings
 import zipfile
 
 import pytest
@@ -98,6 +99,16 @@ def test_the_running_streamed_total_is_refused_and_a_file_is_charged_once(monkey
     with pytest.raises(tabular.MemberTooLarge):
         reader.open("b")
     assert opened == ["a", "a", "a"]
+
+
+def test_a_file_kept_twice_is_charged_twice(monkeypatch):
+    archive = zipfile.ZipFile(io.BytesIO(_zip({"a": b"1" * 100})))
+    monkeypatch.setattr(tabular, "MAX_HELD", 150)
+    reader = tabular.BoundedZip(archive)
+    reader.read_all(["a"])
+    with pytest.raises(tabular.MemberTooLarge):
+        reader.read(zipfile.ZipInfo("a"))
+    assert reader.unpacking.held == 200
 
 
 def test_held_and_streamed_are_counted_apart(monkeypatch):
@@ -248,3 +259,112 @@ def test_every_archive_fixture_reads_within_the_bound(tmp_path):
     assert ExpressAdapter().read_tables(_upload(tmp_path, express.folder_zip(), "SIAMPAPER.zip"))
     assert QuickBooksOnlineAdapter().inspect([_upload(tmp_path, qbo.export_zip(), "export.zip")]).company_name
     assert dump.Backup(_upload(tmp_path, _odoo(), "harbour.zip").path).version == 17
+
+
+# ── Every archive adapter, whatever names, sizes or order its zip claims ────
+
+def test_export_zip_that_repeats_a_file_name_is_refused_with_nothing_held(tmp_path, monkeypatch, opened):
+    """A tiny Sales.csv, then two more of that name that unpack large: refused before any is read,
+    not the first charged and the others read free."""
+    from celerp.importers.adapters.exports import files
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z, pytest.warns(UserWarning):
+        z.writestr("Sales.csv", "Date,Amount\n")
+        for _ in range(2):
+            z.writestr("Sales.csv", bytes(600 * 1024))
+    monkeypatch.setattr(tabular, "MAX_HELD", 1024 ** 2)
+    tables, strangers = files.read_set([_upload(tmp_path, out.getvalue(), "export.zip")], ())
+    assert tables == [] and strangers == [files.Stranger("export.zip", t("migration.err_export_unreadable", name="export.zip"))]
+    assert opened == []
+
+
+def _understated(data: bytes) -> bytes:
+    """`data` with every size its central directory lists cut to one byte."""
+    out = bytearray(data)
+    at = out.find(b"PK\x01\x02")
+    while at != -1:
+        out[at + 24:at + 28] = (1).to_bytes(4, "little")
+        at = out.find(b"PK\x01\x02", at + 4)
+    return bytes(out)
+
+
+def _respelled(data: bytes, spell) -> bytes:
+    """`data` with a second entry beside each file, at the name `spell` gives it."""
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for info in source.infolist():
+            body = source.read(info)
+            z.writestr(info.filename, body)
+            if not info.is_dir():
+                z.writestr(spell(info.filename), body * 2)
+    return out.getvalue()
+
+
+def _readers():
+    """Each archive adapter's real fixture and how it reads one upload (refusals it may raise)."""
+    from celerp.importers.adapters.exports import files
+    from celerp.importers.adapters.express.adapter import ExpressAdapter
+    from celerp.importers.adapters.odoo import dump
+    from fixtures.express import build as express
+    from fixtures.qbo_export import build as qbo
+    from fixtures.sage50_ptb import build as sage
+    from celerp.importers.adapters.exports.qbo import LAYOUTS
+
+    def exports(path):
+        tables, strangers = files.read_set([artifact(path)], LAYOUTS)
+        if strangers and not tables:
+            raise ScanError(strangers[0].reason)
+
+    return {
+        "exports": (qbo.export_zip(), "export.zip", exports),
+        "express": (express.folder_zip(), "SIAMPAPER.zip", lambda p: ExpressAdapter().read_tables(artifact(p))),
+        "sage50": (sage.ptb(), "Books.ptb", lambda p: _read_ptb(p.parent, p.read_bytes())),
+        "odoo": (_odoo(), "harbour.zip", lambda p: dump.Backup(p).version),
+    }
+
+
+SHAPES = {
+    "duplicate": (lambda d: _respelled(d, lambda n: n), True),
+    "case": (lambda d: _respelled(d, str.swapcase), True),
+    "parent": (lambda d: _respelled(d, lambda n: "a/../" + n), True),
+    "dot": (lambda d: _respelled(d, lambda n: "./" + n), True),
+    "understated": (_understated, False),
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("adapter", ["exports", "express", "sage50", "odoo"])
+def test_every_archive_adapter_charges_what_it_reads_whatever_the_zip_claims(tmp_path, monkeypatch, adapter, shape):
+    """A hostile shape of each adapter's real archive is refused, or every byte unpacked from it
+    was charged first: a file listed twice, at a case or folder variant of its path, or listed
+    smaller than it is."""
+    data, name, read = _readers()[adapter]
+    make, refused = SHAPES[shape]
+    path = tmp_path / name
+    path.write_bytes(make(data))
+    charged = {"n": 0}
+    unpacked = {"n": 0}
+    admit = tabular.Unpacking.admit
+    crc = zipfile.ZipExtFile._update_crc
+
+    def charging(self, member, size, packed, *, held=True):
+        admit(self, member, size, packed, held=held)
+        charged["n"] += size
+
+    def counting(self, newdata):
+        unpacked["n"] += len(newdata)
+        return crc(self, newdata)
+
+    monkeypatch.setattr(tabular.Unpacking, "admit", charging)
+    monkeypatch.setattr(zipfile.ZipExtFile, "_update_crc", counting)
+    try:
+        read(path)
+        outcome = "read"
+    except (ScanError, SourceRevisionError):
+        outcome = "refused"
+    assert unpacked["n"] <= charged["n"]
+    if refused:
+        assert (outcome, unpacked["n"]) == ("refused", 0)
