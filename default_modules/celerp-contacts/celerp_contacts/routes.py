@@ -186,7 +186,10 @@ async def list_contacts(
 @router.get("/contacts/{contact_id}", summary="Read one customer or vendor in full, with contact details, addresses, currency and tags.", dependencies=[require_permission("view_contacts")], openapi_extra={"x-celerp-agent": True})
 async def get_contact(contact_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_contact(session, company_id, contact_id)
-    return row.state | {"id": row.entity_id}
+    out = row.state | {"id": row.entity_id}
+    if rows := out.get("tax_ids"):
+        out["tax_id_messages"] = identity_messages(rows, await current_settings(session, company_id))
+    return out
 
 
 @router.patch("/contacts/{contact_id}", summary="Change details of an existing customer or vendor, such as their email, phone, address or currency.", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key",
