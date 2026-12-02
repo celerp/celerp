@@ -306,6 +306,34 @@ async def test_xero_snapshot_owner_isolated(real_engine, real_client, relay, dat
     assert (await _view(real_client, started["fetch_id"], headers))["status"] == "signing_in"
 
 
+async def test_xero_read_belongs_to_the_company_it_was_started_in(real_engine, real_client, relay, data_dir):
+    """One login, two companies: a read started in company B never takes over, replaces or
+    deletes company A's read, open or finished, and each company sees only its own read."""
+    from celerp.services import migration_scan_store as store
+    boss = await owner(real_engine)
+    co_a = await company(real_engine, boss, "Books A", "a")
+    co_b = await company(real_engine, boss, "Books B", "b")
+    a, b = auth(await token(real_engine, boss, co_a)), auth(await token(real_engine, boss, co_b))
+
+    fetch_a = await _confirmed(real_client, relay, a)
+    open_b = (await real_client.post(BASE, headers=b)).json()
+    assert open_b["fetch_id"] != fetch_a and open_b["status"] == "signing_in"
+    assert open_b["operation_id"] != (await _view(real_client, fetch_a, a))["operation_id"]
+    assert (await _view(real_client, fetch_a, a))["status"] == "fetching"
+    for theirs, headers in ((fetch_a, b), (open_b["fetch_id"], a)):
+        assert (await real_client.get(f"{BASE}/{theirs}", headers=headers)).status_code == 404
+
+    done = await _run_out(real_client, fetch_a, a, datetime.now(timezone.utc))
+    assert done["status"] == "done", done
+    stopped = await real_client.post(f"{BASE}/{open_b['fetch_id']}/stop", headers=b,
+                                     json={"operation_id": open_b["operation_id"]})
+    assert stopped.status_code == 200, stopped.text
+    again_b = (await real_client.post(BASE, headers=b)).json()
+    assert again_b["fetch_id"] == open_b["fetch_id"]
+    assert store.recorded(done["scan_token"], owner=("user", boss)), "company B's read deleted company A's finished read"
+    assert await _view(real_client, fetch_a, a) == done
+
+
 async def test_xero_snapshot_confirm_and_stop_act_only_on_the_read_reviewed(real_engine, real_client, relay, data_dir):
     """Confirm and Stop carry the operation the person reviewed. A tab left open on a read
     that was stopped and started again (same fetch, new operation) is refused with what to

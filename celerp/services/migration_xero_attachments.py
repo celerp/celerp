@@ -34,7 +34,7 @@ from decimal import Decimal, InvalidOperation
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
@@ -265,20 +265,34 @@ async def stop(session: AsyncSession, run: MigrationRun, operation: uuid.UUID) -
 
 # ── The snapshot job ─────────────────────────────────────────────────────────
 
-async def _snapshot_row(session: AsyncSession, user_id, *, lock: bool = False) -> MigrationAttachmentFetch | None:
-    query = select(MigrationAttachmentFetch).where(MigrationAttachmentFetch.job == SNAPSHOT,
-                                                   MigrationAttachmentFetch.started_by_user_id == user_id)
+def _started_in(company_id: uuid.UUID | None):
+    """A snapshot read belongs to the company it was started from, or to none for a login
+    with no company: another company of the same login never sees, takes over or replaces it."""
+    column = MigrationAttachmentFetch.started_in_company_id
+    return column.is_(None) if company_id is None else column == company_id
+
+
+async def _snapshot_row(session: AsyncSession, user_id, company_id: uuid.UUID | None, *,
+                        lock: bool = False) -> MigrationAttachmentFetch | None:
+    """The fetch a start from *company_id* acts on: the company's own, or else the one the
+    login started before it had a company, which it can no longer reach and is replaced."""
+    column = MigrationAttachmentFetch.started_in_company_id
+    query = select(MigrationAttachmentFetch).where(
+        MigrationAttachmentFetch.job == SNAPSHOT, MigrationAttachmentFetch.started_by_user_id == user_id,
+        _started_in(company_id) if company_id is None else or_(column == company_id, column.is_(None)),
+    ).order_by(column.is_(None)).limit(1)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     return await session.scalar(query)
 
 
-async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner, *,
-                          lock: bool = False) -> MigrationAttachmentFetch:
-    """The caller's own snapshot fetch, started from the same place; anyone else's is not found."""
+async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
+                          company_id: uuid.UUID | None, *, lock: bool = False) -> MigrationAttachmentFetch:
+    """The caller's own snapshot fetch, started from the same company; anyone else's is not found."""
     query = select(MigrationAttachmentFetch).where(MigrationAttachmentFetch.id == fetch_id,
                                                    MigrationAttachmentFetch.job == SNAPSHOT,
-                                                   MigrationAttachmentFetch.started_by_user_id == owner[1])
+                                                   MigrationAttachmentFetch.started_by_user_id == owner[1],
+                                                   _started_in(company_id))
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     row = await session.scalar(query)
@@ -299,19 +313,22 @@ async def _snapshot_view(row: MigrationAttachmentFetch) -> dict:
 
 
 async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_id: uuid.UUID | None) -> dict:
-    """Start reading the books from Xero, or return the fetch already open. Starting after
-    a fetch ended starts a new one in its place. The scan the pages go into is reserved
+    """Start reading the books from Xero, or return the fetch already open. A login holds
+    one fetch in each company it starts from (and one with no company); starting after that
+    fetch ended starts a new one in its place. The scan the pages go into is reserved
     first, so a store that cannot write refuses the start before Xero is asked. The caller
     turns cloud refusals into HTTP errors (company_handoff_sender.as_http).
 
     The relay is asked with no lock held. The fetch is then written only if no other start,
     confirm, stop or fetch round changed it meanwhile; otherwise it is shown as it is now."""
     user_id = owner[1]
-    row = await _snapshot_row(session, user_id)
+    row = await _snapshot_row(session, user_id, company_id)
     if row is not None and row.status in OPEN and row.scan_owner == store.owner_json(owner):
         return await _snapshot_view(row)
     seen = None if row is None else (row.operation_id, row.status)
-    operation = _next_operation(user_id, row.operation_id if row else None)
+    # The first operation follows from the login and the company, so two companies never
+    # ask the relay under the same id and never continue each other's sign-in.
+    operation = _next_operation(uuid.uuid5(user_id, str(company_id)), row.operation_id if row else None)
     await session.rollback()  # nothing is held while the store and the relay are asked
     token = store.reserve(owner)
     try:
@@ -329,9 +346,9 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
             raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
         return await _snapshot_view(current)
 
-    # The login's row serialises its starts: one snapshot fetch per login, and no company holds it.
+    # The login's row serialises its starts: one snapshot fetch per login in each company.
     await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
-    row = await _snapshot_row(session, user_id, lock=True)
+    row = await _snapshot_row(session, user_id, company_id, lock=True)
     if row is not None and (row.operation_id, row.status) != seen:
         await session.commit()
         return await lost(row)
@@ -341,12 +358,12 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
         session.add(row)
     else:
         previous = (row.scan_token, row.cloud_id if row.status in OPEN else None)
+    row.started_in_company_id = company_id
     row.operation_id, row.status, row.cloud_id = operation, "signing_in", cloud_id
     row.scan_owner, row.scan_token = store.owner_json(owner), token
     # The company's fiscal year start is kept for an organisation that gives Xero no year end.
     settings = await session.scalar(select(Company.settings).where(Company.id == company_id)) if company_id else None
-    row.progress = {"company_id": str(company_id),
-                    "fiscal_year_start": (settings or {}).get("fiscal_year_start")} if company_id else {}
+    row.progress = {"fiscal_year_start": (settings or {}).get("fiscal_year_start")} if company_id else {}
     row.organisation, row.error, row.tenant_id, row.next_attempt_at = "", "", None, None
     row.bound_tenant_id, row.bound_organisation = None, ""
     await session.commit()
@@ -360,22 +377,23 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     return out
 
 
-async def snapshot_view(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner) -> dict:
-    return await _snapshot_view(await _owned_snapshot(session, fetch_id, owner))
+async def snapshot_view(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
+                        company_id: uuid.UUID | None) -> dict:
+    return await _snapshot_view(await _owned_snapshot(session, fetch_id, owner, company_id))
 
 
 async def confirm_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
-                           operation: uuid.UUID) -> dict:
+                           company_id: uuid.UUID | None, operation: uuid.UUID) -> dict:
     """The owner saw the organisation the sign-in chose and starts reading from it."""
-    row = await _owned_snapshot(session, fetch_id, owner, lock=True)
+    row = await _owned_snapshot(session, fetch_id, owner, company_id, lock=True)
     await _confirm_row(session, row, operation)
     return await _snapshot_view(row)
 
 
 async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store.ScanOwner,
-                        operation: uuid.UUID) -> dict:
+                        company_id: uuid.UUID | None, operation: uuid.UUID) -> dict:
     """End the fetch, close its Xero access and delete the pages read so far."""
-    row = await _owned_snapshot(session, fetch_id, owner, lock=True)
+    row = await _owned_snapshot(session, fetch_id, owner, company_id, lock=True)
     await _stop_row(session, row, operation)
     return await _snapshot_view(row)
 
@@ -439,8 +457,7 @@ class _Fetch:
         self.status, self.progress, self.now = row.status, dict(row.progress or {}), now
         self.user_id = row.started_by_user_id
         self.run_id = run.id if run is not None else None
-        self.company_id = run.company_id if run is not None else (
-            uuid.UUID(self.progress["company_id"]) if self.progress.get("company_id") else None)
+        self.company_id = run.company_id if run is not None else row.started_in_company_id
         self.scan_token = row.scan_token
         self.scan_owner = tuple(row.scan_owner) if row.scan_owner else None
         self.organisation = row.organisation

@@ -10,8 +10,9 @@ Create Date: 2026-11-29
 migration_attachment_fetches also holds the Xero snapshot fetch, which reads a Xero
 organisation before any import run exists. ``job`` names the kind (every existing row is an
 attachments fetch); ``scan_owner`` and ``scan_token`` record whose scan the snapshot becomes
-and the scan directory it is written into. A run belongs to an attachments fetch only, and a
-user holds one snapshot fetch at a time. The downgrade deletes snapshot fetches, which have no
+and the scan directory it is written into; ``started_in_company_id`` the company a snapshot
+was started from. A run belongs to an attachments fetch only, and a user holds one snapshot
+fetch at a time in each company, and one with no company. The downgrade deletes snapshot fetches, which have no
 run, before it makes the run required again.
 """
 
@@ -30,17 +31,25 @@ def upgrade() -> None:
     op.add_column("migration_attachment_fetches", sa.Column("job", sa.String(16), nullable=False, server_default="attachments"))
     op.add_column("migration_attachment_fetches", sa.Column("scan_owner", sa.JSON(), nullable=True))
     op.add_column("migration_attachment_fetches", sa.Column("scan_token", sa.String(64), nullable=True))
+    op.add_column("migration_attachment_fetches", sa.Column("started_in_company_id", sa.Uuid(), nullable=True))
     op.alter_column("migration_attachment_fetches", "migration_run_id", existing_type=sa.Uuid(), nullable=True)
     op.create_check_constraint("ck_migration_attachment_fetches_job_run", "migration_attachment_fetches", "(job = 'attachments') = (migration_run_id IS NOT NULL)")
+    companyless = "job = 'snapshot' AND started_in_company_id IS NULL"
+    in_company = "job = 'snapshot' AND started_in_company_id IS NOT NULL"
     op.create_index("uq_migration_attachment_fetches_snapshot_user", "migration_attachment_fetches", ["started_by_user_id"], unique=True,
-                    postgresql_where=sa.text("job = 'snapshot'"), sqlite_where=sa.text("job = 'snapshot'"))
+                    postgresql_where=sa.text(companyless), sqlite_where=sa.text(companyless))
+    op.create_index("uq_migration_attachment_fetches_snapshot_company", "migration_attachment_fetches",
+                    ["started_by_user_id", "started_in_company_id"], unique=True,
+                    postgresql_where=sa.text(in_company), sqlite_where=sa.text(in_company))
 
 
 def downgrade() -> None:
     op.execute(sa.text("DELETE FROM migration_attachment_fetches WHERE job = 'snapshot'"))
+    op.drop_index("uq_migration_attachment_fetches_snapshot_company", table_name="migration_attachment_fetches")
     op.drop_index("uq_migration_attachment_fetches_snapshot_user", table_name="migration_attachment_fetches")
     op.drop_constraint("ck_migration_attachment_fetches_job_run", "migration_attachment_fetches", type_="check")
     op.alter_column("migration_attachment_fetches", "migration_run_id", existing_type=sa.Uuid(), nullable=False)
+    op.drop_column("migration_attachment_fetches", "started_in_company_id")
     op.drop_column("migration_attachment_fetches", "scan_token")
     op.drop_column("migration_attachment_fetches", "scan_owner")
     op.drop_column("migration_attachment_fetches", "job")

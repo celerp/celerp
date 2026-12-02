@@ -158,6 +158,10 @@ class MigrationCleanupTask(Base):
     )
 
 
+_COMPANYLESS_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NULL"
+_COMPANY_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NOT NULL"
+
+
 class MigrationAttachmentFetch(Base):
     """A read of one Xero organisation through Celerp's read-only Xero app, as one of two jobs.
 
@@ -168,15 +172,18 @@ class MigrationAttachmentFetch(Base):
     the ``unmatched`` rows: documents not imported and files that could not be attached,
     each with its reason.
 
-    ``snapshot``: the organisation's books, read before any run exists, one per user at a
-    time. Each read is written into the reserved scan ``scan_token`` of ``scan_owner``;
+    ``snapshot``: the organisation's books, read before any run exists, one at a time per
+    user in each company they start it from (``started_in_company_id``; none for a login
+    with no company). Each read is written into the reserved scan ``scan_token`` of ``scan_owner``;
     ``progress`` holds the reads stored per resource and the cursor."""
     __tablename__ = "migration_attachment_fetches"
     __table_args__ = (
         sa.CheckConstraint("(job = 'attachments') = (migration_run_id IS NOT NULL)",
                            name="ck_migration_attachment_fetches_job_run"),
         sa.Index("uq_migration_attachment_fetches_snapshot_user", "started_by_user_id", unique=True,
-                 postgresql_where=sa.text("job = 'snapshot'"), sqlite_where=sa.text("job = 'snapshot'")),
+                 postgresql_where=sa.text(_COMPANYLESS_SNAPSHOT), sqlite_where=sa.text(_COMPANYLESS_SNAPSHOT)),
+        sa.Index("uq_migration_attachment_fetches_snapshot_company", "started_by_user_id", "started_in_company_id",
+                 unique=True, postgresql_where=sa.text(_COMPANY_SNAPSHOT), sqlite_where=sa.text(_COMPANY_SNAPSHOT)),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -189,6 +196,8 @@ class MigrationAttachmentFetch(Base):
     started_by_user_id: Mapped[uuid.UUID] = mapped_column(
         sa.Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
     )
+    # The company a snapshot read was started from and belongs to: its notice and fiscal year.
+    started_in_company_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid(as_uuid=True), nullable=True)
     operation_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), nullable=False)
     cloud_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # signing_in, fetching, waiting (a Xero limit), done, stopped or failed
