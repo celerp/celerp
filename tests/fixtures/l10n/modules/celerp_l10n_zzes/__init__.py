@@ -3,7 +3,8 @@
 """celerp_l10n_zzes - a test-only compliance module for the fixture country zzES.
 
 It fills the tax_compliance slot with a NIF checker, the pack's legal fields and the
-quarterly VAT return modelo 303 with a JSON exporter. Never shipped.
+quarterly VAT return modelo 303 with a JSON exporter, a Verifactu-style record chain signed
+through the stored credential and a connector that files the return. Never shipped.
 """
 
 PLUGIN_MANIFEST = {
@@ -19,6 +20,8 @@ PLUGIN_MANIFEST = {
             {"kind": "legal_fields", "key": "zzES", "handler": "celerp_l10n_zzes.compliance:legal_fields"},
             {"kind": "return_mapping", "key": "303", "handler": "celerp_l10n_zzes.compliance:Modelo303"},
             {"kind": "return_exporter", "key": "303", "handler": "celerp_l10n_zzes.compliance:export_json"},
+            {"kind": "record_chain", "key": "zzES", "handler": "celerp_l10n_zzes.compliance:Verifactu"},
+            {"kind": "authority_transport", "key": "return", "handler": "celerp_l10n_zzes.compliance:ReturnConnector"},
         ],
     },
 }

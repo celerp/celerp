@@ -4,7 +4,9 @@
 
 It fills the tax_compliance slot with a TIN checker for both identity schemes of the
 pack, the pack's legal fields, the quarterly VAT return 2550Q with a JSON exporter and
-one invoice profile. Never shipped.
+one invoice profile; for governed issuance a clearance transport for invoices and voids with
+scripted authority answers, the fixtures the fiscal gate compares and the submissions the
+authority accepts. Never shipped.
 """
 
 PLUGIN_MANIFEST = {
@@ -22,6 +24,10 @@ PLUGIN_MANIFEST = {
             {"kind": "return_mapping", "key": "2550Q", "handler": "celerp_l10n_zzph.compliance:Vat2550Q"},
             {"kind": "return_exporter", "key": "2550Q", "handler": "celerp_l10n_zzph.compliance:export_json"},
             {"kind": "invoice_serializer", "key": "zz-peppol", "handler": "celerp_l10n_zzph.compliance:peppol"},
+            {"kind": "authority_transport", "key": "invoice", "handler": "celerp_l10n_zzph.compliance:Clearance"},
+            {"kind": "authority_transport", "key": "void", "handler": "celerp_l10n_zzph.compliance:Clearance"},
+            {"kind": "fiscal_fixtures", "key": "zzPH", "handler": "celerp_l10n_zzph.compliance:fixtures"},
+            {"kind": "submission_kinds", "key": "zzPH", "handler": "celerp_l10n_zzph.compliance:submissions"},
         ],
     },
 }

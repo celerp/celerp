@@ -1,9 +1,11 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
-"""zzPH tax compliance: TIN check, legal fields, 2550Q return, JSON export, invoice profile.
-The shapes are the ``tax_compliance`` slot contract's."""
+"""zzPH tax compliance: TIN check, legal fields, 2550Q return, JSON export, invoice profile,
+clearance transport, fiscal fixtures and submission kinds. The shapes are the
+``tax_compliance`` slot contract's."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import date
@@ -67,3 +69,65 @@ def peppol(legal_facts: dict) -> bytes:
     """The UBL invoice with this profile's customization id."""
     xml = legal_facts["xml"]
     return xml.replace(b"urn:cen.eu:en16931:2017", f"urn:cen.eu:en16931:2017#compliant#{PROFILE_ID}".encode(), 1)
+
+
+# The authority's next answers, set by a test: {"send": ..., "query": ..., "cancel": ...}, each
+# "accepted", "rejected", "timeout", "raise", or for cancel "cancelled" or "refused".
+SCRIPT: dict[str, str] = {}
+# Every transport call as (method, operation_id, idempotency_key, handle).
+CALLS: list[tuple[str, str, str, str]] = []
+# A second build of this module changes every expected fixture digest by setting this.
+DIGEST_SALT = ""
+
+
+def _answer(method: str, operation: dict, handle: str) -> dict:
+    CALLS.append((method, operation["operation_id"], operation["idempotency_key"], handle))
+    outcome = SCRIPT.get(method, "accepted")
+    if outcome == "timeout":
+        raise TimeoutError("the authority did not answer")
+    if outcome == "raise":
+        raise RuntimeError("the transport failed")
+    if outcome in ("accepted", "cancelled"):
+        ids = {"control_number": f"ZZ-{operation['number']}", "receipt": operation["idempotency_key"][:12]}
+        return {"state": outcome, "authority_ids": ids, "message": ""}
+    if outcome == "refused":
+        return {"state": "accepted", "authority_ids": {}, "message": "The authority refused the cancellation"}
+    return {"state": "rejected", "authority_ids": {}, "message": "Buyer TIN not registered"}
+
+
+class Clearance:
+    """Clearance and cancellation with the fixture authority."""
+
+    @staticmethod
+    def send(operation: dict, handle: str) -> dict:
+        return _answer("send", operation, handle)
+
+    @staticmethod
+    def query(operation: dict, handle: str) -> dict:
+        return _answer("query", operation, handle)
+
+    @staticmethod
+    def cancel(operation: dict, handle: str) -> dict:
+        return _answer("cancel", operation, handle)
+
+
+def _digest(record: dict) -> str:
+    return hashlib.sha256((json.dumps(record, sort_keys=True) + DIGEST_SALT).encode()).hexdigest()
+
+
+def fixtures() -> list[dict]:
+    """One invoice, journal, book and return record with the digest the authority expects."""
+    records = {
+        "invoice": {"number": "INV-0001", "total": "1120.00", "tax": "120.00"},
+        "journal": {"debit": "1120.00", "credit": "1120.00"},
+        "book": {"sales": "1000.00", "output_vat": "120.00"},
+        "return": {"form": "2550Q", "31A": "1000.00"},
+    }
+    return [{"name": name, "record": record, "expected_digest": _digest(record)} for name, record in records.items()]
+
+
+def submissions() -> list[dict]:
+    """The notifications the fixture authority accepts for a changed system."""
+    return [{"key": "cas_notification", "label": "CAS notification"},
+            {"key": "pti_amendment", "label": "PTI amendment"},
+            {"key": "eis_retesting", "label": "EIS retesting"}]

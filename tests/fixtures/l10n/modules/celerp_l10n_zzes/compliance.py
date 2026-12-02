@@ -1,9 +1,11 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
-"""zzES tax compliance: NIF check, legal fields, modelo 303, JSON export. The shapes are the
-``tax_compliance`` slot contract's."""
+"""zzES tax compliance: NIF check, legal fields, modelo 303, JSON export, record chain and
+return connector. The shapes are the ``tax_compliance`` slot contract's."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
 from datetime import date
@@ -54,3 +56,35 @@ class Modelo303:
 def export_json(ret: dict) -> tuple[bytes, str]:
     body = {"modelo": ret.get("type"), "periodo": ret.get("period"), "casillas": ret.get("boxes")}
     return json.dumps(body, sort_keys=True, default=str).encode(), "application/json"
+
+
+# Every return connector call as (method, operation_id, handle).
+CALLS: list[tuple[str, str, str]] = []
+
+
+class Verifactu:
+    """Each record's hash input is its canonical JSON; the signature is an HMAC under the
+    stored credential, read only inside the scope core opens for the issue."""
+
+    @staticmethod
+    def hash_input(record: dict) -> bytes:
+        return json.dumps(record, sort_keys=True, default=str).encode()
+
+    @staticmethod
+    def sign(record_hash: bytes, handle: str) -> bytes:
+        from celerp.modules.api import credential
+        return hmac.new(credential(handle), record_hash, hashlib.sha256).digest()
+
+
+class ReturnConnector:
+    """Files a return with the fixture authority, which accepts it."""
+
+    @staticmethod
+    def send(operation: dict, handle: str) -> dict:
+        CALLS.append(("send", operation["operation_id"], handle))
+        return {"state": "accepted", "authority_ids": {"csv": f"ES-{operation['number']}"}, "message": ""}
+
+    @staticmethod
+    def query(operation: dict, handle: str) -> dict:
+        CALLS.append(("query", operation["operation_id"], handle))
+        return {"state": "accepted", "authority_ids": {"csv": f"ES-{operation['number']}"}, "message": ""}
