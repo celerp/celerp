@@ -41,8 +41,9 @@ BASIS_DP: int = 10
 
 
 def round_basis(v: _MoneyInput) -> float:
-    """Round an internal cost basis, only enough to drop float noise."""
-    return round(float(v or 0), BASIS_DP)
+    """An internal cost basis rounded to BASIS_DP as a Decimal (round_places), then the float
+    that stores it: the value is never made a float before it is rounded."""
+    return float(round_places(v, BASIS_DP))
 
 
 # Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant

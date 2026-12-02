@@ -3897,6 +3897,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::list_adjustment_scope',
            'celerp/services/auto_je.py::lot_restatements',
            'celerp/services/auto_je.py::merge_reclass_je_id',
+           'celerp/services/auto_je.py::merge_residual_je_id',
            'celerp/services/auto_je.py::payment_return_entries',
            'celerp/services/auto_je.py::post_dispute_adjustment x2',
            'celerp/services/auto_je.py::receipts_void_leaves',

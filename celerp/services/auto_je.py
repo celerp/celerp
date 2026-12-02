@@ -3651,8 +3651,9 @@ def lot_cost_of_sale(state: dict) -> _Dec:
 class MergeReclassification:
     """Where a merged lot is valued and the carrying value that moves there.
 
-    ``moves`` is the amount leaving each other inventory account, rounded once per
-    account; empty when every source already sits in ``destination``."""
+    ``moves`` is the amount leaving each other inventory account: what that account
+    carries for its sources, each lot to the cent as the books carry it (booked_value);
+    empty when every source already sits in ``destination``."""
 
     destination: str | None
     moves: dict[str, _Dec]
@@ -3679,14 +3680,16 @@ def merge_reclassification(survivor: dict, sources: list[dict], currency: str) -
         # merged lot records the survivor's own account, unknown included, as any lot
         # carved from it would.
         return MergeReclassification(survivor.get(LOT_ACCOUNT_FIELD), {}, currency)
+    from celerp.services.lot_origin import recorded_value
+
     destination = lot_account(survivor)
-    by_account: dict[str, _Dec] = {}
+    by_account: dict[str, list[_Dec]] = {}
     for state in sources:
         code = lot_account(state)
         if code != destination:
-            by_account[code] = by_account.get(code, _Dec(0)) + lot_cost_of_sale(state)
-    rounded = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
-    moves = {code: amount for code, amount in rounded.items() if amount != 0}
+            by_account.setdefault(code, []).append(round_money(recorded_value(state), currency))
+    totals = {code: money_total(booked) for code, booked in sorted(by_account.items())}
+    moves = {code: amount for code, amount in totals.items() if amount != 0}
     return MergeReclassification(destination, moves, currency)
 
 
@@ -3721,13 +3724,21 @@ async def create_for_merge_reclassification(
     )
 
 
+def merge_residual_je_id(merged_id: str) -> str:
+    return f"je:auto:{merged_id}:merge-residual"
+
+
 async def void_for_merge_reclassification(session, *, company_id, user_id, merged_id: str) -> bool:
-    """Reverse a merge's reclassification exactly, on its own date."""
-    return await _void_je_if_posted(
-        session, company_id=company_id, user_id=user_id, doc_id=merged_id, je_id=merge_reclass_je_id(merged_id),
-        idem_key=je_idempotency_key(merged_id, "item.merged.reclass", "void"),
-        reason="Merge undone", trigger="item.merge_undone",
-    )
+    """Reverse a merge's entries exactly, each on its own date: its reclassification and the
+    rounding residual it booked (lot_origin.book_resulting_value)."""
+    voided = False
+    for je_id, part in ((merge_reclass_je_id(merged_id), "reclass"), (merge_residual_je_id(merged_id), "residual")):
+        voided |= await _void_je_if_posted(
+            session, company_id=company_id, user_id=user_id, doc_id=merged_id, je_id=je_id,
+            idem_key=je_idempotency_key(merged_id, f"item.merged.{part}", "void"),
+            reason="Merge undone", trigger="item.merge_undone",
+        )
+    return voided
 
 
 def recorded_line_index(event) -> int | None:

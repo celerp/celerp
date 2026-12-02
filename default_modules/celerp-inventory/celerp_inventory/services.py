@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (allocate_pro_rata, figure_text, money_number, money_total, round_basis, to_decimal, to_float,
+from celerp.services.money import (allocate_pro_rata, currency_dp, figure_text, money_number, money_total, round_basis, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -441,6 +441,10 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
         if qty <= 0:
             return 0.0
         rest, _part = allocate_pro_rata(amount, [to_decimal(qty - part_qty), to_decimal(part_qty)], currency)
+        if rest > to_decimal(amount):
+            # A cost under a cent rounded up: the lot keeps a cent less, never more than it
+            # holds, so the part takes what is left and neither side goes below zero.
+            rest -= Decimal(1).scaleb(-currency_dp(currency))
         return to_stored_float(rest)
 
     pools = {k: to_float(v or 0) for k, v in (state.get("landed_costs") or {}).items()}

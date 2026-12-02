@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import require_income_account
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
-    DELETED, RECORDED, RETIRED, book_lot_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
+    DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
     recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -4220,12 +4220,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     if parent_account:
         from celerp.services.auto_je import entry_day
 
-        child = (await session.execute(
-            select(Projection).where(Projection.company_id == company_id, Projection.entity_id == child_eid)
-            .execution_options(populate_existing=True)
-        )).scalars().one()
-        await book_lot_value(
-            session, company_id, user.id, parent_account, booked_value(child, currency) - parent_booked,
+        await book_resulting_value(
+            session, company_id, user.id, parent_account, parent_booked, [child_eid],
             je_id=f"je:auto:{child_eid}:cost-restated:transform", idem=f"transform-restate:{child_eid}",
             day=await entry_day(session, company_id),
             metadata={"trigger": "item.cost_restated", "item_id": child_eid, "transformed_from": entity_id})
@@ -4696,6 +4692,9 @@ async def _plan_merge(session: AsyncSession, company_id, payload: MergeBody, set
     # other account moves into it with the merge.
     reclass = merge_reclassification(target_state, [p.state for p in source_projections], currency)
     create_data[LOT_ACCOUNT_FIELD] = reclass.destination
+    # The merged lot's value is booked to the cent; a figure the books cannot store is
+    # refused before anything is written.
+    to_stored_float(round_money(merged_cost_total, currency), what="field.cost_total")
 
     # The merged item is the same product as the target, so carry the target's product
     # GTIN. The physical RFID/EPC tag is NOT carried: the merged item is a new physical
@@ -4778,7 +4777,7 @@ async def merge_items(payload: MergeBody, company_id=Depends(get_current_company
     _check_merge_request(payload)
     from celerp.connectors import ownership
     from celerp.services.account_roles import current_settings
-    from celerp.services.auto_je import create_for_merge_reclassification
+    from celerp.services.auto_je import create_for_merge_reclassification, merge_residual_je_id
 
     # Hold every product channel steady (connect and disconnect wait) before the
     # item locks, so the link check in the plan cannot race a connector change.
@@ -4808,6 +4807,8 @@ async def merge_items(payload: MergeBody, company_id=Depends(get_current_company
         raise HTTPException(status_code=409, detail=t("inventory.err_merge_stale"))
 
     new_entity_id = _merge_result_id(company_id, payload.idempotency_key)
+    # What the books carry for the sources, read before the merge takes them off stock.
+    carried = money_total(booked_value(p, plan.reclass.currency) for p in plan.sources)
     # The merged item is a new physical lot, so it mints a FRESH barcode rather than
     # inheriting the target's: the source items are deactivated (status="merged") but
     # keep their barcodes, so copying the target's here would collide with the still
@@ -4931,11 +4932,16 @@ async def merge_items(payload: MergeBody, company_id=Depends(get_current_company
             metadata_={},
         )
 
+    day = business_date_at(datetime.now(timezone.utc), settings.get("timezone"))
     await create_for_merge_reclassification(
         session, company_id=company_id, user_id=user.id, merged_id=new_entity_id, merged_sku=new_sku,
-        source_ids=payload.source_entity_ids, reclass=plan.reclass,
-        ts=business_date_at(datetime.now(timezone.utc), settings.get("timezone")),
+        source_ids=payload.source_entity_ids, reclass=plan.reclass, ts=day,
     )
+    if plan.reclass.destination:
+        await book_resulting_value(
+            session, company_id, user.id, plan.reclass.destination, carried, [new_entity_id],
+            je_id=merge_residual_je_id(new_entity_id), idem=f"merge-residual:{new_entity_id}", day=day,
+            metadata={"trigger": "item.merged", "item_id": new_entity_id, "source_ids": payload.source_entity_ids})
 
     await session.commit()
     return {"id": new_entity_id, "inventory_reclassification": plan.disclosure}

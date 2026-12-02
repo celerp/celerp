@@ -429,13 +429,15 @@ def _set_quantity(current: dict, new_qty, cost_base=None, landed_costs=None) -> 
         if basis is None:
             basis = current.get("cost_total")
         if old_qty > 0 and (basis is not None or pools):
-            # At basis precision (round_basis), never a currency's: a basis or unit cost cut
-            # to a currency's places would not scale back exactly when the units return.
+            # Fewer units keep their exact share, stored as its nearest float: a share cut to
+            # basis precision would not scale back when the units return. Units returning scale
+            # that float back and drop its noise at basis precision (round_basis).
             if qty > 0:
                 if basis is not None:
-                    current["cost_base"] = round_basis(to_decimal(basis) * to_decimal(qty) / to_decimal(old_qty))
+                    share = to_decimal(basis) * to_decimal(qty) / to_decimal(old_qty)
+                    current["cost_base"] = to_float(share) if qty < old_qty else round_basis(share)
                 if landed_costs is None and qty < old_qty:
-                    pools = {k: round_basis(to_decimal(v) * to_decimal(qty) / to_decimal(old_qty))
+                    pools = {k: to_float(to_decimal(v) * to_decimal(qty) / to_decimal(old_qty))
                              for k, v in pools.items()}
             else:
                 for key in ("cost_base", "cost_total", "cost_landed"):

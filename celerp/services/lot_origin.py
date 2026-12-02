@@ -1485,6 +1485,24 @@ async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str,
         idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines, metadata_=metadata, ts=day)
 
 
+async def book_resulting_value(session: AsyncSession, company_id, actor_id, code: str, carried: Decimal,
+                               result_ids: list[str], *, je_id: str, idem: str, day: str | None,
+                               metadata: dict) -> None:
+    """The conservation step of a physical change that replaces lots with others (a merge, a
+    transform): ``carried`` is what inventory account ``code`` carried for the lots the change
+    took, and the lots it left, read back as persisted, record what it carries now (each to the
+    cent, booked_value). The difference (a restated cost, or the cents each lot is booked to
+    not adding up) is booked on ``code`` by book_lot_value, so the account carries exactly
+    the stock recorded on it."""
+    rows = (await session.execute(
+        select(Projection).where(Projection.company_id == company_id, Projection.entity_id.in_(result_ids))
+        .execution_options(populate_existing=True))).scalars().all()
+    currency = books_currency(await current_settings(session, company_id))
+    await book_lot_value(session, company_id, actor_id, code,
+                         money_total(booked_value(r, currency) for r in rows) - carried,
+                         je_id=je_id, idem=idem, day=day, metadata=metadata)
+
+
 async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, actor_id, operation_id: str,
                                  at=None) -> None:
     """Book the stock one operation brought in with no purchase behind it (an import, a
