@@ -1981,7 +1981,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/fixaccount.py::fix_account.apply x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/fixaccount.py::past_accounts',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/fixaccount.py::unusable x3',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/fundchange.py::dependents',
+           'default_modules/celerp-fixed-assets/celerp_fixed_assets/fundchange.py::_legs',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/imports.py::_plan x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/opening.py::view x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_claim x2',

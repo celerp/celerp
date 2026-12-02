@@ -10,7 +10,7 @@ expense or maintenance) follows the line's new fund, and each asset one of its l
 takes that fund, read from the document's live entry. Every posted journal of this module
 carrying the asset's value moves with it at its own date, inside the same judged action: the
 asset's own journals whole, a depreciation run by the asset's share (the credit line its
-movement points at and the matching expense debit). Each is voided and posted again by
+movement points at and its amount off the expense debit legs on the old fund, _legs). Each is voided and posted again by
 module_journals.move_journal_funds. An asset whose lines would end up on different funds
 refuses the change. A class account move posts one line per fund for all the class's assets
 and records no asset's share, so an asset such a move carried refuses the change until that
@@ -47,33 +47,60 @@ def _whole(old: str | None, new: str | None):
     return lambda lines: [_on(ln, new) if _fund(ln) == old else ln for ln in lines]
 
 
-def _shares(items: list[tuple[int, Decimal, str | None]]):
-    """Each (line number, amount, fund) moving ``amount`` of that journal line onto ``fund``
-    (money.line_no: a line keeps its number whatever parts it is stored as): a line moving
-    whole changes its fund where it stands; a part moving is taken off the line and added as a
-    new line with the next number, each as the exact amount it is, for the posting to write as
-    the parts a stored float keeps. Returns the relabel and the number each moved part ends at,
-    in the order of ``items``."""
+def _legs(lines: list[dict], account: str, fund: str | None, amount: Decimal) -> list[tuple[int, Decimal]]:
+    """The (line number, part) of ``account``'s debit legs on ``fund`` an asset's ``amount`` of a
+    depreciation run comes off: the leg holding exactly that amount when there is one (the leg an
+    earlier change moved for that asset), else the legs in line order, each down to zero at most,
+    so no expense leg is ever left below zero or taken from another asset's moved share."""
+    held: dict[int, Decimal] = {}
+    for ln in lines:
+        if ln.get("account") == account and _fund(ln) == fund and to_decimal(ln.get("debit")):
+            held[ln[LINE_NO]] = money_total([held.get(ln[LINE_NO], 0), ln["debit"]])
+    exact = next((number for number, value in held.items() if value == amount), None)
+    if exact is not None:
+        return [(exact, amount)]
+    legs: list[tuple[int, Decimal]] = []
+    for number, value in held.items():
+        left = money_total([amount, *(-part for _, part in legs)])
+        if left > 0:
+            legs.append((number, min(value, left)))
+    if money_total(part for _, part in legs) != amount:
+        raise ValueError(f"The run's {account} debits on its fund hold less than the asset's {amount}.")
+    return legs
+
+
+def _shares(items: list[tuple[int | str, Decimal, str | None, str | None]]):
+    """Each (line, amount, old fund, new fund) moving ``amount`` of that journal line onto the new
+    fund (money.line_no: a line keeps its number whatever parts it is stored as). ``line`` is a
+    line number, or for a depreciation run's expense side the expense account, whose legs on the
+    old fund the amount comes off (_legs), read from the lines as the earlier items left them. A
+    line moving whole changes its fund where it stands; a part moving is taken off the line and
+    added as a new line with the next number, each as the exact amount it is, for the posting to
+    write as the parts a stored float keeps. Returns the relabel and the number each item's
+    (last) moved part ends at, in the order of ``items``."""
     placed: list[int] = []
+
+    def move(out: list[dict], number: int, amount: Decimal, fund: str | None) -> tuple[list[dict], int]:
+        parts = line_parts(out, number)
+        first = out[parts[0]]
+        side = "debit" if to_decimal(first.get("debit")) else "credit"
+        held = money_total(out[k].get(side) for k in parts)
+        if held == amount:
+            return [_on(ln, fund) if k in parts else ln for k, ln in enumerate(out)], number
+        fresh = max(ln[LINE_NO] for ln in out) + 1
+        line = {k: v for k, v in first.items() if k != "posted_from"}
+        out = [{**line, side: money_total([held, -amount])} if k == parts[0] else ln
+               for k, ln in enumerate(out) if k == parts[0] or k not in parts]
+        return [*out, _on(line, fund, **{side: amount, LINE_NO: fresh})], fresh
 
     def relabel(lines: list[dict]) -> list[dict]:
         out = [{**ln, LINE_NO: line_no(ln, k)} for k, ln in enumerate(lines)]
         placed.clear()
-        for number, amount, fund in items:
-            parts = line_parts(out, number)
-            first = out[parts[0]]
-            side = "debit" if to_decimal(first.get("debit")) else "credit"
-            held = money_total(out[k].get(side) for k in parts)
-            if held == amount:
-                out = [_on(ln, fund) if k in parts else ln for k, ln in enumerate(out)]
-                placed.append(number)
-                continue
-            fresh = max(ln[LINE_NO] for ln in out) + 1
-            line = {k: v for k, v in first.items() if k != "posted_from"}
-            out = [{**line, side: held - amount} if k == parts[0] else ln
-                   for k, ln in enumerate(out) if k == parts[0] or k not in parts]
-            out.append(_on(line, fund, **{side: amount, LINE_NO: fresh}))
-            placed.append(fresh)
+        for line, amount, old, new in items:
+            legs = _legs(out, line, old, amount) if isinstance(line, str) else [(line, amount)]
+            for number, part in legs:
+                out, at = move(out, number, part, new)
+            placed.append(at)
         return out
 
     return relabel, placed
@@ -114,7 +141,7 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
     fixes = [op.get("effects") or {} for _, op in await _entities(session, company_id, "fa_op")
              if op.get("type") == "fix_account"]
     whole: dict[str, tuple[str | None, str | None]] = {}
-    shares: dict[str, list[tuple[str, int, int, Decimal, str | None, str | None]]] = {}
+    shares: dict[str, list[tuple[str, int, int | str, Decimal, str | None, str | None]]] = {}
     moving: dict[str, tuple[dict, str | None, list[dict]]] = {}
     # A journal posted from one of the document's lines (a registration's reclass, an expense
     # or maintenance) is on that line's fund: it follows the line.
@@ -166,11 +193,9 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
             day = str(je.get("ts") or "")[:10]
             expense = asset.get("depreciation_account") or accounts_at(
                 classes[_class_at(asset, day)], day)["depreciation_account"]
-            debit = next(line_no(e, i) for i, e in enumerate(entries)
-                         if e.get("account") == expense and _fund(e) == old and to_decimal(e.get("debit")))
             amount = to_decimal(c.get("amount"))
             shares.setdefault(je_id, []).extend([(m["id"], n, index, amount, old, new),
-                                                 ("", -1, debit, amount, old, new)])
+                                                 ("", -1, expense, amount, old, new)])
 
     for asset_id, (_, new, _) in moving.items():
         await _emit(session, company_id, user_id, asset_id, "fa_asset", "fa.asset.updated",
@@ -179,7 +204,7 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
         await move_journal_funds(session, company_id=company_id, user_id=user_id, module=MODULE, je_id=je_id,
                                  reason=_REASON, relabel=_whole(old, new))
     for je_id, items in sorted(shares.items()):
-        relabel_run, placed = _shares([(index, amount, new) for _, _, index, amount, _, new in items])
+        relabel_run, placed = _shares([(index, amount, old, new) for _, _, index, amount, old, new in items])
         await move_journal_funds(session, company_id=company_id, user_id=user_id, module=MODULE, je_id=je_id,
                                  reason=_REASON, relabel=relabel_run)
         # A part added as a new line: the movement's contribution now names it.

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.asyncio
 D = Decimal
 
 
-async def _funds(fa: FA) -> dict:
+async def _funds(fa: FA, restricted: bool = True) -> dict:
     await fa.ok(await fa.client.put("/accounting/funds/setting", headers=fa.h, json={"enabled": True}))
 
     async def fund(name, restricted):
@@ -32,7 +32,7 @@ async def _funds(fa: FA) -> dict:
         assert r.status_code == 200, r.text
         return r.json()["id"]
 
-    return {"R": await fund("Outreach gift", True), "U": await fund("Board reserve", False)}
+    return {"R": await fund("Outreach gift", restricted), "U": await fund("Board reserve", False)}
 
 
 async def _bought(fa: FA, account: str, amount: int, fund: str, memo: str, ts: str = "2026-01-15") -> str:
@@ -249,6 +249,52 @@ async def test_change_fund_splits_run_line_shared_with_another_asset(fa):
     assert (van_line["account"], van_line.get("fund_id"), D(str(van_line["credit"]))) == ("1220", funds["R"], D("100"))
     assert _by_fund(car_line["_run"]) == {("6400", funds["R"]): (D("100"), D(0)), ("6400", funds["U"]): (D("200"), D(0)),
                                           ("1220", funds["R"]): (D(0), D("100")), ("1220", funds["U"]): (D(0), D("200"))}
+
+
+def _legs(run: dict, account: str, side: str) -> list[tuple[str | None, D]]:
+    """The run's legs on ``account`` as (fund, amount), one per journal line however it is
+    stored, each wholly on ``side``."""
+    from celerp.services.money import line_no
+
+    other = "credit" if side == "debit" else "debit"
+    legs: dict[int, tuple[str | None, D]] = {}
+    for i, e in enumerate(run["entries"]):
+        if e["account"] == account:
+            assert not D(str(e.get(other) or 0)), e
+            fund, held = legs.get(line_no(e, i), (e.get("fund_id"), D(0)))
+            legs[line_no(e, i)] = (fund, held + D(str(e.get(side) or 0)))
+    return sorted(legs.values(), key=lambda leg: (str(leg[0]), leg[1]))
+
+
+async def test_repeated_change_fund_moves_each_asset_s_own_expense_leg(fa):
+    """Three assets on R charging 100, 200 and 300 share the January run. The first moves to U,
+    the second moves to U and back to R, then the first moves back: each change moves the
+    expense leg of the asset it moves, never another asset's leg, so every expense leg stays a
+    debit an asset's depreciation made and mirrors a credit leg."""
+    await fa.ok(await fa.patch("/settings", {"first_managed_period": "2026-01-01"}))
+    funds = await _funds(fa, restricted=False)  # two funds the board may move an asset between
+    R, U = funds["R"], funds["U"]
+    bills = [await _bill_asset_on(fa, R, name, amount)
+             for name, amount in (("Outreach bike", 6000), ("Outreach car", 12000), ("Outreach van", 18000))]
+    assets = [(await fa.register((await fa.line(name))["source"], key=f"reg-{n}"))["assets"][0]["id"]
+              for n, name in enumerate(("Outreach bike", "Outreach car", "Outreach van"))]
+    await fa.operate("/runs", {"month": "2026-01"}, key="run-jan")
+
+    expected = [
+        (0, U, [(R, D("500")), (U, D("100"))]),
+        (1, U, [(R, D("300")), (U, D("100")), (U, D("200"))]),
+        (1, R, [(R, D("200")), (R, D("300")), (U, D("100"))]),
+        (0, R, [(R, D("100")), (R, D("200")), (R, D("300"))]),
+    ]
+    for n, fund, legs in expected:
+        r = await _change_bill(fa, bills[n], fund)
+        assert r.status_code == 200, r.text
+        run = (await _run_line(fa, assets[2], "2026-01"))["_run"]
+        legs = sorted(legs, key=lambda leg: (str(leg[0]), leg[1]))
+        assert (_legs(run, "6400", "debit"), _legs(run, "1220", "credit")) == (legs, legs), (n, fund)
+        for asset in assets:
+            line = await _run_line(fa, asset, "2026-01")
+            assert line.get("fund_id") == (await fa.state(asset))["fund_id"]
 
 
 async def test_change_fund_refused_when_asset_lines_would_split(fa):
