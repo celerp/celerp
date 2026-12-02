@@ -1425,16 +1425,32 @@ async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_clien
     assert _snapshot_files(data_dir) == []
 
 
+def _xero_export_zip() -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Chart of Accounts.csv", "*Code,*Name,*Type\n200,Sales,Revenue\n")
+    return buf.getvalue()
+
+
 async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir, books):
-    data = build.snapshot_bytes(books)
+    """A Xero file uploaded on any path is refused with the sign-in step, whether the source
+    was detected or picked: a snapshot made by hand, or an export someone made from Xero before."""
+    uploads = [(("xero-snapshot.json", build.snapshot_bytes(books)), None),
+               (("xero-snapshot.json", build.snapshot_bytes(books)), "xero"),
+               (("Xero export.zip", _xero_export_zip()), "xero")]
 
     async def refused(path: str, **kw) -> None:
-        r = await real_client.post(path, files=multipart(("xero-snapshot.json", data)), **kw)
-        if path.endswith("several"):  # each file of a Move several companies upload is answered on its own
-            items = r.json()["items"]
-            assert r.status_code == 201 and len(items) == 1 and UPLOADED in refusal_text(items[0]["error"]), r.text
-            return
-        assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, r.text)
+        for upload, source in uploads:
+            data = {"source": source} if source else None
+            r = await real_client.post(path, files=multipart(upload), data=data, **kw)
+            if path.endswith("several"):  # each file of a Move several companies upload is answered on its own
+                newest = r.json()["items"][0]  # the list holds every file sent so far, newest first
+                assert r.status_code == 201 and newest["file_name"] == upload[0], r.text
+                assert UPLOADED in refusal_text(newest["error"]), r.text
+                continue
+            assert r.status_code >= 400 and UPLOADED in refusal_text(r.json()["detail"]), (path, source, r.text)
 
     await refused("/migrations/bootstrap/scan")
     boss, co, headers = await _company_owner(real_engine, "other@example.com")
@@ -1444,6 +1460,26 @@ async def test_uploaded_xero_snapshot_refused(real_engine, real_client, data_dir
     await _companyless(real_client, real_engine)
     await refused("/migrations/start-company/scan", headers=_basic())
     assert _snapshot_files(data_dir) == []
+
+
+@pytest.mark.parametrize("picked", [True, False], ids=["chosen", "detected"])
+def test_every_fetched_source_is_refused_as_an_upload_chosen_or_detected(tmp_path, monkeypatch, picked):
+    """The recogniser itself refuses an upload of any source Celerp fetches by sign-in, before
+    it matches the file to a chosen source, so no upload path depends on its caller to check."""
+    from celerp.importers.adapters import registry
+    from celerp.importers.adapters.base import Artifact
+    from celerp.services import migration_scan_store as store
+
+    fetched = [a for a in registry.list_adapters() if store.is_fetched(a.key)]
+    assert fetched, "no source is fetched by sign-in"
+    path = tmp_path / "anything.bin"
+    path.write_bytes(b"not a file any reader knows")
+    artifacts = [Artifact(path, path.name, path.stat().st_size, "0" * 64)]
+    for adapter in fetched:
+        monkeypatch.setattr(registry, "detect_adapter", lambda _a, adapter=adapter: adapter)
+        with pytest.raises(store.ScanStoreError) as refused:
+            store._recognise(artifacts, adapter if picked else None, fetched=False)
+        assert UPLOADED in refusal_text(refused.value.detail), refused.value.detail
 
 
 async def test_files_accepted_for_an_upload_leave_out_the_xero_snapshot(real_client, data_dir):

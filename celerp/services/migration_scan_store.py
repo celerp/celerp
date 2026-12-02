@@ -382,11 +382,13 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched:
     is read only when Celerp fetched it by the Xero sign-in (*fetched*), never from an upload."""
     names = ", ".join(f'"{a.original_name}"' for a in artifacts)
     try:
-        if chosen is not None:
-            if not chosen.detect(artifacts).matched:
-                raise ScanStoreError(422, t("migration.err_names_not_display_name_file_accepted", names=names, display_name=chosen.display_name, accepted=_accepted([chosen])))
-            return chosen
-        adapter = registry.detect_adapter(artifacts)
+        adapter = chosen if chosen is not None else registry.detect_adapter(artifacts)
+        # Checked before the file is matched to a chosen source, so a source Celerp fetches
+        # answers with its sign-in step whatever file was uploaded for it.
+        if adapter is not None and is_fetched(adapter.key) and not fetched:
+            raise ScanStoreError(422, t(XERO_UPLOADED))
+        if chosen is not None and not chosen.detect(artifacts).matched:
+            raise ScanStoreError(422, t("migration.err_names_not_display_name_file_accepted", names=names, display_name=chosen.display_name, accepted=_accepted([chosen])))
     except SourceRevisionError as exc:
         raise ScanStoreError(422, refusal_detail(exc)) from exc
     except OSError as exc:
@@ -394,8 +396,6 @@ def _recognise(artifacts: ArtifactSet, chosen: SourceAdapter | None, *, fetched:
     if adapter is None:
         # The Xero snapshot is never an upload: Celerp fetches it by the Xero sign-in.
         raise ScanStoreError(422, t("migration.err_celerp_cannot_read_names_yet_accepted", names=names, accepted=_accepted(a for a in registry.list_adapters() if not is_fetched(a.key))))
-    if is_fetched(adapter.key) and not fetched:
-        raise ScanStoreError(422, t(XERO_UPLOADED))
     return adapter
 
 
