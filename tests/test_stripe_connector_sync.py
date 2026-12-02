@@ -1443,8 +1443,11 @@ async def test_a_payment_refused_for_good_can_be_marked_reconciled_and_unmarked(
     url = f"/connectors/stripe/payments/{pid}/reconciled"
     r = await co.api.post(url, headers=co.headers, json={"signature": "pi_other"})
     assert r.status_code == 409, r.text
-    r = await co.api.post(url, headers=co.headers, json={"signature": pid})
-    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is True, r.text
+    # The person marks it on the card.
+    r = await co.ui.post(f"/settings/connectors/stripe/attention/{pid}/reconciled", data={"signature": pid},
+                         headers={"HX-Request": "true"})
+    from ui.i18n import t
+    assert r.status_code == 200 and str(t("connectors.stripe_balance_reconciled")) in html.unescape(r.text), r.text
     for _ in range(2):
         marked = await sync(co)
         assert marked.ok and [(a["id"], a.get("reconciled")) for a in marked.attention] == [(pid, True)]
