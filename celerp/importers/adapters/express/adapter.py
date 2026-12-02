@@ -51,22 +51,18 @@ def _folder_names(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
 
 
 def _zip_files(artifact: Artifact) -> dict[str, bytes]:
-    """The tables of a zipped company folder, every other file by name with no content. Each
-    table's declared size is checked against the shared unpack limits before any is opened."""
+    """The tables of a zipped company folder, every other file by name with no content. Every
+    table is charged to the shared unpack limits (tabular.BoundedZip) before any is opened."""
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
             raise ScanError(t("migration.err_export_archive_too_large", name=artifact.original_name))
         try:
             with zipfile.ZipFile(file) as archive:
                 names = _folder_names(archive)
-                tables = {name: info for name, info in names.items() if name.endswith(TABLE)}
-                held = 0
-                for info in tables.values():
-                    held += info.file_size
-                    if info.file_size > tabular.MAX_RATIO * info.compress_size or held > tabular.MAX_HELD:
-                        raise ScanError(t("migration.err_express_member_too_large", name=info.filename))
-                return {name: tabular.read_zip_member(archive, tables[name]) if name in tables else b""
-                        for name in names}
+                read = tabular.BoundedZip(archive).read_all(i for n, i in names.items() if n.endswith(TABLE))
+                return {name: read.get(info.filename, b"") for name, info in names.items()}
+        except tabular.MemberTooLarge as exc:
+            raise ScanError(t("migration.err_express_member_too_large", name=exc.name)) from exc
         except tabular.ZIP_ERRORS as exc:
             raise ScanError(t(NOT_FOLDER)) from exc
 

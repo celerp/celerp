@@ -46,9 +46,8 @@ from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
-# The largest table file read from a backup, checked against its declared size before it is
-# opened and against what it inflates to while it is read.
-MAX_MEMBER_BYTES = 512 * 1024 * 1024
+# The largest backup accepted. What its files unpack to is bounded by tabular.BoundedZip.
+MAX_BACKUP_BYTES = 512 * 1024 * 1024
 DICTIONARY = ("FILE.DDF", "FIELD.DDF")
 
 # Coverage labels of what the backup holds but no migration carries as itself.
@@ -89,7 +88,8 @@ class PtbBook(Book):
 
 def _members(artifact: Artifact) -> dict[str, bytes]:
     """The dictionary and each table file the reader uses, by table name (the dictionary by its
-    file name). Each member's declared size is checked before it is opened."""
+    file name). Every file is charged to the shared unpack limits (tabular.BoundedZip) before it
+    is opened."""
     name = artifact.original_name
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
@@ -99,29 +99,24 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
                 infos = {PurePosixPath(i.filename).name.upper(): i for i in archive.infolist() if not i.is_dir()}
                 if not all(d in infos for d in DICTIONARY):
                     raise ScanError(t("migration.err_ptb_no_dictionary", name=name))
-                out = {d: _read(archive, infos[d]) for d in DICTIONARY}
+                reader = tabular.BoundedZip(archive)
+                dictionary = reader.read_all(infos[d] for d in DICTIONARY)
+                out = {d: dictionary[infos[d].filename] for d in DICTIONARY}
                 tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"])
+                located = {}
                 for table in TABLES:
                     info = infos.get(tables[table].location.upper()) if table in tables else None
                     if info is None:
                         raise ScanError(t("migration.err_ptb_page", table=table, page=0))
-                    out[table] = _read(archive, info)
+                    located[table] = info
+                read = reader.read_all(located.values())
+                out.update((table, read[info.filename]) for table, info in located.items())
+        except tabular.MemberTooLarge as exc:
+            raise ScanError(t("migration.err_file_too_large")) from exc
         except tabular.ZIP_ERRORS as exc:
             raise ScanError(t("migration.err_ptb_no_dictionary", name=name)) from exc
     out["tables"] = tables
     return out
-
-
-def _read(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    limit = MAX_MEMBER_BYTES
-    refused = ScanError(t("migration.err_ptb_member_too_large", name=info.filename, limit=limit))
-    if info.file_size > limit:
-        raise refused
-    with tabular.open_zip_member(archive, info) as member:
-        data = member.read(limit + 1)
-    if len(data) > limit:
-        raise refused
-    return data
 
 
 # ── The books ────────────────────────────────────────────────────────────────

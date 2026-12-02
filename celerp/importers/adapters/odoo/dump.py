@@ -30,11 +30,10 @@ from typing import IO
 from celerp.importers.adapters.base import ScanError, SourceRevisionError
 from celerp.importers.tabular import (
     MAX_HELD,
-    MAX_RATIO,
-    MAX_UNPACKED,
     ZIP_ERRORS,
+    BoundedZip,
+    MemberTooLarge,
     ZipMemberRefused,
-    open_zip_member,
     zip_directory_fits,
 )
 from ui.i18n import t
@@ -334,12 +333,14 @@ def _long_row(first: str, lines: IO[str], limits: Mapping[int, float]) -> tuple[
     return fields, over, ended
 
 
-def _open(archive: zipfile.ZipFile, name: str) -> IO[bytes]:
+def _open(files: BoundedZip, name: str) -> IO[bytes]:
     """One file of the zip, open for reading. Raises SourceRevisionError when it is packed with
     a password, which a backup must be made again without, or with a method Odoo does not zip
-    with (see ZIP_METHODS)."""
+    with (see ZIP_METHODS), or when it would unpack past the shared limits (BoundedZip)."""
     try:
-        return open_zip_member(archive, name)
+        return files.open(name)
+    except MemberTooLarge as exc:
+        raise SourceRevisionError(t(TOO_LARGE)) from exc
     except ZipMemberRefused as exc:
         raise SourceRevisionError(t(ENCRYPTED if exc.password else UNREADABLE)) from exc
 
@@ -369,31 +370,29 @@ def _root(archive: zipfile.ZipFile) -> str | None:
     return None
 
 
-def _manifest(archive: zipfile.ZipFile, root: str) -> dict | None:
+def _manifest(files: BoundedZip, root: str) -> dict | None:
     """The backup's manifest, or None when the files are not an Odoo backup. Raises
     SourceRevisionError when they are one without its dump, with a dump that does not start as
     a plain SQL dump (damaged, as a broken stream can unpack to wrong bytes before its checksum
     is reached, or pg_dump custom format), or with a manifest or dump that would unpack beyond
     what the server reads; the sizes are the ones the zip declares, which unpacking never goes past."""
-    if archive.getinfo(root + MANIFEST).file_size > MAX_MANIFEST:
+    if files.archive.getinfo(root + MANIFEST).file_size > MAX_MANIFEST:
         raise SourceRevisionError(t(TOO_LARGE))
     try:
-        with _open(archive, root + MANIFEST) as f:
+        with _open(files, root + MANIFEST) as f:
             manifest = json.loads(f.read())
     except ValueError:
         return None
     if not isinstance(manifest, dict) or "odoo_dump" not in manifest or _major(manifest) is None:
         return None
     try:
-        info = archive.getinfo(root + DUMP)
+        info = files.archive.getinfo(root + DUMP)
     except KeyError as exc:
         raise SourceRevisionError(t(UNREADABLE)) from exc
-    if info.file_size > min(MAX_UNPACKED, MAX_RATIO * info.compress_size):
-        raise SourceRevisionError(t(TOO_LARGE))
-    with _open(archive, info.filename) as dump:
+    with _open(files, info.filename) as dump:
         head = dump.read(256).decode("utf-8", "replace")
     if DUMP_HEADER not in head:
-        _refuse_custom_format([partial(_open, archive, info.filename)])
+        _refuse_custom_format([partial(_open, files, info.filename)])
         raise SourceRevisionError(t(UNREADABLE))
     return manifest
 
@@ -422,6 +421,7 @@ class Backup:
             if not fits:
                 raise SourceRevisionError(t(TOO_LARGE))
             self.archive = zipfile.ZipFile(path)
+            self.files = BoundedZip(self.archive)
         except OSError as exc:
             raise ScanError(t("migration.err_odoo_not_backup")) from exc
         except ZIP_ERRORS as exc:
@@ -438,13 +438,13 @@ class Backup:
         try:
             with _intact(SourceRevisionError):
                 self.root = _root(self.archive)
-                manifest = None if self.root is None else _manifest(self.archive, self.root)
+                manifest = None if self.root is None else _manifest(self.files, self.root)
         except SourceRevisionError:
             self.archive.close()
             raise
         if manifest is None:
             with self.archive:
-                _refuse_custom_format(partial(_open, self.archive, n) for n in self.archive.namelist()
+                _refuse_custom_format(partial(_open, self.files, n) for n in self.archive.namelist()
                                       if n.count("/") <= 1 and not n.endswith("/"))
             raise ScanError(t("migration.err_odoo_not_backup"))
         self.version = _major(manifest)
@@ -531,7 +531,7 @@ class Backup:
         declaring: str | None = None
         copying: str | None = None
         complete = False
-        with _intact(), _open(self.archive, self.root + DUMP) as raw:
+        with _intact(), _open(self.files, self.root + DUMP) as raw:
             lines = io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
             rows: list[Row] | None = None
             for line in iter(partial(lines.readline, MAX_LINE + 1), ""):
@@ -621,5 +621,5 @@ class Backup:
         if info.file_size > limit:
             return None
         # A file that does not unpack refuses the whole backup, not just the file: the zip is damaged.
-        with _intact(SourceRevisionError), _open(self.archive, name) as f:
+        with _intact(SourceRevisionError), _open(self.files, name) as f:
             return f.read()

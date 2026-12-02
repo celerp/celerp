@@ -568,28 +568,6 @@ def test_ptb_directory_past_the_budget_refused_unopened(tmp_path, monkeypatch):
     assert _refusal(tmp_path, data) == t("migration.err_export_archive_too_large", name="Books.ptb")
 
 
-def test_ptb_zip_bomb_refused(tmp_path, monkeypatch):
-    """A member whose declared size is past the reader's limit is refused by name before a byte
-    of it is inflated."""
-    from celerp.importers.adapters.sage50 import book as ptb_book
-
-    limit = 40_000
-    monkeypatch.setattr(ptb_book, "MAX_MEMBER_BYTES", limit)
-    tables = build.company()
-    name, rows = build.table_file(tables, "JrnlRow")
-    data = build.ptb(tables, members={name: rows + bytes(200_000)})
-    opened: list[str] = []
-    real_open = zipfile.ZipFile.open
-
-    def recording(self, member, *args, **kwargs):
-        opened.append(member if isinstance(member, str) else member.filename)
-        return real_open(self, member, *args, **kwargs)
-
-    monkeypatch.setattr(zipfile.ZipFile, "open", recording)
-    assert _refusal(tmp_path, data) == t("migration.err_ptb_member_too_large", name=name, limit=limit)
-    assert name not in opened
-
-
 # ── Recognition and the scan routes ──────────────────────────────────────────
 
 def test_ptb_detected_as_sage50(tmp_path, monkeypatch):

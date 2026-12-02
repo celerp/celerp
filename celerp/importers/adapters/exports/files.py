@@ -90,7 +90,8 @@ def _is_workbook(archive: zipfile.ZipFile) -> bool:
 
 def _members(name: str, path: Path) -> list[tuple[str, bytes]]:
     """The files an upload holds: itself, or each file of a plain zip archive. A zip's directory
-    is checked before it is read, and only its files are read, never the archive whole."""
+    is checked before it is read, and its files are charged to the shared unpack limits
+    (tabular.BoundedZip) before any is read, never the archive whole."""
     with open(path, "rb") as file:
         if file.read(2) != b"PK":
             return [(name, path.read_bytes())]
@@ -102,9 +103,12 @@ def _members(name: str, path: Path) -> list[tuple[str, bytes]]:
                     return [(name, path.read_bytes())]
                 infos = [i for i in archive.infolist() if not i.is_dir()
                          and not i.filename.split("/")[-1].startswith(".") and "__MACOSX" not in i.filename]
-                if len(infos) > MAX_MEMBERS or sum(i.file_size for i in infos) > LIMITS.uncompressed:
+                if len(infos) > MAX_MEMBERS:
                     raise ScanError(t("migration.err_export_archive_too_large", name=name))
-                return [(f"{name}: {i.filename.split('/')[-1]}", tabular.read_zip_member(archive, i)) for i in infos]
+                read = tabular.BoundedZip(archive).read_all(infos)
+                return [(f"{name}: {i.filename.split('/')[-1]}", read[i.filename]) for i in infos]
+        except tabular.MemberTooLarge as exc:
+            raise ScanError(t("migration.err_export_archive_too_large", name=name)) from exc
         except tabular.ZIP_ERRORS as exc:
             raise ScanError(t("migration.err_export_unreadable", name=name)) from exc
 

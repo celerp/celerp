@@ -293,7 +293,55 @@ def test_every_file_the_app_reads_out_of_a_zip_goes_through_the_member_check():
     for where in PREFLIGHT_CALLERS:
         path, _, name = where.partition(":")
         tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
-        assert _names(tree) & {"open_zip_member", "read_zip_member", "check_zip_member", "_open"}, where
+        assert _names(tree) & {"open_zip_member", "read_zip_member", "check_zip_member", "BoundedZip"}, where
+
+
+# Under the importers, every file of a zip is read through tabular.BoundedZip, which charges it to
+# what one upload may make them hold or unpack before a byte of it is unpacked; no other archive
+# module unpacks anything there (lzma is imported only for its error).
+IMPORTERS = "celerp/importers"
+BOUNDED_READER = {f"{IMPORTERS}/tabular.py:{name}" for name in ("read_zip_member", "read", "read_all", "open")}
+OTHER_ARCHIVES = {"tarfile", "gzip", "bz2", "lzma", "shutil.unpack_archive", "zipfile.Path"}
+
+
+def importer_archive_reads(root: Path = ROOT / IMPORTERS) -> set[str]:
+    """Each function under `root` calling a member reader below BoundedZip, and each place
+    unpacking with another archive module."""
+    found: set[str] = set()
+    for file in sorted(root.rglob("*.py")):
+        where = (ROOT / IMPORTERS / file.relative_to(root)).relative_to(ROOT).as_posix()
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                    _names(node) & {"open_zip_member", "read_zip_member"}:
+                found.add(f"{where}:{node.name}")
+            elif isinstance(node, ast.Call) and any(ast.unparse(node.func) == m or ast.unparse(node.func).startswith(
+                    m + ".") for m in OTHER_ARCHIVES):
+                found.add(f"{where}:{node.lineno}")
+            elif isinstance(node, ast.Import | ast.ImportFrom) and any(
+                    (a.name if isinstance(node, ast.Import) else node.module or "") in ("tarfile", "gzip", "bz2")
+                    for a in node.names):
+                found.add(f"{where}:{node.lineno}")
+    return found
+
+
+def test_every_importer_reads_a_zip_through_the_bounded_reader():
+    """With the check above (only open_zip_member opens a file of a zip), no importer unpacks a
+    file of an upload outside BoundedZip, so none holds past MAX_HELD or unpacks past MAX_UNPACKED."""
+    assert importer_archive_reads() == BOUNDED_READER
+
+
+@pytest.mark.parametrize("source", [
+    "def f(z):\n    return read_zip_member(z, 'a')\n",
+    "def f(z):\n    with tabular.open_zip_member(z, 'a') as m:\n        return m.read()\n",
+    "import tarfile\n",
+    "from gzip import open as g\n",
+    "def f(p):\n    return lzma.open(p).read()\n",
+    "def f(p, d):\n    shutil.unpack_archive(p, d)\n",
+])
+def test_the_importer_guard_sees_each_way_round_the_reader(tmp_path, source):
+    (tmp_path / "reader.py").write_text(source)
+    assert importer_archive_reads(tmp_path)
 
 
 def _plain_zip(entries: dict[str, bytes]) -> bytes:

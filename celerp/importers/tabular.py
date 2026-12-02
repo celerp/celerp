@@ -23,7 +23,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Callable, Collection, Iterator, Mapping
+from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping
 
 import openpyxl
 from openpyxl.utils.exceptions import InvalidFileException
@@ -66,6 +66,9 @@ ZIP_PASSWORD = 0x1  # the zip flag of a file packed with a password
 # What one uploaded file may make the server unpack and hold, for every reader of a packed file.
 # Books pack about ten to one; a far higher ratio is a file made to unpack large, not a book.
 MAX_RATIO = 100
+# Files up to this size are not held to MAX_RATIO: a database table of mostly empty pages (Sage 50,
+# 4 KB pages with a record or two) packs far past it, and so small a file cannot hold much.
+RATIO_FLOOR = 1024 ** 2
 MAX_HELD = 1024 ** 3  # bytes held in memory from one file
 MAX_UNPACKED = 20 * 1024 ** 3  # bytes written to disk from one file: ten times the largest upload
 
@@ -97,6 +100,70 @@ def read_zip_member(archive: zipfile.ZipFile, member: str | zipfile.ZipInfo) -> 
     """One file of `archive`, read whole through open_zip_member."""
     with open_zip_member(archive, member) as file:
         return file.read()
+
+
+class MemberTooLarge(Exception):
+    """A file of an uploaded archive that unpacks past MAX_RATIO times its packed size (above
+    RATIO_FLOOR), or takes
+    what one upload has unpacked past MAX_HELD (held in memory) or MAX_UNPACKED (streamed). Not
+    one of ZIP_ERRORS: each reader refuses it with its own too-large reason."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+class Unpacking:
+    """What one upload has unpacked so far. Every archive reader charges each file here by its
+    declared size before a byte of it is unpacked; the unpacking never goes past that size."""
+
+    def __init__(self) -> None:
+        self.held = self.streamed = 0
+
+    def admit(self, name: str, size: int, packed: int, *, held: bool = True) -> None:
+        """Charges `size` bytes unpacked from `packed`, kept in memory when `held`, else streamed.
+        Raises MemberTooLarge past MAX_RATIO (above RATIO_FLOOR) or the running bound."""
+        if size > max(MAX_RATIO * packed, RATIO_FLOOR):
+            raise MemberTooLarge(name)
+        if held:
+            self.held += size
+            over = self.held > MAX_HELD
+        else:
+            self.streamed += size
+            over = self.streamed > MAX_UNPACKED
+        if over:
+            raise MemberTooLarge(name)
+
+
+class BoundedZip:
+    """Every read of a file from a zip an importer makes, so no upload makes it hold more than
+    MAX_HELD or unpack more than MAX_UNPACKED, whatever the zip declares. A file is charged once,
+    however often it is opened."""
+
+    def __init__(self, archive: zipfile.ZipFile) -> None:
+        self.archive = archive
+        self.unpacking = Unpacking()
+        self.charged: set[str] = set()
+
+    def _admit(self, member: str | zipfile.ZipInfo, held: bool) -> zipfile.ZipInfo:
+        info = member if isinstance(member, zipfile.ZipInfo) else self.archive.getinfo(member)
+        if info.filename not in self.charged:
+            self.unpacking.admit(info.filename, info.file_size, info.compress_size, held=held)
+            self.charged.add(info.filename)
+        return info
+
+    def read(self, member: str | zipfile.ZipInfo) -> bytes:
+        """One file, read whole and kept: charged to what the upload holds."""
+        return read_zip_member(self.archive, self._admit(member, held=True))
+
+    def read_all(self, members: Iterable[zipfile.ZipInfo]) -> dict[str, bytes]:
+        """Each of `members` by file name, all charged before any is read."""
+        infos = [self._admit(info, held=True) for info in members]
+        return {info.filename: read_zip_member(self.archive, info) for info in infos}
+
+    def open(self, member: str | zipfile.ZipInfo) -> IO[bytes]:
+        """One file, open to be read through and let go: charged to what the upload streams."""
+        return open_zip_member(self.archive, self._admit(member, held=False))
 
 
 def zip_directory_fits(file: IO[bytes]) -> bool:

@@ -1,0 +1,250 @@
+"""No upload makes an importer hold or unpack more than its admission bound, whatever its archive
+declares: every file read from an archive goes through tabular.BoundedZip, which refuses a file
+that unpacks past MAX_RATIO times its packed size (above RATIO_FLOOR), or that takes the running
+total past MAX_HELD (held in memory) or MAX_UNPACKED (streamed), before a byte of it is unpacked.
+One hostile shape per archive adapter and the boundary itself; test_zip_opens guards that no
+importer reads an archive any other way."""
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+
+import pytest
+
+from celerp.importers import tabular
+from celerp.importers.adapters.base import ScanError, SourceRevisionError
+from fixtures.manager_io.support import artifact
+from migration_support import migration_env, scan_upload  # noqa: F401 - fixtures
+from ui.i18n import refusal_text, t
+
+PAD = bytes(4 * 1024 ** 2)  # packs about a thousand to one, past MAX_RATIO and above RATIO_FLOOR
+
+
+def _zip(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def _infos(data: bytes) -> list[zipfile.ZipInfo]:
+    return zipfile.ZipFile(io.BytesIO(data)).infolist()
+
+
+@pytest.fixture
+def opened(monkeypatch) -> list[str]:
+    """The name of every file any zip opens from here on."""
+    names: list[str] = []
+    real_open = zipfile.ZipFile.open
+
+    def recording(self, member, mode="r", *args, **kwargs):
+        if mode == "r":
+            names.append(member if isinstance(member, str) else member.filename)
+        return real_open(self, member, mode, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording)
+    return names
+
+
+def _upload(tmp_path, data: bytes, name: str):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return artifact(path)
+
+
+# ── The boundary ──────────────────────────────────────────────────────────────
+
+def test_a_file_past_the_ratio_is_refused_unopened(opened):
+    archive = zipfile.ZipFile(io.BytesIO(_zip({"a.bin": b"x", "bomb.bin": PAD})))
+    reader = tabular.BoundedZip(archive)
+    with pytest.raises(tabular.MemberTooLarge) as refused:
+        reader.read_all(archive.infolist())
+    assert refused.value.name == "bomb.bin" and opened == []
+    with pytest.raises(tabular.MemberTooLarge):
+        tabular.BoundedZip(archive).open("bomb.bin")
+    assert opened == []
+
+
+def test_a_small_file_is_not_held_to_the_ratio():
+    """A mostly empty file at or under RATIO_FLOOR is read however well it packs."""
+    small = bytes(tabular.RATIO_FLOOR)
+    archive = zipfile.ZipFile(io.BytesIO(_zip({"sparse.dat": small})))
+    info = archive.getinfo("sparse.dat")
+    assert info.file_size > tabular.MAX_RATIO * info.compress_size
+    assert tabular.BoundedZip(archive).read("sparse.dat") == small
+
+
+def test_the_running_held_total_is_refused_before_the_file_that_crosses_it(monkeypatch, opened):
+    files = {"a": b"1" * 100, "b": b"2" * 100, "c": b"3" * 100}
+    archive = zipfile.ZipFile(io.BytesIO(_zip(files)))
+    monkeypatch.setattr(tabular, "MAX_HELD", 250)
+    reader = tabular.BoundedZip(archive)
+    assert reader.read("a") == files["a"] and reader.read("b") == files["b"]
+    with pytest.raises(tabular.MemberTooLarge) as refused:
+        reader.read("c")
+    assert refused.value.name == "c" and opened == ["a", "b"]
+
+
+def test_the_running_streamed_total_is_refused_and_a_file_is_charged_once(monkeypatch, opened):
+    files = {"a": b"1" * 100, "b": b"2" * 100}
+    archive = zipfile.ZipFile(io.BytesIO(_zip(files)))
+    monkeypatch.setattr(tabular, "MAX_UNPACKED", 150)
+    reader = tabular.BoundedZip(archive)
+    for _ in range(3):  # opened again, as a reader that checks a file's head and then reads it does
+        with reader.open("a") as f:
+            assert f.read() == files["a"]
+    with pytest.raises(tabular.MemberTooLarge):
+        reader.open("b")
+    assert opened == ["a", "a", "a"]
+
+
+def test_held_and_streamed_are_counted_apart(monkeypatch):
+    archive = zipfile.ZipFile(io.BytesIO(_zip({"a": b"1" * 100, "b": b"2" * 100})))
+    monkeypatch.setattr(tabular, "MAX_HELD", 150)
+    monkeypatch.setattr(tabular, "MAX_UNPACKED", 150)
+    reader = tabular.BoundedZip(archive)
+    reader.read("a")
+    with reader.open("b") as f:
+        f.read()
+    assert (reader.unpacking.held, reader.unpacking.streamed) == (100, 100)
+
+
+# ── Sage 50 .ptb ──────────────────────────────────────────────────────────────
+
+def _padded_ptb() -> bytes:
+    """A small .ptb whose every table file unpacks to megabytes of padding."""
+    from fixtures.sage50_ptb import build
+
+    tables = build.company()
+    return build.ptb(tables, members={t.location: build.dat(t) + PAD for t in tables.values()})
+
+
+def _read_ptb(tmp_path, data: bytes):
+    from celerp.importers.adapters.sage50.book import read_ptb
+
+    return read_ptb(_upload(tmp_path, data, "Books.ptb"), "ETB")
+
+
+def test_ptb_whose_tables_unpack_past_the_ratio_is_refused_with_no_table_held(tmp_path, opened):
+    data = _padded_ptb()
+    assert len(data) < 1024 ** 2
+    with pytest.raises(ScanError) as refused:
+        _read_ptb(tmp_path, data)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert not [n for n in opened if n.upper().endswith(".DAT")]
+
+
+def test_ptb_whose_tables_together_pass_the_held_limit_is_refused_with_no_table_held(tmp_path, monkeypatch, opened):
+    from fixtures.sage50_ptb import build
+
+    data = build.ptb()
+    held = sum(i.file_size for i in _infos(data) if i.filename.upper() != "INDEX.DDF")
+    monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
+    with pytest.raises(ScanError) as refused:
+        _read_ptb(tmp_path, data)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert not [n for n in opened if n.upper().endswith(".DAT")]
+    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    assert _read_ptb(tmp_path, data).company_name
+
+
+@pytest.mark.asyncio
+async def test_ptb_scan_past_the_bound_is_refused_and_leaves_nothing_behind(client, migration_env, monkeypatch,
+                                                                           tmp_path):
+    from celerp.importers.adapters import registry
+    from celerp.importers.adapters.sage50.adapter import Sage50Adapter
+
+    monkeypatch.setattr(registry, "_ADAPTERS", (*registry._ADAPTERS, Sage50Adapter()))
+    r = await scan_upload(client, _padded_ptb(), name="Books.ptb", source="sage50")
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("migration.err_file_too_large")
+    scans = tmp_path / "migration_scans"
+    assert not scans.exists() or not any(scans.iterdir())
+
+
+# ── Express zipped company folder ────────────────────────────────────────────
+
+def test_express_folder_whose_table_unpacks_past_the_ratio_is_refused_unopened(tmp_path, opened):
+    from celerp.importers.adapters.express.adapter import ExpressAdapter
+    from fixtures.express import build
+
+    name = build.FOLDER + "STCRD.DBF"
+    data = build.folder_zip(files={"STCRD.DBF": PAD})
+    with pytest.raises(ScanError) as refused:
+        ExpressAdapter().read_tables(_upload(tmp_path, data, "SIAMPAPER.zip"))
+    assert str(refused.value) == t("migration.err_express_member_too_large", name=name)
+    assert not [n for n in opened if n.upper().endswith(".DBF")]
+
+
+# ── QuickBooks Online export zip ─────────────────────────────────────────────
+
+def test_export_zip_whose_file_unpacks_past_the_ratio_is_refused_unopened(tmp_path, opened):
+    from celerp.importers.adapters.exports import QuickBooksOnlineAdapter
+    from fixtures.qbo_export import build as qbo
+
+    data = _zip({**qbo.files(), "Padding.csv": PAD})
+    with pytest.raises(ScanError) as refused:
+        QuickBooksOnlineAdapter().inspect([_upload(tmp_path, data, "export.zip")])
+    assert t("migration.err_export_archive_too_large", name="export.zip") in str(refused.value)
+    assert opened == []
+
+
+def test_export_zip_whose_files_together_pass_the_held_limit_is_refused_unopened(tmp_path, monkeypatch, opened):
+    from celerp.importers.adapters.exports import QuickBooksOnlineAdapter
+    from fixtures.qbo_export import build as qbo
+
+    data = _zip(qbo.files())
+    monkeypatch.setattr(tabular, "MAX_HELD", sum(i.file_size for i in _infos(data)) - 1)
+    with pytest.raises(ScanError) as refused:
+        QuickBooksOnlineAdapter().inspect([_upload(tmp_path, data, "export.zip")])
+    assert t("migration.err_export_archive_too_large", name="export.zip") in str(refused.value)
+    assert opened == []
+
+
+# ── Odoo backup zip ──────────────────────────────────────────────────────────
+
+def _odoo(extra: dict[str, bytes] | None = None) -> bytes:
+    from fixtures.odoo_backup import build
+
+    return _zip({"manifest.json": json.dumps(build.manifest(17)).encode(),
+                 "dump.sql": build.dump_sql(build.tables(17)).encode(), **(extra or {})})
+
+
+def test_odoo_stored_file_past_the_ratio_is_refused_unopened(tmp_path, opened):
+    from celerp.importers.adapters.odoo import dump
+
+    backup = dump.Backup(_upload(tmp_path, _odoo({"filestore/ab/abcdef": PAD}), "harbour.zip").path)
+    with pytest.raises(SourceRevisionError) as refused:
+        backup.stored_file("ab/abcdef", 25 * 1024 ** 2)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert "filestore/ab/abcdef" not in opened
+
+
+def test_odoo_backup_streaming_past_the_unpacked_limit_is_refused(tmp_path, monkeypatch, opened):
+    from celerp.importers.adapters.odoo import dump
+
+    data = _odoo()
+    sizes = {i.filename: i.file_size for i in _infos(data)}
+    monkeypatch.setattr(tabular, "MAX_UNPACKED", sizes["manifest.json"] + sizes["dump.sql"] - 1)
+    with pytest.raises(SourceRevisionError) as refused:
+        dump.Backup(_upload(tmp_path, data, "harbour.zip").path)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert "dump.sql" not in opened
+
+
+# ── Every normal-size fixture still reads ────────────────────────────────────
+
+def test_every_archive_fixture_reads_within_the_bound(tmp_path):
+    from celerp.importers.adapters.exports import QuickBooksOnlineAdapter
+    from celerp.importers.adapters.express.adapter import ExpressAdapter
+    from celerp.importers.adapters.odoo import dump
+    from fixtures.express import build as express
+    from fixtures.qbo_export import build as qbo
+    from fixtures.sage50_ptb import build as sage
+
+    assert _read_ptb(tmp_path, sage.ptb()).company_name == sage.COMPANY_NAME
+    assert ExpressAdapter().read_tables(_upload(tmp_path, express.folder_zip(), "SIAMPAPER.zip"))
+    assert QuickBooksOnlineAdapter().inspect([_upload(tmp_path, qbo.export_zip(), "export.zip")]).company_name
+    assert dump.Backup(_upload(tmp_path, _odoo(), "harbour.zip").path).version == 17

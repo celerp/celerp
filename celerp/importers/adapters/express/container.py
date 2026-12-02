@@ -13,7 +13,7 @@ import struct
 
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.express import lzw
-from celerp.importers.tabular import MAX_HELD, MAX_RATIO
+from celerp.importers.tabular import MemberTooLarge, Unpacking
 from ui.i18n import t
 
 MAGIC = b"111\0"
@@ -39,7 +39,7 @@ def walk(data: bytes) -> dict[str, bytes]:
     if not HEAD <= at <= len(data):
         raise ScanError(t("migration.err_express_not_backup"))
     files: dict[str, bytes] = {}
-    held = 0
+    unpacking = Unpacking()
     while at < len(data):
         name = _name(data[at:])
         if at + ENTRY_HEAD > len(data):
@@ -48,8 +48,11 @@ def walk(data: bytes) -> dict[str, bytes]:
         method = data[at + METHOD_AT:at + METHOD_AT + 1]
         start = at + ENTRY_HEAD
         at = start + stored + 2
-        held += size
-        if at > len(data) or name in files or size > MAX_RATIO * (stored + 2) or held > MAX_HELD:
+        try:
+            unpacking.admit(name, size, stored + 2)
+        except MemberTooLarge:
+            raise ScanError(t("migration.err_express_entry", name=name)) from None
+        if at > len(data) or name in files:
             raise ScanError(t("migration.err_express_entry", name=name))
         if method == STORED:
             if size != stored:

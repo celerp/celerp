@@ -944,13 +944,13 @@ def test_a_backup_with_a_large_filestore_is_read(tmp_path):
 
 
 def test_a_dump_larger_than_the_budget_is_refused_and_one_within_it_is_read(tmp_path, monkeypatch):
-    from celerp.importers.adapters.odoo import dump
+    from celerp.importers import tabular
 
     data = _backup(17)
-    size = zipfile.ZipFile(io.BytesIO(data)).getinfo("dump.sql").file_size
-    monkeypatch.setattr(dump, "MAX_UNPACKED", size)
+    sizes = {i.filename: i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()}
+    monkeypatch.setattr(tabular, "MAX_UNPACKED", sum(sizes.values()))
     assert _adapter().build_manifest(_file(tmp_path, data), FULL).bundle.documents
-    monkeypatch.setattr(dump, "MAX_UNPACKED", size - 1)
+    monkeypatch.setattr(tabular, "MAX_UNPACKED", sizes["dump.sql"] + sizes["manifest.json"] - 1)
     with pytest.raises(SourceRevisionError, match="too large"):
         _adapter().inspect(_file(tmp_path, data, "again.zip"))
 
@@ -999,11 +999,12 @@ def test_rows_needing_more_memory_than_the_budget_are_refused_with_what_is_held_
     memory: what the rows read take is counted, and the backup is refused once it passes
     MAX_HELD, holding about that much and never what the file unpacks to. In miniature: a
     budget of 4 MiB and 64 MiB of names."""
+    from celerp.importers import tabular
     from celerp.importers.adapters.odoo import dump
 
     data = _amplified(64, MI)
     info = zipfile.ZipFile(io.BytesIO(data)).getinfo("dump.sql")
-    assert 50 < info.file_size / info.compress_size < dump.MAX_RATIO
+    assert 50 < info.file_size / info.compress_size < tabular.MAX_RATIO
     monkeypatch.setattr(dump, "MAX_HELD", 4 * MI)
     assert _adapter().build_manifest(_file(tmp_path, _backup(17)), FULL).bundle.documents
     tracemalloc.start()
