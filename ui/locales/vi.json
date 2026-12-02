@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Bỏ dấu đối chiếu của một đơn hàng WooCommerce để yêu cầu đối chiếu lại.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Đánh dấu một biến động số dư Stripe mà Celerp không hạch toán là đã ghi nhận thủ công, sau khi đã ghi vào sổ sách.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Bỏ dấu đã đối soát của một biến động số dư Stripe để cần ghi nhận lại.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Đánh dấu đã đối soát một khoản thanh toán Stripe mà Celerp không bao giờ ghi nhận được ở đây, sau khi đã kiểm tra trong sổ sách.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Bỏ dấu đã đối soát của một khoản thanh toán Stripe để lần đồng bộ sau yêu cầu lại.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Nhập đơn hàng WooCommerce có số đơn đã được sử dụng bằng số tiếp theo còn trống.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Bắt đầu đồng bộ lần đầu với cửa hàng hoặc ứng dụng đã kết nối bằng các lựa chọn đã kiểm tra trong bản xem trước.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Thực hiện lại lần đồng bộ đầu tiên đang cần xử lý.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "Sổ nhật ký",
   "enum.scopes.products": "Sản phẩm",
   "ai.card_name_unavailable": "Không có tên",
-  "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}."
+  "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
+  "connectors.stripe_no_celerp_action": "Không có thao tác nào trong Celerp ghi nhận được khoản thanh toán này. Hãy đối chiếu với sổ sách của bạn, rồi đánh dấu đã đối soát để Celerp ngừng yêu cầu.",
+  "connectors.stripe_payment_not_listed": "Khoản thanh toán Stripe này không chờ được đánh dấu đã đối soát. Chọn Thử lại để xem tình trạng."
 }

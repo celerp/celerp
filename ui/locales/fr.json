@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Retirez la marque de rapprochement d’une commande WooCommerce pour qu’elle doive être rapprochée de nouveau.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Marquer comme enregistré manuellement un mouvement du solde Stripe que Celerp ne comptabilise pas, après l'avoir enregistré dans les livres.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Retirer la marque de rapprochement d'un mouvement du solde Stripe pour qu'il doive être enregistré à nouveau.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Marquer comme rapproché un paiement Stripe que Celerp ne peut jamais enregistrer ici, après l'avoir vérifié dans la comptabilité.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Retirer la marque de rapprochement d'un paiement Stripe pour que la synchronisation le redemande.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Importez une commande WooCommerce dont le numéro est déjà utilisé sous le prochain numéro disponible.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Lancez la première synchronisation d’une boutique ou application connectée avec les choix validés dans son aperçu.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Relancez une première synchronisation nécessitant une intervention.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "Écritures comptables",
   "enum.scopes.products": "Produits",
   "ai.card_name_unavailable": "Nom non disponible",
-  "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}."
+  "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
+  "connectors.stripe_no_celerp_action": "Rien dans Celerp ne peut enregistrer ce paiement. Vérifiez-le dans votre comptabilité, puis marquez-le comme rapproché pour que Celerp cesse de le demander.",
+  "connectors.stripe_payment_not_listed": "Ce paiement Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est."
 }

@@ -4491,6 +4491,14 @@ async def set_stripe_balance_move_reconciled(
     return await _set_reconciled(token, f"/connectors/stripe/balance-moves/{txn_id}/reconciled", signature)
 
 
+async def set_stripe_payment_reconciled(
+    token: str, payment_id: str, signature: str | None
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe payment no Celerp action can record, on the
+    connector's attention list. Returns {"entry": <updated entry>}."""
+    return await _set_reconciled(token, f"/connectors/stripe/payments/{payment_id}/reconciled", signature)
+
+
 async def _set_reconciled(token: str, path: str, signature: str | None) -> dict:
     """Mark (POST with the signature the person saw) or unmark (DELETE) one attention entry."""
     async with _api_client(token) as c:

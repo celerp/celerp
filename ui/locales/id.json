@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Hapus tanda rekonsiliasi pesanan WooCommerce agar perlu direkonsiliasi lagi.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Tandai pergerakan saldo Stripe yang tidak dibukukan Celerp sebagai sudah dicatat manual, setelah mencatatnya di pembukuan.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Hapus tanda rekonsiliasi pada pergerakan saldo Stripe agar perlu dicatat lagi.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Tandai pembayaran Stripe yang tidak pernah dapat dicatat Celerp di sini sebagai sudah direkonsiliasi, setelah memeriksanya di pembukuan.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Hapus tanda rekonsiliasi pada pembayaran Stripe agar sinkronisasi memintanya lagi.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Impor pesanan WooCommerce yang nomornya sudah dipakai dengan nomor kosong berikutnya.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Mulai sinkronisasi pertama toko atau aplikasi yang terhubung menggunakan pilihan yang telah diperiksa dalam pratinjau.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Ulangi sinkronisasi pertama yang memerlukan penanganan.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "Jurnal",
   "enum.scopes.products": "Produk",
   "ai.card_name_unavailable": "Nama tidak tersedia",
-  "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}."
+  "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
+  "connectors.stripe_no_celerp_action": "Tidak ada tindakan di Celerp yang dapat mencatat pembayaran ini. Periksa di pembukuan Anda, lalu tandai sebagai sudah direkonsiliasi agar Celerp berhenti memintanya.",
+  "connectors.stripe_payment_not_listed": "Pembayaran Stripe ini tidak sedang menunggu ditandai sebagai sudah direkonsiliasi. Pilih Coba lagi untuk melihat statusnya."
 }

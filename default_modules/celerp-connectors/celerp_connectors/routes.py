@@ -1067,6 +1067,47 @@ async def unmark_stripe_balance_move_reconciled(
     return await _set_stripe_balance_move_reconciled(session, company_id, txn_id, None)
 
 
+async def _set_stripe_payment_reconciled(
+    session: AsyncSession, company_id, payment_id: str, signature: str | None,
+) -> dict:
+    """Mark (signature) or unmark (None) a Stripe payment the relay refused for good (no
+    Celerp action clears it). A marked payment is not asked of the relay again until it is
+    unmarked; the list is the only place the mark lives."""
+    not_listed = refusal("connectors.stripe_payment_not_listed",
+                         "This Stripe payment is not waiting to be marked reconciled. "
+                         "Select Try again to see where it stands.")
+    entry = await _mark_attention_entry(
+        session, company_id, "stripe", SyncEntity.ORDERS.value, payment_id, signature,
+        unsigned=not_listed, changed=not_listed, missing=not_listed,
+    )
+    await session.commit()
+    return {"entry": entry}
+
+
+@router.post("/stripe/payments/{payment_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Mark a Stripe payment Celerp can never record here as reconciled, after checking it in the books.")
+async def mark_stripe_payment_reconciled(
+    payment_id: str,
+    payload: ReconciledRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A person checked this Stripe payment in the books; the list keeps it under Reconciled
+    and the sync stops asking the relay for it."""
+    return await _set_stripe_payment_reconciled(session, company_id, payment_id, payload.signature)
+
+
+@router.delete("/stripe/payments/{payment_id}/reconciled", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Clear the reconciled mark of a Stripe payment so the sync asks for it again.")
+async def unmark_stripe_payment_reconciled(
+    payment_id: str,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Undo a mark: the next sync asks the relay for the payment again."""
+    return await _set_stripe_payment_reconciled(session, company_id, payment_id, None)
+
+
 @router.get("/{connector_name}/first-sync/preview", openapi_extra={"x-celerp-agent": True}, summary="Show what the first sync of a connected store or app would bring in and send out, before it starts.")
 async def preview_first_sync(
     connector_name: str,

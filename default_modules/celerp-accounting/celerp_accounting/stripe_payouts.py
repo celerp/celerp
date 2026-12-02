@@ -283,6 +283,14 @@ async def record_stripe_balance_move(company_id: str, move: dict,
             return "created", day, None, 0
 
 
+def balance_reading(day: str, read: int) -> dict:
+    """The refusal for an opening figure whose Stripe history is still being read: how many
+    balance moves the read got through so far (stripe_opening_balance answers ``read``)."""
+    from celerp.accounting_roles import catalog_refusal
+
+    return catalog_refusal("connectors.stripe_balance_reading", date=day, count=read)
+
+
 async def stripe_opening_balance(company_id: str) -> dict:
     """The Stripe balance at the end of the day before amounts Stripe settles become records
     (first_sync.settled_from: the day the Stripe connection imports from, for a first import
@@ -293,8 +301,8 @@ async def stripe_opening_balance(company_id: str) -> dict:
     bank_name, opening (its opening figure now), books (its ledger balance on that date, None
     when an entry's amount in its currency is unknown) and amount: the opening figure that
     makes the books equal Stripe from that date on, counting what the bank already holds
-    (None when books is). ``balances`` is None when Stripe cannot say, with ``reason`` when
-    the answer is that Stripe's history back to that date is still being read; with no
+    (None when books is). ``balances`` is None when Stripe cannot say, with ``read`` and its
+    ``reason`` (balance_reading) when Stripe's history back to that date is still being read; with no
     opening balance date there is nothing to compare, so none."""
     from datetime import timedelta
     from decimal import Decimal
@@ -331,8 +339,7 @@ async def stripe_opening_balance(company_id: str) -> dict:
         except httpx.HTTPError:
             return {"date": day, "balances": None}
         except BalanceReadUnfinished as e:
-            return {"date": day, "balances": None,
-                    "reason": catalog_refusal("connectors.stripe_balance_reading", date=day, count=e.read)}
+            return {"date": day, "balances": None, "read": e.read, "reason": balance_reading(day, e.read)}
         balances = []
         for currency, minor in sorted(held.items()):
             figure = stripe_amount(minor, currency)

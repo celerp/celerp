@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "WooCommerce注文の照合済みマークを解除し、再照合が必要な状態にします。",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Celerpが記帳しないStripe残高の動きを、帳簿に記録した後で手動記録済みに設定します。",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Stripe残高の動きの照合済みマークを解除し、再び記録が必要な状態に戻します。",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Celerp がここで記録できない Stripe の支払いを、帳簿で確認したうえで照合済みにします。",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Stripe の支払いの照合済みを解除し、同期で再び求めるようにします。",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "番号がすでに使用されているWooCommerce注文を、次の空き番号でインポートします。",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "プレビューで確認した選択内容を使い、接続済みストアまたはアプリの初回同期を開始します。",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "対応が必要な初回同期を再実行します。",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "仕訳帳",
   "enum.scopes.products": "商品",
   "ai.card_name_unavailable": "名前を表示できません",
-  "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。"
+  "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
+  "connectors.stripe_no_celerp_action": "Celerp ではこの支払いを記録できません。帳簿と照らし合わせてから照合済みにすると、Celerp はこの支払いを求めなくなります。",
+  "connectors.stripe_payment_not_listed": "この Stripe の支払いは照合済みにする対象ではありません。再試行 を選んで状況を確認してください。"
 }

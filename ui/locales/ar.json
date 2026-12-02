@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "أزل علامة التسوية من طلب WooCommerce ليحتاج إلى التسوية مجددًا.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "ضع علامة «سُجلت يدويًا» على حركة رصيد Stripe لا يرحّلها Celerp، بعد تسجيلها في الدفاتر.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "أزل علامة التسوية عن حركة رصيد Stripe لتحتاج إلى التسجيل من جديد.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "علّم دفعة Stripe لا يستطيع Celerp تسجيلها هنا أبدًا كمسوّاة، بعد مراجعتها في الدفاتر.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "أزل علامة التسوية عن دفعة Stripe حتى تطلبها المزامنة مرة أخرى.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "استورد طلب WooCommerce برقم مستخدم مسبقًا تحت الرقم التالي المتاح.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "ابدأ أول مزامنة لمتجر أو تطبيق متصل وفق الخيارات التي تمت مراجعتها في المعاينة.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "أعد تشغيل مزامنة أولية تتطلب تدخلاً.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "قيود اليومية",
   "enum.scopes.products": "المنتجات",
   "ai.card_name_unavailable": "الاسم غير متاح",
-  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}."
+  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
+  "connectors.stripe_no_celerp_action": "لا يمكن لأي إجراء في Celerp تسجيل هذه الدفعة. راجعها في دفاترك، ثم علّمها كمسوّاة حتى يتوقف Celerp عن طلبها.",
+  "connectors.stripe_payment_not_listed": "دفعة Stripe هذه ليست بانتظار تعليمها كمسوّاة. اختر إعادة المحاولة لمعرفة حالتها."
 }

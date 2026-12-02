@@ -2193,8 +2193,8 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. WooCommerce orders and the Stripe balance moves Celerp does not post
-        carry this action."""
+        re-render it. WooCommerce orders, the Stripe balance moves Celerp does not post and the
+        Stripe payments no Celerp action can record carry this action."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
@@ -2202,7 +2202,8 @@ def setup_routes(app):
             return r
         from ui import api_client
         setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
-                  "stripe": api_client.set_stripe_balance_move_reconciled}.get(platform)
+                  "stripe": api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
+                  else api_client.set_stripe_payment_reconciled}.get(platform)
         if setter is None:
             return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
 

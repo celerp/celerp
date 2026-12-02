@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "የWooCommerce ትዕዛዝ የማስታረቅ ምልክት ያስወግዱ፤ እንደገና ማስታረቅ ያስፈልገዋል።",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Celerp የማይመዘግበውን የStripe ቀሪ ሂሳብ እንቅስቃሴ በመዝገብ ውስጥ ከመዘገቡት በኋላ በእጅ እንደተመዘገበ ምልክት ያድርጉበት።",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "የStripe ቀሪ ሂሳብ እንቅስቃሴን የመስማማት ምልክት ያንሱ፤ እንደገና መመዝገብ ያስፈልገዋል።",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Celerp እዚህ ፈጽሞ መመዝገብ የማይችለውን የ Stripe ክፍያ በመዝገቦች ውስጥ ካረጋገጡ በኋላ እንደታረቀ ምልክት ያድርጉበት።",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "ማመሳሰሉ እንደገና እንዲጠይቀው የ Stripe ክፍያን የእርቅ ምልክት ያስወግዱ።",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "ቁጥሩ አስቀድሞ የተወሰደ የWooCommerce ትዕዛዝን በሚቀጥለው ነጻ ቁጥር ያስመጡ።",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "በቅድመ እይታው የተመረመሩትን ምርጫዎች በመጠቀም የተገናኘ መደብር ወይም መተግበሪያ የመጀመሪያ ማመሳሰል ይጀምሩ።",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "ትኩረት የሚፈልግ የመጀመሪያ ማመሳሰል እንደገና ይጀምሩ።",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "ጆርናሎች",
   "enum.scopes.products": "ምርቶች",
   "ai.card_name_unavailable": "ስሙ አይገኝም",
-  "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።"
+  "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
+  "connectors.stripe_no_celerp_action": "በ Celerp ውስጥ ይህን ክፍያ መመዝገብ የሚችል ምንም ነገር የለም። ከመዝገቦችዎ ጋር ያረጋግጡት፣ ከዚያ Celerp መጠየቁን እንዲያቆም እንደታረቀ ምልክት ያድርጉበት።",
+  "connectors.stripe_payment_not_listed": "ይህ የ Stripe ክፍያ እንደታረቀ ምልክት ለመደረግ እየጠበቀ አይደለም። ያለበትን ሁኔታ ለማየት እንደገና ሞክር የሚለውን ይምረጡ።"
 }

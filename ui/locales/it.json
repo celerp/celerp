@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Rimuovi il contrassegno di riconciliazione di un ordine WooCommerce, rendendo necessaria una nuova riconciliazione.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Segna come registrato manualmente un movimento del saldo Stripe che Celerp non contabilizza, dopo averlo registrato nei libri.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Rimuovi il segno di riconciliazione da un movimento del saldo Stripe perché debba essere registrato di nuovo.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Segna come riconciliato un pagamento Stripe che Celerp non può mai registrare qui, dopo averlo verificato nei libri.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Rimuovi il segno di riconciliazione da un pagamento Stripe perché la sincronizzazione lo richieda di nuovo.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Importa un ordine WooCommerce il cui numero è già utilizzato assegnandogli il prossimo numero disponibile.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Avvia la prima sincronizzazione di un negozio o un'app connessi usando le scelte controllate nell'anteprima.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Ripeti una prima sincronizzazione che richiede un intervento.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "Scritture contabili",
   "enum.scopes.products": "Prodotti",
   "ai.card_name_unavailable": "Nome non disponibile",
-  "error.fix_ask_roles": "Il tuo ruolo non può eseguire questo passaggio nella pagina {place}. Chiedi a qualcuno con uno di questi ruoli: {roles}."
+  "error.fix_ask_roles": "Il tuo ruolo non può eseguire questo passaggio nella pagina {place}. Chiedi a qualcuno con uno di questi ruoli: {roles}.",
+  "connectors.stripe_no_celerp_action": "Nulla in Celerp può registrare questo pagamento. Verificalo nella tua contabilità, poi segnalo come riconciliato perché Celerp smetta di richiederlo.",
+  "connectors.stripe_payment_not_listed": "Questo pagamento Stripe non è in attesa di essere segnato come riconciliato. Seleziona Riprova per vederne lo stato."
 }

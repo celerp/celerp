@@ -158,6 +158,12 @@ def balance_move_skipped(move: dict[str, Any]) -> bool:
 RELAY_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
                  "adopted_for_another_destination": "connectors.stripe_adopted_for_another_destination",
                  "payment_not_admitted": "connectors.stripe_not_admitted"}
+# Refusals of a payment that pays no invoice which hold for good: another installation or
+# another destination has it, or it pays a Stripe invoice. No Celerp action clears one, so the
+# listing says so and offers the reconciled mark (it carries a signature); a marked payment is
+# not asked for again until the mark is undone (sync_orders).
+_HELD_FOR_GOOD = frozenset({"adopted_elsewhere", "adopted_for_another_destination", "pays_an_invoice"})
+_NO_CELERP_ACTION = "connectors.stripe_no_celerp_action"
 _ADOPT_DONE = frozenset({"celerp_payment"})
 # Invoice states that import as a Celerp invoice (a draft is not one yet).
 _ISSUED = frozenset({"open", "paid", "uncollectible"})
@@ -534,10 +540,13 @@ class StripeConnector(ConnectorBase):
             if code in _PAUSED_CODES:
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
-                result.attention.append({**(kept or {}), "id": object_id, "label": label, "reason": (
-                    catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
-                    else refusal(_NOT_RECORDED, detail["message"], code=code) if detail.get("message")
-                    else catalog_refusal(_NOT_RECORDED, code=code))})
+                reason = (catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
+                          else refusal(_NOT_RECORDED, detail["message"], code=code) if detail.get("message")
+                          else catalog_refusal(_NOT_RECORDED, code=code))
+                held = code in _HELD_FOR_GOOD and not object_id.startswith("in_")
+                result.attention.append({**(kept or {}), "id": object_id, "label": label, **(
+                    {"signature": object_id, "reason": [reason, catalog_refusal(_NO_CELERP_ACTION)]}
+                    if held else {"reason": reason})})
             return
         resp.raise_for_status()
         if resp.json().get("status") == "paid_outside_stripe":
@@ -667,8 +676,8 @@ class StripeConnector(ConnectorBase):
         and retried, so it drops off once it imports. Then the relay is asked to record the
         payments Stripe holds for each imported invoice not yet on it, and every payment that
         pays no invoice, which land among the unmatched (one the books refused is tried again,
-        _adopt_unlinked). A relay or Stripe failure fails the
-        run and keeps the watermark."""
+        _adopt_unlinked, unless a person marked it reconciled). A relay or Stripe failure fails
+        the run and keeps the watermark."""
         result, objects = await self._pull(SyncEntity.ORDERS, "invoices", since, orders_from)
         if not result.ok:
             return result
@@ -689,11 +698,16 @@ class StripeConnector(ConnectorBase):
                 if obj.get("object") == "invoice" and (obj.get("starting_balance") or 0) < 0:
                     await self._settle_credit(ctx, obj, result)
             paid_from = await _paid_from(ctx.company_id, orders_from)
+            # A payment a person marked reconciled is not asked for again: _carried keeps it as marked.
+            marked = {e.get("id") for e in attention or [] if e.get("object") in _PAYMENTS and e.get("reconciled")}
             for payment in await self._list("unlinked_payments", start or orders_from):
+                if payment["id"] in marked:
+                    continue
                 seen.add(payment["id"])
                 await self._adopt_unlinked(ctx, payment, paid_from, result)
             for entry in attention or []:
-                if entry.get("object") in _PAYMENTS and _kind(entry) == _RETRIED and entry.get("id") not in seen:
+                if (entry.get("object") in _PAYMENTS and _kind(entry) == _RETRIED
+                        and entry.get("id") not in seen | marked):
                     seen.add(entry["id"])
                     await self._adopt_unlinked(ctx, entry, paid_from, result)
         except (httpx.HTTPError, CheckoutPaused) as exc:

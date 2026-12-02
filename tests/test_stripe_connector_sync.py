@@ -1342,6 +1342,84 @@ async def test_a_refused_unlinked_payment_is_asked_again_until_it_is_recorded(st
     assert (await sync(co)).ok and len(co.relay.adopted) == 3
 
 
+_NO_CELERP_ACTION = ("Nothing in Celerp can record this payment. Check it against your books, "
+                     "then mark it reconciled so Celerp stops asking for it.")
+
+
+def _held_for_good():
+    from celerp.connectors import stripe as connector
+    return sorted(connector._HELD_FOR_GOOD)
+
+
+@pytest.mark.parametrize("code", _held_for_good())
+async def test_a_payment_refused_for_good_can_be_marked_reconciled_and_unmarked(stripe_company, code):
+    """A payment that pays no invoice refused for a reason no Celerp action clears says so and
+    offers the reconciled mark. Once marked it stays listed as marked and the relay is not asked
+    for it again, even while Stripe still lists it; Undo brings the ask back on the next sync."""
+    co = stripe_company
+    await turned_on(co)
+    pid = "pi_held"
+    pay = {"id": pid, "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    co.relay.adopt_answer[pid] = httpx.Response(409, json={"detail": {"code": code, "message": "held"}})
+    first = await sync(co)
+    [entry] = first.attention
+    assert entry["signature"] == pid and not entry.get("reconciled"), entry
+    assert reason_text(entry).endswith(_NO_CELERP_ACTION), reason_text(entry)
+    asks = len(co.relay.adopted)
+    url = f"/connectors/stripe/payments/{pid}/reconciled"
+    r = await co.api.post(url, headers=co.headers, json={"signature": "pi_other"})
+    assert r.status_code == 409, r.text
+    r = await co.api.post(url, headers=co.headers, json={"signature": pid})
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is True, r.text
+    for _ in range(2):
+        marked = await sync(co)
+        assert marked.ok and [(a["id"], a.get("reconciled")) for a in marked.attention] == [(pid, True)]
+        assert len(co.relay.adopted) == asks, co.relay.adopted
+    r = await co.api.delete(url, headers=co.headers)
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is False, r.text
+    co.relay.unlinked = []
+    again = await sync(co)
+    assert again.ok and [(a["id"], bool(a.get("reconciled"))) for a in again.attention] == [(pid, False)]
+    assert len(co.relay.adopted) == asks + 1
+    co.relay.adopt_answer.clear()
+    recorded = await sync(co)
+    assert recorded.ok and not recorded.attention, recorded.attention
+
+
+@pytest.mark.parametrize("refused", sorted(set(_ADOPT_REFUSALS) - set(_held_for_good())))
+async def test_a_payment_refused_for_now_offers_no_mark(stripe_company, refused):
+    """A refusal Stripe, the relay or the books can still lift is asked again on every sync and
+    offers no mark: the API refuses one for it, so it is never silenced by hand."""
+    co = stripe_company
+    await turned_on(co)
+    pid = "pi_for_now"
+    pay = {"id": pid, "object": "payment_intent", "amount_received": 2500, "currency": "usd",
+           "created": epoch("2026-03-10T10:00:00")}
+    co.relay.unlinked = [pay]
+    co.relay.add(pay)
+    co.relay.adopt_answer[pid] = httpx.Response(409, json={"detail": _ADOPT_REFUSALS[refused]})
+    [entry] = (await sync(co)).attention
+    assert "signature" not in entry and _NO_CELERP_ACTION not in reason_text(entry), entry
+    r = await co.api.post(f"/connectors/stripe/payments/{pid}/reconciled", headers=co.headers,
+                          json={"signature": pid})
+    assert r.status_code == 409, r.text
+
+
+@pytest.mark.parametrize("code", _held_for_good())
+async def test_an_invoice_refused_for_good_still_asks_to_be_settled_in_celerp(stripe_company, code):
+    """An invoice is settled in Celerp, so a refusal of its payment offers no mark."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_held", number="EX-0311"))
+    co.relay.adopt_answer["in_held"] = httpx.Response(409, json={"detail": {"code": code, "message": "held"}})
+    [entry] = (await sync(co)).attention
+    assert entry["id"] == "in_held" and "signature" not in entry, entry
+    assert _NO_CELERP_ACTION not in reason_text(entry)
+
+
 @pytest.mark.parametrize("refused", sorted(_ADOPT_REFUSALS))
 async def test_a_refused_invoice_payment_is_asked_again_until_it_is_recorded(stripe_company, refused):
     """An imported invoice whose Stripe payment the relay refuses is listed with the refusal,

@@ -8736,6 +8736,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Clear the reconciled mark of a WooCommerce order so it needs reconciling again.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Mark a Stripe balance move Celerp does not post as recorded by hand, after recording it in the books.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Clear the reconciled mark of a Stripe balance move so it needs recording again.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Mark a Stripe payment Celerp can never record here as reconciled, after checking it in the books.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Clear the reconciled mark of a Stripe payment so the sync asks for it again.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Import a WooCommerce order whose number is already taken under the next free number.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Start the first sync of a connected store or app with the choices reviewed on its preview.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Start again a first sync that needs attention.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.inventory": "Inventory",
   "enum.scopes.journals": "Journals",
   "enum.scopes.products": "Products",
-  "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}."
+  "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
+  "connectors.stripe_no_celerp_action": "Nothing in Celerp can record this payment. Check it against your books, then mark it reconciled so Celerp stops asking for it.",
+  "connectors.stripe_payment_not_listed": "This Stripe payment is not waiting to be marked reconciled. Select Try again to see where it stands."
 }

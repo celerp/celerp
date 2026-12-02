@@ -33,6 +33,9 @@
   "DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled": {
     "path:txn_id": "Stripe balance transaction ID (txn_...)."
   },
+  "DELETE /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
+  },
   "DELETE /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."
   },
@@ -1000,6 +1003,9 @@
   },
   "POST /connectors/stripe/balance-moves/{txn_id}/reconciled": {
     "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
+  "POST /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
   },
   "POST /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."

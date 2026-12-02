@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "ลบเครื่องหมายกระทบยอดของคำสั่งซื้อ WooCommerce เพื่อให้ต้องกระทบยอดใหม่",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "ทำเครื่องหมายรายการเคลื่อนไหวยอดเงิน Stripe ที่ Celerp ไม่ได้ลงบัญชีว่าบันทึกด้วยตนเองแล้ว หลังจากบันทึกลงบัญชีแล้ว",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "ล้างเครื่องหมายกระทบยอดของรายการเคลื่อนไหวยอดเงิน Stripe เพื่อให้ต้องบันทึกอีกครั้ง",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "ทำเครื่องหมายว่ากระทบยอดแล้วสำหรับการชำระเงิน Stripe ที่ Celerp ไม่สามารถบันทึกที่นี่ได้ หลังจากตรวจสอบในบัญชีแล้ว",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "ล้างเครื่องหมายกระทบยอดของการชำระเงิน Stripe เพื่อให้การซิงค์ขอรายการนี้อีกครั้ง",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "นำเข้าคำสั่งซื้อ WooCommerce ที่มีหมายเลขซ้ำโดยใช้หมายเลขว่างถัดไป",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "เริ่มซิงก์ครั้งแรกของร้านค้าหรือแอปที่เชื่อมต่อ โดยใช้ตัวเลือกที่ตรวจสอบในหน้าตัวอย่างแล้ว",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "เริ่มซิงก์ครั้งแรกใหม่สำหรับรายการที่ต้องดำเนินการแก้ไข",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "สมุดรายวัน",
   "enum.scopes.products": "สินค้า",
   "ai.card_name_unavailable": "ไม่มีชื่อให้แสดง",
-  "error.fix_ask_roles": "บทบาทของคุณไม่สามารถทำขั้นตอนนี้ในหน้า {place} ได้ โปรดขอให้ผู้ที่มีบทบาทใดบทบาทหนึ่งต่อไปนี้ดำเนินการ: {roles}"
+  "error.fix_ask_roles": "บทบาทของคุณไม่สามารถทำขั้นตอนนี้ในหน้า {place} ได้ โปรดขอให้ผู้ที่มีบทบาทใดบทบาทหนึ่งต่อไปนี้ดำเนินการ: {roles}",
+  "connectors.stripe_no_celerp_action": "ไม่มีการดำเนินการใดใน Celerp ที่บันทึกการชำระเงินนี้ได้ ตรวจสอบกับบัญชีของคุณ แล้วทำเครื่องหมายว่ากระทบยอดแล้ว เพื่อให้ Celerp หยุดถามถึงรายการนี้",
+  "connectors.stripe_payment_not_listed": "การชำระเงิน Stripe นี้ไม่ได้รอการทำเครื่องหมายว่ากระทบยอดแล้ว เลือก ลองอีกครั้ง เพื่อดูสถานะ"
 }

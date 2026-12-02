@@ -8735,6 +8735,8 @@
   "tool.unmark_order_reconciled_connectors_woocommerce_orders__order_id__reconciled_delete": "Quite la marca de conciliación de un pedido de WooCommerce para que sea necesario conciliarlo otra vez.",
   "tool.mark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_post": "Marca como registrado manualmente un movimiento del saldo de Stripe que Celerp no contabiliza, después de registrarlo en los libros.",
   "tool.unmark_stripe_balance_move_reconciled_connectors_stripe_balance_moves__txn_id__reconciled_delete": "Quita la marca de conciliado de un movimiento del saldo de Stripe para que vuelva a necesitar registro.",
+  "tool.mark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_post": "Marque como conciliado un pago de Stripe que Celerp nunca puede registrar aquí, después de comprobarlo en los libros.",
+  "tool.unmark_stripe_payment_reconciled_connectors_stripe_payments__payment_id__reconciled_delete": "Quite la marca de conciliado de un pago de Stripe para que la sincronización lo vuelva a solicitar.",
   "tool.import_order_under_next_number_connectors_woocommerce_orders__order_id__import_next_post": "Importe un pedido de WooCommerce cuyo número ya esté ocupado utilizando el siguiente número libre.",
   "tool.start_first_sync_connectors__connector_name__first_sync_post": "Inicie la primera sincronización de una tienda o aplicación conectada con las opciones revisadas en la vista previa.",
   "tool.retry_first_sync_connectors__connector_name__first_sync_retry_post": "Reinicie una primera sincronización que requiera atención.",
@@ -9419,5 +9421,7 @@
   "enum.scopes.journals": "Asientos",
   "enum.scopes.products": "Productos",
   "ai.card_name_unavailable": "Nombre no disponible",
-  "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}."
+  "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}.",
+  "connectors.stripe_no_celerp_action": "Nada en Celerp puede registrar este pago. Compruébelo en sus libros y márquelo como conciliado para que Celerp deje de solicitarlo.",
+  "connectors.stripe_payment_not_listed": "Este pago de Stripe no está pendiente de marcarse como conciliado. Seleccione Reintentar para ver su estado."
 }

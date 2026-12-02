@@ -42,6 +42,7 @@ from celerp_accounting.models import (Account, BankAccount, BankStatementLine, R
                                       ReconciliationSession, holding_any, stored_text)
 from celerp_accounting.routes import BankAccountCreate
 from celerp_accounting.statement_reader import block_refusal
+from celerp_accounting.stripe_payouts import balance_reading
 from ui.i18n import refusal_text, t
 
 router = APIRouter()
@@ -1896,8 +1897,9 @@ async def _stripe_opening(db: AsyncSession, company_id: uuid.UUID, bank_id: uuid
     answer = await stripe_opening_balance(str(company_id))
     row = next((b for b in answer.get("balances") or [] if b.get("bank_id") == str(bank_id)), None)
     if row is None or row.get("amount") is None:
-        raise HTTPException(status_code=409,
-                            detail=answer.get("reason") or catalog_refusal("acct.err_stripe_opening_unknown"))
+        read = answer.get("read")
+        raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_stripe_opening_unknown")
+                            if read is None else balance_reading(answer["date"], read))
     return Decimal(row["amount"]), answer["date"]
 
 
