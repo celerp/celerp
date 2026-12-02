@@ -8,17 +8,16 @@ from __future__ import annotations
 
 import ast
 import json
-import pathlib
 from datetime import datetime, timezone
 
 import pytest
 
 from celerp.connectors.base import SyncDirection, SyncResult
 from migration_support import real_client, real_engine  # noqa: F401
+from shipped_sources import APP_ROOTS, REPO
 from test_sync_plan_history import shop  # noqa: F401
 from ui.i18n import t
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 async def _killed_holder(cid: str, entity: str, connector: str = "woocommerce") -> int:
@@ -152,9 +151,9 @@ _ENDER = "_end_runs"
 
 
 def _product_files():
-    for top in ("celerp", "ui", "default_modules"):
-        for path in sorted((ROOT / top).rglob("*.py")):
-            rel = path.relative_to(ROOT).as_posix()
+    for top in APP_ROOTS:
+        for path in sorted((REPO / top).rglob("*.py")):
+            rel = path.relative_to(REPO).as_posix()
             if "/tests/" in rel or "/migrations/" in rel or "/alembic/" in rel:
                 continue
             yield rel, path
