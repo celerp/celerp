@@ -110,7 +110,7 @@ def test_activating_page_status_updates(page, ui_server):
         };
     }""")
 
-    page.wait_for_url(f"{ui_server}/dashboard", timeout=8000)
+    page.wait_for_url(f"{ui_server}/dashboard", timeout=8000, wait_until="commit")  # the redirect is the behaviour; the dashboard's own load is not
     assert "/dashboard" in page.url
 
 
