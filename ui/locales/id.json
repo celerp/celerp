@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Entri buku yang dihitung rekening koran ini tanpa baris rekening koran. Tekan Batalkan pada entri yang seharusnya tidak dihitung.",
   "bank.entry_undone": "Entri tersebut tidak lagi dihitung pada rekening koran ini.",
   "acct.err_amount_too_large": "Jumlah ini terlalu besar untuk dicatat. Periksa angkanya lalu masukkan lagi.",
+  "acct.err_not_a_number": "{where}: \"{value}\" bukan angka. Masukkan nilainya dalam angka.",
   "acct.err_statement_no_lines": "{filename} tidak berisi transaksi bank yang dapat dibaca. Pastikan itu file rekening koran yang diekspor bank Anda.",
   "field.bank_id": "Rekening bank",
   "field.line_ids": "Baris rekening koran",

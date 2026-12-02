@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "この明細書は、明細の行がない帳簿の仕訳も集計に含めています。含めるべきでないものは「元に戻す」を押してください。",
   "bank.entry_undone": "この仕訳は、この明細書の集計に含まれなくなりました。",
   "acct.err_amount_too_large": "この金額は大きすぎるため記録できません。数値を確認して、もう一度入力してください。",
+  "acct.err_not_a_number": "{where}: 「{value}」は数値ではありません。数字で入力してください。",
   "acct.err_statement_no_lines": "{filename} には読み取れる銀行取引がありません。銀行がエクスポートした明細書ファイルであることを確認してください。",
   "field.bank_id": "銀行口座",
   "field.line_ids": "明細の行",

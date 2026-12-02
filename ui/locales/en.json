@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Book entries this statement counts without a statement line. Press Undo on any that should not count.",
   "bank.entry_undone": "The entry no longer counts on this statement.",
   "acct.err_amount_too_large": "This amount is too large to record. Check the figure and enter it again.",
+  "acct.err_not_a_number": "{where}: \"{value}\" is not a number. Enter the figure in digits.",
   "acct.err_statement_no_lines": "{filename} holds no bank transactions that can be read. Check that it is the statement file your bank exported.",
   "field.bank_id": "Bank account",
   "field.line_ids": "Statement lines",

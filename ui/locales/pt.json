@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Lançamentos contábeis que este extrato conta sem uma linha de extrato. Clique em Desfazer nos que não devem ser contados.",
   "bank.entry_undone": "O lançamento não conta mais neste extrato.",
   "acct.err_amount_too_large": "Este valor é grande demais para ser registrado. Verifique o número e digite-o novamente.",
+  "acct.err_not_a_number": "{where}: \"{value}\" não é um número. Insira o valor em algarismos.",
   "acct.err_statement_no_lines": "{filename} não contém transações bancárias legíveis. Verifique se é o arquivo de extrato exportado pelo seu banco.",
   "field.bank_id": "Conta bancária",
   "field.line_ids": "Linhas do extrato",

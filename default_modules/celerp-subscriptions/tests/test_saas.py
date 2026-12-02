@@ -361,7 +361,7 @@ async def test_amendment_refuses_non_finite_quantity(owner_ui, monkeypatch, raw)
         json.dumps(line), raw, uuid.uuid4())
     r = await owner_ui.api.post(f"/subscriptions/{eid}/amend", content=body,
                                 headers={"content-type": "application/json"})
-    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "migration.err_export_number", r.text
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_not_a_number", r.text
     assert not (await template(owner_ui.api, {}, eid)).get("amendments")
 
 

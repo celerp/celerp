@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Các bút toán sổ sách mà bản sao kê này tính vào mà không có dòng sao kê tương ứng. Hãy nhấn Hoàn tác trên những bút toán không nên được tính.",
   "bank.entry_undone": "Bút toán này không còn được tính vào bản sao kê này nữa.",
   "acct.err_amount_too_large": "Số tiền này quá lớn để ghi nhận. Hãy kiểm tra con số và nhập lại.",
+  "acct.err_not_a_number": "{where}: \"{value}\" không phải là số. Hãy nhập số tiền bằng chữ số.",
   "acct.err_statement_no_lines": "{filename} không có giao dịch ngân hàng nào đọc được. Hãy kiểm tra đó có phải tệp sao kê do ngân hàng của bạn xuất ra không.",
   "field.bank_id": "Tài khoản ngân hàng",
   "field.line_ids": "Các dòng sao kê",

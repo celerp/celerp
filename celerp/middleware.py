@@ -392,7 +392,7 @@ class OlderStockMiddleware:
         try:
             if found := _non_finite(json.loads(body, parse_float=typed_float, parse_constant=_Token)):
                 from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
-                raise refused(422, "migration.err_export_number", where=found[0] or "body", value=found[1])
+                raise refused(422, "acct.err_not_a_number", where=found[0] or "body", value=found[1])
         except HTTPException as refusal:
             await error_response(Request(scope), refusal.status_code, refusal.detail)(scope, receive, send)
             return

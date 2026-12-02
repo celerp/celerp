@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Registrazioni contabili che questo estratto conto conteggia senza una riga di estratto conto. Premi Annulla su quelle che non dovrebbero essere conteggiate.",
   "bank.entry_undone": "La registrazione non viene più conteggiata in questo estratto conto.",
   "acct.err_amount_too_large": "Questo importo è troppo grande per essere registrato. Controlla la cifra e inseriscila di nuovo.",
+  "acct.err_not_a_number": "{where}: \"{value}\" non è un numero. Inserisci la cifra in numeri.",
   "acct.err_statement_no_lines": "{filename} non contiene movimenti bancari leggibili. Verifica che sia il file dell'estratto conto esportato dalla tua banca.",
   "field.bank_id": "Conto bancario",
   "field.line_ids": "Righe dell'estratto conto",

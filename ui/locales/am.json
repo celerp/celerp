@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "ይህ መግለጫ ያለ መግለጫ መስመር የሚቆጥራቸው የመዝገብ ግቤቶች። መቆጠር የሌለባቸው ላይ «ቀልብስ»ን ይጫኑ።",
   "bank.entry_undone": "ግቤቱ በዚህ መግለጫ ላይ ከእንግዲህ አይቆጠርም።",
   "acct.err_amount_too_large": "ይህ መጠን ለመመዝገብ በጣም ትልቅ ነው። አሃዙን ያረጋግጡና እንደገና ያስገቡ።",
+  "acct.err_not_a_number": "{where}: \"{value}\" ቁጥር አይደለም። አሃዙን በቁጥር ያስገቡ።",
   "acct.err_statement_no_lines": "{filename} ሊነበብ የሚችል የባንክ ግብይት የለውም። ባንክዎ የላከው የሂሳብ መግለጫ ፋይል መሆኑን ያረጋግጡ።",
   "field.bank_id": "የባንክ ሂሳብ",
   "field.line_ids": "የመግለጫ መስመሮች",

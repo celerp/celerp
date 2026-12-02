@@ -207,7 +207,10 @@ def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> 
     from celerp.accounting_roles import catalog_refusal
 
     amount = to_decimal(value)
-    if not amount.is_finite() or abs(amount) >= MAX_AMOUNT:
+    if not amount.is_finite():
+        raise HTTPException(status_code=422, detail=catalog_refusal(
+            "acct.err_not_a_number", where=catalog_refusal("label.amount"), value=str(value)))
+    if abs(amount) >= MAX_AMOUNT:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
     if amount == 0 and not zero_ok:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))

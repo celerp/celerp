@@ -1420,7 +1420,7 @@ async def test_a_non_finite_json_token_in_a_bundle_is_refused_naming_its_field(c
     r = await client.post("/docs/import-bundle", content=json.dumps(_bundle(doc)),
                           headers={**_h(tok), "Content-Type": "application/json"}, follow_redirects=False)
     assert r.status_code == 422
-    assert r.json()["detail"]["message_key"] == "migration.err_export_number"
+    assert r.json()["detail"]["message_key"] == "acct.err_not_a_number"
     assert r.json()["detail"]["params"]["where"].endswith("discount"), r.text
 
 

@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Buchungseinträge, die dieser Kontoauszug ohne Kontoauszugszeile mitzählt. Klicken Sie bei allen, die nicht zählen sollen, auf „Rückgängig“.",
   "bank.entry_undone": "Diese Buchung wird auf diesem Kontoauszug nicht mehr mitgezählt.",
   "acct.err_amount_too_large": "Dieser Betrag ist zu groß, um ihn zu buchen. Prüfen Sie die Zahl und geben Sie sie erneut ein.",
+  "acct.err_not_a_number": "{where}: \"{value}\" ist keine Zahl. Geben Sie den Betrag in Ziffern ein.",
   "acct.err_statement_no_lines": "{filename} enthält keine lesbaren Bankumsätze. Prüfen Sie, ob es die Kontoauszugsdatei ist, die Ihre Bank exportiert hat.",
   "field.bank_id": "Bankkonto",
   "field.line_ids": "Kontoauszugszeilen",

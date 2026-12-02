@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Entradas de libro que este extracto cuenta sin una línea de extracto. Pulse Deshacer en las que no deban contarse.",
   "bank.entry_undone": "Esta entrada ya no se cuenta en este extracto.",
   "acct.err_amount_too_large": "Este importe es demasiado grande para registrarlo. Revise la cifra e introdúzcala de nuevo.",
+  "acct.err_not_a_number": "{where}: \"{value}\" no es un número. Introduzca la cifra en dígitos.",
   "acct.err_statement_no_lines": "{filename} no contiene movimientos bancarios que se puedan leer. Compruebe que sea el archivo de extracto que exportó su banco.",
   "field.bank_id": "Cuenta bancaria",
   "field.line_ids": "Líneas del extracto",

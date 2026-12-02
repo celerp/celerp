@@ -114,3 +114,26 @@ async def test_a_journal_line_typed_in_another_currency_finer_than_its_minor_uni
         "ts": "2026-09-20", "memo": "Fine abroad", "idempotency_token": uuid.uuid4().hex, "entries": [
             {"account": bank, "debit": fine, "credit": 0, "currency": currency, "rate": 2},
             {"account": "3100", "debit": 0, "credit": fine * 2}]}))
+
+
+@pytest.mark.asyncio
+async def test_a_payment_amount_that_is_not_a_number_is_refused_in_money_words(client, session):
+    """A NaN payment amount is refused as not a number, in the money catalog's words, and
+    nothing is paid; the money door gives the same answer to a non-finite figure."""
+    from fastapi import HTTPException
+
+    from celerp.services.money import money_value
+
+    h = (await _auth_company(session, "USD"))["headers"]
+    inv = await _doc(client, h, "invoice", 500)
+    body = ('{"doc_ids": ["%s"], "amount": NaN, "payment_date": "2026-11-25", "bank_account": "%s",'
+            ' "idempotency_key": "%s"}' % (inv, await _bank(client, h), uuid.uuid4().hex))
+    r = await client.post("/docs/bulk-payment", content=body.encode(),
+                          headers={**h, "content-type": "application/json"})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_not_a_number", r.text
+    assert not await _paid(client, h, inv)
+    for value in ("NaN", "Infinity"):
+        with pytest.raises(HTTPException) as caught:
+            money_value(value, "USD")
+        assert caught.value.detail["message_key"] == "acct.err_not_a_number"
+        assert caught.value.detail["params"]["value"] == value

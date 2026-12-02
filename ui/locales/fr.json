@@ -8558,6 +8558,7 @@
   "bank.counted_entries": "Entrées de livre que ce relevé compte sans ligne de relevé. Cliquez sur Annuler pour celles qui ne doivent pas compter.",
   "bank.entry_undone": "Cette entrée n'est plus comptée dans ce relevé.",
   "acct.err_amount_too_large": "Ce montant est trop élevé pour être enregistré. Vérifiez le chiffre et saisissez-le à nouveau.",
+  "acct.err_not_a_number": "{where} : \"{value}\" n'est pas un nombre. Saisissez le montant en chiffres.",
   "acct.err_statement_no_lines": "{filename} ne contient aucune opération bancaire lisible. Vérifiez qu'il s'agit du relevé exporté par votre banque.",
   "field.bank_id": "Compte bancaire",
   "field.line_ids": "Lignes du relevé",

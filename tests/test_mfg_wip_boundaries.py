@@ -111,7 +111,7 @@ async def test_a_labor_figure_that_is_not_a_number_is_refused_and_the_recipe_kep
 
     assert r.status_code == 422, r.text
     detail = r.json()["detail"]   # the body reader refuses the token before the route
-    assert (detail["message_key"], detail["params"]["where"]) == ("migration.err_export_number", f"labor.0.{field}"), r.text
+    assert (detail["message_key"], detail["params"]["where"]) == ("acct.err_not_a_number", f"labor.0.{field}"), r.text
     session.expire_all()
     assert (await _state(session, auth, item))["recipe"] == kept
 

@@ -39,7 +39,7 @@ async def test_a_request_body_non_finite_token_is_refused_before_any_route(clien
     r = await client.post("/docs", content=('{"doc_type": "invoice", "lines": [{"total": %s}]}' % token).encode(),
                           headers={"content-type": "application/json"})
     assert r.status_code == 422 and r.json()["detail"]["message"] == t(
-        "migration.err_export_number", where="lines.0.total", value=token)
+        "acct.err_not_a_number", where="lines.0.total", value=token)
 
 
 _SHORT_EXPONENTS = ["1e999999999", "-1e-999999999", "9e99999", "1" + "0" * 2000 + ".5"]
