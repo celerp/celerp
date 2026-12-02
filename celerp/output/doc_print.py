@@ -448,6 +448,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             # Pieces/Weight sub-lines are sales (invoice-layout) only; keep vendor docs clean.
             if doc_type in INVOICE_LAYOUT_DOC_TYPES:
                 _desc_parts += [P(_ln, style=_ls) for _ln in measure_sublines(li, unit_map=_print_umap)]
+            if li.get("hs_code"):
+                _desc_parts.append(P(f"- HS Code: {li['hs_code']}", style=_ls))
             rows.append(Tr(
                 _ident_cell(li),
                 Td(Div(*_desc_parts)),

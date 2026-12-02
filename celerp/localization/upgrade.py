@@ -27,6 +27,7 @@ import sqlalchemy as sa
 
 from celerp.json_text import dump_existing_json
 from celerp.migrations._json_compat import decode_json_value
+from celerp.services.doc_balance import payment_balances
 
 SOURCE = "migration"
 _LIST_KEYS = {"sales": "taxes", "purchase": "purchasing_taxes"}
@@ -176,10 +177,9 @@ def _write_event(conn, company_id, entity_id: str, entity_type: str, event_type:
     owes (amount_due, unchanged by the move) less what was paid or credited."""
     new_state = {k: v for k, v in {**state, **change}.items() if k not in removed}
     if entity_type == "doc":
-        from celerp_docs.doc_projections import _payment_balances
         from celerp.services.money import to_stored_float
         new_state["amount_outstanding"] = to_stored_float(
-            _payment_balances(new_state, new_state.get("amount_paid", 0))[1])
+            payment_balances(new_state, new_state.get("amount_paid", 0))[1])
     fields = {k: {"old": state.get(k), "new": v} for k, v in change.items()}
     fields.update({k: {"old": state.get(k), "removed": True} for k in removed})
     conn.execute(sa.text(

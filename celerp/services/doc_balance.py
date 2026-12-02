@@ -111,6 +111,33 @@ def amount_due(state: dict) -> Decimal:
     return to_decimal(doc_value(state, "total") or 0) - to_decimal(state.get("withheld") or 0)
 
 
+# Only a credit note and the invoice it credits settle each other (``credited``). A bill is
+# settled by its payments and supplier returns alone, so a ``credited`` an older release
+# wrote on one takes nothing off what it owes.
+CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
+
+
+def credited_amount(state: dict) -> Decimal:
+    """What an issued credit note settled between itself and the invoice it credits."""
+    return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
+
+
+def payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
+    """Return document-currency paid and outstanding balances. Goods sent back to the supplier
+    owe nothing: what their return took off accounts payable (``returned_credit``) comes off
+    what the document is owed (amount_due) the same as a payment, once. The part of it the bill
+    had already paid moved to a supplier credit note (``supplier_credit``), so it stays settled
+    here and is owed on the note instead. What an issued credit note settled between itself and the invoice it
+    credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
+    currency = str(state.get("currency") or "USD")
+    owed = round_money(amount_due(state) - to_decimal(state.get("returned_credit", 0) or 0)
+                       + to_decimal(state.get("supplier_credit", 0) or 0), currency)
+    paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
+    credited = round_money(credited_amount(state), currency)
+    outstanding = round_money(max(Decimal(0), owed - paid_d - credited), currency)
+    return paid_d, outstanding
+
+
 def outstanding_balance(state: dict) -> Decimal | None:
     """What a document still owes: its recorded balance, else what it is owed in full
     (amount_due) when no balance is recorded. None when the value is not a number, so it is

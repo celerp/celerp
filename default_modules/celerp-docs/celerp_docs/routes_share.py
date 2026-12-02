@@ -586,9 +586,10 @@ async def _resolve_share_contact(session: AsyncSession, company_id, state: dict)
 
 async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) -> str:
     """Source pieces/weight (and the weight's unit) from each line's item for
-    the shared view - the DB-side mirror of the UI print enrichment. Shipping
-    documents also backfill HS code / country of origin from the item, and an issued
-    one reads each item as it was at Issue (shipping.issued_item). When the
+    the shared view - the DB-side mirror of the UI print enrichment. It also
+    backfills HS code / country of origin from the item, and an issued one reads each
+    item as it was at Issue (shipping.issued_item); shipping documents add the gross
+    weight. When the
     company shows barcodes on lines, every doc type backfills barcodes onto
     lines saved before barcode stamping.
 
@@ -627,8 +628,8 @@ async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) ->
             continue
         meta = item_measure_meta(item, umap)
         li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+        backfill_item_customs(li, item, state)
         if is_shipping:
-            backfill_item_customs(li, item, state)
             li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
                 li, item, bool(meta.get("qty_is_weight")))
     return ident_mode

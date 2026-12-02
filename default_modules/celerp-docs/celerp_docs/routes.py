@@ -3085,6 +3085,8 @@ async def finalize_document(
         _has_stock = any(auto_je.bill_line_kind(li) == "stock" for li in _line_items)
         if not _has_stock:
             finalize_data["skip_receiving"] = True
+    # Every issued document keeps its lines' item codes as they are at Issue.
+    finalize_data.update(await customs_snapshot(session, company_id, lines))
 
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type=event_type,

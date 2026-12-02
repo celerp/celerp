@@ -6,7 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 
-from celerp.services.doc_balance import amount_due
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, credited_amount, payment_balances
 from celerp.services.document_lines import received_line_index
 from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
@@ -122,30 +122,11 @@ def _apply_list_totals(current: dict, data: dict) -> dict:
 UNISSUED_STATUSES = frozenset({"draft", "void"})
 
 
-# Only a credit note and the invoice it credits settle each other (``credited``). A bill is
-# settled by its payments and supplier returns alone, so a ``credited`` an older release
-# wrote on one takes nothing off what it owes.
-CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
-
-
-def _credited(state: dict):
-    return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
-
-
-def _payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
-    """Return document-currency paid and outstanding balances. Goods sent back to the supplier
-    owe nothing: what their return took off accounts payable (``returned_credit``) comes off
-    what the document is owed (amount_due) the same as a payment, once. The part of it the bill
-    had already paid moved to a supplier credit note (``supplier_credit``), so it stays settled
-    here and is owed on the note instead. What an issued credit note settled between itself and the invoice it
-    credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
-    currency = str(state.get("currency") or "USD")
-    owed = round_money(amount_due(state) - to_decimal(state.get("returned_credit", 0) or 0)
-                       + to_decimal(state.get("supplier_credit", 0) or 0), currency)
-    paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
-    credited = round_money(_credited(state), currency)
-    outstanding = round_money(max(Decimal(0), owed - paid_d - credited), currency)
-    return paid_d, outstanding
+def _copy_customs_snapshot(current: dict, data: dict) -> None:
+    """An Issue that saved its lines with their items (celerp-docs ``customs_snapshot``) replaces
+    the lines; an event from before that keeps the lines it had, read from the items as they are now."""
+    if "line_items" in data:
+        current.update({k: data[k] for k in ("line_items", "customs_saved")})
 
 
 def _left_of(payment: dict) -> Decimal:
@@ -158,7 +139,7 @@ def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
     (``credited``) has settled part of it; otherwise final."""
     if outstanding == 0:
         return "paid"
-    return "partial" if paid > 0 or _credited(state) > 0 else "final"
+    return "partial" if paid > 0 or credited_amount(state) > 0 else "final"
 
 
 def _receipt_status(current: dict) -> str:
@@ -195,7 +176,7 @@ def _status_without_receipts(state: dict) -> str:
     before = state.get("pre_receipt_status")
     if before == "draft" and not state.get("finalized"):
         return "draft"
-    status = payment_status(state, *_payment_balances(state, to_decimal(state.get("amount_paid", 0))))
+    status = payment_status(state, *payment_balances(state, to_decimal(state.get("amount_paid", 0))))
     return "awaiting_payment" if status == "final" and before == "awaiting_payment" else status
 
 
@@ -217,7 +198,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             # ever recorded on it, so it holds none.
             current["amount_paid"] = 0.0
             current.pop("payments", None)
-            _, outstanding = _payment_balances(current, 0)
+            _, outstanding = payment_balances(current, 0)
             current["amount_outstanding"] = 0.0 if current["status"] == "void" else to_stored_float(outstanding)
     elif event_type == "doc.pushed":
         # Outbound write-back: record the id the platform returned so this doc is never
@@ -248,12 +229,12 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # If total changed (e.g. line items added/removed on a draft), recalculate outstanding
         # based on how much has already been paid or credited - never let outstanding go negative.
         if "total" in data.get("fields_changed", {}) or "line_items" in data.get("fields_changed", {}):
-            _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+            _, outstanding = payment_balances(current, current.get("amount_paid", 0))
             current["amount_outstanding"] = to_stored_float(outstanding)
         elif "credited" in data["fields_changed"] and current.get("doc_type") not in CREDITED_DOC_TYPES:
             # An older release settled a credit note on a bill: the bill still owes what its
             # payments and returns leave, and stands as they make it.
-            paid, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+            paid, outstanding = payment_balances(current, current.get("amount_paid", 0))
             current["amount_outstanding"] = to_stored_float(outstanding)
             if current.get("status") in ("final", "partial", "paid"):
                 current["status"] = payment_status(current, paid, outstanding)
@@ -288,9 +269,11 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current["doc_number"] = data["ref_id"]
         if data.get("source_proforma_ref"):
             current["source_proforma_ref"] = data["source_proforma_ref"]
+        _copy_customs_snapshot(current, data)
     elif event_type == "doc.converted_to_bill":
         current["status"] = "awaiting_payment"
         current["finalized"] = True  # a converted bill is issued
+        _copy_customs_snapshot(current, data)
         if data.get("ref_id"):
             current["ref_id"] = data["ref_id"]
             current["doc_number"] = data["ref_id"]
@@ -336,7 +319,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current.pop("returned_items", None)
             current.pop("supplier_credit", None)
             if current.pop("returned_credit", None):
-                _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+                _, outstanding = payment_balances(current, current.get("amount_paid", 0))
                 current["amount_outstanding"] = to_stored_float(outstanding)
             # Clear entity_id from line items so they appear as "Not Received" again.
             for li in current.get("line_items", []):
@@ -351,7 +334,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "doc.unvoided":
         restored = data.get("restored_status", "final")
         current["status"] = restored
-        _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+        _, outstanding = payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         current.pop("void_reason", None)
         current.pop("pre_void_status", None)
@@ -368,7 +351,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         for key in ("pre_close_status", "close_reason", "converted_to", "converted_to_type", "pre_convert_status"):
             current.pop(key, None)
     elif event_type == "doc.payment.received":
-        paid, outstanding = _payment_balances(
+        paid, outstanding = payment_balances(
             current, to_decimal(current.get("amount_paid", 0)) + to_decimal(data["amount"]))
         current["amount_paid"] = to_stored_float(paid)
         # A draft or void document never reads as paid: the payment stays on record (so it
@@ -419,7 +402,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             target["status"] = "voided"
             target["void_reason"] = data.get("void_reason")
             target["refund_date"] = data.get("refund_date")
-            paid, outstanding = _payment_balances(
+            paid, outstanding = payment_balances(
                 current, to_decimal(current.get("amount_paid", 0)) - _left_of(target))
             current["amount_paid"] = to_stored_float(paid)
             current["amount_outstanding"] = to_stored_float(outstanding)
@@ -454,7 +437,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         if changed:
             # As a void: what is left of the payment comes off amount_paid, and
             # everything else in it stays.
-            paid, outstanding = _payment_balances(
+            paid, outstanding = payment_balances(
                 current, to_decimal(current.get("amount_paid", 0)) - (_left_of(removed) if removed else Decimal(0)))
             current["amount_paid"] = to_stored_float(paid)
             current["amount_outstanding"] = to_stored_float(outstanding)
@@ -467,7 +450,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         if target is not None:
             target["refunded"] = to_stored_float(to_decimal(target.get("refunded", 0)) + refunded)
             target["refund_count"] = int(target.get("refund_count", 0)) + 1
-        paid, outstanding = _payment_balances(
+        paid, outstanding = payment_balances(
             current, to_decimal(current.get("amount_paid", 0)) - refunded)
         current["amount_paid"] = to_stored_float(paid)
         current["amount_outstanding"] = to_stored_float(outstanding)
@@ -477,7 +460,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         target = next((p for p in current.get("payments", []) if p.get("index") == data["payment_index"]), None)
         if target is not None:
             target["refunded"] = to_stored_float(max(Decimal(0), to_decimal(target.get("refunded", 0)) - restored))
-        paid, outstanding = _payment_balances(
+        paid, outstanding = payment_balances(
             current, to_decimal(current.get("amount_paid", 0)) + restored)
         current["amount_paid"] = to_stored_float(paid)
         current["amount_outstanding"] = to_stored_float(outstanding)
@@ -560,7 +543,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             if data.get("supplier_credit"):
                 current["supplier_credit"] = to_stored_float(
                     to_decimal(current.get("supplier_credit", 0) or 0) + to_decimal(data["supplier_credit"]))
-            _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+            _, outstanding = payment_balances(current, current.get("amount_paid", 0))
             current["amount_outstanding"] = to_stored_float(outstanding)
 
         if "all_returned" in data:
@@ -583,7 +566,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
                               ("supplier_credit", data.get("supplier_credit"))):
             if amount:
                 current[field] = to_stored_float(to_decimal(current.get(field, 0) or 0) - to_decimal(amount))
-        paid, outstanding = _payment_balances(current, current.get("amount_paid", 0))
+        paid, outstanding = payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         if current["returned_items"]:
             current["status"] = "partial_returned"

@@ -2437,10 +2437,10 @@ def setup_routes(app):
         """Source pieces/weight (and the weight's unit) from each line's parcel for the
         printout. Invoice-layout docs (invoice / consignment-out / list) show those
         measures, and lines created before the PCS/WEIGHT feature don't store them
-        (notably the weight unit). Shipping documents additionally backfill each
-        line's HS code / country of origin from its catalog item - the item is the
-        durable home of customs data, the line only overrides - and an issued one reads
-        each item as it was at Issue (shipping.issued_item). When the company
+        (notably the weight unit). They also backfill each line's HS code / country of
+        origin from its catalog item - the item is the durable home of customs data, the
+        line only overrides - and an issued one reads each item as it was at Issue
+        (shipping.issued_item); shipping documents add the gross weight. When the company
         shows barcodes on lines, every doc type also backfills barcodes onto lines
         saved before barcode stamping. No-op otherwise for non-invoice types."""
         _needs_ident = line_identifier_mode != "sku"
@@ -2473,8 +2473,8 @@ def setup_routes(app):
                 return
             meta = item_measure_meta(item, _umap)
             li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+            backfill_item_customs(li, item, doc)
             if _is_shipping:
-                backfill_item_customs(li, item, doc)
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
                 li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
                     li, item, bool(meta.get("qty_is_weight")))

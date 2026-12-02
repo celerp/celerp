@@ -338,7 +338,7 @@ async def test_tax_total_readers_by_shape(client, session, shape):
 
 _SEARCHES = {
     "identity": r'get\("tax"|bill_line_charges\(|_doc_net_posted|total.{0,20}- .{0,30}tax',
-    "amount_due": r'def _payment_balances|def outstanding_balance|setdefault\("amount_outstanding"'
+    "amount_due": r'def payment_balances|def outstanding_balance|setdefault\("amount_outstanding"'
                   r'|amount_outstanding"?\]? *[=:] *[^,]{0,40}total|amount_outstanding=data\["total"\]',
     "owed": r'"total"\).{0,60}(amount_paid|amount_outstanding|credited|_payable_balance)'
             r'|min\(to_decimal\(\w+\.get\("total"',
@@ -369,7 +369,7 @@ READERS = {
     },
     "amount_due": {
         ("celerp/services/doc_balance.py", 'def outstanding_balance'),
-        (_DOCS + "doc_projections.py", 'def _payment_balances'),
+        ("celerp/services/doc_balance.py", 'def payment_balances'),
         (_DOCS + "doc_projections.py", 'setdefault("amount_outstanding"'),
         (_DOCS + "doc_service.py", 'amount_outstanding": 0.0 if status == "closed" else total'),
         (_DOCS + "doc_service.py", 'amount_outstanding": total'), (_DOCS + "routes.py", 'amount_outstanding": total'),
