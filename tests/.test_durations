@@ -32798,5 +32798,6 @@
     "tests/test_ui.py::TestContactTaxNumbers::test_refused_save_keeps_section_and_shows_reason": 0.013662339188158512,
     "tests/test_ui.py::TestContactTaxNumbers::test_remove_drops_the_row": 0.0211543389596045,
     "tests/test_browser/test_l10n_b_journey.py::test_l10n_b_journey[chromium]": 23.054372172802687,
-    "tests/test_browser/test_l10n_editor_subdivision.py::test_editor_default_taxes_follow_subdivision[chromium]": 3.604454933665693
+    "tests/test_browser/test_l10n_editor_subdivision.py::test_editor_default_taxes_follow_subdivision[chromium]": 3.604454933665693,
+    "tests/test_l10n_subdivision.py::test_location_subdivision_picker": 1.4759357487782836
 }
