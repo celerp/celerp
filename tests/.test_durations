@@ -33251,5 +33251,19 @@
     "tests/test_embedded_pg_manager.py::test_embedded_mode_is_unavailable_when_its_package_cannot_be_imported": 0.006017185980454087,
     "tests/test_import_archive_bound.py::test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing": 0.0060160409193485975,
     "tests/test_import_xero_snapshot.py::test_xero_refund_listed_before_any_invoice_payment_is_read_the_same": 0.714202944887802,
-    "tests/test_migration_scan_store.py::test_a_scan_belongs_to_the_company_it_was_started_in": 0.019702297868207097
+    "tests/test_migration_scan_store.py::test_a_scan_belongs_to_the_company_it_was_started_in": 0.019702297868207097,
+    "tests/test_cli.py::test_init_embedded_boots_the_cluster_and_keeps_its_address": 0.06579861789941788,
+    "tests/test_import_xero_snapshot.py::test_xero_invoice_read_twice_imports_its_open_amount_once": 60.594062129966915,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Accounts]": 0.17489795479923487,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[BankTransactions]": 0.30691116000525653,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Contacts]": 0.23809260176494718,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[CreditNotes]": 0.27215406368486583,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Invoices]": 0.19001657306216657,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Items]": 0.18065483612008393,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[ManualJournals]": 0.3116172708105296,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Organisation]": 0.2699424128513783,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Overpayments]": 0.21204369980841875,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Payments]": 0.2971169201191515,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Prepayments]": 0.20498498412780464,
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[TaxRates]": 0.28365898597985506
 }
