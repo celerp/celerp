@@ -3790,6 +3790,7 @@
   "connectors.deposit_default": "Online payments default",
   "connectors.deposit_unknown_account": "{code} isn't an active bank account. Choose a bank account from the list.",
   "connectors.attention_header": "Orders needing attention",
+  "connectors.attention_header_balance_moves": "Stripe balance moves needing attention",
   "connectors.attention_header_records": "Records needing attention",
   "connectors.attention_locked": "Move the lock date back and it posts on the next sync:",
   "connectors.attention_count": "{n} need attention",

@@ -3721,6 +3721,7 @@
   "connectors.deposit_default": "الافتراضي للمدفوعات عبر الإنترنت",
   "connectors.deposit_unknown_account": "{code} ليس حسابًا مصرفيًا نشطًا. اختر حسابًا مصرفيًا من القائمة.",
   "connectors.attention_header": "طلبات تحتاج إلى انتباه",
+  "connectors.attention_header_balance_moves": "حركات رصيد Stripe تحتاج إلى انتباه",
   "connectors.attention_header_records": "سجلات تحتاج إلى انتباه",
   "connectors.attention_locked": "انقل تاريخ القفل إلى الوراء وسيُرحَّل في المزامنة التالية:",
   "connectors.attention_count": "{n} تحتاج إلى انتباه",

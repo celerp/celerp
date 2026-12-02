@@ -3721,6 +3721,7 @@
   "connectors.deposit_default": "ค่าเริ่มต้นของการชำระเงินออนไลน์",
   "connectors.deposit_unknown_account": "{code} ไม่ใช่บัญชีธนาคารที่ใช้งานอยู่ เลือกบัญชีธนาคารจากรายการ",
   "connectors.attention_header": "คำสั่งซื้อที่ต้องตรวจสอบ",
+  "connectors.attention_header_balance_moves": "รายการเคลื่อนไหวยอดเงิน Stripe ที่ต้องตรวจสอบ",
   "connectors.attention_header_records": "รายการที่ต้องตรวจสอบ",
   "connectors.attention_locked": "ย้ายวันที่ปิดงวดย้อนกลับ แล้วรายการจะบันทึกในการซิงค์ครั้งถัดไป:",
   "connectors.attention_count": "{n} รายการต้องตรวจสอบ",

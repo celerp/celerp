@@ -689,12 +689,21 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
         return Span()
     open_entries = [e for e in entries if not e.get("reconciled")]
     reconciled = [e for e in entries if e.get("reconciled")]
+    # Stripe's balance moves sit under their own heading, with what they add up to.
+    moves = [e for e in open_entries if platform == "stripe" and str(e.get("id") or "").startswith("txn_")]
+    records = [e for e in open_entries if e not in moves]
+
+    def section(key: str, rows: list[dict], *above: FT) -> FT:
+        return Div(P(t(key, lang), cls="settings-section-title"), *above,
+                   Ul(*[_attention_item(platform, e, lang) for e in rows])) if rows else Span()
+
     return Div(
-        # A store connector holds orders; the Celerp connector holds any record it sends.
-        P(t("connectors.attention_header_records" if platform == "celerp"
-            else "connectors.attention_header", lang), cls="settings-section-title"),
-        _stripe_unrecorded_totals(open_entries, lang) if platform == "stripe" else Span(),
-        Ul(*[_attention_item(platform, e, lang) for e in open_entries]) if open_entries else Span(),
+        # A store connector holds orders; Stripe and the Celerp connector hold other records too.
+        section("connectors.attention_header" if platform not in ("celerp", "stripe")
+                else "connectors.attention_header_records", records),
+        section("connectors.attention_header_balance_moves", moves, _stripe_unrecorded_totals(moves, lang)),
+        # Undoing a mark under Reconciled redraws the totals in place, so they always have a place.
+        _stripe_unrecorded_totals([], lang) if platform == "stripe" and not moves else Span(),
         Details(
             Summary(t("connectors.attention_reconciled_header", lang, n=len(reconciled)),
                     cls="text-muted mt-md"),

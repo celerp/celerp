@@ -3721,6 +3721,7 @@
   "connectors.deposit_default": "Predefinito dei pagamenti online",
   "connectors.deposit_unknown_account": "{code} non è un conto bancario attivo. Scegli un conto bancario dall'elenco.",
   "connectors.attention_header": "Ordini che richiedono attenzione",
+  "connectors.attention_header_balance_moves": "Movimenti del saldo Stripe che richiedono attenzione",
   "connectors.attention_header_records": "Record che richiedono attenzione",
   "connectors.attention_locked": "Sposta indietro la data di blocco e verrà registrata alla prossima sincronizzazione:",
   "connectors.attention_count": "{n} richiedono attenzione",

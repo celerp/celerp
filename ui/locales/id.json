@@ -3721,6 +3721,7 @@
   "connectors.deposit_default": "Default pembayaran online",
   "connectors.deposit_unknown_account": "{code} bukan rekening bank yang aktif. Pilih rekening bank dari daftar.",
   "connectors.attention_header": "Pesanan yang perlu perhatian",
+  "connectors.attention_header_balance_moves": "Pergerakan saldo Stripe yang perlu ditinjau",
   "connectors.attention_header_records": "Data yang perlu ditinjau",
   "connectors.attention_locked": "Mundurkan tanggal penguncian dan entri ini diposting pada sinkronisasi berikutnya:",
   "connectors.attention_count": "{n} perlu perhatian",

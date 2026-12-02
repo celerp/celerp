@@ -109,6 +109,16 @@ def test_status_view_names_records_and_aligns_numbers():
     peer = to_xml(_attention_list("celerp", entry))
     assert "Records needing attention" in peer and "Orders" not in peer
     assert "Orders needing attention" in to_xml(_attention_list("woocommerce", entry))
+    # Stripe holds invoices, payments and customers as records, and its balance moves under
+    # their own heading with their total; none of them is called an order.
+    move = {"id": "txn_1", "label": "topup 9.00 USD 2026-03-05", "reason": "Record it", "signature": "txn_1",
+            "move": {"id": "txn_1", "currency": "usd", "net": 900}}
+    stripe = to_xml(_attention_list("stripe", [{"id": "in_1", "label": "INV-1", "reason": "Fix it"}, move]))
+    records, moves = stripe.index("Records needing attention"), stripe.index("Stripe balance moves needing attention")
+    assert "Orders" not in stripe and records < stripe.index("INV-1") < moves < stripe.index("topup 9.00")
+    assert "totalling 9.00 USD" in stripe[moves:]
+    only = to_xml(_attention_list("stripe", [move]))
+    assert "Records needing attention" not in only and only.count('id="stripe-unrecorded-totals"') == 1
     from types import SimpleNamespace
     from datetime import datetime, timezone
     run = SimpleNamespace(finished_at=datetime.now(timezone.utc), status="success",
