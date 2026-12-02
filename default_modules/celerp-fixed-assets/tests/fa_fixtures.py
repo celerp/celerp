@@ -264,3 +264,42 @@ async def start_demo(client, session, currency: str | None = None) -> FA:
     suggested = (await fa.ok(await fa.get("/setup")))["first_period"]["suggested"]
     await fa.ok(await fa.patch("/settings", {"first_managed_period": suggested}))
     return fa
+
+
+async def assert_contributions_resolve(session, company_id) -> int:
+    """Every fixed-asset contribution names the journal line as it was persisted: the line it
+    points at (followed through Change fund's reposts) exists, carries the asset's fund and at
+    least the contributed amount, and, on a journal the module posts itself, lies on a cost or
+    accumulated depreciation account of an asset class, never an expense or offset leg.
+    Returns how many contributions were checked."""
+    from celerp.models.projections import Projection
+    from celerp.services.auto_je import current_entry
+    from celerp.services.money import to_decimal
+
+    session.expire_all()
+    rows = {r.entity_id: r for r in (await session.execute(select(Projection).where(
+        Projection.company_id == company_id,
+        Projection.entity_type.in_(("fa_asset", "fa_class", "fa_movement", "journal_entry"))))).scalars()}
+    carrying = {(r.state or {}).get(k) for r in rows.values() if r.entity_type == "fa_class"
+                for k in ("asset_account", "accumulated_depreciation_account")} - {None}
+    wrong, checked = [], 0
+    for mv in (r for r in rows.values() if r.entity_type == "fa_movement"):
+        asset = (rows.get((mv.state or {}).get("asset_id")) or Projection(state={})).state or {}
+        for c in (mv.state or {}).get("contributions") or []:
+            if not c.get("journal_id"):
+                continue
+            je = rows.get(await current_entry(session, company_id, c["journal_id"]))
+            if je is None or (je.state or {}).get("status") != "posted":
+                continue
+            checked += 1
+            entries = je.state.get("entries") or []
+            i = int(c["line_index"])
+            line = entries[i] if 0 <= i < len(entries) else None
+            held = max(to_decimal(line.get(s) or 0) for s in ("debit", "credit")) if line else None
+            own = je.entity_id.startswith("je:mod:celerp-fixed-assets:")
+            if (line is None or held < abs(to_decimal(c.get("amount") or 0))
+                    or (asset.get("fund_id") and line.get("fund_id") != asset["fund_id"])
+                    or (own and line.get("account") not in carrying)):
+                wrong.append((mv.entity_id, c, line))
+    assert not wrong, f"contributions that do not name their persisted line: {wrong}"
+    return checked
