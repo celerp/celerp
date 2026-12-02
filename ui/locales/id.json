@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "Ditagih oleh Stripe",
   "subscriptions.billed_by_stripe_until": "Ditagih oleh Stripe hingga {date}, kemudian oleh Celerp",
   "subscriptions.stripe_bills_until": "Stripe menagih hingga",
+  "subscriptions.stripe_billed_until": "Stripe menagih sampai",
   "subscriptions.btn_bill_from_celerp": "Alihkan penagihan ke Celerp",
   "subscriptions.btn_keep_billing_in_stripe": "Tetap lakukan penagihan di Stripe",
   "subscriptions.takeover_preview": "Celerp mulai menagih pada {date}. Stripe berhenti memperpanjang langganan ini setelah periode saat ini berakhir.",

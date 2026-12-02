@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "Stripe xuất hóa đơn",
   "subscriptions.billed_by_stripe_until": "Stripe xuất hóa đơn đến {date}, sau đó Celerp xuất hóa đơn",
   "subscriptions.stripe_bills_until": "Stripe xuất hóa đơn đến",
+  "subscriptions.stripe_billed_until": "Stripe đã xuất hóa đơn đến",
   "subscriptions.btn_bill_from_celerp": "Chuyển sang xuất hóa đơn bằng Celerp",
   "subscriptions.btn_keep_billing_in_stripe": "Tiếp tục xuất hóa đơn qua Stripe",
   "subscriptions.takeover_preview": "Celerp bắt đầu xuất hóa đơn vào {date}. Stripe ngừng gia hạn gói đăng ký này khi kỳ hiện tại kết thúc.",

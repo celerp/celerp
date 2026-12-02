@@ -120,11 +120,20 @@ async def _refuse(session, company, proj: Projection, owner: str, mode: str | No
             raise refused
         await session.refresh(proj)
         return
+    if (refused := await hand_back_refusal(session, company_id, state)) is not None:
+        raise refused
+
+
+async def hand_back_refusal(session, company_id, state: dict) -> HTTPException | None:
+    """Why billing cannot go back to Stripe now (the 409 to raise), or None when it can: only
+    before ``stripe_until`` and while Celerp holds no bill in a period from it. Every door
+    that offers a hand-back (the confirm, its preview, a sync notice) asks here."""
     until = state.get("stripe_until")
     if not until or date.fromisoformat(str(until)) <= await company_today(session, company_id):
-        raise HTTPException(status_code=409, detail=t("subscriptions.err_hand_back_closed"))
+        return HTTPException(status_code=409, detail=t("subscriptions.err_hand_back_closed"))
     if await _celerp_bill_in_stripe_period(session, company_id, state):
-        raise HTTPException(status_code=409, detail=t("subscriptions.err_celerp_billed_stripe_period"))
+        return HTTPException(status_code=409, detail=t("subscriptions.err_celerp_billed_stripe_period"))
+    return None
 
 
 async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None) -> dict:

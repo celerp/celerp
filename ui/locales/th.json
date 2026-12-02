@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "เรียกเก็บเงินโดย Stripe",
   "subscriptions.billed_by_stripe_until": "Stripe เรียกเก็บเงินจนถึง {date} หลังจากนั้น Celerp จะเรียกเก็บเงิน",
   "subscriptions.stripe_bills_until": "Stripe เรียกเก็บเงินจนถึง",
+  "subscriptions.stripe_billed_until": "Stripe เรียกเก็บเงินถึง",
   "subscriptions.btn_bill_from_celerp": "เปลี่ยนให้ Celerp เรียกเก็บเงินแทน",
   "subscriptions.btn_keep_billing_in_stripe": "ให้ Stripe เรียกเก็บเงินต่อไป",
   "subscriptions.takeover_preview": "Celerp เริ่มเรียกเก็บเงินวันที่ {date} และ Stripe จะหยุดต่ออายุการสมัครสมาชิกนี้เมื่อรอบปัจจุบันสิ้นสุดลง",

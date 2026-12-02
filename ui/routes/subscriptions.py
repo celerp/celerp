@@ -252,6 +252,9 @@ register_fields({
     # Taking billing over names the day Stripe stops; handing it back drops the day.
     "stripe_until": ("subscriptions.stripe_bills_until",
                      lambda c: change_text(t("subscriptions.stripe_bills_until"), c.get("old"), c.get("new"))),
+    # Stripe billed past that day and then stopped: the day it stopped, recorded once by the sync.
+    "stripe_ended": ("subscriptions.stripe_billed_until",
+                     lambda c: change_text(t("subscriptions.stripe_billed_until"), c.get("old"), c.get("new"))),
     "resume_restarts": None,
     "released_bills": None,
 })

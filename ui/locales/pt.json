@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "Faturado pelo Stripe",
   "subscriptions.billed_by_stripe_until": "Faturado pelo Stripe até {date}; depois, pelo Celerp",
   "subscriptions.stripe_bills_until": "O Stripe fatura até",
+  "subscriptions.stripe_billed_until": "O Stripe faturou até",
   "subscriptions.btn_bill_from_celerp": "Faturar pelo Celerp em vez disso",
   "subscriptions.btn_keep_billing_in_stripe": "Manter o faturamento no Stripe",
   "subscriptions.takeover_preview": "O Celerp começa a faturar em {date}. O Stripe deixa de renovar esta assinatura ao final do período atual.",

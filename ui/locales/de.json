@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "Rechnungsstellung durch Stripe",
   "subscriptions.billed_by_stripe_until": "Rechnungsstellung durch Stripe bis {date}, danach durch Celerp",
   "subscriptions.stripe_bills_until": "Stripe rechnet ab bis",
+  "subscriptions.stripe_billed_until": "Stripe hat abgerechnet bis",
   "subscriptions.btn_bill_from_celerp": "Stattdessen über Celerp abrechnen",
   "subscriptions.btn_keep_billing_in_stripe": "Abrechnung bei Stripe belassen",
   "subscriptions.takeover_preview": "Celerp beginnt die Abrechnung am {date}. Stripe verlängert dieses Abonnement nach Ablauf des aktuellen Zeitraums nicht mehr.",

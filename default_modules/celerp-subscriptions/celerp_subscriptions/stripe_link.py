@@ -4,8 +4,8 @@
 agreement keyed by its ``stripe_subscription_id``; while Stripe bills it, its status and an
 end-of-period cancel follow Stripe, and every Stripe invoice of it is placed on the period it
 bills (anything that fits no open period waits in history review). Once Celerp takes the
-billing over (``stripe_until``), nothing of Stripe's is followed again; a Stripe end before
-that day is only a notice. Every agreement change goes through write_agreement."""
+billing over (``stripe_until``), nothing of Stripe's is followed again; who bills it on which
+day is only a notice (overlap). Every agreement change goes through write_agreement."""
 from __future__ import annotations
 
 import uuid
@@ -109,9 +109,10 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             company = await locked_company(session, cid)
             existing = await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, with_for_update=True)
             tz = await company_timezone(session, cid)
-            ends = _ends(sub, tz, await company_today(session, cid))
+            today = await company_today(session, cid)
+            ends = _ends(sub, tz, today)
             if existing is not None:
-                outcome, notice = await _follow(session, cid, existing, sub, ends)
+                outcome, notice = await _follow(session, cid, existing, sub, ends, today)
                 await session.commit()
                 return outcome, notice
             code = _stripe_currency(sub, "subscription")
@@ -132,30 +133,74 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                              idempotency_key=idem_key)
             await session.flush()
             row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
-            _, notice = await _follow(session, cid, row, sub, ends)
+            _, notice = await _follow(session, cid, row, sub, ends, today)
             await place_stripe_invoices(session, cid, entity_id)
             await session.commit()
             return "created", notice
 
 
-async def _follow(session, cid, row, sub: dict, ends: date | None) -> tuple[str, str | None]:
+def overlap(until: date, ends: date | None, today: date) -> str:
+    """Who bills an agreement Celerp bills from ``until`` while Stripe's billing of it stops on
+    ``ends`` (None while it runs on), as read on ``today``: "clean" (Stripe stops on that day),
+    "gap" (Stripe stops before it: nobody bills between), "ahead" (before that day, Stripe would
+    bill past it), "both" (from that day on, Stripe still bills too) or "ended" (Stripe billed
+    past that day and has stopped). Every notice about it is built from this one state."""
+    if ends == until:
+        return "clean"
+    if ends is not None and ends < until:
+        return "gap"
+    if ends is not None and ends <= today:
+        return "ended"
+    return "ahead" if today < until else "both"
+
+
+async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> tuple[str, str | None]:
+    """The sync's notice for an agreement Celerp took over (``stripe_until``), from its overlap
+    state, naming only steps that work in it: Keep billing in Stripe while the hand-back is
+    admitted (takeover.hand_back_refusal), and the Stripe change that leaves one side billing.
+    Stripe having billed past the day and stopped is recorded once as ``stripe_ended`` and said
+    with that write only. Returns (outcome, notice)."""
+    from celerp_subscriptions.takeover import hand_back_refusal
+
+    state = row.state
+    label = state.get("ref_id") or row.entity_id
+    until = date.fromisoformat(str(state["stripe_until"]))
+    match overlap(until, ends, today):
+        case "clean":
+            return "noop", None
+        case "gap":
+            return "noop", (f"Stripe's billing of agreement {label} ends on {ends}, before Celerp bills it from "
+                            f"{until}, so nobody bills it between those days.")
+        case "ended":
+            before = row.version
+            await write_agreement(session, cid, row.entity_id, {"stripe_ended": ends.isoformat()}, None)
+            await session.flush()
+            await session.refresh(row)
+            if row.version == before:
+                return "noop", None
+            return "updated", (f"Stripe billed agreement {label} from {until} to {ends}, while Celerp billed it "
+                               f"from {until}. Check for a double charge in that time.")
+        case "ahead":
+            said = f"Stripe bills agreement {label} after {until}, the day Celerp bills it from, so both would bill it."
+            stripe_step = f"set the subscription to end on {until} in Stripe"
+        case _:
+            said = f"Stripe has billed agreement {label} since {until}, the day Celerp bills it from, so both bill it."
+            stripe_step = "cancel the subscription in Stripe, then check for a double charge"
+    steps = ["use Keep billing in Stripe"] if await hand_back_refusal(session, cid, state) is None else []
+    step = ", or ".join([*steps, stripe_step])
+    return "noop", f"{said} To have one side bill it, {step}."
+
+
+async def _follow(session, cid, row, sub: dict, ends: date | None, today: date) -> tuple[str, str | None]:
     """Keep an imported agreement in step with its Stripe subscription while Stripe bills it:
     its status, and the last period a Stripe end keeps, with a notice (a cancel inside a period
-    keeps the period holding it; one at a period's end names the day nothing bills from). Once Celerp
-    bills it from ``stripe_until``, only a notice when Stripe does not end on that day: an end before
-    it (nobody bills between), or a later end or none (Stripe and Celerp both bill after it, as when a
-    hand-back's answer was lost or Stripe's end was removed in Stripe). Returns (outcome, notice)."""
+    keeps the period holding it; one at a period's end names the day nothing bills from). Once
+    Celerp bills it from ``stripe_until``, only the notice of who bills it (_overlap_notice).
+    Returns (outcome, notice)."""
     state = row.state or {}
     label = state.get("ref_id") or row.entity_id
-    if until := state.get("stripe_until"):
-        if ends is not None and ends.isoformat() < str(until):
-            return "noop", (f"Stripe stopped billing agreement {label} on {ends.isoformat()}, before Celerp "
-                            f"takes the billing over on {until}. Nothing was changed.")
-        if ends is None or ends.isoformat() > str(until):
-            return "noop", (f"Stripe keeps billing agreement {label} after {until}, the day Celerp takes the "
-                            f"billing over, so both would bill it. Hand billing back to Stripe, or set the "
-                            f"subscription to end at its period end in Stripe.")
-        return "noop", None
+    if state.get("stripe_until"):
+        return await _overlap_notice(session, cid, row, ends, today)
     schedule = Schedule.from_state(state)
     last, notice = None, None
     if ends is not None and sub.get("status") != "canceled":

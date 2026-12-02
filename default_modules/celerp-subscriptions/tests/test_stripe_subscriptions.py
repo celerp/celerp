@@ -807,7 +807,7 @@ async def test_a_lost_answer_leaves_one_side_billing_or_lists_it(stripe_company,
         elif way == "take_over":
             assert stripe_ends and any("Bill from Celerp instead" in a for a in listed), listed
         else:
-            assert not stripe_ends and any("Stripe keeps billing agreement" in a and "both would bill it" in a
+            assert not stripe_ends and any("Stripe bills agreement" in a and "both would bill it" in a
                                            for a in listed), listed
 
 
@@ -819,12 +819,12 @@ async def test_stripe_billing_resumed_in_stripe_after_a_takeover_is_listed(strip
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
     assert (await _take_over(co, eid)).status_code == 200
-    assert not [a for a in (await sync(co, "subscriptions")).attention if "Stripe keeps billing" in str(a)]
+    assert not [a for a in (await sync(co, "subscriptions")).attention if "both would bill it" in str(a)]
     co.relay.change("customer.subscription.updated", {**co.relay.objects["sub_1"], "cancel_at_period_end": False})
     result = await sync(co, "subscriptions")
     ag = await agreement_of(co, "sub_1")
     assert ag["stripe_until"] == "2026-04-01"
-    assert any(f"Stripe keeps billing agreement {ag['ref_id']} after 2026-04-01" in str(a)
+    assert any(f"Stripe bills agreement {ag['ref_id']} after 2026-04-01" in str(a)
                for a in result.attention), reasons(result)
 
 

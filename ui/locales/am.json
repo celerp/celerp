@@ -7238,6 +7238,7 @@
   "subscriptions.billed_by_stripe": "በStripe የሚከናወን የክፍያ ጥያቄ",
   "subscriptions.billed_by_stripe_until": "እስከ {date} በStripe፣ ከዚያ በኋላ በCelerp ክፍያ ይጠየቃል",
   "subscriptions.stripe_bills_until": "Stripe እስከዚህ ቀን ክፍያ ይጠይቃል",
+  "subscriptions.stripe_billed_until": "Stripe ክፍያ የጠየቀው እስከ",
   "subscriptions.btn_bill_from_celerp": "በምትኩ በCelerp ክፍያ ይጠይቁ",
   "subscriptions.btn_keep_billing_in_stripe": "የክፍያ ጥያቄን በStripe ይቀጥሉ",
   "subscriptions.takeover_preview": "Celerp በ{date} ክፍያ መጠየቅ ይጀምራል። Stripe አሁን ያለው ጊዜ ሲያበቃ ይህን የደንበኝነት ምዝገባ ማደሱን ያቆማል።",
