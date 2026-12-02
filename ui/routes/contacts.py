@@ -31,7 +31,7 @@ from ui.components.currency import currency_combobox_td
 from ui.components.phone import phone_input_td, phone_head_items as _phone_head_items
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services.permissions import role_has_permission
-from ui.i18n import t, get_lang
+from ui.i18n import t, get_lang, lang_label, language_options
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
 from ui.components.table import editable_cell
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 _PER_PAGE = 50
 _ADDRESS_FORM_FIELDS = ("address_type", "line1", "line2", "city", "state", "postal_code", "country", "subdivision", "attn")
-_EDITABLE = {"name", "company_name", "website", "currency", "phone", "email", "billing_address", "shipping_address", "credit_limit", "payment_terms", "contact_type", "price_list"}
+_EDITABLE = {"name", "company_name", "website", "currency", "phone", "email", "billing_address", "shipping_address", "credit_limit", "payment_terms", "contact_type", "price_list", "document_language"}
 
 # Contact table schemas - built from a shared base to stay DRY.
 # Only show_in_table differs: customers surface credit_limit; vendors surface payment_terms.
@@ -99,6 +99,8 @@ def _contact_display_cell(contact_id: str, field: str, value, *, read_only: bool
         display = format_value(value, "badge", domain="contact_type")
     elif field == "price_list":
         display = str(value) if value and str(value).strip() else t("contacts.company_default")
+    elif field == "document_language":
+        display = lang_label(value) if value else t("contacts.company_default")
     else:
         display = str(value) if value and str(value).strip() else EMPTY
     if read_only:
@@ -254,10 +256,11 @@ def _contact_info_card(
 
 
 def _settings_card(c: dict, *, read_only: bool = False) -> FT:
-    """Right-column settings: price list, payment terms, credit limit."""
+    """Right-column settings: price list, payment terms, credit limit, document language."""
     cid = c.get("entity_id") or c.get("id") or ""
     fields = [
         ("price_list", t("th.price_list")), ("payment_terms", t("label.payment_terms")), ("credit_limit", t("th.credit_limit")),
+        ("document_language", t("label.document_language")),
     ]
     return Div(
         H3(t("page.settings"), cls="section-title"),
@@ -2015,6 +2018,17 @@ def setup_routes(app):
                 cls="cell-input cell-input--select", autofocus=True,
                 onkeydown=_esc_js,
             )
+        elif field == "document_language":
+            # Empty is the company's document language.
+            return Td(
+                searchable_select(
+                    "value", [("", t("contacts.company_default")), *language_options()], value=val,
+                    aria_label=t("label.document_language"), autofocus=True,
+                    hx_patch=f"/contacts/{contact_id}/field/{field}",
+                    hx_target="closest td", hx_swap="outerHTML", hx_trigger="change",
+                ),
+                cls="cell cell--editing",
+            )
         elif field == "payment_terms":
             try:
                 terms = await api.get_payment_terms(token)
@@ -2084,7 +2098,8 @@ def setup_routes(app):
         # A withdrawn currency the contact already has may be saved unchanged; the API refuses moving to one.
         if field == "currency" and value and value not in KNOWN_CURRENCY_CODES:
             return P(t("contacts.invalid_currency", code=value), cls="cell-error")
-        data = {field: float(value) if field == "credit_limit" and value else value}
+        data = {field: float(value) if field == "credit_limit" and value
+                else (value or None) if field == "document_language" else value}
         try:
             await api.patch_contact(token, contact_id, data)
         except APIError as e:

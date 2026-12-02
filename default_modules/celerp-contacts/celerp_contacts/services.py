@@ -14,6 +14,7 @@ from celerp.importers.results import ImportOutcome, failure_reason, record_refus
 from celerp.models.projections import Projection
 from celerp.accounting_roles import catalog_refusal
 from celerp.localization.identity import checked_rows, legacy_identity_row
+from celerp.localization.language import require_document_language
 from celerp.services.account_roles import current_settings
 from celerp.services.currencies import require_currency_code, require_email, require_phone
 from celerp.services.peer_import import SourceRevision
@@ -22,7 +23,7 @@ CONTACT_CREATED = "crm.contact.created"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
     "billing_address", "shipping_address", "tax_ids", "contact_type",
-    "price_list", "payment_terms", "credit_limit", "attributes", "tags",
+    "price_list", "payment_terms", "credit_limit", "attributes", "tags", "document_language",
 })
 
 
@@ -32,7 +33,7 @@ def require_contact_write_fields(values: dict) -> None:
 
 
 _NULLABLE_CONTACT_FIELDS = frozenset({
-    "company_name", "email", "phone", "billing_address", "shipping_address", "currency",
+    "company_name", "email", "phone", "billing_address", "shipping_address", "currency", "document_language",
 })
 
 
@@ -49,7 +50,7 @@ class CRMImportRecord(BaseModel):
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
     """Refuse (422) a contact write breaking the rules every contact keeps, whichever door
     it comes through: a name that is not blank, a supported currency, a phone with enough
-    digits and one email address. ``values`` are the fields the write sets; ``current`` is
+    digits, one email address and a document language the app has. ``values`` are the fields the write sets; ``current`` is
     the contact as it stands, None for a new one. A currency the contact already holds is
     kept even where ISO 4217 has since withdrawn it."""
     if (current is None or "name" in values) and not str(values.get("name") or "").strip():
@@ -58,6 +59,7 @@ def require_contact_fields(values: dict, current: dict | None = None) -> None:
         require_currency_code(values.get("currency"))
     require_phone(values.get("phone"))
     require_email(values.get("email"))
+    require_document_language(values.get("document_language"))
 
 
 def imported_tax_ids(data: dict, settings: dict) -> tuple[dict, list[dict]]:

@@ -122,11 +122,14 @@ def _apply_list_totals(current: dict, data: dict) -> dict:
 UNISSUED_STATUSES = frozenset({"draft", "void"})
 
 
-def _copy_customs_snapshot(current: dict, data: dict) -> None:
-    """An Issue that saved its lines with their items (celerp-docs ``customs_snapshot``) replaces
-    the lines; an event from before that keeps the lines it had, read from the items as they are now."""
+def _copy_issue_snapshot(current: dict, data: dict) -> None:
+    """What an Issue saved: lines saved with their items (celerp-docs ``customs_snapshot``) replace
+    the lines, and the document language it was issued in is kept. An event from before either
+    keeps the lines it had, read from the items as they are now, and reads its language live."""
     if "line_items" in data:
         current.update({k: data[k] for k in ("line_items", "customs_saved")})
+    if data.get("document_language"):
+        current["document_language"] = data["document_language"]
 
 
 def _left_of(payment: dict) -> Decimal:
@@ -269,11 +272,11 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current["doc_number"] = data["ref_id"]
         if data.get("source_proforma_ref"):
             current["source_proforma_ref"] = data["source_proforma_ref"]
-        _copy_customs_snapshot(current, data)
+        _copy_issue_snapshot(current, data)
     elif event_type == "doc.converted_to_bill":
         current["status"] = "awaiting_payment"
         current["finalized"] = True  # a converted bill is issued
-        _copy_customs_snapshot(current, data)
+        _copy_issue_snapshot(current, data)
         if data.get("ref_id"):
             current["ref_id"] = data["ref_id"]
             current["doc_number"] = data["ref_id"]

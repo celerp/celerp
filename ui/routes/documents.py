@@ -8359,9 +8359,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             contact_email = doc.get("contact_email") or ""
             doc_number = doc.get("ref_id") or doc.get("doc_number") or ""
             company_name = doc.get("company_name") or t("documents.your_company")
-            _type_label_send = doc_type_label(doc_type)
-            default_subject = t("documents.email_subject", type=_type_label_send, number=doc_number, company=company_name) if doc_number else ""
-            default_body = t("documents.email_body", type=_type_label_send, number=doc_number) if doc_number else ""
+            # Worded as the email goes out: in the document language, not the reader's.
+            _lang = doc.get("document_language")
+            _type_label_send = doc_type_label(doc_type, lang=_lang)
+            default_subject = t("documents.email_subject", lang=_lang, type=_type_label_send, number=doc_number, company=company_name) if doc_number else ""
+            default_body = t("documents.email_body", lang=_lang, type=_type_label_send, number=doc_number) if doc_number else ""
             modal_id = f"send-modal-{entity_id.replace(':', '-')}"
             action_btns_left.append(
                 Button(t("btn.send"), type="button",

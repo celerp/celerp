@@ -36,7 +36,7 @@ from ui.security import not_permitted_redirect, owner_refusal
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
 from celerp.services.pricing import ROUNDING_CHOICES
-from ui.i18n import category_label, get_lang, refusal_text, t, tier_label
+from ui.i18n import category_label, get_lang, lang_label, language_options, refusal_text, t, tier_label
 from ui.routes.documents import _action_error
 from ui.routes.reports import _company_today
 from ui.routes.setup import business_type_label, business_type_options
@@ -1113,6 +1113,17 @@ def setup_routes(app):
                 cls="cell cell--editing",
             )
 
+        if field == "document_language":
+            return Td(
+                searchable_select(
+                    "value", language_options(), value=val,
+                    aria_label=t("label.document_language"), autofocus=True,
+                    hx_patch=f"/settings/company/{field}",
+                    hx_target="closest td", hx_swap="outerHTML", hx_trigger="change",
+                ),
+                cls="cell cell--editing",
+            )
+
         if field == "vertical":
             # Searchable combobox: the preset catalog can exceed ten entries.
             return Td(
@@ -1239,7 +1250,8 @@ def setup_routes(app):
                                                  persist=restart or bool(changes)))
 
         try:
-            await api.patch_company(token, {field: value})
+            # No document language is English: the empty choice clears the setting.
+            await api.patch_company(token, {field: (value or None) if field == "document_language" else value})
             company = await api.get_company(token)
         except APIError as e:
             return P(str(e.detail), cls="cell-error")
@@ -3025,6 +3037,8 @@ def _company_display_cell(field: str, value) -> FT:
         display = business_type_label(raw) or EMPTY
     elif field == "country":
         display = country_name(raw) if raw else t("setup.country_other")
+    elif field == "document_language" and raw:
+        display = lang_label(raw)
     else:
         display = raw or EMPTY
     return Td(
@@ -3360,14 +3374,15 @@ def _password_form(error: str = "", success: str = "", lang: str = "en") -> FT:
 
 def _company_settings_card(company: dict, lang: str = "en", can_change_business_type: bool = False) -> FT:
     """The company's regional settings (Country / Currency / Timezone / Fiscal Year Start / Opening
-    balances as at), plus Business Type for roles allowed to change it, edited inline via the existing
+    balances as at, Document language), plus Business Type for roles allowed to change it, edited inline via the existing
     /settings/company/{field} routes. Sits to the right of the Contact Info card on Company Details, mirroring the customer/vendor settings card.
-    Language is omitted - it is set from the header language switcher, so duplicating it here would be
-    cruft."""
+    The interface language is omitted - it is set from the header language switcher; Document language
+    is the one documents print and are emailed in when the contact has none."""
     fields = [
         ("country", t("label.country", lang)),
         ("currency", t("label.currency", lang)),
         ("timezone", t("label.timezone", lang)),
+        ("document_language", t("label.document_language", lang)),
         ("fiscal_year_start", t("label.fiscal_year_start", lang)),
         ("opening_balance_date", t("label.opening_balance_date", lang)),
     ]

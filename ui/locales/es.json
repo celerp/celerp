@@ -9539,5 +9539,14 @@
   "pack_field.err_number": "{label} should be a number",
   "pack_field.err_pattern": "{label} is not in the format this country uses",
   "hs_code.err_digits": "The {label} should have {digits} digits",
-  "pack_field.section_title": "Country fields"
+  "pack_field.section_title": "Country fields",
+  "document_language.err_unknown": "Celerp has no language {value}. Pick a language from the list.",
+  "documents.email_amount_due": "Amount due",
+  "documents.email_pay": "Pay {amount}",
+  "documents.email_view": "View {type}",
+  "documents.email_pay_online": "Pay online",
+  "documents.email_view_online": "View it online",
+  "label.document_language": "Document language",
+  "documents.email_greeting": "Hola, {name}:",
+  "documents.email_greeting_anon": "Hola:"
 }

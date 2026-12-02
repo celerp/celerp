@@ -46,6 +46,7 @@ from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_l
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp.localization.identity import document_day
+from celerp.localization.language import document_language
 from celerp.localization.pack_fields import pack_field_messages
 from celerp.localization.subdivision import line_tax_component
 from celerp.localization.taxcodes import LineTaxEntry, LineTaxSnapshot
@@ -809,6 +810,12 @@ def _assert_contacts_unchanged(named: dict[str, str], rows) -> None:
                 status_code=409,
                 detail=t("documents.err_contact_changed_copy"),
             )
+
+
+async def _doc_contact_state(session: AsyncSession, company_id, state: dict) -> dict:
+    """The state of the contact ``state`` names, empty when it names none or no contact."""
+    row = await session.get(Projection, (company_id, state["contact_id"])) if state.get("contact_id") else None
+    return (row.state or {}) if row is not None and row.entity_type == "contact" else {}
 
 
 async def _lock_contact_reference(session: AsyncSession, company_id, contact_id: str) -> Projection | None:
@@ -1962,8 +1969,11 @@ async def _memo_fixed_taken(session: AsyncSession, company_id, entity_id: str, s
 async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id)
     doc = shown_state(row.state) | {"id": row.entity_id, "version": row.version}
+    settings = await current_settings(session, company_id)
     if attributes := doc.get("attributes"):
-        doc["field_messages"] = pack_field_messages("document", attributes, await current_settings(session, company_id))
+        doc["field_messages"] = pack_field_messages("document", attributes, settings)
+    # The language it prints and is emailed in: kept from Issue, read live on a draft.
+    doc["document_language"] = document_language(doc, await _doc_contact_state(session, company_id, doc), settings)
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
@@ -2761,16 +2771,18 @@ async def doc_email(session: AsyncSession, company_id, entity_id: str, state: di
     pay_url = (await send_pay_url(session, company_id, entity_id)
                if doc_type in ("invoice", "proforma") and amount_due > 0 else None)
     doc_number = state.get("ref_id") or entity_id.split(":")[-1][:8].upper()
-    type_label = doc_type_label(doc_type or "document")
     company_row = await session.get(Company, company_id)
+    lang = document_language(state, await _doc_contact_state(session, company_id, state),
+                             (company_row.settings or {}) if company_row else {})
+    type_label = doc_type_label(doc_type or "document", lang=lang)
     sender_name = company_row.name if company_row else "Your supplier"
     body_html, body_text = compose_doc_email(
-        doc_type_label=type_label, doc_number=doc_number, sender_name=sender_name,
-        contact_name=state.get("contact_name") or "there", total=state.get("total", 0),
-        currency=state.get("currency", "USD"), message=message, view_url=view_url, pay_url=pay_url,
-        amount_due=amount_due,
+        doc_type_label=type_label, doc_number=doc_number, contact_name=state.get("contact_name"),
+        total=state.get("total", 0), currency=state.get("currency", "USD"), message=message,
+        view_url=view_url, pay_url=pay_url, amount_due=amount_due, lang=lang,
     )
-    return {"to": sent_to, "subject": (subject or "").strip() or f"{type_label} #{doc_number} from {sender_name}",
+    return {"to": sent_to, "subject": (subject or "").strip() or t(
+                "documents.email_subject", lang=lang, type=type_label, number=doc_number, company=sender_name),
             "body_html": body_html, "body_text": body_text,
             "reply_to": await _sender_reply_to(session, company_id, user),
             "from_name": sender_name, "cc": cc, "bcc": bcc}
@@ -3090,8 +3102,10 @@ async def finalize_document(
         _has_stock = any(auto_je.bill_line_kind(li) == "stock" for li in _line_items)
         if not _has_stock:
             finalize_data["skip_receiving"] = True
-    # Every issued document keeps its lines' item codes as they are at Issue.
+    # Every issued document keeps its lines' item codes as they are at Issue, and its language.
     finalize_data.update(await customs_snapshot(session, company_id, lines))
+    finalize_data["document_language"] = document_language(
+        _initial_doc_state, await _doc_contact_state(session, company_id, _initial_doc_state), settings)
 
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type=event_type,
@@ -9451,7 +9465,9 @@ async def get_list(
     row = await _get_list(session, company_id, entity_id)
     state = await _fill_list_issue_date(session, company_id, entity_id, row.state)
     return shown_state(state) | {"id": row.entity_id, "version": row.version,
-                    "line_holds": await _line_holds(session, company_id, entity_id)}
+                    "line_holds": await _line_holds(session, company_id, entity_id),
+                    "document_language": document_language(state, await _doc_contact_state(session, company_id, state),
+                                                           await current_settings(session, company_id))}
 
 
 _PAGE_LIMIT_MAX = 100
@@ -15492,17 +15508,19 @@ async def send_list(
         ref = row.state.get("ref_id") or entity_id.split(":")[-1]
         company_row = await session.get(Company, company_id)
         sender = company_row.name if company_row else "Your supplier"
-        contact = row.state.get("contact_name") or "there"
-        subject = (payload.subject or "").strip() or f"Quotation #{ref} from {sender}"
+        lang = document_language(row.state, await _doc_contact_state(session, company_id, row.state),
+                                 (company_row.settings or {}) if company_row else {})
+        label = doc_type_label("list", lang=lang)
+        subject = (payload.subject or "").strip() or t(
+            "documents.email_subject", lang=lang, type=label, number=ref, company=sender)
         html, text = compose_doc_email(
-            doc_type_label="Quotation", doc_number=ref, sender_name=sender,
-            contact_name=contact, total=row.state.get("total", 0),
-            currency=row.state.get("currency", "USD"),
-            message=payload.message, view_url=view_url,
+            doc_type_label=label, doc_number=ref, contact_name=row.state.get("contact_name"),
+            total=row.state.get("total", 0),
+            currency=row.state.get("currency", "USD"), message=payload.message, view_url=view_url, lang=lang,
         )
         reply_to = await _sender_reply_to(session, company_id, user)
         _email_with_receipt(
-            company_id, f"Quotation #{ref}", payload.sent_to, f"/lists/{entity_id}",
+            company_id, f"{doc_type_label('list')} #{ref}", payload.sent_to, f"/lists/{entity_id}",
             to=payload.sent_to, subject=subject, body_html=html, body_text=text,
             reply_to=reply_to, from_name=sender, cc=payload.cc or "", bcc=payload.bcc or "")
     return {"ok": True}

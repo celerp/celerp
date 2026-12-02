@@ -37,6 +37,8 @@ OWNERS: dict[str, str] = {
     "tax_ids": COMPANY_SETTINGS,
     # The country whose pack Update localization applies; saving it applies nothing.
     "country": COMPANY_SETTINGS,
+    # The language documents print and are emailed in when the contact has none (celerp.localization.language).
+    "document_language": COMPANY_SETTINGS,
     "reorder_alerts_enabled": COMPANY_SETTINGS,
     "reorder_alert_email": COMPANY_SETTINGS,
     # The order lots are picked in. Cost follows the lot that ships; nothing posted moves.

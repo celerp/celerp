@@ -54,6 +54,28 @@ async def test_document_language_default_and_override(client, session):
         assert r.status_code == 422 and "xx" in r.text, r.text
 
 
+async def test_document_language_pickers_on_company_and_contact_pages(client, session):
+    """Company Details and the contact page each offer the language as a click-to-edit picker; an
+    empty choice on the contact clears it back to the company's."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await _language_contact(client, auth, "Cliente", None)
+
+    editor = await ui(auth, "GET", "/settings/company/document_language/edit")
+    assert editor.status_code == 200 and 'value="es"' in editor.text, editor.text
+    saved = await ui(auth, "PATCH", "/settings/company/document_language", data={"value": "es"})
+    assert saved.status_code == 200 and "Español" in saved.text, saved.text
+    assert await _issued_language(client, auth, cid) == "es"
+
+    editor = await ui(auth, "GET", f"/contacts/{cid}/field/document_language/edit")
+    assert editor.status_code == 200 and 'value="fr"' in editor.text, editor.text
+    saved = await ui(auth, "PATCH", f"/contacts/{cid}/field/document_language", data={"value": "fr"})
+    assert saved.status_code == 200 and "Français" in saved.text, saved.text
+    assert await _issued_language(client, auth, cid) == "fr"
+    cleared = await ui(auth, "PATCH", f"/contacts/{cid}/field/document_language", data={"value": ""})
+    assert cleared.status_code == 200 and t("contacts.company_default") in cleared.text, cleared.text
+    assert await _issued_language(client, auth, cid) == "es"
+
+
 async def test_document_language_frozen_on_issue(client, session):
     auth = await zz_company(client, session, "zzES", "EUR")
     cid = await _language_contact(client, auth, "Cliente", "es")

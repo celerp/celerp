@@ -26,6 +26,7 @@ from celerp.events.engine import emit_event
 from celerp.importers.results import BatchImportResult, record_refused, row_flag, row_n, row_refusal
 from celerp.localization import COUNTRY_CODE
 from celerp.localization.identity import checked_rows, identity_messages, refuse_stale
+from celerp.localization.language import require_document_language
 from celerp.localization.subdivision import check_subdivision, line_tax_component
 from celerp.localization.taxcodes import TaxCategory, TaxCode, TaxListRefused, TaxVersion, list_fingerprint
 from celerp.models.company import Company, Location, User
@@ -564,6 +565,8 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
             except Refused as exc:
                 raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
         require_phone(values.get("phone"))
+        if "document_language" in values:
+            require_document_language(values["document_language"])
         if "country" in values:
             # Saving the country applies nothing: Update localization applies its pack.
             if refusal := country_refusal(values["country"]):

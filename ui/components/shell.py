@@ -14,7 +14,7 @@ from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
 from ui.config import COOKIE_NAME, get_role
-from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
+from ui.i18n import t, get_lang, language_options, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
 from ui.components.icons import icon
@@ -2707,7 +2707,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             Span(icon("globe"), cls="lang-switcher__globe"),
             searchable_select(
                 "lang",
-                [(code, lang_label(code)) for code in available_langs()],
+                language_options(),
                 value=lang,
                 aria_label=t("label.language", lang),
             ),
