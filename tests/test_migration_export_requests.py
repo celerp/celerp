@@ -298,3 +298,10 @@ def test_the_key_is_kept_privately_and_swept_of_partial_writes(tmp_path, monkeyp
     assert sorted(p.name for p in folder.iterdir()) == [stored.name]
     files.forget_export_request_key(op)
     assert files.export_request_key(op) is None
+
+
+def test_the_upload_limit_the_cloud_request_links_mirror():
+    """MAX_AGGREGATE_BYTES is authoritative; the cloud's export and move request links mirror it
+    as their per-file limit and pin the same number on their side."""
+    from celerp.services.migration_scan_store import MAX_AGGREGATE_BYTES
+    assert MAX_AGGREGATE_BYTES == 2 * 1024 ** 3
