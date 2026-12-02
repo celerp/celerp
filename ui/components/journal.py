@@ -221,7 +221,7 @@ def money_or_empty(val, currency: str | None) -> str:
     An attribute is not a posting: a row with no unit price has none to show, and
     saying so beats a blank cell that reads as one that failed to load.
     """
-    return fmt_money(val, currency) if val and to_decimal(val) else EMPTY
+    return fmt_money(val, currency) if val and to_decimal(val, tolerant=True) else EMPTY
 
 
 def fmt_exchange_rate(rate) -> str:
@@ -408,7 +408,7 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
     credit = to_decimal(row.get("credit"))
     fx_debit, fx_credit = fx_line_amounts(debit, credit, row)
     fx_currency = row.get("fx_currency")
-    qty = row.get("quantity")
+    qty = to_decimal(row.get("quantity"), tolerant=True)
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
@@ -416,7 +416,7 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip()),
         Td(row.get("memo", ""), cls="cell--muted"),
         Td(fx_currency or currency or EMPTY, cls="cell--mono"),
-        Td(f"{to_decimal(qty).normalize():f}" if qty else EMPTY, cls="cell--number"),
+        Td(f"{qty.normalize():f}" if qty else EMPTY, cls="cell--number"),
         Td(money_or_empty(row.get("unit_price"), fx_currency or currency), cls="cell--number"),
         Td(posting_money(debit, currency), cls="cell--number"),
         Td(posting_money(credit, currency), cls="cell--number"),
