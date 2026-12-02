@@ -1,0 +1,818 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Governed issuance: the pre-issue guard, frozen legal facts, an issued document refusing
+changes, the clearance branch through the scheduler (accepted, rejected, no answer, an outcome
+recorded by an admin), the operations list and record chain, a governed void with and without
+cancellation, a refusal reachable after clearance checked before it, and a gap-free series."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import re
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import func, select, text
+
+from l10n_b_support import patch_contact, ui, zz_company
+from l10n_c_support import FROM, data_dir, first_location, governed  # noqa: F401 (fixture)
+from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
+from tax_money_support import code, codes, contact, doc, get, line, ok, patch_doc, pay, post
+
+ISSUED = "Issued under a tax authority obligation"
+SENDING = "Sending to the tax authority; wait for its answer"
+SENDING_PAGE = "Sending to the tax authority"
+NOT_POSTED = "Accepted by the tax authority; not posted"
+FINALIZE_AGAIN = "Fix it, then Finalize again"
+
+
+@pytest.fixture(autouse=True)
+def _authority():
+    """The fixture authorities answer "accepted" unless a test scripts otherwise."""
+    if str(MODULES) not in sys.path:
+        sys.path.insert(0, str(MODULES))
+    import celerp_l10n_zzes.compliance as zzes
+    import celerp_l10n_zzph.compliance as zzph
+    for module in (zzph, zzes):
+        module.SCRIPT.clear()
+        module.CALLS.clear()
+    yield zzph
+    for module in (zzph, zzes):
+        module.SCRIPT.clear()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def _setup(client, session, country: str = "zzPH", **kwargs):
+    auth = await zz_company(client, session, country)
+    g = await governed(client, auth, country, **kwargs)
+    return auth, g, await first_location(client, auth)
+
+
+async def _draft(client, auth, loc: str, lines=None, doc_type: str = "invoice", **fields) -> str:
+    return await doc(client, auth, doc_type, lines or [line(100.0)], from_location_id=loc, **fields)
+
+
+async def _issue(client, auth, doc_id: str) -> str:
+    """Finalize a governed draft: the answer names the operation sending it."""
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    return r.json()["issuing"]
+
+
+async def _run(minutes: float = 0, base: datetime | None = None) -> int:
+    from celerp.compliance.scheduler import send_due
+    return await send_due((base or _now()) + timedelta(minutes=minutes))
+
+
+async def _issued(client, auth, loc: str, lines=None, **fields) -> str:
+    """A governed invoice the authority accepted."""
+    doc_id = await _draft(client, auth, loc, lines, **fields)
+    await _issue(client, auth, doc_id)
+    await _run()
+    assert (await get(client, auth, doc_id))["status"] != "draft"
+    return doc_id
+
+
+async def _entries(session, auth, doc_id: str) -> int:
+    from celerp.models.projections import Projection
+    return await session.scalar(select(func.count()).select_from(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{doc_id}:%")))
+
+
+async def _events(session, auth, entity_id: str, event_type: str | None = None) -> list:
+    from celerp.models.ledger import LedgerEntry
+    q = select(LedgerEntry).where(LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id)
+    if event_type:
+        q = q.where(LedgerEntry.event_type == event_type)
+    return list((await session.execute(q.order_by(LedgerEntry.id))).scalars().all())
+
+
+async def _op_state(session, op_id: str) -> str:
+    from celerp.compliance import operations
+    session.expire_all()
+    return await operations.state(session, op_id)
+
+
+async def _ops(session, doc_id: str) -> list:
+    from celerp.compliance import operations
+    session.expire_all()
+    return await operations.for_document(session, doc_id)
+
+
+async def _lock(client, auth, day: str | None):
+    r = await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": day})
+    assert r.status_code == 200, r.text
+
+
+def _refusal(r, reason: str) -> dict:
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["params"]["reason"] == reason, detail
+    assert detail["params"]["next_step"], detail
+    return detail
+
+
+def _seq(number: str) -> int:
+    return int(re.search(r"(\d+)\D*$", number).group(1))
+
+
+def _successor(number: str) -> str:
+    m = re.search(r"(\d+)(\D*)$", number)
+    return number[:m.start(1)] + str(int(m.group(1)) + 1).zfill(len(m.group(1))) + m.group(2)
+
+
+# -- The pre-issue guard ------------------------------------------------------------------------
+
+async def _no_module(client, auth, session, monkeypatch, g, loc):
+    from celerp.modules import loader
+    monkeypatch.setattr(loader, "_loaded", [m for m in loader._loaded if m["name"] != g["module"]])
+
+
+async def _permit_ended(client, auth, session, monkeypatch, g, loc):
+    r = await client.patch(f"/compliance/branches/{g['branch_id']}", headers=auth["headers"], json={
+        "permit": {"reference": "PTU-0001", "scope": "invoices", "from": FROM, "to": "2026-06-30"}})
+    assert r.status_code == 200, r.text
+
+
+async def _other_version(client, auth, session, monkeypatch, g, loc):
+    from celerp.modules import loader
+    manifest = next(m for m in loader._loaded if m["name"] == g["module"])
+    monkeypatch.setitem(manifest, "version", "0.2.0")
+
+
+async def _startup_mismatch(client, auth, session, monkeypatch, g, loc):
+    from celerp.compliance import gate
+    monkeypatch.setattr(gate, "STARTUP", ["invoice"])
+
+
+async def _no_credential(client, auth, session, monkeypatch, g, loc):
+    assert (await client.delete(f"/compliance/credentials/{g['handle']}", headers=auth["headers"])).status_code == 200
+
+
+async def _locked(client, auth, session, monkeypatch, g, loc):
+    await _lock(client, auth, "2026-10-31")
+
+
+GUARD_CASES = {
+    "obligation": _no_module,
+    "permit": _permit_ended,
+    "approved_version": _other_version,
+    "startup_check": _startup_mismatch,
+    "credential": _no_credential,
+    "period_locked": _locked,
+    "snapshot": None,  # set up in the test: the draft's tax snapshot moves to another rate
+    "authorization": None,
+}
+
+
+@pytest.mark.parametrize("reason", list(GUARD_CASES))
+async def test_pre_issue_guard_refusals(client, session, zz_modules, data_dir, monkeypatch, reason):
+    """[S3] [V4] Each guard reason refuses 409 naming the reason and the next step; no number
+    is claimed, no operation opens and no event is written. A period lock reachable after
+    clearance is checked here, before it (BC6)."""
+    auth, g, loc = await _setup(client, session, authorize=reason != "authorization")
+    if reason == "snapshot":
+        c = await codes(client, auth, [code("VAT", 12.0, versions=[
+            {"rate": 12.0, "valid_to": "2026-09-30"}, {"rate": 15.0, "valid_from": "2026-10-01"}])])
+        doc_id = await _draft(client, auth, loc, [line(100.0, c["VAT"]["id"])], issue_date="2026-09-30")
+        assert (await patch_doc(client, auth, doc_id, "issue_date", "2026-10-01")).status_code == 200
+    else:
+        doc_id = await _draft(client, auth, loc)
+        if GUARD_CASES[reason]:
+            await GUARD_CASES[reason](client, auth, session, monkeypatch, g, loc)
+    before = await get(client, auth, doc_id)
+    events = len(await _events(session, auth, doc_id))
+
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    _refusal(r, reason)
+    after = await get(client, auth, doc_id)
+    assert after["status"] == "draft" and after["ref_id"] == before["ref_id"]
+    assert not after.get("legal_facts")
+    assert await _ops(session, doc_id) == []
+    assert len(await _events(session, auth, doc_id)) == events
+
+
+async def test_startup_check_next_step_links_settings(client, session, zz_modules, data_dir, monkeypatch):
+    """[S1] The start-up check refusal sends the user to Settings > Tax compliance."""
+    from celerp.compliance import gate
+    auth, g, loc = await _setup(client, session)
+    monkeypatch.setattr(gate, "STARTUP", ["invoice"])
+    detail = _refusal(await post(client, auth, f"/docs/{await _draft(client, auth, loc)}/finalize"), "startup_check")
+    assert "/settings/tax-compliance" in detail["params"]["next_step"]
+
+
+async def test_location_without_branch_refused(client, session, zz_modules, data_dir):
+    """[BC7] With branch series set, a governed draft from a location holding no branch is
+    refused at issue with a message naming the location."""
+    auth, g, loc = await _setup(client, session)
+    r = await client.patch("/docs/sequences/invoice", headers=auth["headers"],
+                           json={"branch_series": {g["branch_id"]: "{PREFIX}-B1-{####}"}})
+    assert r.status_code == 200, r.text
+    other = ok(await client.post("/companies/me/locations", headers=auth["headers"],
+                                 json={"name": "Harbour depot", "type": "warehouse"}))["id"]
+    doc_id = await _draft(client, auth, other)
+    detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), "branch_missing")
+    assert "Harbour depot" in detail["message"]
+    assert await _ops(session, doc_id) == []
+
+
+async def test_credit_note_currency_refused_before_clearance(client, session, zz_modules, data_dir, _authority):
+    """[BC6] A governed credit note whose rate differs from its invoice's is refused by the
+    guard before anything goes to the authority."""
+    auth, g, loc = await _setup(client, session)
+    inv = await _issued(client, auth, loc)
+    cn = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
+    assert (await patch_doc(client, auth, cn, "conversion_rate", 1.5)).status_code == 200
+    calls = len(_authority.CALLS)
+    _refusal(await post(client, auth, f"/docs/{cn}/finalize"), "credit_note_currency")
+    assert await _ops(session, cn) == [] and len(_authority.CALLS) == calls
+
+
+# -- Frozen legal facts ---------------------------------------------------------------------------
+
+RULES = [{"version": "1", "schema_version": "1", "effective": "2026-01-01", "summary": "First rules"},
+         {"version": "2", "schema_version": "2", "effective": "2026-09-15", "summary": "Second rules"}]
+
+
+async def test_governed_issue_freezes_legal_facts(client, session, zz_modules, data_dir, monkeypatch):
+    """[S3] legal_facts holds identities, addresses, subdivision, language, snapshot digest,
+    fields, branch, permit, module and module version; of two rule entries, a document issued
+    between them records the earlier pair and a filed return the pair in force at its period
+    end; a later contact, company or module change leaves them as frozen."""
+    from celerp.modules import loader
+    auth, g, loc = await _setup(client, session)
+    manifest = next(m for m in loader._loaded if m["name"] == g["module"])
+    monkeypatch.setitem(manifest, "rule_changes", RULES)
+    buyer = await contact(client, auth, "Buyer One", "customer", tax_ids=[{"scheme": "ph-tin", "number": "123456789"}])
+    doc_id = await _draft(client, auth, loc, contact_id=buyer, issue_date="2026-09-10")
+    op = await _issue(client, auth, doc_id)
+
+    sending = await get(client, auth, doc_id)
+    facts = sending["legal_facts"]
+    assert sending["status"] == "draft" and facts["issuing"] == op
+    for key in ("issuer", "buyer", "addresses", "subdivision", "language", "snapshot_digest", "fields",
+                "branch", "permit", "module", "module_version", "rule_version", "number"):
+        assert key in facts, key
+    assert facts["buyer"]["name"] == "Buyer One" and facts["branch"]["branch_id"] == g["branch_id"]
+    assert facts["permit"]["reference"] == "PTU-0001" and facts["module"] == g["module"]
+    assert facts["rule_version"] == {"version": "1", "schema_version": "1"}
+
+    await _run()
+    issued = await get(client, auth, doc_id)
+    assert issued["ref_id"] == facts["number"] and issued["legal_facts"]["authority"]["control_number"]
+    frozen = {k: v for k, v in issued["legal_facts"].items() if k != "authority"}
+    assert frozen == {k: v for k, v in facts.items() if k != "issuing"}
+
+    assert (await patch_contact(client, auth, buyer, {"name": {"new": "Buyer Renamed"}})).status_code == 200
+    monkeypatch.setitem(manifest, "version", "0.1.1")
+    later = await get(client, auth, doc_id)
+    assert {k: v for k, v in later["legal_facts"].items() if k != "authority"} == frozen
+
+    per = "2026-Q3"
+    prepared = ok(await post(client, auth, f"/tax-returns/2550Q/{per}/prepare"))
+    ok(await post(client, auth, f"/tax-returns/2550Q/{per}/file", {"digest": prepared["digest"]}))
+    from celerp.models.ledger import LedgerEntry
+    filed = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "tax_return.filed"))).scalars().one()
+    assert filed.data["rule_version"] == {"version": "2", "schema_version": "2"}
+
+
+# -- An issued document refuses changes -----------------------------------------------------------
+
+async def test_issued_governed_document_refuses_changes(client, session, zz_modules, data_dir):
+    """[S3] [V4] Patch, revert, renumber, reprice and tax rate on an issued governed document
+    refuse 409 "Issued under a tax authority obligation"; payment, send and a note pass; import
+    of an issued governed type refuses."""
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _issued(client, auth, loc)
+    number = (await get(client, auth, doc_id))["ref_id"]
+    key = lambda: uuid.uuid4().hex  # noqa: E731
+    refused = [
+        await patch_doc(client, auth, doc_id, "notes", "changed"),
+        await post(client, auth, f"/docs/{doc_id}/revert-to-draft", {"idempotency_key": key()}),
+        await post(client, auth, f"/docs/{doc_id}/renumber", {"ref_id": "OTHER-1"}),
+        await post(client, auth, f"/docs/{doc_id}/reprice", {"price_list": "Retail", "expected_version": 1}),
+        await post(client, auth, f"/docs/{doc_id}/tax-rate", {"tax_rate": 5, "dry_run": True}),
+    ]
+    for r in refused:
+        assert r.status_code == 409 and ISSUED in r.text, r.text
+    assert (await get(client, auth, doc_id))["ref_id"] == number
+
+    assert (await pay(client, auth, doc_id, 10.0)).status_code == 200
+    sent = await post(client, auth, f"/docs/{doc_id}/send", {"sent_via": "manual", "idempotency_key": key()})
+    assert sent.status_code == 200, sent.text
+    note = await post(client, auth, f"/docs/{doc_id}/notes", {"text": "Called the buyer", "idempotency_key": key()})
+    assert note.status_code == 200, note.text
+
+    imported = await client.post("/docs/import", headers=auth["headers"], json={
+        "entity_id": f"doc:IMP-{key()[:8]}", "event_type": "doc.created", "source": "csv", "idempotency_key": key(),
+        "data": {"doc_type": "invoice", "status": "final", "ref_id": "INV-IMP-1", "issue_date": "2026-10-01",
+                 "line_items": [{"description": "S", "quantity": 1, "unit_price": 100.0}]}})
+    assert imported.status_code == 409 and "Import it as a draft, then issue it" in imported.text, imported.text
+
+
+def test_check_issue_writers_closed(tmp_path):
+    """(C) The callers of finalize_document are exactly the closed list of issue writers; a new
+    caller fails the check."""
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("check_issue_writers_closed", root / "scripts" / "check_issue_writers_closed.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    assert {path for path, _fn in check.callers(root)} == {
+        "default_modules/celerp-docs/celerp_docs/routes.py",
+        "default_modules/celerp-docs/celerp_docs/doc_service.py",
+        "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py",
+        "default_modules/celerp-docs/celerp_docs/peer_documents.py",
+        "default_modules/celerp-fixed-assets/celerp_fixed_assets/demo.py",
+    }
+    assert set(check.callers(root)) == set(check.WRITERS)
+    assert check.main([str(root)]) == 0
+
+    planted = tmp_path / "default_modules" / "celerp-extra" / "celerp_extra"
+    planted.mkdir(parents=True)
+    (planted / "issue.py").write_text(
+        "from celerp_docs.routes import finalize_document\n\n\nasync def issue(s, c, e, u):\n"
+        "    return await finalize_document(s, c, e, u)\n")
+    assert check.main([str(tmp_path)]) == 1
+
+
+# -- The clearance branch ---------------------------------------------------------------------------
+
+async def test_clearance_accepted_posts_once(client, session, zz_modules, data_dir, _authority):
+    """[S3] [X3] zzPH: pending, sent, accepted; the authority ids stored; one journal entry; a
+    repeated outcome posts nothing more."""
+    from celerp.compliance import operations
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    assert await _op_state(session, op) == "pending" and await _entries(session, auth, doc_id) == 0
+    page = await ui(auth, "GET", f"/docs/{doc_id}")
+    assert SENDING_PAGE in page.text
+
+    await _run()
+    assert [r.state for r in await operations.history(session, op)] == ["pending", "sent", "accepted"]
+    issued = await get(client, auth, doc_id)
+    assert issued["legal_facts"]["authority"]["control_number"] == f"ZZ-{issued['ref_id']}"
+    assert "issuing" not in issued["legal_facts"] and issued["status"] != "draft"
+    assert await _entries(session, auth, doc_id) == 1
+    page = await ui(auth, "GET", f"/docs/{doc_id}")
+    assert f"ZZ-{issued['ref_id']}" in page.text
+
+    calls = len(_authority.CALLS)
+    from celerp_docs.statutory import apply_outcome
+    await apply_outcome(op)
+    await _run(10)
+    assert await _entries(session, auth, doc_id) == 1 and len(_authority.CALLS) == calls
+
+
+async def test_clearance_rejected_back_to_draft(client, session, zz_modules, data_dir, _authority):
+    """[X4] A rejection records the number void, clears legal_facts, shows the message on the
+    draft and is never resubmitted; nothing is booked; while sending, payment, send, delete and
+    bulk delete refuse 409."""
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    number = (await get(client, auth, doc_id))["legal_facts"]["number"]
+    key = uuid.uuid4().hex
+    for r in (await pay(client, auth, doc_id, 10.0),
+              await post(client, auth, f"/docs/{doc_id}/send", {"sent_via": "manual", "idempotency_key": key}),
+              await client.delete(f"/docs/{doc_id}", headers=auth["headers"]),
+              await client.delete("/docs/bulk-draft", headers=auth["headers"], params={"doc_ids": doc_id})):
+        assert r.status_code == 409 and SENDING in r.text, r.text
+
+    _authority.SCRIPT["send"] = "rejected"
+    await _run()
+    assert await _op_state(session, op) == "rejected"
+    draft = await get(client, auth, doc_id)
+    assert draft["status"] == "draft" and not draft.get("legal_facts")
+    assert number in (draft.get("void_numbers") or [])
+    page = await ui(auth, "GET", f"/docs/{doc_id}")
+    assert "Buyer TIN not registered" in page.text
+    assert await _entries(session, auth, doc_id) == 0
+    calls = len(_authority.CALLS)
+    for minutes in (2, 10, 60, 600):
+        await _run(minutes)
+    assert len(_authority.CALLS) == calls
+
+
+async def test_clearance_unknown_queries_first(client, session, zz_modules, data_dir, _authority):
+    """[X3] [X9] [V11] Every V11 case raises in its slot call; a timeout leaves the operation
+    sent and it is queried, never resent, at 1, 5, 30, 120 and 360 minutes after the first send;
+    24 hours on it is outcome_unknown; a sent row found after a restart is queried; two loops
+    send one operation once."""
+    from celerp.compliance import operations
+    from celerp.compliance.answers import InvalidAnswer, validate_answer
+    ids = {"control_number": "ZZ-1"}
+    for value, method in (
+        ({"state": "cancelled", "authority_ids": ids, "message": ""}, "send"),
+        ({"state": "voided", "authority_ids": ids, "message": ""}, "send"),
+        ({"state": "accepted", "authority_ids": ids, "message": ""}, "cancel"),
+        ({"state": "accepted", "authority_ids": {}, "message": ""}, "send"),
+        ({"state": "accepted", "authority_ids": {"x": "y" * 101}, "message": ""}, "send"),
+        ({"state": "rejected", "authority_ids": {}, "message": 7}, "send"),
+        ({"state": "rejected", "authority_ids": {}, "message": "m" * (64 * 1024 + 1)}, "send"),
+        ("accepted", "send"),
+    ):
+        with pytest.raises(InvalidAnswer):
+            validate_answer("authority_transport", value, method)
+
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    _authority.SCRIPT.update({"send": "timeout", "query": "timeout"})
+    t0 = _now()
+    await _run(0, t0)
+    assert [c[0] for c in _authority.CALLS] == ["send"] and await _op_state(session, op) == "sent"
+    await _run(0.5, t0)
+    assert len(_authority.CALLS) == 1
+    for n, minutes in enumerate(operations.RETRY_MINUTES, start=2):
+        await _run(minutes, t0)
+        assert len(_authority.CALLS) == n and _authority.CALLS[-1][0] == "query"
+        assert {c[2] for c in _authority.CALLS} == {_authority.CALLS[0][2]}
+    await _run(24 * 60 + 1, t0)
+    assert await _op_state(session, op) == "outcome_unknown"
+    page = await ui(auth, "GET", f"/docs/{doc_id}")
+    assert "No answer from the tax authority yet" in page.text
+
+    # An answer the call does not allow raises in the slot call: the operation stays sent.
+    second = await _draft(client, auth, loc)
+    op2 = await _issue(client, auth, second)
+    _authority.SCRIPT.update({"send": "cancelled", "query": "accepted"})
+    await _run()
+    assert await _op_state(session, op2) == "sent"
+    await _run(2)
+    assert await _op_state(session, op2) == "accepted" and _authority.CALLS[-1][:2] == ("query", op2)
+
+    # A sent row found after a restart is queried, not sent again.
+    third = await _draft(client, auth, loc)
+    op3 = await _issue(client, auth, third)
+    await operations.append_state(session, op3, "sent")
+    await session.commit()
+    _authority.CALLS.clear()
+    await _run(2)
+    assert [c[0] for c in _authority.CALLS] == ["query"] and await _op_state(session, op3) == "accepted"
+
+    # Two loops at once send one operation once.
+    fourth = await _draft(client, auth, loc)
+    op4 = await _issue(client, auth, fourth)
+    _authority.CALLS.clear()
+    await asyncio.gather(_run(), _run())
+    assert [c[:2] for c in _authority.CALLS] == [("send", op4)]
+
+
+async def _unknown(client, auth, session, loc, zzph) -> tuple[str, str, datetime]:
+    doc_id = await _draft(client, auth, loc)
+    op = await _issue(client, auth, doc_id)
+    zzph.SCRIPT.update({"send": "timeout", "query": "timeout"})
+    t0 = _now()
+    await _run(0, t0)
+    return doc_id, op, t0
+
+
+async def test_record_authority_outcome(client, session, zz_modules, data_dir, _authority):
+    """[S5] [V9] [X14] After 24 hours unknown an admin records accepted or rejected with a
+    reference; each V9 case is refused; a second outcome after a final state is 409 (BC4);
+    queries stop."""
+    auth, g, loc = await _setup(client, session)
+    doc_id, op, t0 = await _unknown(client, auth, session, loc, _authority)
+    path = f"/compliance/operations/{op}/outcome"
+    early = await post(client, auth, path, {"state": "accepted", "reference": "BIR-REF-9"})
+    assert early.status_code == 409, early.text
+    await _run(24 * 60 + 1, t0)
+    assert await _op_state(session, op) == "outcome_unknown"
+
+    for body, field in (({"state": "voided", "reference": "R"}, "state"),
+                        ({"state": "accepted", "reference": ""}, "reference"),
+                        ({"state": "accepted", "reference": "R" * 101}, "reference"),
+                        ({"reference": "R"}, "state")):
+        r = await post(client, auth, path, body)
+        assert r.status_code == 422 and r.json()["detail"]["params"]["field"] == field, r.text
+    other = await zz_company(client, session, "zzPH")
+    assert (await post(client, other, path, {"state": "accepted", "reference": "R"})).status_code == 404
+
+    ok(await post(client, auth, path, {"state": "accepted", "reference": "BIR-REF-9"}))
+    assert await _op_state(session, op) == "accepted"
+    issued = await get(client, auth, doc_id)
+    assert issued["status"] != "draft" and await _entries(session, auth, doc_id) == 1
+    again = await post(client, auth, path, {"state": "rejected", "reference": "BIR-REF-10"})
+    assert again.status_code == 409, again.text
+    calls = len(_authority.CALLS)
+    await _run(26 * 60, t0)
+    assert len(_authority.CALLS) == calls and await _op_state(session, op) == "accepted"
+
+    # A recorded rejection returns the second document to draft, its number void.
+    doc2, op2, t2 = await _unknown(client, auth, session, loc, _authority)
+    await _run(24 * 60 + 1, t2)
+    ok(await post(client, auth, f"/compliance/operations/{op2}/outcome", {"state": "rejected", "reference": "BIR-REF-11"}))
+    assert (await get(client, auth, doc2))["status"] == "draft" and await _entries(session, auth, doc2) == 0
+
+
+async def test_operations_list_and_chain(client, session, zz_modules, data_dir, _authority):
+    """[S5] [V9] Newest first; state, from and to filter in the URL; chain_breaks finds a planted
+    broken link and none on an intact chain."""
+    from celerp.compliance import operations
+    auth, g, loc = await _setup(client, session)
+    empty = await ui(auth, "GET", "/settings/tax-compliance/operations")
+    assert empty.status_code == 200 and "No statutory operations yet" in empty.text
+    first = await _issued(client, auth, loc)
+    _authority.SCRIPT["send"] = "rejected"
+    second = await _draft(client, auth, loc)
+    await _issue(client, auth, second)
+    await _run()
+
+    rows = ok(await client.get("/compliance/operations", headers=auth["headers"]))
+    assert [r["document_id"] for r in rows] == [second, first]
+    rejected = ok(await client.get("/compliance/operations", headers=auth["headers"], params={"state": "rejected"}))
+    assert [r["document_id"] for r in rejected] == [second]
+    today = _now().date().isoformat()
+    assert ok(await client.get("/compliance/operations", headers=auth["headers"], params={"to": "2026-01-01"})) == []
+    assert len(ok(await client.get("/compliance/operations", headers=auth["headers"],
+                                   params={"from": today, "to": today}))) == 2
+    for bad in ({"state": "nonsense"}, {"from": "not-a-date"}):
+        r = await client.get("/compliance/operations", headers=auth["headers"], params=bad)
+        assert r.status_code == 422, r.text
+    page = await ui(auth, "GET", "/settings/tax-compliance/operations?state=rejected")
+    assert "state=rejected" in page.text and "Buyer TIN not registered" in page.text
+
+    assert await operations.chain_breaks(session, auth["company_id"]) == []
+    planted = (await _ops(session, first))[0]
+    await session.execute(text("UPDATE statutory_operations SET record_hash = :h WHERE operation_id = :o AND seq = 1"),
+                          {"h": "0" * 64, "o": planted.operation_id})
+    await session.commit()
+    breaks = await operations.chain_breaks(session, auth["company_id"])
+    assert breaks and breaks[0]["operation_id"] in {planted.operation_id, rows[0]["operation_id"]}
+
+
+# -- Governed void -------------------------------------------------------------------------------------
+
+class NoCancel:
+    """An invoice and void transport that declares no cancellation call."""
+
+    @staticmethod
+    def send(operation: dict, handle: str) -> dict:
+        return {"state": "accepted", "authority_ids": {"control_number": f"ZZ-{operation['number']}"}, "message": ""}
+
+    query = send
+
+
+async def test_governed_void_with_cancel(client, session, zz_modules, data_dir, _authority):
+    """[S4] [V4] [X15] With cancel: cancel_pending, issued until cancelled, then doc.voided with
+    statutory_operation_id and the reversal; a void beside cancel_pending 409; unvoid refused;
+    a refused cancel leaves it issued with the message shown; the number is kept."""
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _issued(client, auth, loc)
+    number = (await get(client, auth, doc_id))["ref_id"]
+    _authority.SCRIPT["cancel"] = "timeout"
+    r = await post(client, auth, f"/docs/{doc_id}/void", {"reason": "Wrong buyer", "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 200, r.text
+    op = r.json()["cancelling"]
+    assert await _op_state(session, op) == "cancel_pending"
+    assert (await get(client, auth, doc_id))["status"] not in ("draft", "void")
+    again = await post(client, auth, f"/docs/{doc_id}/void", {"idempotency_key": uuid.uuid4().hex})
+    assert again.status_code == 409 and "Cancellation already sent" in again.text
+
+    _authority.SCRIPT["cancel"] = "cancelled"
+    _authority.SCRIPT["query"] = "cancelled"
+    await _run(2)
+    assert await _op_state(session, op) == "cancelled"
+    voided = await get(client, auth, doc_id)
+    assert voided["status"] == "void" and voided["ref_id"] == number
+    [event] = await _events(session, auth, doc_id, "doc.voided")
+    assert event.data["statutory_operation_id"] == op
+    assert await _entries(session, auth, doc_id) >= 2
+    unvoid = await post(client, auth, f"/docs/{doc_id}/unvoid", {"idempotency_key": uuid.uuid4().hex})
+    assert unvoid.status_code == 409 and ISSUED in unvoid.text
+
+    refused = await _issued(client, auth, loc)
+    _authority.SCRIPT.update({"cancel": "refused", "query": "refused"})
+    op2 = ok(await post(client, auth, f"/docs/{refused}/void", {"idempotency_key": uuid.uuid4().hex}))["cancelling"]
+    await _run()
+    assert await _op_state(session, op2) == "rejected"
+    assert (await get(client, auth, refused))["status"] not in ("draft", "void")
+    page = await ui(auth, "GET", f"/docs/{refused}")
+    assert "The tax authority refused the cancellation" in page.text
+
+
+async def test_governed_void_without_cancel(client, session, monkeypatch, data_dir):
+    """[S4] A module with no cancellation call voids a governed document at once, keeping its number."""
+    for _ in admit(monkeypatch, "celerp_l10n_zzph", handlers={
+            ("authority_transport", "invoice"): "test_l10n_c_issuance:NoCancel",
+            ("authority_transport", "void"): "test_l10n_c_issuance:NoCancel"}):
+        auth, g, loc = await _setup(client, session)
+        doc_id = await _issued(client, auth, loc)
+        number = (await get(client, auth, doc_id))["ref_id"]
+        ok(await post(client, auth, f"/docs/{doc_id}/void", {"idempotency_key": uuid.uuid4().hex}))
+        [void_op] = [o for o in await _ops(session, doc_id) if o.kind == "void"][:1]
+        assert await _op_state(session, void_op.operation_id) == "voided"
+        voided = await get(client, auth, doc_id)
+        assert voided["status"] == "void" and voided["ref_id"] == number
+
+
+# -- Record chain and checks a module answers ---------------------------------------------------------
+
+class RaisingChain:
+    @staticmethod
+    def hash_input(record: dict) -> bytes:
+        raise RuntimeError("cannot hash")
+
+    @staticmethod
+    def sign(record_hash: bytes, handle: str) -> bytes:
+        return b"x"
+
+
+class RaisingSign:
+    @staticmethod
+    def hash_input(record: dict) -> bytes:
+        return b"record"
+
+    @staticmethod
+    def sign(record_hash: bytes, handle: str) -> bytes:
+        raise RuntimeError("cannot sign")
+
+
+class TextHash:
+    @staticmethod
+    def hash_input(record: dict) -> str:
+        return "not bytes"
+
+    @staticmethod
+    def sign(record_hash: bytes, handle: str) -> bytes:
+        return b"x"
+
+
+async def test_record_chain_hash_and_sign(client, session, zz_modules, data_dir):
+    """[X12] [X13] [V11] zzES: each record hashes the previous one and is signed through the
+    handle; issue completes at once with no invoice transport."""
+    auth, g, loc = await _setup(client, session, "zzES", secret=b"es-signing-key")
+    first = await _draft(client, auth, loc)
+    second = await _draft(client, auth, loc)
+    for doc_id in (first, second):
+        r = await post(client, auth, f"/docs/{doc_id}/finalize")
+        assert r.status_code == 200 and "issuing" not in r.json(), r.text
+        assert (await get(client, auth, doc_id))["status"] != "draft"
+    a, b = (await _ops(session, first))[0], (await _ops(session, second))[0]
+    assert b.prev_hash == a.record_hash and a.record_hash != b.record_hash
+    for row in (a, b):
+        assert len(row.record_hash) == 64
+        assert row.signature == hmac.new(b"es-signing-key", bytes.fromhex(row.record_hash), hashlib.sha256).hexdigest()
+
+
+@pytest.mark.parametrize("handler", ["RaisingChain", "RaisingSign", "TextHash"])
+async def test_record_chain_fault_refuses_issue(client, session, monkeypatch, data_dir, handler):
+    """[X12] [X13] [V11] A raising hash_input or sign, or a hash input that is not bytes, refuses
+    the issue naming the module with no chain row and no number."""
+    for _ in admit(monkeypatch, "celerp_l10n_zzes",
+                   handlers={("record_chain", "zzES"): f"test_l10n_c_issuance:{handler}"}):
+        auth, g, loc = await _setup(client, session, "zzES")
+        doc_id = await _draft(client, auth, loc)
+        r = await post(client, auth, f"/docs/{doc_id}/finalize")
+        assert r.status_code == 409 and "celerp_l10n_zzes" in r.text, r.text
+        assert await _ops(session, doc_id) == [] and (await get(client, auth, doc_id))["status"] == "draft"
+
+
+def _raises(*args, **kwargs):
+    raise RuntimeError("the module failed")
+
+
+@pytest.mark.parametrize("kind, key, reason", [("legal_fields", "zzPH", "legal_fields"),
+                                               ("invoice_serializer", "zz-peppol", "serializer")])
+async def test_not_checked_refuses_governed_issue(client, session, monkeypatch, data_dir, kind, key, reason):
+    """[X7] [X10] A raising legal_fields or invoice_serializer refuses a governed issue naming
+    the module; an ungoverned company keeps B's outcome."""
+    for _ in admit(monkeypatch, "celerp_l10n_zzph", handlers={(kind, key): "test_l10n_c_issuance:_raises"}):
+        auth, g, loc = await _setup(client, session)
+        doc_id = await _draft(client, auth, loc)
+        detail = _refusal(await post(client, auth, f"/docs/{doc_id}/finalize"), reason)
+        assert "celerp_l10n_zzph" in detail["message"]
+
+        plain = await zz_company(client, session, "zzPH")
+        plain_doc = await doc(client, plain, "invoice", [line(100.0)])
+        assert (await post(client, plain, f"/docs/{plain_doc}/finalize")).status_code == 200
+
+
+# -- Faults around the two transactions -----------------------------------------------------------------
+
+async def test_issue_fault_injection(client, session, zz_modules, data_dir, monkeypatch, _authority):
+    """[X6] A fault after the number claim leaves no number, operation or gap; a failing
+    statutory_outcome or complete_finalize rolls T2 back and the next run queries; a
+    period-locked tail records posting_refused, stops querying, shows a next step the user can
+    act on (BC6), and finalize then posts."""
+    import celerp_docs.routes as doc_routes
+    import celerp_docs.statutory as statutory
+    from celerp.compliance import operations
+    auth, g, loc = await _setup(client, session)
+
+    faulty = await _draft(client, auth, loc)
+    with monkeypatch.context() as m:
+        m.setattr(operations, "open_operation", _raises)
+        try:
+            r = await post(client, auth, f"/docs/{faulty}/finalize")
+            assert r.status_code >= 500
+        except RuntimeError:
+            pass
+    assert await _ops(session, faulty) == [] and not (await get(client, auth, faulty)).get("legal_facts")
+    first = await _issued(client, auth, loc)
+    assert _seq((await get(client, auth, first))["ref_id"]) == 1
+
+    for target, name in ((statutory, "apply_outcome"), (doc_routes, "complete_finalize")):
+        doc_id = await _draft(client, auth, loc)
+        op = await _issue(client, auth, doc_id)
+        with monkeypatch.context() as m:
+            m.setattr(target, name, _raises)
+            await _run()
+        assert await _op_state(session, op) == "sent", name
+        assert (await get(client, auth, doc_id))["status"] == "draft" and await _entries(session, auth, doc_id) == 0
+        await _run(2)
+        assert _authority.CALLS[-1][:2] == ("query", op) and await _op_state(session, op) == "accepted"
+        assert await _entries(session, auth, doc_id) == 1
+
+    tail = await _draft(client, auth, loc)
+    op = await _issue(client, auth, tail)
+    await _lock(client, auth, "2026-10-31")
+    await _run()
+    assert await _op_state(session, op) == "accepted"
+    held = await get(client, auth, tail)
+    assert held["status"] == "draft" and held["legal_facts"]["posting_refused"]
+    page = await ui(auth, "GET", f"/docs/{tail}")
+    assert NOT_POSTED in page.text and FINALIZE_AGAIN not in page.text
+    calls = len(_authority.CALLS)
+    await _run(10)
+    assert len(_authority.CALLS) == calls
+    await _lock(client, auth, None)
+    r = await post(client, auth, f"/docs/{tail}/finalize")
+    assert r.status_code == 200 and "issuing" not in r.json(), r.text
+    assert (await get(client, auth, tail))["status"] != "draft" and await _entries(session, auth, tail) == 1
+    assert {o.operation_id for o in await _ops(session, tail)} == {op}
+
+
+async def _stock_item(client, auth) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"GV-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece",
+        "status": "available", "cost_total": 40.0})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def test_stock_rechecked_before_lots_are_booked(client, session, zz_modules, data_dir, _authority):
+    """[BC5] Stock taken by another invoice between T1 and T2 is found again before lots are
+    booked: the second invoice is not posted and shows a step the user can act on (BC6)."""
+    auth, g, loc = await _setup(client, session)
+    item = await _stock_item(client, auth)
+    lines = [{"item_id": item, "description": "Lot", "quantity": 1, "unit_price": 100.0}]
+    a = await _draft(client, auth, loc, lines)
+    b = await _draft(client, auth, loc, [dict(lines[0])])
+    op_a, op_b = await _issue(client, auth, a), await _issue(client, auth, b)
+    await _run()
+    assert await _op_state(session, op_a) == "accepted" and await _op_state(session, op_b) == "accepted"
+    assert (await get(client, auth, a))["status"] != "draft" and await _entries(session, auth, a) == 1
+    held = await get(client, auth, b)
+    assert held["status"] == "draft" and held["legal_facts"]["posting_refused"]
+    assert await _entries(session, auth, b) == 0
+    page = await ui(auth, "GET", f"/docs/{b}")
+    assert NOT_POSTED in page.text and FINALIZE_AGAIN not in page.text
+
+
+# -- A gap-free series ---------------------------------------------------------------------------------
+
+async def test_governed_series_gap_free(client, session, zz_modules, data_dir, _authority):
+    """[S6] Two issues at once take consecutive numbers; a second finalize while sending opens
+    no operation; a number held by another document refuses naming it; a governed credit note
+    draft holds a draft number and draws its own at issue, a deleted draft leaving no gap."""
+    auth, g, loc = await _setup(client, session)
+    x, y = await _draft(client, auth, loc), await _draft(client, auth, loc)
+    ops = await asyncio.gather(_issue(client, auth, x), _issue(client, auth, y))
+    nx, ny = [(await get(client, auth, d))["legal_facts"]["number"] for d in (x, y)]
+    assert sorted([_seq(nx), _seq(ny)]) == [1, 2]
+    again = await post(client, auth, f"/docs/{x}/finalize")
+    assert again.status_code == 200 and again.json()["issuing"] == ops[0]
+    assert len(await _ops(session, x)) == 1
+    await _run()
+
+    holder = await _draft(client, auth, loc)
+    held_number = _successor(max(nx, ny, key=_seq))
+    assert (await patch_doc(client, auth, holder, "ref_id", held_number)).status_code == 200
+    blocked = await _draft(client, auth, loc)
+    r = await post(client, auth, f"/docs/{blocked}/finalize")
+    assert r.status_code == 409 and held_number in r.text, r.text
+    assert await _ops(session, blocked) == []
+
+    inv = x
+    cn1 = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
+    draft_ref = (await get(client, auth, cn1))["ref_id"]
+    await _issue(client, auth, cn1)
+    n1 = (await get(client, auth, cn1))["legal_facts"]["number"]
+    assert n1 != draft_ref
+    cn2 = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
+    assert (await client.delete(f"/docs/{cn2}", headers=auth["headers"])).status_code == 200
+    cn3 = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
+    await _issue(client, auth, cn3)
+    assert _seq((await get(client, auth, cn3))["legal_facts"]["number"]) == _seq(n1) + 1

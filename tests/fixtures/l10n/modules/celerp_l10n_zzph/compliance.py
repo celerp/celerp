@@ -72,7 +72,9 @@ def peppol(legal_facts: dict) -> bytes:
 
 
 # The authority's next answers, set by a test: {"send": ..., "query": ..., "cancel": ...}, each
-# "accepted", "rejected", "timeout", "raise", or for cancel "cancelled" or "refused".
+# "accepted", "rejected", "cancelled", "refused" (a refused cancellation, answered as rejected),
+# "timeout" or "raise". Any answer can be given to any call, so a test can send one the call
+# does not allow.
 SCRIPT: dict[str, str] = {}
 # Every transport call as (method, operation_id, idempotency_key, handle).
 CALLS: list[tuple[str, str, str, str]] = []
@@ -91,7 +93,7 @@ def _answer(method: str, operation: dict, handle: str) -> dict:
         ids = {"control_number": f"ZZ-{operation['number']}", "receipt": operation["idempotency_key"][:12]}
         return {"state": outcome, "authority_ids": ids, "message": ""}
     if outcome == "refused":
-        return {"state": "accepted", "authority_ids": {}, "message": "The authority refused the cancellation"}
+        return {"state": "rejected", "authority_ids": {}, "message": "The authority refused the cancellation"}
     return {"state": "rejected", "authority_ids": {}, "message": "Buyer TIN not registered"}
 
 

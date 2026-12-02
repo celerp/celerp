@@ -26,6 +26,7 @@ PLUGIN_MANIFEST = {
             {"kind": "invoice_serializer", "key": "zz-peppol", "handler": "celerp_l10n_zzph.compliance:peppol"},
             {"kind": "authority_transport", "key": "invoice", "handler": "celerp_l10n_zzph.compliance:Clearance"},
             {"kind": "authority_transport", "key": "void", "handler": "celerp_l10n_zzph.compliance:Clearance"},
+            {"kind": "authority_transport", "key": "delivery", "handler": "celerp_l10n_zzph.compliance:Clearance"},
             {"kind": "fiscal_fixtures", "key": "zzPH", "handler": "celerp_l10n_zzph.compliance:fixtures"},
             {"kind": "submission_kinds", "key": "zzPH", "handler": "celerp_l10n_zzph.compliance:submissions"},
         ],

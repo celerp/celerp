@@ -76,15 +76,28 @@ class Verifactu:
         return hmac.new(credential(handle), record_hash, hashlib.sha256).digest()
 
 
+# The authority's next answers, set by a test: {"send": ..., "query": ...}, each "accepted",
+# "rejected", "cancelled" (an answer a return call does not allow) or "timeout".
+SCRIPT: dict[str, str] = {}
+
+
+def _answer(method: str, operation: dict, handle: str) -> dict:
+    CALLS.append((method, operation["operation_id"], handle))
+    outcome = SCRIPT.get(method, "accepted")
+    if outcome == "timeout":
+        raise TimeoutError("the authority did not answer")
+    if outcome == "rejected":
+        return {"state": "rejected", "authority_ids": {}, "message": "Box 27 does not match the records"}
+    return {"state": outcome, "authority_ids": {"csv": f"ES-{operation['number']}"}, "message": ""}
+
+
 class ReturnConnector:
-    """Files a return with the fixture authority, which accepts it."""
+    """Files a return with the fixture authority, which answers as ``SCRIPT`` says."""
 
     @staticmethod
     def send(operation: dict, handle: str) -> dict:
-        CALLS.append(("send", operation["operation_id"], handle))
-        return {"state": "accepted", "authority_ids": {"csv": f"ES-{operation['number']}"}, "message": ""}
+        return _answer("send", operation, handle)
 
     @staticmethod
     def query(operation: dict, handle: str) -> dict:
-        CALLS.append(("query", operation["operation_id"], handle))
-        return {"state": "accepted", "authority_ids": {"csv": f"ES-{operation['number']}"}, "message": ""}
+        return _answer("query", operation, handle)
