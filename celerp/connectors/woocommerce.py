@@ -38,6 +38,7 @@ from celerp.connectors.base import (
     contact_matches,
     direction_label,
     entity_allowed,
+    flow_direction,
     store_holds_records,
 )
 from ui.i18n import t
@@ -599,8 +600,8 @@ class WooCommerceConnector(ConnectorBase):
             allow_create = config is not None and entity_allowed(
                 self, "products_out", config.entity_directions
             )
-            products_direction = SyncDirection(
-                (config.entity_directions if config is not None else {}).get("products", "off")
+            products_direction = flow_direction(
+                self, "products", config.entity_directions if config is not None else {}
             )
         base_url, auth = _base_url(ctx), _auth(ctx)
         remote: dict | None = None
@@ -1120,7 +1121,7 @@ class WooCommerceConnector(ConnectorBase):
             topics += ["order.created", "order.updated", "order.deleted"]
         if entity_allowed(self, "products", directions):
             topics += ["product.created", "product.updated"]
-        if directions.get("products", SyncDirection.OFF.value) != SyncDirection.OFF.value:
+        if flow_direction(self, "products", directions) != SyncDirection.OFF:
             topics.append("product.deleted")
         return topics
 

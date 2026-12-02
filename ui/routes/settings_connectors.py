@@ -26,7 +26,7 @@ from ui.security import is_safe_authorize_url
 
 from celerp.accounting_roles import PERIOD_LOCK_PATH
 from celerp.connectors.base import (
-    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency,
+    INBOUND_ENTITIES, OUTBOUND_ENTITIES, ConnectorCategory, SyncFrequency, entity_allowed,
 )
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.connectors.sync_runner import CONNECTOR_RESET_ENTITY
@@ -249,7 +249,7 @@ def _entity_direction_rows(cid: str, directions: dict, lang: str = "en", detail:
             id=f"connector-flow-{cid}-{key}",
             cls="connector-direction-toggle",
         ))
-    products_out = directions.get("products") in (SyncDirection.OUTBOUND.value, SyncDirection.BOTH.value)
+    products_out = entity_allowed(connector, "products_out", directions)
     return Div(
         P(t("connectors.direction", lang), cls="settings-section-title"),
         *rows,

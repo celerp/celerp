@@ -33,8 +33,8 @@ PREVIEW = {
 }
 
 
-def _patches(preview=None, start=None, first_sync_state="pending"):
-    config = SimpleNamespace(entity_directions=dict(WOO), first_sync_state=first_sync_state)
+def _patches(preview=None, start=None, first_sync_state="pending", directions=WOO):
+    config = SimpleNamespace(entity_directions=dict(directions), first_sync_state=first_sync_state)
     return [
         patch("ui.api_client.get_company", AsyncMock(return_value={
             "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"})),
@@ -66,7 +66,7 @@ async def test_preview_shows_counts_tables_and_start():
     html = r.text
     for label in (t("connectors.preview_tab_matches", n=1), t("connectors.preview_tab_new", n=1),
                   t("connectors.preview_tab_no_sku", n=1), t("connectors.preview_tab_publish", n=1),
-                  t("connectors.preview_tab_orders", n=2)):
+                  t("connectors.preview_tab_orders", kind=t("connectors.flow_orders"), n=2)):
         assert label in html
     # The tab links keep the date; the shown table is the one the URL names.
     assert 'href="/settings/connectors/woocommerce/first-sync?show=orders&amp;orders_from=2026-09-01"' in html
@@ -85,6 +85,35 @@ async def test_matches_show_the_store_stock_and_what_the_stock_push_sets():
     assert t("connectors.preview_stock") in html
     assert "7 \u2192 3" in html
     assert t("connectors.preview_stock_changes", n=1, service="WooCommerce") in html
+
+
+STRIPE = {"subscriptions": "inbound", "invoices": "inbound", "payouts": "inbound"}
+
+
+@pytest.mark.asyncio
+async def test_a_connector_carrying_orders_under_its_own_record_key_shows_the_date_notice_and_count():
+    """Stripe carries the orders sync as "invoices": the preview still names the
+    import-from day, the raised-day notice and the invoice count, and offers no product
+    matching it does not do."""
+    notice = t("connectors.preview_orders_from_opening", opening="2026-05-25", start="2026-05-26")
+    effect = t("connectors.preview_orders_post_one", n=1, service="Stripe")
+    preview = {key: [] for key in ("matches", "new", "no_sku", "problems", "to_publish")} | {
+        "directions": STRIPE, "orders_from": "2026-05-26", "start_notice": notice, "order_effect": effect,
+        "stock_changes": 0, "posting_orders": 1,
+        "orders": [{"id": "in_1", "number": "INV-1", "status": "paid", "created": None, "total": 9.0,
+                    "currency": "USD", "posts": True}],
+    }
+    r = await _client_get("/settings/connectors/stripe/first-sync?orders_from=2026-05-20",
+                          preview=AsyncMock(return_value=preview), directions=STRIPE)
+    assert r.status_code == 200
+    html = r.text
+    assert 'type="date"' in html and 'value="2026-05-26"' in html  # the preview's day, never the one asked
+    assert t("connectors.preview_orders_from") in html
+    assert notice in html and effect in html
+    assert t("connectors.preview_tab_orders", kind=t("connectors.flow_invoices"), n=1) in html
+    assert "INV-1" in html
+    assert t("connectors.preview_nothing") not in html
+    assert t("connectors.preview_match_title") not in html
 
 
 @pytest.mark.asyncio

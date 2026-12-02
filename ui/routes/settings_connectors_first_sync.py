@@ -16,6 +16,7 @@ from starlette.responses import RedirectResponse, Response
 from ui.components.activity import fmt_price, fmt_qty, relative_time
 from ui.i18n import get_lang, refusal_text, t
 from ui.components.encode import html_response
+from celerp.connectors.base import SyncDirection, entity_allowed, entity_flow_label, flow_direction, flow_of
 
 
 # The preview's tables, in the order its tabs show them.
@@ -84,9 +85,9 @@ def _stock(row: dict) -> str:
 
 
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
-    service = get_connector(platform).display_name
-    directions = preview.get("directions") or {}
-    products_in = directions.get("products") in ("inbound", "both")
+    connector = get_connector(platform)
+    service = connector.display_name
+    products_in = entity_allowed(connector, "products", preview.get("directions"))
     if show == "matches":
         hint = t("connectors.preview_matches_hint", lang, service=service)
         table = _table(
@@ -143,25 +144,40 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     return Div(P(hint, cls="settings-hint") if hint else Span(), table, cls="first-sync-section")
 
 
-def _available(preview: dict) -> list[str]:
-    directions = preview.get("directions") or {}
+def _links_products(platform: str, directions: dict | None) -> bool:
+    """Whether the first sync links products found on both sides: whenever the record
+    carrying products is on, either way."""
+    return flow_direction(get_connector(platform), "products", directions) != SyncDirection.OFF
+
+
+def _available(platform: str, preview: dict) -> list[str]:
+    """The preview's tables for the directions chosen, read by the sync each table shows,
+    never by a connector's own record key (Stripe carries orders as "invoices")."""
+    connector, directions = get_connector(platform), preview.get("directions")
     shown = []
-    if directions.get("products", "off") != "off":
+    if _links_products(platform, directions):
         shown += ["matches", "new", "no-sku", "problems"]
-        if directions.get("products") in ("outbound", "both"):
+        if entity_allowed(connector, "products_out", directions):
             shown.append("publish")
-    if directions.get("orders", "off") != "off":
+    if entity_allowed(connector, "orders", directions):
         shown.append("orders")
     return [s for s in _SHOW if s in shown]
 
 
+def _tab_label(platform: str, show: str, n: int, lang: str) -> str:
+    if show == "orders":
+        kind = entity_flow_label(flow_of(get_connector(platform), "orders"), lang)
+        return t("connectors.preview_tab_orders", lang, kind=kind, n=n)
+    return t(f"connectors.preview_tab_{show.replace('-', '_')}", lang, n=n)
+
+
 def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lang: str) -> FT:
     """The preview's counts as tabs, the table the URL names, and the order date."""
-    tabs = _available(preview)
+    tabs = _available(platform, preview)
     if show not in tabs:
         show = next((s for s in tabs if preview[_SHOW_KEY[s]]), tabs[0] if tabs else "")
     nav = Div(*[
-        A(t(f"connectors.preview_tab_{s.replace('-', '_')}", lang, n=len(preview[_SHOW_KEY[s]])),
+        A(_tab_label(platform, s, len(preview[_SHOW_KEY[s]]), lang),
           href=_preview_url(platform, s, orders_from),
           cls=f"tab {'tab--active' if s == show else ''}")
         for s in tabs
@@ -184,6 +200,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         P(preview.get("order_effect") or "", cls="flash flash--info") if "orders" in tabs else Span(),
         nav,
         _section(platform, preview, show, lang) if show else P(t("connectors.preview_nothing", lang)),
+        _match_choice(platform, preview, lang),
         id=f"first-sync-preview-{platform}",
         hx_get=_preview_url(platform, show, orders_from) + "&fragment=1",
         hx_trigger="connectorDirectionsChanged from:body",
@@ -191,14 +208,25 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
     )
 
 
-def _start_form(platform: str, orders_from: str, lang: str) -> FT:
+def _match_choice(platform: str, preview: dict, lang: str) -> FT:
+    """How products found on both sides link; only when the first sync links products.
+    It sits in the preview, so a direction change refreshes it with the tables."""
+    if not _links_products(platform, preview.get("directions")):
+        return Span()
     service = get_connector(platform).display_name
-    return Form(
+    return Div(
         P(t("connectors.preview_match_title", lang), cls="settings-section-title"),
         Label(Input(type="radio", name="match", value="keep", checked=True), " ",
               t("connectors.preview_match_keep", lang, service=service)),
         Label(Input(type="radio", name="match", value="take"), " ",
               t("connectors.preview_match_take", lang, service=service)),
+        cls="first-sync-match",
+    )
+
+
+def _start_form(platform: str, orders_from: str, lang: str) -> FT:
+    service = get_connector(platform).display_name
+    return Form(
         Input(type="hidden", name="orders_from", value=orders_from),
         P(t("connectors.preview_start_hint", lang, service=service), cls="settings-hint"),
         Div(
@@ -210,7 +238,7 @@ def _start_form(platform: str, orders_from: str, lang: str) -> FT:
         Div(id=f"first-sync-start-result-{platform}"),
         hx_post=f"/settings/connectors/{platform}/first-sync",
         hx_target=f"#first-sync-start-result-{platform}",
-        hx_include=f"#first-sync-preview-version-{platform}",
+        hx_include=f"#first-sync-preview-version-{platform}, #first-sync-preview-{platform} [name=match]",
         cls="settings-card first-sync-start",
     )
 

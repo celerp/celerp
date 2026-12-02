@@ -23,6 +23,7 @@ from celerp.connectors.base import (
     SyncResult,
     dependency_message,
     entity_allowed,
+    flow_direction,
     waits_message,
 )
 from celerp.connectors.first_sync import import_start
@@ -67,7 +68,7 @@ def _links_products(connector: ConnectorBase, entity: str, directions: dict,
     whenever products sync at all, even when they only go out."""
     return (
         first_sync is not None and entity == "products"
-        and (directions or {}).get("products", SyncDirection.OFF.value) != SyncDirection.OFF.value
+        and flow_direction(connector, "products", directions) != SyncDirection.OFF
         and "first_sync" in inspect.signature(getattr(connector, _SYNC_METHODS[entity])).parameters
     )
 

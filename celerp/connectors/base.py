@@ -138,6 +138,14 @@ def flow_of(connector: "ConnectorBase", entity: str) -> str | None:
                  if entity in (*flow.inbound, *flow.outbound)), None)
 
 
+def flow_direction(connector: "ConnectorBase", entity: str, directions: dict | None) -> SyncDirection:
+    """The direction set on the kind of record that carries the sync ``entity``, Off when
+    the connector carries no such sync. The one reader for "is this record on at all":
+    callers name a sync, never a connector's own record key."""
+    key = flow_of(connector, entity)
+    return _direction_of(directions, key) if key is not None else SyncDirection.OFF
+
+
 def dependency_message(connector: "ConnectorBase", entity: str, needed: str, lang: str | None = None) -> str:
     """Why the sync ``entity`` cannot run while the sync it needs, ``needed``, is Off."""
     from ui.i18n import t

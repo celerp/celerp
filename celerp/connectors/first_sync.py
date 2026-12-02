@@ -20,6 +20,7 @@ from celerp.connectors.base import (
     ConnectorContext,
     SyncDirection,
     entity_allowed,
+    flow_direction,
     validate_directions,
 )
 from celerp.modules.boundary import needs_modules
@@ -167,7 +168,7 @@ async def build_preview(
     give the same version however they were named."""
     directions = validate_directions(connector, directions)
     preview = FirstSyncPreview(directions=directions, orders_from=orders_from)
-    if directions.get("products", SyncDirection.OFF.value) != SyncDirection.OFF.value:
+    if flow_direction(connector, "products", directions) != SyncDirection.OFF:
         await _preview_products(connector, ctx, directions, preview)
 
     if entity_allowed(connector, "orders", directions):
