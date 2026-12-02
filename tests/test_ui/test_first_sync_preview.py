@@ -213,7 +213,7 @@ def test_every_refusal_reads_as_its_own_sentence_on_the_card_never_as_its_code(c
     from ui.routes.settings_connectors import _REFUSAL_REASONS, sync_failure_reason
     from ui.routes.settings_connectors_first_sync import first_sync_summary_card
 
-    sentence = t(_REFUSAL_REASONS[code], "th", service="WooCommerce")
+    sentence = t(_REFUSAL_REASONS[code], "th", service="WooCommerce", companies=t("connectors.another_company", "th"))
     assert sentence != _REFUSAL_REASONS[code] and sync_failure_reason(code, "WooCommerce", "th") == sentence
     base = {"started_at": "2026-09-01T00:00:00+00:00", "batch": None, "links": [], "invoices": [],
             "error": {"detail": code}}

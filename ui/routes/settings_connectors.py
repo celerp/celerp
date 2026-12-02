@@ -130,6 +130,7 @@ _FAILURE_REASONS: tuple[tuple[re.Pattern, str], ...] = tuple(
 # The words for each reason an execution is refused with (celerp.connectors.execution.REFUSALS,
 # the authority; a test holds every reason there to one here), stored as its bare code.
 _REFUSAL_REASONS = {
+    "account_shared": "connectors.account_shared",
     "direction_off": "connectors.fail_direction",
     "first_sync_missing": "connectors.fail_first_sync_not_started",
     "first_sync_not_started": "connectors.fail_first_sync_not_started",
@@ -155,7 +156,8 @@ def sync_failure_reason(raw: str, service: str, lang: str | None = None) -> str:
     cause = record.group(2) if record else text
     key = _REFUSAL_REASONS.get(cause.strip()) or next(
         (k for pattern, k in _FAILURE_REASONS if pattern.search(cause)), "connectors.fail_generic")
-    reason = t(key, lang, service=service)
+    # A stored refusal is its bare code, so a sentence naming other companies names them generically.
+    reason = t(key, lang, service=service, companies=t("connectors.another_company", lang))
     return f"{record.group(1)}: {reason}" if record else reason
 
 
