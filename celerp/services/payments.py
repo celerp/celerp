@@ -1510,15 +1510,20 @@ async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
 
 async def lock_recorded_unmatched(session, company_id, entity_id: str | None = None) -> None:
     """Lock the company, then the payments a person recorded from the unmatched payments
-    on its documents (on the document *entity_id* when given), before a caller locks
-    the documents to delete one of their payments (``return_unmatched``) or the company
-    (``unrecord_company``): the order every writer of a payment takes (_lock_company_of)."""
+    on its documents and the kept refunds a person applied to them (on the document
+    *entity_id* when given), before a caller locks the documents to delete one of their
+    payments (``return_unmatched``) or the company (``unrecord_company``): the order every
+    writer of a payment takes (_lock_company_of)."""
     await _lock_company_of(session, company_id)
     recorded = UnmatchedPayment.recorded_company == str(company_id)
+    applied = UnmatchedRefund.applied_company == str(company_id)
     if entity_id is not None:
         recorded &= UnmatchedPayment.recorded_document == entity_id
+        applied &= UnmatchedRefund.applied_document == entity_id
     await session.execute(select(UnmatchedPayment.reference).where(recorded)
                           .order_by(UnmatchedPayment.reference).with_for_update())
+    await session.execute(select(UnmatchedRefund.refund_id).where(applied).order_by(
+        UnmatchedRefund.refund_id, UnmatchedRefund.cycle, UnmatchedRefund.transition).with_for_update())
 
 
 async def return_unmatched(session, company_id, entity_id: str, reference: str | None) -> None:

@@ -554,3 +554,32 @@ async def test_turning_a_module_on_while_the_company_is_replaced_waits_for_the_r
     assert turned_on.status_code == 403, turned_on.text
     assert "access to this company was changed" in refusal_text(turned_on.json()["detail"])
     assert [n for _, n in await _companies(real_engine)] == [NAME]
+
+
+async def test_a_replace_puts_what_a_person_allocated_in_the_replaced_company_back_with_its_payment(
+        real_client, real_engine, _data_dir):
+    """A Stripe payment a person recorded on an invoice of the replaced company, and a refund
+    a person applied there: the replace deletes the company as a reset does, so the payment is
+    unmatched again and the refund waits again for it, never left pointing at a company gone."""
+    tok, _contacts = await _demo(real_client)
+    cid = _cid(tok)
+    async with real_engine.begin() as conn:
+        await conn.execute(text(
+            "INSERT INTO unmatched_payments (reference, amount_minor, currency, former_company, "
+            "recorded_company, recorded_document) VALUES ('pi_kept', 5000, 'USD', :c, :c, 'doc:x')"), {"c": cid})
+        await conn.execute(text(
+            "INSERT INTO unmatched_refunds (refund_id, cycle, transition, reference, amount_minor, currency, "
+            "former_company, document, applied_company, applied_document, applications) "
+            "VALUES ('re_kept', 1, 'applied', 'pi_kept', 1000, 'USD', :c, 'doc:x', :c, 'doc:x', 1)"), {"c": cid})
+    data = await download(real_client, tok)
+    preview = (await read(real_client, tok, data)).json()
+
+    r = await real_client.post("/company-backups/replace", json=_replace_request(preview), headers=auth(tok))
+
+    assert r.status_code == 200, r.text
+    async with real_engine.connect() as conn:
+        assert (await conn.execute(text(
+            "SELECT recorded_company, recorded_document FROM unmatched_payments"))).all() == [(None, None)]
+        assert (await conn.execute(text(
+            "SELECT applied_company, applied_document, applications FROM unmatched_refunds"))).all() == [
+            (None, None, 1)]
