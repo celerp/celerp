@@ -1458,6 +1458,12 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
         )
 
     catalog = [c for c in catalog if c.get("category", "website") == category]
+    # Stripe sync runs on the account connected for card payments, never through the
+    # relay's catalog, so the tab of its category lists its card itself.
+    stripe = _local_connector_entry("stripe")
+    if stripe["category"] == category and all(c["id"] != "stripe" for c in catalog):
+        catalog.append({**stripe, "connected": await _get_connector_config(company_id, "stripe") is not None,
+                        **await _stripe_views(token, lang)})
     if not catalog:
         return Div(
             P(t("connectors.none_in_category", lang), cls="settings-hint"),
