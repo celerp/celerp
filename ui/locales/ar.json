@@ -9327,5 +9327,11 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "inventory.err_weight_is_quantity": "يُباع هذا الصنف بوحدة {unit}، لذا فإن وزنه هو كميته بوحدة {unit}. اضبط {field} على {expected} أو اتركه فارغًا.",
-  "quantity.too_large": "{qty} كبير جدًا بالنسبة إلى كمية. أدخل رقمًا أصغر."
+  "quantity.too_large": "{qty} كبير جدًا بالنسبة إلى كمية. أدخل رقمًا أصغر.",
+  "notice.weight_unit_repair.title": "تم تصحيح وحدات الوزن المحفوظة",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "صحّح Celerp الوزن المحفوظ لـ {count} صنف يُباع بالوزن، فأصبح يطابق الكمية المعروضة بوحدة بيع الصنف. لم يتغير ما يعرضه الصنف. يسجّل سجله هذا التصحيح.",
+  "notice.weight_unit_repair.corrected_many": "صحّح Celerp الوزن المحفوظ لـ {count} أصناف تُباع بالوزن، فأصبح كل منها يطابق الكمية المعروضة بوحدة بيعه. لم يتغير ما تعرضه هذه الأصناف. يسجّل سجل كل صنف هذا التصحيح.",
+  "notice.weight_unit_repair.skipped_one": "تعذّر تصحيح {count} صنف الآن: {items}. سيُصحَّح عند تعديله في المرة القادمة.",
+  "notice.weight_unit_repair.skipped_many": "تعذّر تصحيح {count} أصناف الآن: {items}. سيُصحَّح كل منها عند تعديله في المرة القادمة."
 }

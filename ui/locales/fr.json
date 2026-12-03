@@ -9327,5 +9327,11 @@
   "ai.card_name_unavailable": "Nom non disponible",
   "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
   "inventory.err_weight_is_quantity": "Cet article est vendu au {unit}, son poids est donc sa quantité en {unit}. Indiquez {expected} pour {field}, ou laissez-le vide.",
-  "quantity.too_large": "{qty} est trop grand pour une quantité. Saisissez un nombre plus petit."
+  "quantity.too_large": "{qty} est trop grand pour une quantité. Saisissez un nombre plus petit.",
+  "notice.weight_unit_repair.title": "Unités de poids enregistrées corrigées",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "Celerp a corrigé le poids enregistré de {count} article vendu au poids : il correspond maintenant à la quantité affichée, dans l'unité de vente de l'article. Ce que l'article affiche n'a pas changé. Son historique indique la correction.",
+  "notice.weight_unit_repair.corrected_many": "Celerp a corrigé le poids enregistré de {count} articles vendus au poids : chacun correspond maintenant à la quantité affichée, dans l'unité de vente de l'article. Ce que ces articles affichent n'a pas changé. L'historique de chaque article indique la correction.",
+  "notice.weight_unit_repair.skipped_one": "{count} article n'a pas pu être corrigé pour l'instant : {items}. Il sera corrigé à sa prochaine modification.",
+  "notice.weight_unit_repair.skipped_many": "{count} articles n'ont pas pu être corrigés pour l'instant : {items}. Chacun sera corrigé à sa prochaine modification."
 }

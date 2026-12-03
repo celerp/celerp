@@ -9327,5 +9327,11 @@
   "ai.card_name_unavailable": "名前を表示できません",
   "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
   "inventory.err_weight_is_quantity": "この品目は{unit}単位で販売されるため、重量は{unit}での数量です。{field}を{expected}にするか、空欄のままにしてください。",
-  "quantity.too_large": "{qty}は数量として大きすぎます。小さい数値を入力してください。"
+  "quantity.too_large": "{qty}は数量として大きすぎます。小さい数値を入力してください。",
+  "notice.weight_unit_repair.title": "保存された重量単位を修正しました",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "Celerp は重量で販売する {count} 件の商品の保存重量を修正し、販売単位で表示数量と一致させました。商品の表示内容は変わっていません。修正は履歴に記録されています。",
+  "notice.weight_unit_repair.corrected_many": "Celerp は重量で販売する {count} 件の商品の保存重量を修正し、それぞれ販売単位で表示数量と一致させました。これらの商品の表示内容は変わっていません。修正は各商品の履歴に記録されています。",
+  "notice.weight_unit_repair.skipped_one": "{count} 件の商品は今は修正できませんでした: {items}。次に編集したときに修正されます。",
+  "notice.weight_unit_repair.skipped_many": "{count} 件の商品は今は修正できませんでした: {items}。それぞれ次に編集したときに修正されます。"
 }

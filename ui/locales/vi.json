@@ -9327,5 +9327,11 @@
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
   "inventory.err_weight_is_quantity": "Mặt hàng này được bán theo {unit}, nên trọng lượng của nó là số lượng tính bằng {unit}. Đặt {field} thành {expected} hoặc để trống.",
-  "quantity.too_large": "{qty} quá lớn đối với một số lượng. Hãy nhập số nhỏ hơn."
+  "quantity.too_large": "{qty} quá lớn đối với một số lượng. Hãy nhập số nhỏ hơn.",
+  "notice.weight_unit_repair.title": "Đã sửa đơn vị trọng lượng đã lưu",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "Celerp đã sửa trọng lượng đã lưu của {count} mặt hàng bán theo trọng lượng, để nay khớp với số lượng hiển thị, theo đơn vị bán của mặt hàng. Những gì mặt hàng hiển thị không thay đổi. Lịch sử của nó ghi lại việc sửa này.",
+  "notice.weight_unit_repair.corrected_many": "Celerp đã sửa trọng lượng đã lưu của {count} mặt hàng bán theo trọng lượng, để mỗi mặt hàng nay khớp với số lượng hiển thị, theo đơn vị bán của nó. Những gì các mặt hàng này hiển thị không thay đổi. Lịch sử của từng mặt hàng ghi lại việc sửa này.",
+  "notice.weight_unit_repair.skipped_one": "{count} mặt hàng chưa thể sửa lúc này: {items}. Mặt hàng sẽ được sửa vào lần chỉnh sửa tiếp theo.",
+  "notice.weight_unit_repair.skipped_many": "{count} mặt hàng chưa thể sửa lúc này: {items}. Mỗi mặt hàng sẽ được sửa vào lần chỉnh sửa tiếp theo."
 }

@@ -9327,5 +9327,11 @@
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
   "inventory.err_weight_is_quantity": "ይህ ዕቃ የሚሸጠው በ{unit} ነው፣ ስለዚህ ክብደቱ በ{unit} ያለው ብዛቱ ነው። {field}ን {expected} ያድርጉት ወይም ባዶ ይተዉት።",
-  "quantity.too_large": "{qty} ለብዛት በጣም ትልቅ ነው። ያነሰ ቁጥር ያስገቡ።"
+  "quantity.too_large": "{qty} ለብዛት በጣም ትልቅ ነው። ያነሰ ቁጥር ያስገቡ።",
+  "notice.weight_unit_repair.title": "የተቀመጡ የክብደት መለኪያዎች ተስተካክለዋል",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "Celerp በክብደት የሚሸጥ {count} ዕቃ የተቀመጠ ክብደት አስተካክሏል፤ አሁን በሚሸጥበት መለኪያ ከሚታየው ብዛት ጋር ይዛመዳል። ዕቃው የሚያሳየው አልተለወጠም። ታሪኩ ማስተካከያውን ይዘረዝራል።",
+  "notice.weight_unit_repair.corrected_many": "Celerp በክብደት የሚሸጡ {count} ዕቃዎች የተቀመጠ ክብደት አስተካክሏል፤ እያንዳንዱ አሁን በሚሸጥበት መለኪያ ከሚታየው ብዛት ጋር ይዛመዳል። እነዚህ ዕቃዎች የሚያሳዩት አልተለወጠም። የእያንዳንዱ ዕቃ ታሪክ ማስተካከያውን ይዘረዝራል።",
+  "notice.weight_unit_repair.skipped_one": "{count} ዕቃ አሁን ሊስተካከል አልቻለም፦ {items}። በሚቀጥለው ጊዜ ሲታረም ይስተካከላል።",
+  "notice.weight_unit_repair.skipped_many": "{count} ዕቃዎች አሁን ሊስተካከሉ አልቻሉም፦ {items}። እያንዳንዱ በሚቀጥለው ጊዜ ሲታረም ይስተካከላል።"
 }

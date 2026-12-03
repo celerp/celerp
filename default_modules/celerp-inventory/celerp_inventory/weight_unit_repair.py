@@ -8,13 +8,16 @@ An item sold by a weight unit shows its quantity as its net weight, in its sell 
 the sell unit changed or a transform made the item, so the item showed carats while it
 stored grams. Every write now stores what the item shows (engine._seal_net_weight); this
 pass gives each item an earlier release left behind the same fields, as an item.updated in
-its history. Nothing the item page shows changes, so no notice is sent.
+its history. Each company is told once (notify_once) how many items were corrected and
+which could not be.
 
 Runs at startup, gated by a marker so it runs once per database. A company staged for a
 migration is skipped and waits for a later start. Each item is repaired in its own
 savepoint: one that fails (a lot held on a memo refuses a change to its measures) is rolled
-back alone and logged, and the marker stays unset so the next start tries it again. The
-hook never raises, so the module is never held back by it.
+back alone, named in the notice and left for its next edit, which stores the fields
+(engine._seal_net_weight); it never holds the marker back. The idempotency key carries the
+item's version, so a later repair of the same item is a new write. The hook never raises,
+so the module is never held back by it.
 """
 
 from __future__ import annotations
@@ -25,10 +28,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import emit_event
+from celerp.services.goods_cost import lot_label
 
 log = logging.getLogger(__name__)
 
 WEIGHT_UNIT_REPAIR_KEY = "weight_unit_repair"
+_NOTICE = "notice.weight_unit_repair"
 
 
 def _stale_fields(state: dict, unit_map: dict) -> dict:
@@ -61,13 +66,14 @@ async def repair_weight_units(session: AsyncSession) -> dict:
                    Projection.state["sell_by"].as_string().in_(weight_units))
             .order_by(Projection.entity_id)
         )).all()
-        stale = [entity_id for entity_id, state in rows if _stale_fields(state or {}, unit_map)]
+        stale = {entity_id: state for entity_id, state in rows if _stale_fields(state or {}, unit_map)}
         if not stale:
             continue
         if await is_company_migration_staged(session, company.id):
             staged += 1
             continue
-        for entity_id in stale:
+        corrected, skipped = 0, []
+        for entity_id, state in stale.items():
             try:
                 async with session.begin_nested():
                     row = await session.get(Projection, {"company_id": company.id, "entity_id": entity_id})
@@ -78,21 +84,41 @@ async def repair_weight_units(session: AsyncSession) -> dict:
                         session, company_id=company.id, entity_id=entity_id, entity_type="item",
                         event_type="item.updated", data={"fields_changed": changed},
                         actor_id=None, location_id=None, source="system",
-                        idempotency_key=f"weight-unit-repair:{entity_id}",
+                        idempotency_key=f"weight-unit-repair:{entity_id}:{row.version}",
                     )
-            except Exception:
-                failed += 1
-                log.exception("Could not repair the stored weight unit of item %s", entity_id)
+            except Exception as exc:
+                skipped.append(lot_label(state or {}, entity_id))
+                log.warning("Could not correct the stored weight unit of item %s: %s", entity_id, exc)
                 continue
-            repaired += 1
+            corrected += 1
+        await _notify(session, company.id, corrected, skipped)
+        repaired += corrected
+        failed += len(skipped)
 
-    if not failed and not staged:
+    if not staged:
         await conn.run_sync(lambda c: set_meta(c, WEIGHT_UNIT_REPAIR_KEY, "done"))
     if repaired or failed or staged:
-        log.info("Repaired the stored weight unit of %d item(s); %d failed, %d company(ies) staged for a "
-                 "migration%s", repaired, failed, staged,
-                 " (marker left unset; the next start retries)" if failed or staged else "")
+        log.info("Repaired the stored weight unit of %d item(s); %d could not be, %d company(ies) staged for a "
+                 "migration%s", repaired, failed, staged, " (marker left unset; the next start retries)" if staged else "")
     return {"repaired": repaired, "failed": failed, "staged": staged}
+
+
+async def _notify(session: AsyncSession, company_id, corrected: int, skipped: list[str]) -> None:
+    """Tell the company once what the repair did: how many items it corrected, where to see
+    them, and each item it could not correct. Each sentence is a keyed message, so the bell
+    shows it in the reader's language."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.notifications.service import notify_once
+    from ui.i18n import t
+
+    def part(key: str, count: int, **params) -> dict:
+        return catalog_refusal(f"{_NOTICE}.{key}_{'one' if count == 1 else 'many'}", count=count, **params)
+
+    parts = ([part("corrected", corrected)] if corrected else []) + \
+            ([part("skipped", len(skipped), items=", ".join(skipped))] if skipped else [])
+    await notify_once(session, company_id, "system", t(f"{_NOTICE}.title", "en"),
+                      " ".join(p["message"] for p in parts), action_url="/inventory",
+                      i18n={"title": f"{_NOTICE}.title", "body": f"{_NOTICE}.body", "params": {"parts": parts}})
 
 
 async def weight_unit_repair_hook(*, session: AsyncSession) -> None:

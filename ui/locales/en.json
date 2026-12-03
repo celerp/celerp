@@ -9327,5 +9327,11 @@
   "enum.scopes.products": "Products",
   "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
   "inventory.err_weight_is_quantity": "This item is sold by {unit}, so its weight is its quantity in {unit}. Set {field} to {expected}, or leave it empty.",
-  "quantity.too_large": "{qty} is too large for a quantity. Enter a smaller number."
+  "quantity.too_large": "{qty} is too large for a quantity. Enter a smaller number.",
+  "notice.weight_unit_repair.title": "Stored weight units corrected",
+  "notice.weight_unit_repair.body": "{parts}",
+  "notice.weight_unit_repair.corrected_one": "Celerp corrected the stored weight of {count} item sold by weight, so it now matches the quantity shown, in the unit the item is sold in. What the item shows has not changed. Its history lists the correction.",
+  "notice.weight_unit_repair.corrected_many": "Celerp corrected the stored weight of {count} items sold by weight, so each now matches the quantity shown, in the unit the item is sold in. What these items show has not changed. Each item's history lists the correction.",
+  "notice.weight_unit_repair.skipped_one": "{count} item could not be corrected now: {items}. It is corrected the next time it is edited.",
+  "notice.weight_unit_repair.skipped_many": "{count} items could not be corrected now: {items}. Each is corrected the next time it is edited."
 }

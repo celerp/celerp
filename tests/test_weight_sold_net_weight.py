@@ -166,3 +166,58 @@ async def test_startup_repairs_a_stale_unit_once_and_is_idempotent(client, auth,
     await _reset_marker(session)
     await _start(session)
     assert await _repairs(session, auth) == 1
+
+
+async def _notices(session, auth) -> list:
+    from celerp.models.notification import Notification
+
+    return (await session.execute(select(Notification).where(
+        Notification.company_id == auth["company_id"], Notification.i18n.isnot(None)))).scalars().all()
+
+
+async def test_startup_repair_tells_the_company_once(client, auth, session):
+    """An automatic correction is told to the company, once, naming how many items it
+    corrected and where to see them (the inventory list, each item's history)."""
+    stale = await _create(client, auth, "OLD-N", 1000, "carat")
+    await _as_an_earlier_release_left_it(session, auth, stale)
+    await _reset_marker(session)
+    await _start(session)
+    told = [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
+    assert len(told) == 1
+    assert told[0].action_url == "/inventory"
+    assert [p["message_key"] for p in told[0].i18n["params"]["parts"]] == ["notice.weight_unit_repair.corrected_one"]
+    assert told[0].i18n["params"]["parts"][0]["params"]["count"] == 1
+
+    await _reset_marker(session)
+    await _start(session)
+    assert len([n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]) == 1
+
+
+async def test_an_item_the_repair_cannot_correct_is_named_and_does_not_hold_the_marker(client, auth, session, monkeypatch):
+    """A lot the repair cannot change (held on a memo) is skipped and named in the notice;
+    the marker is still set, so a start does not retry it with a traceback every boot."""
+    from celerp.migrations._data_reconcile import get_meta
+    from celerp_inventory import weight_unit_repair
+    from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
+
+    held = await _create(client, auth, "HELD", 1000, "carat")
+    fine = await _create(client, auth, "FINE", 40, "carat")
+    for item in (held, fine):
+        await _as_an_earlier_release_left_it(session, auth, item)
+    real = weight_unit_repair.emit_event
+
+    async def refuse_held(session_, **kw):
+        if kw["entity_id"] == held:
+            raise ValueError("held on a memo")
+        return await real(session_, **kw)
+
+    monkeypatch.setattr(weight_unit_repair, "emit_event", refuse_held)
+    await _reset_marker(session)
+    await _start(session)
+    assert await _weight(session, auth, fine) == (40, "carat")
+    conn = await session.connection()
+    assert await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY)) == "done"
+    told = [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
+    parts = {p["message_key"]: p["params"] for p in told[0].i18n["params"]["parts"]}
+    assert parts["notice.weight_unit_repair.skipped_one"]["items"] == "HELD"
+    assert parts["notice.weight_unit_repair.corrected_one"]["count"] == 1
