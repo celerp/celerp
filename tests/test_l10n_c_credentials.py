@@ -138,9 +138,9 @@ sys.stdout.write(load_key().hex())
 
 async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
     """[X5] Two processes creating the key leave one 0600 file of 32 bytes that both use; an
-    unreadable or short file refuses store and send."""
+    unreadable or short file refuses store and send, and leaves no readable credential."""
     from celerp.compliance import operations
-    from celerp.compliance.credentials import CredentialKeyError, key_path, load_key
+    from celerp.compliance.credentials import CredentialKeyError, key_path, load_key, readable_handle
     from celerp.compliance.scheduler import send_due
 
     import celerp_l10n_zzph.compliance as zzph
@@ -167,6 +167,7 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
             key_path().chmod(0)
         with pytest.raises(CredentialKeyError, match=KEY_UNREADABLE):
             load_key()
+        assert await readable_handle(session, auth["company_id"], "celerp_l10n_zzph") is None
         r = await store_credential(client, auth, "celerp_l10n_zzph", b"second")
         assert r.status_code == 409 and r.json()["detail"]["message"] == KEY_UNREADABLE
         zzph.CALLS.clear()
@@ -183,7 +184,8 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
 
 async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir):
     """A credential's ciphertext copied onto another row of the same company does not decrypt
-    there: that row reads "Re-enter this credential"."""
+    there: that row reads "Re-enter this credential". Deleting the older one by its handle
+    ends that one and leaves the newer."""
     from celerp.models.compliance import ComplianceCredentialRow
 
     auth = await zz_company(client, session, "zzPH")
@@ -195,6 +197,10 @@ async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir
     await session.commit()
     listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
     assert {r["handle"]: r["status"] for r in listed} == {first: None, second: REENTER}
+    deleted = ok(await client.delete(f"/compliance/credentials/{first}", headers=auth["headers"]))
+    assert deleted["handle"] == first
+    listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
+    assert [r["handle"] for r in listed] == [second]
 
 
 async def test_credential_only_inside_transport(client, session, monkeypatch, data_dir):
@@ -235,6 +241,7 @@ async def test_credential_only_inside_transport(client, session, monkeypatch, da
         r = await client.post(f"/compliance/credentials/{ph}/replace", headers=auth["headers"],
                               data={"label": "Renewed"}, files={"file": ("c.p12", b"authority-secret-2", "application/octet-stream")})
         assert ok(r)["handle"] == ph and r.json()["fingerprint"] == _fingerprint(b"authority-secret-2")
+        assert r.json()["label"] == "Renewed"
         await send_due(now + timedelta(minutes=2))
         assert PeekTransport.SEEN == [SECRET, b"authority-secret-2"]
         assert await operations.state(session, op) == "accepted"
