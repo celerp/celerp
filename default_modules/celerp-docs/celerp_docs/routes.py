@@ -4454,6 +4454,19 @@ def _fund_allocation(given: dict | None, amount: Decimal, currency: str) -> list
     return [(fund, to_stored_float(share)) for fund, share in shares]
 
 
+ONLINE_METHOD = "stripe"
+
+
+def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
+    """Whether the document holds the online payment *reference*: a payment's identity is
+    its provider's charge id, never the free text a manual payment carries. A deleted
+    payment does not hold it: deleting a mistaken payment frees its charge to be recorded
+    again."""
+    return bool(reference) and any(
+        p.get("method") == ONLINE_METHOD and p.get("reference") == reference and p.get("status") != "deleted"
+        for p in doc_state.get("payments", []))
+
+
 async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
                             *, source: str, actor_id, idempotency_key: str,
                             request: str | None = None, commit: bool = True, moves_cash: bool = True,
@@ -4504,13 +4517,9 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_no_money_doc"))
     if doc_state.get("status") not in PAYABLE_STATUSES:
         raise HTTPException(status_code=409, detail=not_payable(doc_state))
-    # Replay guard for referenced (online) payments: the same Stripe intent
-    # delivered twice records exactly once.
-    reference = body.get("reference")
-    # Deleted tombstones do not hold the reference: deleting a mistaken
-    # payment frees its charge to be re-recorded, as removal always did.
-    if reference and any(p.get("reference") == reference and p.get("status") != "deleted"
-                         for p in doc_state.get("payments", [])):
+    # Replay guard for online payments: the same Stripe charge delivered twice records
+    # exactly once. A manual payment's reference is free text two instalments may share.
+    if body.get("method") == ONLINE_METHOD and holds_online_payment(doc_state, body.get("reference")):
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_payment_recorded"))
     doc_currency = str(doc_state.get("currency") or "USD").upper()
     payment_currency = str(body.get("currency") or doc_currency).upper()

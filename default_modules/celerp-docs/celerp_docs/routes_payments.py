@@ -173,8 +173,8 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     Stripe reported before the payment could be recorded apply with it."""
     if not reference:
         return None
-    if any(p.get("reference") == reference and p.get("status") != "deleted"
-           for p in doc_state.get("payments", [])):
+    from celerp_docs.routes import ONLINE_METHOD, holds_online_payment
+    if holds_online_payment(doc_state, reference):
         return None  # already recorded - a repeated delivery
     if not managed:
         try:
@@ -192,7 +192,7 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     from celerp_docs.routes import _get_doc, apply_doc_payment
     body = {"amount": float(amount), "payment_date": business_date_at(paid_at, timezone),
             "currency": currency.upper(), "bank_account": account, "conversion_rate": float(rate),
-            "method": "stripe", "reference": reference}
+            "method": ONLINE_METHOD, "reference": reference}
     if managed:
         body["stripe_managed"] = True
     try:
