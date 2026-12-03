@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date
 
@@ -279,9 +280,9 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
     """Under the company lock: the first answer of the same request (``replay``), else the
     agreement as committed, past the refusals made before Stripe is asked. A retry of a change
     still moving under its key is settled from Stripe first (_settle); one Stripe was left
-    without is refused as Stripe not holding it (409): Stripe applies a request key once. One
-    that asked Stripe for what it held already is made again, as its write under the key changes
-    nothing in Stripe."""
+    without is refused naming why Stripe does not hold it (409): Stripe applies a request key
+    once. One that asked Stripe for what it held already is made again, as its write under the
+    key changes nothing in Stripe."""
     company = await locked_company(session, company_id)
     if replay:
         if (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
@@ -289,8 +290,7 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         move = billing.ownership(proj.state).move
         if move is not None and move["key"] == key:
-            return None, await _settle(session, company_id, entity_id, move, actor, generation, failure=HTTPException(
-                status_code=409, detail=t("subscriptions.err_stripe_change_not_applied")))
+            return None, await _settle(session, company_id, entity_id, move, actor, generation)
         left = await find_event_by_idempotency(session, company_id, _unchanged_key(key))
         if left is not None and left.metadata_["held_cancel"] != left.metadata_["cancel"]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
@@ -350,8 +350,7 @@ async def _write_made(session, company_id, entity_id: str, move: dict, actor_id)
 
 async def _write_unchanged(session, company_id, entity_id: str, move: dict, actor_id) -> None:
     """Settle the move as Stripe left it: who billed before it, under its own key."""
-    owner = {"owner": STRIPE} if move["to"] == CELERP else {"owner": CELERP, "until": move["until"]}
-    await billing.write_agreement(session, company_id, entity_id, {"billing_owner": owner}, actor_id,
+    await billing.write_agreement(session, company_id, entity_id, {"billing_owner": billing.origin(move)}, actor_id,
                                   key=_unchanged_key(move["key"]),
                                   metadata={"cancel": move["to"] == CELERP, "held_cancel": move["held_cancel"]})
 
@@ -371,8 +370,9 @@ async def _settle(session, company_id, entity_id: str, move: dict, actor, genera
     made from the boundary day and a hand-back stays with Celerp. The undo is sent whenever the
     confirm's write would change Stripe, whatever was read: the relay settles that write under
     its key first, so one still in flight never lands after it. An undo or read that fails leaves
-    the agreement moving and raises: the next retry or sync settles it. Commits."""
-    actor_id = getattr(actor, "id", None)
+    the agreement moving and raises: the next retry or sync settles it. The settlement is the
+    change its approver confirmed, written as theirs whoever settles it. Commits."""
+    actor_id = uuid.UUID(move["by"])
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
     sub_id, cancel = proj.state["stripe_subscription_id"], move["to"] == CELERP
     if isinstance(failure, StripeRefused):
@@ -504,7 +504,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         if binding != shown["binding"]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
         move = {"owner": MOVING, "to": owner, "until": stop.isoformat(), "approved": _approved(shown),
-                "mode": mode, "key": key, "request_key": request_key,
+                "mode": mode, "key": key, "request_key": request_key, "by": str(actor.id),
                 "held_cancel": bool(held.get("cancel_at_period_end")), "started": billing.now_stamp()}
         await billing.write_agreement(session, company_id, entity_id, {"billing_owner": move}, actor.id)
         await session.commit()

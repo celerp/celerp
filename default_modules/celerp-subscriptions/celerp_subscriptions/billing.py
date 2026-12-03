@@ -112,7 +112,8 @@ class Ownership:
     imported from Stripe (Celerp bills it), STRIPE, CELERP from ``until`` (the first day Celerp
     bills; the periods starting before it are Stripe's), or MOVING while a change of who bills
     is asked of Stripe and not settled yet (``move``: its direction ``to``, the boundary day
-    ``until``, the preview it was approved on, its request key and when it started). Nothing
+    ``until``, the preview it was approved on and who approved it, its request key and when it
+    started). Nothing
     bills a period while it is moving."""
     owner: str | None
     until: date | None = None
@@ -130,6 +131,11 @@ def ownership(state: dict) -> Ownership:
     record = state.get("billing_owner") or {"owner": STRIPE}
     until = date.fromisoformat(str(record["until"])) if record.get("until") else None
     return Ownership(record["owner"], until, record if record["owner"] == MOVING else None)
+
+
+def origin(move: dict) -> dict:
+    """The ``billing_owner`` record a change of who bills moves from: who billed before it."""
+    return {"owner": STRIPE} if move["to"] == CELERP else {"owner": CELERP, "until": move["until"]}
 
 
 def first_celerp_period(schedule: Schedule, day: date) -> int:
@@ -1361,8 +1367,10 @@ def modes_in_force(state: dict) -> list[str]:
 
 def entering_modes(before: dict, after: dict) -> list[str]:
     """The modes a change brings into force: in force after it and not before, whatever moved
-    them (the status, the start of the schedule, a term)."""
-    running = modes_in_force(before)
+    them (the status, the start of the schedule, a term). A change of who bills left moving only
+    holds the modes that ran before it (origin), so settling it back brings none."""
+    move = ownership(before).move
+    running = modes_in_force({**before, "billing_owner": origin(move)} if move else before)
     return [m for m in modes_in_force(after) if m not in running]
 
 

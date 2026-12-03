@@ -69,15 +69,17 @@ RANKS: dict[str, int] = {
     # Connector guard (R0, R1), the run lock and the outbound identity lock (taken with no
     # transaction open in the task, on its own connection).
     "adv:connector-runtime": 20, "adv:connector-owner": 21, "adv:sync-run": 22, "adv:outbound": 23, "adv:periodic": 24,
+    # One change of who bills an agreement at a time, held across its relay call: the route's on a
+    # connection of its own (takeover._owner_turn) while its session takes the module settings and
+    # the company; the sync's at session level on its one connection (takeover._sync_turn), before
+    # the fence of each of its transactions. Taken holding nothing on its connection.
+    "adv:billing-owner": 25,
     # Execution lease (fence, KEY SHARE) and its heartbeat. Every FOR UPDATE on either table runs
     # in a transaction that holds nothing else, and acquire/takeover use NOWAIT.
-    "row:connector_execution_leases": 25, "row:connector_execution_heartbeats": 26,
+    "row:connector_execution_leases": 26, "row:connector_execution_heartbeats": 27,
     # A company's module settings (registry.share_company_modules): judged before a write's
     # company row, after the fence; a turn-off takes it after the module state.
-    "adv:module-use": 27,
-    # One change of who bills an agreement at a time (takeover._owner_turn), on its own
-    # connection, before the company row, which it never holds across a relay call.
-    "adv:billing-owner": 28,
+    "adv:module-use": 28,
     # The company (R3) and what is read under it.
     "row:companies": 30, "row:user_companies": 32,
     "row:company_peer_identities": 33, "row:locations": 34, "row:sync_runs": 35,
