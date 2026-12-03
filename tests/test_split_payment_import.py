@@ -553,3 +553,110 @@ async def test_a_split_payment_delivered_again_after_its_company_is_deleted_keep
     assert await receive_payment(delivery) is True
 
     assert await _kept_rows(co) == [("pi_split", 90000, None)]
+
+
+async def _kept_refund_rows(co) -> list[tuple]:
+    from migration_support import maker
+    from sqlalchemy import text
+    async with maker(co.engine)() as s:
+        return [tuple(r) for r in (await s.execute(text(
+            "SELECT transition, applied_document, closed_at IS NOT NULL FROM unmatched_refunds "
+            "WHERE refund_id = 're_open' ORDER BY transition"))).all()]
+
+
+async def test_a_refund_a_person_applied_waits_again_once_its_company_is_deleted(stripe_company, monkeypatch):
+    """The invoice a person applied the kept refund to goes with its company: the refund waits
+    again with the payment, and Stripe's reversal delivered afterwards closes its cycle."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+
+    await _reset(co, monkeypatch)
+    assert await _kept_refund_rows(co) == [("applied", None, False)]
+
+    assert await receive_refund(_reversal(co)) is True
+    assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+async def _second_company(co):
+    """Another company of the same owner, with one finalized invoice of 1070.00."""
+    from types import SimpleNamespace
+    from celerp_accounting.routes import seed_chart_of_accounts_hook
+    from company_backup_support import company, token
+    from migration_support import maker
+    cid = await company(co.engine, co.user, "Second Studio", "second-marker", settings={"currency": "USD"})
+    async with maker(co.engine)() as s:
+        await seed_chart_of_accounts_hook(session=s, company_id=cid)
+        await s.commit()
+    headers = {"Authorization": f"Bearer {await token(co.engine, co.user, cid)}"}
+    r = await co.api.post("/docs", headers=headers, json={
+        "doc_type": "invoice", "contact_name": "Buyer",
+        "line_items": [{"description": "Widget", "quantity": 2, "unit_price": 500.0}],
+        "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "currency": "USD"})
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    assert (await co.api.post(f"/docs/{eid}/finalize", headers=headers)).status_code == 200
+    return SimpleNamespace(cid=str(cid), headers=headers, invoice=eid)
+
+
+async def _outstanding(co, other) -> float:
+    r = await co.api.get(f"/docs/{other.invoice}", headers=other.headers)
+    assert r.status_code == 200, r.text
+    return float(r.json()["amount_outstanding"])
+
+
+async def test_a_refund_cycle_closed_before_a_person_records_the_payment_stays_closed(stripe_company, monkeypatch):
+    """The company the payment was made to is deleted and Stripe reverses the refund that names
+    no invoice: the cycle closes while the payment is unmatched. A person of another company
+    then records the whole payment on an invoice there; the refund and its reversal delivered
+    again give nothing back on that invoice."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_reversal(co)) is True
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    assert await _outstanding(co, other) == 70.0
+
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert await receive_refund(_reversal(co)) is True
+    assert await _outstanding(co, other) == 70.0
+    assert [row[2] for row in await _kept_refund_rows(co)] == [True, True]
+
+
+async def test_a_refund_applied_in_another_company_is_taken_back_there_once(stripe_company, monkeypatch):
+    """A share Stripe put on an invoice that was never imported is kept unmatched; the company
+    is deleted and a person of another company records that share on an invoice there and
+    applies the refund naming no invoice to it. Stripe's reversal takes it back from that
+    invoice, once, and only that company can undo it."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000, shares=(("in_a", 60000), ("in_c", 30000)))
+    assert await receive_payment(delivery) is True
+    assert await receive_refund({**_refund(co, "re_open", None), "shares": delivery["shares"]}) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split:in_c", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    assert await _outstanding(co, other) == 770.0
+    r = await co.api.post("/payments/unmatched/refunds/apply", headers=other.headers,
+                          json={"refund_id": "re_open", "cycle": 1, "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    assert await _outstanding(co, other) == 870.0
+
+    reversal = {**_reversal(co), "shares": delivery["shares"]}
+    assert await receive_refund(reversal) is True
+    assert await receive_refund(reversal) is True
+    assert await _outstanding(co, other) == 770.0
+    assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]

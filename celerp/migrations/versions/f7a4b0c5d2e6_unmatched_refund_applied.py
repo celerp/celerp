@@ -9,10 +9,11 @@ Create Date: 2026-12-03
 
 A refund Stripe names no invoice for (a refund of a payment split over several invoices
 with no credit note) waits until a person applies it to the invoice it gives money back
-on. unmatched_refunds.applied_document names that invoice while it is applied, and
-applications counts the times it was applied, so applying it again after an undo is a
-new entry. closed_at marks a refund whose reversal arrived too: the cycle is over and both
-are kept closed, so a delivery of either again changes nothing. No row changes on upgrade;
+on. unmatched_refunds.applied_document and applied_company name that invoice and its
+company while it is applied, and applications counts the times it was applied, so
+applying it again after an undo is a new entry. closed_at marks a refund whose reversal
+arrived too: the cycle is over and both are kept closed, so a delivery of either again
+changes nothing. No row changes on upgrade;
 a downgrade refuses, naming them, while any refund is applied by a person or closed (the
 old schema would drop that state and let the refund wait to be applied again).
 """
@@ -32,6 +33,7 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("unmatched_refunds", sa.Column("applied_document", sa.String(255), nullable=True))
+    op.add_column("unmatched_refunds", sa.Column("applied_company", sa.String(64), nullable=True))
     op.add_column("unmatched_refunds", sa.Column("applications", sa.Integer, nullable=False,
                                                  server_default="0"))
     op.add_column("unmatched_refunds", sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True))
@@ -60,4 +62,5 @@ def downgrade() -> None:
         raise RuntimeError(refusal)
     op.drop_column("unmatched_refunds", "closed_at")
     op.drop_column("unmatched_refunds", "applications")
+    op.drop_column("unmatched_refunds", "applied_company")
     op.drop_column("unmatched_refunds", "applied_document")

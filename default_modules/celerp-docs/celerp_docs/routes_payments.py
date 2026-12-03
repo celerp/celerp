@@ -697,9 +697,9 @@ async def _names_still_here(session: AsyncSession, rows: list):
     person applied it to with its reference, and one giving the row's Company while
     it exists."""
     ids = {}
-    for row in rows:
+    for company_id in {c for row in rows for c in (row.former_company, getattr(row, "applied_company", None)) if c}:
         try:
-            ids[row.former_company] = uuid.UUID(row.former_company)
+            ids[company_id] = uuid.UUID(company_id)
         except ValueError:
             pass
     companies, docs = {}, {}
@@ -719,5 +719,5 @@ async def _names_still_here(session: AsyncSession, rows: list):
 
     def applied(row) -> dict:
         return {"applied_document_id": row.applied_document,
-                "applied_document_ref": docs.get((ids.get(row.former_company), row.applied_document))}
+                "applied_document_ref": docs.get((ids.get(row.applied_company), row.applied_document))}
     return names, applied, lambda row: companies.get(ids.get(row.former_company))

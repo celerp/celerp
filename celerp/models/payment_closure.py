@@ -113,10 +113,13 @@ class UnmatchedRefund(Base):
     context: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
-    # The invoice of the same company a person applied the refund to from the unmatched
-    # payments (``payments.apply_unmatched_refund``), None while it waits; ``applications``
-    # counts the times it was applied, so applying it again after an undo is a new entry.
+    # The invoice and its company a person applied the refund to from the unmatched
+    # payments (``payments.apply_unmatched_refund``), both None while it waits: Stripe's
+    # reversal and a person's undo go there, and the company's deletion puts it back to
+    # waiting. ``applications`` counts the times it was applied, so applying it again after
+    # an undo is a new entry.
     applied_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    applied_company: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     applications: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0", default=0)
     # When Stripe's reversal and the refund it reverses (same refund and cycle) had both
     # arrived for a refund that names no invoice: the cycle is over, both rows are kept
