@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Đã đọc sổ sách Xero",
   "notice.xero_snapshot_fetched.body": "Celerp đã đọc sổ sách của {organisation} từ Xero. Mở phần thiết lập công ty mới để xem những gì đã tìm thấy và chuyển chúng sang.",
   "migration.xero_snapshot_not_granted": "Quyền truy cập Xero chưa được cấp, hoặc đã hết hạn trước khi đọc xong sổ sách. Hãy kết nối lại với Xero để bắt đầu lại.",
+  "migration.xero_snapshot_relay_behind": "Dịch vụ trực tuyến của Celerp chưa được cập nhật để đọc sổ sách Xero. Hãy thử lại sau.",
   "migration.xero_snapshot_part_missing": "Celerp không đọc lại được {resource} đã lưu từ Xero. Hãy kết nối lại với Xero để bắt đầu lại.",
   "migration.err_xero_snapshot_unreadable": "Tệp này không phải là bản chụp Xero. Hãy kết nối với Xero từ phần thiết lập công ty mới và Celerp sẽ tự đọc sổ sách.",
   "migration.err_xero_snapshot_field": "Celerp không đọc được sổ sách từ Xero: bản ghi {index} của {resource} thiếu hoặc có {field} không hợp lệ. Hãy kết nối lại với Xero để bắt đầu lại. Nếu vẫn báo cùng bản ghi đó, hãy hỏi trên GitHub Issues (https://github.com/celerp/celerp/issues).",

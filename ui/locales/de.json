@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Xero-Bücher gelesen",
   "notice.xero_snapshot_fetched.body": "Celerp hat die Bücher von {organisation} aus Xero gelesen. Öffnen Sie die Einrichtung des neuen Unternehmens, um zu sehen, was gefunden wurde, und übernehmen Sie sie.",
   "migration.xero_snapshot_not_granted": "Der Zugriff auf Xero wurde nicht gewährt oder ist abgelaufen, bevor die Bücher gelesen wurden. Verbinden Sie sich erneut mit Xero, um neu zu beginnen.",
+  "migration.xero_snapshot_relay_behind": "Der Onlinedienst von Celerp ist noch nicht für das Lesen von Xero-Büchern aktualisiert. Versuchen Sie es später erneut.",
   "migration.xero_snapshot_part_missing": "Celerp konnte {resource}, die aus Xero gespeichert wurden, nicht zurücklesen. Verbinden Sie sich erneut mit Xero, um neu zu beginnen.",
   "migration.err_xero_snapshot_unreadable": "Diese Datei ist kein Xero-Snapshot. Verbinden Sie sich in der Einrichtung des neuen Unternehmens mit Xero, dann liest Celerp die Bücher selbst.",
   "migration.err_xero_snapshot_field": "Celerp konnte die Bücher nicht aus Xero lesen: {resource} Datensatz {index} hat ein fehlendes oder unerwartetes Feld {field}. Verbinden Sie sich erneut mit Xero, um neu zu beginnen. Wird derselbe Datensatz wieder genannt, fragen Sie in GitHub Issues (https://github.com/celerp/celerp/issues) nach.",

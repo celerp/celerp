@@ -6616,6 +6616,7 @@
   "notice.xero_snapshot_fetched.title": "Xero books read",
   "notice.xero_snapshot_fetched.body": "Celerp read the books of {organisation} from Xero. Open the new company setup to see what it found and move them in.",
   "migration.xero_snapshot_not_granted": "Xero access was not granted, or it ran out before the books were read. Connect to Xero again to start over.",
+  "migration.xero_snapshot_relay_behind": "Celerp's online service is not yet updated to read Xero books. Try again later.",
   "migration.xero_snapshot_part_missing": "Celerp could not read back the {resource} it stored from Xero. Connect to Xero again to start over.",
   "migration.err_xero_snapshot_unreadable": "This file is not a Xero snapshot. Connect to Xero from the new company setup and Celerp reads the books itself.",
   "migration.err_xero_snapshot_field": "Celerp could not read the books from Xero: {resource} record {index} has a missing or unexpected {field}. Connect to Xero again to start over. If the same record is named again, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",

@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "የXero መዝገቦች ተነበዋል",
   "notice.xero_snapshot_fetched.body": "Celerp የ{organisation}ን መዝገቦች ከXero አንብቧል። ያገኘውን ለማየትና ለማዛወር የአዲሱን ኩባንያ ማዋቀሪያ ይክፈቱ።",
   "migration.xero_snapshot_not_granted": "የXero መዳረሻ አልተፈቀደም፣ ወይም መዝገቦቹ ከመነበባቸው በፊት ጊዜው አልፏል። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
+  "migration.xero_snapshot_relay_behind": "የCelerp የመስመር ላይ አገልግሎት የXero መዝገቦችን ለማንበብ ገና አልተዘመነም። ቆይተው እንደገና ይሞክሩ።",
   "migration.xero_snapshot_part_missing": "Celerp ከXero ያስቀመጠውን {resource} መልሶ ማንበብ አልቻለም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
   "migration.err_xero_snapshot_unreadable": "ይህ ፋይል የXero ቅጽበታዊ ቅጂ አይደለም። ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፤ Celerp መዝገቦቹን ራሱ ያነባል።",
   "migration.err_xero_snapshot_field": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} መዝገብ {index} የጎደለ ወይም ያልተጠበቀ {field} አለው። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ። ያው መዝገብ እንደገና ከተጠቀሰ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",

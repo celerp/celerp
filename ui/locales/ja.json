@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Xero の帳簿を読み込みました",
   "notice.xero_snapshot_fetched.body": "Celerp は Xero から {organisation} の帳簿を読み込みました。新しい会社の設定を開いて、見つかった内容を確認し、移行してください。",
   "migration.xero_snapshot_not_granted": "Xero へのアクセスが許可されなかったか、帳簿を読み込む前に期限が切れました。Xero にもう一度接続してやり直してください。",
+  "migration.xero_snapshot_relay_behind": "Celerp のオンラインサービスはまだ Xero の帳簿を読み取れるように更新されていません。しばらくしてからもう一度お試しください。",
   "migration.xero_snapshot_part_missing": "Celerp は Xero から保存した {resource} を読み戻せませんでした。Xero にもう一度接続してやり直してください。",
   "migration.err_xero_snapshot_unreadable": "このファイルは Xero のスナップショットではありません。新しい会社の設定から Xero に接続すると、Celerp が帳簿を直接読み込みます。",
   "migration.err_xero_snapshot_field": "Celerp は Xero から帳簿を読み込めませんでした: {resource} のレコード {index} の {field} がないか、想定外の値です。Xero にもう一度接続してやり直してください。 同じレコードが再び表示される場合は、GitHub の Issues (https://github.com/celerp/celerp/issues) でお尋ねください。",

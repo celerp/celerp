@@ -494,6 +494,26 @@ async def test_xero_refusal_ends_the_read_with_its_reason_and_next_step(real_eng
     assert len(relay.calls) == asked and await _view(real_client, fetch_id, headers) == view, door
 
 
+@pytest.mark.parametrize("door, shown", [
+    ("relay older than the app", "migration.xero_snapshot_relay_behind"),
+    ("relay no longer knows the read", "migration.xero_snapshot_not_granted"),
+])
+async def test_a_relay_404_on_a_books_read_says_why(real_engine, real_client, relay, data_dir, door, shown):
+    """A relay released before the app does not serve the books reads (404) while it still
+    knows the sign-in: the read says the online service is not updated yet, never that Xero
+    access was not granted. A relay that no longer knows the sign-in at all keeps the
+    not-granted reason."""
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    if shown.endswith("relay_behind"):
+        relay.status_for["Accounts"] = 404
+    else:
+        relay.fetches.pop((await _row(real_engine, fetch_id)).cloud_id)
+    await _advance(fetch_id, datetime.now(timezone.utc))
+    view = await _view(real_client, fetch_id, headers)
+    assert (view["status"], view["error"]) == ("failed", t(shown)), (door, view)
+
+
 @pytest.mark.parametrize("door, failure", [
     ("Xero 500", ("Payments", 500)),
     ("relay busy 503", ("Payments", 503)),

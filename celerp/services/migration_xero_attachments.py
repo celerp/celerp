@@ -559,7 +559,8 @@ class _Fetch:
         """One read through the relay, and the one place an answer is classed. A Xero limit
         pauses the fetch until it resets; a failure that may pass by itself (no answer, a 5xx)
         is asked again (retry_later); a refusal the relay explains (sign-in, access ended)
-        ends the fetch with that reason; any other answer that is not a 200 is a refusal
+        ends the fetch with that reason, and a books read a relay released before this app does
+        not serve ends it saying the online service is not updated yet; any other answer that is not a 200 is a refusal
         asking again will not lift (refused), and so is an answer too large for the relay to
         pass on (413). The reason, instead of an answer, when the read may go without the
         part: Xero refused a part the snapshot may skip (*refusable*), or the *file* being
@@ -579,8 +580,10 @@ class _Fetch:
                 await self.save(next_attempt_at=self.now + timedelta(seconds=wait))
             raise _Pause
         if response.status_code in (404, 409):
-            await self.fail(t("migration.xero_snapshot_not_granted") if self.snapshot
-                            else _detail(response) or t("migration.xero_att_ended"))
+            if not self.snapshot:
+                await self.fail(_detail(response) or t("migration.xero_att_ended"))
+            behind = response.status_code == 404 and "/api/" in path and await self.relay_knows_sign_in()
+            await self.fail(t("migration.xero_snapshot_relay_behind" if behind else "migration.xero_snapshot_not_granted"))
         if response.status_code >= 500:
             await self.retry_later(path)
         if response.status_code == 403:
@@ -594,6 +597,21 @@ class _Fetch:
                                        detail=_detail(response) or response.status_code))
         self.progress.pop("retries", None)
         return response
+
+    async def relay_knows_sign_in(self) -> bool:
+        """Whether the relay still holds this read's sign-in as connected. A books read the
+        relay answers 404 while it does is a read that relay does not serve: it was released
+        before this app."""
+        try:
+            response = await cloud_entitlement.authenticated_request("GET", f"/xero-attachments/{self.cloud_id}")
+        except (httpx.HTTPError, TimeoutError):
+            return False
+        if response is None or response.status_code != 200:
+            return False
+        try:
+            return response.json().get("status") == "connected"
+        except (ValueError, AttributeError):
+            return False
 
     async def read(self, path: str, params: dict | None = None, *, records: str | None = None,
                    refusable: bool = False) -> dict | None:

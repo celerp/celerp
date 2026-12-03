@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Pembukuan Xero telah dibaca",
   "notice.xero_snapshot_fetched.body": "Celerp telah membaca pembukuan {organisation} dari Xero. Buka penyiapan perusahaan baru untuk melihat apa yang ditemukan dan memindahkannya.",
   "migration.xero_snapshot_not_granted": "Akses Xero tidak diberikan, atau sudah habis sebelum pembukuan selesai dibaca. Hubungkan ke Xero lagi untuk memulai ulang.",
+  "migration.xero_snapshot_relay_behind": "Layanan online Celerp belum diperbarui untuk membaca pembukuan Xero. Coba lagi nanti.",
   "migration.xero_snapshot_part_missing": "Celerp tidak dapat membaca kembali {resource} yang disimpan dari Xero. Hubungkan ke Xero lagi untuk memulai ulang.",
   "migration.err_xero_snapshot_unreadable": "File ini bukan snapshot Xero. Hubungkan ke Xero dari penyiapan perusahaan baru dan Celerp akan membaca pembukuannya sendiri.",
   "migration.err_xero_snapshot_field": "Celerp tidak dapat membaca pembukuan dari Xero: data {resource} nomor {index} memiliki {field} yang kosong atau tidak sesuai. Hubungkan ke Xero lagi untuk memulai ulang. Jika catatan yang sama disebut lagi, tanyakan di GitHub Issues (https://github.com/celerp/celerp/issues).",

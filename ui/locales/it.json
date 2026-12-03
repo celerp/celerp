@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Contabilità Xero letta",
   "notice.xero_snapshot_fetched.body": "Celerp ha letto la contabilità di {organisation} da Xero. Apri la configurazione della nuova azienda per vedere cosa ha trovato e trasferirla.",
   "migration.xero_snapshot_not_granted": "L'accesso a Xero non è stato concesso, oppure è scaduto prima della lettura della contabilità. Collegati di nuovo a Xero per ricominciare.",
+  "migration.xero_snapshot_relay_behind": "Il servizio online di Celerp non è ancora aggiornato per leggere la contabilità di Xero. Riprova più tardi.",
   "migration.xero_snapshot_part_missing": "Celerp non è riuscito a rileggere i {resource} salvati da Xero. Collegati di nuovo a Xero per ricominciare.",
   "migration.err_xero_snapshot_unreadable": "Questo file non è uno snapshot di Xero. Collegati a Xero dalla configurazione della nuova azienda e Celerp leggerà la contabilità da solo.",
   "migration.err_xero_snapshot_field": "Celerp non è riuscito a leggere la contabilità da Xero: il record {index} di {resource} ha un campo {field} mancante o inatteso. Collegati di nuovo a Xero per ricominciare. Se viene indicato di nuovo lo stesso record, chiedi su GitHub Issues (https://github.com/celerp/celerp/issues).",

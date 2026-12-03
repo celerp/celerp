@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "Libros de Xero leídos",
   "notice.xero_snapshot_fetched.body": "Celerp leyó los libros de {organisation} desde Xero. Abra la configuración de la nueva empresa para ver lo que encontró y traspasarlos.",
   "migration.xero_snapshot_not_granted": "No se concedió el acceso a Xero, o caducó antes de leer los libros. Conéctese de nuevo a Xero para empezar otra vez.",
+  "migration.xero_snapshot_relay_behind": "El servicio en línea de Celerp aún no está actualizado para leer los libros de Xero. Inténtelo de nuevo más tarde.",
   "migration.xero_snapshot_part_missing": "Celerp no pudo volver a leer los {resource} que guardó desde Xero. Conéctese de nuevo a Xero para empezar otra vez.",
   "migration.err_xero_snapshot_unreadable": "Este archivo no es una instantánea de Xero. Conéctese a Xero desde la configuración de la nueva empresa y Celerp leerá los libros por sí mismo.",
   "migration.err_xero_snapshot_field": "Celerp no pudo leer los libros desde Xero: el registro {index} de {resource} tiene un {field} ausente o inesperado. Conéctese de nuevo a Xero para empezar otra vez. Si se vuelve a nombrar el mismo registro, pregunte en GitHub Issues (https://github.com/celerp/celerp/issues).",

@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "อ่านบัญชีจาก Xero แล้ว",
   "notice.xero_snapshot_fetched.body": "Celerp อ่านบัญชีของ {organisation} จาก Xero แล้ว เปิดการตั้งค่าบริษัทใหม่เพื่อดูสิ่งที่พบและย้ายข้อมูลเข้ามา",
   "migration.xero_snapshot_not_granted": "ไม่ได้รับสิทธิ์เข้าถึง Xero หรือสิทธิ์หมดอายุก่อนอ่านบัญชีเสร็จ เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่",
+  "migration.xero_snapshot_relay_behind": "บริการออนไลน์ของ Celerp ยังไม่ได้อัปเดตให้อ่านบัญชีจาก Xero ได้ ลองอีกครั้งในภายหลัง",
   "migration.xero_snapshot_part_missing": "Celerp อ่าน {resource} ที่บันทึกไว้จาก Xero กลับมาไม่ได้ เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่",
   "migration.err_xero_snapshot_unreadable": "ไฟล์นี้ไม่ใช่สแนปช็อตของ Xero เชื่อมต่อ Xero จากการตั้งค่าบริษัทใหม่ แล้ว Celerp จะอ่านบัญชีเอง",
   "migration.err_xero_snapshot_field": "Celerp อ่านบัญชีจาก Xero ไม่ได้: รายการที่ {index} ของ {resource} มี {field} ที่ขาดหายหรือไม่ถูกต้อง เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่ หากยังพบรายการเดิมอีก ให้สอบถามที่ GitHub Issues (https://github.com/celerp/celerp/issues)",

@@ -9314,6 +9314,7 @@
   "notice.xero_snapshot_fetched.title": "تمت قراءة دفاتر Xero",
   "notice.xero_snapshot_fetched.body": "قرأ Celerp دفاتر {organisation} من Xero. افتح إعداد الشركة الجديدة لترى ما وجده وتنقل الدفاتر.",
   "migration.xero_snapshot_not_granted": "لم يُمنح الوصول إلى Xero، أو انتهت صلاحيته قبل قراءة الدفاتر. اتصل بـ Xero مرة أخرى للبدء من جديد.",
+  "migration.xero_snapshot_relay_behind": "لم تُحدَّث خدمة Celerp عبر الإنترنت بعد لقراءة دفاتر Xero. حاول مرة أخرى لاحقًا.",
   "migration.xero_snapshot_part_missing": "تعذر على Celerp إعادة قراءة {resource} التي خزّنها من Xero. اتصل بـ Xero مرة أخرى للبدء من جديد.",
   "migration.err_xero_snapshot_unreadable": "هذا الملف ليس لقطة من Xero. اتصل بـ Xero من إعداد الشركة الجديدة وسيقرأ Celerp الدفاتر بنفسه.",
   "migration.err_xero_snapshot_field": "تعذر على Celerp قراءة الدفاتر من Xero: السجل {index} في {resource} يحتوي على {field} مفقود أو غير متوقع. اتصل بـ Xero مرة أخرى للبدء من جديد. إذا ذُكر السجل نفسه مرة أخرى، فاسأل في GitHub Issues (https://github.com/celerp/celerp/issues).",
