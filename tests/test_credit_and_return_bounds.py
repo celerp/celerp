@@ -192,7 +192,7 @@ async def test_goods_the_invoice_never_shipped_cannot_come_back(client, session,
     assert r.status_code == 422, r.text
     await session.rollback()
     detail = str(r.json()["detail"])
-    assert "shipped 0" in detail and "returned 0" in detail, detail
+    assert "Shipped on the invoice: 0" in detail and "Already back: 0" in detail and "Revert to Draft" in detail, detail
     assert float((await _state(session, auth, lot))["quantity"]) == 3.0
     await assert_settled(client, session, auth)
 
@@ -225,7 +225,7 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     assert r.status_code == 422, r.text
     await session.rollback()
     detail = str(r.json()["detail"])
-    assert "shipped 2" in detail and "returned 2" in detail, detail
+    assert "Shipped on the invoice: 2" in detail and "Already back: 2" in detail, detail
     await assert_settled(client, session, auth)
 
 
@@ -255,7 +255,7 @@ async def test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sol
     assert r.status_code == 422, r.text
     await session.rollback()
     detail = str(r.json()["detail"])
-    assert "2 were sold" in detail and "2 came back" in detail, detail
+    assert "Sold: 2" in detail and "Already back: 2" in detail and "Revert to Draft" in detail, detail
     await assert_settled(client, session, auth)
 
 
