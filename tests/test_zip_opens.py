@@ -184,7 +184,7 @@ def _preflighted(monkeypatch) -> set[str]:
 def _unreadable(way: str) -> tuple[str, ...]:
     """What `way` says of a zip it cannot read, as main says it."""
     if way == "scan:sage50":
-        return ("books.ptb cannot be read.",)
+        return (t("migration.err_ptb_unreadable", name=UPLOAD_NAMES[way]),)
     if way.startswith("scan"):
         return ('Celerp cannot read "books.zip" yet.',) if way == "scan" else ('"books.zip" is not a',)
     return {"install_from_zip": (t("module_import.not_zip"),),

@@ -1046,7 +1046,8 @@ async def test_the_fetch_stops_by_the_measure_the_reader_refuses_by(real_engine,
 def test_a_snapshot_that_would_build_more_than_memory_holds_is_refused_unparsed(tmp_path, monkeypatch):
     """What a snapshot builds is charged by the values it opens, whatever their shape: a file of
     nothing but empty objects or nested lists, well under the byte limit, is refused as too large
-    once the values it would build pass MAX_HELD, before it is parsed; one value fewer is parsed."""
+    once the values it would build pass MAX_HELD, before it is parsed; one value fewer is parsed.
+    Detection still recognises it by its leading bytes: only the read applies the limit."""
     from celerp.importers.adapters.base import SourceRevisionError
     from celerp.importers.adapters.exports import xero
     for item in ({}, [[]]):
@@ -1056,10 +1057,10 @@ def test_a_snapshot_that_would_build_more_than_memory_holds_is_refused_unparsed(
         assert xero.matches(artifacts)
         monkeypatch.setattr(xero, "MAX_HELD", values * xero.HELD_PER_VALUE - 1)
         _no_parse(monkeypatch)
-        for read in (xero.matches, xero.read_xero):
-            with pytest.raises(SourceRevisionError) as refused:
-                read(artifacts)
-            assert str(refused.value) == t("migration.err_file_too_large")
+        assert xero.matches(artifacts)
+        with pytest.raises(SourceRevisionError) as refused:
+            xero.read_xero(artifacts)
+        assert str(refused.value) == t("migration.err_file_too_large")
         monkeypatch.undo()
 
 
@@ -1314,7 +1315,8 @@ def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
 
 def test_a_snapshot_past_the_limit_is_refused_by_its_size_unparsed(tmp_path, books, monkeypatch):
     """The snapshot reader charges what it holds to the import memory budget: a snapshot one
-    byte past the limit is refused by its size, before it is parsed; one at the limit is read."""
+    byte past the limit is refused by its size, before it is parsed; one at the limit is read.
+    Detection still recognises it by its leading bytes: only the read applies the limit."""
     from celerp.importers.adapters.base import SourceRevisionError
     from celerp.importers.adapters.exports import xero
     artifacts = _artifacts(tmp_path, build.snapshot(books))
@@ -1323,10 +1325,10 @@ def test_a_snapshot_past_the_limit_is_refused_by_its_size_unparsed(tmp_path, boo
     assert xero.matches(artifacts) and xero.read_xero(artifacts).company_name == build.COMPANY
     monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", size - 1)
     _no_parse(monkeypatch)
-    for read in (xero.matches, xero.read_xero):
-        with pytest.raises(SourceRevisionError) as refused:
-            read(artifacts)
-        assert str(refused.value) == t("migration.err_xero_snapshot_too_large", limit=f"{(size - 1) / 10 ** 6:.3g}")
+    assert xero.matches(artifacts)
+    with pytest.raises(SourceRevisionError) as refused:
+        xero.read_xero(artifacts)
+    assert str(refused.value) == t("migration.err_xero_snapshot_too_large", limit=f"{(size - 1) / 10 ** 6:.3g}")
 
 
 def test_the_snapshot_limit_charges_the_read_to_the_import_memory_budget():

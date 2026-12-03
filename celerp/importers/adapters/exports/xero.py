@@ -30,7 +30,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 
-from celerp.importers.adapters.base import ArtifactSet, ScanError, SourceRevisionError, single
+from celerp.importers.adapters.base import Artifact, ArtifactSet, ScanError, SourceRevisionError, single
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
@@ -46,6 +46,11 @@ SOURCE_SYSTEM = "xero"
 SOURCE_NAME = "Xero"
 
 KIND = "xero-snapshot"
+# How a snapshot starts, as the fetch writes it: an object whose first member is its kind, after
+# any byte order mark and white space. A file is recognised by these leading bytes alone, so
+# detection asks nothing more of a file from another source, and only the read applies the limits.
+HEAD = re.compile(rb'(?:\xef\xbb\xbf)?\s*\{\s*"kind"\s*:\s*' + re.escape(json.dumps(KIND).encode()))
+HEAD_BYTES = 1024
 SNAPSHOT = "migration.err_xero_snapshot_unreadable"
 FIELD = "migration.err_xero_snapshot_field"
 CHANGED = "migration.err_xero_snapshot_changed"
@@ -280,7 +285,8 @@ def snapshot_bytes(pages_bytes: int, pages: int) -> int:
 def _load(artifacts: ArtifactSet) -> dict | None:
     """The snapshot's content, or None when the file is not a Xero snapshot. A file past
     MAX_SNAPSHOT_BYTES is refused by its size, and one that would build more values than MAX_HELD
-    holds as too large, both before it is parsed."""
+    holds as too large, both before it is parsed. Only the read applies these limits: detection
+    recognises a snapshot by its leading bytes (_is_snapshot)."""
     artifact = single(artifacts, SNAPSHOT)
     if artifact.size_bytes > MAX_SNAPSHOT_BYTES:
         raise too_large()
@@ -840,6 +846,16 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     return book
 
 
+def _is_snapshot(artifact: Artifact) -> bool:
+    """Whether the file starts as a Xero snapshot (HEAD), judged from its first bytes."""
+    try:
+        with open(artifact.path, "rb") as file:
+            return HEAD.match(file.read(HEAD_BYTES)) is not None
+    except OSError:
+        return False
+
+
 def matches(artifacts: ArtifactSet) -> bool:
-    """Whether the upload is one Xero snapshot."""
-    return len(artifacts) == 1 and _load(artifacts) is not None
+    """Whether the upload is one Xero snapshot, by its leading bytes: a file from any other source
+    is answered no whatever its size, and a snapshot's limits apply when it is read."""
+    return len(artifacts) == 1 and _is_snapshot(artifacts[0])

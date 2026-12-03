@@ -55,6 +55,7 @@ HELD_TOO_LARGE = "migration.err_odoo_backup_too_large"
 # stored in it: up to 25 MB as hex, twice the characters, and the rest of its row.
 MAX_LINE = 64_000_000  # characters of the columns kept from one row
 MAX_MANIFEST = 1024 ** 2  # Odoo's is a few kilobytes
+MANIFEST_MARKER, MANIFEST_HEAD = b'"odoo_dump"', 1024  # the member Odoo writes first, and where to look for it
 ID_DIGITS = 19  # the most a PostgreSQL bigint id writes
 # The largest amount or quantity read, as a power of ten: no book holds one larger, and one
 # larger cannot be carried to the cent in Decimal's 28 digits.
@@ -377,6 +378,11 @@ def _manifest(files: BoundedZip, root: str) -> dict | None:
     is reached, or pg_dump custom format), or with a manifest or dump that would unpack beyond
     what the server reads; the sizes are the ones the zip declares, which unpacking never goes past."""
     if files.archive.getinfo(root + MANIFEST).file_size > MAX_MANIFEST:
+        # Odoo writes its marker as the manifest's first member: a larger file without it is
+        # another program's manifest, not an Odoo backup too large to read.
+        with _open(files, root + MANIFEST) as f:
+            if MANIFEST_MARKER not in f.read(MANIFEST_HEAD):
+                return None
         raise SourceRevisionError(t(TOO_LARGE))
     try:
         with _open(files, root + MANIFEST) as f:
@@ -430,10 +436,12 @@ class Backup:
                 raise SourceRevisionError(t(UNREADABLE)) from exc
             raise ScanError(t("migration.err_odoo_not_backup")) from exc
         except MemoryError as exc:
+            # The zip's directory, not yet known to be a backup's, is more than the server holds:
+            # refused as the directory past the budget is, by the file's size, for every source.
             freed(exc)
             fits = False
         if not fits:
-            raise too_large(SourceRevisionError)
+            raise SourceRevisionError(t(TOO_LARGE))
         # A damaged backup is still recognised as one, so detection gives the reason it cannot be read.
         try:
             with _intact(SourceRevisionError):
