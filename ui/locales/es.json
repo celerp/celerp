@@ -9475,5 +9475,6 @@
   "pay.unmatched_paid_on_by_person": "introducido a mano",
   "pay.unmatched_paid_on_needed": "Indique el día en que se pagó",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Indicar el día de pago de un pago en línea sin asignar que Stripe nunca fechó.",
-  "field.paid_on": "Pagado el"
+  "field.paid_on": "Pagado el",
+  "error.document_paid_through_stripe": "Este documento tiene un pago recibido a través de Stripe, y solo un reembolso en Stripe lo quita. Reembólsalo en Stripe y anula primero los demás pagos."
 }

@@ -9475,5 +9475,6 @@
   "pay.unmatched_paid_on_by_person": "ป้อนเอง",
   "pay.unmatched_paid_on_needed": "ใส่วันที่ชำระ",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "กำหนดวันที่ชำระของการชำระเงินออนไลน์ที่ยังไม่จับคู่ซึ่ง Stripe ไม่เคยระบุวันที่",
-  "field.paid_on": "วันที่ชำระ"
+  "field.paid_on": "วันที่ชำระ",
+  "error.document_paid_through_stripe": "เอกสารนี้มีการชำระเงินที่ได้รับผ่าน Stripe ซึ่งนำออกได้ด้วยการคืนเงินใน Stripe เท่านั้น คืนเงินใน Stripe และยกเลิกการชำระเงินอื่นก่อน"
 }

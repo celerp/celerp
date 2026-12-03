@@ -9475,5 +9475,6 @@
   "pay.unmatched_paid_on_by_person": "inserido manualmente",
   "pay.unmatched_paid_on_needed": "Informe o dia do pagamento",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Definir o dia de pagamento de um pagamento online não associado que a Stripe nunca datou.",
-  "field.paid_on": "Pago em"
+  "field.paid_on": "Pago em",
+  "error.document_paid_through_stripe": "Este documento tem um pagamento recebido pelo Stripe, e só um reembolso no Stripe o remove. Reembolse-o no Stripe e anule primeiro os outros pagamentos."
 }

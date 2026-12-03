@@ -1188,6 +1188,48 @@ async def test_a_stripe_payment_cannot_be_refunded_voided_or_deleted_here(client
     assert await _ledger(session, cid, eid) == events
 
 
+STRIPE_HELD_DOCUMENT = ("This document holds a payment received through Stripe, and only a refund in Stripe "
+                        "takes it off. Refund it in Stripe and void any other payments first.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["void", "revert-to-draft"])
+async def test_a_document_paid_through_stripe_names_the_refund_in_stripe_as_the_way_to_void_it(
+        client, session, payments_on, change):
+    # Voiding the payment here is refused (Stripe holds its money), so "void the payments
+    # first" would be a dead end: the refusal names the refund in Stripe instead.
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    cid = _company_id(tok)
+    assert await receive_payment({"company_id": cid, "entity_id": eid, "reference": "pi_card",
+                                  "amount_minor": 50000, "currency": "usd", "paid_at": PAID.isoformat(),
+                                  "context": BOOKS, "managed": True}) is True
+    before = await _doc_state(client, tok, eid)
+
+    r = await client.post(f"/docs/{eid}/{change}", headers=_h(tok), json={})
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message"] == STRIPE_HELD_DOCUMENT
+    assert await _doc_state(client, tok, eid) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["void", "revert-to-draft"])
+async def test_a_document_paid_by_hand_still_says_to_void_its_payments(client, change):
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    r = await client.post(f"/docs/{eid}/payment", headers=_h(tok), json={
+        "amount": 500.0, "payment_date": "2026-07-13", "bank_account": "1111", "method": "stripe",
+        "reference": "pi_card"})
+    assert r.status_code == 200, r.text
+
+    r = await client.post(f"/docs/{eid}/{change}", headers=_h(tok), json={})
+
+    assert r.status_code == 409, r.text
+    assert "void the payments first" in str(r.json()["detail"]).lower()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["refund", "void", "delete"])
 @pytest.mark.parametrize("method", ["card", "stripe"])

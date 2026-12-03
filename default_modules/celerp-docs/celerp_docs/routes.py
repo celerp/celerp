@@ -28,7 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.events.engine import (emit_event, find_event_by_idempotency, is_stripe_receipt,
-                                  refuse_stripe_payment_removal, stripe_payment_indexes, stripe_receipt_references)
+                                  refuse_stripe_payment_removal, stripe_held_refusal, stripe_payment_indexes,
+                                  stripe_receipt_references)
 from celerp.importers.results import BatchImportResult, record_refused, row_refusal
 from celerp.models.company import Company, Location
 from celerp.modules.slots import fire_lifecycle
@@ -3185,7 +3186,9 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
         raise refused
     current_status = row.state.get("status")
     if current_status in ("paid", "partial") and not settled_by_credit_only(row.state):
-        raise HTTPException(status_code=409, detail=t("documents.err_cannot_void_document_with_payments_void"))
+        raise HTTPException(status_code=409, detail=await stripe_held_refusal(
+            session, company_id, entity_id, row.state.get("payments") or [])
+            or t("documents.err_cannot_void_document_with_payments_void"))
     if delivered is not None:
         raise delivered
     # Goods the document was imported with are opening stock: no receipt here brought them in,
@@ -3995,7 +3998,10 @@ async def revert_check(session, company_id, entity_id: str, state: dict, units: 
             "documents.err_revert_status",
             "Only a finalized, sent or awaiting-payment document can go back to Draft. This one is already "
             "a draft, paid or void."))
-    if paid:
+    # Payments Stripe holds are taken off only by a refund in Stripe, never voided here.
+    if paid and (held := await stripe_held_refusal(session, company_id, entity_id, state.get("payments") or [])):
+        _refuse(refusals, "stripe_payments", held)
+    elif paid:
         _refuse(refusals, "payments", refusal(
             "documents.err_revert_has_payments",
             "This document has payments, so it can't go back to Draft. Void the payments first."))

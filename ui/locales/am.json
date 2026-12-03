@@ -9475,5 +9475,6 @@
   "pay.unmatched_paid_on_by_person": "በእጅ የገባ",
   "pay.unmatched_paid_on_needed": "የተከፈለበትን ቀን ያስገቡ",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Stripe ቀን ያልሰጠውን ያልተዛመደ የመስመር ላይ ክፍያ የተከፈለበትን ቀን ያዘጋጁ።",
-  "field.paid_on": "የተከፈለበት ቀን"
+  "field.paid_on": "የተከፈለበት ቀን",
+  "error.document_paid_through_stripe": "ይህ ሰነድ በStripe የተቀበለ ክፍያ ይዟል፣ እና ሊያነሳው የሚችለው በStripe ውስጥ የሚደረግ ተመላሽ ብቻ ነው። መጀመሪያ በStripe ውስጥ ተመላሽ ያድርጉት እና ሌሎች ክፍያዎችን ይሰርዙ።"
 }

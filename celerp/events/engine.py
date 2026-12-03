@@ -46,6 +46,10 @@ def apply_event(state: dict, event: LedgerEntry) -> dict:
 STRIPE_OWNED_PAYMENT = refusal(
     "error.payment_stripe_owned",
     "This payment was received through Stripe, so it can only be refunded or reversed in Stripe.")
+STRIPE_HELD_DOCUMENT = refusal(
+    "error.document_paid_through_stripe",
+    "This document holds a payment received through Stripe, and only a refund in Stripe takes it off. "
+    "Refund it in Stripe and void any other payments first.")
 PAYMENT_NOT_NAMED = refusal(
     "error.payment_not_named",
     "A payment can be taken off a document only by naming it, and a deletion keeps its place.")
@@ -123,6 +127,25 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
     if (event_type == "doc.payment.deleted" and payment is not None
             and is_stripe_receipt(payment, await stripe_receipt_references(session, company_id, entity_id))):
         raise HTTPException(status_code=422, detail=catalog_refusal("error.stripe_receipt_kept"))
+
+
+async def stripe_held_refusal(session, company_id, entity_id, payments: list[dict]) -> dict | None:
+    """``STRIPE_HELD_DOCUMENT`` when a payment on the document still holds money that
+    only a refund in Stripe takes off (``refuse_stripe_payment_removal`` refuses it here),
+    else None. A change refused for the document's payments names this instead of
+    "void the payments", which would be refused. A payment a person recorded from the
+    unmatched payments and never refunded is left out: deleting it puts it back there."""
+    held = await stripe_payment_indexes(session, company_id, entity_id, payments)
+    if not held:
+        return None
+    from celerp.services.money import to_decimal
+    from celerp.services.payments import allocation_of, recorded_unmatched
+    returnable = await recorded_unmatched(session, company_id, entity_id)
+    if any(p.get("index") in held and p.get("status") == "active"
+           and to_decimal(p.get("amount") or 0) > to_decimal(p.get("refunded") or 0)
+           and not (allocation_of(p) in returnable and not p.get("refunded")) for p in payments):
+        return STRIPE_HELD_DOCUMENT
+    return None
 
 
 async def _refuse_stripe_payment_removal(session, kwargs: dict) -> None:

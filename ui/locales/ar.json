@@ -9475,5 +9475,6 @@
   "pay.unmatched_paid_on_by_person": "أُدخل يدويًا",
   "pay.unmatched_paid_on_needed": "أدخل يوم الدفع",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "تحديد يوم الدفع لدفعة إلكترونية غير مطابقة لم تحدد Stripe تاريخها مطلقًا.",
-  "field.paid_on": "تاريخ الدفع"
+  "field.paid_on": "تاريخ الدفع",
+  "error.document_paid_through_stripe": "يحتوي هذا المستند على دفعة مستلمة عبر Stripe، ولا يزيلها إلا استرداد في Stripe. استردّها في Stripe وألغِ أي دفعات أخرى أولاً."
 }
