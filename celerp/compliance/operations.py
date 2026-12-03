@@ -121,12 +121,10 @@ async def any_opened(session: AsyncSession, company_id) -> bool:
     return await session.scalar(select(Row.id).where(Row.company_id == company_id).limit(1)) is not None
 
 
-async def open_operations(session: AsyncSession, company_id, module: str | None = None) -> list[Row]:
-    """The newest row of each of the company's operations still awaiting the authority,
-    of ``module`` when given, oldest first."""
-    q = newest_rows().where(Row.company_id == company_id, Row.state.in_(OPEN_STATES))
-    if module is not None:
-        q = q.where(Row.module == module)
+async def open_operations(session: AsyncSession, company_id, module: str) -> list[Row]:
+    """The newest row of each of the company's ``module`` operations still awaiting the authority,
+    oldest first."""
+    q = newest_rows().where(Row.company_id == company_id, Row.module == module, Row.state.in_(OPEN_STATES))
     return list((await session.execute(q.order_by(Row.id))).scalars().all())
 
 
