@@ -28,13 +28,13 @@ from test_set_aside_older_paths import _held, _net, _strip_snapshot, _unrecorded
 pytestmark = pytest.mark.asyncio
 
 
-async def _cn(client, auth, invoice: str, lines: list[dict], *, finalize: bool = True) -> str:
-    """A credit note on ``invoice`` for ``lines`` ({sku, qty, lot?}), at 40 a unit."""
+async def _cn(client, auth, invoice: str | None, lines: list[dict], *, finalize: bool = True) -> str:
+    """A credit note on ``invoice`` (None: raised on no invoice) for ``lines`` ({sku, qty, lot?}), at 40 a unit."""
     items = [{"name": "Lot", "quantity": li["qty"], "unit_price": 40.0, "line_total": 40.0 * li["qty"],
               "sell_by": "piece", **({"sku": li["sku"]} if li.get("sku") else {}),
               **({"entity_id": li["lot"]} if li.get("lot") else {})} for li in lines]
     r = await client.post("/docs", headers=auth["headers"], json={
-        "doc_type": "credit_note", "original_doc_id": invoice, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+        "doc_type": "credit_note", **({"original_doc_id": invoice} if invoice else {}), "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
         "line_items": items, "total": sum(i["line_total"] for i in items)})
     assert r.status_code == 200, r.text
     cn = r.json()["id"]
@@ -256,6 +256,61 @@ async def test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sol
     await session.rollback()
     detail = str(r.json()["detail"])
     assert "2 were sold" in detail and "2 came back" in detail, detail
+    await assert_settled(client, session, auth)
+
+
+async def _refused(session, r, key: str) -> dict:
+    """The refusal ``r`` carries, checked to be ``key`` (never a generic guard's)."""
+    assert r.status_code == 422, r.text
+    await session.rollback()
+    detail = r.json()["detail"]
+    assert detail.get("message_key") == key, detail
+    return detail["params"]
+
+
+async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, session, auth):
+    """What of a lot is back is one fact, whichever credit note took it: a unit returned on
+    a note raised on no invoice cannot come back again on a note raised on the invoice that
+    shipped it, nor the other way round, and each refusal gives the numbers."""
+    sku = f"RTW-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(lot, sku, 1)])
+    await _ship(client, auth, inv, lot)
+    r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1)
+    assert r.status_code == 200, r.text
+    params = await _refused(session, await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1),
+                            "documents.err_sku_quantity_cannot_come_back_credit")
+    assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
+
+    sku = f"RTW-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(lot, sku, 1)])
+    await _ship(client, auth, inv, lot)
+    r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1)
+    assert r.status_code == 200, r.text
+    params = await _refused(session, await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1),
+                            "documents.err_return_over_sold")
+    assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
+    await assert_settled(client, session, auth)
+
+
+async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client, session, auth):
+    """One invoice ships lots A and B of a SKU; a note raised on no invoice takes one unit
+    back (from B, the most recent). A note raised on the invoice then takes the other unit
+    from A, at A's cost: both notes read what is back of each lot from one source."""
+    sku = f"RTW-{uuid.uuid4().hex[:4]}"
+    a, b = await _lot(client, auth, sku, 1, 30.0), await _lot(client, auth, sku, 1, 10.0)
+    inv = await _invoice(client, auth, [(a, sku, 1), (b, sku, 1)])
+    await _ship(client, auth, inv, a, b)
+    r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1)
+    assert r.status_code == 200, r.text
+    first = r.json()["received_items"][0]["cost_total"]
+    cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    assert sorted([first, r.json()["received_items"][0]["cost_total"]]) == [10.0, 30.0], r.text
+    params = await _refused(session, await _return(client, auth, cn, sku, 1), "documents.err_sku_quantity_cannot_come_back_credit")
+    assert (params["went"], params["value"], params["max"]) == ("2", "2", "0"), params
     await assert_settled(client, session, auth)
 
 

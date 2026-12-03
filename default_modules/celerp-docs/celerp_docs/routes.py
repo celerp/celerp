@@ -13111,11 +13111,11 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     """Split a customer return over the sold ``lots`` it may come back from ({lot id: flat
     lot}): the lot the item names when it is one of them, else the lots of its SKU, most
     recent first. Each takes at most what it went out with less what is back already
-    (``back``: (sold lot or None, SKU, units) per earlier return); a return beyond that is
-    refused with the numbers under the ``refusal`` key. Quantities are exact (Decimal), so
+    (``back``: fulfill.returned_from over ``lots``, on any credit note); a return beyond
+    that is refused with the numbers under the ``refusal`` key. Quantities are exact (Decimal), so
     the parts' share of the lot's cost (_returned_cost) telescopes to the whole."""
     sent = {lot: to_decimal(flat.get("quantity") or 0) for lot, flat in lots.items()}
-    left = dict(sent)
+    left = {lot: units - back.get(lot, (Decimal(0), Decimal(0)))[0] for lot, units in sent.items()}
 
     def of_sku(sku: str) -> list[str]:
         sku = (sku or "").strip()
@@ -13132,8 +13132,6 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
                 qty -= got
         return out
 
-    for sold_from, sku, qty in back:
-        take_units([sold_from] if sold_from in left else of_sku(sku), qty)
     parts: list[tuple[ReturnReceivedItem, dict, Decimal]] = []
     for it in items:
         candidates = [it.item_id] if it.item_id in left else of_sku(it.sku)
@@ -13229,13 +13227,15 @@ async def receive_return(
     for it in payload.items:
         if it.quantity <= 0:
             raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
-    from celerp.services.fulfill import returned_from, returned_lots
+    from celerp.services.fulfill import returned_from
 
-    # Each part of the return: the item, the sold lot it comes back from, and how many.
+    # Each part of the return: the item, the sold lot it comes back from, and how many. What
+    # of each lot is back already (units, cost) is read from the books over every credit
+    # note, whichever invoice it names or none, so the two kinds of note cannot disagree.
     if invoice_found:
         shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, original_doc_id)}
-        parts = _returned_parts(payload.items, shipped, (await returned_lots(session, company_id, [original_doc_id])).get(original_doc_id, []),
-                                "documents.err_sku_quantity_cannot_come_back_credit")
+        back = await returned_from(session, company_id, sorted(shipped))
+        parts = _returned_parts(payload.items, shipped, back, "documents.err_sku_quantity_cannot_come_back_credit")
     else:
         # No invoice to read what shipped from: the goods come back from the sold lots, and
         # an item with no sold lot to come back from has no known origin.
@@ -13243,9 +13243,8 @@ async def receive_return(
         for it in payload.items:
             if it.item_id not in sold and (it.sku or "").strip() not in sold_skus:
                 raise HTTPException(status_code=422, detail=t("documents.err_return_origin_unknown", sku=it.sku))
-        came_back = await returned_from(session, company_id, sorted(sold))
-        parts = _returned_parts(payload.items, sold, [(lot, sold[lot].get("sku"), units) for lot, (units, _) in came_back.items()],
-                                "documents.err_return_over_sold")
+        back = await returned_from(session, company_id, sorted(sold))
+        parts = _returned_parts(payload.items, sold, back, "documents.err_return_over_sold")
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
@@ -13259,9 +13258,6 @@ async def receive_return(
     # --- Create returned inventory items ---
     now = datetime.now(timezone.utc).isoformat()
     currency = await auto_je.company_currency(session, company_id)
-    # What of each sold lot is back already (units, cost), read from the books, so each part
-    # takes its turn.
-    back = await returned_from(session, company_id, sorted({ref["id"] for _, ref, _ in parts if ref.get("id")}))
     lot_costs: dict[str, Decimal] = {}
     received_items = []
 
