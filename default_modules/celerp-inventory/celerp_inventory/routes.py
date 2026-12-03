@@ -3377,6 +3377,12 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         validate_quantity(child.quantity, decimals)
         if child.weight is not None and child.weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
+        # A weight-sold child stores its quantity as its weight: a different typed weight
+        # is refused naming it (units.net_weight_refusal), never dropped.
+        weight_refusal = net_weight_refusal({"weight": child.weight}, {**parent.state, "quantity": child.quantity},
+                                            unit_map, _field_name)
+        if weight_refusal:
+            raise HTTPException(status_code=422, detail=weight_refusal)
 
     # Validate total <= parent qty (100% consumption allowed - parent will be archived)
     total_child_qty = sum(c.quantity for c in children)
@@ -4034,6 +4040,15 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     if payload.child_sell_by not in _transform_unit_map:
         raise HTTPException(status_code=422, detail=t("inventory.err_unit_unknown", unit=payload.child_sell_by))
     validate_quantity(payload.child_quantity, _transform_unit_map[payload.child_sell_by]["decimals"])
+    # A typed child weight unit must be a weight-sold child's sell unit and a weight stated in
+    # it its quantity, or the transform is refused naming the field (units.net_weight_refusal);
+    # with no unit, the child weight measures the yield in the mother's unit and stands.
+    _given = {"weight_unit": payload.child_weight_unit,
+              **({"weight": payload.child_weight} if payload.child_weight_unit else {})}
+    weight_refusal = net_weight_refusal(_given, {"sell_by": payload.child_sell_by, "quantity": payload.child_quantity},
+                                        _transform_unit_map, _field_name)
+    if weight_refusal:
+        raise HTTPException(status_code=422, detail=weight_refusal)
 
     # Child SKU uniqueness against existing items is no longer enforced - SKUs may
     # repeat across physical lots; lot identity is carried by barcode / entity_id.

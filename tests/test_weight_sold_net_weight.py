@@ -221,3 +221,33 @@ async def test_an_item_the_repair_cannot_correct_is_named_and_does_not_hold_the_
     parts = {p["message_key"]: p["params"] for p in told[0].i18n["params"]["parts"]}
     assert parts["notice.weight_unit_repair.skipped_one"]["items"] == "HELD"
     assert parts["notice.weight_unit_repair.corrected_one"]["count"] == 1
+
+
+async def test_split_refuses_a_child_weight_that_contradicts_its_quantity(client, auth, session):
+    """A weight-sold child stores its quantity as its weight: a different typed weight is
+    refused naming the field, never dropped; an agreeing one splits."""
+    parent = await _create(client, auth, "PARCEL", 10, "carat")
+    r = await client.post(f"/items/{parent}/split", headers=auth["headers"],
+                          json={"children": [{"quantity": 4, "weight": 9}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "inventory.err_weight_is_quantity"
+    assert r.json()["detail"]["params"]["field"] == "Net Weight"
+    assert (await _state(session, auth, parent))["quantity"] == 10
+    r = await client.post(f"/items/{parent}/split", headers=auth["headers"],
+                          json={"children": [{"quantity": 4, "weight": 4}]})
+    assert r.status_code == 200, r.text
+
+
+async def test_transform_refuses_a_child_weight_unit_that_contradicts_its_sell_unit(client, auth, session):
+    """A unit typed for a weight-sold child must be its sell unit, and a weight stated in
+    that unit must be its quantity; with no unit the child weight measures the yield in the
+    mother's unit (the web form) and stands."""
+    parent = await _create(client, auth, "ROUGH-2", 20, "carat")
+    body = {"child_sku": "CUT-3", "child_category": "colored_stone", "child_sell_by": "carat",
+            "child_quantity": 8}
+    for extra, field in (({"child_weight": 3, "child_weight_unit": "gram"}, "Net Weight Unit"),
+                         ({"child_weight": 3, "child_weight_unit": "carat"}, "Net Weight")):
+        r = await client.post(f"/items/{parent}/transform", headers=auth["headers"], json={**body, **extra})
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["params"]["field"] == field
+    assert (await _state(session, auth, parent))["status"] == "available"
