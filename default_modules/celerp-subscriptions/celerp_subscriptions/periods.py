@@ -65,7 +65,7 @@ UNSET = {
     "periods": {}, "consents": {}, "history_review": [], "history_set_aside": [], "billing_failure": None,
     "released_bills": {}, "resume_restarts": False, "recognize_over_service_period": False,
     "kind": "subscription", "beneficiary_contact_id": None, "grace_days": 0, "amendments": [],
-    "stripe_subscription_id": None, "stripe_until": None, "stripe_ended": None,
+    "stripe_subscription_id": None, "stripe_until": None, "stripe_ended": None, "billing_owner_change": None,
 }
 
 

@@ -186,13 +186,72 @@ async def _unlocked(session, actor) -> None:
 async def _admitted(session, company_id, entity_id: str, owner: str, mode: str | None, key: str,
                     actor, *, replay: bool) -> tuple[Projection | None, dict | None]:
     """Under the company lock: the first answer of the same request (``replay``), else the
-    agreement as committed, past the refusals made before Stripe is asked."""
+    agreement as committed, past the refusals made before Stripe is asked. A request whose
+    change Stripe was left without (``billing_owner_change``) is refused as Stripe not holding it
+    (409): Stripe applies a request key once."""
     company = await locked_company(session, company_id)
     if replay and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
         return None, prior.metadata_["result"]
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+    change = proj.state.get("billing_owner_change") or {}
+    if replay and change.get("key") == key and change.get("state") == "unchanged":
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
     await _refuse(session, company, proj, owner, mode, actor)
     return proj, None
+
+
+def _stripe_day(end: int, tz) -> date:
+    from celerp_docs.doc_service import _stripe_day as day
+    return date.fromisoformat(day(end, tz, "period end"))
+
+
+def _final_change(owner: str, mode: str | None, stop: date | None, marker: dict) -> tuple[dict, tuple, dict]:
+    """The agreement's change once Stripe holds the new owner: the fields, the fields dropped and
+    the answer, with the change of who bills marked done in the same event."""
+    result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
+              "generation_mode": mode if owner == "celerp" else "manual_due"}
+    done = {"billing_owner_change": {**marker, "state": "done"}}
+    if owner == "celerp":
+        return {"stripe_until": result["stripe_until"], "generation_mode": mode, **done}, (), result
+    return {"generation_mode": "manual_due", **done}, ("stripe_until",), result
+
+
+async def _mark(session, company_id, entity_id: str, marker: dict, state: str, actor_id) -> None:
+    """Record the change of who bills in ``state`` and commit it."""
+    await locked_company(session, company_id)
+    await billing.write_agreement(session, company_id, entity_id,
+                                  {"billing_owner_change": {**marker, "state": state}}, actor_id)
+    await session.commit()
+
+
+async def _reconciled(session, company_id, entity_id: str, actor, actor_id) -> None:
+    """Settle a change of who bills that an earlier confirm left asked of Stripe with no outcome
+    recorded (the process ended or the request was cancelled between Stripe's write and the
+    commit): Stripe is read, never written. When Stripe holds what the change asked and held
+    something else before it, the change is recorded as made, under that confirm's key (so its
+    retry answers as the first try would), with Stripe's current period end; otherwise it is
+    recorded as Stripe left as it was. Stripe unreadable refuses the turn (its HTTPException),
+    the change left asked."""
+    await locked_company(session, company_id)
+    proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
+    marker = proj.state.get("billing_owner_change") or {}
+    if marker.get("state") != "started":
+        return
+    sub_id = proj.state["stripe_subscription_id"]
+    tz = await company_timezone(session, company_id)
+    await _unlocked(session, actor)
+    held = await _stripe(company_id, sub_id, cancel=marker["cancel"],
+                         request_key=marker["request_key"], preview=True)
+    applied = bool(held.get("cancel_at_period_end")) == marker["cancel"] != marker["held_cancel"]
+    if not applied:
+        await _mark(session, company_id, entity_id, marker, "unchanged", actor_id)
+        return
+    stop = _stripe_day(held["current_period_end"], tz) if marker["cancel"] else None
+    changes, drop, result = _final_change(marker["owner"], marker["mode"], stop, marker)
+    await locked_company(session, company_id)
+    await billing.write_agreement(session, company_id, entity_id, changes, actor_id, drop=drop,
+                                  key=marker["key"], metadata={"result": result})
+    await session.commit()
 
 
 async def change_billing_owner(session, company_id, entity_id: str, *, owner: str, mode: str | None,
@@ -206,9 +265,14 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     listed by the next sync), so the confirm commits here. The same ``request_key`` repeats the
     first answer. The company lock is never held while the relay is asked: changes of who bills
     one agreement take turns (_owner_turn), and the agreement is read again under the lock after
-    each answer, so a change made meanwhile refuses the confirm (409) and undoes its Stripe write."""
-    key = f"billing-owner:{entity_id}:{request_key}"
+    each answer, so a change made meanwhile refuses the confirm (409) and undoes its Stripe write.
+    The change is recorded on the agreement before Stripe is asked (``billing_owner_change``),
+    so a confirm cut off between Stripe's write and its commit is settled from Stripe at the
+    next turn (_reconciled), and a commit whose answer was lost but which landed is kept, never
+    undone in Stripe."""
+    key, actor_id = f"billing-owner:{entity_id}:{request_key}", actor.id
     async with _owner_turn(session, company_id, entity_id):
+        await _reconciled(session, company_id, entity_id, actor, actor_id)
         proj, prior = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=not dry_run)
         if prior is not None:
             return prior
@@ -217,8 +281,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         await _unlocked(session, actor)
 
         def day(end: int) -> date | None:
-            from celerp_docs.doc_service import _stripe_day
-            return date.fromisoformat(_stripe_day(end, tz, "period end")) if cancel else None
+            return _stripe_day(end, tz) if cancel else None
 
         held = await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=True)
         stop = day(held["current_period_end"])
@@ -230,9 +293,17 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             raise HTTPException(status_code=422, detail=t("subscriptions.err_takeover_preview_missing"))
         if binding != shown["binding"]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-        await _unlocked(session, actor)
-        result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
-                  "generation_mode": mode if cancel else "manual_due"}
+        marker = {"key": key, "request_key": request_key, "owner": owner, "mode": mode, "cancel": cancel,
+                  "held_cancel": bool(held.get("cancel_at_period_end"))}
+        await billing.write_agreement(session, company_id, entity_id,
+                                      {"billing_owner_change": {**marker, "state": "started"}}, actor_id)
+        # Bound again past that write of its own, so only a change made by someone else refuses.
+        binding = (await _preview(session, company_id, await billing.locked_agreement(
+            session, company_id, entity_id, scheduled=False), owner, mode, stop))["binding"]
+        await session.commit()
+        if actor in session:
+            await session.refresh(actor)
+        changes, drop, result = _final_change(owner, mode, stop, marker)
         try:
             # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
             ended = day((await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=False))["current_period_end"])
@@ -241,24 +312,29 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=False)
             if (await _preview(session, company_id, proj, owner, mode, stop))["binding"] != binding:
                 raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-            if cancel:
-                await billing.write_agreement(session, company_id, entity_id,
-                                              {"stripe_until": result["stripe_until"], "generation_mode": mode},
-                                              actor.id, key=key, metadata={"result": result})
-            else:
-                await billing.write_agreement(session, company_id, entity_id, {"generation_mode": "manual_due"},
-                                              actor.id, drop=("stripe_until",), key=key, metadata={"result": result})
+            await billing.write_agreement(session, company_id, entity_id, changes, actor_id, drop=drop,
+                                          key=key, metadata={"result": result})
             await session.commit()
         except Exception:
             # The company lock freed first; nothing read here may fail ahead of the undo.
             await session.rollback()
+            # A commit whose answer was lost may have landed: then the change stands, not undone.
+            # Failing to tell leaves the change asked, for the next turn to settle from Stripe.
+            if await find_event_by_idempotency(session, company_id, key) is not None:
+                await session.rollback()
+                return result
             # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
-            if bool(held.get("cancel_at_period_end")) != cancel:
+            undone = True
+            if marker["held_cancel"] != cancel:
                 try:
                     await _stripe(company_id, sub_id, cancel=not cancel, request_key=request_key, preview=False,
                                   undo=True)
                 except Exception:
-                    # The next sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
+                    # Left asked: the next turn settles it from Stripe (_reconciled), and the next
+                    # sync lists a Stripe end Celerp does not bill after (stripe_link._follow).
+                    undone = False
                     log.warning("undoing the Stripe change on %s failed", sub_id, exc_info=True)
+            if undone:
+                await _mark(session, company_id, entity_id, marker, "unchanged", actor_id)
             raise
     return result

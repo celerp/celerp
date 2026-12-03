@@ -255,6 +255,12 @@ register_fields({
     # Stripe billed past that day and then stopped: the day it stopped, recorded once by the sync.
     "stripe_ended": ("subscriptions.stripe_billed_until",
                      lambda c: change_text(t("subscriptions.stripe_billed_until"), c.get("old"), c.get("new"))),
+    # A change of who bills, recorded before Stripe is asked: asked, or Stripe left as it was. Its
+    # outcome when Stripe applied it is the stripe_until line written in the same event.
+    "billing_owner_change": ("subscriptions.billing_change", lambda c: (
+        t(text) if (text := {"started": "subscriptions.billing_change_started",
+                             "unchanged": "subscriptions.billing_change_unchanged"}.get(
+            (c.get("new") or {}).get("state"))) else None)),
     "resume_restarts": None,
     "released_bills": None,
 })
