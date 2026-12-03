@@ -530,7 +530,7 @@ async def test_record_authority_outcome(client, session, zz_modules, data_dir, _
 
 async def test_operations_list_and_chain(client, session, zz_modules, data_dir, _authority):
     """[S5] [V9] Newest first; state, from and to filter in the URL; chain_breaks finds a planted
-    broken link and none on an intact chain."""
+    broken link at its place in its series, none on an intact chain, and starts each series over."""
     from celerp.compliance import operations
     auth, g, loc = await _setup(client, session)
     empty = await ui(auth, "GET", "/settings/tax-compliance/operations")
@@ -547,6 +547,8 @@ async def test_operations_list_and_chain(client, session, zz_modules, data_dir, 
     assert [r["document_id"] for r in rejected] == [second]
     today = _now().date().isoformat()
     assert ok(await client.get("/compliance/operations", headers=auth["headers"], params={"to": "2026-01-01"})) == []
+    tomorrow = (_now().date() + timedelta(days=1)).isoformat()
+    assert ok(await client.get("/compliance/operations", headers=auth["headers"], params={"from": tomorrow})) == []
     assert len(ok(await client.get("/compliance/operations", headers=auth["headers"],
                                    params={"from": today, "to": today}))) == 2
     for bad in ({"state": "nonsense"}, {"from": "not-a-date"}):
@@ -555,13 +557,17 @@ async def test_operations_list_and_chain(client, session, zz_modules, data_dir, 
     page = await ui(auth, "GET", "/settings/tax-compliance/operations?state=rejected")
     assert "state=rejected" in page.text and "Buyer TIN not registered" in page.text
 
-    assert await operations.chain_breaks(session, auth["company_id"]) == []
     planted = (await _ops(session, first))[0]
+    await operations.open_operation(session, auth["company_id"], document_id="doc-other-series", kind="invoice",
+                                    series=planted.series + "-B", number="B-0001", module=planted.module,
+                                    module_version=planted.module_version, actor="test")
+    await session.commit()
+    assert await operations.chain_breaks(session, auth["company_id"]) == []
     await session.execute(text("UPDATE statutory_operations SET record_hash = :h WHERE operation_id = :o AND seq = 1"),
                           {"h": "0" * 64, "o": planted.operation_id})
     await session.commit()
-    breaks = await operations.chain_breaks(session, auth["company_id"])
-    assert breaks and breaks[0]["operation_id"] in {planted.operation_id, rows[0]["operation_id"]}
+    assert await operations.chain_breaks(session, auth["company_id"]) == [
+        {"series": planted.series, "seq": 2, "operation_id": rows[0]["operation_id"]}]
 
 
 # -- Governed void -------------------------------------------------------------------------------------
