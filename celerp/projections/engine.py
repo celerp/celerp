@@ -228,14 +228,15 @@ class ProjectionEngine:
         found: that ID holds no record of the event's kind. Replay (rebuild) keeps applying
         such rows from older ledgers unchanged, so a rebuild still reproduces the history
         it was given. A new event's projection is a live write (live_write): a lot value it
-        forms is checked as computed, against the minor unit of the company's books, which a
+        forms is checked as computed, against the minor unit of the company's books (of every
+        currency when the company row cannot be read, never a guessed one), which a
         rebuild of stored history is not."""
         from celerp.models.company import Company
 
         projection = await ProjectionEngine._locked_projection(session, entry)
         ProjectionEngine._refuse_other_kind(entry, projection)
         company = await session.get(Company, entry.company_id)
-        with live_write(books_currency(company.settings or {} if company else {})):
+        with live_write(books_currency(company.settings or {}) if company else None):
             return await ProjectionEngine._write(session, entry, projection)
 
     @staticmethod

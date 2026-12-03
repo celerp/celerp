@@ -47,16 +47,17 @@ BASIS_DP: int = 10
 
 # The books' currency of the company whose new event is being projected (live_write), None on a
 # replay of stored history: round_basis(refuse="live") refuses on the first and keeps on the second.
-_LIVE_WRITE: ContextVar[str | None] = ContextVar("live_write", default=None)
+_LIVE_WRITE: ContextVar[tuple[int, ...] | None] = ContextVar("live_write", default=None)
 
 
 @contextmanager
-def live_write(books: str) -> Iterator[None]:
+def live_write(books: str | None) -> Iterator[None]:
     """The scope of a new event's projection (ProjectionEngine.apply_event) for a company keeping
-    its books in ``books``: every lot value the projection forms in it (round_basis with
-    refuse="live") is checked exactly as computed, before it becomes the stored float. Replay
-    (rebuild, restore) runs outside it and keeps the history it was given."""
-    token = _LIVE_WRITE.set(books)
+    its books in ``books`` (None: no company known, so the minor unit of every currency): every lot
+    value the projection forms in it (round_basis with refuse="live") is checked exactly as
+    computed, before it becomes the stored float. Replay (rebuild, restore) runs outside it and
+    keeps the history it was given."""
+    token = _LIVE_WRITE.set(_MINOR_UNITS if books is None else (currency_dp(books),))
     try:
         yield
     finally:
@@ -98,10 +99,10 @@ def _stored_places() -> tuple[int, ...]:
     of the company being written, or every currency's when no company is known."""
     from celerp.accounting_roles import REQUEST_COMPANY_SETTINGS  # imports fastapi
 
-    books = _LIVE_WRITE.get()
-    if books is None and (settings := REQUEST_COMPANY_SETTINGS.get()) is not None:
-        books = books_currency(settings)
-    return _MINOR_UNITS if books is None else (currency_dp(books),)
+    if (places := _LIVE_WRITE.get()) is not None:
+        return places
+    settings = REQUEST_COMPANY_SETTINGS.get()
+    return _MINOR_UNITS if settings is None else (currency_dp(books_currency(settings)),)
 
 
 # Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant

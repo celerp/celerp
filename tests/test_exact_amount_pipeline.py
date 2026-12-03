@@ -47,6 +47,37 @@ def test_a_formed_lot_value_is_judged_live_and_kept_on_replay():
 
 
 @pytest.mark.asyncio
+async def test_a_live_write_with_no_company_known_judges_by_every_minor_unit(monkeypatch):
+    """R33 L1: an event whose company row cannot be read is still a live write, judged against the
+    minor unit of every currency, never against a currency guessed for it."""
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services import money
+
+    seen = []
+
+    async def _locked(session, entry):
+        return None
+
+    async def _write(session, entry, projection):
+        seen.append(money._stored_places())
+
+    class _NoCompany:
+        async def get(self, model, key):
+            return None
+
+    monkeypatch.setattr(ProjectionEngine, "_locked_projection", staticmethod(_locked))
+    monkeypatch.setattr(ProjectionEngine, "_refuse_other_kind", staticmethod(lambda entry, projection: None))
+    monkeypatch.setattr(ProjectionEngine, "_write", staticmethod(_write))
+    await ProjectionEngine.apply_event(_NoCompany(), type("Entry", (), {"company_id": uuid.uuid4()})())
+    assert seen == [money._MINOR_UNITS]
+    with money.live_write(None), pytest.raises(Exception) as refused:
+        money.round_basis(Decimal("83030920993190.389"), refuse="live")  # a float keeps the cent, not the fils
+    assert _UNSTORABLE in str(refused.value.detail)
+    with money.live_write("USD"):
+        assert money.round_basis(Decimal("83030920993190.389"), refuse="live") == 83030920993190.39
+
+
+@pytest.mark.asyncio
 async def test_landed_cost_received_capitalises_the_bill_exactly(client, session, auth):
     """Owner audit P1: freight of 450,000,000,000,000.06 over five units received capitalises
     exactly that, never 450,000,000,000,000.10, and leaves nothing in clearing; sending the goods
