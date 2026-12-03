@@ -715,6 +715,28 @@ async def test_not_checked_refuses_governed_issue(client, session, monkeypatch, 
         assert (await post(client, plain, f"/docs/{plain_doc}/finalize")).status_code == 200
 
 
+_CHECKED: list[tuple[str, dict]] = []
+
+
+def _capture_fields(entity: str, values: dict) -> dict:
+    _CHECKED.append((entity, dict(values)))
+    return {}
+
+
+async def test_legal_fields_check_gets_the_documents_pack_fields(client, session, monkeypatch, data_dir):
+    """[X7] The module's legal_fields check of a governed issue gets the document's filled pack
+    fields only: an attribute the pack does not define, or a pack field left empty, is not sent."""
+    _CHECKED.clear()
+    for _ in admit(monkeypatch, "celerp_l10n_zzph",
+                   handlers={("legal_fields", "zzPH"): "test_l10n_c_issuance:_capture_fields"}):
+        auth, g, loc = await _setup(client, session)
+        filled = await _draft(client, auth, loc, attributes={"ph_or_number": "OR-7", "internal_tag": "x"})
+        await _issue(client, auth, filled)
+        empty = await _draft(client, auth, loc, attributes={"ph_or_number": "", "internal_tag": "x"})
+        await _issue(client, auth, empty)
+    assert _CHECKED == [("document", {"ph_or_number": "OR-7"}), ("document", {})]
+
+
 # -- Faults around the two transactions -----------------------------------------------------------------
 
 async def test_issue_fault_injection(client, session, zz_modules, data_dir, monkeypatch, _authority):
