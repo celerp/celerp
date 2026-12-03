@@ -9297,6 +9297,7 @@
   "migration.xero_snapshot_part_missing": "Celerp は Xero から保存した {resource} を読み戻せませんでした。Xero にもう一度接続してやり直してください。",
   "migration.err_xero_snapshot_unreadable": "このファイルは Xero のスナップショットではありません。新しい会社の設定から Xero に接続すると、Celerp が帳簿を直接読み込みます。",
   "migration.err_xero_snapshot_field": "Celerp は Xero から帳簿を読み込めませんでした: {resource} のレコード {index} の {field} がないか、想定外の値です。Xero にもう一度接続してやり直してください。 同じレコードが再び表示される場合は、GitHub の Issues (https://github.com/celerp/celerp/issues) でお尋ねください。",
+  "migration.err_xero_snapshot_changed": "Celerp は Xero から帳簿を読み込めませんでした: {resource} のレコード {index} が読み込み中に変更されました。Xero にもう一度接続してやり直してください。 同じレコードが再び表示される場合は、GitHub の Issues (https://github.com/celerp/celerp/issues) でお尋ねください。",
   "migration.err_xero_snapshot_pages": "Celerp は Xero から帳簿を読み込めませんでした: 保存された {resource} のページが取得の進行状況と一致しません。Xero にもう一度接続してやり直してください。",
   "migration.err_xero_snapshot_total": "Celerp は Xero から帳簿を読み込めませんでした: {resource} {number} の明細の合計が総額と一致しません。 Xero では総額が常に明細の合計と一致するため、これは Celerp の不具合です。修正できるよう、このレコードを明記して GitHub の Issues (https://github.com/celerp/celerp/issues) でご報告ください。",
   "migration.err_xero_uploaded": "Xero はファイルではなく、サインインして読み込みます。新しい会社の設定から Xero に接続すると、Celerp が帳簿を直接読み込みます。",

@@ -1306,22 +1306,31 @@ def _book_facts(book) -> tuple:
 def test_xero_snapshot_record_read_twice_is_one_record(tmp_path, books, resource):
     """One Xero record is at most one record of the books: read twice unchanged (a paged read can
     return it on two pages), it is kept once and the books are those of a single read; changed
-    between the two reads, the snapshot is refused naming the record, never imported twice."""
+    between the two reads, the snapshot is refused saying the record changed during the read, with
+    the record's number in the books, never imported twice."""
     import copy
     from celerp.importers.adapters.base import ScanError
-    from celerp.importers.adapters.exports.xero import collection, read_xero
+    from celerp.importers.adapters.exports.xero import _body_key, collection, read_xero
     payload = build.snapshot(build.every_kind(books))
     once = read_xero(_artifacts(tmp_path, payload, "once.json"))
-    first = next(r for page in payload["pages"][resource] for r in collection(resource, page["body"])
-                 if r.get(RECORD_IDS[resource]))
+    rows = [r for page in payload["pages"][resource] for r in collection(resource, page["body"])]
+    first = next(r for r in rows if r.get(RECORD_IDS[resource]))
     _read_twice(payload, resource, copy.deepcopy(first))
     assert _book_facts(read_xero(_artifacts(tmp_path, payload, "twice.json"))) == _book_facts(once)
+    # Records are numbered once each: a part missing after the repeat names the next record of the books.
+    payload["pages"][resource].append({"body": {}})
+    payload["progress"][resource] += 1
+    with pytest.raises(ScanError) as refused:
+        read_xero(_artifacts(tmp_path, payload, "unlisted.json"))
+    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource=resource, index=len(rows) + 1,
+                                   field=_body_key(resource))
+    payload["pages"][resource].pop()
+    payload["progress"][resource] -= 1
     collection(resource, payload["pages"][resource][-1]["body"])[-1]["UpdatedDateUTC"] = "/Date(1767225600000+0000)/"
     with pytest.raises(ScanError) as refused:
         read_xero(_artifacts(tmp_path, payload, "changed.json"))
-    total = sum(len(collection(resource, page["body"])) for page in payload["pages"][resource])
-    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource=resource, index=total,
-                                   field=RECORD_IDS[resource])
+    assert str(refused.value) == t("migration.err_xero_snapshot_changed", resource=resource,
+                                   index=rows.index(first) + 1)
 
 
 async def test_xero_invoice_read_twice_imports_its_open_amount_once(real_engine, monkeypatch, tmp_path, books):

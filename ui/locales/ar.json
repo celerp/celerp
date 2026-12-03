@@ -9297,6 +9297,7 @@
   "migration.xero_snapshot_part_missing": "تعذر على Celerp إعادة قراءة {resource} التي خزّنها من Xero. اتصل بـ Xero مرة أخرى للبدء من جديد.",
   "migration.err_xero_snapshot_unreadable": "هذا الملف ليس لقطة من Xero. اتصل بـ Xero من إعداد الشركة الجديدة وسيقرأ Celerp الدفاتر بنفسه.",
   "migration.err_xero_snapshot_field": "تعذر على Celerp قراءة الدفاتر من Xero: السجل {index} في {resource} يحتوي على {field} مفقود أو غير متوقع. اتصل بـ Xero مرة أخرى للبدء من جديد. إذا ذُكر السجل نفسه مرة أخرى، فاسأل في GitHub Issues (https://github.com/celerp/celerp/issues).",
+  "migration.err_xero_snapshot_changed": "تعذر على Celerp قراءة الدفاتر من Xero: تغيّر السجل {index} في {resource} أثناء قراءة Celerp له. اتصل بـ Xero مرة أخرى للبدء من جديد. إذا ذُكر السجل نفسه مرة أخرى، فاسأل في GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_xero_snapshot_pages": "تعذر على Celerp قراءة الدفاتر من Xero: صفحات {resource} المخزنة لا تطابق تقدم الجلب. اتصل بـ Xero مرة أخرى للبدء من جديد.",
   "migration.err_xero_snapshot_total": "تعذر على Celerp قراءة الدفاتر من Xero: مجموع بنود {resource} {number} لا يساوي إجماليه. يحافظ Xero على تساوي كل إجمالي مع مجموع بنوده، لذا فهذا خطأ في Celerp. أبلغ عنه في GitHub Issues (https://github.com/celerp/celerp/issues) واذكر هذا السجل حتى يمكن إصلاحه.",
   "migration.err_xero_uploaded": "يُقرأ Xero بتسجيل الدخول، وليس من ملف. اتصل بـ Xero من إعداد الشركة الجديدة وسيقرأ Celerp الدفاتر بنفسه.",

@@ -9297,6 +9297,7 @@
   "migration.xero_snapshot_part_missing": "Celerp ከXero ያስቀመጠውን {resource} መልሶ ማንበብ አልቻለም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
   "migration.err_xero_snapshot_unreadable": "ይህ ፋይል የXero ቅጽበታዊ ቅጂ አይደለም። ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፤ Celerp መዝገቦቹን ራሱ ያነባል።",
   "migration.err_xero_snapshot_field": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} መዝገብ {index} የጎደለ ወይም ያልተጠበቀ {field} አለው። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ። ያው መዝገብ እንደገና ከተጠቀሰ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
+  "migration.err_xero_snapshot_changed": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} መዝገብ {index} Celerp እያነበበው ሳለ ተቀይሯል። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ። ያው መዝገብ እንደገና ከተጠቀሰ በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
   "migration.err_xero_snapshot_pages": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የተቀመጡት የ{resource} ገጾች ከማምጣቱ ሂደት ጋር አይዛመዱም። እንደገና ለመጀመር ከXero ጋር እንደገና ይገናኙ።",
   "migration.err_xero_snapshot_total": "Celerp መዝገቦቹን ከXero ማንበብ አልቻለም፦ የ{resource} {number} መስመሮች ድምር ከጠቅላላው ጋር አይመሳሰልም። Xero እያንዳንዱን ጠቅላላ ድምር ከመስመሮቹ ድምር ጋር እኩል ያደርጋል፤ ስለዚህ ይህ የCelerp ስህተት ነው። እንዲስተካከል ይህን መዝገብ ጠቅሰው በGitHub Issues (https://github.com/celerp/celerp/issues) ያሳውቁ።",
   "migration.err_xero_uploaded": "Xero የሚነበበው በመግባት እንጂ ከፋይል አይደለም። ከአዲሱ ኩባንያ ማዋቀሪያ ከXero ጋር ይገናኙ፤ Celerp መዝገቦቹን ራሱ ያነባል።",

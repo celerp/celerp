@@ -9297,6 +9297,7 @@
   "migration.xero_snapshot_part_missing": "Celerp không đọc lại được {resource} đã lưu từ Xero. Hãy kết nối lại với Xero để bắt đầu lại.",
   "migration.err_xero_snapshot_unreadable": "Tệp này không phải là bản chụp Xero. Hãy kết nối với Xero từ phần thiết lập công ty mới và Celerp sẽ tự đọc sổ sách.",
   "migration.err_xero_snapshot_field": "Celerp không đọc được sổ sách từ Xero: bản ghi {index} của {resource} thiếu hoặc có {field} không hợp lệ. Hãy kết nối lại với Xero để bắt đầu lại. Nếu vẫn báo cùng bản ghi đó, hãy hỏi trên GitHub Issues (https://github.com/celerp/celerp/issues).",
+  "migration.err_xero_snapshot_changed": "Celerp không đọc được sổ sách từ Xero: bản ghi {index} của {resource} đã thay đổi trong lúc Celerp đang đọc. Hãy kết nối lại với Xero để bắt đầu lại. Nếu vẫn báo cùng bản ghi đó, hãy hỏi trên GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_xero_snapshot_pages": "Celerp không đọc được sổ sách từ Xero: các trang {resource} đã lưu không khớp với tiến độ tải. Hãy kết nối lại với Xero để bắt đầu lại.",
   "migration.err_xero_snapshot_total": "Celerp không đọc được sổ sách từ Xero: tổng các dòng của {resource} {number} không khớp với tổng cộng. Xero luôn giữ tổng cộng bằng tổng các dòng, nên đây là lỗi của Celerp. Hãy báo lỗi trên GitHub Issues (https://github.com/celerp/celerp/issues) và nêu bản ghi này để lỗi được sửa.",
   "migration.err_xero_uploaded": "Xero được đọc bằng cách đăng nhập, không phải từ tệp. Hãy kết nối với Xero từ phần thiết lập công ty mới và Celerp sẽ tự đọc sổ sách.",

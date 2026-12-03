@@ -9297,6 +9297,7 @@
   "migration.xero_snapshot_part_missing": "Celerp อ่าน {resource} ที่บันทึกไว้จาก Xero กลับมาไม่ได้ เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่",
   "migration.err_xero_snapshot_unreadable": "ไฟล์นี้ไม่ใช่สแนปช็อตของ Xero เชื่อมต่อ Xero จากการตั้งค่าบริษัทใหม่ แล้ว Celerp จะอ่านบัญชีเอง",
   "migration.err_xero_snapshot_field": "Celerp อ่านบัญชีจาก Xero ไม่ได้: รายการที่ {index} ของ {resource} มี {field} ที่ขาดหายหรือไม่ถูกต้อง เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่ หากยังพบรายการเดิมอีก ให้สอบถามที่ GitHub Issues (https://github.com/celerp/celerp/issues)",
+  "migration.err_xero_snapshot_changed": "Celerp อ่านบัญชีจาก Xero ไม่ได้: รายการที่ {index} ของ {resource} มีการเปลี่ยนแปลงระหว่างที่ Celerp กำลังอ่าน เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่ หากยังพบรายการเดิมอีก ให้สอบถามที่ GitHub Issues (https://github.com/celerp/celerp/issues)",
   "migration.err_xero_snapshot_pages": "Celerp อ่านบัญชีจาก Xero ไม่ได้: หน้าของ {resource} ที่บันทึกไว้ไม่ตรงกับความคืบหน้าของการดึงข้อมูล เชื่อมต่อ Xero อีกครั้งเพื่อเริ่มใหม่",
   "migration.err_xero_snapshot_total": "Celerp อ่านบัญชีจาก Xero ไม่ได้: ผลรวมของรายการใน {resource} {number} ไม่ตรงกับยอดรวม Xero รักษายอดรวมให้เท่ากับผลรวมของรายการเสมอ ปัญหานี้จึงเป็นข้อผิดพลาดของ Celerp โปรดแจ้งที่ GitHub Issues (https://github.com/celerp/celerp/issues) และระบุรายการนี้เพื่อให้แก้ไขได้",
   "migration.err_xero_uploaded": "Xero อ่านได้ด้วยการลงชื่อเข้าใช้ ไม่ใช่จากไฟล์ เชื่อมต่อ Xero จากการตั้งค่าบริษัทใหม่ แล้ว Celerp จะอ่านบัญชีเอง",

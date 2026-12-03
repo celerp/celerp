@@ -47,6 +47,7 @@ SOURCE_NAME = "Xero"
 KIND = "xero-snapshot"
 SNAPSHOT = "migration.err_xero_snapshot_unreadable"
 FIELD = "migration.err_xero_snapshot_field"
+CHANGED = "migration.err_xero_snapshot_changed"
 PAGES = "migration.err_xero_snapshot_pages"
 TOTAL = "migration.err_xero_snapshot_total"
 BALANCES = "migration.err_xero_snapshot_balances"
@@ -136,26 +137,26 @@ def year_ends(ends: tuple[int, int], first: date, last: date) -> list[date]:
 class _Records:
     """One resource's records across its stored reads, each Xero id once (RECORD_IDS), each read by
     a typed accessor that refuses a missing or mistyped field naming the resource and the record's
-    1-based position."""
+    1-based position among them. A record read twice with different content changed during the
+    read: refused naming its position."""
 
     def __init__(self, snapshot: dict, resource: str) -> None:
         self.resource = resource
         self.rows: list[dict] = []
-        id_field, seen, read = RECORD_IDS[resource], {}, 0
+        id_field, seen = RECORD_IDS[resource], {}
         for page in snapshot["pages"].get(resource, []):
             rows = collection(resource, page.get("body") if isinstance(page, dict) else None)
             if rows is None:
-                raise ScanError(t(FIELD, resource=resource, index=read + 1, field=_body_key(resource)))
+                raise ScanError(t(FIELD, resource=resource, index=len(self.rows) + 1, field=_body_key(resource)))
             for row in rows:
-                read += 1
                 record_id = row.get(id_field) if isinstance(row, dict) else None
                 if not isinstance(record_id, str):
                     self.rows.append(row)
                 elif record_id not in seen:
-                    seen[record_id] = row
                     self.rows.append(row)
-                elif seen[record_id] != row:
-                    raise ScanError(t(FIELD, resource=resource, index=read, field=id_field))
+                    seen[record_id] = len(self.rows)
+                elif self.rows[seen[record_id] - 1] != row:
+                    raise ScanError(t(CHANGED, resource=resource, index=seen[record_id]))
 
     def __iter__(self):
         for index, row in enumerate(self.rows, 1):

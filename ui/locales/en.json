@@ -6599,6 +6599,7 @@
   "migration.xero_snapshot_part_missing": "Celerp could not read back the {resource} it stored from Xero. Connect to Xero again to start over.",
   "migration.err_xero_snapshot_unreadable": "This file is not a Xero snapshot. Connect to Xero from the new company setup and Celerp reads the books itself.",
   "migration.err_xero_snapshot_field": "Celerp could not read the books from Xero: {resource} record {index} has a missing or unexpected {field}. Connect to Xero again to start over. If the same record is named again, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
+  "migration.err_xero_snapshot_changed": "Celerp could not read the books from Xero: {resource} record {index} changed while Celerp was reading it. Connect to Xero again to start over. If the same record is named again, ask on GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_xero_snapshot_pages": "Celerp could not read the books from Xero: the stored {resource} pages do not match the progress of the fetch. Connect to Xero again to start over.",
   "migration.err_xero_snapshot_total": "Celerp could not read the books from Xero: the lines of {resource} {number} do not add up to its total. Xero keeps every total equal to its lines, so this is a fault in Celerp. Report it on GitHub Issues (https://github.com/celerp/celerp/issues) and name this record so it can be fixed.",
   "notice.tax_seed.IN.in-default-2025.title": "India tax default to check",
