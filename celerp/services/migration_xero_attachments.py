@@ -857,7 +857,7 @@ class _Fetch:
             snapshot = await s.scalar(select(MigrationEntityMap.id).where(
                 MigrationEntityMap.migration_run_id == self.run_id,
                 MigrationEntityMap.target_entity_type.in_(tuple(FILE_ATTACHED_EVENTS)),
-                or_(*(MigrationEntityMap.source_external_id.startswith(f"{k}:") for k in KINDS))).limit(1))
+                or_(*(MigrationEntityMap.source_external_id.startswith(f"{k}:", autoescape=True) for k in KINDS))).limit(1))
             if snapshot is not None:
                 return t("migration.xero_att_not_imported_doc")
             targets = {by_key[k] for k in legacy if k in by_key}
@@ -868,7 +868,7 @@ class _Fetch:
             target = targets.pop()
             claimed = (await s.scalars(select(LedgerEntry.metadata_).where(
                 LedgerEntry.company_id == self.company_id, LedgerEntry.entity_id == target[1],
-                LedgerEntry.idempotency_key.startswith(_idempotency_key(self.run_id, ""))))).all()
+                LedgerEntry.idempotency_key.startswith(_idempotency_key(self.run_id, ""), autoescape=True)))).all()
         if any((m or {}).get("xero_document", typed) != typed for m in claimed):
             return t("migration.xero_att_ambiguous")
         return target
