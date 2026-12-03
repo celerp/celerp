@@ -27,7 +27,7 @@ from ui.components.currency import currency_combobox_td, currency_label
 from ui.components.phone import phone_input_td as _phone_input_td
 from ui.config import PAYMENT_TERMS_URL, PRIVACY_POLICY_URL
 from ui.config import get_token as _token
-from ui.security import not_permitted_redirect, owner_refusal
+from ui.security import not_permitted_redirect, owner_refusal, upload_sender
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
 from celerp.services.pricing import ROUNDING_CHOICES
@@ -1769,11 +1769,13 @@ def setup_routes(app):
             return api.refusal_response(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
+    # The archive is uncapped (celerp.middleware.body_limit), so the API confirms who sends
+    # it, and that they may attach files, before a byte of it is read.
+    upload_sender("/settings/bulk-attach", lambda request: _check_permission(request, "edit_inventory"))
+
     @app.post("/settings/bulk-attach")
     async def settings_bulk_attach(request: Request):
         token = _token(request)
-        if not token:
-            return Div(P(t("error.session_expired"), cls="error-banner"), id="bulk-attach-result")
         form = await request.form()
         file = form.get("file")
         if file is None:
@@ -2719,11 +2721,13 @@ def setup_routes(app):
             return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
+    # An installation archive is uncapped (celerp.middleware.body_limit): the installation
+    # owner is confirmed before a byte of it is read.
+    upload_sender("/backup/import", owner_refusal)
+
     @app.post("/backup/import")
     async def backup_import(request: Request):
         """Import a .celerp-backup archive. Multipart upload forwarded to API."""
-        if refused := await owner_refusal(request):
-            return refused
 
         import httpx
         token = _token(request)

@@ -421,10 +421,22 @@ def _body_refusal(request: Request, status_code: int, detail: str) -> Response:
     return html_response(page, status_code=status_code)
 
 
+async def _upload_sender(request: Request) -> Response | None:
+    """The check the page behind a lifted or raised body limit runs on its caller
+    (ui.security.upload_sender), before the body is read. A path with no check named
+    takes nothing over the one limit."""
+    from ui.i18n import t
+    from ui.security import upload_sender_of
+    check = upload_sender_of(request.url.path)
+    if check is None:
+        return _body_refusal(request, 413, t("error.upload_too_large"))
+    return await check(request)
+
+
 from celerp.middleware import MaxBodySizeMiddleware  # noqa: E402
 
 # Inside I18nMiddleware, so the refusal is in the reader's language.
-app.add_middleware(MaxBodySizeMiddleware, refuse=_body_refusal)
+app.add_middleware(MaxBodySizeMiddleware, refuse=_body_refusal, sender=_upload_sender)
 
 
 # ── i18n middleware: set context language per request ───────────────────────────

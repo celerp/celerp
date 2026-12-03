@@ -261,3 +261,47 @@ async def test_a_bootstrap_restore_on_a_set_up_installation_is_refused_before_it
     r, pulled = await _declared_upload(app, "/backup/import-bootstrap")
     assert r.status_code == 403, r.text
     assert pulled == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role,company_read", [
+    ("owner", "refused"),   # a made-up session cookie: the API does not know it
+    ("viewer", "viewer"),   # a real session without the right to attach files
+])
+async def test_the_ui_bulk_attach_page_knows_its_sender_before_it_reads_the_upload(role, company_read):
+    """The bulk-attach page takes an uncapped archive, so it asks the API who sends it
+    (and whether they may attach files) before it reads a byte of the body."""
+    from unittest.mock import AsyncMock, patch
+    from test_helpers import authed_cookies
+    from ui.api_client import APIError
+    from ui.app import app
+    read = (AsyncMock(side_effect=APIError(401, "Invalid token")) if company_read == "refused"
+            else AsyncMock(return_value={"id": "co:1", "current_role": company_read, "settings": {}}))
+    forward = AsyncMock(return_value={"report": []})
+    cookie = "; ".join(f"{k}={v}" for k, v in authed_cookies(role).items())
+    with patch("ui.api_client.get_company", new=read), patch("ui.api_client.bulk_attach", new=forward):
+        r, pulled = await _declared_upload(app, "/settings/bulk-attach", headers={"cookie": cookie, "hx-request": "true"})
+    assert pulled == 0, r.text
+    assert r.status_code in (302, 303, 200) and "bulk-attach-result" not in r.text, (r.status_code, r.text[:200])
+    forward.assert_not_called()
+
+
+def test_every_ui_page_over_the_one_limit_checks_its_sender_before_the_body():
+    """Every UI route the body limit lifts or raises names the check it runs on its caller
+    (ui.security.upload_sender), which MaxBodySizeMiddleware runs before the body is read;
+    the page's own code runs only after the whole form is parsed."""
+    import re
+    from celerp.middleware import MAX_BODY_BYTES, body_limit
+    from ui.app import app
+    from ui.security import upload_sender_of
+    over = []
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if "POST" not in (getattr(route, "methods", None) or ()):
+            continue
+        sample = re.sub(r"\{[^}]+\}", "x", path)
+        limit = body_limit(sample)
+        if limit is None or limit > MAX_BODY_BYTES:
+            over.append(path)
+            assert upload_sender_of(sample) is not None, path
+    assert "/settings/bulk-attach" in over and "/docs/{entity_id}/files" in over, over

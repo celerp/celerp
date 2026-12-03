@@ -47,13 +47,12 @@ from ui.components.table import EMPTY, display_enum, fmt_money, format_value, se
 from ui.config import (
     clear_session_cookies,
     cookie_domain,
-    get_role,
     get_token,
     session_cookie_secure,
 )
 from ui.i18n import doc_type_label, get_lang, refusal_text, role_label, t
 from ui.routes.account import account_panel
-from ui.security import company_owner
+from ui.security import company_owner, upload_sender
 from ui.routes.auth import auth_header, finish_sign_in
 from ui.routes.setup import browser_timezone_field, company_choice_script, setup_timezone
 from ui.streaming import ClosingStreamingResponse
@@ -259,11 +258,22 @@ async def gate(request: Request, mode: WizardMode):
         if bootstrapped:
             return RedirectResponse("/login", status_code=302)
         return None
-    if not get_token(request):
+    token = get_token(request)
+    if not token:
         return RedirectResponse("/login", status_code=302)
+    # The role is the API's, never the cookie's: the cookie is unsigned, and an upload
+    # page runs this before its archive is read (ui.security.upload_sender).
+    try:
+        company = await api.get_company(token)
+    except APIError as e:
+        if e.status == 401:
+            return RedirectResponse("/login", status_code=302)
+        from ui.routes.auth import _api_error_page
+        return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
     from celerp.services.permissions import role_has_permission
-    if not role_has_permission({}, get_role(request), "manage_company_lifecycle"):
-        owner = await company_owner(get_token(request))
+    if not role_has_permission(company.get("settings") or {}, api.role_from_company(company),
+                               "manage_company_lifecycle"):
+        owner = await company_owner(token)
         return wizard_page(request, auth_header(t(mode.title)), flash(t(mode.owner_only, owner=owner)),
                            back_link(mode.back),
                            status_code=403, title=mode.title)
@@ -1850,6 +1860,7 @@ def _register_wizard(app, mode: WizardMode) -> None:
                   ("post", "/several/{file_id}/remove", _remove_several))
     for method, suffix, handler in steps:
         getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "migrate"))
+    upload_sender(f"{mode.base}/scan", bind(gate, mode, "migrate"))
 
 
 def bind(handler, mode: WizardMode, prefix: str):

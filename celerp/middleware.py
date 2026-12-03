@@ -77,7 +77,7 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 _UNCAPPED = (
     "/items/files/bulk", "/items/attachments/bulk", "/backup/import", "/backup/import-bootstrap",
     "/migrations/bootstrap/scan", "/migrations/scan",
-    "/settings/bulk-attach", "/setup/import-backup", "/migrate/scan",
+    "/settings/bulk-attach", "/setup/import-backup", "/setup/migrate/scan", "/setup/new-company/migrate/scan",
 )
 # A company backup, which carries the company's attachment files, is staged under its own
 # total cap; the UI's restore pages send theirs to the same reads.
@@ -109,13 +109,18 @@ class MaxBodySizeMiddleware:
     limit the app sees the client as gone and the response is a 413. Nothing is
     buffered here, so streaming responses (CSV exports, SSE) are unaffected.
     ``refuse(request, status, text)`` builds the refusal: the API answers JSON, the
-    UI a page or a toast.
+    UI a page or a toast. ``sender(request)``, when given, runs before the app on
+    every path whose limit is lifted or raised and answers a refusal (or None to go
+    on): the app may parse the whole body before any route code runs, so a route
+    that takes more than the one limit learns who sends it here, first.
     """
 
-    def __init__(self, app: ASGIApp, max_body_size_bytes: int = MAX_BODY_BYTES, refuse=error_response) -> None:
+    def __init__(self, app: ASGIApp, max_body_size_bytes: int = MAX_BODY_BYTES, refuse=error_response,
+                 sender=None) -> None:
         self.app = app
         self.max_body_size_bytes = int(max_body_size_bytes)
         self.refuse = refuse
+        self.sender = sender
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -123,13 +128,8 @@ class MaxBodySizeMiddleware:
             return
 
         limit = body_limit(scope.get("path", ""), self.max_body_size_bytes)
-        if limit is None:
-            await self.app(scope, receive, send)
-            return
-
-        headers = dict(scope.get("headers", []))
-        cl = headers.get(b"content-length")
-        if cl is not None:
+        cl = dict(scope.get("headers", [])).get(b"content-length")
+        if limit is not None and cl is not None:
             try:
                 if int(cl) > limit:
                     await self.refuse(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
@@ -137,6 +137,13 @@ class MaxBodySizeMiddleware:
             except ValueError:
                 await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
+        if self.sender is not None and (limit is None or limit > self.max_body_size_bytes):
+            if (refused := await self.sender(Request(scope, receive))) is not None:
+                await refused(scope, receive, send)
+                return
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
 
         received = 0
         too_large = False

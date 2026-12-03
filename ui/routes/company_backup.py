@@ -59,6 +59,7 @@ from ui.components.table import fmt_money, format_value, row_menu
 from ui.config import cookie_domain, get_company_id, get_token, session_cookie_secure, set_session_cookies
 from ui.i18n import get_lang, t
 from ui.routes.account import account_panel
+from ui.security import upload_sender
 from ui.routes.auth import START_COMPANY as START_COMPANY_PAGE
 from ui.routes.auth import START_COMPANY_RESTORE, auth_header, finish_sign_in
 from ui.routes.migrations import (
@@ -1500,6 +1501,7 @@ def company_backup_routes(app) -> None:
                                         ("post", "/opening/cancel", _opening_cancel), ("get", "/opened", _opened),
                                         ("post", "/restore", _restore), ("get", "/done", _done)):
             getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "company_backup"))
+        upload_sender(f"{mode.base}/read", bind(_gate, mode, "company_backup"))
     for mode in (SETTINGS, NEW_COMPANY, BOOTSTRAP):
         for method, suffix, handler in (("get", "/staged", _staged), ("post", "/staged", _open_staged),
                                         ("post", "/prepare", _prepare),

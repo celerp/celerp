@@ -31,6 +31,7 @@ from ui.api_client import migration_staged_run as api_migration_staged_run
 from ui.components.shell import auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields
 from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, set_session_cookies, clear_session_cookies, get_role, get_token
 from ui.i18n import t, get_lang
+from ui.security import upload_sender
 from celerp.services import backup_import
 from celerp.services.app_paths import is_app_local_path
 from celerp.services.auth import MIN_PASSWORD_LENGTH, NO_COMPANY
@@ -230,24 +231,26 @@ def setup_routes(app):
     async def setup_import_page(request: Request):
         if request.cookies.get(COOKIE_NAME):
             return RedirectResponse("/", status_code=302)
+        if (refused := await _installed_refusal(request)) is not None:
+            return refused
+        from ui.api_client import setup_code_required as _code_req
+        return _import_page(request, setup_code_required=await _code_req())
+
+    async def _installed_refusal(request: Request):
+        """Recovering an installation is open only before anyone is set up: no user exists
+        to ask, and the setup code travels in the form, so this is the check that runs
+        before the archive is read."""
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
-        if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
-        from ui.api_client import setup_code_required as _code_req
-        return _import_page(request, setup_code_required=await _code_req())
+        return RedirectResponse("/login", status_code=302) if bootstrapped else None
+
+    upload_sender("/setup/import-backup", _installed_refusal)
 
     @app.post("/setup/import-backup")
     async def setup_import_submit(request: Request):
         import httpx
-        try:
-            bootstrapped = await bootstrap_status()
-        except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
-        if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
         form = await request.form()
         file = form.get("backup_file")
         setup_code = str(form.get("setup_code", "")).strip()

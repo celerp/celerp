@@ -32,7 +32,7 @@ from celerp.services.units import (
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
 from ui.components.list_page import date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field
-from ui.security import not_permitted_redirect
+from ui.security import not_permitted_redirect, upload_sender
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
@@ -4934,6 +4934,19 @@ def setup_routes(app):
             return _action_error(e)
         return _R(content=r.content, status_code=r.status_code, headers=dict(r.headers))
 
+    async def doc_file_sender(request: Request):
+        """A document's file may be larger than the one body limit (celerp.middleware.body_limit),
+        so the API confirms the session before the file is read."""
+        token = _token(request)
+        if not token:
+            return files_session_expired()
+        try:
+            await api.get_company(token)
+        except APIError as e:
+            return files_session_expired() if e.status == 401 else files_error(error_message(e), e.status)
+        return None
+
+    upload_sender("/docs/{entity_id}/files", doc_file_sender)
     app.post("/docs/{entity_id}/files")(doc_upload_file)
     app.post("/lists/{entity_id}/files")(doc_upload_file)
     app.delete("/docs/{entity_id}/files/{file_id}")(doc_delete_file)

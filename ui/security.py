@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 
 from starlette.requests import Request
+from starlette.routing import compile_path
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
 import ui.api_client as api
@@ -111,3 +114,20 @@ async def owner_refusal(request: Request) -> Response | None:
     if request.headers.get("HX-Request"):
         return Response(status_code=204, headers=toast_header(message, "error"))
     return PlainTextResponse(message, status_code=403)
+
+
+# The page behind each path the body limit lifts or raises (celerp.middleware.body_limit),
+# mapped to the check that page runs first. MaxBodySizeMiddleware asks it before the body
+# is read, because the page's own code runs only after the whole form is parsed.
+UPLOAD_SENDERS: list[tuple[re.Pattern, Callable[[Request], Awaitable[Response | None]]]] = []
+
+
+def upload_sender(path: str, check: Callable[[Request], Awaitable[Response | None]]) -> None:
+    """Name the check the page at *path* (a route path, ``{param}`` segments allowed) runs
+    on its caller before it takes an upload."""
+    UPLOAD_SENDERS.append((compile_path(path)[0], check))
+
+
+def upload_sender_of(path: str) -> Callable[[Request], Awaitable[Response | None]] | None:
+    """The check named for the page at *path*, or None."""
+    return next((check for pattern, check in UPLOAD_SENDERS if pattern.match(path)), None)

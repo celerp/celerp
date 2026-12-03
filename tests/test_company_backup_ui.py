@@ -1394,11 +1394,14 @@ async def test_a_non_owner_is_refused_under_the_page_heading_and_told_whom_to_as
         ui, real_engine, monkeypatch, path, heading):
     """Send, the copies list and saved copies refuse a non-owner under their own heading, not the
     open-a-copy one, and name the owner to ask."""
-    import ui.routes.migrations as migrations
     import ui.api_client as api
     _, _, tok = await _setup(real_engine)
     ui.cookies.set("celerp_token", tok)
-    monkeypatch.setattr(migrations, "get_role", lambda request: "admin")
+    company = api.get_company
+
+    async def as_admin(token):  # the API's answer for an admin of this company
+        return {**await company(token), "current_role": "admin"}
+    monkeypatch.setattr(api, "get_company", as_admin)
 
     async def users(token):
         return {"items": [{"name": "Pat Owner", "email": "pat@example.com", "role": "owner", "is_active": True}]}
