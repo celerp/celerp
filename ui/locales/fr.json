@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "Nom non disponible",
   "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
   "connectors.stripe_no_celerp_action": "Celerp ne peut pas enregistrer ce paiement dans cette entreprise. Vérifiez-le dans votre comptabilité, puis marquez-le comme rapproché pour que Celerp cesse de le demander.",
-  "connectors.stripe_payment_not_listed": "Ce paiement Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est."
+  "connectors.stripe_payment_not_listed": "Ce paiement Stripe n'attend pas d'être marqué comme rapproché. Sélectionnez Réessayer pour voir où il en est.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Appliquer à une facture de cette entreprise un remboursement conservé avec les paiements non rapprochés.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Annuler l'application d'un remboursement conservé à une facture.",
+  "field.refund_id": "Remboursement",
+  "field.cycle": "Cycle de remboursement"
 }

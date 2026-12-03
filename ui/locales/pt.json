@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "Nome não disponível",
   "error.fix_ask_roles": "Sua função não pode realizar esta etapa na página {place}. Peça a alguém com uma destas funções: {roles}.",
   "connectors.stripe_no_celerp_action": "O Celerp não pode registrar este pagamento nesta empresa. Confira-o com a sua contabilidade e marque-o como conciliado para que o Celerp pare de pedi-lo.",
-  "connectors.stripe_payment_not_listed": "Este pagamento do Stripe não está aguardando ser marcado como conciliado. Selecione Tentar novamente para ver a situação."
+  "connectors.stripe_payment_not_listed": "Este pagamento do Stripe não está aguardando ser marcado como conciliado. Selecione Tentar novamente para ver a situação.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Aplicar a uma fatura desta empresa um reembolso guardado com os pagamentos não correspondidos.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Desfazer a aplicação de um reembolso guardado a uma fatura.",
+  "field.refund_id": "Reembolso",
+  "field.cycle": "Ciclo de reembolso"
 }

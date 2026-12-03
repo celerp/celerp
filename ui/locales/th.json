@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "ไม่มีชื่อให้แสดง",
   "error.fix_ask_roles": "บทบาทของคุณไม่สามารถทำขั้นตอนนี้ในหน้า {place} ได้ โปรดขอให้ผู้ที่มีบทบาทใดบทบาทหนึ่งต่อไปนี้ดำเนินการ: {roles}",
   "connectors.stripe_no_celerp_action": "Celerp บันทึกการชำระเงินนี้ในบริษัทนี้ไม่ได้ ตรวจสอบกับบัญชีของคุณ แล้วทำเครื่องหมายว่ากระทบยอดแล้ว เพื่อให้ Celerp หยุดถามถึงรายการนี้",
-  "connectors.stripe_payment_not_listed": "การชำระเงิน Stripe นี้ไม่ได้รอการทำเครื่องหมายว่ากระทบยอดแล้ว เลือก ลองอีกครั้ง เพื่อดูสถานะ"
+  "connectors.stripe_payment_not_listed": "การชำระเงิน Stripe นี้ไม่ได้รอการทำเครื่องหมายว่ากระทบยอดแล้ว เลือก ลองอีกครั้ง เพื่อดูสถานะ",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "นำการคืนเงินที่เก็บไว้กับการชำระเงินที่ยังไม่จับคู่ไปใช้กับใบแจ้งหนี้ของบริษัทนี้",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "ยกเลิกการนำการคืนเงินที่เก็บไว้ไปใช้กับใบแจ้งหนี้",
+  "field.refund_id": "การคืนเงิน",
+  "field.cycle": "รอบการคืนเงิน"
 }

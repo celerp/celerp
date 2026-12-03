@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "Nama tidak tersedia",
   "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
   "connectors.stripe_no_celerp_action": "Celerp tidak dapat mencatat pembayaran ini di perusahaan ini. Periksa dengan pembukuan Anda, lalu tandai sebagai sudah direkonsiliasi agar Celerp berhenti menanyakannya.",
-  "connectors.stripe_payment_not_listed": "Pembayaran Stripe ini tidak sedang menunggu ditandai sebagai sudah direkonsiliasi. Pilih Coba lagi untuk melihat statusnya."
+  "connectors.stripe_payment_not_listed": "Pembayaran Stripe ini tidak sedang menunggu ditandai sebagai sudah direkonsiliasi. Pilih Coba lagi untuk melihat statusnya.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Terapkan pengembalian dana yang disimpan bersama pembayaran yang belum dicocokkan ke faktur perusahaan ini.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Batalkan penerapan pengembalian dana yang disimpan pada faktur.",
+  "field.refund_id": "Pengembalian dana",
+  "field.cycle": "Siklus pengembalian dana"
 }

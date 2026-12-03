@@ -9454,5 +9454,9 @@
   "enum.scopes.products": "Products",
   "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
   "connectors.stripe_no_celerp_action": "Celerp can't record this payment in this company. Check it against your books, then mark it reconciled so Celerp stops asking for it.",
-  "connectors.stripe_payment_not_listed": "This Stripe payment is not waiting to be marked reconciled. Select Try again to see where it stands."
+  "connectors.stripe_payment_not_listed": "This Stripe payment is not waiting to be marked reconciled. Select Try again to see where it stands.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Apply a refund kept with the unmatched payments to an invoice of this company.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Undo applying a kept refund to an invoice.",
+  "field.refund_id": "Refund",
+  "field.cycle": "Refund cycle"
 }

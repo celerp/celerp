@@ -12311,13 +12311,14 @@ class TestPaymentsSettingsPage:
     @pytest.mark.asyncio
     async def test_refunds_not_applied_yet_are_listed(self, ui_client):
         refunds = [
-            {"refund_id": "re_2", "transition": "reversed", "reference": "pi_new", "amount": 50.0,
+            {"refund_id": "re_2", "cycle": 1, "transition": "reversed", "reference": "pi_new", "amount": 50.0,
              "currency": "USD", "company_id": "c-new", "company_name": None, "document_id": "doc:2",
-             "document_ref": None, "received_on": "2026-09-29", "refunded_on": None},
-            {"refund_id": "re_1", "transition": "applied", "reference": "pi_old", "amount": 200.0,
+             "document_ref": None, "received_on": "2026-09-29", "refunded_on": None,
+             "applied_document_id": None, "applied_document_ref": None},
+            {"refund_id": "re_1", "cycle": 1, "transition": "applied", "reference": "pi_old", "amount": 200.0,
              "currency": "USD", "company_id": "c-old", "company_name": "Old Co", "document_id": "doc:1",
              "document_ref": "INV-0001", "received_on": "2026-09-28",
-             "refunded_on": "2026-09-27"}]
+             "refunded_on": "2026-09-27", "applied_document_id": None, "applied_document_ref": None}]
         ui_client.cookies.update(_authed(role="admin"))
         with self._mocks(relay=True, enabled=True, refunds=refunds):
             r = await ui_client.get("/settings/payments")

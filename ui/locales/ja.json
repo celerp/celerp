@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "名前を表示できません",
   "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
   "connectors.stripe_no_celerp_action": "Celerp ではこの会社でこの支払いを記録できません。帳簿と照らし合わせてから照合済みにすると、Celerp はこの支払いを求めなくなります。",
-  "connectors.stripe_payment_not_listed": "この Stripe の支払いは照合済みにする対象ではありません。再試行 を選んで状況を確認してください。"
+  "connectors.stripe_payment_not_listed": "この Stripe の支払いは照合済みにする対象ではありません。再試行 を選んで状況を確認してください。",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "未照合の支払いとともに保留されている返金を、この会社の請求書に適用します。",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "保留中の返金の請求書への適用を取り消します。",
+  "field.refund_id": "返金",
+  "field.cycle": "返金サイクル"
 }

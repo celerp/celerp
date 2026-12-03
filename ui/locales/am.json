@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
   "connectors.stripe_no_celerp_action": "Celerp ይህን ክፍያ በዚህ ኩባንያ ውስጥ መመዝገብ አይችልም። ከመዛግብትዎ ጋር ያረጋግጡት፣ ከዚያ Celerp መጠየቁን እንዲያቆም እንደታረቀ ምልክት ያድርጉበት።",
-  "connectors.stripe_payment_not_listed": "ይህ የ Stripe ክፍያ እንደታረቀ ምልክት ለመደረግ እየጠበቀ አይደለም። ያለበትን ሁኔታ ለማየት እንደገና ሞክር የሚለውን ይምረጡ።"
+  "connectors.stripe_payment_not_listed": "ይህ የ Stripe ክፍያ እንደታረቀ ምልክት ለመደረግ እየጠበቀ አይደለም። ያለበትን ሁኔታ ለማየት እንደገና ሞክር የሚለውን ይምረጡ።",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "ካልተዛመዱ ክፍያዎች ጋር የተያዘ ተመላሽ ገንዘብን በዚህ ኩባንያ ደረሰኝ ላይ ተግብር።",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "የተያዘ ተመላሽ ገንዘብን በደረሰኝ ላይ መተግበርን ቀልብስ።",
+  "field.refund_id": "ተመላሽ ገንዘብ",
+  "field.cycle": "የተመላሽ ገንዘብ ዙር"
 }

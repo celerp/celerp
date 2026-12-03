@@ -75,7 +75,8 @@ def _branches(node: ast.expr, constants: dict[str, list[ast.expr]] | None = None
 
 @functools.cache
 def _constants(tree: ast.Module) -> dict[str, list[ast.expr]]:
-    """A module's string constants by name, and its dicts of strings as ``name[]``."""
+    """A module's string constants by name, and its dicts of strings as ``name[]``: a value
+    may name a string constant defined above it, and ``**other`` spreads a dict above it."""
     found = {}
     for stmt in tree.body:
         target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else (
@@ -85,10 +86,20 @@ def _constants(tree: ast.Module) -> dict[str, list[ast.expr]]:
             continue
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             found[target.id] = [value]
-        elif isinstance(value, ast.Dict) and value.values and all(
-                isinstance(v, ast.Constant) and isinstance(v.value, str) for v in value.values):
-            found[f"{target.id}[]"] = list(value.values)
+        elif isinstance(value, ast.Dict) and value.values:
+            values = [_dict_values(k, v, found) for k, v in zip(value.keys, value.values)]
+            if all(v is not None for v in values):
+                found[f"{target.id}[]"] = [s for v in values for s in v]
     return found
+
+
+def _dict_values(key: ast.expr | None, value: ast.expr, found: dict[str, list[ast.expr]]) -> list[ast.expr] | None:
+    """The string keys one entry of a module dict holds, or None when it holds another kind."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return [value]
+    if isinstance(value, ast.Name):
+        return found.get(f"{value.id}[]" if key is None else value.id)
+    return None
 
 
 def _module(path: Path) -> str:

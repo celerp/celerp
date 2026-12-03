@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "Không có tên",
   "error.fix_ask_roles": "Vai trò của bạn không thể thực hiện bước này trên trang {place}. Hãy nhờ người có một trong các vai trò sau: {roles}.",
   "connectors.stripe_no_celerp_action": "Celerp không thể ghi nhận khoản thanh toán này trong công ty này. Hãy đối chiếu với sổ sách của bạn, rồi đánh dấu là đã đối soát để Celerp không hỏi về nó nữa.",
-  "connectors.stripe_payment_not_listed": "Khoản thanh toán Stripe này không chờ được đánh dấu đã đối soát. Chọn Thử lại để xem tình trạng."
+  "connectors.stripe_payment_not_listed": "Khoản thanh toán Stripe này không chờ được đánh dấu đã đối soát. Chọn Thử lại để xem tình trạng.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Áp dụng khoản hoàn tiền đang giữ cùng các khoản thanh toán chưa khớp vào một hóa đơn của công ty này.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Hủy việc áp dụng khoản hoàn tiền đang giữ vào hóa đơn.",
+  "field.refund_id": "Hoàn tiền",
+  "field.cycle": "Chu kỳ hoàn tiền"
 }

@@ -344,15 +344,12 @@ def setup_routes(app):
             try:
                 await api.apply_unmatched_refund(token, refund_id, cycle, entity_id)
             except APIError as e:
-                try:
-                    invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
-                except APIError:
-                    invoices = []
+                invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
                 return _refund_editor(refund, invoices, entity_id)(P(_refusal(e), cls="cell-error"))
             row = await _refund_of(token, refund_id, cycle)
             if row is not None:
-                return Response(to_xml(_refund_row(row)),
-                                headers={"HX-Retarget": "closest tr", "HX-Reswap": "outerHTML"})
+                from ui.components.encode import html_response
+                return html_response(_refund_row(row), headers={"HX-Retarget": "closest tr", "HX-Reswap": "outerHTML"})
             return Response("", headers={"HX-Retarget": "closest tr", "HX-Reswap": "delete"})
         return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)
 

@@ -9454,5 +9454,9 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "connectors.stripe_no_celerp_action": "لا يستطيع Celerp تسجيل هذه الدفعة في هذه الشركة. راجعها مقابل دفاترك، ثم ضع عليها علامة تمت التسوية حتى يتوقف Celerp عن طلبها.",
-  "connectors.stripe_payment_not_listed": "دفعة Stripe هذه ليست بانتظار تعليمها كمسوّاة. اختر إعادة المحاولة لمعرفة حالتها."
+  "connectors.stripe_payment_not_listed": "دفعة Stripe هذه ليست بانتظار تعليمها كمسوّاة. اختر إعادة المحاولة لمعرفة حالتها.",
+  "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "تطبيق استرداد محفوظ مع المدفوعات غير المطابقة على فاتورة لهذه الشركة.",
+  "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "التراجع عن تطبيق استرداد محفوظ على فاتورة.",
+  "field.refund_id": "الاسترداد",
+  "field.cycle": "دورة الاسترداد"
 }
