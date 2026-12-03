@@ -572,6 +572,7 @@
   "doc.csv_no_file": "ምንም ፋይል አልቀረበም",
   "doc.csv_no_headers": "የCSV ፋይል የአምድ ራስጌዎች የሉትም",
   "doc.csv_no_valid_rows": "በCSV ውስጥ ትክክለኛ ረድፎች አልተገኙም",
+  "doc.csv_quantity_invalid": "ረድፍ {row}: በ{column} ያለው እሴት \"{value}\" ከዜሮ በላይ የሆነ ብዛት አይደለም። ፋይሉን አስተካክለው እንደገና ያስገቡ።",
   "doc.currency": "ምንዛሬ፦",
   "doc.custom": "ብጁ…",
   "doc.discount": "ቅናሽ፦",

@@ -535,6 +535,7 @@
   "doc.csv_no_file": "Keine Datei angegeben",
   "doc.csv_no_headers": "CSV-Datei hat keine Spaltenüberschriften",
   "doc.csv_no_valid_rows": "Keine gültigen Zeilen in der CSV gefunden",
+  "doc.csv_quantity_invalid": "Zeile {row}: Der Wert \"{value}\" in {column} ist keine Menge über null. Korrigieren Sie die Datei und importieren Sie sie erneut.",
   "doc.currency": "Währung:",
   "doc.custom": "Benutzerdefiniert…",
   "doc.discount": "Rabatt:",

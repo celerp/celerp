@@ -535,6 +535,7 @@
   "doc.csv_no_file": "ファイルが提供されていません",
   "doc.csv_no_headers": "CSVファイルに列ヘッダーがありません",
   "doc.csv_no_valid_rows": "CSVに有効な行が見つかりませんでした",
+  "doc.csv_quantity_invalid": "{row} 行目: {column} の値 \"{value}\" は 0 より大きい数量ではありません。ファイルを修正して、もう一度インポートしてください。",
   "doc.currency": "通貨：",
   "doc.custom": "カスタム…",
   "doc.discount": "割引：",

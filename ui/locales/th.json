@@ -535,6 +535,7 @@
   "doc.csv_no_file": "ไม่มีไฟล์",
   "doc.csv_no_headers": "ไฟล์ CSV ไม่มีหัวคอลัมน์",
   "doc.csv_no_valid_rows": "ไม่พบแถวที่ถูกต้องในไฟล์ CSV",
+  "doc.csv_quantity_invalid": "แถว {row}: ค่า \"{value}\" ในคอลัมน์ {column} ไม่ใช่จำนวนที่มากกว่าศูนย์ แก้ไขไฟล์แล้วนำเข้าอีกครั้ง",
   "doc.currency": "สกุลเงิน:",
   "doc.custom": "กำหนดเอง…",
   "doc.discount": "การลดราคา:",

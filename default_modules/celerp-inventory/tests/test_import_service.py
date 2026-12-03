@@ -213,6 +213,24 @@ async def test_upsert(client, session):
 
 
 @pytest.mark.asyncio
+async def test_upsert_weight_without_sell_by_reads_the_item_unit(session):
+    """An upsert row with a weight but no quantity and no sell_by column is read in the
+    item's own sell unit: for a carat item its weight is its quantity, never zero."""
+    company_id, user_id, _ = await _seed(session, locations=[{"name": "Main"}])
+    sku = f"WT-{uuid.uuid4().hex[:6]}"
+    seed = [{"name": "Ruby", "sku": sku, "sell_by": "carat", "quantity": "10"}]
+    await import_items(session, company_id, user_id, "admin", {}, seed, upsert=False, filename=None, idempotency_key=None)
+    for weight, expected in (("10", 10.0), ("12", 12.0)):
+        rows = [{"name": "Ruby", "sku": sku, "weight": weight, "weight_unit": "carat"}]
+        r = await import_items(session, company_id, user_id, "admin", {}, rows, upsert=True, filename=None,
+                               idempotency_key=None)
+        assert r.errors == []
+        [item] = await _item_projections(session, company_id)
+        assert (float(item.state["quantity"]), float(item.state["weight"]), item.state["weight_unit"]) == (
+            expected, expected, "carat")
+
+
+@pytest.mark.asyncio
 async def test_resubmitting_rows_without_a_sku_changes_nothing(session):
     company_id, user_id, _ = await _seed(session, locations=[{"name": "Main"}])
     rows = [{"name": "No Code", "sell_by": "piece", "pieces": "3"}]

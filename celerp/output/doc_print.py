@@ -444,7 +444,8 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             # Pieces / Weight as labelled sub-lines when the line carries them.
             desc = li.get("description") or li.get("name") or ""
             _ls = "margin:0;font-size:8.5pt;"
-            _desc_parts = [P(f"- {desc}", style=_ls)]
+            # The dash ties the description to the line's item or SKU; a free-text line has neither.
+            _desc_parts = [P(f"- {desc}" if _line_identifier(li, line_identifier)[0] else desc, style=_ls)]
             # Pieces/Weight sub-lines are sales (invoice-layout) only; keep vendor docs clean.
             if doc_type in INVOICE_LAYOUT_DOC_TYPES:
                 _desc_parts += [P(_ln, style=_ls) for _ln in measure_sublines(li, unit_map=_print_umap)]

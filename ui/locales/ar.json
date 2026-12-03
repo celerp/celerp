@@ -535,6 +535,7 @@
   "doc.csv_no_file": "لم يتم تقديم أي ملف",
   "doc.csv_no_headers": "ملف CSV لا يحتوي على رؤوس أعمدة",
   "doc.csv_no_valid_rows": "لم يتم العثور على صفوف صالحة في CSV",
+  "doc.csv_quantity_invalid": "الصف {row}: القيمة \"{value}\" في {column} ليست كمية أكبر من صفر. صحّح الملف ثم استورده مرة أخرى.",
   "doc.currency": "عملة:",
   "doc.custom": "مخصص…",
   "doc.discount": "تخفيض:",

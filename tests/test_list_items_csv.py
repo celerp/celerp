@@ -60,3 +60,22 @@ async def test_list_csv_import_appends_through_the_list(ui_client):
     entity_id, fields = patch_list.await_args.args[1:3]
     assert entity_id == "list:Q-1" and patch_list.await_args.kwargs["expected_version"] == 3
     assert [li["description"] for li in fields["line_items"]] == ["Ruby", "Pearl"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path, read, write", [
+    ("/lists/list:Q-1/items/csv", "get_list", "patch_list"), ("/docs/doc:Q-1/items/csv", "get_doc", "patch_doc")])
+@pytest.mark.parametrize("cell", ["-2", "0", "abc", "nan", "inf"])
+async def test_csv_import_refuses_a_quantity_that_is_not_above_zero(ui_client, path, read, write, cell):
+    """A list or a document refuses the whole file when a line's quantity is negative, zero
+    or not a number, naming the line and the column, and writes nothing."""
+    written = AsyncMock(side_effect=AssertionError("nothing is written"))
+    with patch(f"ui.api_client.{read}", new=AsyncMock(return_value=_LIST)), \
+         patch(f"ui.api_client.{write}", new=written), \
+         patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": []})):
+        r = await ui_client.post(path, files={"file": (
+            "lines.csv", f"description,Quantity,unit_price\nPearl,1,5\nOpal,{cell},5\n".encode())})
+    assert r.status_code == 400, r.text
+    error = r.json()["error"]
+    assert "2" in error and "Quantity" in error and cell in error, error
+    written.assert_not_awaited()

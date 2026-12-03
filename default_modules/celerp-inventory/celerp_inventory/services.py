@@ -3470,13 +3470,14 @@ async def build_import_records(
                 "message": "Quantity is blank; enter the quantity on hand, or exclude the row",
             })
             continue
-        qty, qty_error = _derive_import_qty(row, sell_by, unit_map, unit_canonical)
+        # An upsert row with no sell_by is read in the item's own sell unit.
+        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
+        qty, qty_error = _derive_import_qty(row, item_sell_by, unit_map, unit_canonical)
         if qty_error:
             errors.append({"row": i + 1, **qty_error})
             continue
         # A price quoted per some unit is the item's unit price only when the item
         # sells by that unit; anything else would need a conversion Celerp does not make.
-        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
         basis_error = next((
             {
                 "row": i + 1, "field": key[: -len(PRICE_BASIS_SUFFIX)], "code": "price_basis_mismatch",

@@ -2316,7 +2316,8 @@ def setup_routes(app):
         # Parse rows
         new_lines: list[dict] = []
         price_list = form.get("price_list") or DEFAULT_PRICE_LIST_NAME
-        for row in rows:
+        qty_column = next((h for h, canon in col_map.items() if canon == "quantity"), "")
+        for row_number, row in enumerate(rows, start=1):
             mapped_row: dict[str, str] = {}
             for csv_col, canon in col_map.items():
                 mapped_row[canon] = row.get(csv_col, "").strip()
@@ -2338,7 +2339,11 @@ def setup_routes(app):
             try:
                 qty = float(qty_str) if qty_str else 1
             except ValueError:
-                qty = 1
+                qty = math.nan
+            # A line holds a positive quantity; any other cell refuses the file, naming it.
+            if not (math.isfinite(qty) and qty > 0):
+                return _J({"error": t("doc.csv_quantity_invalid", row=row_number, column=qty_column,
+                                      value=qty_str)}, status_code=400)
             try:
                 unit_price = float(price_str) if price_str else None
             except ValueError:

@@ -535,6 +535,7 @@
   "doc.csv_no_file": "Aucun fichier fourni",
   "doc.csv_no_headers": "Le fichier CSV n'a pas d'en-têtes de colonnes",
   "doc.csv_no_valid_rows": "Aucune ligne valide trouvée dans le CSV",
+  "doc.csv_quantity_invalid": "Ligne {row} : la valeur \"{value}\" de {column} n'est pas une quantité supérieure à zéro. Corrigez le fichier et importez-le à nouveau.",
   "doc.currency": "Devise :",
   "doc.custom": "Personnalisé…",
   "doc.discount": "Remise :",

@@ -535,6 +535,7 @@
   "doc.csv_no_file": "Không có tệp nào được cung cấp",
   "doc.csv_no_headers": "Tệp CSV không có tiêu đề cột",
   "doc.csv_no_valid_rows": "Không tìm thấy hàng hợp lệ nào trong CSV",
+  "doc.csv_quantity_invalid": "Dòng {row}: giá trị \"{value}\" ở cột {column} không phải là số lượng lớn hơn 0. Hãy sửa tệp và nhập lại.",
   "doc.currency": "Tiền tệ:",
   "doc.custom": "Tùy chỉnh…",
   "doc.discount": "Giảm giá:",

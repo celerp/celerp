@@ -535,6 +535,7 @@
   "doc.csv_no_file": "Tidak ada file yang diberikan",
   "doc.csv_no_headers": "File CSV tidak memiliki header kolom",
   "doc.csv_no_valid_rows": "Tidak ada baris valid yang ditemukan di CSV",
+  "doc.csv_quantity_invalid": "Baris {row}: nilai \"{value}\" pada {column} bukan jumlah di atas nol. Perbaiki file lalu impor lagi.",
   "doc.currency": "Mata uang:",
   "doc.custom": "Kustom…",
   "doc.discount": "Diskon:",

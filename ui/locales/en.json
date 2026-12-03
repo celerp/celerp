@@ -600,6 +600,7 @@
   "doc.csv_no_file": "No file provided",
   "doc.csv_no_headers": "CSV file has no column headers",
   "doc.csv_no_valid_rows": "No valid rows found in CSV",
+  "doc.csv_quantity_invalid": "Row {row}: the {column} value \"{value}\" is not a quantity above zero. Correct the file and import it again.",
   "doc.currency": "Currency:",
   "doc.custom": "Custom…",
   "doc.discount": "Discount:",
