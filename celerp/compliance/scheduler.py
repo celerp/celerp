@@ -9,7 +9,6 @@ fails rolls the answer back, so the next run queries again."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -18,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from celerp.compliance import credentials, entries, operations
 from celerp.db import get_session_ctx
+from celerp.json_text import dump_json
 from celerp.models.company import Company
 from celerp.models.compliance import StatutoryOperationRow as Row
 from celerp.models.projections import Projection
@@ -79,7 +79,7 @@ async def record_outcome(session, operation_id: str, company_id, state: str, *, 
     back on any)."""
     await operations.append_state(
         session, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
-        authority_ref=json.dumps(authority_ids, sort_keys=True) if authority_ids is not None else None)
+        authority_ref=dump_json(authority_ids) if authority_ids is not None else None)
     return await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
                                 company_id=company_id, actor_id=actor)
 

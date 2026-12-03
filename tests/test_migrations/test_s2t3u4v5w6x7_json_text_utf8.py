@@ -232,6 +232,7 @@ _ASCII_DUMPS = {
     ("celerp/ai/llm.py", "complete"): _WIRE,
     ("celerp/compliance/gate.py", "main"): _WIRE,
     ("celerp/compliance/gate.py", "output_digest"): _DIGEST,
+    ("celerp/compliance/operations.py", "default_hash_input"): _DIGEST,
     ("celerp/compliance/returns.py", "_compute"): _DIGEST,
     ("celerp/config_store.py", "merge_packaged_config"): _FILE,
     ("celerp/connectors/first_sync.py", "_version"): _DIGEST,
