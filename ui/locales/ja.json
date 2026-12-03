@@ -9717,5 +9717,21 @@
   "documents.err_range_numbers": "The authority range of {series} needs a first number of 1 or more and a last number no lower than the first.",
   "documents.err_range_expires": "Enter the expiry date of the authority range of {series} as YYYY-MM-DD.",
   "documents.err_range_reference": "Enter the authority reference of {series}, 1 to 100 characters.",
-  "documents.err_range_overlap": "The authority ranges of {series} and {other} overlap. Two series cannot give the same numbers."
+  "documents.err_range_overlap": "The authority ranges of {series} and {other} overlap. Two series cannot give the same numbers.",
+  "compliance.issue_obligation": "This document is issued under a tax authority obligation that names {module}, but {module} is not running. Install or turn on {module} in Modules, then issue the document again.",
+  "compliance.issue_permit": "Permit {permit} is not valid on {date}, the document's date. Update the permit in Tax compliance, then issue the document again.",
+  "compliance.issue_not_approved": "No approved version of {module} is recorded for this company. Record the tax authority's approval in Tax compliance > Approval before issuing.",
+  "compliance.issue_approved_version": "{module} {version} is running, but the approved version is {approved} and {version} has not been cleared for this company. Record its classification and submissions in Tax compliance > Approval, or go back to {approved}.",
+  "compliance.issue_startup_check": "The start-up check found compliance module results that differ from what they should be ({failures}), so documents under the tax authority obligation cannot be issued. Open Tax compliance to see what to do.",
+  "compliance.issue_authorization": "This company has not authorized {module} {version}. Record the authorization in Tax compliance > Approval, then issue the document again.",
+  "compliance.issue_credential": "{module} sends documents to the tax authority, but no credential is stored for it. Add one in Tax compliance > Credentials.",
+  "compliance.issue_snapshot": "These lines still carry a tax rate that is not in force on {date}: {lines}. Use the rate in force on the document, then issue it again.",
+  "compliance.issue_legal_fields": "{module} did not accept this document's legal fields: {problems}. Correct them on the document, then issue it again.",
+  "compliance.issue_not_checked": "{module} could not check this document's legal fields, so it cannot be issued under the tax authority obligation. Check the module in Modules, then try again.",
+  "compliance.issue_serializer": "{module} could not produce the {profile} e-invoice for this document, so it cannot be issued under the tax authority obligation. Check the module in Modules, then try again.",
+  "compliance.issue_branch_missing": "Numbering by branch is set for this document type, but no branch of the tax authority obligation issues from {location}. Add a branch for {location} in Tax compliance, or issue the document from a location that has one.",
+  "compliance.issue_sending": "Sending to the tax authority; wait for its answer.",
+  "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit note.",
+  "compliance.issue_import_draft": "Documents of this type are issued under a tax authority obligation, so they cannot be imported as issued. Import it as a draft, then issue it.",
+  "compliance.open_document": "Open the document"
 }

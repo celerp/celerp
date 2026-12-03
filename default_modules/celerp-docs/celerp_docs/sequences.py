@@ -273,8 +273,9 @@ def next_doc_ref(company: Company, doc_type: str, held: Collection[str], day: da
     return ref
 
 
-# The types whose numbers a tax authority governs while the company's obligation is in force.
-_GOVERNED_TYPES = frozenset({"invoice", "credit_note"})
+def branch_numbered(settings: dict, counter: str) -> bool:
+    """Whether ``counter`` has branch series, so a document numbered from it needs a branch."""
+    return bool(((settings.get("sequences") or {}).get(counter) or {}).get("branch_series"))
 
 
 def governed(settings: dict, doc_type: str) -> bool:
@@ -282,8 +283,7 @@ def governed(settings: dict, doc_type: str) -> bool:
     its numbers go without gaps and never back."""
     from celerp.compliance import obligation
 
-    return doc_type in _GOVERNED_TYPES and obligation.in_force(
-        settings, business_today(settings.get("timezone"))) is not None
+    return obligation.governs(settings, doc_type, business_today(settings.get("timezone"))) is not None
 
 
 def draft_counter(doc_type: str, settings: dict) -> str:

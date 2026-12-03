@@ -2,3 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Statutory tax compliance: what a country module contributes through the
 ``tax_compliance`` slot and the states a statutory operation passes through."""
+
+# The settings pages a compliance refusal sends the user to.
+SETTINGS_PATH = "/settings/tax-compliance"
+CREDENTIALS_PATH = SETTINGS_PATH + "/credentials"
+APPROVAL_PATH = SETTINGS_PATH + "/approval"

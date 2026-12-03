@@ -32,6 +32,7 @@ from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 
+from celerp.compliance import APPROVAL_PATH
 from celerp.modules.license import PAID_MODULE_REFUSAL, marketplace_flags
 
 import ui.api_client as api
@@ -159,7 +160,7 @@ def _candidate_note(candidate: dict | None, lang: str) -> FT | str:
     return Div(Span(t("modules.candidate_waiting", lang), cls="badge badge--warning"),
                Div(f"v{candidate['version']}" + (f" - {t('modules.candidate_names', lang, names=names)}" if names else ""),
                    cls="text-muted small"),
-               A(t("page.tax_compliance_approval", lang), href="/settings/tax-compliance/approval", cls="small"))
+               A(t("page.tax_compliance_approval", lang), href=APPROVAL_PATH, cls="small"))
 
 
 def _tabs(active: str, lang: str) -> FT:

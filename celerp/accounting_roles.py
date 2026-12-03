@@ -24,6 +24,7 @@ from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
 
+from celerp import compliance
 from celerp.compat import StrEnum
 
 # Bumped when a release adds a role. Older companies and backups stay readable:
@@ -404,6 +405,17 @@ REFUSAL_FIXES = {
     "tax.withholding_correction_first": ("/settings/taxes/withholding-corrections", "page.withholding_corrections",
                                          "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
+    "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
+                                          "manage_company_settings"),
+    **{f"compliance.issue_{reason}": fix for reasons, fix in (
+        (("obligation", "serializer", "not_checked"), ("/modules", "nav.modules", "manage_company_settings")),
+        (("permit", "startup_check", "branch_missing"),
+         (compliance.SETTINGS_PATH, "page.tax_compliance", "manage_company_settings")),
+        (("not_approved", "approved_version", "authorization"),
+         (compliance.APPROVAL_PATH, "page.tax_compliance_approval", "manage_company_settings")),
+        (("credential",), (compliance.CREDENTIALS_PATH, "page.tax_compliance_credentials", "manage_company_settings")),
+        (("snapshot", "legal_fields"), ("/docs/{doc_id}", "compliance.open_document", "edit_documents")),
+    ) for reason in reasons},
 }
 # The settings of the company the current request acts in (get_auth_context): who holds a
 # fix page's permission there. Outside a request the registry's default grants answer.

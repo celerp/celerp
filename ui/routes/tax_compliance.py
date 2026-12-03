@@ -20,12 +20,10 @@ from ui.components.shell import base_shell, no_access_banner, page_title
 from ui.components.table import (
     EMPTY, breadcrumbs, display_cell, editable_cell, empty_state_cta, format_value, searchable_select,
 )
+from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH
 from ui.config import get_token as _token
 from ui.i18n import t
 
-SETTINGS = "/settings/tax-compliance"
-CREDENTIALS = SETTINGS + "/credentials"
-APPROVAL = SETTINGS + "/approval"
 _APPROVAL = "approval-section"
 _SECTION = "credentials-section"
 _OBLIGATION = "obligation-section"
@@ -63,15 +61,15 @@ def _form(action: str, *fields, submit: str) -> FT:
 def _add_form(modules: list[str]) -> FT:
     module = Label(t("th.module"), Select(*[Option(m, value=m) for m in modules], name="module", cls="form-input"))
     return Details(Summary(t("compliance.credential_add"), cls="btn btn--secondary"),
-                   _form(CREDENTIALS, *_secret_fields(True), module, submit=t("btn.save")), id="credential-add")
+                   _form(CREDENTIALS_PATH, *_secret_fields(True), module, submit=t("btn.save")), id="credential-add")
 
 
 def _row(row: dict) -> FT:
     handle = row["handle"]
     replace = Details(Summary(t("compliance.credential_replace"), cls="btn btn--ghost"),
-                      _form(f"{CREDENTIALS}/{handle}/replace", *_secret_fields(False),
+                      _form(f"{CREDENTIALS_PATH}/{handle}/replace", *_secret_fields(False),
                             submit=t("compliance.credential_replace")))
-    delete = Button(t("btn.delete"), cls="btn btn--ghost", hx_post=safe_url(f"{CREDENTIALS}/{handle}/delete"),
+    delete = Button(t("btn.delete"), cls="btn btn--ghost", hx_post=safe_url(f"{CREDENTIALS_PATH}/{handle}/delete"),
                     hx_target=f"#{_SECTION}", hx_swap="outerHTML",
                     hx_confirm=t("compliance.credential_delete_confirm", label=row["label"]))
     return Tr(Td(row["label"]), Td(Code(row["fingerprint"])), Td(row["module"]),
@@ -97,7 +95,7 @@ def _record_form(kind: str, summary: str, *fields, primary: bool = False) -> FT:
     return Details(Summary(summary, cls="btn btn--primary" if primary else "btn btn--secondary"), Form(
         Input(type="hidden", name="kind", value=kind), *fields,
         Button(t("btn.save"), type="submit", cls="btn btn--primary"),
-        hx_post=safe_url(APPROVAL), hx_target=f"#{_APPROVAL}", hx_swap="outerHTML", cls="form-stack"),
+        hx_post=safe_url(APPROVAL_PATH), hx_target=f"#{_APPROVAL}", hx_swap="outerHTML", cls="form-stack"),
         id=f"record-{kind}")
 
 
@@ -153,7 +151,7 @@ def _approval_section(rows: list[dict], state: dict) -> FT:
 
 
 def _cell_url(branch_id: str | None, field: str) -> str:
-    return safe_url(f"{SETTINGS}/branches/{branch_id}/{field}" if branch_id else f"{SETTINGS}/obligation/{field}")
+    return safe_url(f"{SETTINGS_PATH}/branches/{branch_id}/{field}" if branch_id else f"{SETTINGS_PATH}/obligation/{field}")
 
 
 def _branch_value(branch: dict, field: str):
@@ -188,7 +186,7 @@ def _obligation_form(modules: list[str]) -> FT:
         Label(t("th.module"), searchable_select("module", modules)),
         Label(t("th.valid_from"), _date_input("from", True)), Label(t("th.valid_to"), _date_input("to", False)),
         Button(t("btn.save"), type="submit", cls="btn btn--primary"),
-        hx_post=safe_url(SETTINGS + "/obligation"), hx_target=f"#{_OBLIGATION}", hx_swap="outerHTML",
+        hx_post=safe_url(SETTINGS_PATH + "/obligation"), hx_target=f"#{_OBLIGATION}", hx_swap="outerHTML",
         cls="form-stack"), id="obligation-add")
 
 
@@ -201,7 +199,7 @@ def _branch_form(locations: list[dict]) -> FT:
         Label(t("compliance.th_permit_scope"), Input(type="text", name="scope", maxlength="200", cls="form-input")),
         Label(t("th.valid_from"), _date_input("from", True)), Label(t("th.valid_to"), _date_input("to", False)),
         Button(t("btn.save"), type="submit", cls="btn btn--primary"),
-        hx_post=safe_url(SETTINGS + "/branches"), hx_target=f"#{_OBLIGATION}", hx_swap="outerHTML",
+        hx_post=safe_url(SETTINGS_PATH + "/branches"), hx_target=f"#{_OBLIGATION}", hx_swap="outerHTML",
         cls="form-stack"), id="branch-add")
 
 
@@ -240,7 +238,7 @@ async def _upload(request: Request) -> tuple[dict, tuple[str, bytes, str] | None
 
 def setup_routes(app):
 
-    @app.get(SETTINGS)
+    @app.get(SETTINGS_PATH)
     async def tax_compliance_page(request: Request):
         token = _token(request)
         if not token:
@@ -266,7 +264,7 @@ def setup_routes(app):
     def _dates(form) -> dict:
         return {"from": form.get("from") or None, "to": form.get("to") or None}
 
-    @app.post(SETTINGS + "/obligation")
+    @app.post(SETTINGS_PATH + "/obligation")
     async def tax_compliance_obligation_add(request: Request):
         form = await request.form()
 
@@ -278,7 +276,7 @@ def setup_routes(app):
             await api.compliance_obligation_save(token, value, read["digest"])
         return await _obligation_after(request, change)
 
-    @app.post(SETTINGS + "/branches")
+    @app.post(SETTINGS_PATH + "/branches")
     async def tax_compliance_branch_add(request: Request):
         form = await request.form()
         body = {"location_id": form.get("location_id") or "", "pos": form.get("pos") or "",
@@ -324,31 +322,31 @@ def setup_routes(app):
             return _editor(branch_id, field, typed, modules)(P(api.error_message(e), cls="cell-error"))
         return _cell(branch_id, field, typed or None)
 
-    @app.get(SETTINGS + "/obligation/{field}/edit")
+    @app.get(SETTINGS_PATH + "/obligation/{field}/edit")
     async def tax_compliance_obligation_edit(request: Request, field: str):
         return await _cell_view(request, None, field, True) if field in _OBLIGATION_FIELDS else _missing()
 
-    @app.get(SETTINGS + "/obligation/{field}/display")
+    @app.get(SETTINGS_PATH + "/obligation/{field}/display")
     async def tax_compliance_obligation_display(request: Request, field: str):
         return await _cell_view(request, None, field, False) if field in _OBLIGATION_FIELDS else _missing()
 
-    @app.patch(SETTINGS + "/obligation/{field}")
+    @app.patch(SETTINGS_PATH + "/obligation/{field}")
     async def tax_compliance_obligation_save(request: Request, field: str):
         return await _cell_save(request, None, field) if field in _OBLIGATION_FIELDS else _missing()
 
-    @app.get(SETTINGS + "/branches/{branch_id}/{field}/edit")
+    @app.get(SETTINGS_PATH + "/branches/{branch_id}/{field}/edit")
     async def tax_compliance_branch_edit(request: Request, branch_id: str, field: str):
         return await _cell_view(request, branch_id, field, True) if field in _BRANCH_FIELDS else _missing()
 
-    @app.get(SETTINGS + "/branches/{branch_id}/{field}/display")
+    @app.get(SETTINGS_PATH + "/branches/{branch_id}/{field}/display")
     async def tax_compliance_branch_display(request: Request, branch_id: str, field: str):
         return await _cell_view(request, branch_id, field, False) if field in _BRANCH_FIELDS else _missing()
 
-    @app.patch(SETTINGS + "/branches/{branch_id}/{field}")
+    @app.patch(SETTINGS_PATH + "/branches/{branch_id}/{field}")
     async def tax_compliance_branch_save(request: Request, branch_id: str, field: str):
         return await _cell_save(request, branch_id, field) if field in _BRANCH_FIELDS else _missing()
 
-    @app.get(CREDENTIALS)
+    @app.get(CREDENTIALS_PATH)
     async def compliance_credentials_page(request: Request):
         token = _token(request)
         if not token:
@@ -357,7 +355,7 @@ def setup_routes(app):
             content = _section(await api.compliance_credentials(token))
         except APIError as e:
             content = _error(e)
-        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS),
+        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
                               (t("page.tax_compliance_credentials"), None)])
         return await base_shell(crumbs, list_page_header(t("page.tax_compliance_credentials"),
                                                          summary=t("compliance.credentials_summary")),
@@ -373,24 +371,24 @@ def setup_routes(app):
         except APIError as e:
             return api.refusal_response(e)
 
-    @app.post(CREDENTIALS)
+    @app.post(CREDENTIALS_PATH)
     async def compliance_credential_add(request: Request):
         form, file = await _upload(request)
         return await _after(request, lambda token: api.compliance_credential_save(token, form, file))
 
-    @app.post(CREDENTIALS + "/{handle}/replace")
+    @app.post(CREDENTIALS_PATH + "/{handle}/replace")
     async def compliance_credential_replace(request: Request, handle: str):
         form, file = await _upload(request)
         return await _after(request, lambda token: api.compliance_credential_save(token, form, file, handle))
 
-    @app.post(CREDENTIALS + "/{handle}/delete")
+    @app.post(CREDENTIALS_PATH + "/{handle}/delete")
     async def compliance_credential_delete(request: Request, handle: str):
         return await _after(request, lambda token: api.compliance_credential_delete(token, handle))
 
     async def _approval_content(token: str) -> FT:
         return _approval_section(await api.compliance_records(token), await api.compliance_approval(token))
 
-    @app.get(APPROVAL)
+    @app.get(APPROVAL_PATH)
     async def compliance_approval_page(request: Request):
         token = _token(request)
         if not token:
@@ -399,14 +397,14 @@ def setup_routes(app):
             content = await _approval_content(token)
         except APIError as e:
             content = _error(e)
-        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS),
+        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
                               (t("page.tax_compliance_approval"), None)])
         return await base_shell(crumbs, list_page_header(t("page.tax_compliance_approval"),
                                                          summary=t("compliance.approval_summary")),
                                 content, title=page_title("page.tax_compliance_approval"),
                                 nav_active="settings", request=request)
 
-    @app.post(APPROVAL)
+    @app.post(APPROVAL_PATH)
     async def compliance_record_add(request: Request):
         form = await request.form()
         token = _token(request)

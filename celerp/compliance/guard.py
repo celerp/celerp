@@ -1,8 +1,37 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """The checks that hold a governed issue (a document under a tax authority obligation)
-before a number is claimed."""
+before a number is claimed, the legal facts the issue freezes, and the write guard that keeps
+an issued governed document as it was issued."""
 from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import date
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from celerp.accounting_roles import KeyedRefusal, catalog_refusal
+from celerp.compliance import credentials, entries, gate, obligation, records
+from celerp.localization import applied_pack
+from celerp.localization.identity import printed_identity
+from celerp.localization.pack_fields import pack_fields
+from celerp.localization.taxcodes import list_fingerprint
+from celerp.models.company import Company, Location
+from celerp.output.document_context import primary_address
+from celerp.services.periods import financial_year
+from celerp.tax_regimes import outdated_line_tax, side_taxes, tax_entries
+
+# Events an issued governed document still takes: what happens to it after issue (payment,
+# sending, collection, files, notes, fulfilment and returns, the cost it books) and the
+# statutory record itself.
+ISSUED_PASS_PREFIXES = ("doc.payment.", "doc.file_", "doc.note_")
+ISSUED_PASS = frozenset({
+    "doc.sent", "doc.collection", "doc.cogs_backfill", "doc.statutory", "doc.pushed", "doc.linked", "doc.fund_changed",
+    "doc.fulfilled", "doc.partially_fulfilled", "doc.fulfillment_reversed", "doc.lines_invoiced",
+    "doc.lines_returned", "doc.items_returned", "doc.return_received", "doc.return_undone",
+})
 
 
 def mismatched_modules() -> list[str]:
@@ -11,3 +40,175 @@ def mismatched_modules() -> list[str]:
     from celerp.compliance.entries import SLOT
 
     return list(SLOT.registry().refused)
+
+
+def _reasoned(detail: dict, reason: str) -> dict:
+    """``detail`` naming the guard ``reason`` and the page that resolves it (its ``fix``)."""
+    return {**detail, "params": {**detail["params"], "reason": reason,
+                                 "next_step": (detail.get("fix") or {}).get("href")}}
+
+
+def _refuse(key: str, /, reason: str, **params) -> dict:
+    return _reasoned(catalog_refusal(key, **params), reason)
+
+
+async def _version_refusal(session: AsyncSession, company_id, module: str, version: str,
+                           found: list) -> dict | None:
+    """The running module refused unless it is the approved baseline or a later version
+    cleared for this taxpayer."""
+    base = await records.approved(session, company_id)
+    if base is None or base["module"] != module:
+        return _refuse("compliance.issue_not_approved", "approved_version", module=module)
+    if version != base["module_version"] and not records.cleared(found, version):
+        return _refuse("compliance.issue_approved_version", "approved_version", module=module, version=version,
+                       approved=base["module_version"])
+    return None
+
+
+def _snapshot_refusal(settings: dict, state: dict, day: date, entity_id: str) -> dict | None:
+    codes = {row["id"]: row for row in side_taxes(settings, state.get("doc_type")) if row.get("id")}
+    lines = [li.get("description") or li.get("sku") or str(n) for n, li in enumerate(state.get("line_items") or [], 1)
+             if any(outdated_line_tax(tax, codes, day) for tax in tax_entries(li.get("taxes")))]
+    if not lines:
+        return None
+    return _refuse("compliance.issue_snapshot", "snapshot", date=day, lines=", ".join(lines), doc_id=entity_id)
+
+
+def _document_fields(settings: dict, state: dict) -> dict:
+    """The pack's legal fields of the document set on it."""
+    keys = {row["key"] for row in pack_fields(settings, "document")}
+    return {k: v for k, v in (state.get("attributes") or {}).items() if k in keys and v not in (None, "")}
+
+
+def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
+    """``legal_fields`` and each ``invoice_serializer`` of the module refused when the module
+    could not check the document (X7, X10) or names a field it does not accept."""
+    from celerp.exchange import ubl
+    from celerp.exchange.en16931 import from_document
+
+    country = (settings.get("localization") or {}).get("country") or ""
+    answer = entries.ask("legal_fields", country, settings, None, "document", _document_fields(settings, state))
+    if answer is entries.NOT_CHECKED:
+        return _refuse("compliance.issue_not_checked", "legal_fields", module=module)
+    if answer:
+        return _refuse("compliance.issue_legal_fields", "legal_fields", module=module, doc_id=entity_id,
+                       problems="; ".join(f"{k}: {m}" for k, m in sorted(answer.items())))
+    profiles = entries.keys_of(module, "invoice_serializer")
+    if not profiles:
+        return None
+    xml = ubl.write(from_document(state))
+    for profile in profiles:
+        if entries.ask("invoice_serializer", profile, settings, None, {"xml": xml, "format": "ubl"}) is entries.NOT_CHECKED:
+            return _refuse("compliance.issue_serializer", "serializer", module=module, profile=profile)
+    return None
+
+
+async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: str, state: dict, day: date,
+                            later: Sequence[tuple[str, Callable[[], object]]] = (),
+                            branch_numbered: bool = False) -> dict | None:
+    """The refusal holding the governed issue of ``state`` on ``day`` (its tax point), each
+    naming its reason and next step, in order: the obligation's module running, the branch
+    permit valid that day, the module on the approved version, the start-up fixture check
+    passed, express authorization of that version, a credential when the module sends to the
+    authority, line taxes in force that day, the module's legal fields and serializers, then
+    every refusal the posting could still meet (period lock, the pack's calendar, ``later``
+    checks raising HTTPException) and a branch when the document's counter is
+    ``branch_numbered``. None when the document is not governed or every check passes."""
+    from celerp.events.engine import _check_period_lock
+
+    settings = company.settings or {}
+    ob = obligation.governs(settings, state.get("doc_type"), day)
+    if ob is None:
+        return None
+    module = ob["module"]
+    version = entries.module_version(module)
+    if not version:
+        return _refuse("compliance.issue_obligation", "obligation", module=module)
+    branch_id = obligation.doc_branch(settings, state)
+    branch = next((b for b in obligation.branches(settings) if b["branch_id"] == branch_id), None)
+    if branch is not None:
+        permit = branch["permit"]
+        if day < date.fromisoformat(permit["from"]) or (permit["to"] and day > date.fromisoformat(permit["to"])):
+            return _refuse("compliance.issue_permit", "permit", permit=permit["reference"], date=day)
+    found = await records.rows(session, company.id, module)
+    if refused := await _version_refusal(session, company.id, module, version, found):
+        return refused
+    if gate.STARTUP:
+        return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))
+    if not records.has_authorization(found, version):
+        return _refuse("compliance.issue_authorization", "authorization", module=module, version=version)
+    if entries.keys_of(module, "authority_transport") and not [
+            row for row in await credentials._live(session, company.id) if row.module == module]:
+        return _refuse("compliance.issue_credential", "credential", module=module)
+    if refused := _snapshot_refusal(settings, state, day, entity_id):
+        return refused
+    if refused := _module_refusal(settings, state, module, entity_id):
+        return refused
+    try:
+        await _check_period_lock(session, company.id, {"issue_date": day.isoformat()})
+    except HTTPException as e:
+        return _reasoned(e.detail, "period_locked")
+    try:
+        financial_year(day, settings, applied_pack(settings))
+    except KeyedRefusal as e:
+        return _reasoned(e.detail, "calendar")
+    for reason, check in later:
+        try:
+            check()
+        except HTTPException as e:
+            return _reasoned(e.detail, reason)
+    if branch_numbered and branch_id is None:
+        name = await session.scalar(select(Location.name).where(
+            Location.company_id == company.id, Location.id == state.get("from_location_id"))) or ""
+        return _refuse("compliance.issue_branch_missing", "branch_missing", location=name)
+    return None
+
+
+async def legal_facts(session: AsyncSession, company: Company, state: dict, contact: dict, day: date,
+                      language: str, number: str) -> dict:
+    """What a governed issue freezes: issuer and buyer with the identity printed that day,
+    their addresses and subdivisions, the language, the digest of the line tax snapshots,
+    the legal field values, the branch and its permit, the module, its version and the rule
+    version in force that day, and the number."""
+    settings = company.settings or {}
+    ob = obligation.in_force(settings, day)
+    branch_id = obligation.doc_branch(settings, state)
+    branch = next((b for b in obligation.branches(settings) if b["branch_id"] == branch_id), None)
+    issued_from = await session.scalar(select(Location.address).where(
+        Location.company_id == company.id, Location.id == state.get("from_location_id"))) if state.get(
+        "from_location_id") else None
+    issued_from = issued_from or await session.scalar(select(Location.address).where(
+        Location.company_id == company.id, Location.is_default)) or {}
+    billing = primary_address(contact, "billing")
+    return {
+        "issuer": {"name": company.name, "tax_id": printed_identity(settings.get("tax_ids"), settings, day)},
+        "buyer": {"name": contact.get("name") or state.get("contact_name") or "",
+                  "tax_id": printed_identity(contact.get("tax_ids"), settings, day)},
+        "addresses": {"issuer": issued_from, "buyer": billing},
+        "subdivision": {"issuer": issued_from.get("subdivision"), "buyer": billing.get("subdivision")},
+        "language": language,
+        "snapshot_digest": list_fingerprint([li.get("taxes") or [] for li in state.get("line_items") or []]),
+        "fields": _document_fields(settings, state),
+        "branch": {k: v for k, v in branch.items() if k != "permit"} if branch else None,
+        "permit": branch["permit"] if branch else None,
+        "module": ob["module"],
+        "module_version": entries.module_version(ob["module"]),
+        "rule_version": entries.rule_version(ob["module"], day),
+        "number": number,
+    }
+
+
+def refuse_issued_change(state: dict | None, event_type: str, data: dict | None = None) -> None:
+    """Refuse a change to a governed document while it is being sent (409, every event but
+    the statutory record) or once issued (409, all but the events ``ISSUED_PASS`` names and
+    a void the statutory operation records)."""
+    facts = (state or {}).get("legal_facts")
+    if not facts or event_type == "doc.statutory":
+        return
+    if facts.get("issuing"):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_sending"))
+    if event_type in ISSUED_PASS or event_type.startswith(ISSUED_PASS_PREFIXES):
+        return
+    if event_type == "doc.voided" and (data or {}).get("statutory_operation_id"):
+        return
+    raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_issued"))

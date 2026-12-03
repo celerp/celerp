@@ -23,6 +23,8 @@ KEY = "tax_compliance"
 POS_MAX = 64
 REFERENCE_MAX = 100
 SCOPE_MAX = 200
+# The types whose issue a tax authority governs while the company's obligation is in force.
+GOVERNED_TYPES = frozenset({"invoice", "credit_note"})
 
 
 def value(settings: dict | None) -> dict:
@@ -45,6 +47,11 @@ def in_force(settings: dict | None, day: date) -> dict | None:
     if ob is None or day < date.fromisoformat(ob["from"]) or (ob["to"] and day > date.fromisoformat(ob["to"])):
         return None
     return ob
+
+
+def governs(settings: dict | None, doc_type: str | None, day: date) -> dict | None:
+    """The obligation governing the issue of a ``doc_type`` document on ``day``, else None."""
+    return in_force(settings, day) if doc_type in GOVERNED_TYPES else None
 
 
 def not_ended(settings: dict | None, day: date) -> dict | None:

@@ -331,7 +331,7 @@ def test_check_issue_writers_closed(tmp_path):
         "default_modules/celerp-docs/celerp_docs/routes.py",
         "default_modules/celerp-docs/celerp_docs/doc_service.py",
         "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py",
-        "default_modules/celerp-docs/celerp_docs/peer_documents.py",
+        "celerp/services/peer_documents.py",
         "default_modules/celerp-fixed-assets/celerp_fixed_assets/demo.py",
     }
     assert set(check.callers(root)) == set(check.WRITERS)

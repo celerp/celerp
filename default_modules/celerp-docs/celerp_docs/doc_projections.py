@@ -124,12 +124,14 @@ UNISSUED_STATUSES = frozenset({"draft", "void"})
 
 def _copy_issue_snapshot(current: dict, data: dict) -> None:
     """What an Issue saved: lines saved with their items (celerp-docs ``customs_snapshot``) replace
-    the lines, and the document language it was issued in is kept. An event from before either
+    the lines, and the document language it was issued in is kept, as are the legal facts a
+    governed issue froze (celerp.compliance.guard.legal_facts). An event from before either
     keeps the lines it had, read from the items as they are now, and reads its language live."""
     if "line_items" in data:
         current.update({k: data[k] for k in ("line_items", "customs_saved")})
-    if data.get("document_language"):
-        current["document_language"] = data["document_language"]
+    for key in ("document_language", "legal_facts"):
+        if data.get(key):
+            current[key] = data[key]
 
 
 def _left_of(payment: dict) -> Decimal:

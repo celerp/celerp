@@ -46,7 +46,8 @@ from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_l
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp.localization.identity import document_day
-from celerp.compliance.obligation import doc_branch
+from celerp.compliance.guard import legal_facts, pre_issue_refusal, refuse_issued_change
+from celerp.compliance.obligation import doc_branch, governs
 from celerp.services.periods import CalendarError
 from celerp.localization.language import document_language
 from celerp.localization.pack_fields import pack_field_messages
@@ -89,7 +90,7 @@ from celerp.services.currencies import CURRENCY_CODES, require_currency_code
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
 from celerp.services.permissions import assert_role_permission, get_current_company_settings, locked_authority, reject_price_change, require_permission, role_has_permission
 from celerp_docs.sequences import (
-    claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
+    branch_numbered, claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
@@ -3124,6 +3125,15 @@ async def finalize_document(
             "debit_note.stock_line",
             "Goods on this line are in stock. Use Return items on the bill so they leave stock; a vendor "
             "credit memo adjusts a price or a charge only."))
+    # A governed issue (under a tax authority obligation) is held before a number is claimed by
+    # every refusal it could meet, its own checks first and the posting's after.
+    _day = document_day(_initial_doc_state.get("issue_date"), settings)
+    _later = [("credit_note_currency", lambda: credit_note_currency(
+        _cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
+        _initial_doc_state.get("conversion_rate")))] if doc_type == "credit_note" and _cn_invoice_state else []
+    if refused := await pre_issue_refusal(session, _company, entity_id, _initial_doc_state, _day, _later,
+                                          branch_numbered(settings, doc_type)):
+        raise HTTPException(status_code=409, detail=refused)
 
     # A type whose drafts are numbered from another counter (draft_counter: invoices, and credit
     # notes under an obligation) takes its own number at finalize, dated by the document and in
@@ -3140,8 +3150,7 @@ async def finalize_document(
         else:
             try:
                 finalize_data["ref_id"] = await claim_number(
-                    session, _company, doc_type, document_day(_initial_doc_state.get("issue_date"), settings),
-                    doc_branch(settings, _initial_doc_state))
+                    session, _company, doc_type, _day, doc_branch(settings, _initial_doc_state))
             except CalendarError as e:
                 raise HTTPException(status_code=422, detail=e.detail) from e
             finalize_data["source_proforma_ref"] = existing_ref
@@ -3164,8 +3173,12 @@ async def finalize_document(
             finalize_data["skip_receiving"] = True
     # Every issued document keeps its lines' item codes as they are at Issue, and its language.
     finalize_data.update(await customs_snapshot(session, company_id, lines))
-    finalize_data["document_language"] = document_language(
-        _initial_doc_state, await _doc_contact_state(session, company_id, _initial_doc_state), settings)
+    _contact = await _doc_contact_state(session, company_id, _initial_doc_state)
+    finalize_data["document_language"] = document_language(_initial_doc_state, _contact, settings)
+    if governs(settings, doc_type, _day):
+        finalize_data["legal_facts"] = await legal_facts(
+            session, _company, _initial_doc_state, _contact, _day, finalize_data["document_language"],
+            finalize_data.get("ref_id") or _initial_doc_state.get("ref_id") or "")
 
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type=event_type,
@@ -3987,6 +4000,7 @@ async def set_memo_tax_rate(
         # Company, then the memo: the order every writer of these rows takes.
         await locked_company(session, company_id)
     row = await _get_doc(session, company_id, entity_id, for_update=not body.dry_run)
+    refuse_issued_change(row.state, "doc.updated")
     key, digest = _operation("memo-tax-rate", entity_id, body)
     if not body.dry_run and (done := await _earlier_run(session, company_id, key, event_type="doc.updated",
                                                        entity_id=entity_id, digest=digest,
@@ -4460,6 +4474,8 @@ async def bulk_delete_drafts(
     drafts = [row for eid in dict.fromkeys(ids)
               if (row := rows.get(eid)) is not None and row.entity_type == "doc" and row.state.get("status") == "draft"]
 
+    for row in drafts:
+        refuse_issued_change(row.state, "doc.deleted")
     posted = [row.state.get("ref_id") or row.state.get("doc_number") or row.entity_id
               for row in drafts
               if await _posted_journal_entries(session, company_id, row.entity_id)]
@@ -4484,6 +4500,7 @@ async def bulk_delete_drafts(
 @router.delete("/{entity_id}", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Delete a draft document.")
 async def delete_doc(entity_id: str, company_id: str = Depends(get_current_company_id), _: None = require_permission("delete_documents"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.deleted")
     if row.state.get("status") != "draft":
         raise HTTPException(status_code=409, detail=t("documents.err_delete_not_draft"))
     entries = await _posted_journal_entries(session, company_id, entity_id)
@@ -10103,6 +10120,7 @@ async def reprice_doc(
     if replay is not None:
         return _reprice_replay_result(
             replay, entity_id=entity_id, event_type="doc.updated", payload=payload)
+    refuse_issued_change(row.state, "doc.updated")
     if row.state.get("status") != "draft":
         raise HTTPException(status_code=409, detail=t("documents.err_reprice_not_draft"))
     if row.version != payload.expected_version:

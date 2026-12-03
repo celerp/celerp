@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import credentials, obligation, records
+from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, records
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -23,10 +23,9 @@ from ui.i18n import t
 
 router = APIRouter(prefix="/compliance", tags=["tax compliance"], dependencies=[Depends(get_current_user)])
 _READ = {"x-celerp-agent": True}
-_CREDENTIALS_PAGE = "/settings/tax-compliance/credentials"
-_CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _CREDENTIALS_PAGE}
+_CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": CREDENTIALS_PATH}
 _HANDLE = "/credentials/{handle}"
-_SETTINGS = {"x-celerp-agent": True, "x-celerp-agent-check": "/settings/tax-compliance"}
+_SETTINGS = {"x-celerp-agent": True, "x-celerp-agent-check": SETTINGS_PATH}
 # An approval or authorization is the taxpayer's own statement to the tax authority, so it is
 # recorded by a person on the Approval page, never by the assistant.
 _RECORD = agent_excluded("authority_statement")

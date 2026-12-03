@@ -808,6 +808,13 @@ async def emit_event(
             await check_fund_void(session, kwargs.get("company_id"), kwargs["entity_id"])
         await void_reversal(session, kwargs.get("company_id"), kwargs["entity_id"], kwargs["data"])
 
+    # An issued governed document stays as it was issued, whichever path writes to it.
+    if not restoring and kwargs.get("entity_type") == "doc" and kwargs["event_type"] != "doc.created":
+        from celerp.compliance.guard import refuse_issued_change
+
+        proj = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
+        refuse_issued_change(proj.state if proj is not None else None, kwargs["event_type"], kwargs.get("data"))
+
     # Enforce period lock
     await _check_period_lock(session, kwargs.get("company_id"), kwargs.get("data", {}))
 

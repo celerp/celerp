@@ -168,11 +168,18 @@ def has_evidence(found: list[ComplianceRecordRow], version: str) -> bool:
     return bool(_of(found, "evidence", version))
 
 
+def cleared(found: list[ComplianceRecordRow], version: str) -> bool:
+    """Whether ``version`` is classified with every submission resolved."""
+    return classification(found, version) is not None and not open_submissions(found, version)
+
+
+def has_authorization(found: list[ComplianceRecordRow], version: str) -> bool:
+    return bool(_of(found, "authorization", version))
+
+
 def authorized(found: list[ComplianceRecordRow], version: str) -> bool:
-    """Whether ``version`` may run for this taxpayer: classified, every submission resolved
-    and express authorization recorded."""
-    return (classification(found, version) is not None and not open_submissions(found, version)
-            and bool(_of(found, "authorization", version)))
+    """Whether ``version`` may run for this taxpayer: cleared and express authorization recorded."""
+    return cleared(found, version) and has_authorization(found, version)
 
 
 def _refuse(key: str, /, field: str, **params) -> None:

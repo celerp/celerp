@@ -103,9 +103,12 @@ async def record(client, auth, kind: str, **fields):
 async def governed(client, auth, country: str = "zzPH", *, secret: bytes = b"authority-secret-1",
                    authorize: bool = True) -> dict:
     """Put the company under an obligation whose module is ``country``'s fixture module from
-    ``FROM``, with one branch on its first location holding a permit, a stored credential, an
-    approved baseline and, unless ``authorize`` is false, express authorization of it. Returns
-    the module, branch id and credential handle."""
+    ``FROM``, with one branch on its first location holding a permit, a stored credential when
+    the module sends to the authority or signs records, an approved baseline and, unless
+    ``authorize`` is false, express authorization of it. Returns the module, branch id and
+    credential handle (None when the module takes no credential)."""
+    from celerp.compliance import credentials, entries
+
     module = await obliged(client, auth, country)
     location = await first_location(client, auth)
     r = await client.post("/compliance/branches", headers=auth["headers"], json={
@@ -113,7 +116,8 @@ async def governed(client, auth, country: str = "zzPH", *, secret: bytes = b"aut
         "permit": {"reference": "PTU-0001", "scope": "invoices", "from": FROM, "to": None}})
     assert r.status_code == 200, r.text
     branch = r.json()["branch_id"]
-    handle = ok(await store_credential(client, auth, module, secret))["handle"]
+    takes = any(entries.keys_of(module, kind) for kind in credentials.CREDENTIAL_KINDS)
+    handle = ok(await store_credential(client, auth, module, secret))["handle"] if takes else None
     ok(await record(client, auth, "approval", reference="AUTH-REF-1"))
     if authorize:
         ok(await record(client, auth, "authorization", reference="AUTH-REF-1",

@@ -38,6 +38,11 @@ def module_name(kind: str, key: str) -> str | None:
     return owner[1] if owner else None
 
 
+def keys_of(module: str, kind: str) -> list[str]:
+    """The keys of ``kind`` that ``module`` fills, sorted."""
+    return sorted(k for (found, k), (owner, _name) in SLOT.registry().modules.items() if found == kind and owner == module)
+
+
 def module_version(module: str) -> str:
     """The loaded version of ``module``, or an empty string."""
     return str(manifest_of(module).get("version", ""))
