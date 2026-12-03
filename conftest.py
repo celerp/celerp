@@ -332,7 +332,8 @@ if _wh_available:
 
 # Slots the harness reads from the modules' own manifests rather than listing below.
 _MANIFEST_SLOTS = ("nav", "periodic_operation", "on_company_restored", "on_company_module_enabled",
-                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names")
+                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names",
+                   "statutory_outcome")
 
 
 def _manifest_slot_contributions() -> list[dict]:
@@ -1423,6 +1424,7 @@ async def client(session: AsyncSession):
          patch("celerp.middleware.get_session_ctx", _block_session), \
          patch("celerp.modules.boundary.get_session_ctx", _block_session), \
          patch("celerp.db.LifecycleSessionLocal", block), \
+         patch("celerp.compliance.scheduler.get_session_ctx", _block_session), \
          patch("celerp.ai.jobs.SessionLocal", job_factory), \
          patch.object(app, "middleware_stack", _request_scoped):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:

@@ -12,7 +12,7 @@ import hashlib
 import json
 import secrets
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import get_args
 
 from sqlalchemy import and_, func, select
@@ -75,8 +75,9 @@ async def history(session: AsyncSession, operation_id: str) -> list[Row]:
 
 
 async def append_state(session: AsyncSession, operation_id: str, state: str, *, response: str | None = None,
-                       authority_ref: str | None = None, actor: str | None = None) -> Row:
-    """Add ``state`` as the operation's newest row."""
+                       authority_ref: str | None = None, actor: str | None = None,
+                       at: datetime | None = None) -> Row:
+    """Add ``state`` as the operation's newest row, dated ``at`` (the scheduler's clock) when given."""
     if state not in STATES:
         raise ValueError(f"Unknown statutory operation state {state!r}")
     rows = await history(session, operation_id)
@@ -85,6 +86,8 @@ async def append_state(session: AsyncSession, operation_id: str, state: str, *, 
               document_id=first.document_id, series=first.series, number=first.number, kind=first.kind, state=state,
               idempotency_key=first.idempotency_key, response=_capped(response), authority_ref=authority_ref,
               module=first.module, module_version=first.module_version, actor=actor)
+    if at is not None:
+        row.created_at = at
     session.add(row)
     await session.flush()
     return row

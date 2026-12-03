@@ -120,7 +120,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ROUTES}::_emit_list": ("PATCH", "List create, update and duplicate_list (a duplicate copies lines, LK2b)"),
     **_many(_ROUTES, "mark_doc_sent void_document close_doc reopen_doc revert_doc_to_draft renumber_doc unvoid_doc "
             "apply_doc_payment apply_payment_refund return_consignment_items", "NO-LINE-CHANGE"),
-    **_many(_ROUTES, "finalize_document emit_credit_settlement set_memo_tax_rate record_historical_delivery "
+    **_many(_ROUTES, "complete_finalize emit_credit_settlement set_memo_tax_rate record_historical_delivery "
             "reprice_doc _apply_split_plan _fulfill_lines_impl _reverse_whole_lines", "LOCAL",
             "writes stored lines; the posting check runs in the same transaction"),
     **_many(_ROUTES, "_supplier_credit_for_return convert_doc convert_list", "COPY", "a document made from another"),

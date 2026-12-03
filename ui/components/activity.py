@@ -58,7 +58,7 @@ _EVENT_TYPES: tuple[str, ...] = (
     "doc.collection", "doc.payment.received", "doc.payment.refunded", "doc.payment.refund_reversed", "doc.payment.stripe_released", "doc.payment.disputed",
     "doc.payment.voided", "doc.payment.deleted", "doc.received", "doc.fulfilled", "doc.partially_fulfilled",
     "doc.fulfillment_reversed", "doc.partially_reverted", "doc.line_received",
-    "doc.line_returned", "doc.items_returned", "doc.shared", "doc.reverted_to_draft", "doc.fund_changed",
+    "doc.line_returned", "doc.items_returned", "doc.shared", "doc.reverted_to_draft", "doc.fund_changed", "doc.statutory",
     "fund.created", "fund.updated", "fund.archived", "fund.unarchived",
     "rev_schedule.created", "rev_schedule.amended", "rev_schedule.fund_changed",
     "crm.contact.created", "crm.contact.updated", "crm.contact.merged", "crm.contact.tagged",

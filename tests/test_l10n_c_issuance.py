@@ -228,7 +228,8 @@ async def test_credit_note_currency_refused_before_clearance(client, session, zz
     auth, g, loc = await _setup(client, session)
     inv = await _issued(client, auth, loc)
     cn = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
-    assert (await patch_doc(client, auth, cn, "conversion_rate", 1.5)).status_code == 200
+    for field, value in (("currency", "EUR"), ("conversion_rate", 1.5)):
+        assert (await patch_doc(client, auth, cn, field, value)).status_code == 200
     calls = len(_authority.CALLS)
     _refusal(await post(client, auth, f"/docs/{cn}/finalize"), "credit_note_currency")
     assert await _ops(session, cn) == [] and len(_authority.CALLS) == calls

@@ -166,6 +166,20 @@ async def listing(session: AsyncSession, company_id) -> list[dict]:
     return out
 
 
+async def readable_handle(session: AsyncSession, company_id, module: str) -> str | None:
+    """The handle of the company's newest live credential of ``module`` that decrypts, None
+    when it has none or the key file cannot be read."""
+    try:
+        key = load_key(create=False)
+    except CredentialKeyError:
+        return None
+    for row in await _live(session, company_id):
+        if row.module == module and _open(key, row.company_id, row.module, row.handle, row.ciphertext,
+                                          row.nonce) is not None:
+            return row.handle
+    return None
+
+
 async def store(session: AsyncSession, company_id, *, module: str, label: str, secret: bytes) -> dict:
     row = ComplianceCredentialRow(company_id=company_id, module=module, label=label,
                                   handle="cred_" + secrets.token_hex(16), created_at=datetime.now(timezone.utc))

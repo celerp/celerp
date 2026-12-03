@@ -6,6 +6,8 @@ an issued governed document as it was issued."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 
 from fastapi import HTTPException
@@ -32,6 +34,7 @@ ISSUED_PASS = frozenset({
     "doc.fulfilled", "doc.partially_fulfilled", "doc.fulfillment_reversed", "doc.lines_invoiced",
     "doc.lines_returned", "doc.items_returned", "doc.return_received", "doc.return_undone",
 })
+_POSTING: ContextVar[bool] = ContextVar("statutory_posting", default=False)
 
 
 def mismatched_modules() -> list[str]:
@@ -198,12 +201,23 @@ async def legal_facts(session: AsyncSession, company: Company, state: dict, cont
     }
 
 
+@contextmanager
+def posting_accepted():
+    """The scope in which an accepted governed document's posting (``complete_finalize``) writes
+    to it: the issue the tax authority accepted is completed, not changed."""
+    token = _POSTING.set(True)
+    try:
+        yield
+    finally:
+        _POSTING.reset(token)
+
+
 def refuse_issued_change(state: dict | None, event_type: str, data: dict | None = None) -> None:
     """Refuse a change to a governed document while it is being sent (409, every event but
     the statutory record) or once issued (409, all but the events ``ISSUED_PASS`` names and
-    a void the statutory operation records)."""
+    a void the statutory operation records). The posting of an accepted issue passes."""
     facts = (state or {}).get("legal_facts")
-    if not facts or event_type == "doc.statutory":
+    if not facts or event_type == "doc.statutory" or _POSTING.get():
         return
     if facts.get("issuing"):
         raise HTTPException(status_code=409, detail=catalog_refusal("compliance.issue_sending"))

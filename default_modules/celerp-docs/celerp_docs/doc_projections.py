@@ -263,6 +263,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # Durable "has been issued" marker: the status is later overwritten by
         # doc.sent, so the Issue button relies on this flag, not the status.
         current["finalized"] = True
+        current.pop("statutory_issue", None)  # what an accepted governed issue waited to post
         # Finalizing again posts the withholding in today's shape, so an upgraded bill no
         # longer needs its withholding correction and the one it had is reversed with the
         # entries the revert to draft reversed.
@@ -286,6 +287,22 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current["source_po_ref"] = data["source_po_ref"]
         if data.get("doc_type"):
             current["doc_type"] = data["doc_type"]
+    elif event_type == "doc.statutory":
+        # The tax authority's answer to a governed issue: the legal facts it leaves (none
+        # after a rejection), the number a rejection voids, and the authority's message.
+        if data.get("legal_facts"):
+            current["legal_facts"] = data["legal_facts"]
+        else:
+            current.pop("legal_facts", None)
+            current.pop("statutory_issue", None)
+        if data.get("issue"):
+            current["statutory_issue"] = data["issue"]
+        if data.get("void_number"):
+            current["void_numbers"] = [*(current.get("void_numbers") or []), data["void_number"]]
+        if data.get("message"):
+            current["statutory_message"] = data["message"]
+        else:
+            current.pop("statutory_message", None)
     elif event_type == "doc.fund_changed":
         # Change fund writes the document's new choices with doc.updated; this event records
         # the change itself (reason, before and after) on the ledger.

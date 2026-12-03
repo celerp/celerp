@@ -90,6 +90,7 @@ from celerp.services.currencies import CURRENCY_CODES, require_currency_code
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
 from celerp.services.permissions import assert_role_permission, get_current_company_settings, locked_authority, reject_price_change, require_permission, role_has_permission
 from celerp_docs.sequences import (
+    series_key,
     branch_numbered, claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
@@ -2382,6 +2383,7 @@ async def choose_doc_funds(entity_id: str, payload: FundChoicesIn, company_id: s
     if not ({"document", "all"} & sent or payload.lines):
         raise HTTPException(status_code=422, detail=catalog_refusal("posting.fund.choice_empty"))
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.updated")
     if row.version != payload.expected_version:
         raise _stale_doc("documents.err_doc_changed")
     posted = await session.scalar(select(Projection.entity_id).where(
@@ -2783,6 +2785,7 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
     # close: without it, send and close both read a non-closed memo unlocked and
     # both commit, letting doc.sent silently un-close the memo the close settled.
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.sent")
     key, digest = _operation("send", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.sent",
                                    entity_id=entity_id, digest=digest)) is not None:
@@ -3082,6 +3085,17 @@ async def finalize_document(
         raise HTTPException(status_code=409, detail=t("documents.err_finalize_void"))
     if row.state.get("finalized"):
         return {"event_id": None, "already_finalized": True}
+    # A governed issue already sent to the tax authority is not issued again: while it is
+    # sending the answer names its operation; accepted but not posted, only the posting runs.
+    statutory_facts = row.state.get("legal_facts") or {}
+    if statutory_facts.get("issuing"):
+        return {"issuing": statutory_facts["issuing"]}
+    if statutory_facts.get("posting_refused"):
+        from celerp_docs.statutory import post_accepted  # noqa: PLC0415
+        result = await post_accepted(session, statutory_facts["operation"])
+        if commit:
+            await session.commit()
+        return result
     settings = (_company.settings or {}) if _company else {}
     lines = row.state.get("line_items") or []
     if not lines:
@@ -3096,9 +3110,6 @@ async def finalize_document(
     if row.state.get("doc_type") == "invoice":
         await _refuse_unsellable_lots(session, company_id, entity_id, row.state)
         await _refuse_unfillable_invoice_lines(session, company_id, entity_id, row.state, settings)
-        shared_lots = await _shared_lots(session, company_id, entity_id, row.state)
-    else:
-        shared_lots = []
 
     # Snapshot scalar values early — avoids ORM lazy-load issues after multiple flush() calls.
     _initial_doc_state = dict(row.state)
@@ -3180,6 +3191,38 @@ async def finalize_document(
             session, _company, _initial_doc_state, _contact, _day, finalize_data["document_language"],
             finalize_data.get("ref_id") or _initial_doc_state.get("ref_id") or "")
 
+    if facts := finalize_data.get("legal_facts"):
+        from celerp_docs.statutory import open_issue  # noqa: PLC0415 (statutory imports routes)
+        if operation := await open_issue(session, _company, entity_id, facts, finalize_data, series_key(
+                settings, doc_type, doc_branch(settings, _initial_doc_state)), _user_id):
+            if commit:
+                await session.commit()
+            return {"issuing": operation}
+    result = await complete_finalize(session, company_id, entity_id, _user_id, finalize_data, event_type)
+    if commit:
+        await session.commit()
+    return result
+
+
+async def complete_finalize(session: AsyncSession, company_id, entity_id: str, actor_id, finalize_data: dict,
+                            event_type: str) -> dict:
+    """The posting of an issue under the caller's company lock: the finalize event, the modules'
+    finalize hooks and what the document books (journal entries, memo lots sold, credit
+    settled). finalize_document runs it at once; a governed issue sent to the tax authority runs
+    it once the authority accepts (celerp_docs.statutory). ``{"event_id", "shared_lots"}``."""
+    from celerp.services import auto_je
+
+    row = await _get_doc(session, company_id, entity_id, for_update=True)
+    _initial_doc_state = dict(row.state)
+    _user_id = actor_id
+    doc_type = _initial_doc_state.get("doc_type", "")
+    _company = await session.get(Company, uuid.UUID(str(company_id)))
+    _base_currency = ((_company.settings or {}).get("currency", "USD") if _company else "USD")
+    shared_lots = (await _shared_lots(session, company_id, entity_id, _initial_doc_state)
+                   if doc_type == "invoice" else [])
+    _cn_invoice = await credit_note_original(session, company_id, _initial_doc_state, for_update=True)
+    _cn_invoice_state = dict(_cn_invoice.state) if _cn_invoice is not None else None
+    _scn_bill = await supplier_credit_original(session, company_id, _initial_doc_state, for_update=True)
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type=event_type,
         data=finalize_data,
@@ -3257,8 +3300,6 @@ async def finalize_document(
                     session, company_id, entity_id, _scn_bill.entity_id, to_stored_float(amount),
                     payment_date=_initial_doc_state.get("issue_date"), actor_id=_user_id, source="api",
                     idempotency_key=_step_key(str(entry.id), "apply"))
-    if commit:
-        await session.commit()
     return {"event_id": entry.id, "shared_lots": shared_lots}
 
 
@@ -4170,6 +4211,7 @@ async def revert_doc_to_draft(entity_id: str, payload: DocRevertBody, company_id
     # The company lock comes before the document's: restoring a purchase order's number checks it.
     await lock_company(session, company_id)
     row = await _get_doc(session, company_id, entity_id, for_update=True)
+    refuse_issued_change(row.state, "doc.reverted_to_draft")
     key, digest = _operation("revert-to-draft", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.reverted_to_draft",
                                    entity_id=entity_id, digest=digest)) is not None:
@@ -4266,6 +4308,7 @@ async def renumber_doc(
     """
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     state = row.state
+    refuse_issued_change(state, "doc.renumbered")
     if state.get("status") == "void":
         raise HTTPException(status_code=409, detail=t("documents.err_renumber_void"))
 
@@ -4632,6 +4675,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         replay.was_deduped = True
         return replay, float((replay.data or {}).get("amount") or 0)
     doc_state = dict(row.state)
+    refuse_issued_change(doc_state, "doc.payment.received")
     # Before every status check, so a memo in any payable or paid status says why.
     if drawn := await _drawn_on(session, company_id, doc_state):
         memo = _ref(row)

@@ -231,6 +231,7 @@ _HELD_WHILE_NOT_CURRENT = {
     "celerp.connectors.outbound_queue.outbound_queue_loop": "outbound_stock_sync",
     "celerp.connectors.daily_scheduler.scheduler_loop_all": "connector_sync",
     "celerp.services.reorder.reorder_alert_loop": "reorder_alerts",
+    "celerp.compliance.scheduler.statutory_loop": "statutory_operations",
 }
 _STARTED_WHEN_CURRENT = ["guard", "on_modules_ready", *_HELD_WHILE_NOT_CURRENT.values()]
 

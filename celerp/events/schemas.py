@@ -697,6 +697,16 @@ class DocFinalized(BaseModel):
     notes: str | None = None
 
 
+class DocStatutory(BaseModel):
+    """A governed document's statutory record (doc.statutory): its legal facts as the tax
+    authority's answer leaves them (none clears them), the number a rejection voids and the
+    authority's message; ``issue`` is what the posting writes once the authority accepts."""
+    legal_facts: dict | None = None
+    issue: dict | None = None
+    void_number: str | None = None
+    message: str | None = None
+
+
 class DocVoided(BaseModel):
     reason: str | None = None
     pre_void_status: str | None = None
@@ -1794,6 +1804,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "doc.finalized": DocFinalized,
     "doc.voided": DocVoided,
     "doc.fund_changed": FundChanged,
+    "doc.statutory": DocStatutory,
     "doc.reverted_to_draft": DocRevertedToDraft,
     "doc.unvoided": DocUnvoided,
     "doc.closed": DocClosed,

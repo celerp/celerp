@@ -224,6 +224,12 @@ def _series(settings: dict, counter: str, branch: str | None) -> _Series:
     return _Series(key, state, prefix, pattern, (base.get("authority_range") or {}).get(key))
 
 
+def series_key(settings: dict, counter: str, branch: str | None = None) -> str:
+    """The key of the numbering series a document of ``counter`` numbered in ``branch`` draws:
+    the counter, or ``<counter>@<branch_id>`` for a branch's own series."""
+    return _series(settings, counter, branch).key
+
+
 def _counter(settings: dict, counter: str, day: date | None = None,
              branch: str | None = None) -> tuple[_Series, _Day, str, int]:
     """(series, numbering day, period key, next number) of ``counter``: the counter of the

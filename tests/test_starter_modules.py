@@ -35,6 +35,7 @@ _STARTUP_LOOPS = (
     "celerp.connectors.outbound_queue.outbound_queue_loop",
     "celerp.connectors.daily_scheduler.scheduler_loop_all",
     "celerp.services.reorder.reorder_alert_loop",
+    "celerp.compliance.scheduler.statutory_loop",
     "celerp.services.update.update_loop",
     "celerp.ai.cleanup.run_cleanup_loop",
     "celerp.services.session_tracker.run_jti_cleanup_loop",

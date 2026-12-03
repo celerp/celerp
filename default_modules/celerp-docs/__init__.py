@@ -34,6 +34,8 @@ PLUGIN_MANIFEST = {
             {"handler": "celerp_docs.legacy_credit_notes:legacy_credit_notes_hook"},
         ],
         "background_loop": {"handler": "celerp_docs.periodic:loop"},
+        "statutory_outcome": [{"handler": "celerp_docs.statutory:apply_outcome"}],
+        "doc_detail_badges": [{"render": "celerp_docs.statutory:badge"}],
         "projection_handler": [
             {"prefix": "doc.", "handler": "celerp_docs.doc_projections:apply_documents_event", "permission": "view_documents"},
             {"prefix": "list.", "handler": "celerp_docs.doc_projections:apply_documents_event", "permission": "view_documents"},

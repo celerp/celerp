@@ -77,6 +77,7 @@ class EventType(StrEnum):
     DOC_FINALIZED = "doc.finalized"
     DOC_VOIDED = "doc.voided"
     DOC_FUND_CHANGED = "doc.fund_changed"
+    DOC_STATUTORY = "doc.statutory"
     DOC_SENT = "doc.sent"
     DOC_COLLECTION = "doc.collection"
     DOC_PAYMENT_RECEIVED = "doc.payment.received"

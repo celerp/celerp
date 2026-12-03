@@ -970,6 +970,7 @@ _NOT_A_RECORD_NUMBER = {
     },
     "a record keeping the number it already has": {
         ("celerp-docs/celerp_docs/routes.py", "finalize_document"),
+        ("celerp-docs/celerp_docs/routes.py", "complete_finalize"),
         ("celerp-docs/celerp_docs/routes.py", "change_list_type"),
     },
 }

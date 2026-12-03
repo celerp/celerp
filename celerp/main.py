@@ -183,6 +183,7 @@ async def _verify_runtime_dependencies() -> None:
     from celerp.services.peer_access import expiry_warning_loop
     from celerp.services.migration_xero_attachments import fetch_loop as xero_attachment_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     from celerp.services.update import update_loop
 
     # Keep imports live so packaging/signature regressions surface in verification.
@@ -198,6 +199,7 @@ async def _verify_runtime_dependencies() -> None:
         scheduler_loop_all,
         rerun_sweeper_loop,
         reorder_alert_loop,
+        statutory_loop,
         expiry_warning_loop,
         xero_attachment_loop,
         update_loop,
@@ -660,6 +662,7 @@ async def _serve(_app: FastAPI, held):
     from celerp.connectors.daily_scheduler import scheduler_loop_all
     from celerp.connectors.execution import rerun_sweeper_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     # Outbound stock delivery, the daily connector reconciliation and the reorder
     # alerts all read the projections to change data or tell other systems, so
     # none starts while they are not current; the next start that brings them
@@ -677,6 +680,9 @@ async def _serve(_app: FastAPI, held):
             # per dip when items reach their reorder point (no-op for companies with
             # alerts disabled or no reorder points set).
             asyncio.create_task(reorder_alert_loop()),
+            # Statutory operations: sends each governed issue to the tax authority,
+            # queries an unanswered one and records the answer on its document.
+            asyncio.create_task(statutory_loop()),
         ]
         # Modules' own background loops (the background_loop slot), on the same rule.
         background += module_loops()

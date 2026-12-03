@@ -1,0 +1,172 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: MIT
+"""A governed issue sent to the tax authority (celerp.compliance.operations). ``open_issue``
+opens its operation in the issue transaction (T1); ``apply_outcome`` (lifecycle slot
+``statutory_outcome``) writes the authority's answer onto the document and, once accepted,
+posts it through ``complete_finalize`` (T2). A posting the books refuse keeps the acceptance
+and names what to clear; Finalize then runs only ``post_accepted``."""
+from __future__ import annotations
+
+import json
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from celerp.accounting_roles import catalog_refusal
+from celerp.compliance import credentials, entries, operations
+from celerp.compliance.guard import posting_accepted
+from celerp.events.engine import emit_event
+from celerp.models.company import Company
+from celerp.models.compliance import StatutoryOperationRow as Row
+from celerp.models.projections import Projection
+from celerp.services.company_lock import locked_company
+
+
+class _ChainRefused(Exception):
+    pass
+
+
+def _actor(actor) -> uuid.UUID | None:
+    return uuid.UUID(str(actor)) if actor else None
+
+
+async def _record(session: AsyncSession, row: Projection, facts: dict | None, actor, *, issue: dict | None = None,
+                  void_number: str | None = None, message: str | None = None) -> None:
+    await emit_event(session, company_id=row.company_id, entity_id=row.entity_id, entity_type="doc",
+                     event_type="doc.statutory", actor_id=_actor(actor), location_id=None, source="statutory",
+                     idempotency_key=str(uuid.uuid4()), metadata_={},
+                     data={"legal_facts": facts, "issue": issue, "void_number": void_number, "message": message})
+
+
+async def open_issue(session: AsyncSession, company: Company, entity_id: str, facts: dict, finalize_data: dict,
+                     series: str, actor) -> str | None:
+    """Open the issue's operation, chained (and signed through the credential) by the module's
+    ``record_chain`` when it has one. With an ``invoice`` transport the document holds its legal
+    facts as ``issuing`` and the operation id is returned; without one the operation is accepted
+    at once, ``finalize_data`` carries it and None is returned."""
+    module, settings = facts["module"], company.settings or {}
+    record = {"document_id": entity_id, "kind": "invoice", "series": series, "number": facts["number"],
+              "legal_facts": facts}
+    chain = entries.keys_of(module, "record_chain")
+    handle = await credentials.readable_handle(session, company.id, module)
+    await credentials.load(session, company.id, module)
+    with credentials.scope(company.id, module):
+        hash_input = sign = None
+        if chain:
+            hash_input = entries.ask("record_chain", chain[0], settings, "hash_input", record)
+
+            def sign(record_hash: bytes) -> bytes:
+                signed = entries.ask("record_chain", chain[0], settings, "sign", record_hash, handle)
+                if not isinstance(signed, bytes):
+                    raise _ChainRefused
+                return signed
+        try:
+            if chain and not isinstance(hash_input, bytes):
+                raise _ChainRefused
+            operation = await operations.open_operation(
+                session, company.id, document_id=entity_id, kind="invoice", series=series, number=facts["number"],
+                module=module, module_version=facts["module_version"], actor=str(actor) if actor else None,
+                hash_input=hash_input, sign=sign)
+        except _ChainRefused:
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "compliance.issue_record_chain", module=module)) from None
+    if "invoice" in entries.keys_of(module, "authority_transport"):
+        row = await session.get(Projection, {"company_id": company.id, "entity_id": entity_id})
+        await _record(session, row, {**facts, "issuing": operation, "operation": operation}, actor,
+                      issue={k: v for k, v in finalize_data.items() if k != "legal_facts"})
+        return operation
+    await operations.append_state(session, operation, "accepted", actor=str(actor) if actor else None)
+    finalize_data["legal_facts"] = {**facts, "operation": operation}
+    return None
+
+
+async def post_accepted(session: AsyncSession, operation_id: str, actor=None) -> dict:
+    """Post the accepted issue of ``operation_id`` under the caller's company lock: lots and
+    stock checked again, then ``complete_finalize`` with the number and facts frozen at issue.
+    A refusal raises its HTTPException."""
+    import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
+
+    first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
+    row = await doc_routes._get_doc(session, first.company_id, first.document_id, for_update=True)
+    state = dict(row.state)
+    if state.get("doc_type") == "invoice":
+        company = await session.get(Company, first.company_id)
+        await doc_routes._refuse_unsellable_lots(session, first.company_id, first.document_id, state)
+        await doc_routes._refuse_unfillable_invoice_lines(session, first.company_id, first.document_id, state,
+                                                          company.settings or {})
+    facts = {k: v for k, v in state["legal_facts"].items() if k != "posting_refused"}
+    with posting_accepted():
+        return await doc_routes.complete_finalize(
+            session, first.company_id, first.document_id, _actor(actor or first.actor),
+            {**(state.get("statutory_issue") or {}), "legal_facts": facts}, "doc.finalized")
+
+
+async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
+    first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
+    if first is None or first.kind != "invoice":
+        return None
+    newest = await operations.newest(session, operation_id)
+    row = await session.get(Projection, {"company_id": first.company_id, "entity_id": first.document_id})
+    facts = dict((row.state.get("legal_facts") if row is not None else None) or {})
+    if facts.get("operation") != operation_id:
+        return None
+    if newest.state == "rejected" and facts.get("issuing"):
+        await _record(session, row, None, first.actor, void_number=first.number, message=newest.response)
+    elif newest.state == "outcome_unknown" and facts.get("issuing") and not facts.get("outcome_unknown"):
+        await _record(session, row, {**facts, "outcome_unknown": True}, first.actor)
+    elif newest.state == "accepted" and not row.state.get("finalized"):
+        if facts.get("issuing"):
+            facts = {k: v for k, v in facts.items() if k not in ("issuing", "outcome_unknown")}
+            facts["authority"] = json.loads(newest.authority_ref or "{}")
+            await _record(session, row, facts, first.actor)
+        try:
+            async with session.begin_nested():
+                return await post_accepted(session, operation_id)
+        except HTTPException as exc:
+            from ui.i18n import refusal_text  # noqa: PLC0415
+            await _record(session, row, {**facts, "posting_refused": refusal_text(exc.detail) or str(exc.detail)},
+                          first.actor)
+    return None
+
+
+async def apply_outcome(operation_id: str, session: AsyncSession | None = None, **_) -> dict | None:
+    """The ``statutory_outcome`` hook: the operation's newest state written onto its document
+    (rejected: legal facts cleared, number void, message kept; no answer yet: marked; accepted:
+    authority ids kept, then posted). Idempotent. Without ``session`` it takes its own, locks
+    the company and commits."""
+    if session is not None:
+        return await _apply(session, operation_id)
+    from celerp.compliance import scheduler  # noqa: PLC0415
+
+    async with scheduler.get_session_ctx() as own:
+        company_id = await own.scalar(select(Row.company_id).where(Row.operation_id == operation_id, Row.seq == 1))
+        if company_id is None:
+            return None
+        await locked_company(own, company_id)
+        result = await _apply(own, operation_id)
+        await own.commit()
+        return result
+
+
+def badge(doc: dict):
+    """The doc_detail_badges slot: where a governed document stands with the tax authority."""
+    from fasthtml.common import Span
+    from ui.i18n import t
+
+    facts = doc.get("legal_facts") or {}
+    if facts.get("outcome_unknown"):
+        text, cls = t("compliance.doc_no_answer"), "badge badge--amber"
+    elif facts.get("issuing"):
+        text, cls = t("compliance.issue_sending"), "badge badge--amber"
+    elif facts.get("posting_refused"):
+        text, cls = t("compliance.doc_not_posted", detail=facts["posting_refused"]), "badge badge--amber"
+    elif facts.get("authority"):
+        text, cls = t("compliance.doc_accepted", ids=", ".join(facts["authority"].values())), "badge badge--active"
+    elif doc.get("statutory_message"):
+        text, cls = t("compliance.doc_rejected", message=doc["statutory_message"],
+                      number=(doc.get("void_numbers") or [""])[-1]), "badge badge--amber"
+    else:
+        return None
+    return Span(text, cls=cls)

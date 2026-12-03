@@ -48,6 +48,9 @@ on_books_currency_set
                    company's books currency is set or changed. Filled by Celerp's own
                    modules only (FIRST_PARTY_SLOTS)
 doc_finalize_hook  Async callback fired when a document is finalized, before commit
+statutory_outcome  Async callback(operation_id, session, company_id, actor_id) fired under the
+                   company lock when a statutory operation gets the tax authority's answer
+                   (or none in time), before commit; a failure rolls the answer back
 on_doc_payment     Async callback fired after a payment is recorded on a document
 inventory_in_production
                    {"handler": "module.path:function"} naming
@@ -206,7 +209,7 @@ from typing import Callable
 SLOT_NAMES = frozenset({
     "nav", "bulk_action", "send_to_targets", "catalog_channel", "item_action",
     "pricing_action", "doc_detail_actions", "doc_detail_badges", "category_schema",
-    "projection_handler", "on_company_created", "on_company_restored", "on_company_module_enabled", "on_modules_ready", "on_books_currency_set", "doc_finalize_hook",
+    "projection_handler", "on_company_created", "on_company_restored", "on_company_module_enabled", "on_modules_ready", "on_books_currency_set", "doc_finalize_hook", "statutory_outcome",
     "on_doc_payment", "search_provider", "inventory_in_production", "item_lineage_guard",
     "doc_status_guard", "demo_records", "background_loop", "doc_asset_lines", "doc_posting_dependents",
     "fixed_asset_rules", "tax_compliance", "label_source",
