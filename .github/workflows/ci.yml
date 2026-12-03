@@ -299,7 +299,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     services:
       postgres:
@@ -341,7 +341,7 @@ jobs:
       - name: Tune the throwaway Postgres
         run: bash scripts/ci_tune_postgres.sh postgresql://celerp:celerp@localhost:5432/celerp_test
 
-      - name: Run browser tests (shard ${{ matrix.group }}/7)
+      - name: Run browser tests (shard ${{ matrix.group }}/9)
         env:
           ALLOW_INSECURE_JWT: "true"
           # Each xdist worker gets its own database AND its own server ports (see
@@ -350,11 +350,12 @@ jobs:
           # The servers run in the test process, so the write observer sees every request.
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
         # Clear the default `-m 'not browser'` addopts, select browser tests, and shard them across
-        # 7 runners with pytest-split. Each runner runs its group SERIALLY (no -n): a browser test
+        # 9 runners with pytest-split. Each runner runs its group SERIALLY (no -n): a browser test
         # is CPU-heavy (Chromium + an API + a UI server), so intra-runner parallelism on a 2-vCPU
         # box causes contention timeouts. The thread-based timeout is required for Playwright tests.
-        # Browser startup and first-run migration journeys vary with runner load: share * 1.6 + 80
-        # stays within the 1100 second cap, inside the 22 minute job limit.
+        # Browser startup and first-run migration journeys vary with runner load, and each shard
+        # fills the help capture company once: share * 1.6 + 80 + 210 stays within the 1100 second
+        # cap, inside the 22 minute job limit.
         # As in the unit job, the split balances measured time from tests/.test_durations: a
         # first-run test boots a new install, so one costs as much as fifty others, and a split
         # by count alone put them all on one shard. Refresh the browser entries with
@@ -363,7 +364,7 @@ jobs:
         run: >
           timeout 1100 pytest tests/test_browser -m browser -o addopts=""
           --timeout=120 --timeout-method=thread --no-cov --tb=short -p no:cacheprovider
-          --splits 7 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 9 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
 
       - name: Upload the write observer's census

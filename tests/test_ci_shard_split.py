@@ -4,7 +4,9 @@
 tests/.test_durations. A shard's own `timeout N` is the only budget: a shard costs about 80 s
 of collection on top of its measured share, and a slow runner stretches the run by up to 1.6
 times (177 s against 110 s to the first 7% at one head), so the split keeps
-share * 1.6 + 80 <= N, and the matrix runs every group the split makes. The share only means
+share * 1.6 + 80 <= N, and the matrix runs every group the split makes. A shard that takes help
+pictures also fills the capture company once (about 210 s on a CI runner at one head), which the
+file charges to one test while every such shard pays it, so that shard's budget counts it too. The share only means
 something while the file measures the tests each job runs, compared by their full ids with
 parameters, as the job collects them: every test a job runs has an entry (a missing one counts
 as the file's average, however slow it is), and no entry names a test no job runs. The ids
@@ -34,6 +36,7 @@ pytestmark = pytest.mark.timeout(1200)
 
 SLOW_RUNNER = 1.6
 COLLECTION_S = 80
+CAPTURE_SEED_S = 210
 # A release of any of these can change the collected ids or the shard each id lands on.
 SHAPES_THE_SPLIT = ("pytest", "pytest-playwright", "pytest-split")
 
@@ -82,7 +85,9 @@ def test_each_shard_fits_its_own_timeout_on_a_slow_runner(job):
     timeout = int(args[args.index("timeout") + 1])
     splits = int(flag(args, "--splits")[0])
     measured = durations()
-    share = sum(measured.get(t, 0) for t in ids_the_job_runs(job)) / splits
-    assert share * SLOW_RUNNER + COLLECTION_S <= timeout, (
-        f"{share:.0f} s a shard: {share * SLOW_RUNNER + COLLECTION_S:.0f} s on a slow runner "
+    ids = ids_the_job_runs(job)
+    share = sum(measured.get(t, 0) for t in ids) / splits
+    fixed = COLLECTION_S + CAPTURE_SEED_S * any("test_help_capture.py::" in t for t in ids)
+    assert share * SLOW_RUNNER + fixed <= timeout, (
+        f"{share:.0f} s a shard: {share * SLOW_RUNNER + fixed:.0f} s on a slow runner "
         f"against timeout {timeout}; raise --splits")
