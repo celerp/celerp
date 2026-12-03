@@ -19,7 +19,7 @@ from celerp.services.business_time import business_date_of
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
 from celerp.services.peer_lines import copied_header
 from celerp_contacts.references import contact_snapshot
-from celerp_docs.doc_money import CONVERSION_KEYS, DOC_TOTAL_FIELDS
+from celerp_docs.doc_money import CONVERSION_KEYS, DOC_TOTAL_FIELDS, figures_from_lines
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 
 # The line editor sends an item as entity_id and the line keeps it as item_id (LineItem).
@@ -56,6 +56,6 @@ def conversion_of(state: dict, settings: dict, *, tax_rate_key: str = "tax_rate"
     kept = {k: state[k] for k in CONVERSION_KEYS - {"tax_rate", tax_rate_key} if k in state}
     if state.get(tax_rate_key) is not None:
         kept["tax_rate"] = state[tax_rate_key]
-    if tax_rate_key == "tax_rate" and not state.get("line_items"):
+    if tax_rate_key == "tax_rate" and not figures_from_lines(state.get("line_items")):
         kept.update({k: state[k] for k in DOC_TOTAL_FIELDS if k in state})
     return {**copy_of(state, settings), **kept}

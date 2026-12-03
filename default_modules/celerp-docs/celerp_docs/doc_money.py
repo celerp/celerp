@@ -456,13 +456,21 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     return result
 
 
+def figures_from_lines(*line_lists) -> bool:
+    """Whether a document's money is worked out from its lines: it has a line, or (given the lines
+    it held before an edit) it had lines the edit takes away, whose figures then come to nothing. A
+    document that never had a line keeps the figures typed into it through every edit. The one
+    answer every door that works money out from lines asks."""
+    return any(isinstance(line, dict) for lines in line_lists for line in lines or [])
+
+
 def money_from_lines(data: dict, currency: str) -> dict:
     """A document given its lines but no total, with its money taken from those lines: each
     line's total (its own, or quantity times unit price) and the document's subtotal,
     discount, taxes and total (document_money). The one rule for a document created in the
     app, a draft imported without totals and a conversion. With no lines there is nothing to work
-    the money out from, so the figures given stand."""
-    if not any(isinstance(line, dict) for line in data.get("line_items") or []):
+    the money out from, so the figures given stand (figures_from_lines)."""
+    if not figures_from_lines(data.get("line_items")):
         return dict(data)
     lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency), what="received.th_line_total")}
              for line in data.get("line_items") or [] if isinstance(line, dict)]

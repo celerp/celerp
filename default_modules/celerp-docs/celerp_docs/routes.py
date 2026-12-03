@@ -41,7 +41,7 @@ from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy
 from celerp_docs.doc_money import (DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL_FIELDS, document_money, document_terms,
                                    refuse_finer_document_money,
                                    drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
-                                   money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
+                                   figures_from_lines, money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    unrated_tax)
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
@@ -2227,6 +2227,9 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
             session, company_id, settings, role, data,
             kind="doc", contact_id=payload.contact_id, contact=contact, client_values=data, chosen=chosen,
         ))
+        if data.get("currency") != created_currency:
+            # The contact's currency holds the figures typed into the document, so they must fit it.
+            refuse_finer_document_money(data, data["currency"], data.get("discount_type"))
 
     data["amount_paid"] = 0.0
     data["amount_outstanding"] = to_float(data.get("total", 0))
@@ -2543,11 +2546,16 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
         # no lines holds the total it was given (as create keeps it), so an edit keeps the figures
         # typed. Either way a typed amount finer than the currency, or past what the books hold,
         # is refused by name first, never rounded into another figure.
-        merged = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
-        refuse_finer_document_money({k: (v or {}).get("new") for k, v in fields_changed.items()},
-                                    _new_currency, merged.get("discount_type"))
+        typed = {k: (v or {}).get("new") for k, v in fields_changed.items()}
+        merged = {**row.state, **typed}
         money_lines = [dict(li) if isinstance(li, dict) else li for li in (merged.get("line_items") or [])]
-        if money_lines or "line_items" in fields_changed:
+        if not figures_from_lines(money_lines, row.state.get("line_items")):
+            # A draft that keeps its typed figures and moves to another currency keeps them in that
+            # currency, so they must be ones it can hold.
+            refuse_finer_document_money(merged if _new_currency != _old_currency else typed,
+                                        _new_currency, merged.get("discount_type"))
+        else:
+            refuse_finer_document_money(typed, _new_currency, merged.get("discount_type"))
             money = document_money(merged, money_lines, _new_currency, keep_unrated_tax=True, stored=row.state)
             if "line_items" in fields_changed or money_lines != (row.state.get("line_items") or []):
                 fields_changed["line_items"] = {"new": money_lines}
@@ -9927,7 +9935,7 @@ async def _contact_selection_values(
         )
         values["price_list"] = price_list
         values["line_items"] = lines
-    if kind == "doc" and (lines is not None or "currency" in values):
+    if kind == "doc" and (lines is not None or "currency" in values) and figures_from_lines(state.get("line_items")):
         merged = {**state, **values}
         values.update(document_money(merged, merged.get("line_items") or [], currency, keep_unrated_tax=True,
                                      stored=state))
@@ -9984,7 +9992,7 @@ async def reprice_doc(
         "line_items": updated_lines,
         # With no lines there is nothing to work the money out from: the figures it holds stand.
         **(document_money(row.state, updated_lines, currency, keep_unrated_tax=True, stored=row.state)
-           if updated_lines else {}),
+           if figures_from_lines(updated_lines) else {}),
     }
     fields_changed = {
         field: {"old": row.state.get(field), "new": value}
