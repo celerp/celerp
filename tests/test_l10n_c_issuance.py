@@ -448,6 +448,8 @@ async def test_clearance_unknown_queries_first(client, session, zz_modules, data
     assert await _op_state(session, op) == "outcome_unknown"
     page = await ui(auth, "GET", f"/docs/{doc_id}")
     assert "No answer from the tax authority yet" in page.text
+    page = await ui(auth, "GET", "/settings/tax-compliance/operations?state=outcome_unknown")
+    assert page.status_code == 200 and "Record authority outcome" in page.text, page.text[-500:]
 
     # An answer the call does not allow raises in the slot call: the operation stays sent.
     second = await _draft(client, auth, loc)

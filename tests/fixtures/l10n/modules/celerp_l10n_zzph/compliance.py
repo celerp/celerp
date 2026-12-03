@@ -73,8 +73,8 @@ def peppol(legal_facts: dict) -> bytes:
 
 # The authority's next answers, set by a test: {"send": ..., "query": ..., "cancel": ...}, each
 # "accepted", "rejected", "cancelled", "refused" (a refused cancellation, answered as rejected),
-# "timeout" or "raise". Any answer can be given to any call, so a test can send one the call
-# does not allow.
+# "timeout" or "raise"; unset, the call succeeds (a cancel answers "cancelled", any other call
+# "accepted"). Any answer can be given to any call, so a test can send one the call does not allow.
 SCRIPT: dict[str, str] = {}
 # Every transport call as (method, operation_id, idempotency_key, handle).
 CALLS: list[tuple[str, str, str, str]] = []
@@ -84,7 +84,7 @@ DIGEST_SALT = ""
 
 def _answer(method: str, operation: dict, handle: str) -> dict:
     CALLS.append((method, operation["operation_id"], operation["idempotency_key"], handle))
-    outcome = SCRIPT.get(method, "accepted")
+    outcome = SCRIPT.get(method, "cancelled" if method == "cancel" else "accepted")
     if outcome == "timeout":
         raise TimeoutError("the authority did not answer")
     if outcome == "raise":

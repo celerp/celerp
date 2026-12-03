@@ -277,10 +277,11 @@ def _outcome_form(op: dict) -> FT:
     """Record the authority's answer for an operation whose answer never came (admin)."""
     states = [(s, display_enum(s, "statutory_operation")) for s in ("accepted", "rejected")]
     return Details(Summary(t("compliance.outcome_record"), cls="btn btn--secondary btn--sm"), Form(
-        select_field("state", t("th.status"), states, "accepted", on_change=""),
+        Label(t("th.status"), Select(*[Option(text, value=key) for key, text in states], name="state",
+                                     cls="form-input")),
         Label(t("compliance.th_reference"), Input(type="text", name="reference", required=True, maxlength="100",
                                                   cls="form-input")),
-        Button(t("btn.save"), type="submit", cls="btn btn--primary btn--sm"),
+        Button(t("compliance.outcome_record"), type="submit", cls="btn btn--primary btn--sm"),
         hx_post=safe_url(f"{OPERATIONS_PATH}/{op['operation_id']}/outcome"), hx_swap="none", cls="form-stack"))
 
 

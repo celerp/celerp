@@ -38,6 +38,11 @@ async def _send_due(minutes: float = 0, base: datetime | None = None) -> int:
     return await send_due((base or datetime.now(timezone.utc)) + timedelta(minutes=minutes))
 
 
+def _badge_text(page, ui_server: str, token: str, path: str) -> str:
+    """The page text in lower case: a status badge shows its text in capitals."""
+    return _text(page, ui_server, token, path).casefold()
+
+
 def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _authority, monkeypatch):  # noqa: F811
     from playwright.sync_api import expect
 
@@ -98,13 +103,13 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
     control = issued["legal_facts"]["authority"]["control_number"]
     assert issued["status"] != "draft" and entries == 1
     assert control in _text(page, ui_server, token, f"/docs/{accepted}")
-    assert back["status"] == "draft" and "Buyer TIN not registered" in _text(page, ui_server, token, f"/docs/{rejected}")
-    ctx, tab = _tab(page, ui_server, token, "/settings/tax-compliance/operations?state=outcome_unknown")
+    assert back["status"] == "draft" and "buyer tin not registered" in _badge_text(page, ui_server, token, f"/docs/{rejected}")
+    ctx, tab = _tab(page, ui_server, token, "/settings/tax-compliance/operations")
     try:
-        expect(tab.get_by_text("No answer from the tax authority yet").first).to_be_visible()
+        expect(tab.get_by_role("cell", name="No answer", exact=True).first).to_be_visible()
         tab.get_by_text("Record authority outcome").first.click()
-        tab.locator("[name=reference]").fill("BIR-REF-9")
-        tab.locator("select[name=state], [name=state]").first.select_option("accepted")
+        tab.locator("details form [name=reference]").first.fill("BIR-REF-9")
+        tab.locator("details form select[name=state]").first.select_option("accepted")
         tab.get_by_role("button", name="Record authority outcome").click()
         expect(tab.get_by_text("BIR-REF-9").first).to_be_visible()
     finally:
@@ -127,7 +132,7 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
     assert edit.status_code == 409 and ISSUED in edit.text, edit.text
     assert "cancelling" in cancel and voided["status"] == "void"
     assert "cancelling" in refused and kept["status"] not in ("void", "draft")
-    assert "The authority refused the cancellation" in _text(page, ui_server, token, f"/docs/{unknown}")
+    assert "the authority refused the cancellation" in _badge_text(page, ui_server, token, f"/docs/{unknown}")
 
     # 4. A back-dated invoice draws its own period's number; a range past its end is refused.
     async def numbering(client, session):
@@ -155,8 +160,13 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
     monkeypatch.setattr("ui.marketplace_catalog.fetch_catalog", AsyncMock(return_value=([{
         "id": mod["name"], "name": mod["label"], "description": "Module", "author": "Celerp", "license": "MIT",
         "tier": "official", "version": newer, "release_notes": "Adds the 2027 withholding rates."}], False)))
-    modules_text = _text(page, ui_server, token, "/modules")
-    assert f"Update available {newer}" in modules_text and "Adds the 2027 withholding rates." in modules_text
+    ctx, tab = _tab(page, ui_server, token, "/modules")
+    try:
+        expect(tab.get_by_text(f"Update available {newer}").first).to_be_visible()
+        tab.get_by_text("Release notes").first.click()
+        expect(tab.get_by_text("Adds the 2027 withholding rates.").first).to_be_visible()
+    finally:
+        ctx.close()
 
     # 6. A viewer reads and changes nothing.
     async def viewer(client, session):
