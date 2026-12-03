@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from migration_support import maker, real_client, real_engine  # noqa: F401
-from stripe_connector_support import agreement_of, epoch, stripe_company, stripe_relay, sync  # noqa: F401
+from stripe_connector_support import agreement_of, epoch, stripe_company, stripe_relay, subscription, sync  # noqa: F401
 from test_stripe_subscriptions import (  # noqa: F401
     _owner_of, _until, _code, _imported, _on_day, _owner, _preview, _reprice, subscriptions_running,
     _cut_off_after_stripe, _hand_back, _left_as, _take_over,
@@ -516,6 +516,7 @@ async def test_takeover_from_the_day_stripes_period_ends_shows_and_binds_that_pe
     ({"discounts": ["di_1"]}, "discount"),
     ({"discount": {"id": "di_1", "coupon": {"id": "SAVE10"}}}, "discount"),
     ({"items": "discounts"}, "discount"),
+    ({"customer": {"id": "di_cus", "coupon": {"id": "co_25", "percent_off": 25}}}, "discount"),
     ({"default_tax_rates": [{"id": "txr_1"}]}, "tax"),
     ({"automatic_tax": {"enabled": True}}, "tax"),
     ({"items": "tax_rates"}, "tax"),
@@ -536,6 +537,8 @@ async def test_takeover_refuses_every_commercial_modifier_stripe_applies(
         sub["items"]["data"][0][held["items"]] = [{"id": "x_1"}]
     elif "trial_end" in held:
         sub["trial_end"] = epoch(held["trial_end"])
+    elif "customer" in held:  # a coupon on the customer discounts every invoice of the subscription
+        sub["customer"]["discount"] = held["customer"]
     else:
         sub.update(held)
 
@@ -546,6 +549,27 @@ async def test_takeover_refuses_every_commercial_modifier_stripe_applies(
     if key == "trial":
         assert "2026-04-10" in r.text
     assert _asked(co) == []
+
+
+async def test_a_package_price_is_taken_over_at_what_stripe_charges_per_package(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A package price (5.00 per package of 10, rounded up) for 25 units: Stripe charges 3
+    packages, 15.00 a period. The agreement reads the same, so Celerp bills 15.00 from the
+    boundary, never 25 x 5.00; once the quantity in Stripe changes the preview refuses until a
+    sync brings it in."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = subscription(amount=500)
+    sub["items"]["data"][0].update(quantity=25)
+    sub["items"]["data"][0]["price"]["transform_quantity"] = {"divide_by": 10, "round": "up"}
+    eid = (await _imported(co, sub))["entity_id"]
+
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    assert shown["terms"]["lines"] == [[3.0, 5.0]]
+    co.relay.objects["sub_1"]["items"]["data"][0]["quantity"] = 31  # 4 packages in Stripe now
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_terms_differ", r.text
 
 
 async def test_takeover_ignores_a_trial_that_ended_before_the_current_period(

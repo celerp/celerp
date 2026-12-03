@@ -187,16 +187,17 @@ _TERMS_DIFFER = {"schedule": "subscriptions.err_takeover_schedule_differs",
 
 def _stripe_terms(state: dict, held: dict, tz) -> dict:
     """The terms Stripe holds for the agreement, read afresh with the relay's answer (its
-    currency, every item, its current period and the commercial modifiers it applies), as the
-    preview shows and binds them: refused (409 naming the difference and the way out) unless
+    currency, every item, its current period and the commercial modifiers it applies, a coupon on
+    its customer too), as the preview shows and binds them: refused (409 naming the difference and the way out) unless
     Celerp would bill the next period at exactly what Stripe charges, from exactly the day
     Stripe's period ends, so no day is billed twice or left unbilled."""
     from celerp_docs.doc_service import StripeListed
     from celerp_subscriptions.stripe_link import priced, stripe_terms, terms_differ
 
-    if not isinstance(held.get("items"), list) or type(held.get("current_period_start")) is not int:
+    if (not isinstance(held.get("items"), list) or type(held.get("current_period_start")) is not int
+            or not isinstance(held.get("customer"), dict)):
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
-                                                      detail="the answer holds no subscription items or period"))
+                                                      detail="the answer holds no subscription items, period or customer"))
     try:
         terms = stripe_terms({**held, "items": {"data": held["items"], "has_more": False}})
     except StripeListed as exc:

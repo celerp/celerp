@@ -51,8 +51,11 @@ def _schedule_terms(sub: dict) -> dict:
 
 
 def _lines(sub: dict, currency: str) -> list[dict]:
+    """One line per item at what Stripe charges for it a period: a package price
+    (``transform_quantity``) charges its unit amount per package of ``divide_by``, rounded as
+    the price says, so the line counts packages. StripeListed for a package Stripe cannot hold."""
     from celerp.services.money import to_stored_float
-    from celerp_docs.doc_service import _stripe_money
+    from celerp_docs.doc_service import StripeListed, _stripe_money
 
     lines = []
     for item in sub["items"]["data"]:
@@ -60,6 +63,11 @@ def _lines(sub: dict, currency: str) -> list[dict]:
         product = price.get("product")
         name = (product.get("name") if isinstance(product, dict) else None) or price.get("nickname") or price.get("id") or ""
         qty = item.get("quantity") if item.get("quantity") is not None else 1
+        if (pack := price.get("transform_quantity")) is not None:
+            size = pack.get("divide_by") if isinstance(pack, dict) else None
+            if type(size) is not int or size < 1 or type(qty) is not int or pack.get("round") not in ("up", "down"):
+                raise StripeListed(UNMAPPABLE)
+            qty = -(-qty // size) if pack["round"] == "up" else qty // size
         lines.append({"line_id": str(uuid.uuid4()), "name": name, "description": name, "quantity": qty,
                       "unit_price": to_stored_float(_stripe_money(price.get("unit_amount"), currency))})
     return lines
@@ -67,13 +75,15 @@ def _lines(sub: dict, currency: str) -> list[dict]:
 
 def _modifiers(sub: dict) -> list[str]:
     """What Stripe changes in what a period of ``sub`` charges beyond its lines, by name, in
-    MODIFIERS order: a discount or coupon (on the subscription or an item), tax (rates on the
+    MODIFIERS order: a discount or coupon (on the subscription, an item or its customer), tax (rates on the
     subscription or an item, or automatic tax), a trial that is not over before the current
     period starts, an update waiting for payment, and a subscription schedule."""
     items = (sub.get("items") or {}).get("data") or []
     start = min((i.get("current_period_start") for i in items if type(i.get("current_period_start")) is int),
                 default=0)
-    held = {"discount": bool(sub.get("discounts") or sub.get("discount") or any(i.get("discounts") for i in items)),
+    customer = sub.get("customer") if isinstance(sub.get("customer"), dict) else {}
+    held = {"discount": bool(sub.get("discounts") or sub.get("discount") or any(i.get("discounts") for i in items)
+                             or customer.get("discount")),
             "tax": bool(sub.get("default_tax_rates") or (sub.get("automatic_tax") or {}).get("enabled")
                         or any(i.get("tax_rates") for i in items)),
             "trial": type(sub.get("trial_end")) is int and sub["trial_end"] > start,
