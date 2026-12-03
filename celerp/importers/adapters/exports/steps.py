@@ -95,17 +95,27 @@ def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]
                 earlier[code] += value
 
 
+def account_label(book: Book, code: str) -> str:
+    """An account as a message names it: its code and name, or the code alone when the chart has no such account."""
+    return f"{code} {book.accounts[code].name}".strip() if code in book.accounts else code
+
+
 def stated_balances(book: Book, on: date, running: dict[str, Decimal]) -> dict[str, Decimal | None]:
     """The trial balance at *on* over every account of the book. A source's trial balance
     leaves out an account with no balance, so an account it does not state is zero only where
     the ledger, as *running* holds it at that day, holds none there either. An account the
     ledger carries a balance in that the trial balance does not state is missing evidence,
-    never a zero: the read is refused naming the accounts and the day."""
+    never a zero: the read is refused naming the accounts, the day and the source's own way out
+    (Book.unstated_balance). Only a source whose report lists just the accounts with a balance
+    states it as the report's zero, with the ledger's balance recorded in book.unstated for the
+    person to review."""
     stated = book.trial_balances[on]
-    unstated = sorted(code for code, value in running.items() if value and code not in stated)
+    unstated = {code: value for code, value in sorted(running.items()) if value and code not in stated}
+    if unstated and book.unstated_balance is not None:
+        raise ScanError(t(book.unstated_balance, date=show(on), accounts=", ".join(
+            account_label(book, code) for code in unstated)))
     if unstated:
-        raise ScanError(t("migration.err_export_balance_unstated", date=show(on), accounts=", ".join(
-            f"{code} {book.accounts[code].name}".strip() if code in book.accounts else code for code in unstated)))
+        book.unstated[on] = unstated
     complete: dict[str, Decimal | None] = {code: ZERO for code in book.accounts}
     complete.update(stated)
     book.trial_balances[on] = complete

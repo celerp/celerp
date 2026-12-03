@@ -144,7 +144,7 @@ class _Reader:
         self.dictionary: dict[str, ddf.Table] = members.pop("tables")
         self.members = members
         self.holding = holding
-        self.book = PtbBook(SOURCE_SYSTEM, base=base)
+        self.book = PtbBook(SOURCE_SYSTEM, base=base, unstated_balance="migration.err_ptb_balance_unstated")
         self.codes: dict[int, str] = {}                  # GLAcntNumber -> AccountID
         self.people: dict[bool, dict[int, str]] = {}      # sales side -> RecordNumber -> contact
         self.item_codes: dict[int, str] = {}

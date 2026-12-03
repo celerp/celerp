@@ -17,11 +17,13 @@ import openpyxl
 import pytest
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.registry import get_adapter
 from celerp.importers.schema import CIFMode, CoverageClass, ReconciliationMeasure as M
 from fixtures.manager_io.support import BASIC, artifact
 from fixtures.qbo_export import build as qbo
 from fixtures.xero_snapshot import build
 from migration_support import maker, real_engine, zipped  # noqa: F401
+from test_adapter_output_pins import CASES
 from test_migration_e2e import _maps, _passing, migrate_set
 from ui.i18n import t
 
@@ -284,7 +286,7 @@ def test_a_document_number_is_found_only_on_its_own_contacts_document():
         return Document(key, "INV-1", "invoice", "Invoice", contact, "", date(2025, 1, 1), None, "USD", "posted",
                         [], Decimal(0), Decimal(0), Decimal(0), Decimal(0))
 
-    book = Book("xero")
+    book = Book("xero", unstated_balance=None)
     book.documents = {k: doc(k, c) for k, c in (("S:INV-1", "Ann"), ("S:INV-1|Bob", "Bob"), ("P:INV-1|Cy", "Cy"))}
     assert find_document(book, True, "INV-1", "Ann").key == "S:INV-1"
     assert find_document(book, True, "INV-1", "Bob").key == "S:INV-1|Bob"
@@ -560,9 +562,9 @@ def test_books_whose_first_trial_balance_states_nothing_open_with_no_journal():
 
     zero = {"1200": Decimal("0"), "3000": Decimal("0")}
     stated = {"1200": Decimal("150.00"), "3000": Decimal("-150.00"), "4000": Decimal("0")}
-    assert opening_journal(Book("Sage 50", base="GBP")) is None
-    assert opening_journal(Book("Sage 50", base="GBP", trial_balances={date(2024, 1, 1): stated, date(2023, 1, 1): zero})) is None
-    journal = opening_journal(Book("Sage 50", base="GBP", trial_balances={date(2024, 1, 1): zero, date(2023, 1, 1): stated}))
+    assert opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated")) is None
+    assert opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated", trial_balances={date(2024, 1, 1): stated, date(2023, 1, 1): zero})) is None
+    journal = opening_journal(Book("Sage 50", base="GBP", unstated_balance="migration.err_ptb_balance_unstated", trial_balances={date(2024, 1, 1): zero, date(2023, 1, 1): stated}))
     assert (journal.date, journal.currency) == (date(2023, 1, 1), "GBP")
     assert {(ln.account, ln.amount) for ln in journal.lines} == {("1200", Decimal("150.00")), ("3000", Decimal("-150.00"))}
 
@@ -573,7 +575,7 @@ def test_a_contact_in_an_unknown_currency_is_refused_by_name():
     from celerp.importers.adapters.base import ScanError
     from celerp.importers.adapters.exports.book import Book, Contact
     from celerp.importers.adapters.exports.steps import check_precision
-    book = Book("Xero", base="GBP", contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
+    book = Book("Xero", base="GBP", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
     check_precision(book, "migration.err_export_currency")
     book.contacts["Zed"] = Contact("Zed", {"supplier"}, currency="ZZZ")
     with pytest.raises(ScanError) as refused:
@@ -588,7 +590,65 @@ def test_a_base_currency_celerp_does_not_know_is_named_as_the_base():
     from celerp.importers.adapters.base import ScanError
     from celerp.importers.adapters.exports.book import Book, Contact
     from celerp.importers.adapters.exports.steps import check_precision
-    book = Book("Xero", base="ZZZ", contacts={"Acme": Contact("Acme", {"customer"}, currency="ZZZ")})
+    book = Book("Xero", base="ZZZ", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="ZZZ")})
     with pytest.raises(ScanError) as refused:
         check_precision(book, "migration.err_export_currency")
     assert str(refused.value) == t("migration.err_export_currency", where=t("migration.base_currency"), currency="ZZZ")
+
+
+# Each source's way out when its balance evidence leaves out an account the ledger carries.
+UNSTATED_REFUSALS = {"express": "migration.err_express_balance_unstated", "sage50": "migration.err_ptb_balance_unstated",
+                     "qbd": "migration.err_qbd_balance_unstated", "odoo": "migration.err_odoo_balance_unstated",
+                     "quickbooks_online": "migration.err_export_balance_unstated", "xero": None}
+
+
+def _read_book(key, tmp_path, monkeypatch):
+    """The book a source's adapter reads from its pinned fixture, as a copy safe to change."""
+    import copy
+
+    from celerp.importers.adapters.odoo import adapter as odoo
+    artifacts, decisions = CASES[key](tmp_path, monkeypatch)
+    if key == "odoo":
+        with odoo._opened(artifacts, decisions) as (books, _):
+            return copy.deepcopy(books.book)
+    return copy.deepcopy(get_adapter(key)._book(artifacts, decisions))
+
+
+def test_every_book_source_names_its_own_way_out_for_an_unstated_balance():
+    """Every adapter reading a book has a row here; the Manager reader builds no such book."""
+    assert set(UNSTATED_REFUSALS) == set(CASES) - {"manager_io"}
+
+
+@pytest.mark.parametrize("key", sorted(UNSTATED_REFUSALS))
+def test_balance_evidence_that_leaves_out_a_carried_account_is_refused_with_that_sources_way_out(
+        key, tmp_path, monkeypatch):
+    """build_ledger, the seam every reader of a book passes, never reads an account the ledger
+    carries a balance in as zero when the source's balance evidence leaves it out. Each source
+    refuses with the action that fixes its own file, never one shared wording; only Xero, whose
+    report lists just the accounts with a balance, keeps the account as a difference to review.
+    With no trial balance at all, reconcile states no trial balance expectation."""
+    from celerp.importers.adapters.exports import steps
+    from celerp.importers.adapters.exports.adapter import FULL
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.importers.adapters.exports.reconcile import expectations_from
+    book = _read_book(key, tmp_path, monkeypatch)
+    assert book.unstated_balance == UNSTATED_REFUSALS[key]
+    last = max(book.trial_balances)
+    running = {}
+    for j in book.journals:
+        if j.date <= last:
+            for ln in j.lines:
+                running[ln.account] = running.get(ln.account, Decimal(0)) + ln.amount
+    code = next(c for c, v in sorted(running.items()) if v)
+    book.trial_balances[last].pop(code)
+    if key == "xero":
+        build_ledger(book, FULL)
+        assert book.unstated[last] == {code: running[code]}
+    else:
+        with pytest.raises(ScanError) as refused:
+            build_ledger(book, FULL)
+        assert str(refused.value) == t(UNSTATED_REFUSALS[key], date=steps.show(last),
+                                       accounts=steps.account_label(book, code))
+    book.trial_balances.clear()
+    expected = expectations_from(book, build_ledger(book, FULL)).expectations
+    assert {e.expected for e in expected if e.measure == M.TRIAL_BALANCE} <= {None}

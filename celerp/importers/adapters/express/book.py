@@ -67,7 +67,8 @@ class _Reader:
     def __init__(self, tables: Tables) -> None:
         self.tables = tables
         [info] = tables["ISINFO"]
-        self.book = Book(SOURCE_SYSTEM, company_name=info["THINAM"], base=BASE)
+        self.book = Book(SOURCE_SYSTEM, company_name=info["THINAM"], base=BASE,
+                         unstated_balance="migration.err_express_balance_unstated")
         self.rate = info["VATRAT"] or ZERO
         if self.rate:
             self._tax_code()

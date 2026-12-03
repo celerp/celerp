@@ -399,7 +399,7 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
     tables, strangers = read_set(artifacts, LAYOUTS)
     _refuse_short(tables, strangers)
     read_date = _dates(tables)
-    book = Book(SOURCE_SYSTEM)
+    book = Book(SOURCE_SYSTEM, unstated_balance="migration.err_export_balance_unstated")
     _accounts(book, tables)
     account = _Accounts(book)
     _contacts(book, tables)

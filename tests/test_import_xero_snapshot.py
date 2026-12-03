@@ -1217,62 +1217,56 @@ def test_fully_explained_snapshot_needs_no_adjustment(tmp_path):
         assert _rebuilt(book, on) == {c: v for c, v in books.balances(on).items() if v}
 
 
-UNSTATED = "migration.err_export_balance_unstated"
-
-
 def _tb_pages(payload: dict) -> list[dict]:
     return [page["body"]["Reports"][0] for page in payload["pages"]["Reports/TrialBalance"]]
 
 
 def test_an_empty_trial_balance_is_refused_never_read_as_zero_balances(tmp_path, books):
-    """A trial balance Xero gave with no rows, under books that hold cash and expenses, is missing
-    evidence: the read is refused naming the day and the accounts, never adjusted to zero."""
-    from celerp.importers.adapters.exports import steps
+    """A trial balance Xero gave with no rows, under books that hold cash and expenses, is no
+    evidence at all: the read is refused as Xero giving no trial balance that day, never
+    adjusted to zero and never left as differences to accept."""
+    from celerp.importers.adapters.exports.xero import BALANCES
     payload = build.snapshot(books)
     for report in _tb_pages(payload):
         report["Rows"] = []
-    refused = _refused(tmp_path, payload)
-    first = min(build.YEAR_ENDS)
-    carried = sorted(c for c, v in books.balances(first).items() if v)
-    assert carried and refused.startswith(t(UNSTATED, date=steps.show(first), accounts="\x00").split("\x00")[0])
-    for code in carried:
-        assert f"{code} " in refused
+    assert _refused(tmp_path, payload) == t(BALANCES, date=min(build.YEAR_ENDS).isoformat())
 
 
-def test_a_trial_balance_without_an_account_the_ledger_carries_is_refused_by_name(tmp_path, books):
-    """A trial balance that leaves out one account the rebuilt ledger holds a balance in is
-    refused naming that account; Xero leaving out an account with no balance stays a zero."""
+def _left_out(tmp_path, books):
+    """A snapshot whose last trial balance leaves out one account the ledger carries a balance
+    in, as Xero's report does for an account it shows no balance in: its artifacts and the code."""
     payload = build.snapshot(books)
-    report = _tb_pages(payload)[-1]
-    rows = report["Rows"][1]["Rows"]
-    dropped = rows.pop(0)
-    label = dropped["Cells"][0]["Value"]
-    code = label[label.rindex("(") + 1:-1]
-    refused = _refused(tmp_path, payload)
-    assert f"{code} " in refused and refused.startswith(t(UNSTATED, date="\x00", accounts="").split("\x00")[0])
+    rows = _tb_pages(payload)[-1]["Rows"][1]["Rows"]
+    label = rows.pop(0)["Cells"][0]["Value"]
+    return _artifacts(tmp_path, payload), label[label.rindex("(") + 1:-1]
 
 
-def test_the_ledger_is_built_only_from_trial_balances_that_state_every_carried_account(tmp_path, books):
-    """build_ledger, the seam every exports reader passes, refuses a book whose trial balance
-    does not state an account its journals carry a balance in, and fills every other account
-    as a stated zero; reconcile never reads an unstated balance as an expectation."""
-    from celerp.importers.adapters.base import ScanError
-    from celerp.importers.adapters.exports.ledger import build_ledger
-    from celerp.importers.adapters.exports.reconcile import expectations_from
-    from celerp.importers.adapters.exports.xero import read_xero
-    from celerp.importers.adapters.exports.adapter import FULL
+def test_an_account_xeros_trial_balance_leaves_out_is_a_named_difference_left_for_review(tmp_path, books):
+    """Xero lists only the accounts with a balance, so an account its trial balance leaves out
+    while the ledger carries a balance in it is read, never refused and never adjusted: no
+    journal moves any account that day, the coverage names the account with the ledger's
+    balance, and its check is a measured difference finishing accepts only on review."""
+    from celerp.importers.adapters.base import MigrationDecisions
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.importers.adapters.exports.xero import UNSTATED, UNSTATED_NOTE, read_xero
+    from celerp.importers.schema import CIFMode, CoverageClass
     from celerp.importers.schema import ReconciliationMeasure as M
-    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
-    last = max(book.trial_balances)
-    assert set(book.trial_balances[last]) >= set(book.accounts)
-    code = next(c for c, v in _rebuilt(book, last).items() if v)
-    del book.trial_balances[last][code]
-    with pytest.raises(ScanError) as refused:
-        build_ledger(book, FULL)
-    assert f"{code} " in str(refused.value)
-    book.trial_balances.clear()
-    expected = expectations_from(book, build_ledger(book, FULL)).expectations
-    assert {e.expected for e in expected if e.measure == M.TRIAL_BALANCE} == {None}
+    from celerp.services.migrations import _reviewable, _row
+    artifacts, code = _left_out(tmp_path, books)
+    book = read_xero(artifacts)
+    [(on, held)] = book.unstated.items()
+    assert list(held) == [code] and held[code] == _rebuilt(book, on)[code] != 0
+    assert on not in _adjustments(book)
+    row = next(r for r in XeroAdapter().inspect(artifacts).coverage if r.source_type == UNSTATED)
+    assert (row.count, row.coverage_class) == (1, CoverageClass.MAPPED_WITH_LOSS)
+    name = book.accounts[code].name
+    assert row.note == t(UNSTATED_NOTE, lines=f"{on.isoformat()}: {code} {name} {held[code]}")
+    expected = XeroAdapter().source_expectations(artifacts, MigrationDecisions(mode=CIFMode.FULL_HISTORY))
+    check = next(e for e in expected.expectations
+                 if e.measure == M.TRIAL_BALANCE_AT and e.key == f"{code}@{on.isoformat()}")
+    assert check.expected == 0
+    failed = _row(check, held[code])
+    assert failed["result"] == "fail" and _reviewable(failed)
 
 
 def test_fx_revaluation_adjusts_exact_lines(tmp_path):

@@ -190,7 +190,8 @@ class XeroAdapter(BookSourceAdapter):
         """The adjustment row names every account it brings to Xero's trial balance, by date and
         amount. When Xero gave no financial year end, a row says which fiscal year start the trial
         balances were read under and how to change it. Records Xero would not share are named
-        without a count."""
+        without a count. Accounts Xero's trial balance left out while the ledger carries a balance
+        in them are named with that balance and day, left for the person to review."""
         accounts = ledger.book.accounts
         lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
                           for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
@@ -202,6 +203,12 @@ class XeroAdapter(BookSourceAdapter):
             rows.append(CIFCoverageEntry(source_type=xero.YEAR_END, count=1,
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                          note=t(xero.YEAR_END_NOTE, start=label)))
+        if unstated := ledger.book.unstated:
+            lines = "; ".join(f"{on.isoformat()}: {steps.account_label(ledger.book, code)} {amount}"
+                              for on, held in sorted(unstated.items()) for code, amount in held.items())
+            rows.append(CIFCoverageEntry(source_type=xero.UNSTATED, count=sum(map(len, unstated.values())),
+                                         coverage_class=CoverageClass.MAPPED_WITH_LOSS,
+                                         note=t(xero.UNSTATED_NOTE, lines=lines)))
         rows += [CIFCoverageEntry(source_type=name, count=None, coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                   note=t(xero.REFUSED_NOTE)) for name in ledger.book.unreadable]
         return sorted(rows, key=lambda r: r.source_type)

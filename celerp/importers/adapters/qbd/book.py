@@ -198,7 +198,8 @@ class _Reader:
         self.holding = holding
         with _refusing():
             self.tables, unread = reader.tables, len(reader.unresolved_pages)
-        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency, unread_pages=unread)
+        self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency, unread_pages=unread,
+                            unstated_balance="migration.err_qbd_balance_unstated")
         self.codes: dict[int, str] = {}          # account id -> code, for the accounts the books carry
         self.labels: dict[int, str] = {}         # account id -> how a refusal names it
         self.listed: dict[int, str] = {}         # account id -> name, for every account the chart lists

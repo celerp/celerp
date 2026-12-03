@@ -133,6 +133,8 @@ BANK_SOURCES = {"RECEIVE": "Receive Money", "SPEND": "Spend Money", "RECEIVE-OVE
 TRANSFERS = frozenset({"RECEIVE-TRANSFER", "SPEND-TRANSFER"})
 TRANSFER = "Bank transfer"
 ADJUSTMENT = "Xero balance adjustment"
+UNSTATED = "Account left out of Xero's trial balance"
+UNSTATED_NOTE = "migration.coverage_xero_unstated_note"
 YEAR_END = "Financial year end"
 YEAR_END_NOTE = "migration.coverage_xero_year_end_note"
 _CODE = re.compile(r"\(([^()]*)\)\s*$")
@@ -703,13 +705,13 @@ def year_end(organisation: dict, fiscal_year_start) -> tuple[tuple[int, int], in
     return ((start - 2) % 12 + 1, 31), start
 
 
-def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> None:
+def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> set[date]:
     """One trial balance at each financial year end, at the read's date and at the latest
     record's date: profit and loss for the financial year so far (the organisation's year
     end sets which year a date falls in, else the company's fiscal year start the read used),
     earlier years' profit carried in retained earnings. Each balance is evidence the records are
     checked against: a snapshot without one at or after the latest record, or at a financial year
-    end the records span, is refused naming the day."""
+    end the records span, is refused naming the day. Returns the days whose report has no rows."""
     pages = snapshot["pages"][TRIAL_BALANCE]
     ends, assumed = year_end(organisation.row, snapshot.get("fiscal_year_start"))
     book.year_start_assumed = assumed
@@ -752,14 +754,22 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t("migration.err_export_account_missing", accounts=listed))
     steps.roll_up_trial_balances(book, list(years.values()))
+    return {on for year in years.values() for on, balances in year.items() if not balances}
 
 
-def _adjust(book: Book) -> None:
+def _adjust(book: Book, empty: set[date]) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
-    the journal does. A trial balance that leaves out an account the ledger carries a balance
-    in is refused (steps.held_trial_balances), never read as a zero to adjust to."""
+    the journal does. Xero's report lists only the accounts with a balance, so one that leaves
+    out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
+    no journal that day: any adjustment then would move that account or plug another, so every
+    difference of the day stays in the verification for the person to review. A report with no
+    rows at all (*empty*) is no evidence and is refused."""
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
+        if on in book.unstated:
+            if on in empty:
+                raise ScanError(t(BALANCES, date=on.isoformat()))
+            continue
         lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
                  for code in sorted(stated) if stated[code] != running[code]]
         if not lines:
@@ -796,7 +806,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     if snapshot is None:
         raise ScanError(t(SNAPSHOT))
     _check_pages(snapshot)
-    book = Book(SOURCE_SYSTEM, unreadable=[RECORD_NAMES.get(r, r) for r in unreadable(snapshot)])
+    book = Book(SOURCE_SYSTEM, unreadable=[RECORD_NAMES.get(r, r) for r in unreadable(snapshot)],
+                unstated_balance=None)
     organisation = next(iter(_Records(snapshot, "Organisation")), None)
     if organisation is None:
         raise ScanError(t(FIELD, resource="Organisation", index=1, field="Organisations"))
@@ -824,8 +835,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _manual_journals(book, snapshot, accounts)
     _check_contacts(book, docs, credits)
     _check_accounts(book)
-    _trial_balances(book, snapshot, accounts, organisation)
-    _adjust(book)
+    _adjust(book, _trial_balances(book, snapshot, accounts, organisation))
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
         journal.number = str(number)

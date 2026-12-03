@@ -208,6 +208,14 @@ class Book:
     notes_applied_as_stated: bool = False
     # Coverage labels of records the source would not let be read: named without a count, never as 0.
     unreadable: list[str] = field(default_factory=list)
+    # What a trial balance that leaves out an account the ledger carries a balance in means
+    # (steps.stated_balances), set by every reader: the refusal naming this source's own way out,
+    # or None for a source whose report lists only the accounts with a balance (Xero), where the
+    # account stands as the report's zero and its difference is left for the person to review.
+    unstated_balance: str | None = field(kw_only=True)
+    # Trial balance date -> account the report left out -> the ledger's balance in it that day,
+    # each a difference the person reviews (only where unstated_balance is None), never adjusted.
+    unstated: dict[date, dict[str, Decimal]] = field(default_factory=dict)
     tracking: set[str] = field(default_factory=set)          # tracking category names
     year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no
