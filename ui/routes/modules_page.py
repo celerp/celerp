@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 
 from ui.components.icons import icon
 from fasthtml.common import *
@@ -46,6 +47,7 @@ from ui.routes.account import (
     GATE_UNREACHABLE, _DISMISS_GATE_MODAL, account_gate, gate_modal_response,
 )
 from celerp.modules.outcome import NOT_REPORTED
+from celerp.modules.pack_admission import is_version, version_tuple
 from celerp.services.app_paths import is_app_local_path
 from celerp.services.auth import ROLE_LEVELS as _ROLE_LEVELS
 
@@ -163,6 +165,52 @@ def _candidate_note(candidate: dict | None, lang: str) -> FT | str:
                A(t("page.tax_compliance_approval", lang), href=APPROVAL_PATH, cls="small"))
 
 
+class _CatalogView:
+    """What the installed table shows from the marketplace catalog: each listed module by id,
+    and when the list came from the cache, the date it was fetched. `entries` is None when
+    no source answered and there is no cache."""
+
+    def __init__(self, entries: list[dict] | None, checked_at: float | None = None):
+        self.by_id = {e["id"]: e for e in entries} if entries is not None else None
+        self.checked_at = checked_at
+
+    @classmethod
+    def cached(cls) -> "_CatalogView":
+        """The last fetched catalog, read from the cache only (panel re-renders)."""
+        cached = catalog.read_cached()
+        return cls(*cached) if cached else cls(None)
+
+    @classmethod
+    async def fetched(cls) -> "_CatalogView":
+        """The catalog from its sources, the cache when none answers."""
+        try:
+            entries, from_cache = await catalog.fetch_catalog()
+        except Exception:
+            return cls(None)
+        return cls.cached() if from_cache else cls(entries)
+
+    def state(self, lang: str) -> FT | str:
+        if self.by_id is None:
+            return Span(t("modules.catalog_unreachable", lang), cls="text-muted small")
+        if self.checked_at is None:
+            return ""
+        day = date.fromtimestamp(self.checked_at).isoformat()
+        return Span(t("modules.last_checked", lang, date=day), cls="text-muted small")
+
+    def update_note(self, name: str, installed: str, lang: str) -> FT | str:
+        """"Update available <version>" with the release notes in a row expand, when the
+        catalog lists a newer version of this installed module; nothing installs from here."""
+        entry = (self.by_id or {}).get(name)
+        newer = entry.get("version") if entry else None
+        if not (is_version(newer) and is_version(installed)
+                and version_tuple(newer) > version_tuple(installed)):
+            return ""
+        notes = entry.get("release_notes")
+        return Div(Span(t("modules.update_available", lang, version=newer), cls="badge badge--info"),
+                   Details(Summary(t("modules.release_notes", lang)), P(notes, cls="small"))
+                   if notes else "")
+
+
 def _tabs(active: str, lang: str) -> FT:
     # The marketplace tab carries a shield badge on the left: its listings are
     # vetted (official and verified only), so the same trust mark used on the
@@ -218,7 +266,8 @@ def _owner_note(lang: str) -> FT:
 
 def _local_panel(modules: list[dict], lang: str = "en",
                  flash_text: str | None = None, flash_error: bool = False,
-                 owner: bool = False) -> FT:
+                 owner: bool = False, catalog_view: _CatalogView | None = None) -> FT:
+    catalog_view = catalog_view or _CatalogView.cached()
     # Order: imported modules on top, newest install first; bundled defaults
     # below, live ones before off ones. Built with three stable passes, least
     # significant first (Python's sort is stable, so each pass preserves the
@@ -355,7 +404,8 @@ def _local_panel(modules: list[dict], lang: str = "en",
                    cls="module-name-cell"),
                data_filter_value=label, cls="module-cell"),
             _deps_cell(m, name_to_label),
-            Td(f"v{version}" if version and version != "unknown" else "--", _candidate_note(m.get("candidate"), lang)),
+            Td(f"v{version}" if version and version != "unknown" else "--",
+               catalog_view.update_note(name, version, lang), _candidate_note(m.get("candidate"), lang)),
             Td(author or "--"),
             Td(*status_parts, data_filter_value=status_filter),
             Td(*action_parts, _turn_off_items(m.get("turn_off") if enabled else None, lang)),
@@ -438,7 +488,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
     else:
         content = Div(
             Div(table_search("local-modules-table", t("modules.search_placeholder", lang)),
-                cls="table-toolbar"),
+                catalog_view.state(lang), cls="table-toolbar"),
             Div(
                 Table(
                     Thead(Tr(
@@ -1160,7 +1210,8 @@ def setup_routes(app):
             tab = "local"
             try:
                 modules = await api.get_modules(token)
-                content = _local_panel(modules, lang=lang, owner=await api.installation_owner(token))
+                content = _local_panel(modules, lang=lang, owner=await api.installation_owner(token),
+                                       catalog_view=await _CatalogView.fetched())
             except APIError as e:
                 if e.status == 401:
                     return RedirectResponse("/login", status_code=302)

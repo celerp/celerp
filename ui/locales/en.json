@@ -9783,7 +9783,7 @@
   "compliance.doc_not_posted": "Accepted by the tax authority; not posted to the books: {detail} Clear what is named, then Finalize to post it. The number and the acceptance are kept.",
   "compliance.doc_rejected": "Rejected by the tax authority: {message} Number {number} is void. Correct the document, then issue it again.",
   "compliance.doc_no_answer": "No answer from the tax authority yet. The document cannot be changed until the answer is recorded.",
-  "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit note.",
+  "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit memo.",
   "compliance.issue_import_draft": "Documents of this type are issued under a tax authority obligation, so they cannot be imported as issued. Import it as a draft, then issue it.",
   "compliance.void_cancel_pending": "Cancellation already sent to the tax authority. Wait for its answer before voiding this document again.",
   "compliance.doc_cancelling": "Cancelling with the tax authority. The document stays issued until the authority cancels it.",
@@ -9821,5 +9821,9 @@
   "enum.statutory_kind.void": "Void",
   "enum.statutory_kind.return": "Tax return",
   "enum.statutory_kind.delivery": "Delivery",
-  "compliance.open_document": "Open the document"
+  "compliance.open_document": "Open the document",
+  "modules.update_available": "Update available {version}",
+  "modules.release_notes": "Release notes",
+  "modules.last_checked": "Last checked {date}",
+  "modules.catalog_unreachable": "Could not check for updates"
 }

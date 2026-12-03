@@ -216,11 +216,14 @@ async def test_modules_update_available_and_notes(client, session, data_dir, mon
     assert page.status_code == 200
     assert f"Update available {newer}" in page.text and "Adds the 2027 withholding rates." in page.text
 
-    # The same version in the catalogue is no notice; nothing was installed by the page.
+    # The same version in the catalogue is no notice; nothing was installed by the page. (The
+    # shell's system update card carries its own "Update available: v" text on every page,
+    # so the check names this module's notice and its notes.)
     monkeypatch.setattr("ui.marketplace_catalog.fetch_catalog", AsyncMock(return_value=(
         [_entry(module, module["version"], "Same release.")], False)))
     same = await ui(auth, "GET", "/modules")
-    assert "Update available" not in same.text and module["version"] in same.text
+    assert f"Update available {module['version']}" not in same.text and "Same release." not in same.text
+    assert f"v{module['version']}" in same.text
 
 
 async def test_catalog_unreachable_notice(client, session, data_dir, monkeypatch):

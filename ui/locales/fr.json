@@ -9731,7 +9731,11 @@
   "compliance.issue_serializer": "{module} could not produce the {profile} e-invoice for this document, so it cannot be issued under the tax authority obligation. Check the module in Modules, then try again.",
   "compliance.issue_branch_missing": "Numbering by branch is set for this document type, but no branch of the tax authority obligation issues from {location}. Add a branch for {location} in Tax compliance, or issue the document from a location that has one.",
   "compliance.issue_sending": "Sending to the tax authority; wait for its answer.",
-  "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit note.",
+  "compliance.issue_issued": "Issued under a tax authority obligation, so this document can no longer be changed. Correct it with a credit memo.",
   "compliance.issue_import_draft": "Documents of this type are issued under a tax authority obligation, so they cannot be imported as issued. Import it as a draft, then issue it.",
-  "compliance.open_document": "Open the document"
+  "compliance.open_document": "Open the document",
+  "modules.update_available": "Update available {version}",
+  "modules.release_notes": "Release notes",
+  "modules.last_checked": "Last checked {date}",
+  "modules.catalog_unreachable": "Could not check for updates"
 }

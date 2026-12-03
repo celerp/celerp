@@ -79,6 +79,7 @@ _VALID = {
     "pricing_action": [{"label": "Set", "href_template": "/acme/{entity_id}/{price_list}",
                         "show_on": ["sell"]}],
     "doc_finalize_hook": [{"handler": "{inner}.hooks:hook"}],
+    "statutory_outcome": [{"handler": "{inner}.hooks:hook"}],
     "on_doc_payment": [{"handler": "{inner}.hooks:hook"}],
     "item_lineage_guard": [{"handler": "{inner}.lineage:guard"}],
     "doc_status_guard": [{"handler": "{inner}.lineage:guard"}],
