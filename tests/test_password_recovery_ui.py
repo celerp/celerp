@@ -380,9 +380,13 @@ async def _sign_in_at(site: str, ui, client) -> object:
             ui.cookies.update({SCAN_COOKIE: "scan-1"})
             return await ui.post("/setup/start-company/migrate/start", data={
                 "email": OWNER, "password": NEW_PW, "company_name": "Next Co"})
+    from test_company_reset_restore import _sign_in
     from ui.routes.company_backup import UPLOAD_COOKIE
     done = {"access_token": pair[0], "refresh_token": pair[1], "outcome": "created"}
-    with patch("ui.api_client.company_backup_start_restore", new=AsyncMock(return_value=done)):
+    with patch("ui.api_client.company_backup_start_sign_in", new=AsyncMock(return_value={"upload_ticket": "t-1"})), \
+         patch("ui.api_client.company_backup_start_signed_in", new=AsyncMock(return_value=None)), \
+         patch("ui.api_client.company_backup_start_restore", new=AsyncMock(return_value=done)):
+        await _sign_in(ui, OWNER, NEW_PW)
         ui.cookies.update({UPLOAD_COOKIE: "up-1"})
         return await ui.post("/setup/start-company/restore-backup/restore", data={
             "email": OWNER, "password": NEW_PW, "company_name": "Next Co"})

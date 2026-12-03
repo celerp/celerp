@@ -62,9 +62,9 @@ def _confirm(preview, email: str = OWNER_EMAIL, password: str = OWNER_PASSWORD) 
             "plan_fingerprint": body["plan_fingerprint"]}
 
 
-async def _sign_in(ui) -> None:
+async def _sign_in(ui, email: str = OWNER_EMAIL, password: str = OWNER_PASSWORD) -> None:
     """Sign the login with no company in on the restore page, as the browser keeps its ticket."""
-    r = await ui.post(f"{BASE}/sign-in", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    r = await ui.post(f"{BASE}/sign-in", data={"email": email, "password": password})
     assert r.status_code == 303 and r.headers["location"] == BASE, r.text
     ui.cookies.set(TICKET_COOKIE, _cookie(r, TICKET_COOKIE), path=BASE)
 
