@@ -118,3 +118,34 @@ async def test_a_restore_keeps_the_value_the_release_booked(real_engine, real_cl
                                      Projection.entity_type == "item"))).scalars()}
         assert Decimal(repr(sku["BIG"].state["cost_total"])) == BOOKED
         await assert_books_carry_stock(s, uuid.UUID(new))
+
+
+async def test_an_open_run_from_the_release_settles_at_what_its_issue_booked(client, session):
+    """v2.10.0 issued 0.333 of a lot at 100,000,000,000,000.10 to a run left open, booking
+    33,300,000,000,000.04 (this build's exact share would round to .03). After the upgrade the
+    run holds the booked figure, the lot what is left of it, and returning the issue restores
+    the lot to the cent."""
+    from stock_books import assert_wip_carried
+
+    old = await _upgraded(session, "open_run")
+    session.expire_all()
+    run = (await session.get(Projection, {"company_id": old["company_id"], "entity_id": old["runs"]["open"]})).state
+    assert Decimal(run["wip_issued"]) == Decimal("33300000000000.04"), run
+    assert not run.get("wip_unresolved") and not run.get("wip_untracked"), run
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    for _ in range(2):  # the upgrade's own start, then a rebuild: both keep the booked figures
+        assert await _value(session, old, "BIG") == Decimal("66700000000000.06")
+        await assert_books_carry_stock(session, old["company_id"])
+        await assert_wip_carried(session, old["company_id"])
+        await lock_company(session, old["company_id"])
+        await ProjectionEngine.rebuild(session, old["company_id"])
+        await session.commit()
+    run = (await session.get(Projection, {"company_id": old["company_id"], "entity_id": old["runs"]["open"]})).state
+    assert Decimal(run["wip_issued"]) == Decimal("33300000000000.04"), run
+    r = await client.post(f"/manufacturing/{old['runs']['open']}/return", json={}, headers=old["headers"])
+    assert r.status_code == 200, r.text
+    assert await _value(session, old, "BIG") == Decimal("100000000000000.1")
+    await assert_books_carry_stock(session, old["company_id"])
+    await assert_wip_carried(session, old["company_id"])
