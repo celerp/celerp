@@ -107,8 +107,8 @@ async def test_a_customer_returned_lot_goes_back_no_more_than_it_holds(client, s
     await _settled(client, session, auth)
 
 
-async def _two_lines(client, session, auth, doc_type: str) -> tuple[str, list[str]]:
-    """Line 0 taxed at 10%, line 1 untaxed, 2 units at 5 each received. -> (document, lots)."""
+async def _two_lines(client, session, auth, doc_type: str, *, qty: int = 2) -> tuple[str, list[str]]:
+    """Line 0 taxed 1.00, line 1 untaxed, ``qty`` units at 5 each received. -> (document, lots)."""
     skus, templates = [], []
     for _ in range(2):
         sku = f"CS-{uuid.uuid4().hex[:6]}"
@@ -117,18 +117,18 @@ async def _two_lines(client, session, auth, doc_type: str) -> tuple[str, list[st
         skus.append(sku)
         templates.append(r.json()["id"])
     lines = [
-        {"item_id": templates[0], "sku": skus[0], "name": "Taxed", "quantity": 2, "unit_price": 5.0,
-         "line_total": 10.0, "taxes": [{"code": "VAT", "rate": 10, "amount": 1.0}]},
-        {"item_id": templates[1], "sku": skus[1], "name": "Free", "quantity": 2, "unit_price": 5.0,
-         "line_total": 10.0},
+        {"item_id": templates[0], "sku": skus[0], "name": "Taxed", "quantity": qty, "unit_price": 5.0,
+         "line_total": 5.0 * qty, "taxes": [{"code": "VAT", "rate": 20 / qty, "amount": 1.0}]},
+        {"item_id": templates[1], "sku": skus[1], "name": "Free", "quantity": qty, "unit_price": 5.0,
+         "line_total": 5.0 * qty},
     ]
     r = await client.post("/docs", headers=auth["headers"], json={
         "doc_type": doc_type, "contact_id": "supplier:1", "line_items": lines,
-        "subtotal": 20.0, "tax": 1.0, "total": 21.0})
+        "subtotal": 10.0 * qty, "tax": 1.0, "total": 10.0 * qty + 1.0})
     assert r.status_code == 200, r.text
     doc = r.json()["id"]
     assert (await client.post(f"/docs/{doc}/finalize", headers=auth["headers"])).status_code == 200
-    items = [{"item_id": templates[i], "sku": skus[i], "name": "Lot", "quantity_received": 2,
+    items = [{"item_id": templates[i], "sku": skus[i], "name": "Lot", "quantity_received": qty,
               "po_line_index": i, "receive_as": "stock", "cost_price": 5.0} for i in range(2)]
     r = await client.post(f"/docs/{doc}/receive", headers=auth["headers"],
                           json={"location_id": "", "received_items": items})
@@ -159,40 +159,37 @@ async def test_a_customer_returned_lot_takes_its_own_lines_tax_back(client, sess
 
 
 async def test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns(client, session, auth):
-    """A lot of 3 costing 10.00 sold whole, then returned by the customer in three separate
-    receive-return calls of 1 each: each later call reads what came back on the earlier ones
-    (fulfill.returned_from), so the three returned lots take the sale's cost in parts that sum
-    to 10.00 exactly (3.33, 3.34, 3.33), never three equal thirds that leave a cent uncounted."""
-    lot = await _item(client, auth, 10.0, qty=3)
-    sku = (await _state(session, auth, lot))["sku"]
-    doc = await _sell(client, session, auth, lot, 3)
+    """A lot of 7 costing 10.00 sold whole, then returned by the customer in seven separate
+    receive-return calls of 1 each: each later call reads every unit and cost that came back
+    on the earlier ones (fulfill.returned_from), so the parts take the sale's cost in the
+    cumulative rounded shares (1.43, 2.86, 4.29, 5.71, ...) and sum to 10.00 exactly. Reading
+    only one earlier return would charge 1.43 or more on every later call and overshoot,
+    whatever order the earlier returns are read in."""
+    lot = await _item(client, auth, 10.0, qty=7)
+    doc = await _sell(client, session, auth, lot, 7)
     costs = []
-    for _ in range(3):
+    for _ in range(7):
         ret = await _customer_return(client, session, auth, doc, lot, 1)
         costs.append(float((await _state(session, auth, ret))["cost_total"]))
-    assert costs == [3.33, 3.34, 3.33]
+    assert costs == [1.43, 1.43, 1.43, 1.42, 1.43, 1.43, 1.43]
     assert round(sum(costs), 2) == 10.0
-    assert sku  # the sold lot's sku stays reachable through every call
 
 
 async def test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns(client, session, auth):
-    """Line 0 (10% tax) sold and returned whole (R, 2 units): sending R back to the bill in
-    two separate calls of 1 each takes the line's tax in parts that sum to its whole 1.00,
-    never two equal halves that recount the first part's tax on the second call."""
-    doc, lots = await _two_lines(client, session, auth, "bill")
-    bill = doc
-    sale = await _sell(client, session, auth, lots[0])
-    ret = await _customer_return(client, session, auth, sale, lots[0], 2)
+    """Line 0 (3 units, 1.00 tax) sold and returned whole (R): sending R back to the bill in
+    three separate calls of 1 each takes the line's tax in parts that sum to its whole 1.00
+    (0.33, 0.34, 0.33), never three equal thirds that leave a cent of tax on the bill."""
+    bill, lots = await _two_lines(client, session, auth, "bill", qty=3)
+    sale = await _sell(client, session, auth, lots[0], 3)
+    ret = await _customer_return(client, session, auth, sale, lots[0], 3)
 
-    r = await _return(client, auth, bill, ret, 1)
-    assert r.status_code == 200, r.text
-    first = (await _state(session, auth, bill))["returned_credit"]
-    assert float(first) == 5.5
-
-    r = await _return(client, auth, bill, ret, 1)
-    assert r.status_code == 200, r.text
-    state = await _state(session, auth, bill)
-    assert (float(state["returned_credit"]), float(state["amount_outstanding"])) == (11.0, 10.0)
+    credits = []
+    for _ in range(3):
+        r = await _return(client, auth, bill, ret, 1)
+        assert r.status_code == 200, r.text
+        credits.append(float((await _state(session, auth, bill))["returned_credit"]))
+    assert credits == [5.33, 10.67, 16.0]
+    assert float((await _state(session, auth, bill))["amount_outstanding"]) == 15.0
     await _owed_on_ap(session, auth, bill)
     await _settled(client, session, auth)
 
