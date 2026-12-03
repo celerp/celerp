@@ -66,7 +66,7 @@ from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
 from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
 from celerp.tax_regimes import default_line_taxes, set_new_line_taxes, side_taxes
 from celerp.services.business_time import business_date_at, business_date_of, company_timezone, company_today
-from celerp.services.landed_cost import compute_bill_landed_allocation
+from celerp.services.landed_cost import compute_bill_landed_allocation, landed_received
 from celerp.services.line_measures import (FULL, floor_to_unit, item_measure_meta, line_label, line_name, proposed_sell_qty,
                                           resolve_line_measures, shared_unit_total, splitting_allowed, splitting_off)
 from celerp.services.peer_lines import (
@@ -5947,6 +5947,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
     # to its lot and what a purchase order receipt books, so the two cannot disagree.
     priced: list[tuple[float, float, float | None]] = []  # (conversion, stock quantity, cost)
     so_far = _line_quantities_received(row.state)  # purchase units of each line received ahead
+    received_before = dict(so_far)
     ahead: list[Decimal] = []  # per received item, the purchase units of its line received before it
     for it in payload.received_items:
         before = so_far.get(it.po_line_index, Decimal(0))
@@ -5994,6 +5995,14 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
         priced.append((conversion, stock_qty, cost))
 
     _new_parcel_count = sum(1 for it in payload.received_items if _creates_parcel(it))
+    # Each parcel's landed cost: its part of what is left of each of the bill's charges (the
+    # standing entry's charge less what the receipts before drew, under any release).
+    receipt_landed: list[dict[str, Decimal]] = [{} for _ in payload.received_items]
+    if any(bill_alloc.values()):
+        receipt_landed = landed_received(
+            bill_alloc, row.state.get("line_items") or [], received_before,
+            [(it.po_line_index, to_decimal(it.quantity_received), _creates_parcel(it)) for it in payload.received_items],
+            await auto_je.landed_left(session, company_id, entity_id, bill_alloc), books_currency(settings))
     _recv_barcodes = await allocate_internal_codes(session, company_id, _new_parcel_count) if _new_parcel_count else []
     _recv_barcode_idx = 0
     added_to_lot: dict[int, dict] = {}  # line -> what it added to a lot already on hand
@@ -6127,13 +6136,9 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
             _recv_barcode_idx += 1
             if received_cost is not None:
                 item_data["cost_total"] = received_cost
-            # Attach the landed cost allocated to this goods line as the parcel's landed pools: the
-            # projection derives cost_total = cost_base + Σ pools. Like the goods, it takes the
-            # line's landed cost up to its last unit less what the parcels before it took, so a
-            # line's parcels draw its whole share to the cent.
-            _landed = _received_landed(
-                bill_alloc.get(it.po_line_index, {}), doc_line, ahead[line_no], float(it.quantity_received),
-                books_currency(settings))
+            # Attach the parcel's landed cost (receipt_landed) as its landed pools: the projection
+            # derives cost_total = cost_base + Σ pools.
+            _landed = {k: to_stored_float(v) for k, v in receipt_landed[line_no].items()}
             if _landed:
                 item_data["landed_costs"] = {f"{entity_id}::{k}": amount for k, amount in _landed.items()}
                 for _k, _amount in _landed.items():

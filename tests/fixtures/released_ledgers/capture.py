@@ -15,6 +15,9 @@ in stock and booked as that release booked stock on hand.
 Company ``part_received``: a bill for 3 units at 10.00 with freight of 100,000,000,000,000.10,
 finalized, 1 unit received (the freight that receipt capitalised is the release's own figure).
 
+Company ``drawn_ahead``: the same with freight of 100,000,000,000,000.06, where the receipt took
+a cent more than its exact third of the freight (the release's float arithmetic).
+
 Company ``open_run``: lot ``BIG`` (1 kg at 100,000,000,000,000.10) of which 0.333 kg is issued to a
 manufacturing run left open, nothing received.
 
@@ -58,7 +61,8 @@ async def test_capture(client, session):
         items[sku] = r.json()["id"]
     await _pre366._balance_sheet(client, auth)
     out = {"booked": await _pre366._dump(session, auth, items, {})}
-    out["part_received"] = await _part_received(client, session)
+    out["part_received"] = await _part_received(client, session, 100000000000000.10, 3, 1)
+    out["drawn_ahead"] = await _part_received(client, session, 100000000000000.06, 3, 1)
     out["open_run"] = await _open_run(client, session)
     out["assets"] = assets
     Path(os.environ["FIXTURE_OUT"]).write_text(json.dumps({"companies": out}, indent=1, sort_keys=True) + "\n")
@@ -69,15 +73,18 @@ async def _ok(r) -> dict:
     return r.json()
 
 
-async def _part_received(client, session) -> dict:
+async def _part_received(client, session, shipping: float, quantity: int, receipts: int) -> dict:
+    """A bill for ``quantity`` units at 10.00 with freight ``shipping``, finalized, and
+    ``receipts`` receipts of one unit each."""
     auth = await _pre366._company(session)
     h = auth["headers"]
     bill = (await _ok(await client.post("/docs", headers=h, json={
-        "doc_type": "bill", "contact_id": "supplier:1", "shipping": 100000000000000.10,
-        "line_items": [{"sku": "PART", "name": "Part", "quantity": 3, "unit_price": 10.0}]})))["id"]
+        "doc_type": "bill", "contact_id": "supplier:1", "shipping": shipping,
+        "line_items": [{"sku": "PART", "name": "Part", "quantity": quantity, "unit_price": 10.0}]})))["id"]
     await _ok(await client.post(f"/docs/{bill}/finalize", headers=h))
-    await _ok(await client.post(f"/docs/{bill}/receive", headers=h, json={"location_id": "", "received_items": [
-        {"receive_as": "stock", "po_line_index": 0, "sku": "PART", "name": "Part", "quantity_received": 1}]}))
+    for _ in range(receipts):
+        await _ok(await client.post(f"/docs/{bill}/receive", headers=h, json={"location_id": "", "received_items": [
+            {"receive_as": "stock", "po_line_index": 0, "sku": "PART", "name": "Part", "quantity_received": 1}]}))
     return await _pre366._dump(session, auth, {}, {"bill": bill})
 
 

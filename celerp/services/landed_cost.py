@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Landed-cost allocation (P3): spread a bill's capitalisable charges (freight/insurance/duty +
 non-recoverable import VAT) across its stocked goods lines by value, returning each line's landed cost
-per kind as the exact amount it takes. Its receipts draw that amount in parts (received_share). Pure
-and deterministic.
+per kind as the exact amount it takes. Its receipts draw what is left of each charge in parts
+(landed_received). Pure and deterministic.
 """
 from __future__ import annotations
 
 from collections.abc import Hashable
 from decimal import Decimal
 
-from celerp.services.money import allocate_pro_rata, money_total, to_decimal
+from celerp.services.money import allocate_pro_rata, money_text, money_total, received_share, round_money, to_decimal
 
 
 def allocate_landed_cost(
@@ -107,3 +107,46 @@ async def compute_bill_landed_allocation(session, company_id, doc_state: dict) -
         if not is_non_stock_line(inv_type, li.get("sell_by")) and base_amt > 0:
             goods.append({"key": index, "value": base_amt, "qty": float(li.get("quantity") or 0)})
     return allocate_landed_cost(goods, components, base_currency)
+
+
+def landed_received(allocation: dict[int, dict[str, Decimal]], lines: list[dict], before: dict[int, Decimal],
+                    received: list[tuple[int | None, Decimal, bool]], left: dict[str, Decimal],
+                    currency: str) -> list[dict[str, Decimal]]:
+    """Per entry of a receipt (its line index, its purchase units, whether its goods take landed
+    cost), the landed cost of each kind it takes of what is ``left`` of the bill's charge (the
+    persisted remainder, auto_je.landed_left), ``before`` of each line's units received ahead
+    of the receipt. Each unit still to come is weighed by its line's landed cost per unit
+    (``allocation``); the receipt takes of the remainder what its units weigh of all those
+    still to come (received_share), so the receipt that brings the last of them takes the
+    whole remainder, whatever the receipts before it took under any release. Units whose goods
+take none (received as an expense) use up their share of the units to come. A remainder below
+    zero is refused by name (landed.err_clearing_overdrawn) with what the receipt's units weigh."""
+    def weight(index: int | None, kind: str, units: Decimal) -> Decimal:
+        ordered = to_decimal(lines[index].get("quantity") or 0) if index is not None else Decimal(0)
+        landed = to_decimal(allocation.get(index, {}).get(kind) or 0)
+        return landed * units / ordered if ordered > 0 and landed else Decimal(0)
+
+    out: list[dict[str, Decimal]] = [{} for _ in received]
+    now_units: dict[int, Decimal] = {}
+    for index, units, takes in received:
+        if takes and index is not None:
+            now_units[index] = now_units.get(index, Decimal(0)) + units
+    for kind in sorted({k for kinds in allocation.values() for k in kinds}):
+        to_come = sum((weight(i, kind, max(to_decimal(line.get("quantity") or 0) - before.get(i, Decimal(0)),
+                                           Decimal(0))) for i, line in enumerate(lines)), Decimal(0))
+        now = sum((weight(i, kind, units) for i, units in now_units.items()), Decimal(0))
+        if now <= 0:
+            continue
+        remainder = to_decimal(left.get(kind) or 0)
+        if remainder < 0:
+            from celerp.accounting_roles import catalog_refusal, refused  # imports ui.i18n, which reads prices
+            raise refused(422, "landed.err_clearing_overdrawn", kind=catalog_refusal(f"posting.role.landed_{kind}"),
+                          amount=money_text(round_money(now, currency), currency),
+                          left=money_text(remainder, currency))
+        take = received_share(remainder, 0, now, to_come, currency)
+        weights = [weight(index, kind, units) if takes else Decimal(0) for index, units, takes in received]
+        if take:
+            for part, entry in zip(allocate_pro_rata(take, weights, currency), out):
+                if part:
+                    entry[kind] = part
+    return out

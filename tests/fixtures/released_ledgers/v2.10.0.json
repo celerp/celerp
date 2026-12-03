@@ -4,6 +4,12 @@
    "accounts": [
     {
      "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
      "code": "1000",
      "name": "Assets",
      "parent_code": null
@@ -84,12 +90,6 @@
      "account_type": "asset",
      "code": "1150",
      "name": "VAT Receivable (Input VAT)",
-     "parent_code": "1100"
-    },
-    {
-     "account_type": "asset",
-     "code": "1160",
-     "name": "Asset Sale Clearing",
      "parent_code": "1100"
     },
     {
@@ -609,7 +609,7 @@
        "name": "Cost"
       }
      ],
-     "self_contact_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
+     "self_contact_id": "contact:dfbf6bf5-a58b-4427-890d-bf3049d6cfba",
      "sequences": {
       "bill": {
        "day": 3,
@@ -672,9 +672,9 @@
      ]
     }
    },
-   "company_id": "17347236-44cc-4a03-aa88-5d8b7ec719cb",
+   "company_id": "1ea6b55f-631e-4221-ab57-c4a71fe48bca",
    "items": {
-    "VAN": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+    "VAN": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0"
    },
    "ledger": [
     {
@@ -688,7 +688,7 @@
       "issue_date": "2025-06-20",
       "line_items": [
        {
-        "line_id": "9b33ef72-6411-4dc0-a051-e78d73e17d9a",
+        "line_id": "df1aa6ba-193c-4d8e-ba6b-c3ad7f497e9e",
         "name": "Forklift",
         "quantity": 1,
         "receive_as": "asset",
@@ -706,7 +706,7 @@
      "idempotency_key": "fa:demo:forklift",
      "metadata": null,
      "source": "demo",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -716,10 +716,10 @@
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "event_type": "doc.finalized",
-     "idempotency_key": "546224db-37c7-4fb2-8e01-dbd2be6238b3",
+     "idempotency_key": "8514016a-a050-4a0e-ab41-b3a5c0ee3039",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -755,7 +755,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -771,7 +771,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -784,7 +784,7 @@
       "issue_date": "2026-10-05",
       "line_items": [
        {
-        "line_id": "89678920-0a34-4c6b-a080-0d22f8432119",
+        "line_id": "425426e1-ff23-41e4-a768-559ff94da9ab",
         "name": "Delivery van",
         "quantity": 1,
         "receive_as": "asset",
@@ -802,7 +802,7 @@
      "idempotency_key": "fa:demo:van",
      "metadata": null,
      "source": "demo",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -812,10 +812,10 @@
      "entity_id": "doc:BILL-2612-0002",
      "entity_type": "doc",
      "event_type": "doc.finalized",
-     "idempotency_key": "edd3b78c-c6f3-4160-8db6-1cd621fdc9e6",
+     "idempotency_key": "363ddea1-197d-471d-b1f6-67efa06ff137",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -851,7 +851,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -867,7 +867,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -880,7 +880,7 @@
       "issue_date": "2026-11-12",
       "line_items": [
        {
-        "line_id": "5aa432ea-3014-4988-a785-64bd300e5aa9",
+        "line_id": "e2e05f20-f5dc-4002-a3ee-c90d841e9031",
         "name": "Laptop",
         "quantity": 3,
         "receive_as": "asset",
@@ -898,7 +898,7 @@
      "idempotency_key": "fa:demo:laptops",
      "metadata": null,
      "source": "demo",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -908,10 +908,10 @@
      "entity_id": "doc:BILL-2612-0003",
      "entity_type": "doc",
      "event_type": "doc.finalized",
-     "idempotency_key": "d989bea2-f735-4f61-ab74-d72ccdb4b746",
+     "idempotency_key": "1cd7660c-92c6-4a37-b685-e1dd3de96be8",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -947,7 +947,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -963,7 +963,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -977,7 +977,7 @@
       "line_items": [
        {
         "account_code": "1240",
-        "line_id": "e5a9e4c5-39c5-4858-b83a-a06e10903409",
+        "line_id": "1848540a-cd26-4405-bfdd-a06b57795217",
         "name": "Office fit-out",
         "quantity": 1,
         "receive_as": "asset",
@@ -995,7 +995,7 @@
      "idempotency_key": "fa:demo:fitout",
      "metadata": null,
      "source": "demo",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1005,10 +1005,10 @@
      "entity_id": "doc:BILL-2612-0004",
      "entity_type": "doc",
      "event_type": "doc.finalized",
-     "idempotency_key": "aa413999-d808-4762-9f0d-7e929b0f0b65",
+     "idempotency_key": "68c4ef59-977e-42c6-b291-4af5ba88839f",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1044,7 +1044,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1060,7 +1060,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1086,49 +1086,49 @@
       "memo": "Opening stock brought in",
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
+     "entity_id": "je:auto:opening-stock:sample-stock:072d774e0f1d8a34",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "opening-stock:sample-stock:a1260cbbf4df9b53:c",
+     "idempotency_key": "opening-stock:sample-stock:072d774e0f1d8a34:c",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
+     "entity_id": "je:auto:opening-stock:sample-stock:072d774e0f1d8a34",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "opening-stock:sample-stock:a1260cbbf4df9b53:p",
+     "idempotency_key": "opening-stock:sample-stock:072d774e0f1d8a34:p",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "company_name": "Demo Co",
       "contact_type": "both",
-      "email": "fa-20b5f12e@test.example",
+      "email": "fa-1ab3b75c@test.example",
       "is_self": true,
       "name": "Owner"
      },
-     "entity_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
+     "entity_id": "contact:dfbf6bf5-a58b-4427-890d-bf3049d6cfba",
      "entity_type": "contact",
      "event_type": "crm.contact.created",
-     "idempotency_key": "reg:contact:self:17347236-44cc-4a03-aa88-5d8b7ec719cb",
+     "idempotency_key": "reg:contact:self:1ea6b55f-631e-4221-ab57-c4a71fe48bca",
      "metadata": {},
      "source": "registration",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": false,
@@ -1154,32 +1154,32 @@
       "memo": "Opening stock removed",
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:072d774e0f1d8a34",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "opening-stock-removed:sample-stock:a1260cbbf4df9b53:c",
+     "idempotency_key": "opening-stock-removed:sample-stock:072d774e0f1d8a34:c",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock-removed"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": false,
      "data": {
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:072d774e0f1d8a34",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "opening-stock-removed:sample-stock:a1260cbbf4df9b53:p",
+     "idempotency_key": "opening-stock-removed:sample-stock:072d774e0f1d8a34:p",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock-removed"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1190,7 +1190,7 @@
       "category": "General",
       "cost_price": 9.99,
       "description": "This is a demo item. Your first CSV import removes it unless you have edited or used it.",
-      "location_id": "a921a5ca-4e5d-4861-b7fb-a385e76b66f2",
+      "location_id": "3e610b70-7f92-4f0b-a0f6-a9b243dc0a58",
       "name": "[DEMO] Sample Item",
       "quantity": 10,
       "retail_price": 19.99,
@@ -1199,28 +1199,28 @@
       "status": "available",
       "wholesale_price": 14.99
      },
-     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "entity_id": "item:demo-d6ad16d5-4212-4264-a72f-88540ed264ae",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "demo:item:17347236-44cc-4a03-aa88-5d8b7ec719cb:DEMO-001",
+     "idempotency_key": "demo:item:1ea6b55f-631e-4221-ab57-c4a71fe48bca:DEMO-001",
      "metadata": null,
      "source": "demo",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "entity_id": "item:demo-d6ad16d5-4212-4264-a72f-88540ed264ae",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "idempotency_key": "lot-account:item:demo-d6ad16d5-4212-4264-a72f-88540ed264ae",
      "metadata": {
       "recorded_by": "opening stock"
      },
      "source": "system",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1246,32 +1246,32 @@
       "memo": "Opening stock brought in",
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
+     "entity_id": "je:auto:opening-stock:sample-stock:b8102a6c3d98d4e3",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "opening-stock:sample-stock:fc0ff6b528c49218:c",
+     "idempotency_key": "opening-stock:sample-stock:b8102a6c3d98d4e3:c",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-03"
      },
-     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
+     "entity_id": "je:auto:opening-stock:sample-stock:b8102a6c3d98d4e3",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "opening-stock:sample-stock:fc0ff6b528c49218:p",
+     "idempotency_key": "opening-stock:sample-stock:b8102a6c3d98d4e3:p",
      "metadata": {
       "operation": "sample-stock",
       "trigger": "item.opening-stock"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1292,13 +1292,13 @@
       "residual_percent": "0",
       "seq": 0
      },
-     "entity_id": "fa:class:52b5dcf9-5265-468e-8441-9143c7b86844",
+     "entity_id": "fa:class:522af0ae-adef-4460-b456-cf013226d7f5",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:0",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1319,13 +1319,13 @@
       "residual_percent": "0",
       "seq": 1
      },
-     "entity_id": "fa:class:e965e335-7802-4699-83e8-fbc9ef7cd242",
+     "entity_id": "fa:class:b2a8f699-19c8-48c5-bd7e-7b75ed8e28bd",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:1",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1346,13 +1346,13 @@
       "residual_percent": "0",
       "seq": 2
      },
-     "entity_id": "fa:class:1341a574-9443-4e29-aadd-5bf4dd786973",
+     "entity_id": "fa:class:b4356e2b-25c6-4d1d-8c27-492c001a1365",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:2",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1373,13 +1373,13 @@
       "residual_percent": "0",
       "seq": 3
      },
-     "entity_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+     "entity_id": "fa:class:7a3a1d74-a33b-4942-80a7-7a04157e9365",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:3",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1400,13 +1400,13 @@
       "residual_percent": "0",
       "seq": 4
      },
-     "entity_id": "fa:class:a6bcd6d7-0404-4afd-87df-33fe2027c46f",
+     "entity_id": "fa:class:5a836935-f90b-4d06-b115-c4255c0cb631",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:4",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1427,13 +1427,13 @@
       "residual_percent": "0",
       "seq": 5
      },
-     "entity_id": "fa:class:589c7943-0701-4d7e-9544-347dd1bbcce6",
+     "entity_id": "fa:class:0268e6d6-0207-4bba-98e8-fb8b90a714e5",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:5",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1454,13 +1454,13 @@
       "residual_percent": "0",
       "seq": 6
      },
-     "entity_id": "fa:class:ac83da5e-9e93-467a-8cc4-9da49af56dfd",
+     "entity_id": "fa:class:a6c5ba2a-42a9-4d94-bd6b-26bed9a2a27d",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:6",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1481,13 +1481,13 @@
       "residual_percent": "0",
       "seq": 7
      },
-     "entity_id": "fa:class:15e44682-e837-4c77-ae70-3b9cbd52245a",
+     "entity_id": "fa:class:7cd30e55-8add-49b5-8f74-812007c45451",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:7",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1508,19 +1508,19 @@
       "residual_percent": "0",
       "seq": 8
      },
-     "entity_id": "fa:class:f714d145-f7f2-4de3-a5af-8e4fefe1e4c5",
+     "entity_id": "fa:class:c28b6641-075f-4c1a-bafb-3413855b4759",
      "entity_type": "fa_class",
      "event_type": "fa.class.created",
      "idempotency_key": "fa:class:starter:8",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "available_date": "2026-10-05",
-      "class_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+      "class_id": "fa:class:7a3a1d74-a33b-4942-80a7-7a04157e9365",
       "description": null,
       "fund_id": null,
       "make": null,
@@ -1541,18 +1541,18 @@
        {
         "amount": "32000.00",
         "ref": "BILL-2612-0002",
-        "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+        "source": "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab"
        }
       ],
       "status": "active"
      },
-     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "entity_id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
      "entity_type": "fa_asset",
      "event_type": "fa.asset.created",
-     "idempotency_key": "0955905f-06cd-4be8-ac7e-82d5c653bc8c",
+     "idempotency_key": "6e5e4b65-4fa4-4059-9806-16bdad0b0f93",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1560,7 +1560,7 @@
       "amounts": {
        "cost": "32000.00"
       },
-      "asset_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+      "asset_id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
       "contributions": [
        {
         "amount": "32000.00",
@@ -1576,13 +1576,13 @@
       "provenance": "source",
       "quantity": 1
      },
-     "entity_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+     "entity_id": "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1",
      "entity_type": "fa_movement",
      "event_type": "fa.movement.recorded",
-     "idempotency_key": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1:rec",
+     "idempotency_key": "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1:rec",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1590,16 +1590,16 @@
       "amounts": {
        "cost": "32000.00"
       },
-      "movement_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+      "movement_id": "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1",
       "quantity": 1
      },
-     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "entity_id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
      "entity_type": "fa_asset",
      "event_type": "fa.asset.moved",
-     "idempotency_key": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1:mv",
+     "idempotency_key": "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1:mv",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -1608,7 +1608,7 @@
       "allocation": "separate",
       "amount": "32000.0",
       "asset_ids": [
-       "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+       "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0"
       ],
       "date": "2026-10-05",
       "description": "Delivery van",
@@ -1620,37 +1620,37 @@
        "FA-0001"
       ],
       "op_key": "agent:748d8735530048af931c59b9a6566dfc",
-      "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+      "source": "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab"
      },
-     "entity_id": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+     "entity_id": "fa:src:doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab",
      "entity_type": "fa_src",
      "event_type": "fa.src.claimed",
-     "idempotency_key": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119:claim:0",
+     "idempotency_key": "fa:src:doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab:claim:0",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "effects": {
        "assets": [
-        "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+        "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0"
        ],
        "claims": [
-        "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+        "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab"
        ],
        "journals": [],
        "maint": [],
        "movements": [
-        "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1"
+        "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1"
        ]
       },
-      "intent_hash": "6e5502e1e0993f7a7abc9e0d63c649b989bbfc3120b1b88407142afe54a01a9e",
+      "intent_hash": "0e9a4fa9bcc242edd30ed045acc09fd37e91edf1db125a62ea95cac0798c1172",
       "result": {
        "assets": [
         {
-         "id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+         "id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
          "number": "FA-0001"
         }
        ],
@@ -1664,285 +1664,12 @@
      "idempotency_key": "fa:op:agent:748d8735530048af931c59b9a6566dfc",
      "metadata": null,
      "source": "fixed_assets",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     }
    ],
    "projections": [
     {
-     "created_at": "2026-12-03T14:12:05.536903+00:00",
-     "entity_id": "je:auto:doc:BILL-2612-0004:bill",
-     "entity_type": "journal_entry",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "entity_type": "journal_entry",
-      "entries": [
-       {
-        "account": "1240",
-        "account_roles": [
-         "assets_under_construction"
-        ],
-        "credit": 0.0,
-        "debit": 18500.0
-       },
-       {
-        "account": "2110",
-        "account_roles": [
-         "payable"
-        ],
-        "credit": 18500.0,
-        "debit": 0.0
-       }
-      ],
-      "memo": "Auto JE for doc:BILL-2612-0004 converted to bill",
-      "record_id": "doc:BILL-2612-0004",
-      "status": "posted",
-      "ts": "2026-12-01"
-     },
-     "updated_at": "2026-12-03T14:12:05.544111+00:00",
-     "version": 170
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.586953+00:00",
-     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
-     "entity_type": "journal_entry",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "entity_type": "journal_entry",
-      "entries": [
-       {
-        "account": "1130-OB",
-        "account_roles": [
-         "inventory_opening"
-        ],
-        "credit": 0.0,
-        "debit": 99.9
-       },
-       {
-        "account": "3200",
-        "account_roles": [
-         "retained_earnings"
-        ],
-        "credit": 99.9,
-        "debit": 0.0
-       }
-      ],
-      "memo": "Opening stock brought in",
-      "status": "posted",
-      "ts": "2026-12-03"
-     },
-     "updated_at": "2026-12-03T14:12:05.593178+00:00",
-     "version": 174
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.596992+00:00",
-     "entity_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
-     "entity_type": "contact",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "company_name": "Demo Co",
-      "contact_type": "both",
-      "email": "fa-20b5f12e@test.example",
-      "entity_type": "contact",
-      "is_self": true,
-      "name": "Owner"
-     },
-     "updated_at": "2026-12-03T14:12:05.596992+00:00",
-     "version": 175
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.858806+00:00",
-     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
-     "entity_type": "journal_entry",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "entity_type": "journal_entry",
-      "entries": [
-       {
-        "account": "3200",
-        "account_roles": [
-         "retained_earnings"
-        ],
-        "credit": 0.0,
-        "debit": 99.9
-       },
-       {
-        "account": "1130-OB",
-        "account_roles": [
-         "inventory_opening"
-        ],
-        "credit": 99.9,
-        "debit": 0.0
-       }
-      ],
-      "memo": "Opening stock removed",
-      "status": "posted",
-      "ts": "2026-12-03"
-     },
-     "updated_at": "2026-12-03T14:12:05.866462+00:00",
-     "version": 177
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.905661+00:00",
-     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
-     "entity_type": "item",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "allow_splitting": true,
-      "attributes": {},
-      "barcode": "2000010000013",
-      "category": "General",
-      "cost_base": 99.9,
-      "cost_landed": 0.0,
-      "cost_total": 99.9,
-      "description": "This is a demo item. Your first CSV import removes it unless you have edited or used it.",
-      "inventory_account_code": "1130-OB",
-      "inventory_type": "stocked",
-      "location_id": "a921a5ca-4e5d-4861-b7fb-a385e76b66f2",
-      "name": "[DEMO] Sample Item",
-      "purchase_conversion_factor": 1,
-      "purchase_unit": "piece",
-      "quantity": 10,
-      "retail_price": 19.99,
-      "sell_by": "piece",
-      "sku": "DEMO-001",
-      "status": "available",
-      "wholesale_price": 14.99
-     },
-     "updated_at": "2026-12-03T14:12:05.919480+00:00",
-     "version": 179
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.932178+00:00",
-     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
-     "entity_type": "journal_entry",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "entity_type": "journal_entry",
-      "entries": [
-       {
-        "account": "1130-OB",
-        "account_roles": [
-         "inventory_opening"
-        ],
-        "credit": 0.0,
-        "debit": 99.9
-       },
-       {
-        "account": "3200",
-        "account_roles": [
-         "retained_earnings"
-        ],
-        "credit": 99.9,
-        "debit": 0.0
-       }
-      ],
-      "memo": "Opening stock brought in",
-      "status": "posted",
-      "ts": "2026-12-03"
-     },
-     "updated_at": "2026-12-03T14:12:05.938231+00:00",
-     "version": 181
-    },
-    {
-     "created_at": "2026-12-03T14:12:07.157609+00:00",
-     "entity_id": "fa:class:52b5dcf9-5265-468e-8441-9143c7b86844",
-     "entity_type": "fa_class",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "accumulated_depreciation_account": "1220",
-      "active_market": null,
-      "archived": false,
-      "asset_account": "1210",
-      "construction": false,
-      "convention": null,
-      "depreciation_account": "6400",
-      "kind": "tangible",
-      "life_months": null,
-      "measurement_policy": "cost",
-      "method": "none",
-      "name": "Land",
-      "params": {},
-      "residual_percent": "0",
-      "seq": 0
-     },
-     "updated_at": "2026-12-03T14:12:07.157609+00:00",
-     "version": 182
-    },
-    {
-     "created_at": "2026-12-03T14:12:07.163704+00:00",
-     "entity_id": "fa:class:e965e335-7802-4699-83e8-fbc9ef7cd242",
-     "entity_type": "fa_class",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "accumulated_depreciation_account": "1220",
-      "active_market": null,
-      "archived": false,
-      "asset_account": "1210",
-      "construction": false,
-      "convention": null,
-      "depreciation_account": "6400",
-      "kind": "tangible",
-      "life_months": 480,
-      "measurement_policy": "cost",
-      "method": "straight_line",
-      "name": "Buildings",
-      "params": {},
-      "residual_percent": "0",
-      "seq": 1
-     },
-     "updated_at": "2026-12-03T14:12:07.163704+00:00",
-     "version": 183
-    },
-    {
-     "created_at": "2026-12-03T14:12:05.332943+00:00",
+     "created_at": "2026-12-03T14:17:57.367273+00:00",
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "expires_at": null,
@@ -1965,7 +1692,7 @@
       "issue_date": "2025-06-20",
       "line_items": [
        {
-        "line_id": "9b33ef72-6411-4dc0-a051-e78d73e17d9a",
+        "line_id": "df1aa6ba-193c-4d8e-ba6b-c3ad7f497e9e",
         "name": "Forklift",
         "quantity": 1,
         "receive_as": "asset",
@@ -1979,11 +1706,11 @@
       "tax": 0.0,
       "total": 24000.0
      },
-     "updated_at": "2026-12-03T14:12:05.349019+00:00",
-     "version": 156
+     "updated_at": "2026-12-03T14:17:57.385112+00:00",
+     "version": 350
     },
     {
-     "created_at": "2026-12-03T14:12:05.385357+00:00",
+     "created_at": "2026-12-03T14:17:57.421267+00:00",
      "entity_id": "je:auto:doc:BILL-2612-0001:bill",
      "entity_type": "journal_entry",
      "expires_at": null,
@@ -2018,11 +1745,11 @@
       "status": "posted",
       "ts": "2025-06-20"
      },
-     "updated_at": "2026-12-03T14:12:05.393952+00:00",
-     "version": 158
+     "updated_at": "2026-12-03T14:17:57.430864+00:00",
+     "version": 352
     },
     {
-     "created_at": "2026-12-03T14:12:05.411758+00:00",
+     "created_at": "2026-12-03T14:17:57.450684+00:00",
      "entity_id": "doc:BILL-2612-0002",
      "entity_type": "doc",
      "expires_at": null,
@@ -2045,7 +1772,7 @@
       "issue_date": "2026-10-05",
       "line_items": [
        {
-        "line_id": "89678920-0a34-4c6b-a080-0d22f8432119",
+        "line_id": "425426e1-ff23-41e4-a768-559ff94da9ab",
         "name": "Delivery van",
         "quantity": 1,
         "receive_as": "asset",
@@ -2059,11 +1786,11 @@
       "tax": 0.0,
       "total": 32000.0
      },
-     "updated_at": "2026-12-03T14:12:05.422777+00:00",
-     "version": 160
+     "updated_at": "2026-12-03T14:17:57.461963+00:00",
+     "version": 354
     },
     {
-     "created_at": "2026-12-03T14:12:05.448402+00:00",
+     "created_at": "2026-12-03T14:17:57.491383+00:00",
      "entity_id": "je:auto:doc:BILL-2612-0002:bill",
      "entity_type": "journal_entry",
      "expires_at": null,
@@ -2098,11 +1825,11 @@
       "status": "posted",
       "ts": "2026-10-05"
      },
-     "updated_at": "2026-12-03T14:12:05.455426+00:00",
-     "version": 162
+     "updated_at": "2026-12-03T14:17:57.501335+00:00",
+     "version": 356
     },
     {
-     "created_at": "2026-12-03T14:12:05.466535+00:00",
+     "created_at": "2026-12-03T14:17:57.520220+00:00",
      "entity_id": "doc:BILL-2612-0003",
      "entity_type": "doc",
      "expires_at": null,
@@ -2125,7 +1852,7 @@
       "issue_date": "2026-11-12",
       "line_items": [
        {
-        "line_id": "5aa432ea-3014-4988-a785-64bd300e5aa9",
+        "line_id": "e2e05f20-f5dc-4002-a3ee-c90d841e9031",
         "name": "Laptop",
         "quantity": 3,
         "receive_as": "asset",
@@ -2139,11 +1866,11 @@
       "tax": 0.0,
       "total": 4350.0
      },
-     "updated_at": "2026-12-03T14:12:05.475434+00:00",
-     "version": 164
+     "updated_at": "2026-12-03T14:17:57.531325+00:00",
+     "version": 358
     },
     {
-     "created_at": "2026-12-03T14:12:05.493692+00:00",
+     "created_at": "2026-12-03T14:17:57.559468+00:00",
      "entity_id": "je:auto:doc:BILL-2612-0003:bill",
      "entity_type": "journal_entry",
      "expires_at": null,
@@ -2178,11 +1905,11 @@
       "status": "posted",
       "ts": "2026-11-12"
      },
-     "updated_at": "2026-12-03T14:12:05.499446+00:00",
-     "version": 166
+     "updated_at": "2026-12-03T14:17:57.568899+00:00",
+     "version": 360
     },
     {
-     "created_at": "2026-12-03T14:12:05.510392+00:00",
+     "created_at": "2026-12-03T14:17:57.588072+00:00",
      "entity_id": "doc:BILL-2612-0004",
      "entity_type": "doc",
      "expires_at": null,
@@ -2206,7 +1933,7 @@
       "line_items": [
        {
         "account_code": "1240",
-        "line_id": "e5a9e4c5-39c5-4858-b83a-a06e10903409",
+        "line_id": "1848540a-cd26-4405-bfdd-a06b57795217",
         "name": "Office fit-out",
         "quantity": 1,
         "receive_as": "asset",
@@ -2220,12 +1947,285 @@
       "tax": 0.0,
       "total": 18500.0
      },
-     "updated_at": "2026-12-03T14:12:05.520213+00:00",
-     "version": 168
+     "updated_at": "2026-12-03T14:17:57.602764+00:00",
+     "version": 362
     },
     {
-     "created_at": "2026-12-03T14:12:07.171908+00:00",
-     "entity_id": "fa:class:1341a574-9443-4e29-aadd-5bf4dd786973",
+     "created_at": "2026-12-03T14:17:57.630353+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0004:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1240",
+        "account_roles": [
+         "assets_under_construction"
+        ],
+        "credit": 0.0,
+        "debit": 18500.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 18500.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0004 converted to bill",
+      "record_id": "doc:BILL-2612-0004",
+      "status": "posted",
+      "ts": "2026-12-01"
+     },
+     "updated_at": "2026-12-03T14:17:57.639900+00:00",
+     "version": 364
+    },
+    {
+     "created_at": "2026-12-03T14:17:57.705939+00:00",
+     "entity_id": "je:auto:opening-stock:sample-stock:072d774e0f1d8a34",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:17:57.715480+00:00",
+     "version": 368
+    },
+    {
+     "created_at": "2026-12-03T14:17:57.721265+00:00",
+     "entity_id": "contact:dfbf6bf5-a58b-4427-890d-bf3049d6cfba",
+     "entity_type": "contact",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "company_name": "Demo Co",
+      "contact_type": "both",
+      "email": "fa-1ab3b75c@test.example",
+      "entity_type": "contact",
+      "is_self": true,
+      "name": "Owner"
+     },
+     "updated_at": "2026-12-03T14:17:57.721265+00:00",
+     "version": 369
+    },
+    {
+     "created_at": "2026-12-03T14:17:58.101929+00:00",
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:072d774e0f1d8a34",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock removed",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:17:58.111689+00:00",
+     "version": 371
+    },
+    {
+     "created_at": "2026-12-03T14:17:58.160203+00:00",
+     "entity_id": "item:demo-d6ad16d5-4212-4264-a72f-88540ed264ae",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "barcode": "2000010000013",
+      "category": "General",
+      "cost_base": 99.9,
+      "cost_landed": 0.0,
+      "cost_total": 99.9,
+      "description": "This is a demo item. Your first CSV import removes it unless you have edited or used it.",
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "location_id": "3e610b70-7f92-4f0b-a0f6-a9b243dc0a58",
+      "name": "[DEMO] Sample Item",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 10,
+      "retail_price": 19.99,
+      "sell_by": "piece",
+      "sku": "DEMO-001",
+      "status": "available",
+      "wholesale_price": 14.99
+     },
+     "updated_at": "2026-12-03T14:17:58.182538+00:00",
+     "version": 373
+    },
+    {
+     "created_at": "2026-12-03T14:17:58.203542+00:00",
+     "entity_id": "je:auto:opening-stock:sample-stock:b8102a6c3d98d4e3",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:17:58.214103+00:00",
+     "version": 375
+    },
+    {
+     "created_at": "2026-12-03T14:17:59.506127+00:00",
+     "entity_id": "fa:class:522af0ae-adef-4460-b456-cf013226d7f5",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": null,
+      "measurement_policy": "cost",
+      "method": "none",
+      "name": "Land",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 0
+     },
+     "updated_at": "2026-12-03T14:17:59.506127+00:00",
+     "version": 376
+    },
+    {
+     "created_at": "2026-12-03T14:17:59.512963+00:00",
+     "entity_id": "fa:class:b2a8f699-19c8-48c5-bd7e-7b75ed8e28bd",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 480,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Buildings",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 1
+     },
+     "updated_at": "2026-12-03T14:17:59.512963+00:00",
+     "version": 377
+    },
+    {
+     "created_at": "2026-12-03T14:17:59.520617+00:00",
+     "entity_id": "fa:class:b4356e2b-25c6-4d1d-8c27-492c001a1365",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2251,12 +2251,12 @@
       "residual_percent": "0",
       "seq": 2
      },
-     "updated_at": "2026-12-03T14:12:07.171908+00:00",
-     "version": 184
+     "updated_at": "2026-12-03T14:17:59.520617+00:00",
+     "version": 378
     },
     {
-     "created_at": "2026-12-03T14:12:07.178657+00:00",
-     "entity_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+     "created_at": "2026-12-03T14:17:59.527811+00:00",
+     "entity_id": "fa:class:7a3a1d74-a33b-4942-80a7-7a04157e9365",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2282,12 +2282,12 @@
       "residual_percent": "0",
       "seq": 3
      },
-     "updated_at": "2026-12-03T14:12:07.178657+00:00",
-     "version": 185
+     "updated_at": "2026-12-03T14:17:59.527811+00:00",
+     "version": 379
     },
     {
-     "created_at": "2026-12-03T14:12:07.185284+00:00",
-     "entity_id": "fa:class:a6bcd6d7-0404-4afd-87df-33fe2027c46f",
+     "created_at": "2026-12-03T14:17:59.534532+00:00",
+     "entity_id": "fa:class:5a836935-f90b-4d06-b115-c4255c0cb631",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2313,12 +2313,12 @@
       "residual_percent": "0",
       "seq": 4
      },
-     "updated_at": "2026-12-03T14:12:07.185284+00:00",
-     "version": 186
+     "updated_at": "2026-12-03T14:17:59.534532+00:00",
+     "version": 380
     },
     {
-     "created_at": "2026-12-03T14:12:07.190894+00:00",
-     "entity_id": "fa:class:589c7943-0701-4d7e-9544-347dd1bbcce6",
+     "created_at": "2026-12-03T14:17:59.541157+00:00",
+     "entity_id": "fa:class:0268e6d6-0207-4bba-98e8-fb8b90a714e5",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2344,12 +2344,12 @@
       "residual_percent": "0",
       "seq": 5
      },
-     "updated_at": "2026-12-03T14:12:07.190894+00:00",
-     "version": 187
+     "updated_at": "2026-12-03T14:17:59.541157+00:00",
+     "version": 381
     },
     {
-     "created_at": "2026-12-03T14:12:07.197358+00:00",
-     "entity_id": "fa:class:ac83da5e-9e93-467a-8cc4-9da49af56dfd",
+     "created_at": "2026-12-03T14:17:59.550476+00:00",
+     "entity_id": "fa:class:a6c5ba2a-42a9-4d94-bd6b-26bed9a2a27d",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2375,12 +2375,12 @@
       "residual_percent": "0",
       "seq": 6
      },
-     "updated_at": "2026-12-03T14:12:07.197358+00:00",
-     "version": 188
+     "updated_at": "2026-12-03T14:17:59.550476+00:00",
+     "version": 382
     },
     {
-     "created_at": "2026-12-03T14:12:07.203980+00:00",
-     "entity_id": "fa:class:15e44682-e837-4c77-ae70-3b9cbd52245a",
+     "created_at": "2026-12-03T14:17:59.557125+00:00",
+     "entity_id": "fa:class:7cd30e55-8add-49b5-8f74-812007c45451",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2406,12 +2406,12 @@
       "residual_percent": "0",
       "seq": 7
      },
-     "updated_at": "2026-12-03T14:12:07.203980+00:00",
-     "version": 189
+     "updated_at": "2026-12-03T14:17:59.557125+00:00",
+     "version": 383
     },
     {
-     "created_at": "2026-12-03T14:12:07.210998+00:00",
-     "entity_id": "fa:class:f714d145-f7f2-4de3-a5af-8e4fefe1e4c5",
+     "created_at": "2026-12-03T14:17:59.564110+00:00",
+     "entity_id": "fa:class:c28b6641-075f-4c1a-bafb-3413855b4759",
      "entity_type": "fa_class",
      "expires_at": null,
      "is_available": null,
@@ -2437,12 +2437,12 @@
       "residual_percent": "0",
       "seq": 8
      },
-     "updated_at": "2026-12-03T14:12:07.210998+00:00",
-     "version": 190
+     "updated_at": "2026-12-03T14:17:59.564110+00:00",
+     "version": 384
     },
     {
-     "created_at": "2026-12-03T14:12:07.983501+00:00",
-     "entity_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+     "created_at": "2026-12-03T14:18:00.909876+00:00",
+     "entity_id": "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1",
      "entity_type": "fa_movement",
      "expires_at": null,
      "is_available": null,
@@ -2455,7 +2455,7 @@
       "amounts": {
        "cost": "32000.00"
       },
-      "asset_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+      "asset_id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
       "contributions": [
        {
         "amount": "32000.00",
@@ -2471,12 +2471,12 @@
       "provenance": "source",
       "quantity": 1
      },
-     "updated_at": "2026-12-03T14:12:07.983501+00:00",
-     "version": 196
+     "updated_at": "2026-12-03T14:18:00.909876+00:00",
+     "version": 390
     },
     {
-     "created_at": "2026-12-03T14:12:07.977814+00:00",
-     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "created_at": "2026-12-03T14:18:00.901703+00:00",
+     "entity_id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
      "entity_type": "fa_asset",
      "expires_at": null,
      "is_available": null,
@@ -2489,7 +2489,7 @@
       "accumulated_depreciation": "0",
       "accumulated_impairment": "0",
       "available_date": "2026-10-05",
-      "class_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+      "class_id": "fa:class:7a3a1d74-a33b-4942-80a7-7a04157e9365",
       "cost": "32000.00",
       "description": null,
       "fund_id": null,
@@ -2514,18 +2514,18 @@
        {
         "amount": "32000.00",
         "ref": "BILL-2612-0002",
-        "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+        "source": "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab"
        }
       ],
       "status": "active",
       "version": 1
      },
-     "updated_at": "2026-12-03T14:12:07.987741+00:00",
-     "version": 197
+     "updated_at": "2026-12-03T14:18:00.916326+00:00",
+     "version": 391
     },
     {
-     "created_at": "2026-12-03T14:12:07.991652+00:00",
-     "entity_id": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+     "created_at": "2026-12-03T14:18:00.922714+00:00",
+     "entity_id": "fa:src:doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab",
      "entity_type": "fa_src",
      "expires_at": null,
      "is_available": null,
@@ -2539,7 +2539,7 @@
       "allocation": "separate",
       "amount": "32000.0",
       "asset_ids": [
-       "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+       "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0"
       ],
       "date": "2026-10-05",
       "description": "Delivery van",
@@ -2551,14 +2551,14 @@
        "FA-0001"
       ],
       "op_key": "agent:748d8735530048af931c59b9a6566dfc",
-      "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+      "source": "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab",
       "status": "claimed"
      },
-     "updated_at": "2026-12-03T14:12:07.991652+00:00",
-     "version": 198
+     "updated_at": "2026-12-03T14:18:00.922714+00:00",
+     "version": 392
     },
     {
-     "created_at": "2026-12-03T14:12:07.996017+00:00",
+     "created_at": "2026-12-03T14:18:00.929360+00:00",
      "entity_id": "fa:op:agent:748d8735530048af931c59b9a6566dfc",
      "entity_type": "fa_op",
      "expires_at": null,
@@ -2571,22 +2571,22 @@
      "state": {
       "effects": {
        "assets": [
-        "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+        "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0"
        ],
        "claims": [
-        "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+        "doc:BILL-2612-0002:425426e1-ff23-41e4-a768-559ff94da9ab"
        ],
        "journals": [],
        "maint": [],
        "movements": [
-        "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1"
+        "fa:mv:7121cf59-81e9-4427-a211-2c208d828fc0:1"
        ]
       },
-      "intent_hash": "6e5502e1e0993f7a7abc9e0d63c649b989bbfc3120b1b88407142afe54a01a9e",
+      "intent_hash": "0e9a4fa9bcc242edd30ed045acc09fd37e91edf1db125a62ea95cac0798c1172",
       "result": {
        "assets": [
         {
-         "id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+         "id": "fa:asset:7121cf59-81e9-4427-a211-2c208d828fc0",
          "number": "FA-0001"
         }
        ],
@@ -2594,12 +2594,12 @@
       },
       "type": "registration"
      },
-     "updated_at": "2026-12-03T14:12:07.996017+00:00",
-     "version": 199
+     "updated_at": "2026-12-03T14:18:00.929360+00:00",
+     "version": 393
     }
    ],
    "runs": {},
-   "user_id": "c9f65b93-9dfc-499d-b4da-082abdc755eb"
+   "user_id": "4c3a2e25-8d2b-4492-b902-561a744e2114"
   },
   "booked": {
    "accounts": [
@@ -3149,10 +3149,10 @@
      "timezone": "Pacific/Kiritimati"
     }
    },
-   "company_id": "ec380311-7b89-4c26-8f43-b48978271cb3",
+   "company_id": "2311c555-e0d1-43ac-ae28-3e9f17972ff2",
    "items": {
-    "BIG": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
-    "SMALL": "item:4d8e9611-fd17-469a-8670-4419ca8beb48"
+    "BIG": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
+    "SMALL": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3"
    },
    "ledger": [
     {
@@ -3168,13 +3168,13 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "entity_id": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516",
+     "idempotency_key": "0882e484-e803-4b8a-aa18-b6ef13d7905a",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -3182,42 +3182,42 @@
       "new_price": 100000000000000.1,
       "price_type": "cost_price"
      },
-     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "entity_id": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "entity_type": "item",
      "event_type": "item.pricing.set",
-     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516:price:cost_price",
+     "idempotency_key": "0882e484-e803-4b8a-aa18-b6ef13d7905a:price:cost_price",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T14:12:08.054004+00:00"
+      "ts": "2026-12-03T14:18:01.017967+00:00"
      },
-     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "entity_id": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516:make-available",
+     "idempotency_key": "0882e484-e803-4b8a-aa18-b6ef13d7905a:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "entity_id": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "idempotency_key": "lot-account:item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -3243,30 +3243,30 @@
       "memo": "Opening stock made available",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
+     "entity_id": "je:auto:item:c82b34df-a6fb-49ea-8522-0653b706d365:made-available:396",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "draft-stock:202:c",
+     "idempotency_key": "draft-stock:396:c",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
+     "entity_id": "je:auto:item:c82b34df-a6fb-49ea-8522-0653b706d365:made-available:396",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "draft-stock:202:p",
+     "idempotency_key": "draft-stock:396:p",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -3281,13 +3281,13 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "entity_id": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef",
+     "idempotency_key": "54f41dbb-2d25-46f0-b03a-c7190c3332ad",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -3295,42 +3295,42 @@
       "new_price": 10.1,
       "price_type": "cost_price"
      },
-     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "entity_id": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "entity_type": "item",
      "event_type": "item.pricing.set",
-     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef:price:cost_price",
+     "idempotency_key": "54f41dbb-2d25-46f0-b03a-c7190c3332ad:price:cost_price",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T14:12:08.118270+00:00"
+      "ts": "2026-12-03T14:18:01.114047+00:00"
      },
-     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "entity_id": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef:make-available",
+     "idempotency_key": "54f41dbb-2d25-46f0-b03a-c7190c3332ad:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "entity_id": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "idempotency_key": "lot-account:item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -3356,36 +3356,36 @@
       "memo": "Opening stock made available",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
+     "entity_id": "je:auto:item:647eedec-06ea-4a76-8513-c4aae1d6d7a3:made-available:402",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "draft-stock:208:c",
+     "idempotency_key": "draft-stock:402:c",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
+     "entity_id": "je:auto:item:647eedec-06ea-4a76-8513-c4aae1d6d7a3:made-available:402",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "draft-stock:208:p",
+     "idempotency_key": "draft-stock:402:p",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     }
    ],
    "projections": [
     {
-     "created_at": "2026-12-03T14:12:08.044857+00:00",
-     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+     "created_at": "2026-12-03T14:18:01.004079+00:00",
+     "entity_id": "item:c82b34df-a6fb-49ea-8522-0653b706d365",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -3411,12 +3411,12 @@
       "status": "available",
       "tax_codes": []
      },
-     "updated_at": "2026-12-03T14:12:08.066481+00:00",
-     "version": 203
+     "updated_at": "2026-12-03T14:18:01.036402+00:00",
+     "version": 397
     },
     {
-     "created_at": "2026-12-03T14:12:08.079881+00:00",
-     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
+     "created_at": "2026-12-03T14:18:01.054694+00:00",
+     "entity_id": "je:auto:item:c82b34df-a6fb-49ea-8522-0653b706d365:made-available:396",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -3449,12 +3449,12 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T14:12:08.085948+00:00",
-     "version": 205
+     "updated_at": "2026-12-03T14:18:01.063352+00:00",
+     "version": 399
     },
     {
-     "created_at": "2026-12-03T14:12:08.106423+00:00",
-     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "created_at": "2026-12-03T14:18:01.100554+00:00",
+     "entity_id": "item:647eedec-06ea-4a76-8513-c4aae1d6d7a3",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -3480,12 +3480,12 @@
       "status": "available",
       "tax_codes": []
      },
-     "updated_at": "2026-12-03T14:12:08.131361+00:00",
-     "version": 209
+     "updated_at": "2026-12-03T14:18:01.131853+00:00",
+     "version": 403
     },
     {
-     "created_at": "2026-12-03T14:12:08.145021+00:00",
-     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
+     "created_at": "2026-12-03T14:18:01.149917+00:00",
+     "entity_id": "je:auto:item:647eedec-06ea-4a76-8513-c4aae1d6d7a3:made-available:402",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -3518,12 +3518,990 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T14:12:08.151147+00:00",
-     "version": 211
+     "updated_at": "2026-12-03T14:18:01.158965+00:00",
+     "version": 405
     }
    ],
    "runs": {},
-   "user_id": "b6ab90ff-9db3-4b2a-bea5-ed7e626c2c4b"
+   "user_id": "0de9f216-c42c-4f00-9f2e-b075b927f0bd"
+  },
+  "drawn_ahead": {
+   "accounts": [
+    {
+     "account_type": "asset",
+     "code": "1000",
+     "name": "Assets",
+     "parent_code": null
+    },
+    {
+     "account_type": "asset",
+     "code": "1100",
+     "name": "Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1110",
+     "name": "Cash and Cash Equivalents",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1120",
+     "name": "Accounts Receivable",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130",
+     "name": "Inventory",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-P",
+     "name": "Inventory - Purchased",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-OB",
+     "name": "Inventory - Opening Balance",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-FRT",
+     "name": "Inventory - Freight Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-INS",
+     "name": "Inventory - Insurance Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-DTY",
+     "name": "Inventory - Import Duty Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-IVT",
+     "name": "Inventory - Non-Recoverable Import VAT Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-WIP",
+     "name": "Inventory - Work in Progress",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1140",
+     "name": "Prepaid Expenses",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1150",
+     "name": "VAT Receivable (Input VAT)",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1170",
+     "name": "Disputed Payments",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1200",
+     "name": "Non-Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1210",
+     "name": "Property, Plant and Equipment",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1220",
+     "name": "Accumulated Depreciation",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1230",
+     "name": "Intangible Assets",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1240",
+     "name": "Assets Under Construction",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "liability",
+     "code": "2000",
+     "name": "Liabilities",
+     "parent_code": null
+    },
+    {
+     "account_type": "liability",
+     "code": "2100",
+     "name": "Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2110",
+     "name": "Accounts Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2115",
+     "name": "Consignor Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2120",
+     "name": "VAT Payable (Output VAT)",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2130",
+     "name": "Withholding Tax Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2140",
+     "name": "Accrued Expenses",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2150",
+     "name": "Social Security Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2160",
+     "name": "Deferred Revenue",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2200",
+     "name": "Non-Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2210",
+     "name": "Long-term Loans",
+     "parent_code": "2200"
+    },
+    {
+     "account_type": "equity",
+     "code": "3000",
+     "name": "Equity",
+     "parent_code": null
+    },
+    {
+     "account_type": "equity",
+     "code": "3100",
+     "name": "Registered Capital",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3200",
+     "name": "Retained Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3300",
+     "name": "Current Year Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3400",
+     "name": "Revaluation Surplus",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4000",
+     "name": "Revenue",
+     "parent_code": null
+    },
+    {
+     "account_type": "revenue",
+     "code": "4100",
+     "name": "Sales Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4200",
+     "name": "Service Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4300",
+     "name": "Other Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4400",
+     "name": "Interest Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5000",
+     "name": "Cost of Goods Sold",
+     "parent_code": null
+    },
+    {
+     "account_type": "cogs",
+     "code": "5100",
+     "name": "Cost of Goods Sold",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5200",
+     "name": "Direct Labor",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5300",
+     "name": "Manufacturing Overhead",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6000",
+     "name": "Operating Expenses",
+     "parent_code": null
+    },
+    {
+     "account_type": "expense",
+     "code": "6100",
+     "name": "Salaries and Wages",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6200",
+     "name": "Rent",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6300",
+     "name": "Utilities",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6400",
+     "name": "Depreciation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6410",
+     "name": "Impairment of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6500",
+     "name": "Professional Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6600",
+     "name": "Marketing and Advertising",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6700",
+     "name": "Insurance",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6800",
+     "name": "Office Supplies",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6900",
+     "name": "Travel and Transportation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6940",
+     "name": "Online Payment Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6945",
+     "name": "Payment Dispute Losses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6950",
+     "name": "Miscellaneous Expenses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6960",
+     "name": "Foreign Exchange Difference",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6970",
+     "name": "Inventory Shrinkage & Write-offs",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6980",
+     "name": "Gain or Loss on Disposal of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1111",
+     "name": "Default Bank Account (Checking)",
+     "parent_code": "1110"
+    }
+   ],
+   "company": {
+    "name": "CostCo",
+    "settings": {
+     "currency": "USD",
+     "inventory_origin_schema": 1,
+     "posting_role_scopes": {
+      "accumulated_depreciation": [
+       "1220"
+      ],
+      "asset_disposal_clearing": [
+       "1160"
+      ],
+      "assets_under_construction": [
+       "1240"
+      ],
+      "cash_and_equivalents": [
+       "1110"
+      ],
+      "cogs": [
+       "5100"
+      ],
+      "consignor_payable": [
+       "2115"
+      ],
+      "default_deposit": [
+       "1111"
+      ],
+      "deferred_revenue": [
+       "2160"
+      ],
+      "depreciation_expense": [
+       "6400"
+      ],
+      "disposal_gain": [
+       "6980"
+      ],
+      "disposal_loss": [
+       "6980"
+      ],
+      "disputed_payments": [
+       "1170"
+      ],
+      "fixed_assets": [
+       "1210"
+      ],
+      "fx_gain": [
+       "6960"
+      ],
+      "fx_loss": [
+       "6960"
+      ],
+      "general_expense": [
+       "6950"
+      ],
+      "impairment_loss": [
+       "6410"
+      ],
+      "intangible_assets": [
+       "1230"
+      ],
+      "inventory": [
+       "1130"
+      ],
+      "inventory_opening": [
+       "1130-OB"
+      ],
+      "inventory_purchased": [
+       "1130-P"
+      ],
+      "landed_duty": [
+       "1130-DTY"
+      ],
+      "landed_freight": [
+       "1130-FRT"
+      ],
+      "landed_import_vat": [
+       "1130-IVT"
+      ],
+      "landed_insurance": [
+       "1130-INS"
+      ],
+      "online_payment_fees": [
+       "6940"
+      ],
+      "payable": [
+       "2110"
+      ],
+      "payment_dispute_losses": [
+       "6945"
+      ],
+      "receivable": [
+       "1120"
+      ],
+      "retained_earnings": [
+       "3200"
+      ],
+      "revaluation_surplus": [
+       "3400"
+      ],
+      "sales_revenue": [
+       "4100"
+      ],
+      "stock_gain": [
+       "4300"
+      ],
+      "stock_shrinkage": [
+       "6970"
+      ],
+      "tax_input": [
+       "1150"
+      ],
+      "tax_output": [
+       "2120"
+      ],
+      "work_in_progress": [
+       "1130-WIP"
+      ]
+     },
+     "posting_roles": {
+      "accumulated_depreciation": "1220",
+      "asset_disposal_clearing": "1160",
+      "assets_under_construction": "1240",
+      "cash_and_equivalents": "1110",
+      "cogs": "5100",
+      "consignor_payable": "2115",
+      "default_deposit": "1111",
+      "deferred_revenue": "2160",
+      "depreciation_expense": "6400",
+      "disposal_gain": "6980",
+      "disposal_loss": "6980",
+      "disputed_payments": "1170",
+      "fixed_assets": "1210",
+      "fx_gain": "6960",
+      "fx_loss": "6960",
+      "general_expense": "6950",
+      "impairment_loss": "6410",
+      "intangible_assets": "1230",
+      "inventory": "1130",
+      "inventory_opening": "1130-OB",
+      "inventory_purchased": "1130-P",
+      "landed_duty": "1130-DTY",
+      "landed_freight": "1130-FRT",
+      "landed_import_vat": "1130-IVT",
+      "landed_insurance": "1130-INS",
+      "online_payment_fees": "6940",
+      "payable": "2110",
+      "payment_dispute_losses": "6945",
+      "receivable": "1120",
+      "retained_earnings": "3200",
+      "revaluation_surplus": "3400",
+      "sales_revenue": "4100",
+      "stock_gain": "4300",
+      "stock_shrinkage": "6970",
+      "tax_input": "1150",
+      "tax_output": "2120",
+      "work_in_progress": "1130-WIP"
+     },
+     "posting_roles_schema": 5,
+     "sequences": {
+      "bill": {
+       "day": 4,
+       "month": 12,
+       "next": 2,
+       "pattern": "{PREFIX}-{YY}{MM}-{####}",
+       "prefix": "BILL",
+       "year": 2026
+      }
+     },
+     "timezone": "Pacific/Kiritimati"
+    }
+   },
+   "company_id": "eacddfaa-5018-4d24-aff5-d612352c96e5",
+   "items": {},
+   "ledger": [
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 100000000000030.06,
+      "amount_paid": 0.0,
+      "contact_id": "supplier:1",
+      "currency": "USD",
+      "discount": 0,
+      "discount_amount": 0.0,
+      "doc_taxes": [],
+      "doc_type": "bill",
+      "issue_date": "2026-12-04",
+      "line_items": [
+       {
+        "line_id": "708749b1-f96e-4639-bfa8-da0bdc1a2690",
+        "line_total": 30.0,
+        "name": "Part",
+        "quantity": 3.0,
+        "sku": "PART",
+        "taxes": [],
+        "unit_price": 10.0
+       }
+      ],
+      "ref_id": "BILL-2612-0001",
+      "shipping": 100000000000000.06,
+      "status": "draft",
+      "subtotal": 30.0,
+      "tax": 0.0,
+      "terms_template": "Standard Purchase Terms",
+      "terms_text": "Goods must conform to agreed specifications.",
+      "total": 100000000000030.06
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "33292a52-b18e-4883-8452-43fdd678ef73",
+     "metadata": {
+      "request": "b441bc0acba5f9c5d88900cce2c4fcd86724c8714dca73b7173bca25694186a0"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {},
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "bcfab16a-c5ea-4170-8ba1-1c6282e483bf",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 30.0
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.06
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 100000000000030.06,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "barcode": "000001",
+      "cost_total": 10.0,
+      "inventory_account_code": "1130-P",
+      "landed_costs": {
+       "doc:BILL-2612-0001::freight": 33333333333333.36
+      },
+      "location_id": "",
+      "name": "Part",
+      "quantity": 1.0,
+      "sku": "PART"
+     },
+     "entity_id": "item:bda73a5f-bb67-5af3-8ad8-5c9f08618a7d",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "5607d60f-ea39-4c0e-891c-9438779d5d45:line:0",
+     "metadata": {
+      "source_doc": "doc:BILL-2612-0001"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "created_item_ids": [
+       "item:bda73a5f-bb67-5af3-8ad8-5c9f08618a7d"
+      ],
+      "location_id": "",
+      "notes": null,
+      "received_by": "69bf9371-9549-4342-92ac-6e4304710377",
+      "received_items": [
+       {
+        "condition": "good",
+        "name": "Part",
+        "po_line_index": 0,
+        "quantity_received": 1.0,
+        "receive_as": "stock",
+        "sku": "PART",
+        "source_line_id": "708749b1-f96e-4639-bfa8-da0bdc1a2690"
+       }
+      ]
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.received",
+     "idempotency_key": "5607d60f-ea39-4c0e-891c-9438779d5d45",
+     "metadata": {
+      "request": "a37dd6908e491b7e99eba45eaf517ea26ded335312c37b9329d06b8e8c3b585b",
+      "result": {
+       "line_counts": {
+        "asset": 0,
+        "expense": 0,
+        "stock": 1
+       }
+      }
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 33333333333333.36
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 33333333333333.36,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 landed-cost capitalisation",
+      "record_id": "doc:BILL-2612-0001",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:5607d60f-ea39-4c0e-891c-9438779d5d45",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:5607d60f-ea39-4c0e-891c-9438779d5d45:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.landed_capitalised"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:5607d60f-ea39-4c0e-891c-9438779d5d45",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:5607d60f-ea39-4c0e-891c-9438779d5d45:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.landed_capitalised"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:17:57.158756+00:00"
+    }
+   ],
+   "projections": [
+    {
+     "created_at": "2026-12-03T14:18:01.545258+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 30.0
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.06
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 100000000000030.06,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:18:01.554597+00:00",
+     "version": 417
+    },
+    {
+     "created_at": "2026-12-03T14:18:01.598397+00:00",
+     "entity_id": "item:bda73a5f-bb67-5af3-8ad8-5c9f08618a7d",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "barcode": "000001",
+      "cost_base": 10.0,
+      "cost_landed": 33333333333333.36,
+      "cost_total": 33333333333343.36,
+      "inventory_account_code": "1130-P",
+      "inventory_type": "stocked",
+      "landed_costs": {
+       "doc:BILL-2612-0001::freight": 33333333333333.36
+      },
+      "location_id": "",
+      "name": "Part",
+      "purchase_conversion_factor": 1,
+      "quantity": 1.0,
+      "sku": "PART",
+      "status": "available"
+     },
+     "updated_at": "2026-12-03T14:18:01.598397+00:00",
+     "version": 418
+    },
+    {
+     "created_at": "2026-12-03T14:18:01.488952+00:00",
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 100000000000030.06,
+      "amount_paid": 0.0,
+      "contact_id": "supplier:1",
+      "currency": "USD",
+      "discount": 0,
+      "discount_amount": 0.0,
+      "doc_taxes": [],
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2026-12-04",
+      "line_items": [
+       {
+        "entity_id": "item:bda73a5f-bb67-5af3-8ad8-5c9f08618a7d",
+        "line_id": "708749b1-f96e-4639-bfa8-da0bdc1a2690",
+        "line_total": 30.0,
+        "name": "Part",
+        "quantity": 3.0,
+        "quantity_received": 1.0,
+        "sku": "PART",
+        "taxes": [],
+        "unit_price": 10.0
+       }
+      ],
+      "linked": [],
+      "pre_receipt_status": "final",
+      "received_item_ids": [
+       "item:bda73a5f-bb67-5af3-8ad8-5c9f08618a7d"
+      ],
+      "received_items": [
+       {
+        "condition": "good",
+        "name": "Part",
+        "po_line_index": 0,
+        "quantity_received": 1.0,
+        "receive_as": "stock",
+        "sku": "PART",
+        "source_line_id": "708749b1-f96e-4639-bfa8-da0bdc1a2690"
+       }
+      ],
+      "ref_id": "BILL-2612-0001",
+      "shipping": 100000000000000.06,
+      "status": "partially_received",
+      "subtotal": 30.0,
+      "tax": 0.0,
+      "terms_template": "Standard Purchase Terms",
+      "terms_text": "Goods must conform to agreed specifications.",
+      "total": 100000000000030.06
+     },
+     "updated_at": "2026-12-03T14:18:01.608658+00:00",
+     "version": 419
+    },
+    {
+     "created_at": "2026-12-03T14:18:01.624632+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:5607d60f-ea39-4c0e-891c-9438779d5d45",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 33333333333333.36
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 33333333333333.36,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 landed-cost capitalisation",
+      "record_id": "doc:BILL-2612-0001",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:18:01.634309+00:00",
+     "version": 421
+    }
+   ],
+   "runs": {
+    "bill": "doc:BILL-2612-0001"
+   },
+   "user_id": "69bf9371-9549-4342-92ac-6e4304710377"
   },
   "open_run": {
    "accounts": [
@@ -4073,10 +5051,10 @@
      "timezone": "Pacific/Kiritimati"
     }
    },
-   "company_id": "571053c6-8f98-4628-a6d5-c905cc1a71d4",
+   "company_id": "0c8acf88-3444-4bba-9582-6e25745e1996",
    "items": {
-    "BIG": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
-    "MADE": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f"
+    "BIG": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
+    "MADE": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3"
    },
    "ledger": [
     {
@@ -4092,13 +5070,13 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0",
+     "idempotency_key": "474c8f37-60db-4574-b0f8-1d360756602f",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -4106,42 +5084,42 @@
       "new_price": 100000000000000.1,
       "price_type": "cost_price"
      },
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "event_type": "item.pricing.set",
-     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0:price:cost_price",
+     "idempotency_key": "474c8f37-60db-4574-b0f8-1d360756602f:price:cost_price",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T14:12:08.401019+00:00"
+      "ts": "2026-12-03T14:18:01.715612+00:00"
      },
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0:make-available",
+     "idempotency_key": "474c8f37-60db-4574-b0f8-1d360756602f:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "idempotency_key": "lot-account:item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -4167,30 +5145,30 @@
       "memo": "Opening stock made available",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
+     "entity_id": "je:auto:item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2:made-available:424",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "draft-stock:222:c",
+     "idempotency_key": "draft-stock:424:c",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
+     "entity_id": "je:auto:item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2:made-available:424",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "draft-stock:222:p",
+     "idempotency_key": "draft-stock:424:p",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -4205,42 +5183,42 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "2645894c-a284-43f7-b038-580b9a3c9210",
+     "idempotency_key": "aeade6d5-387f-4bcd-8a3a-f08aa809dd57",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T14:12:08.480014+00:00"
+      "ts": "2026-12-03T14:18:01.821889+00:00"
      },
-     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "2645894c-a284-43f7-b038-580b9a3c9210:make-available",
+     "idempotency_key": "aeade6d5-387f-4bcd-8a3a-f08aa809dd57:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "idempotency_key": "lot-account:item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -4256,37 +5234,37 @@
       ],
       "inputs": [
        {
-        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "item_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
         "quantity": 0.333
        }
       ],
       "order_type": "assembly",
-      "output_item_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f"
+      "output_item_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3"
      },
-     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "entity_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
      "entity_type": "mfg_order",
      "event_type": "mfg.order.created",
-     "idempotency_key": "mfg:created:6b56e8fabf8446229ee0e531f6fc5d35",
+     "idempotency_key": "mfg:created:1436ce4e7cc647e4aa28e6a63bb662f2",
      "metadata": {
-      "request": "f8392e692c03faad701caaa14d96c3d4"
+      "request": "082123d0ad843a82d2845826aba68ad5"
      },
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "quantity_consumed": 0.333
      },
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "event_type": "item.consumed",
-     "idempotency_key": "mfg:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "idempotency_key": "mfg:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:issue:4a825b2936104bddbe4547878616fd8b:item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "metadata": {
-      "manufacturing_order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32"
+      "manufacturing_order_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1"
      },
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -4309,44 +5287,44 @@
         "debit": 33300000000000.04
        }
       ],
-      "memo": "Components issued to production run WO-27198733",
-      "record_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "memo": "Components issued to production run WO-32abf189",
+      "record_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "entity_id": "je:auto:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:issue:4a825b2936104bddbe4547878616fd8b",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "je:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:mfg.issue:6511b413990844cf9f46b0e415be5587:c",
+     "idempotency_key": "je:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:mfg.issue:4a825b2936104bddbe4547878616fd8b:c",
      "metadata": {
-      "order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "order_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
       "trigger": "mfg.order.issue"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "entity_id": "je:auto:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:issue:4a825b2936104bddbe4547878616fd8b",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "je:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:mfg.issue:6511b413990844cf9f46b0e415be5587:p",
+     "idempotency_key": "je:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:mfg.issue:4a825b2936104bddbe4547878616fd8b:p",
      "metadata": {
-      "order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "order_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
       "trigger": "mfg.order.issue"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
-      "issued_by": "d7fac5cd-ddbb-4542-b4f7-a010f07fd4eb",
+      "issued_by": "2d5e581d-6d76-49bd-8fd7-0d58d881487b",
       "items": [
        {
-        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "item_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
         "quantity": 0.333,
         "value": "33300000000000.04"
        }
@@ -4356,19 +5334,57 @@
       "value": "33300000000000.04",
       "wip_account_code": "1130-WIP"
      },
-     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "entity_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
      "entity_type": "mfg_order",
      "event_type": "mfg.order.issued",
-     "idempotency_key": "mfg:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "idempotency_key": "mfg:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:issue:4a825b2936104bddbe4547878616fd8b",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     }
    ],
    "projections": [
     {
-     "created_at": "2026-12-03T14:12:08.475859+00:00",
-     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "created_at": "2026-12-03T14:18:01.756383+00:00",
+     "entity_id": "je:auto:item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2:made-available:424",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.1
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 100000000000000.1,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:18:01.765950+00:00",
+     "version": 427
+    },
+    {
+     "created_at": "2026-12-03T14:18:01.817333+00:00",
+     "entity_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -4391,12 +5407,12 @@
       "status": "available",
       "tax_codes": []
      },
-     "updated_at": "2026-12-03T14:12:08.494883+00:00",
-     "version": 228
+     "updated_at": "2026-12-03T14:18:01.841023+00:00",
+     "version": 430
     },
     {
-     "created_at": "2026-12-03T14:12:08.392155+00:00",
-     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "created_at": "2026-12-03T14:18:01.701181+00:00",
+     "entity_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -4422,12 +5438,12 @@
       "status": "available",
       "tax_codes": []
      },
-     "updated_at": "2026-12-03T14:12:08.553736+00:00",
-     "version": 230
+     "updated_at": "2026-12-03T14:18:01.920845+00:00",
+     "version": 432
     },
     {
-     "created_at": "2026-12-03T14:12:08.575557+00:00",
-     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "created_at": "2026-12-03T14:18:01.950848+00:00",
+     "entity_id": "je:auto:mfg:32abf189-d883-4338-92e1-faa1dcc751c1:issue:4a825b2936104bddbe4547878616fd8b",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -4456,17 +5472,17 @@
         "debit": 33300000000000.04
        }
       ],
-      "memo": "Components issued to production run WO-27198733",
-      "record_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "memo": "Components issued to production run WO-32abf189",
+      "record_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T14:12:08.581197+00:00",
-     "version": 232
+     "updated_at": "2026-12-03T14:18:01.959211+00:00",
+     "version": 434
     },
     {
-     "created_at": "2026-12-03T14:12:08.520341+00:00",
-     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "created_at": "2026-12-03T14:18:01.876989+00:00",
+     "entity_id": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1",
      "entity_type": "mfg_order",
      "expires_at": null,
      "is_available": null,
@@ -4491,65 +5507,27 @@
        {
         "issued_qty": 0.333,
         "issued_value": "33300000000000.04",
-        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "item_id": "item:b0dd4124-ccc8-41e9-b2d1-2744a0e20af2",
         "quantity": 0.333
        }
       ],
       "is_in_production": true,
       "order_type": "assembly",
-      "output_item_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+      "output_item_id": "item:ae1c0ad0-56fd-486d-a358-8d80ca00d2c3",
       "received_lots": [],
       "received_qty": 0.0,
       "status": "in_progress",
       "wip_account_code": "1130-WIP",
       "wip_issued": "33300000000000.04"
      },
-     "updated_at": "2026-12-03T14:12:08.585221+00:00",
-     "version": 233
-    },
-    {
-     "created_at": "2026-12-03T14:12:08.425497+00:00",
-     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
-     "entity_type": "journal_entry",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "entity_type": "journal_entry",
-      "entries": [
-       {
-        "account": "1130-OB",
-        "account_roles": [
-         "inventory_opening"
-        ],
-        "credit": 0.0,
-        "debit": 100000000000000.1
-       },
-       {
-        "account": "3200",
-        "account_roles": [
-         "retained_earnings"
-        ],
-        "credit": 100000000000000.1,
-        "debit": 0.0
-       }
-      ],
-      "memo": "Opening stock made available",
-      "status": "posted",
-      "ts": "2026-12-04"
-     },
-     "updated_at": "2026-12-03T14:12:08.431201+00:00",
-     "version": 225
+     "updated_at": "2026-12-03T14:18:01.964149+00:00",
+     "version": 435
     }
    ],
    "runs": {
-    "open": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32"
+    "open": "mfg:32abf189-d883-4338-92e1-faa1dcc751c1"
    },
-   "user_id": "d7fac5cd-ddbb-4542-b4f7-a010f07fd4eb"
+   "user_id": "2d5e581d-6d76-49bd-8fd7-0d58d881487b"
   },
   "part_received": {
    "accounts": [
@@ -5109,7 +6087,7 @@
      "timezone": "Pacific/Kiritimati"
     }
    },
-   "company_id": "35c9d6eb-926c-4b15-abe2-be06ac5e70eb",
+   "company_id": "aedd4338-8554-4dfa-9972-1120e70d4bfc",
    "items": {},
    "ledger": [
     {
@@ -5126,7 +6104,7 @@
       "issue_date": "2026-12-04",
       "line_items": [
        {
-        "line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed",
+        "line_id": "4bedcc09-694c-4304-b85e-e167132b442c",
         "line_total": 30.0,
         "name": "Part",
         "quantity": 3.0,
@@ -5147,12 +6125,12 @@
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "event_type": "doc.created",
-     "idempotency_key": "16cbfbfe-d4e7-471a-9fff-db29f225060a",
+     "idempotency_key": "6eb25347-c54a-4cdc-af99-64967a3aa125",
      "metadata": {
       "request": "0db27601e57c166e69481f4d4a6ad7cee70516214236e09d567a6cb6954f9999"
      },
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -5160,10 +6138,10 @@
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "event_type": "doc.finalized",
-     "idempotency_key": "34c3c53d-09d1-44a9-a464-1ddc26007c9a",
+     "idempotency_key": "3cb8d323-6af5-47e4-9ead-601219a1ca17",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -5207,7 +6185,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -5223,7 +6201,7 @@
       "trigger": "doc.converted_to_bill"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -5239,25 +6217,25 @@
       "quantity": 1.0,
       "sku": "PART"
      },
-     "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
+     "entity_id": "item:57315c2e-763f-5a89-985c-24652fabae75",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "fd200211-00ea-4866-a526-e638cb89324e:line:0",
+     "idempotency_key": "3c3a2cb7-6341-49ef-818d-30d4f7526b2d:line:0",
      "metadata": {
       "source_doc": "doc:BILL-2612-0001"
      },
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "created_item_ids": [
-       "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76"
+       "item:57315c2e-763f-5a89-985c-24652fabae75"
       ],
       "location_id": "",
       "notes": null,
-      "received_by": "ac7fa9aa-68d8-4ef7-bc14-f05bc62d8654",
+      "received_by": "40bbe880-75fe-4ddb-b6b0-c48313003cec",
       "received_items": [
        {
         "condition": "good",
@@ -5266,14 +6244,14 @@
         "quantity_received": 1.0,
         "receive_as": "stock",
         "sku": "PART",
-        "source_line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed"
+        "source_line_id": "4bedcc09-694c-4304-b85e-e167132b442c"
        }
       ]
      },
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "event_type": "doc.received",
-     "idempotency_key": "fd200211-00ea-4866-a526-e638cb89324e",
+     "idempotency_key": "3c3a2cb7-6341-49ef-818d-30d4f7526b2d",
      "metadata": {
       "request": "a37dd6908e491b7e99eba45eaf517ea26ded335312c37b9329d06b8e8c3b585b",
       "result": {
@@ -5285,7 +6263,7 @@
       }
      },
      "source": "api",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
@@ -5312,37 +6290,37 @@
       "record_id": "doc:BILL-2612-0001",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:3c3a2cb7-6341-49ef-818d-30d4f7526b2d",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:fd200211-00ea-4866-a526-e638cb89324e:c",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:3c3a2cb7-6341-49ef-818d-30d4f7526b2d:c",
      "metadata": {
       "doc_id": "doc:BILL-2612-0001",
       "trigger": "doc.landed_capitalised"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:3c3a2cb7-6341-49ef-818d-30d4f7526b2d",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:fd200211-00ea-4866-a526-e638cb89324e:p",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:3c3a2cb7-6341-49ef-818d-30d4f7526b2d:p",
      "metadata": {
       "doc_id": "doc:BILL-2612-0001",
       "trigger": "doc.landed_capitalised"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T14:12:05.139587+00:00"
+     "ts": "2026-12-03T14:17:57.158756+00:00"
     }
    ],
    "projections": [
     {
-     "created_at": "2026-12-03T14:12:08.278870+00:00",
+     "created_at": "2026-12-03T14:18:01.311456+00:00",
      "entity_id": "je:auto:doc:BILL-2612-0001:bill",
      "entity_type": "journal_entry",
      "expires_at": null,
@@ -5385,12 +6363,12 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T14:12:08.284902+00:00",
-     "version": 215
+     "updated_at": "2026-12-03T14:18:01.320067+00:00",
+     "version": 409
     },
     {
-     "created_at": "2026-12-03T14:12:08.327933+00:00",
-     "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
+     "created_at": "2026-12-03T14:18:01.371224+00:00",
+     "entity_id": "item:57315c2e-763f-5a89-985c-24652fabae75",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -5416,11 +6394,11 @@
       "sku": "PART",
       "status": "available"
      },
-     "updated_at": "2026-12-03T14:12:08.327933+00:00",
-     "version": 216
+     "updated_at": "2026-12-03T14:18:01.371224+00:00",
+     "version": 410
     },
     {
-     "created_at": "2026-12-03T14:12:08.227226+00:00",
+     "created_at": "2026-12-03T14:18:01.256819+00:00",
      "entity_id": "doc:BILL-2612-0001",
      "entity_type": "doc",
      "expires_at": null,
@@ -5445,8 +6423,8 @@
       "issue_date": "2026-12-04",
       "line_items": [
        {
-        "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
-        "line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed",
+        "entity_id": "item:57315c2e-763f-5a89-985c-24652fabae75",
+        "line_id": "4bedcc09-694c-4304-b85e-e167132b442c",
         "line_total": 30.0,
         "name": "Part",
         "quantity": 3.0,
@@ -5459,7 +6437,7 @@
       "linked": [],
       "pre_receipt_status": "final",
       "received_item_ids": [
-       "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76"
+       "item:57315c2e-763f-5a89-985c-24652fabae75"
       ],
       "received_items": [
        {
@@ -5469,7 +6447,7 @@
         "quantity_received": 1.0,
         "receive_as": "stock",
         "sku": "PART",
-        "source_line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed"
+        "source_line_id": "4bedcc09-694c-4304-b85e-e167132b442c"
        }
       ],
       "ref_id": "BILL-2612-0001",
@@ -5481,12 +6459,12 @@
       "terms_text": "Goods must conform to agreed specifications.",
       "total": 100000000000030.1
      },
-     "updated_at": "2026-12-03T14:12:08.333930+00:00",
-     "version": 217
+     "updated_at": "2026-12-03T14:18:01.381075+00:00",
+     "version": 411
     },
     {
-     "created_at": "2026-12-03T14:12:08.344746+00:00",
-     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "created_at": "2026-12-03T14:18:01.397213+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:3c3a2cb7-6341-49ef-818d-30d4f7526b2d",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -5520,14 +6498,14 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T14:12:08.351702+00:00",
-     "version": 219
+     "updated_at": "2026-12-03T14:18:01.410266+00:00",
+     "version": 413
     }
    ],
    "runs": {
     "bill": "doc:BILL-2612-0001"
    },
-   "user_id": "ac7fa9aa-68d8-4ef7-bc14-f05bc62d8654"
+   "user_id": "40bbe880-75fe-4ddb-b6b0-c48313003cec"
   }
  }
 }

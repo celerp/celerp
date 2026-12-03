@@ -2204,25 +2204,46 @@ async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> d
     return _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), -1, settings)
 
 
+async def _held_of_charge(session, company_id, doc_id: str, settings: dict
+                          ) -> tuple[Projection | None, dict[str, dict[str, _Dec]]]:
+    """The bill's posted entry standing now (None before it is posted) and, per landed-cost
+    role, what each clearing account holds of its charge: what that entry parked less what
+    the bill's posted receipts drew, under whichever release they were posted. Before the
+    entry is posted, what the receipts drew (landed_clearing)."""
+    bill = await _posted_bill_entry(session, company_id, doc_id)
+    if bill is None:
+        return None, await landed_clearing(session, company_id, doc_id, settings)
+    held = _on_landed_roles([bill], 1, settings)
+    for role, drawn in _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), 1,
+                                        settings).items():
+        on_role = held.setdefault(role, {})
+        for code, v in drawn.items():
+            on_role[code] = money_total((on_role.get(code, _Dec(0)), v))
+    return bill, held
+
+
+async def landed_left(session, company_id, doc_id: str, allocation: dict[int, dict[str, _Dec]]) -> dict[str, _Dec]:
+    """Per kind of landed cost, what is left of a bill's charge to capitalise: what its standing
+    entry parked on clearing less what its posted receipts drew (_held_of_charge), the persisted
+    figures, never a share worked out again. Before the entry is posted, the charge is what
+    the bill allocates to its lines (``allocation``) less what its receipts drew."""
+    bill, held = await _held_of_charge(session, company_id, doc_id, await current_settings(session, company_id))
+    on = {kind: money_total(held.get(role.value, {}).values()) for kind, role in LANDED_ROLE_BY_KIND.items()}
+    if bill is not None:
+        return on
+    return {kind: money_total([*(kinds.get(kind) for kinds in allocation.values()), -on[kind]])
+            for kind in LANDED_ROLE_BY_KIND}
+
+
 async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amounts: dict[str, _Dec],
                           currency: str) -> list[dict]:
     """Each kind of landed cost in ``amounts`` drawn off the clearing account the bill parked
     it in. Once the bill is posted, a draw is weighed by what each of its clearing accounts
-    still holds of the bill's charge (what the bill parked less what its posted receipts
-    drew), and a draw beyond that is refused by name (landed.err_clearing_overdrawn): so
-    the receipt that takes the last of a charge empties each account exactly, however the
-    goods were split. A charge the bill has not recognized yet draws on the kind's current
-    clearing account."""
-    bill = await _posted_bill_entry(session, company_id, doc_id)
-    if bill is not None:
-        held = _on_landed_roles([bill], 1, settings)
-        for role, drawn in _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), 1,
-                                            settings).items():
-            on_role = held.setdefault(role, {})
-            for code, v in drawn.items():
-                on_role[code] = money_total((on_role.get(code, _Dec(0)), v))
-    else:
-        held = await landed_clearing(session, company_id, doc_id, settings)
+    still holds of the bill's charge (_held_of_charge), and a draw beyond that is refused by
+    name (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge
+    empties each account exactly, however the goods were split. A charge the bill has not
+    recognized yet draws on the kind's current clearing account."""
+    bill, held = await _held_of_charge(session, company_id, doc_id, settings)
     parked = {kind: {c: v for c, v in held.get(LANDED_ROLE_BY_KIND[kind].value, {}).items() if v > 0}
               for kind, amt in amounts.items() if amt}
     if bill is not None:

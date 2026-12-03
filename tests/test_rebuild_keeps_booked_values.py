@@ -34,8 +34,9 @@ async def _value(session, old, sku: str) -> Decimal:
     return Decimal(repr(row.state["cost_total"]))
 
 
-async def _upgraded(session):
-    old = await pre366.load(session, "booked", fixture=FIXTURE)
+async def _upgraded(session, company: str = "booked"):
+    """The released ``company`` stored as v2.10.0 left it, then started on this build."""
+    old = await pre366.load(session, company, fixture=FIXTURE)
     await pre366.last_started_on_older_release(session, "2.10.0", semantics=3)
     await pre366.start()
     return old
