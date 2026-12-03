@@ -563,7 +563,7 @@ async def test_a_field_that_does_not_convert_refuses_the_backup_as_damaged(clien
     r = await scan_upload(client, build.backup(17, tables), name="harbour.zip", source="odoo")
     assert r.status_code == 422, r.text[:300]
     assert in_language("en", r.json()["detail"]) == t("migration.err_odoo_dump_damaged", "en")
-    assert _books.cache_info().currsize == 0
+    assert _books.book is None
 
 
 def _read_columns(version: int) -> dict[str, list[tuple[str, list]]]:
@@ -1688,7 +1688,7 @@ def test_a_book_refused_as_too_large_is_not_kept(tmp_path, monkeypatch, step):
     files = _file(tmp_path, _backup(17))
     adapter._books.cache_clear()
     _adapter().source_expectations(files, FULL)
-    assert adapter._books.cache_info().currsize == 1
+    assert adapter._books.book is not None
 
     def exhausted(*_, **__):
         raise MemoryError
@@ -1697,7 +1697,7 @@ def test_a_book_refused_as_too_large_is_not_kept(tmp_path, monkeypatch, step):
     with pytest.raises(SourceRevisionError) as refused:
         _adapter().build_manifest(files, FULL)
     assert str(refused.value) == t("migration.err_odoo_backup_too_large", "en")
-    assert adapter._books.cache_info().currsize == 0, "the refused book is still held"
+    assert adapter._books.book is None, "the refused book is still held"
 
 
 class _Held:
@@ -2846,7 +2846,7 @@ def test_a_run_reads_the_dump_once_for_every_step(tmp_path, monkeypatch):
     assert adapter.read_attachment(files, FULL, "attachment:9") == b"Payment on delivery.\n"
     assert len(reads) == 1
     # A file kept in the database is held only when it is attached to a record Celerp holds.
-    refs = odoo._books(files[0].path, files[0].sha256, None).attachments
+    refs = odoo._books.book.attachments
     assert {k for k, r in refs.items() if r.stored is not None} == {"attachment:9"}
 
     # Each step builds on the book it shares as on one read afresh.

@@ -14,7 +14,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 
 from celerp.importers.adapters.base import (
@@ -65,12 +64,37 @@ OTHER_COMPANY_NOTE = "migration.odoo_other_company_note"
 _READING = threading.Lock()
 
 
-@lru_cache(maxsize=1)
-def _books(path: Path, sha256: str, company: str | None) -> OdooBook:
+class _KeptBook:
     """The books of one company of a backup, read from the dump once for every step of a run
-    (the scan, the manifest, the expectations and each file the import fetches)."""
-    with Backup(path) as backup:
-        return read_odoo(backup, company)
+    (the scan, the manifest, the expectations and each file the import fetches). Each step opens
+    the backup once and reads through that one Backup, so the step holds one budget: the step that
+    reads the book charges it as it is read, and a later step charges the kept book's held total
+    before it reads anything more, as the book is held in memory throughout it."""
+
+    def __init__(self) -> None:
+        self.kept: tuple[tuple[Path, str, str | None], OdooBook] | None = None  # swapped whole, never in part
+
+    @property
+    def book(self) -> OdooBook | None:
+        return None if self.kept is None else self.kept[1]
+
+    def __call__(self, backup: Backup, key: tuple[Path, str, str | None]) -> OdooBook:
+        kept = self.kept
+        if kept is not None and kept[0] == key:
+            backup.holding.hold(kept[1].held)
+            return kept[1]
+        self.cache_clear()
+        before = backup.holding.held
+        book = read_odoo(backup, key[2])
+        book.held = backup.holding.held - before
+        self.kept = (key, book)
+        return book
+
+    def cache_clear(self) -> None:
+        self.kept = None
+
+
+_books = _KeptBook()
 
 
 @contextmanager
@@ -81,7 +105,7 @@ def _opened(artifacts: ArtifactSet, decisions: MigrationDecisions) -> Iterator[t
     artifact = single(artifacts, NOT_BACKUP)
     try:
         with Backup(artifact.path) as backup:
-            yield _books(artifact.path, artifact.sha256, decisions.mappings.get(COMPANY_QUESTION)), backup
+            yield _books(backup, (artifact.path, artifact.sha256, decisions.mappings.get(COMPANY_QUESTION))), backup
     except MemoryError as exc:
         freed(exc)
     else:

@@ -409,6 +409,7 @@ def _one_read_readers(tmp_path):
     from fixtures.express import build as express
     from fixtures.qbo_export import build as qbo
 
+    from celerp.importers.adapters.odoo import adapter as odoo_adapter
     from celerp.importers.adapters.odoo.book import read_odoo
     from celerp.importers.adapters.odoo.dump import Backup
 
@@ -425,13 +426,26 @@ def _one_read_readers(tmp_path):
     readers = {name: ([(file, data)], read) for name, (data, file, read) in _readers().items()}
     readers["exports"] = (readers["exports"][0], export_set)
     readers["odoo"] = (readers["odoo"][0], odoo)
+
+    def odoo_run(path):
+        """A run's first step on a backup: its book read and its files screened."""
+        odoo_adapter._books.cache_clear()
+        odoo_adapter.OdooAdapter().inspect([artifact(path)])
+
+    def odoo_later_step(path):
+        """A later step of the run, on the book kept from the first."""
+        odoo_adapter.OdooAdapter().inspect([artifact(path)])
+
+    readers["odoo run"] = (readers["odoo"][0], odoo_run)
+    readers["odoo later step"] = (readers["odoo"][0], odoo_later_step)
     readers["export files"] = (list(qbo.files().items()), export_set)
     readers["express backup"] = ([("SIAMPAPER.bak", express.backup())],
                                  lambda p: ExpressAdapter().read_tables(artifact(p)))
     return readers
 
 
-@pytest.mark.parametrize("reader", ["exports", "express", "sage50", "odoo", "export files", "express backup"])
+@pytest.mark.parametrize("reader", ["exports", "express", "sage50", "odoo", "export files", "express backup",
+                                    "odoo run", "odoo later step"])
 def test_one_read_charges_everything_it_holds_to_one_holding(tmp_path, monkeypatch, reader):
     """Everything one read of an upload holds (the file's bytes, every file it unpacks and every
     row it decodes, across all the files of the upload) is charged to the read's one Holding, so

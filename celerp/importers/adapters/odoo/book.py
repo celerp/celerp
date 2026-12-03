@@ -221,6 +221,7 @@ class OdooBook:
     lots: int = 0                               # lots and serial numbers with stock carried
     companies: tuple[str, ...] = ()             # every company with books, when there are several
     other_entries: int = 0                      # entries of the companies not imported
+    held: int = 0                               # what reading it charged to the backup's Holding
 
 
 def _dec(value: str | None) -> Decimal:
