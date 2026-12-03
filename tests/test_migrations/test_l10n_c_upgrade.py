@@ -68,9 +68,10 @@ def _assert_converted(sequences: dict, monkeypatch) -> None:
 
 def test_counter_conversion_from_old_shape(monkeypatch):
     from celerp.services import counter_upgrade
+    from celerp_docs.sequences import convert_counters
 
-    converted = counter_upgrade.convert_counters(OLD)
-    assert counter_upgrade.convert_counters(converted) == converted
+    converted = convert_counters(OLD, date(2026, 11, 20))
+    assert convert_counters(converted, date(2026, 11, 20)) == converted
     assert OLD["invoice"]["next"] == 42  # the input is not changed in place
     _assert_converted(converted, monkeypatch)
 
@@ -126,3 +127,18 @@ def test_upgrade_from_released_heads_sql_ascii_utf8(monkeypatch, encoding, start
                     assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
         finally:
             engine.dispose()
+
+
+def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade():
+    """Going back a release, each counter continues from its latest period; a branch series,
+    authority range or financial-year pattern has no old shape and refuses the downgrade."""
+    from celerp_docs.sequences import _old_release_cannot_number, convert_counters, restore_counters
+
+    restored = restore_counters(convert_counters(OLD, date(2026, 11, 20)))
+    assert {k: restored["invoice"][k] for k in ("next", "year", "month")} == {"next": 42, "year": 2026, "month": 11}
+    assert restored["quotation"]["next"] == 7 and "year" not in restored["quotation"]
+    assert restored["bill"]["next"] == 9 and "period_counters" not in restored["bill"]
+    assert not _old_release_cannot_number(convert_counters(OLD, date(2026, 11, 20)))
+    for extra in ({"branch_series": {"b1": "{PREFIX}-B1-{####}"}}, {"authority_range": {"invoice": {"to": 9}}},
+                  {"pattern": "{PREFIX}-{FY}-{####}"}):
+        assert _old_release_cannot_number({"invoice": {**OLD["invoice"], **extra}})

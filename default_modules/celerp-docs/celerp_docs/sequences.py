@@ -146,6 +146,117 @@ def _period(pattern: str, on: _Day) -> str:
     return "/".join(parts) or "*"
 
 
+def _calendar_period(pattern: str, day: date) -> str:
+    """The period key of ``day`` under a pattern without financial-year tokens, the only kind
+    a counter could hold before financial-year numbering."""
+    return _period(pattern, _Day(day, None))
+
+
+# ── Counters from before per-period counting (celerp.services.counter_upgrade) ──
+# A counter used to keep one ``next`` with the ``year``, ``month`` and ``day`` it last numbered
+# on; now ``period_counters`` {period key: next}. A counter that never numbered keeps its saved
+# next number in the period of the upgrade day. Going back a release restores the old shape from
+# the latest period; branch series, authority ranges and financial-year patterns have none.
+
+_OLD_KEYS = frozenset({"next", "year", "month", "day"})
+
+
+def _last_day(counter: dict) -> date | None:
+    try:
+        year = int(counter.get("year") or 0)
+        return date(year, int(counter.get("month") or 1), int(counter.get("day") or 1)) if year else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _next(counter: dict) -> int | None:
+    try:
+        number = int(counter.get("next"))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def convert_counters(sequences: dict, today: date) -> dict:
+    """``sequences`` with every old-shape counter in the per-period shape; ``today`` is the
+    upgrade day (the company's business day) for a counter that never numbered. The input is
+    not changed."""
+    out = {}
+    for name, counter in sequences.items():
+        if not isinstance(counter, dict) or "period_counters" in counter or not _OLD_KEYS & set(counter):
+            out[name] = counter
+            continue
+        converted = {k: v for k, v in counter.items() if k not in _OLD_KEYS}
+        number = _next(counter)
+        key = _calendar_period(str(counter.get("pattern") or DEFAULT_PATTERN),
+                              _last_day(counter) or today)
+        converted["period_counters"] = {key: number} if number else {}
+        out[name] = converted
+    return out
+
+
+def _old_release_cannot_number(sequences: dict) -> bool:
+    """Whether any counter uses numbering an older release cannot read."""
+    for name, counter in sequences.items():
+        if not isinstance(counter, dict):
+            continue
+        patterns = [str(counter.get("pattern") or ""), *map(str, (counter.get("branch_series") or {}).values())]
+        if "@" in name or counter.get("branch_series") or counter.get("authority_range") \
+                or any(token in pattern for token in _FY_TOKENS for pattern in patterns):
+            return True
+    return False
+
+
+def restore_counters(sequences: dict) -> dict:
+    """``sequences`` with every per-period counter back in the old shape: the next number of its
+    latest period with that period's year, month and day. The input is not changed."""
+    out = {}
+    for name, counter in sequences.items():
+        if not isinstance(counter, dict) or "period_counters" not in counter:
+            out[name] = counter
+            continue
+        restored = {k: v for k, v in counter.items() if k != "period_counters"}
+        periods = counter.get("period_counters") or {}
+        if periods:
+            key = max(periods)
+            restored["next"] = periods[key]
+            parts = [int(part) for part in key.split("/")] if key != "*" else []
+            if parts:
+                restored.update(year=parts[0], month=parts[1] if len(parts) > 1 else 1,
+                                day=parts[2] if len(parts) > 2 else 1)
+        out[name] = restored
+    return out
+
+
+def convert_stored_counters(company, today: date) -> int:
+    """Convert ``company``'s stored counters (any object with ``settings``) in place through
+    _store and return how many changed."""
+    stored = dict((company.settings or {}).get("sequences") or {})
+    converted = convert_counters(stored, today)
+    changed = {name: c for name, c in converted.items() if c is not stored[name]}
+    if changed:
+        _store(company, changed)
+    return len(changed)
+
+
+def cannot_go_back(company) -> bool:
+    """Whether ``company``'s counters use numbering an older release cannot read."""
+    return _old_release_cannot_number(dict((company.settings or {}).get("sequences") or {}))
+
+
+def restore_stored_counters(company) -> int | None:
+    """Turn ``company``'s counters back into the old shape through _store and return how many
+    changed, or None when they use numbering an older release cannot read (nothing written)."""
+    if cannot_go_back(company):
+        return None
+    stored = dict((company.settings or {}).get("sequences") or {})
+    restored = restore_counters(stored)
+    changed = {name: c for name, c in restored.items() if c is not stored[name]}
+    if changed:
+        _store(company, changed)
+    return len(changed)
+
+
 # The tokens Celerp fills in a numbering pattern, besides the sequence token ({#}, {##}, ...).
 _PATTERN_TOKENS = frozenset({"PREFIX", "YYYY", "YY", "FYYY", "FY", "MM", "DD"})
 
