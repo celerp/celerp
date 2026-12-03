@@ -60,6 +60,22 @@ def create_access_token(
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm), token_jti
 
 
+# How long a login with no company may start uploading a company backup after signing in.
+UPLOAD_TICKET_SECONDS = 3600
+
+
+def create_upload_ticket(subject: str) -> str:
+    """Return a short-lived proof that *subject*, a login with no company, signed in just
+    now: the company backup upload checks it before it reads a byte of the body."""
+    payload = {
+        "auth_ver": AUTH_TOKEN_VERSION,
+        "type": "upload",
+        "sub": subject,
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_TICKET_SECONDS),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
 def create_refresh_token(subject: str, company_id: str, *, snonce: str) -> str:
     """Return an encoded v2 refresh token bound to the per-user *snonce*.
 

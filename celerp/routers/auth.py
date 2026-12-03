@@ -46,6 +46,7 @@ from celerp.services.auth import (
     password_attempts,
     password_needs_rehash,
     request_caller,
+    upload_ticket_subject,
     validate_access_token,
     validate_password,
 )
@@ -192,6 +193,22 @@ async def authenticate(session: AsyncSession, email: str, password: str, caller:
 async def companyless_login(session: AsyncSession, email: str, password: str, caller: str) -> User:
     """The login these credentials belong to, when it has no company left; 409 otherwise."""
     user = await authenticate(session, email, password, caller)
+    if await first_usable_company_link(session, user.id) is not None:
+        raise HTTPException(status_code=409, detail=t(HAS_COMPANY))
+    return user
+
+
+async def companyless_ticket(session: AsyncSession, ticket: str | None) -> User:
+    """The login an upload ticket was given to (companyless_login, then
+    credentials.create_upload_ticket), when it is active and still has no company; 401
+    for a missing, made-up or expired ticket, 409 once the login has a company."""
+    subject = upload_ticket_subject(ticket)
+    try:
+        user = await session.get(User, uuid.UUID(subject)) if subject else None
+    except ValueError:
+        user = None
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail=t("auth.session_expired_signin"))
     if await first_usable_company_link(session, user.id) is not None:
         raise HTTPException(status_code=409, detail=t(HAS_COMPANY))
     return user

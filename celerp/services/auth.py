@@ -264,6 +264,18 @@ def decode_access_token(token: str) -> dict:
     return claims
 
 
+def upload_ticket_subject(ticket: str | None) -> str | None:
+    """The login an upload ticket (credentials.create_upload_ticket) was given to, or None
+    when it is missing, made up, expired or another kind of token."""
+    try:
+        claims = jwt.decode(ticket or "", settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    except JWTError:
+        return None
+    if claims.get("auth_ver") != AUTH_TOKEN_VERSION or claims.get("type") != "upload":
+        return None
+    return claims.get("sub") or None
+
+
 def get_token_claims(token: str) -> dict | None:
     """Decode a v2 access token and return its claims, or None if invalid.
 

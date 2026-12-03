@@ -199,9 +199,10 @@ async def test_document_file_upload_reuses_canonical_file_limit():
 
 # ── An upload is refused before its body is taken ─────────────────────────────
 
-async def _declared_upload(app, path: str, *, headers: dict | None = None, chunks: int = 64):
-    """POST a multipart upload declaring a 2 GB body; return (response, body chunks the
-    server pulled before it answered)."""
+async def _declared_upload(app, path: str, *, headers: dict | None = None, chunks: int = 64,
+                           declared: int = 2_000_000_000):
+    """POST a multipart upload declaring a body of *declared* bytes (2 GB by default);
+    return (response, body chunks the server pulled before it answered)."""
     import httpx
     pulled = {"n": 0}
 
@@ -213,7 +214,7 @@ async def _declared_upload(app, path: str, *, headers: dict | None = None, chunk
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         r = await c.post(path, content=body(), headers={
-            "content-type": "multipart/form-data; boundary=XB", "content-length": "2000000000", **(headers or {})})
+            "content-type": "multipart/form-data; boundary=XB", "content-length": str(declared), **(headers or {})})
     return r, pulled["n"]
 
 
@@ -286,22 +287,57 @@ async def test_the_ui_bulk_attach_page_knows_its_sender_before_it_reads_the_uplo
     forward.assert_not_called()
 
 
-def test_every_ui_page_over_the_one_limit_checks_its_sender_before_the_body():
-    """Every UI route the body limit lifts or raises names the check it runs on its caller
-    (ui.security.upload_sender), which MaxBodySizeMiddleware runs before the body is read;
-    the page's own code runs only after the whole form is parsed."""
+def _over_the_one_limit(app) -> list[str]:
+    """Every POST route of *app* whose body limit is lifted or raised, as a request path."""
     import re
+    from celerp.ai.tools import _api_routes
     from celerp.middleware import MAX_BODY_BYTES, body_limit
-    from ui.app import app
-    from ui.security import upload_sender_of
-    over = []
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        if "POST" not in (getattr(route, "methods", None) or ()):
+    from celerp.main import app as api_app
+    routes = ([(path, methods) for path, methods, _ in _api_routes(app)] if app is api_app else
+              [(getattr(r, "path", ""), getattr(r, "methods", None) or ()) for r in app.routes])
+    paths = []
+    for path, methods in routes:
+        if "POST" not in methods:
             continue
         sample = re.sub(r"\{[^}]+\}", "x", path)
         limit = body_limit(sample)
         if limit is None or limit > MAX_BODY_BYTES:
-            over.append(path)
-            assert upload_sender_of(sample) is not None, path
-    assert "/settings/bulk-attach" in over and "/docs/{entity_id}/files" in over, over
+            paths.append(sample)
+    return paths
+
+
+@pytest.mark.asyncio
+async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_read(client):
+    """Every route, API or UI, that takes more than the one body limit answers a caller
+    who has not signed in, or signs in with a made-up session, before it asks for a byte
+    of the body (``Expect: 100-continue``: the server asks only when the app reads)."""
+    from unittest.mock import patch
+    from httpx import ASGITransport, AsyncClient
+    from celerp.main import app as api_app
+    from celerp.middleware import MAX_BODY_BYTES
+    from test_helpers import authed_cookies
+    from ui.app import app as ui_app
+    from ui.routes.company_backup import UPLOAD_COOKIE
+    await client.post("/auth/register", json={"company_name": "SetUpCo", "email": "s@test.example",
+                                              "name": "Owner", "password": "pwvalid1"})
+
+    def _bridged(tok=None, *, timeout=10.0, follow_redirects=True, bulk=False, headers=None):
+        merged = {**(headers or {}), **({"Authorization": f"Bearer {tok}"} if tok is not None else {})}
+        return AsyncClient(transport=ASGITransport(app=api_app), base_url="http://test",
+                           headers=merged, timeout=timeout, follow_redirects=follow_redirects)
+
+    made_up = authed_cookies("owner")["celerp_token"]
+    callers = {api_app: ({}, {"authorization": f"Bearer {made_up}", "x-upload-ticket": made_up}),
+               ui_app: ({}, {"cookie": f"celerp_token={made_up}; {UPLOAD_COOKIE}={made_up}"})}
+    read = []
+    with patch("ui.api_client._local_client", _bridged):
+        for app, headers in callers.items():
+            paths = _over_the_one_limit(app)
+            assert len(paths) >= 8, paths
+            for path in paths:
+                for caller in headers:
+                    r, pulled = await _declared_upload(app, path, declared=MAX_BODY_BYTES + 1,
+                                                       headers={"expect": "100-continue", **caller})
+                    if pulled:
+                        read.append((path, sorted(caller), r.status_code))
+    assert read == [], "\n".join(map(str, read))
