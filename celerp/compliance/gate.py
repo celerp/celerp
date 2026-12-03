@@ -152,13 +152,29 @@ async def candidate_evidence(session, module: str, folder: Path, version: str) -
     from celerp.compliance import records
 
     pinned = await records.approvals(session, module)
-    if not pinned or all(records.has_evidence(await records.rows(session, c, module), version) for c in pinned):
+    checked = [records.has_evidence(await records.rows(session, c, module), version) for c in pinned]
+    if all(checked):
         return
     try:
         answers, _ = _answers(await asyncio.to_thread(run_fixtures, [folder]))
     except Exception as exc:
         answers = {module: exc}
     await evaluate(session, {module: answers.get(module, RuntimeError("no fixtures"))}, {module: version})
+
+
+async def install(session, install_fn, *args, **kwargs) -> dict:
+    """Run a module importer ``install_fn`` with the pinned-module set read just before, so a
+    newer version of a module an approval names is stored as a candidate; such a candidate is
+    then checked against every approved taxpayer and the evidence committed."""
+    from celerp.compliance import records
+    from celerp.modules import importer
+
+    await records.refresh_pins(session)
+    info = await asyncio.to_thread(install_fn, *args, **kwargs)
+    if info.get("activated") is False:
+        await candidate_evidence(session, info["name"], importer.candidates_dir() / info["name"], info["version"])
+        await session.commit()
+    return info
 
 
 def _installed_folders() -> list[Path]:

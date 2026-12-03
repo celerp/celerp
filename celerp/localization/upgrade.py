@@ -21,11 +21,10 @@ server, so it works on SQL_ASCII and UTF8 databases alike.
 from __future__ import annotations
 
 import hashlib
-import json
 
 import sqlalchemy as sa
 
-from celerp.json_text import dump_existing_json
+from celerp.json_text import dump_existing_json, dump_json
 from celerp.migrations._json_compat import decode_json_value
 from celerp.services.doc_balance import payment_balances
 
@@ -188,7 +187,7 @@ def _write_event(conn, company_id, entity_id: str, entity_type: str, event_type:
         "ON CONFLICT (company_id, idempotency_key) DO NOTHING"),
         {"c": str(company_id), "e": entity_id, "t": entity_type, "ev": event_type,
          "d": dump_existing_json({"fields_changed": fields}), "s": SOURCE, "k": key or f"tax-upgrade:{entity_id}",
-         "m": json.dumps({"reason": "tax_upgrade"})})
+         "m": dump_json({"reason": "tax_upgrade"})})
     conn.execute(sa.text(
         "UPDATE projections SET state = CAST(:s AS json), version = version + 1, updated_at = now() "
         "WHERE company_id = CAST(:c AS uuid) AND entity_id = :e"),

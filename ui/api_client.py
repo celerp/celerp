@@ -1432,6 +1432,24 @@ async def compliance_branch_save(token: str, body: dict, branch_id: str | None =
         return _raise(await c.post("/compliance/branches", json=body)).json()
 
 
+async def compliance_records(token: str) -> list[dict]:
+    """GET /compliance/records: the approval trail, newest first."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/records")).json()
+
+
+async def compliance_approval(token: str) -> dict:
+    """GET /compliance/approval: the module, approved and waiting versions, and its submissions."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/approval")).json()
+
+
+async def compliance_record_add(token: str, body: dict) -> dict:
+    """POST /compliance/records: an approval, classification, submission or authorization."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/compliance/records", json=body)).json()
+
+
 def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
     return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
 

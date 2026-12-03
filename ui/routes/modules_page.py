@@ -150,6 +150,18 @@ def _restart_badge(lang: str, owner: bool) -> FT:
 
 # ── tabs chrome ────────────────────────────────────────────────────────────────
 
+def _candidate_note(candidate: dict | None, lang: str) -> FT | str:
+    """A newer version stored until every approved taxpayer authorizes it: the version, the
+    taxpayers still to authorize it, and the way to the approval page."""
+    if not candidate:
+        return ""
+    names = ", ".join(candidate["waiting"])
+    return Div(Span(t("modules.candidate_waiting", lang), cls="badge badge--warning"),
+               Div(f"v{candidate['version']}" + (f" - {t('modules.candidate_names', lang, names=names)}" if names else ""),
+                   cls="text-muted small"),
+               A(t("page.tax_compliance_approval", lang), href="/settings/tax-compliance/approval", cls="small"))
+
+
 def _tabs(active: str, lang: str) -> FT:
     # The marketplace tab carries a shield badge on the left: its listings are
     # vetted (official and verified only), so the same trust mark used on the
@@ -342,7 +354,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
                    cls="module-name-cell"),
                data_filter_value=label, cls="module-cell"),
             _deps_cell(m, name_to_label),
-            Td(f"v{version}" if version and version != "unknown" else "--"),
+            Td(f"v{version}" if version and version != "unknown" else "--", _candidate_note(m.get("candidate"), lang)),
             Td(author or "--"),
             Td(*status_parts, data_filter_value=status_filter),
             Td(*action_parts, _turn_off_items(m.get("turn_off") if enabled else None, lang)),

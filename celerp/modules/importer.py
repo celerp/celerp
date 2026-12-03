@@ -643,7 +643,10 @@ def _version_of(path: Path) -> str:
 
 
 def _is_newer(manifest: dict, installed: Path) -> bool:
-    return _version_tuple(str(manifest.get("version", ""))) > _version_tuple(_version_of(installed))
+    """Whether ``manifest`` is a newer version of the module installed at ``installed``; a
+    folder with no readable version (one copied in by hand) is never replaced."""
+    current = _version_of(installed)
+    return bool(current) and _version_tuple(str(manifest.get("version", ""))) > _version_tuple(current)
 
 
 def candidates() -> dict[str, str]:

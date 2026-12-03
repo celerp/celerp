@@ -2386,7 +2386,14 @@ async def list_modules(
     from celerp.services.turn_off_preflight import outstanding
     if not role_has_permission(settings_dict, role, "manage_company_settings"):
         return modules
+    # A newer version stored until every approved taxpayer authorizes it, with the names of
+    # those who have not yet.
+    from celerp.compliance import records
+    from celerp.modules import importer
+    waiting = await asyncio.to_thread(importer.candidates)
     for m in modules:
+        if version := waiting.get(m["name"]):
+            m["candidate"] = {"version": version, "waiting": await records.waiting(session, m["name"], version)}
         if m["enabled"]:
             try:
                 m["turn_off"] = await outstanding(session, company_id, m["name"])
@@ -2663,6 +2670,7 @@ async def import_module_upload(
     request: Request,
     file: UploadFile = File(...),
     source: str = Form("sideloaded"),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Install a module package from an uploaded .zip archive. Installation owner only.
 
@@ -2674,7 +2682,7 @@ async def import_module_upload(
     `source` records provenance in the module's sidecar (defaults to a plain
     sideload); the community-import surface passes "community".
     """
-    import asyncio
+    from celerp.compliance import gate
     from celerp.modules.importer import (
         MAX_ARCHIVE_BYTES, ModuleImportError, install_from_zip,
     )
@@ -2691,25 +2699,25 @@ async def import_module_upload(
     if len(data) > MAX_ARCHIVE_BYTES:
         raise HTTPException(status_code=413, detail=t("module_import.too_large"))
     try:
-        info = await asyncio.to_thread(install_from_zip, data, source=source)
+        info = await gate.install(session, install_from_zip, data, source=source)
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))
     return {"ok": True, **info}
 
 
 @router.post("/me/modules/import-path", dependencies=[Depends(require_install_owner)], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/modules"}, summary="Add a module from a folder on this computer; it stays off until turned on.")
-async def import_module_from_path(body: _ImportPathBody) -> dict:
+async def import_module_from_path(body: _ImportPathBody, session: AsyncSession = Depends(get_session)) -> dict:
     """Install a module from a local folder path (desktop folder picker). Installation owner only.
 
     The API runs on the user's own machine in desktop mode, so a path is the
     natural handoff from the native folder picker. Same importer core as the
     zip upload.
     """
-    import asyncio
+    from celerp.compliance import gate
     from celerp.modules.importer import ModuleImportError, install_from_folder
 
     try:
-        info = await asyncio.to_thread(install_from_folder, body.path)
+        info = await gate.install(session, install_from_folder, body.path)
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))
     return {"ok": True, **info}
@@ -2886,7 +2894,7 @@ async def marketplace_download(body: _MarketplaceDownloadBody) -> dict:
 
 
 @router.post("/me/modules/marketplace-install", dependencies=[Depends(require_install_owner)], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/modules"}, summary="Add a downloaded marketplace module; it stays off until turned on.")
-async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
+async def marketplace_install(body: _MarketplaceInstallBody, session: AsyncSession = Depends(get_session)) -> dict:
     """Install a staged marketplace module through the shared importer. Installation owner only.
 
     Takes the reference Download returned, rereads that stage and installs its
@@ -2899,6 +2907,7 @@ async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
     """
     import asyncio
 
+    from celerp.compliance import gate
     from celerp.modules import marketplace_stage
     from celerp.modules.importer import ModuleImportError, install_from_zip
 
@@ -2909,8 +2918,8 @@ async def marketplace_install(body: _MarketplaceInstallBody) -> dict:
     except marketplace_stage.StageGone:
         raise HTTPException(status_code=410, detail=t("module_import.stage_expired"))
     try:
-        info = await asyncio.to_thread(
-            install_from_zip, stage.data, official=stage.is_official, premium=stage.is_paid,
+        info = await gate.install(
+            session, install_from_zip, stage.data, official=stage.is_official, premium=stage.is_paid,
             source="marketplace", expected=(stage.slug, stage.version))
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc))

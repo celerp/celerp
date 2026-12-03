@@ -3,7 +3,9 @@
 """Settings > Tax compliance: the company's tax authority obligation with its branches and
 permits, each value click-to-edit; and Credentials: the certificates and keys the compliance
 module uses with its tax authority, listed by label and fingerprint only, with Add, Replace and
-Delete. Every row and refusal comes from the API (celerp/routers/tax_compliance.py)."""
+Delete; and Approval: the compliance module version the tax authority approved, newest record
+first, with the classification, submissions and authorization that let a newer version run. Every
+row and refusal comes from the API (celerp/routers/tax_compliance.py)."""
 from __future__ import annotations
 
 from fasthtml.common import *
@@ -23,6 +25,8 @@ from ui.i18n import t
 
 SETTINGS = "/settings/tax-compliance"
 CREDENTIALS = SETTINGS + "/credentials"
+APPROVAL = SETTINGS + "/approval"
+_APPROVAL = "approval-section"
 _SECTION = "credentials-section"
 _OBLIGATION = "obligation-section"
 # Click-to-edit values: the obligation's, and each branch's (its permit's but the point of sale).
@@ -30,6 +34,9 @@ _OBLIGATION_FIELDS = {"module": "th.module", "from": "th.valid_from", "to": "th.
 _BRANCH_FIELDS = {"pos": "compliance.th_pos", "reference": "compliance.th_permit",
                   "scope": "compliance.th_permit_scope", "from": "th.valid_from", "to": "th.valid_to"}
 _DAYS = ("from", "to")
+# The values a classification and a submission state take (celerp.compliance.records).
+_CLASSIFICATIONS = ("non_material", "reapproved")
+_STATES = ("required", "filed", "approved", "not_required")
 
 
 def _error(e: APIError) -> FT:
@@ -83,6 +90,66 @@ def _section(rows: list[dict]) -> FT:
         body = Div(_add_form(modules), Div(Table(Thead(head), Tbody(*[_row(r) for r in rows]), cls="data-table"),
                                            cls="table-scroll-wrap"))
     return Div(body, id=_SECTION)
+
+
+def _record_form(kind: str, summary: str, *fields, primary: bool = False) -> FT:
+    """A Details form posting one ``kind`` record; the trail re-renders in place."""
+    return Details(Summary(summary, cls="btn btn--primary" if primary else "btn btn--secondary"), Form(
+        Input(type="hidden", name="kind", value=kind), *fields,
+        Button(t("btn.save"), type="submit", cls="btn btn--primary"),
+        hx_post=safe_url(APPROVAL), hx_target=f"#{_APPROVAL}", hx_swap="outerHTML", cls="form-stack"),
+        id=f"record-{kind}")
+
+
+def _reference(required: bool) -> FT:
+    return Label(t("compliance.th_reference"), Input(type="text", name="reference", maxlength="100",
+                                                     required=required, cls="form-input"))
+
+
+def _record_forms(state: dict) -> list:
+    """Classification, submission and authorization of the approved or the waiting version."""
+    versions = [v for v in (state.get("candidate"), state.get("approved")) if v]
+    if not versions:
+        return []
+    version = Label(t("th.version"), searchable_select("module_version", versions, value=versions[0]))
+    forms = [_record_form("classification", t("compliance.classify"), version, Label(
+        t("compliance.th_classification"),
+        searchable_select("classification", [(c, t(f"compliance.classification_{c}")) for c in _CLASSIFICATIONS])),
+        _reference(False))]
+    if state.get("submission_kinds"):
+        forms.append(_record_form("submission", t("compliance.submission_record"), version, Label(
+            t("compliance.th_submission"),
+            searchable_select("key", [(k["key"], k["label"]) for k in state["submission_kinds"]])),
+            Label(t("th.status"), searchable_select("state", [(x, t(f"compliance.state_{x}")) for x in _STATES]))))
+    forms.append(_record_form("authorization", t("compliance.authorize"), version, _reference(True)))
+    return forms
+
+
+def _record_details(row: dict) -> str:
+    body = row["body"]
+    if row["kind"] == "classification":
+        return t(f"compliance.classification_{body['classification']}")
+    if row["kind"] == "submission":
+        return f"{body['key']}: {t('compliance.state_' + body['state'])}"
+    return EMPTY
+
+
+def _approval_section(rows: list[dict], state: dict) -> FT:
+    """The approval trail newest first, with Register approved baseline and the record forms;
+    the module's failure to list its submissions is said, not hidden."""
+    register = _record_form("approval", t("compliance.approval_register"), _reference(True), primary=True)
+    notice = (P(t("compliance.err_submissions_unreadable", module=state["module"]), cls="error-banner")
+              if state.get("submissions_unreadable") else "")
+    if not rows:
+        return Div(notice, empty_state_cta(t("compliance.approval_empty"), hint=t("compliance.approval_summary"),
+                                           more=(register,)), id=_APPROVAL)
+    head = Tr(*[Th(t(k)) for k in ("th.date", "compliance.th_record", "th.version", "th.details",
+                                   "compliance.th_reference")])
+    body = [Tr(Td(format_value(r["created_at"], "date")), Td(t(f"compliance.kind_{r['kind']}")),
+               Td(r["module_version"] or EMPTY), Td(_record_details(r)), Td(r.get("reference") or EMPTY),
+               cls="data-row") for r in rows]
+    return Div(notice, Div(register, *_record_forms(state), cls="toolbar"),
+               Div(Table(Thead(head), Tbody(*body), cls="data-table"), cls="table-scroll-wrap"), id=_APPROVAL)
 
 
 def _cell_url(branch_id: str | None, field: str) -> str:
@@ -319,3 +386,39 @@ def setup_routes(app):
     @app.post(CREDENTIALS + "/{handle}/delete")
     async def compliance_credential_delete(request: Request, handle: str):
         return await _after(request, lambda token: api.compliance_credential_delete(token, handle))
+
+    async def _approval_content(token: str) -> FT:
+        return _approval_section(await api.compliance_records(token), await api.compliance_approval(token))
+
+    @app.get(APPROVAL)
+    async def compliance_approval_page(request: Request):
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        try:
+            content = await _approval_content(token)
+        except APIError as e:
+            content = _error(e)
+        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS),
+                              (t("page.tax_compliance_approval"), None)])
+        return await base_shell(crumbs, list_page_header(t("page.tax_compliance_approval"),
+                                                         summary=t("compliance.approval_summary")),
+                                content, title=page_title("page.tax_compliance_approval"),
+                                nav_active="settings", request=request)
+
+    @app.post(APPROVAL)
+    async def compliance_record_add(request: Request):
+        form = await request.form()
+        token = _token(request)
+        kind = form.get("kind") or ""
+        body = {"kind": kind, "reference": form.get("reference") or None}
+        if kind != "approval":
+            body["module_version"] = form.get("module_version") or ""
+            body["body"] = ({"classification": form.get("classification") or ""} if kind == "classification" else
+                            {"key": form.get("key") or "", "state": form.get("state") or ""}
+                            if kind == "submission" else {})
+        try:
+            await api.compliance_record_add(token, body)
+            return await _approval_content(token)
+        except APIError as e:
+            return api.refusal_response(e)

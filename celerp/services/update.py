@@ -823,7 +823,9 @@ async def _with_session(db_url: str, work: Callable):
     from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
     from sqlalchemy.pool import NullPool
 
-    engine = create_async_engine(db_url, poolclass=NullPool)
+    from celerp.json_text import dump_json
+
+    engine = create_async_engine(db_url, poolclass=NullPool, json_serializer=dump_json)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:
             answer = await work(session)

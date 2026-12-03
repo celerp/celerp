@@ -45,7 +45,8 @@ def as_json(row: ComplianceRecordRow) -> dict:
 async def append(session: AsyncSession, company_id, *, kind: str, module: str, module_version: str,
                  body: dict, reference: str | None = None, actor: str | None = None) -> ComplianceRecordRow:
     row = ComplianceRecordRow(company_id=company_id, kind=kind, module=module, module_version=module_version,
-                              body=json.dumps(body, sort_keys=True, default=str), reference=reference,
+                              body=json.dumps(body, sort_keys=True, default=str, ensure_ascii=False),
+                              reference=reference,
                               actor=actor, created_at=datetime.now(timezone.utc))
     session.add(row)
     await session.flush()
@@ -186,13 +187,35 @@ def _conflict(key: str, **params) -> None:
     raise HTTPException(status_code=409, detail=catalog_refusal(key, **params))
 
 
+async def waiting(session: AsyncSession, module: str, version: str) -> list[str]:
+    """The names of the taxpayers whose approval names ``module`` and who have not yet
+    authorized ``version``, in name order."""
+    names = []
+    for company_id in await approvals(session, module):
+        if not authorized(await rows(session, company_id, module), version):
+            names.append((await session.get(Company, company_id)).name)
+    return sorted(names)
+
+
 async def ready(session: AsyncSession, module: str, version: str) -> bool:
     """Whether every taxpayer whose approval names ``module`` has authorized ``version``."""
-    pinned_by = await approvals(session, module)
-    for company_id in pinned_by:
-        if not authorized(await rows(session, company_id, module), version):
-            return False
-    return bool(pinned_by)
+    return bool(await approvals(session, module)) and not await waiting(session, module, version)
+
+
+async def state(session: AsyncSession, company: Company) -> dict:
+    """What the approval page offers the company: its compliance module, the approved and the
+    waiting version, and the submissions the module lists (None when it fills none), or
+    ``submissions_unreadable`` when the module failed to list them."""
+    from celerp.modules import importer
+
+    settings = company.settings or {}
+    module = (obligation.named(settings) or {}).get("module") or None
+    kinds = submission_kinds(settings) if module else None
+    return {"module": module,
+            "approved": ((await approved(session, company.id)) or {}).get("module_version"),
+            "candidate": importer.candidates().get(module) if module else None,
+            "submission_kinds": None if kinds is entries.NOT_CHECKED else kinds,
+            "submissions_unreadable": kinds is entries.NOT_CHECKED}
 
 
 async def submit(session: AsyncSession, company: Company, raw: dict, actor: str | None) -> dict:
@@ -229,11 +252,15 @@ async def submit(session: AsyncSession, company: Company, raw: dict, actor: str 
         version = str(raw.get("module_version") or "")
         approved_row = await approved(session, company.id)
         candidate = importer.candidates().get(module)
+        found = await rows(session, company.id, module)
+        if version and version not in {(approved_row or {}).get("module_version"), candidate} and any(
+                r.kind == "approval" and r.module_version == version for r in found):
+            _conflict("compliance.err_record_superseded", version=version)
         if not version or version not in {(approved_row or {}).get("module_version"), candidate}:
             _refuse("compliance.err_record_version", "module_version", version=version or "--")
         if version == candidate:
             await gate.candidate_evidence(session, module, importer.candidates_dir() / module, version)
-        found = await rows(session, company.id, module)
+            found = await rows(session, company.id, module)
         body = await _checked(kind, body, reference, version, found, settings, module)
     row = await append(session, company.id, kind=kind, module=module, module_version=version, body=body,
                        reference=reference, actor=actor)

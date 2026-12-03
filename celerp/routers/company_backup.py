@@ -301,12 +301,14 @@ async def _import_module(request: Request, file: UploadFile, session: AsyncSessi
                          ctx: AuthContext | None, mode: str):
     """Install a module the staged backup needs through the module importer, as the Modules
     page does; it lands turned off. Returns the staged backup's preview, checked again."""
+    from celerp.compliance import gate
+
     _uploaded(owner, token)
     data = await file.read(MAX_ARCHIVE_BYTES + 1)
     if len(data) > MAX_ARCHIVE_BYTES:
         raise HTTPException(status_code=413, detail=t("module_import.too_large"))
     try:
-        await asyncio.to_thread(install_from_zip, data)
+        await gate.install(session, install_from_zip, data)
     except ModuleImportError as exc:
         raise HTTPException(status_code=422, detail=refusal_detail(exc)) from None
     return await _staged(request, session, owner, token, ctx, mode)

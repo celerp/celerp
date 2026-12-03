@@ -169,6 +169,13 @@ async def list_records(company_id=Depends(get_current_company_id),
     return [records.as_json(r) for r in await records.rows(session, company_id)]
 
 
+@router.get("/approval", openapi_extra=_READ, summary="Read what the approval trail can record now: the company's compliance module, its approved version, the newer version waiting for approval, and the submissions the module lists.")
+async def approval_state(company_id=Depends(get_current_company_id),
+                         _: None = require_permission("manage_company_settings"),
+                         session: AsyncSession = Depends(get_session)) -> dict:
+    return await records.state(session, await session.get(Company, company_id))
+
+
 @router.post("/records", openapi_extra=_RECORD, summary="Record an approved baseline of the running compliance module, or a classification, submission or authorization of a module version; the record completing every taxpayer's authorization activates the version waiting.")
 async def add_record(body: dict = Body(...), company_id=Depends(get_current_company_id),
                      user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
