@@ -33369,5 +33369,7 @@
     "tests/test_migration_xero_attachments.py::test_each_document_gets_its_own_files_even_when_another_shares_every_detail": 81.16013125702739,
     "tests/test_setup_migration_ui.py::test_unread_history_is_named_on_verify_and_complete_pages": 0.046743139857426286,
     "tests/test_upload_decode_budget.py::test_every_reader_that_decodes_an_upload_charges_the_shared_budget": 0.035225568106397986,
-    "tests/test_upload_decode_budget.py::test_only_the_shared_budget_compares_what_a_read_holds_with_the_limit": 0.03007694985717535
+    "tests/test_upload_decode_budget.py::test_only_the_shared_budget_compares_what_a_read_holds_with_the_limit": 0.03007694985717535,
+    "tests/test_import_qbd.py::test_a_company_file_larger_than_the_budget_refuses_before_it_is_opened": 0.006213235203176737,
+    "tests/test_import_qbd.py::test_a_single_table_larger_than_the_budget_refuses_before_it_is_held_whole": 0.12583147664554417
 }
