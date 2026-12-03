@@ -131,10 +131,15 @@ def _unmatched(unmatched: dict) -> FT | str:
 
 
 def _where(row: dict) -> tuple:
-    """The company and document cells of an unmatched row: their names, or "--"
-    marked deleted once they no longer exist here."""
-    return tuple(Td(name) if name else Td(EMPTY, " ", Span(t("pay.unmatched_deleted"), cls="text-muted"))
-                 for name in (row.get("company_name"), row.get("document_ref")))
+    """The company and document cells of an unmatched row: their names, "--" marked deleted
+    once they no longer exist here, or a note when the row never named an invoice."""
+    def cell(name, named: bool = True) -> FT:
+        if name:
+            return Td(name)
+        if not named:
+            return Td(Span(t("pay.unmatched_no_invoice"), cls="text-muted"))
+        return Td(EMPTY, " ", Span(t("pay.unmatched_deleted"), cls="text-muted"))
+    return cell(row.get("company_name")), cell(row.get("document_ref"), row.get("document_id") is not None)
 
 
 def _invoice_url(reference: str) -> str:
@@ -209,11 +214,12 @@ def _applied_cell(refund: dict) -> FT:
 
 def _refund_editor(refund: dict, invoices: list[dict], value: str = "") -> FT:
     """The searchable list of the invoices holding the refund's payment: Enter applies
-    it, Esc puts the cell back."""
+    it, Esc puts the cell back. With none, it says why and what to do first."""
     labels = {i["id"]: " - ".join(x for x in (i["ref"], i.get("contact_name")) if x) for i in invoices}
-    return editable_cell(_refund_key(refund), "applied", value, cell_type="select", options=list(labels),
-                         label_map=labels, patch_url=f"{_refund_url(refund)}/invoice", searchable=True,
-                         aria_label=t("pay.unmatched_refund_applied_to"))
+    editor = editable_cell(_refund_key(refund), "applied", value, cell_type="select", options=list(labels),
+                           label_map=labels, patch_url=f"{_refund_url(refund)}/invoice", searchable=True,
+                           aria_label=t("pay.unmatched_refund_applied_to"))
+    return editor if invoices else editor(P(t("pay.unmatched_refund_no_holder"), cls="form-hint"))
 
 
 def _refund_row(r: dict, error: APIError | None = None) -> FT:

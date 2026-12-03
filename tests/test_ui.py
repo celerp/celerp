@@ -12330,6 +12330,29 @@ class TestPaymentsSettingsPage:
         assert "2026-09-27" in r.text and "Old Co" in r.text and "INV-0001" in r.text
         assert "c-old" not in r.text and "doc:1" not in r.text and "(deleted)" in r.text
         assert '<td>--</td>' in r.text  # not known for re_2
+        assert "Double-click Applied to" in r.text
+
+    @pytest.mark.asyncio
+    async def test_a_refund_that_names_no_invoice_says_so_instead_of_deleted(self, ui_client):
+        refunds = [{"refund_id": "re_s", "cycle": 1, "transition": "applied", "reference": "pi_split",
+                    "amount": 100.0, "currency": "USD", "company_id": "c-1", "company_name": "Co",
+                    "document_id": None, "document_ref": None, "received_on": "2026-09-28",
+                    "refunded_on": "2026-09-27", "applied_document_id": None, "applied_document_ref": None}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with self._mocks(relay=True, enabled=True, refunds=refunds):
+            r = await ui_client.get("/settings/payments")
+        assert "No invoice in Celerp" in r.text and "(deleted)" not in r.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("invoices", [[], [{"id": "doc:1", "ref": "INV-0001", "contact_name": "Buyer"}]])
+    async def test_the_applied_to_editor_says_why_it_offers_no_invoice(self, ui_client, invoices):
+        ui_client.cookies.update(_authed(role="admin"))
+        with patch("ui.api_client.get_unmatched_refund_invoices", new=AsyncMock(return_value={"items": invoices})):
+            r = await ui_client.get("/settings/payments/unmatched-refunds/re_1/1/invoice/edit")
+        assert r.status_code == 200
+        why = "No invoice in this company holds the payment this refund belongs to"
+        assert (why in r.text) is (not invoices)
+        assert ("INV-0001" in r.text) is bool(invoices)
 
     @pytest.mark.asyncio
     async def test_unmatched_payments_hidden_from_a_login_that_may_not_see_them(self, ui_client):
