@@ -487,6 +487,36 @@ async def test_a_refund_kept_before_its_share_was_recorded_follows_the_share(str
     assert (await _unmatched(co))["refunds"] == []
 
 
+async def test_a_ledger_rebuild_gives_back_every_split_payment_record_as_stored(stripe_company):
+    """Shares posted on two invoices, one recorded by a person beside another invoice's own share,
+    refunds off two shares and the release: replaying the ledger rebuilds every record exactly as
+    it was stored, invoices and their journal entries alike."""
+    from migration_support import maker
+    from sqlalchemy import text
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+    from celerp.services.payments import receive_refund, receive_release
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    assert await receive_refund(_share_refund(co, "re_a", "in_a", 40000)) is True
+    assert await receive_refund(_share_refund(co, "re_c", "in_c", 10000)) is True
+    assert await receive_release({**_split(co, 130000, _SHARES), "released_at": "2026-03-07T10:00:00+00:00"})
+
+    async def stored() -> dict:
+        async with maker(co.engine)() as s:
+            return {r[0]: r[1] for r in (await s.execute(text(
+                "SELECT entity_id, state::text FROM projections WHERE company_id = :c"), {"c": str(co.cid)})).all()}
+    before = await stored()
+    async with maker(co.engine)() as s:
+        await lock_company(s, co.cid)
+        await ProjectionEngine.rebuild(s, company_id=co.cid)
+        await s.commit()
+
+    assert _refunded(await doc_of(co, "in_c")) == {"pi_split:in_a": 400.0, "pi_split:in_c": 100.0}
+    assert await stored() == before
+
+
 async def test_a_release_marks_every_share_wherever_it_is_held(stripe_company):
     """Stripe disconnected: each share of the split payment is no longer linked to it, on the
     invoice it was delivered for and on the one a person recorded it on, not only the first."""
