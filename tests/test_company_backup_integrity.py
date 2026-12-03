@@ -179,6 +179,27 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
     assert state["attributes"] == {"country_of_origin": "Sri Lanka"}
 
 
+async def test_a_backup_from_before_weight_followed_quantity_restores(real_engine, real_client, tmp_path,
+                                                                       monkeypatch):
+    """A backup a released Celerp made under projection rules 3, before a weight-sold lot's
+    weight followed its quantity, holding a carat lot counted down to 1.5 that still weighs
+    2 carat, restores, the lot rebuilt by the running rules to weigh what it holds."""
+    from celerp_inventory import projections
+
+    _r_env(tmp_path, monkeypatch)
+    _, cid, tok = await _r_source(real_engine)
+    with monkeypatch.context() as old_rules:
+        old_rules.setattr(projections, "_follow_net_weight", lambda current: None)
+        await _r_set_data(real_engine, cid, {"name": "Ruby", "sell_by": "carat", "weight_unit": "carat",
+                                             "quantity": 1.5, "weight": 2})
+        data = await download(real_client, tok)
+    (built,) = await _r_rows(real_engine, "projections", cid)
+    assert (built["state"]["quantity"], built["state"]["weight"]) == (1.5, 2)
+    body = _r_created(await restore(real_client, tok, _rules_of(data, 3), mode="new_company"))
+    (restored,) = await _r_rows(real_engine, "projections", uuid.UUID(body["company_id"]))
+    assert (restored["state"]["quantity"], restored["state"]["weight"]) == (1.5, 1.5)
+
+
 RELEASED = sorted((Path(__file__).parent / "fixtures" / "released_backups").glob("*/*.zip"))
 
 
