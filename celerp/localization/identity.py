@@ -38,13 +38,18 @@ def _refuse(key: str, row: int, **params) -> None:
     raise HTTPException(status_code=422, detail=catalog_refusal(key, row=row, **params))
 
 
+def iso_day(value) -> dt.date:
+    """``value`` read as a calendar day written YYYY-MM-DD; ValueError for anything else."""
+    if not isinstance(value, str) or not _ISO_DAY.fullmatch(value):
+        raise ValueError(value)  # fromisoformat also reads week dates and basic forms
+    return dt.date.fromisoformat(value)
+
+
 def _valid_from(value, row: int) -> str | None:
     if value is None or value == "":
         return None
     try:
-        if not isinstance(value, str) or not _ISO_DAY.fullmatch(value):
-            raise ValueError  # fromisoformat also reads week dates and basic forms
-        return dt.date.fromisoformat(value).isoformat()
+        return iso_day(value).isoformat()
     except ValueError:
         _refuse("tax_id.err_row_date", row, value=str(value))
 

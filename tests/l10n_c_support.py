@@ -80,8 +80,12 @@ async def obliged(client, auth, country: str = "zzPH") -> str:
 
 
 async def first_location(client, auth) -> str:
+    """The company's first location, a warehouse added when it has none yet."""
     rows = ok(await client.get("/companies/me/locations", headers=auth["headers"]))
     rows = rows.get("items", rows) if isinstance(rows, dict) else rows
+    if not rows:
+        return ok(await client.post("/companies/me/locations", headers=auth["headers"],
+                                    json={"name": "Main warehouse", "type": "warehouse", "is_default": True}))["id"]
     return rows[0]["id"]
 
 

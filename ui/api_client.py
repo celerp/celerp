@@ -1412,6 +1412,26 @@ async def compliance_credential_delete(token: str, handle: str) -> dict:
         return _raise(await c.delete(f"/compliance/credentials/{_segment(handle)}")).json()
 
 
+async def compliance_obligation(token: str) -> dict:
+    """GET /compliance/obligation: ``{tax_compliance, digest}``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/obligation")).json()
+
+
+async def compliance_obligation_save(token: str, value: dict, digest: str) -> dict:
+    """PUT the whole tax compliance key, with the digest of the value it was edited from."""
+    async with _api_client(token) as c:
+        return _raise(await c.put("/compliance/obligation", json={"tax_compliance": value, "digest": digest})).json()
+
+
+async def compliance_branch_save(token: str, body: dict, branch_id: str | None = None) -> dict:
+    """POST a new branch, or PATCH ``branch_id`` with ``body``."""
+    async with _api_client(token) as c:
+        if branch_id:
+            return _raise(await c.patch(f"/compliance/branches/{_segment(branch_id)}", json=body)).json()
+        return _raise(await c.post("/compliance/branches", json=body)).json()
+
+
 def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
     return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
 

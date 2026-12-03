@@ -1,15 +1,17 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
-"""Tax compliance: the credentials a company's compliance module uses with its tax authority,
-stored encrypted and shown by label and fingerprint only (``celerp.compliance.credentials``)."""
+"""Tax compliance: the company's obligation with its branches and permits
+(``celerp.compliance.obligation``), and the credentials its compliance module uses with the tax
+authority, stored encrypted and shown by label and fingerprint only
+(``celerp.compliance.credentials``)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import credentials
+from celerp.compliance import credentials, obligation
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -23,6 +25,7 @@ _READ = {"x-celerp-agent": True}
 _CREDENTIALS_PAGE = "/settings/tax-compliance/credentials"
 _CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _CREDENTIALS_PAGE}
 _HANDLE = "/credentials/{handle}"
+_SETTINGS = {"x-celerp-agent": True, "x-celerp-agent-check": "/settings/tax-compliance"}
 # A credential typed into the chat would sit in its history, so storing one stays off the assistant.
 _SECRET = agent_excluded("secret")
 
@@ -88,7 +91,9 @@ async def store_credential(label: str = Form(""), module: str = Form(""), secret
                            session: AsyncSession = Depends(get_session)) -> dict:
     value, label, module = await _secret(file, secret), _label(label), _module(module)
     await _locked(session, company_id)
-    return await credentials.store(session, company_id, module=module, label=label, secret=value)
+    stored = await credentials.store(session, company_id, module=module, label=label, secret=value)
+    await session.commit()
+    return stored
 
 
 @router.post(_HANDLE + "/replace", openapi_extra=_SECRET, summary="Replace a stored credential's secret, and its label when given, keeping its handle so open operations use the new one.")
@@ -99,7 +104,9 @@ async def replace_credential(handle: str, label: str | None = Form(None), secret
     await _locked(session, company_id)
     row = await _row(session, company_id, handle)
     value, label = await _secret(file, secret), _label(label, required=False)
-    return await credentials.replace(session, row, secret=value, label=label)
+    replaced = await credentials.replace(session, row, secret=value, label=label)
+    await session.commit()
+    return replaced
 
 
 @router.delete(_HANDLE, openapi_extra=_CHANGE, summary="Delete a stored credential; refused while an operation that uses it is open.")
@@ -108,4 +115,44 @@ async def delete_credential(handle: str, company_id=Depends(get_current_company_
                             session: AsyncSession = Depends(get_session)) -> dict:
     await _locked(session, company_id)
     await credentials.end(session, await _row(session, company_id, handle))
+    await session.commit()
     return {"handle": handle, "deleted": True}
+
+
+@router.get("/obligation", openapi_extra=_READ, summary="Read the company's tax authority obligation, its branches and permits, the digest a change must send back, and the compliance modules an obligation can name.")
+async def get_obligation(company_id=Depends(get_current_company_id),
+                         _: None = require_permission("manage_module_settings"),
+                         session: AsyncSession = Depends(get_session)) -> dict:
+    company = await session.get(Company, company_id)
+    return {obligation.KEY: obligation.value(company.settings), "digest": obligation.digest(company.settings),
+            "modules": obligation.modules()}
+
+
+@router.put("/obligation", openapi_extra=_SETTINGS, summary="Write the whole tax authority obligation with its branches and permits, sending the digest last read; refused when the settings changed since.")
+async def put_obligation(tax_compliance: dict = Body(...), digest: str = Body(...),
+                         company_id=Depends(get_current_company_id),
+                         _: None = require_permission("manage_company_settings"),
+                         session: AsyncSession = Depends(get_session)) -> dict:
+    company = await _locked(session, company_id)
+    obligation.refuse_stale(company, digest)
+    stored = await obligation.write(session, company, tax_compliance)
+    await session.commit()
+    return stored
+
+
+@router.post("/branches", openapi_extra=_SETTINGS, summary="Add a branch or point of sale on one of the company's locations, with the permit the tax authority gave it.")
+async def add_branch(body: dict = Body(...), company_id=Depends(get_current_company_id),
+                     _: None = require_permission("manage_company_settings"),
+                     session: AsyncSession = Depends(get_session)) -> dict:
+    row = await obligation.add_branch(session, await _locked(session, company_id), body)
+    await session.commit()
+    return row
+
+
+@router.patch("/branches/{branch_id}", openapi_extra=_SETTINGS, summary="Change a branch's point of sale or permit, such as ending the permit on a date.")
+async def change_branch(branch_id: str, body: dict = Body(...), company_id=Depends(get_current_company_id),
+                        _: None = require_permission("manage_company_settings"),
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    row = await obligation.change_branch(session, await _locked(session, company_id), branch_id, body)
+    await session.commit()
+    return row

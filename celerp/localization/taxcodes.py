@@ -140,10 +140,11 @@ def normalized_list(rows: list[dict]) -> list[dict]:
     return stored
 
 
-def list_fingerprint(rows: list[dict]) -> str:
-    """Content fingerprint of a stored tax list exactly as the settings API returns it. A
-    whole-list save carries the fingerprint of the list it was edited from, so a save based on
-    a list that has changed since is refused instead of overwriting the change."""
+def list_fingerprint(rows: list[dict] | dict) -> str:
+    """Content fingerprint of a stored settings value (a tax list, the tax compliance key)
+    exactly as the settings API returns it. A whole-value save carries the fingerprint of the
+    value it was edited from, so a save based on one that has changed since is refused instead
+    of overwriting the change."""
     canonical = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
