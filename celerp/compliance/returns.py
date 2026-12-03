@@ -20,6 +20,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -27,7 +28,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 from celerp.compliance import operations
-from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version
+from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version, rule_version
 from celerp.events.engine import emit_event, write_period_lock
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_roles
@@ -337,8 +338,9 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
     _current(ret, figures, digest)
     module = _module(rtype)
     version = module_version(module["module"]) if module["module"] else ""
+    rules = rule_version(module["module"], date.fromisoformat(ret.end)) if module["module"] else None
     await _record(session, company, user_id, ret, "filed", {
-        "boxes": _figures(figures), "digest": digest, **module, "module_version": version})
+        "boxes": _figures(figures), "digest": digest, **module, "module_version": version, "rule_version": rules})
     operation_id = None
     if module["module"] and "return" in keys_of(module["module"], "authority_transport"):
         operation_id = await operations.open_operation(

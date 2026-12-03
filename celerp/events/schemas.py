@@ -1536,6 +1536,7 @@ class TaxReturnFiled(BaseModel):
     module: str | None
     module_name: str | None
     module_version: str
+    rule_version: dict | None  # the module's rules in force at the period end
     date: str
 
 
