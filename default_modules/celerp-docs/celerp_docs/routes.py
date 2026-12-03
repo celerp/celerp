@@ -6512,7 +6512,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     they left and then from the lot it came into and the parts split off it, as a return
     does; units another document brought in or sent back take none. What the lots in stock
     hold at the end they keep, and what any other lot holds left with the goods."""
-    def units_moved_of(e: _FamilyEntry) -> float:
+    def units_moved_of(e: _FamilyEntry) -> Decimal:
         return _held(e.after) - _held(e.before)
 
     def heir(e: _FamilyEntry) -> str | None:
@@ -6526,13 +6526,12 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
                          if h.moved_in and str((h.row.state or {}).get("transformed_from") or "") == e.lot), None)
         return None
 
-    def share(lot: str, part: float, held: float) -> dict[str, Decimal]:
+    def share(lot: str, part: Decimal, held: Decimal) -> dict[str, Decimal]:
         """``part`` of the ``held`` units of ``lot`` take their share of what it holds, to the cent."""
         out: dict[str, Decimal] = {}
         for k, amount in pools.get(lot, {}).items():
-            if amount > 0 and held > 1e-12:
-                stays, out[k] = allocate_pro_rata(amount, [to_decimal(max(0.0, held - part)),
-                                                           to_decimal(min(part, held))], currency)
+            if amount > 0 and held > 0:
+                stays, out[k] = allocate_pro_rata(amount, [max(Decimal(0), held - part), min(part, held)], currency)
                 pools[lot][k] = stays
         return out
 
@@ -6547,16 +6546,16 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
     own_of = {x.get("returned_lot_id") or x["item_id"]: (to_decimal(_own_units(x, made)), x.get("source_line_index"))
               for x in state.get("returned_items") or [] if _received_lot_of(x) == lot_id}
     # A removal and its own reversal net, at the first of them.
-    netted: dict[tuple[str, str], float] = {}
+    netted: dict[tuple[str, str], Decimal] = {}
     for e in entries:
         if e.entry_id > first and e.source not in ("migration", "receive_undo") and (
                 key := _reversal_key(e.event_type, e.data, e.meta)) is not None:
-            netted[key] = netted.get(key, 0.0) + units_moved_of(e)
+            netted[key] = netted.get(key, Decimal(0)) + units_moved_of(e)
     now: dict[str, dict] = {}
     carved = {e.lot: str(e.data.get("parent_id") or "") for e in entries
               if e.event_type == "item.split_from" and e.source == "fulfill_split"}
     seen: set[tuple[str, str]] = set()
-    pending: list[tuple[str, float]] = []  # parts split off and not yet off the lot they left
+    pending: list[tuple[str, Decimal]] = []  # parts split off and not yet off the lot they left
     own_done = Decimal(0)
     line_done: dict[int | None, Decimal] = {}
     for e in entries:
@@ -6591,7 +6590,7 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
                 held = {x: pools.get(x, {}).get(k, Decimal(0)) for x in others}
                 take = freight.sent_back(k, own + sum(held.values(), Decimal(0)), units, own_done, line,
                                          line_before, currency)
-                emptied = _held(e.after) <= 1e-12
+                emptied = _held(e.after) <= 0
                 gives = own if emptied and not carved_from else min(take, own)
                 if gives:
                     pools[e.lot][k] = own - gives
@@ -6611,20 +6610,20 @@ async def _freight_since_receipt(session: AsyncSession, company_id, doc_id: str,
             if key in seen:
                 continue
             seen.add(key)
-            moved = min(0.0, netted.get(key, 0.0))
+            moved = min(Decimal(0), netted.get(key, Decimal(0)))
         if moved >= 0:
             continue  # units come in: what the lot holds is spread over more
         held, left = _held(e.before), -moved
-        within = min(sum(units for _, units in pending), left)
-        if within > 1e-12:
+        within = min(sum((units for _, units in pending), Decimal(0)), left)
+        if within > 0:
             parts, pending = pending, []
             for k, amount in share(e.lot, within, held).items():
-                for (part, _units), given in zip(parts, allocate_pro_rata(amount, [to_decimal(u) for _, u in parts],
+                for (part, _units), given in zip(parts, allocate_pro_rata(amount, [u for _, u in parts],
                                                                           currency)):
                     pools.setdefault(part, {})[k] = pools.get(part, {}).get(k, Decimal(0)) + given
             held -= within
             left -= within
-        if left > 1e-12:
+        if left > 0:
             for k, amount in share(e.lot, left, held).items():
                 sold[k] = money_total((sold[k], amount))
     rows = {lot: h.row for lot, h in family_of.items()} or {lot_id: freight.row}
@@ -13563,9 +13562,10 @@ class _FamilyEntry(NamedTuple):
     after: dict
 
 
-def _held(state: dict | None) -> float:
-    """Stock units a lot holds in stock."""
-    return float(state.get("quantity") or 0) if state and in_stock(state) else 0.0
+def _held(state: dict | None) -> Decimal:
+    """Stock units a lot holds in stock, exactly (to_decimal of the stored quantity), so what
+    lots of a family hold and move adds up without a float remainder."""
+    return to_decimal(state.get("quantity") or 0) if state and in_stock(state) else Decimal(0)
 
 
 async def _family_entries(session: AsyncSession, company_id, lots: list[str], first: int,
@@ -13621,8 +13621,8 @@ async def _units_gone_since_receipt(session: AsyncSession, company_id, entity_id
     entries = await _family_entries(session, company_id, lots, first)
     born_since: set[str] = set()
     # Per lot: units gone outside any reversible operation, and per reversible operation.
-    plain = dict.fromkeys(lots, 0.0)
-    paired: dict[str, dict[tuple[str, str], float]] = {lot: {} for lot in lots}
+    plain = dict.fromkeys(lots, Decimal(0))
+    paired: dict[str, dict[tuple[str, str], Decimal]] = {lot: {} for lot in lots}
     # A part carved off only to go back to its supplier is a return, not a split.
     sent_back = {e.lot for e in entries if e.event_type == "item.returned_to_supplier"}
     for e in entries:
@@ -13635,10 +13635,10 @@ async def _units_gone_since_receipt(session: AsyncSession, company_id, entity_id
             split[root] = split[root] or (lot != root and lot not in sent_back)
         units_moved = _held(e.after) - _held(before)
         if (key := _reversal_key(e.event_type, e.data, e.meta)) is not None:
-            paired[root][key] = paired[root].get(key, 0.0) - units_moved
+            paired[root][key] = paired[root].get(key, Decimal(0)) - units_moved
         elif units_moved < 0 or lot in born_since:
             plain[root] -= units_moved  # units split off into a lot of the lineage are still held
-    gone = {lot: plain[lot] + sum(max(0.0, units) for units in paired[lot].values()) for lot in lots}
+    gone = {lot: plain[lot] + sum((max(Decimal(0), units) for units in paired[lot].values()), Decimal(0)) for lot in lots}
     return {lot: max(0.0, round_basis(units, refuse=False)) for lot, units in gone.items()}, split
 
 
