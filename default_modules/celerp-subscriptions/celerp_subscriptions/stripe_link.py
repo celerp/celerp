@@ -29,9 +29,14 @@ def _status(sub: dict) -> str:
 
 
 def _schedule_terms(sub: dict) -> dict:
-    """The frequency fields of a subscription's one licensed price, or StripeListed."""
+    """The frequency fields of a subscription's one licensed price, or StripeListed: a
+    subscription whose body embeds only the first page of its items is never read as
+    holding just those."""
+    from celerp.connectors.stripe import LIST_IN_PART
     from celerp_docs.doc_service import StripeListed
 
+    if (sub.get("items") or {}).get("has_more"):
+        raise StripeListed(LIST_IN_PART)
     items = (sub.get("items") or {}).get("data") or []
     recurring = ((items[0].get("price") or {}).get("recurring") or {}) if len(items) == 1 else {}
     interval, count = recurring.get("interval"), recurring.get("interval_count")

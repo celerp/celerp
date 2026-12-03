@@ -162,6 +162,8 @@ class StripeRelay:
         self.page_size: int | None = None  # list pages as Stripe does: this many, then has_more
         # An invoice's or credit note's every line, where the object embeds only the first.
         self.lines: dict[str, list[dict]] = {}
+        # An invoice's every payment, where the invoice embeds only the first page of them.
+        self.payments: dict[str, list[dict]] = {}
 
     # -- the account's objects ------------------------------------------------
     def add(self, *objs: dict) -> None:
@@ -272,7 +274,8 @@ class StripeRelay:
         if obj is None:
             return httpx.Response(404, json={"detail": "object_missing"})
         parts = ([(p["payment"]["payment_intent"], p["amount_paid"], p["currency"],
-                   p["status_transitions"]["paid_at"]) for p in obj["payments"]["data"]]
+                   p["status_transitions"]["paid_at"])
+                  for p in self.payments.get(obj["id"]) or obj["payments"]["data"]]
                  if obj["object"] == "invoice"
                  else [(obj["id"], obj.get("amount_received") or obj.get("amount_captured"),
                         obj["currency"], obj["created"])])

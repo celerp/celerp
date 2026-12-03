@@ -669,6 +669,29 @@ async def test_stripe_late_payment_of_open_import_adopted(stripe_company):
     assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 2
 
 
+async def test_a_payment_past_the_embedded_page_of_an_invoice_is_recorded(stripe_company):
+    """Stripe embeds only the first page of an invoice's payments: when every embedded payment
+    is already recorded and a later page holds another, the run still asks for the invoice's
+    payments (the relay reads its whole list), so the later payment is recorded."""
+    co = stripe_company
+    await turned_on(co)
+    await _imported(co, invoice("in_late", status="open", amount=10000))
+    co.relay.change("invoice_payment.paid", invoice("in_late", status="open", amount=10000,
+                                                    paid_parts=[("pi_a", 4000, "2026-03-05T10:00:00")]))
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    full = invoice("in_late", status="paid", amount=10000, paid_parts=[
+        ("pi_a", 4000, "2026-03-05T10:00:00"), ("pi_b", 6000, "2026-03-06T10:00:00")])
+    co.relay.payments["in_late"] = full["payments"]["data"]
+    full["payments"] = {**full["payments"], "data": full["payments"]["data"][:1], "has_more": True}
+    co.relay.change("invoice.paid", full)
+    assert (await sync(co)).ok
+    await co.relay.deliver()
+    doc = await doc_of(co, "in_late")
+    assert doc["status"] == "paid"
+    assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 2
+
+
 async def test_stripe_uncollectible_stays_open_with_notice(stripe_company):
     co = stripe_company
     await turned_on(co)

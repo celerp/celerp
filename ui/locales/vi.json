@@ -6679,6 +6679,7 @@
   "connectors.stripe_field_due_date": "ngày đến hạn thanh toán",
   "connectors.stripe_field_credit_note_date": "ngày lập phiếu ghi có",
   "connectors.stripe_lines_in_part": "Stripe chỉ cung cấp một phần các dòng chi tiết hóa đơn",
+  "connectors.stripe_list_in_part": "Stripe chỉ cung cấp một phần danh sách này",
   "connectors.stripe_line_quantity": "Stripe không cung cấp số lượng hợp lệ cho một dòng chi tiết",
   "connectors.stripe_total_mismatch": "Không khớp với tổng tiền trên Stripe",
   "connectors.stripe_no_currency": "{doc_type} không có thông tin tiền tệ trên Stripe",

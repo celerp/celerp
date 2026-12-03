@@ -1741,10 +1741,15 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             return outcome
 
 
-def _stripe_payment_refs(invoice: dict) -> list[str]:
-    """The Stripe payments (payment intent or charge ids) that paid a Stripe invoice."""
+def _stripe_payment_refs(invoice: dict) -> list[str] | None:
+    """The Stripe payments (payment intent or charge ids) that paid a Stripe invoice, or None
+    when the invoice embeds only the first page of them (has_more): what the later pages
+    hold is never inferred."""
+    page = invoice.get("payments") or {}
+    if page.get("has_more"):
+        return None
     refs: list[str] = []
-    for part in (invoice.get("payments") or {}).get("data") or []:
+    for part in page.get("data") or []:
         payment = part.get("payment") or {}
         ref = payment.get(payment.get("type") or "")
         if part.get("status") == "paid" and isinstance(ref, str):
@@ -1785,8 +1790,9 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
     it (credit settled it), it is not a live imported invoice, every payment of it is already on
     it or recorded on an invoice by a person, or (paid outside Stripe) the invoice needs nothing
-    more in Celerp (_settled_in_celerp). The books are the invoice's own (payment_books); a
-    refusal raises StripeListed."""
+    more in Celerp (_settled_in_celerp). An invoice that embeds only the first page of its
+    payments is always asked about: the relay reads its whole list. The books are the
+    invoice's own (payment_books); a refusal raises StripeListed."""
     import uuid
 
     from celerp.db import SessionLocal
@@ -1810,10 +1816,11 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             if not state.get("finalized") or state.get("status") == "void":
                 return None
             refs = _stripe_payment_refs(invoice)
-            on_doc = {p.get("reference") for p in state.get("payments") or []}
-            waiting = [r for r in refs if r not in on_doc and await recorded_on(session, r) is None]
-            if (refs and not waiting) or (not refs and _settled_in_celerp(state)):
-                return None
+            if refs is not None:
+                on_doc = {p.get("reference") for p in state.get("payments") or []}
+                waiting = [r for r in refs if r not in on_doc and await recorded_on(session, r) is None]
+                if (refs and not waiting) or (not refs and _settled_in_celerp(state)):
+                    return None
             return entity_id, await payment_books(session, cid, state)
 
 

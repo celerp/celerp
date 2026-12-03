@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 
 import celerp.connectors.upsert as _upsert
-from celerp.accounting_roles import catalog_refusal, refusal, refusal_detail
+from celerp.accounting_roles import Refused, catalog_refusal, refusal, refusal_detail
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -69,6 +69,7 @@ _RESOURCE_OF = {"invoice": "invoices", "credit_note": "credit_notes", "customer"
 # The reasons a sync lists a record for are catalog keys, stored as keyed refusals
 # (catalog_refusal) so the card reads each in its reader's language.
 _GONE = "connectors.stripe_gone"
+LIST_IN_PART = "connectors.stripe_list_in_part"
 # What a step lists with while the module it needs is off, by that module.
 _MODULE_OFF = {"celerp-subscriptions": "connectors.stripe_subscriptions_off",
                "celerp-accounting": "connectors.stripe_accounting_off"}
@@ -440,7 +441,9 @@ async def _read_balance_at(key: tuple[str, int]) -> dict[str, int]:
 def _next_query(query: dict[str, Any], page: dict[str, Any]) -> dict[str, Any] | None:
     """The query for the Stripe list page after ``page``, or None when it was the last. A
     relay listing that names its own ``next_cursor`` is followed by it, and one of its pages
-    may be empty while more follow."""
+    may be empty while more follow. A page that says more follow but names nothing to
+    follow from is refused (connectors.stripe_list_in_part): a list is read to its last
+    page or not used at all, never taken as complete after its first."""
     data = page.get("data") or []
     if not page.get("has_more"):
         return None
@@ -448,7 +451,7 @@ def _next_query(query: dict[str, Any], page: dict[str, Any]) -> dict[str, Any] |
         return {**query, "cursor": page["next_cursor"]}
     if data:
         return {**query, "starting_after": data[-1]["id"]}
-    return None
+    raise Refused(LIST_IN_PART)
 
 
 class StripeConnector(ConnectorBase):
