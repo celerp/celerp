@@ -301,7 +301,8 @@ async def kept_unresolved(session, reference: str) -> bool:
         return False
     refunded = await session.scalar(select(func.coalesce(func.sum(case(
         (UnmatchedRefund.transition == "reversed", -UnmatchedRefund.amount_minor),
-        else_=UnmatchedRefund.amount_minor)), 0)).where(UnmatchedRefund.reference == reference))
+        else_=UnmatchedRefund.amount_minor)), 0)).where(
+        UnmatchedRefund.reference == reference, UnmatchedRefund.applied_document.is_(None)))
     return refunded < amount
 
 

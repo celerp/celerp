@@ -113,3 +113,8 @@ class UnmatchedRefund(Base):
     context: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
+    # The invoice of the same company a person applied the refund to from the unmatched
+    # payments (``payments.apply_unmatched_refund``), None while it waits; ``applications``
+    # counts the times it was applied, so applying it again after an undo is a new entry.
+    applied_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    applications: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0", default=0)

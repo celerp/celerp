@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select
@@ -470,7 +470,6 @@ async def receive_fees(payload: dict) -> bool:
     told fee the sync, whenever it judges the transaction, names as the notice's and never
     posts.
     """
-    from datetime import timezone
     from celerp.models.projections import Projection
     from celerp.services import auto_je
 
@@ -693,7 +692,6 @@ async def receive_dispute(payload: dict) -> bool:
     company is told of each step, and nothing is written). False for a delivery without its
     fields, a payment not received yet, or a posting account the company has not chosen
     (raised in Posting accounts), so Cloud delivers it again."""
-    from datetime import timezone
     from celerp.models.projections import Projection
     from celerp.services.account_roles import PostingRoleError
     from celerp.services.posting_readiness import notify_unmapped
@@ -918,7 +916,8 @@ async def _apply_parked_refunds(session, cid, entity_id: str, reference: str, *,
     recorded = origin is not None
     query = select(UnmatchedRefund).where(UnmatchedRefund.reference == reference,
                                           UnmatchedRefund.former_company == former_company,
-                                          UnmatchedRefund.document == document)
+                                          UnmatchedRefund.document == document,
+                                          UnmatchedRefund.applied_document.is_(None))
     parked = (await session.scalars(query.order_by(
         UnmatchedRefund.occurred_at.asc().nulls_last(), UnmatchedRefund.refund_id, UnmatchedRefund.cycle,
         UnmatchedRefund.transition))).all()
@@ -1172,6 +1171,101 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         await _apply_parked_refunds(session, company_id, entity_id, reference, origin=origin)
     else:
         await _apply_release(session, company_id, entity_id, reference, kept.released_at, origin=origin)
+
+
+def _person_refund_id(refund_id: str, application: int) -> str:
+    """The refund id a person's *application*-th application of the kept refund
+    *refund_id* is recorded under on an invoice, so undoing it and applying it again
+    (on the same invoice or another) are entries of their own."""
+    return f"{refund_id}:person:{application}"
+
+
+async def _kept_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> UnmatchedRefund:
+    """The kept refund (*refund_id*, *cycle*) of a payment made to *company_id*, locked in
+    every payment writer's order (company, kept refunds), or UnmatchedRefused: "gone"
+    when it no longer waits, "other_company" when another company that still exists
+    received its payment."""
+    from celerp.models.company import Company
+    if not await _lock_company_of(session, company_id):
+        raise UnmatchedRefused("gone")
+    kept = await session.scalar(select(UnmatchedRefund).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
+        UnmatchedRefund.transition == "applied").with_for_update())
+    if kept is None:
+        raise UnmatchedRefused("gone")
+    owner = _company(kept.former_company)
+    if owner is not None and owner != company_id and await session.get(Company, owner) is not None:
+        raise UnmatchedRefused("other_company")
+    return kept
+
+
+async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, entity_id: str,
+                         transition: str, occurred_at: datetime | None) -> None:
+    """Give the kept refund's money back on (or, "reversed", take it back from) the
+    invoice *entity_id* under the person's current application, on the books its payment
+    was recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
+    "refund_refused" with nothing changed when the invoice is gone or cannot take it."""
+    from fastapi import HTTPException
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.routes_payments import record_stripe_refund, recorded_payment_books
+    row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
+    if row is None or row.entity_type != "doc":
+        raise UnmatchedRefused("missing")
+    try:
+        async with session.begin_nested():
+            await record_stripe_refund(
+                session, company_id, row, refund_id=_person_refund_id(kept.refund_id, kept.applications),
+                cycle=kept.cycle, transition=transition, reference=kept.reference,
+                amount_minor=kept.amount_minor, currency=kept.currency, occurred_at=occurred_at,
+                context=await recorded_payment_books(session, company_id, row, kept.reference))
+    except HTTPException as exc:
+        if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+            raise
+        log.error("Invoice %s refused kept refund %s (%s): %s", entity_id, kept.refund_id, transition, exc.detail)
+        raise UnmatchedRefused("refund_refused") from None
+
+
+async def apply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int,
+                                 entity_id: str) -> None:
+    """Apply the kept refund (*refund_id*, *cycle*) to the invoice *entity_id* a person
+    chose, one holding its payment, in the caller's transaction: Stripe named no
+    invoice for it (a refund of a payment split over several invoices with no credit
+    note). Applied to another invoice before, it moves (undone there first). It stays
+    with the unmatched refunds, named applied, so a person can undo it
+    (``unapply_unmatched_refund``); a reversal Stripe reports of it follows it. Applying
+    it to the invoice holding it changes nothing. UnmatchedRefused, nothing changed,
+    when it no longer waits, belongs to another company, or the invoice is gone, does
+    not hold its payment ("not_held") or cannot take it."""
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.routes import holds_online_payment
+    kept = await _kept_refund(session, company_id, refund_id, cycle)
+    if kept.applied_document == entity_id:
+        return
+    row = (await lock_projections(session, company_id, sorted({entity_id, kept.applied_document} - {None}))).get(entity_id)
+    if row is None or row.entity_type != "doc":
+        raise UnmatchedRefused("missing")
+    if not holds_online_payment(row.state or {}, kept.reference):
+        raise UnmatchedRefused("not_held")
+    if kept.applied_document is not None:
+        await unapply_unmatched_refund(session, company_id, refund_id, cycle)
+    kept.applications += 1
+    await _person_refund(session, company_id, kept, entity_id, "applied", kept.occurred_at)
+    kept.applied_document = entity_id
+    await session.flush()
+
+
+async def unapply_unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> None:
+    """Undo a person's application of the kept refund (*refund_id*, *cycle*): the money
+    is taken back from the invoice it was applied to, which shows both in its history,
+    and the refund waits with the unmatched refunds again. Undoing one that waits
+    changes nothing. UnmatchedRefused, nothing changed, when it is gone, belongs to
+    another company, or the invoice can no longer take the undo."""
+    kept = await _kept_refund(session, company_id, refund_id, cycle)
+    if kept.applied_document is None:
+        return
+    await _person_refund(session, company_id, kept, kept.applied_document, "reversed", datetime.now(timezone.utc))
+    kept.applied_document = None
+    await session.flush()
 
 
 async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
