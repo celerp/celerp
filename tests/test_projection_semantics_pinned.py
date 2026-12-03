@@ -18,7 +18,8 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).parent
 PINNED = HERE / "fixtures" / "projection_semantics" / "pinned.json"
-LEDGERS = sorted((HERE / "fixtures" / "released_ledgers").glob("*.json")) + [HERE / "fixtures" / "pre366" / "mfg_runs.json"]
+RELEASED = sorted((HERE / "fixtures" / "released_ledgers").glob("*.json"))
+LEDGERS = RELEASED + [HERE / "fixtures" / "pre366" / "mfg_runs.json"]
 BACKUPS = sorted((HERE / "fixtures" / "released_backups").glob("*/*.zip"))
 
 _BIG = "100000000000000.10"
@@ -60,20 +61,26 @@ def _ledgers() -> dict[str, list[tuple]]:
     return out
 
 
-def replayed() -> dict[str, str]:
-    """Each corpus record, as the running handlers build it, by a digest of its states."""
+def _replay(ledger: list[tuple]):
+    """Each state the running handlers build from ``ledger``, in order, as (entity_id, state)."""
     from celerp.projections.engine import ProjectionEngine
 
+    states: dict[str, dict] = {}
+    for entity_id, entity_type, event_type, data, metadata in ledger:
+        entry = SimpleNamespace(entity_id=entity_id, entity_type=entity_type, event_type=event_type,
+                                data=data, metadata_=metadata)
+        states[entity_id] = ProjectionEngine.replay(dict(states.get(entity_id) or {}), entry)
+        yield entity_id, states[entity_id]
+
+
+def replayed() -> dict[str, str]:
+    """Each corpus record, as the running handlers build it, by a digest of its states."""
     digests: dict = {}
     for source, ledger in _ledgers().items():
-        states: dict[str, dict] = {}
-        for entity_id, entity_type, event_type, data, metadata in ledger:
-            entry = SimpleNamespace(entity_id=entity_id, entity_type=entity_type, event_type=event_type,
-                                    data=data, metadata_=metadata)
-            states[entity_id] = ProjectionEngine.replay(dict(states.get(entity_id) or {}), entry)
-            # Every state the record passes through, so an amount a later event replaces still counts.
+        # Every state the record passes through, so an amount a later event replaces still counts.
+        for entity_id, state in _replay(ledger):
             digests.setdefault(f"{source}/{entity_id}", hashlib.sha256()).update(
-                json.dumps(states[entity_id], sort_keys=True, default=str).encode())
+                json.dumps(state, sort_keys=True, default=str).encode())
     return {key: digest.hexdigest() for key, digest in digests.items()}
 
 
@@ -89,6 +96,25 @@ def test_records_built_differently_need_a_projection_semantics_bump():
         "The projection handlers build these records differently from the same ledger events: bump "
         f"PROJECTION_SEMANTICS (celerp/services/dev_release_guard.py), then regenerate: {changed[:10]}")
     assert now.keys() == pinned["records"].keys(), "the corpus changed: regenerate the pinned records"
+
+
+
+def test_released_fixed_asset_and_manufacturing_records_replay_as_the_release_stored_them():
+    """A released ledger replayed by this build gives the fixed-asset and manufacturing records
+    the release stored, amounts included (the items whose amounts this build works out another
+    way keep the booked figure on upgrade: test_rebuild_keeps_booked_values). The pre-3.6.6 runs
+    are left out: this build marks the work in progress those releases never tracked, for the
+    upgrade to settle (test_pre366_runs)."""
+    ledgers = _ledgers()
+    checked = 0
+    for path in RELEASED:
+        for name, company in json.loads(path.read_text())["companies"].items():
+            final = dict(_replay(ledgers[f"{path.stem}/{name}"]))
+            for row in company.get("projections") or []:
+                if row["entity_type"] == "mfg_order" or row["entity_id"].startswith("fa:"):
+                    assert final.get(row["entity_id"]) == row["state"], (path.stem, name, row["entity_id"])
+                    checked += 1
+    assert checked, "no released fixed-asset or manufacturing record in the corpus"
 
 
 if __name__ == "__main__":
