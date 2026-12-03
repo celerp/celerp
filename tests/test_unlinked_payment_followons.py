@@ -65,7 +65,8 @@ async def test_each_later_delivery_is_kept_with_the_unmatched_payment(client, se
     cid = _company_id(tok)
     assert await receive_payment(_payment(cid)) is True
     assert await receive_refund(_refund(cid, "re_kept")) is True
-    assert await receive_dispute(_dispute(cid)) is True
+    # A dispute stays with Cloud until a person records the payment (then it lands there).
+    assert await receive_dispute(_dispute(cid)) is False
     assert await receive_fees(_fees(cid)) is True
     assert await receive_release(_release(cid)) is True
     body = (await client.get("/payments/unmatched", headers=_h(tok))).json()

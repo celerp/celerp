@@ -438,6 +438,62 @@ async def test_a_dispute_for_more_than_the_split_payment_received_is_refused_by_
     assert len(notes) == 1 and "more than the payment" in notes[0]["body"]
 
 
+async def test_a_dispute_while_every_share_is_unmatched_is_recorded_once_a_person_records_them(stripe_company):
+    """Stripe gave no settlement time, so every share of the payment is kept unmatched when a
+    dispute is opened and lost. Each step is told once and stays with Cloud (not acknowledged):
+    once a person dates and records the shares, the next delivery records each step once on the
+    first invoice holding a share, moving the payment to Disputed payments."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment({**_split(co), "paid_at": None}) is True
+    steps = [("created", None), ("funds_withdrawn", None), ("closed", "lost")]
+    for _ in range(2):
+        for state, decided in steps:
+            assert await receive_dispute(_dispute(co, state, outcome=decided)) is False
+    notes = [n for n in (await co.api.get("/notifications", headers=co.headers)).json()["items"]
+             if "dp_split" in n["body"]]
+    assert len(notes) == len(steps)  # each step told once, never a journal entry to make by hand
+    assert all("journal" not in n["body"] and n["action_url"] == "/settings/payments" for n in notes), notes
+    for inv in ("in_a", "in_b"):
+        r = await co.api.post("/payments/unmatched/paid-date", headers=co.headers,
+                              json={"reference": f"pi_split:{inv}", "paid_on": "2026-03-05"})
+        assert r.status_code == 200, r.text
+        r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                              json={"reference": f"pi_split:{inv}", "entity_id": f"doc:stripe:invoice:{inv}"})
+        assert r.status_code == 200, r.text
+    for _ in range(2):
+        for state, decided in steps:
+            assert await receive_dispute(_dispute(co, state, outcome=decided)) is True
+    a, b = await doc_of(co, "in_a"), await doc_of(co, "in_b")
+    assert (_dispute_of(a)["state"], _dispute_of(a)["outcome"]) == ("closed", "lost")
+    assert _dispute_of(b) is None
+    assert await ledger_count(co, "doc.payment.disputed") == len(steps)
+    posted = await _journal(co, "doc:stripe:invoice:in_a", "dispute")
+    assert len(posted) == 2  # withdrawn, then lost
+    assert all(sum(float(line.get("debit") or 0) for line in je) == 1000.0 for je in posted)
+
+
+async def test_a_dispute_of_an_unmatched_whole_payment_is_recorded_once_a_person_records_it(stripe_company):
+    """The same for a payment Stripe did not split, kept unmatched because its invoice was not
+    here: told once, kept with Cloud, recorded on the invoice a person records it on."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    whole = {**_split(co), "entity_id": "doc:stripe:invoice:in_gone", "amount_minor": 60000}
+    whole.pop("shares"), whole.pop("amount_received", None)
+    assert await receive_payment(whole) is True
+    step = {**_dispute(co, "created", amount_minor=60000), "entity_id": "doc:stripe:invoice:in_gone"}
+    step.pop("shares"), step.pop("amount_received")
+    assert await receive_dispute(step) is False and await receive_dispute(step) is False
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_split", "entity_id": "doc:stripe:invoice:in_a"})
+    assert r.status_code == 200, r.text
+    assert await receive_dispute(step) is True and await receive_dispute(step) is True
+    assert _dispute_of(await doc_of(co, "in_a"))["state"] == "created"
+    assert await ledger_count(co, "doc.payment.disputed") == 1
+
+
 @pytest.mark.parametrize("undo", ["person", "stripe"])
 async def test_a_kept_refund_larger_than_one_part_on_its_invoice_is_given_back_from_each(stripe_company, undo):
     """Invoice in_b holds its own 200.00 share and the 100.00 balance part a person recorded.

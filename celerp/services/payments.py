@@ -768,8 +768,10 @@ async def receive_dispute(payload: dict) -> bool:
     or when it can never be: its company is gone (nobody to tell), or its invoice is gone,
     does not hold the payment, or names another currency or more than the payment (the
     company is told of each step, and nothing is written). False for a delivery without its
-    fields, a payment not received yet, or a posting account the company has not chosen
-    (raised in Posting accounts), so Cloud delivers it again."""
+    fields, a payment not received yet, a payment kept among the unmatched payments (the
+    company is told of each step once; recorded when a person records the payment), or a
+    posting account the company has not chosen (raised in Posting accounts), so Cloud
+    delivers it again."""
     from celerp.models.projections import Projection
     from celerp.services.account_roles import PostingRoleError
     from celerp.services.posting_readiness import notify_unmapped
@@ -828,11 +830,13 @@ async def receive_dispute(payload: dict) -> bool:
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
                        if p.get("reference") == reference and p.get("method") == "stripe"]
             payment = next((p for p in entries if p.get("status") == "active"), None)
-            # No invoice named (adopted without one) reads like an invoice not holding it yet.
-            named_unheld = (row is not None or not target_doc) and not entries
-            parked = named_unheld and await session.scalar(
-                select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference)) is not None
-            if named_unheld and not parked:
+            # A payment no invoice holds is parked while it is kept unmatched (whether or not the
+            # invoice it was delivered for is here); otherwise, with its invoice here or none
+            # named (adopted without one), it is not here yet.
+            parked = not entries and await session.scalar(
+                select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference,
+                                                         UnmatchedPayment.recorded_company.is_(None))) is not None
+            if not entries and not parked and (row is not None or not target_doc):
                 return False  # its payment is not here yet
             limit = to_decimal(payment.get("amount") or 0) if payment is not None else None
         state_of = (row.state or {}) if row is not None else {}
@@ -859,19 +863,24 @@ async def receive_dispute(payload: dict) -> bool:
         from celerp.notifications import service as notification_service
         # The step is in the notice, so each step of a dispute that cannot be recorded is told.
         status = dispute_status_key({"state": state, "outcome": outcome})
-        params = {"document": document, "amount": dispute_amount(amount_minor, currency), "dispute": dispute_id,
-                  "reason": t(f"notice.payment_dispute_not_recorded.{problem}", "en"), "status": t(status, "en")}
-        keyed = {**params, "reason": {"message": params["reason"],
-                                      "message_key": f"notice.payment_dispute_not_recorded.{problem}"},
-                 "status": {"message": params["status"], "message_key": status}}
+        params = {"document": document, "reference": reference, "dispute": dispute_id,
+                  "amount": dispute_amount(amount_minor, currency), "status": t(status, "en")}
+        keyed = {**params, "status": {"message": params["status"], "message_key": status}}
+        if problem == "unmatched":
+            # Not a dead end: recorded once a person records the payment, so no journal entry.
+            notice, action_url = "notice.payment_dispute_unmatched", "/settings/payments"
+        else:
+            notice, action_url = "notice.payment_dispute_not_recorded", f"/docs/{target_doc}" if row is not None else None
+            reason = f"notice.payment_dispute_not_recorded.{problem}"
+            params["reason"] = t(reason, "en")
+            keyed["reason"] = {"message": params["reason"], "message_key": reason}
         await notification_service.notify_once(
-            session, cid, "accounting", t("notice.payment_dispute_not_recorded.title", "en", **params),
-            t("notice.payment_dispute_not_recorded.body", "en", **params),
-            action_url=f"/docs/{target_doc}" if row is not None else None,
-            i18n={"title": "notice.payment_dispute_not_recorded.title",
-                  "body": "notice.payment_dispute_not_recorded.body", "params": keyed})
+            session, cid, "accounting", t(f"{notice}.title", "en", **params), t(f"{notice}.body", "en", **params),
+            action_url=action_url, i18n={"title": f"{notice}.title", "body": f"{notice}.body", "params": keyed})
         await session.commit()
-    return True
+    # A payment still unmatched is one a person can record: the step stays with Cloud and
+    # is recorded on the invoice holding the payment once they do.
+    return problem != "unmatched"
 
 
 async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
