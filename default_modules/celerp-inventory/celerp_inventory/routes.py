@@ -4037,8 +4037,9 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     # pre-transform sell price must not carry over (it would let the user accidentally sell the
     # transformed goods at the old price). The user sets the new sell price manually before selling.
     parent_price_keys = {k for k in parent.state if k.endswith("_price") and k != "cost_price"}
-    parent_cost_total = round_basis(to_decimal(parent.state.get("cost_total")) or (
-        to_decimal(parent.state.get("cost_price")) * to_decimal(parent_qty)), refuse=False)
+    # The parent's absolute cost (lot_cost_of_sale), judged exactly as it is by the storage check.
+    from celerp.services.auto_je import lot_cost_of_sale
+    parent_cost_total = round_basis(lot_cost_of_sale(parent.state))
     # A cost that differs from the parent's is a price write, so it takes the same
     # set_inventory_prices gate as PATCH, and so is any cost sent for a parent whose goods cost
     # is not known: the page opens that box empty, so a value sent was typed and confirms it.

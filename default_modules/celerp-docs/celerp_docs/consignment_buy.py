@@ -513,8 +513,7 @@ async def _rehome_returned(session, company_id, user_id, bill_id: str, group: _G
     payable = created.get(CONSIGNOR_PAYABLE_FIELD)
     if not payable:
         raise _changed(_sku(created))
-    owed = round_money(to_decimal(created.get("cost_price") or 0) * to_decimal(created.get("quantity") or 0),
-                       await auto_je.company_currency(session, company_id))
+    owed = round_money(auto_je.lot_cost_of_sale(created), await auto_je.company_currency(session, company_id))
     await auto_je.create_for_consigned_return_bought(
         session, company_id=company_id, user_id=user_id, bill_id=bill_id, lot_id=group.returned,
         account=account, value=to_stored_float(money_total(costs[m.entity_id] for m in group.members)),

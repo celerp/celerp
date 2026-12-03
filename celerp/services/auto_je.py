@@ -4648,6 +4648,7 @@ async def moved_costs(session, company_id, *, doc_id: str, cycle_tag: str,
     if not taken:
         return {}
     rows = await _load_rows(session, company_id, set(taken))
+    currency = await company_currency(session, company_id)
     claims = [c for c in await unshipped_claims(session, company_id, exclude=doc_id, lots=set(taken))
               if c.lot_id in taken]
     moving: dict[str, list[UnshippedClaim]] = {}
@@ -4673,7 +4674,8 @@ async def moved_costs(session, company_id, *, doc_id: str, cycle_tag: str,
         for claim, qty in moved:
             moving.setdefault(claim.doc_id, []).append(
                 UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=qty, key=claim.key,
-                               amount=claim.amount * qty / claim.qty if claim.qty else 0.0, on_hand=claim.on_hand,
+                               amount=to_stored_float(received_share(claim.amount, 0, qty, claim.qty, currency))
+                               if claim.qty else 0.0, on_hand=claim.on_hand,
                                left=max(left[claim.doc_id], 0.0)))
     return moving
 

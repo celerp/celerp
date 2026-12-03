@@ -1,34 +1,35 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """Landed-cost allocation (P3): spread a bill's capitalisable charges (freight/insurance/duty +
-non-recoverable import VAT) across its stocked goods lines by value, returning a per-unit landed cost
-per (line, kind). Per-unit results scale naturally as quantity is received. Pure and deterministic.
+non-recoverable import VAT) across its stocked goods lines by value, returning each line's landed cost
+per kind as the exact amount it takes. Its receipts draw that amount in parts (received_share). Pure
+and deterministic.
 """
 from __future__ import annotations
 
 from collections.abc import Hashable
 from decimal import Decimal
 
-from celerp.services.money import allocate_pro_rata, money_total, to_decimal, to_stored_float
+from celerp.services.money import allocate_pro_rata, money_total, to_decimal
 
 
 def allocate_landed_cost(
     goods: list[dict],
     components: list[dict],
     currency: str,
-) -> dict[Hashable, dict[str, float]]:
+) -> dict[Hashable, dict[str, Decimal]]:
     """Allocate landed-cost components across goods lines by value.
 
     goods:      [{"key": hashable line key, "value": float (extended base-currency cost), "qty": float}]
     components: [{"kind": str, "amount": float (base-currency, capitalisable only)}]
 
-    Returns {goods_key: {kind: per_unit_landed}}. Per kind, the shares, rounded to the minor unit of
+    Returns {goods_key: {kind: landed amount}}. Per kind, the shares, rounded to the minor unit of
     `currency` (the base currency), sum exactly to the component pool (allocate_pro_rata, largest
     remainder, so no line takes less than nothing); falls back to a quantity basis when the total
-    goods value is zero. Per-unit amounts are kept at full precision; callers round the final
-    landed total (unit x quantity).
+    goods value is zero. Each share is the absolute amount the line takes, never a figure per
+    unit, so what its receipts capitalise adds up to it exactly.
     """
-    result: dict[Hashable, dict[str, float]] = {g["key"]: {} for g in goods}
+    result: dict[Hashable, dict[str, Decimal]] = {g["key"]: {} for g in goods}
     if not goods:
         return result
 
@@ -54,18 +55,15 @@ def allocate_landed_cost(
         shares = dict(zip((g["key"] for g in goods),
                           allocate_pro_rata(pool, [_basis(g) for g in goods], currency)))
         for g in goods:
-            qty = float(g["qty"])
-            if qty:
-                result[g["key"]][kind] = to_stored_float(shares[g["key"]]) / qty  # per-unit, full precision
+            if float(g["qty"]) and shares[g["key"]]:
+                result[g["key"]][kind] = shares[g["key"]]
     return result
 
 
-
-
-async def compute_bill_landed_allocation(session, company_id, doc_state: dict) -> dict[int, dict[str, float]]:
+async def compute_bill_landed_allocation(session, company_id, doc_state: dict) -> dict[int, dict[str, Decimal]]:
     """Allocate a bill's capitalisable charges across the lines it brings in as stock.
 
-    Returns {line index: {kind: landed per unit of the line's quantity}}. Every stock line
+    Returns {line index: {kind: the landed amount the line takes}}. Every stock line
     takes its share, whether or not it names an item or SKU. The charges are its charge lines,
     each at what the bill's entry books for it after its share of any discount
     (bill_line_charges), and the shipping it charged, which is freight. Recoverable import VAT

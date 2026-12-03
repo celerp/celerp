@@ -5761,19 +5761,17 @@ async def _received_goods_cost(session: AsyncSession, company_id, doc: dict, it:
     return cost
 
 
-def _received_landed(per_unit: dict[str, float], line: dict, before: float, quantity: float,
+def _received_landed(landed: dict[str, Decimal], line: dict, before: float, quantity: float,
                      currency: str) -> dict[str, float]:
-    """Kind -> the landed cost ``quantity`` purchase units of a line take, the line holding
-    ``per_unit`` of each kind per purchase unit (compute_bill_landed_allocation) and ``before``
-    of its units received ahead of them. Each receipt takes the line's landed cost up to its
-    last unit less what the receipts before it took, so a line's receipts take its whole
-    landed cost to the cent."""
+    """Kind -> the landed cost ``quantity`` purchase units of a line take, the line taking
+    ``landed`` of each kind in all (compute_bill_landed_allocation) and ``before`` of its units
+    received ahead of them. Each receipt takes the line's landed cost up to its last unit less
+    what the receipts before it took, so a line's receipts take its whole landed cost exactly."""
     ordered = float(line.get("quantity") or 0)
     if ordered <= 0:
         return {}
-    shares = {kind: to_stored_float(received_share(round_money(to_decimal(unit) * to_decimal(ordered), currency),
-                                                   before, before + quantity, ordered, currency))
-              for kind, unit in per_unit.items()}
+    shares = {kind: to_stored_float(received_share(amount, before, before + quantity, ordered, currency))
+              for kind, amount in landed.items()}
     return {kind: amount for kind, amount in shares.items() if amount}
 
 
@@ -5879,9 +5877,9 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
         if li.get("sku")
     }
     # Landed-cost allocation: spread this bill's freight/duty/insurance/non-recoverable-VAT charges
-    # across its stocked goods lines (by value). Received parcels carry their per-unit share so each
-    # item's cost reflects landed cost; per-unit storage prorates naturally to the received quantity.
-    bill_alloc: dict[int, dict[str, float]] = {}
+    # across its stocked goods lines (by value). Each received parcel carries the part of its line's
+    # landed cost its units take (_received_landed), so each item's cost reflects landed cost.
+    bill_alloc: dict[int, dict[str, Decimal]] = {}
     landed_drawdown: dict[str, float] = {}   # per-kind landed cost capitalised by this receipt
     if doc_type == "bill":
         bill_alloc = await compute_bill_landed_allocation(session, company_id, row.state)
@@ -6148,8 +6146,7 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
                 line_lot_account[line_no] = lot_account(parcel.state)
                 if _landed:
                     code = line_lot_account[line_no]
-                    landed_by_account[code] = money_total([landed_by_account.get(code), *(
-                        round_basis(to_decimal(u) * to_decimal(stock_qty_received)) for u in _landed.values())])
+                    landed_by_account[code] = money_total([landed_by_account.get(code), *_landed.values()])
 
     # What this receipt did with each line it received: stock lines add stock, the rest none.
     line_counts = {"stock": 0, "expense": 0, "asset": 0}
@@ -12990,18 +12987,21 @@ def _returned_lot_origin(ref: dict, quantity: float) -> dict:
     came_from = {"returned_from": ref["id"]} if ref.get("id") else {}
     if not is_consigned(ref):
         return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
-                                if to_decimal(_shipped_unit_cost(ref)) * to_decimal(quantity) > 0 else {})}
+                                if _returned_cost(ref, quantity) > 0 else {})}
     return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _shipped_unit_cost(lot: dict) -> float:
-    """What one unit of a sold lot cost as it shipped (auto_je.lot_cost_of_sale): the
-    cost a return of it comes back at, never what its stock left behind costs now."""
+def _returned_cost(lot: dict, quantity: float) -> Decimal:
+    """What ``quantity`` units of a sold lot cost as they shipped (auto_je.lot_cost_of_sale),
+    exact: the absolute cost a return of them comes back at, all that the sale relieved when
+    they are all of it, never what its stock left behind costs now."""
     from celerp.services import auto_je
 
-    quantity = float(lot.get("quantity") or 0)
-    return round_basis(auto_je.lot_cost_of_sale(lot) / to_decimal(quantity) if quantity > 0 else lot.get("cost_price"), refuse=False)
+    sold = to_decimal(lot.get("quantity"))
+    if sold > 0:
+        return auto_je.lot_cost_of_sale(lot) * to_decimal(quantity) / sold
+    return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
 async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
@@ -13202,7 +13202,7 @@ async def receive_return(
             "name": resolved_name,
             "quantity": quantity,
             "sell_by": resolved_sell_by,
-            "cost_price": _shipped_unit_cost(ref),
+            "cost_total": round_basis(_returned_cost(ref, quantity)),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
             "unit_price": to_float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
@@ -13250,14 +13250,13 @@ async def receive_return(
             metadata_={"source_return_cn": entity_id,
                        **({VALUED_FROM_KEY: ref["id"]} if ref.get("id") else {})},
         )
-        cost_price = item_data["cost_price"]
         lot_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
         received_items.append({
             "item_id": item_id,
             "sku": it.sku,
             "name": item_data["name"],
             "quantity": quantity,
-            "cost_price": cost_price,
+            "cost_total": item_data["cost_total"],
             "received_at": now,
         })
 
