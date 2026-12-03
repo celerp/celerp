@@ -148,6 +148,13 @@ async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, m
     for key in ("credential", "approval", "permits"):
         assert states[key]["message"] in page.text and states[key]["link"] in page.text
 
+    # A module that takes no credential has none to store: its credential item is ready.
+    from celerp.compliance import entries
+    with monkeypatch.context() as m:
+        m.setattr(entries, "keys_of", lambda module, kind: [])
+        no_kinds = ok(await client.get("/compliance/checklist", headers=auth["headers"]))
+    assert next(i for i in no_kinds["items"] if i["key"] == "credential")["ready"] is True, no_kinds
+
     await governed(client, auth, "zzPH")
     ready = ok(await client.get("/compliance/checklist", headers=auth["headers"]))
     assert ready["ready"] is True and all(i["ready"] for i in ready["items"]), ready
