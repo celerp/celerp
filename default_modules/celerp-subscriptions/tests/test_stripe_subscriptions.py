@@ -39,7 +39,7 @@ MARCH = ("2026-03-01T00:00:00", "2026-04-01T00:00:00")
 APRIL = ("2026-04-01T00:00:00", "2026-05-01T00:00:00")
 BILLED_BY_STRIPE = "Stripe bills this agreement. Use Bill from Celerp instead to take billing over."
 MISSING = "Open the preview first, then confirm."
-DIFFERS = ("The agreement or Stripe's billing date changed after the preview. Check the new preview, "
+DIFFERS = ("The agreement or what Stripe holds for it changed after the preview. Check the new preview, "
            "then confirm again.")
 
 
@@ -1162,3 +1162,69 @@ async def test_billing_owner_validates_mode_and_date(stripe_company, subscriptio
     r = await _owner(co, eid, owner="stripe", dry_run=True)
     assert r.status_code == 409, r.text
     assert len(co.relay.writes()) == 1
+
+
+# -- Stripe's terms before a takeover ---------------------------------------------------
+
+TERMS_DIFFER = ("Stripe now charges different prices or quantities for this subscription than this agreement "
+                "shows. Use Sync now for Stripe on the Connectors page so the agreement takes them, then open "
+                "the preview again.")
+
+
+def _reprice(co, *, amount: int | None = None, quantity: int | None = None, interval: str | None = None) -> None:
+    """Change the subscription's terms in Stripe, as a person editing it in Stripe's dashboard."""
+    item = co.relay.objects["sub_1"]["items"]["data"][0]
+    if amount is not None:
+        item["price"]["unit_amount"] = amount
+    if quantity is not None:
+        item["quantity"] = quantity
+    if interval is not None:
+        item["price"]["recurring"]["interval"] = interval
+    co.relay.change("customer.subscription.updated", co.relay.objects["sub_1"])
+
+
+async def test_takeover_refuses_terms_stripe_changed_since_the_import(stripe_company, subscriptions_running, monkeypatch):
+    """A price changed in Stripe after the import: the preview refuses by name with the way out,
+    nothing is asked of Stripe, and after a sync the agreement shows Stripe's price and the
+    takeover bills it."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    _reprice(co, amount=12500, quantity=2)
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_terms_differ", r.text
+    assert _text(r) == TERMS_DIFFER and co.relay.writes() == []
+    assert (await sync(co, "subscriptions")).ok
+    ag = await agreement_of(co, "sub_1")
+    assert [(li["quantity"], li["unit_price"]) for li in ag["line_items"]] == [(2, 125.0)]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    assert shown["terms"]["lines"] == [[2.0, 125.0]] and shown["total"] == 250.0, shown
+    assert (await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])).status_code == 200
+
+
+async def test_takeover_confirm_refuses_terms_changed_after_its_preview(stripe_company, subscriptions_running, monkeypatch):
+    """Stripe's quantity changed between the preview and the confirm: the confirm refuses by
+    name before anything is written in Stripe, and the agreement is left billed by Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    _reprice(co, quantity=3)
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_terms_differ", r.text
+    assert co.relay.writes() == []
+    assert not (await agreement_of(co, "sub_1")).get("stripe_until")
+
+
+async def test_takeover_refuses_a_schedule_stripe_changed(stripe_company, subscriptions_running, monkeypatch):
+    """Stripe now bills weekly: the agreement does not follow a schedule change, so the takeover
+    refuses by name with the way out and the sync leaves the agreement's schedule as it was."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    _reprice(co, interval="week")
+    assert (await sync(co, "subscriptions")).ok
+    assert (await agreement_of(co, "sub_1"))["frequency"] == "monthly"
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_takeover_schedule_differs", r.text
+    assert co.relay.writes() == []

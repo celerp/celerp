@@ -315,6 +315,7 @@ class StripeRelay:
                     "code": "change_not_applied",
                     "message": "Stripe does not hold the change. Try again with a new request."}})
         return httpx.Response(200, json={"current_period_end": end, "status": sub["status"],
+                                         "currency": sub["currency"], "items": sub["items"]["data"],
                                          "cancel_at_period_end": bool(body["cancel"])
                                          if not body.get("preview") else sub["cancel_at_period_end"]})
 

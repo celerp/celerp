@@ -64,6 +64,30 @@ def _lines(sub: dict, currency: str) -> list[dict]:
     return lines
 
 
+def stripe_terms(sub: dict) -> dict:
+    """The terms Celerp bills an imported subscription on, as Stripe holds them: its schedule
+    (the frequency fields), its currency and its lines. StripeListed when they cannot be read."""
+    from celerp_docs.doc_service import _stripe_currency, _stripe_refusals_listed
+
+    with _stripe_refusals_listed():
+        code = _stripe_currency(sub, "subscription")
+        return {"schedule": _schedule_terms(sub), "currency": code, "line_items": _lines(sub, code)}
+
+
+def priced(lines) -> list[list[float]]:
+    """What each line charges (quantity, unit price), in one order: the lines' commercial terms."""
+    return sorted([float(li.get("quantity") or 0), float(li.get("unit_price") or 0)]
+                  for li in lines or [] if isinstance(li, dict))
+
+
+def terms_differ(state: dict, terms: dict) -> str | None:
+    """Where the agreement's terms are not Stripe's ``terms`` (stripe_terms): "schedule" (its
+    frequency fields or currency), "lines" (what a line charges), or None when they are the same."""
+    if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get("currency") != terms["currency"]:
+        return "schedule"
+    return "lines" if priced(state.get("line_items")) != priced(terms["line_items"]) else None
+
+
 def _ends(sub: dict, tz, today: date) -> date | None:
     """The day Stripe's billing stops: the day it was cancelled or ends (``today`` when Stripe
     names no day), else the day after the period an end-of-period cancel keeps; None while it
@@ -93,14 +117,14 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
     from celerp.services.money import to_stored_float
     from celerp_docs.doc_money import document_money
     from celerp.services.company_lock import locked_company
-    from celerp_docs.doc_service import _owner_actor, _stripe_currency, _stripe_day, _stripe_refusals_listed
+    from celerp_docs.doc_service import _owner_actor, _stripe_day, _stripe_refusals_listed
     from celerp_docs.sequences import claim_number, draft_counter
 
     sub_id = str(sub["id"])
     idem_key = f"stripe:subscription:{sub_id}"
     entity_id = f"doc:{idem_key}"
     cid = uuid.UUID(str(company_id))
-    terms = _schedule_terms(sub)
+    terms = stripe_terms(sub)
     contact_id = None
     cust = sub.get("customer")
     if isinstance(cust, str):
@@ -117,12 +141,11 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             today = await company_today(session, cid)
             ends = _ends(sub, tz, today)
             if existing is not None:
-                outcome, notice = await _follow(session, cid, existing, sub, ends, today)
+                outcome, notice = await _follow(session, cid, existing, sub, terms, ends, today)
                 await session.commit()
                 return outcome, notice
-            code = _stripe_currency(sub, "subscription")
+            code, lines = terms["currency"], terms["line_items"]
             anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing date")
-            lines = _lines(sub, code)
             money = document_money({}, lines, code, keep_unrated_tax=True)
             ref = await claim_number(session, company, draft_counter("subscription_invoice"))
             contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None
@@ -130,7 +153,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                     "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
                     "line_items": lines, "currency": code, **money, "amount_paid": 0.0,
                     "amount_outstanding": to_stored_float(money["total"]), "issue_date": anchor,
-                    "start_date": anchor, "anchor_date": anchor, **terms, "billing_timing": "advance",
+                    "start_date": anchor, "anchor_date": anchor, **terms["schedule"], "billing_timing": "advance",
                     "generation_mode": "manual_due", "status": _status(sub), "stripe_subscription_id": sub_id}
             actor = await _owner_actor(session, cid, "the Stripe subscription")
             await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type="doc.created",
@@ -138,7 +161,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                              idempotency_key=idem_key)
             await session.flush()
             row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
-            _, notice = await _follow(session, cid, row, sub, ends, today)
+            _, notice = await _follow(session, cid, row, sub, terms, ends, today)
             await place_stripe_invoices(session, cid, entity_id)
             await session.commit()
             return "created", notice
@@ -196,10 +219,13 @@ async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> 
     return "noop", f"{said} To have one side bill it, {step}."
 
 
-async def _follow(session, cid, row, sub: dict, ends: date | None, today: date) -> tuple[str, str | None]:
+async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
+                  today: date) -> tuple[str, str | None]:
     """Keep an imported agreement in step with its Stripe subscription while Stripe bills it:
-    its status, and the last period a Stripe end keeps, with a notice (a cancel inside a period
-    keeps the period holding it; one at a period's end names the day nothing bills from). Once
+    its status, its lines when Stripe charges other prices or quantities (``terms``,
+    stripe_terms), and the last period a Stripe end keeps, with a notice (a cancel inside a period
+    keeps the period holding it; one at a period's end names the day nothing bills from). A
+    schedule or currency Stripe changed is not followed: taking the billing over refuses it. Once
     Celerp bills it from ``stripe_until``, only the notice of who bills it (_overlap_notice).
     Returns (outcome, notice)."""
     state = row.state or {}
@@ -215,8 +241,15 @@ async def _follow(session, cid, row, sub: dict, ends: date | None, today: date) 
         else:
             notice = (f"Stripe stops billing agreement {label} on {ends.isoformat()} and Celerp does not "
                       f"bill it after that day. To keep billing it, use Bill from Celerp instead.")
+    changes = {"status": _status(sub), "cancel_at_period_end": last}
+    if terms_differ(state, terms) == "lines":
+        from celerp.services.money import to_stored_float
+        from celerp_docs.doc_money import document_money
+
+        money = document_money({}, terms["line_items"], terms["currency"], keep_unrated_tax=True)
+        changes |= {"line_items": terms["line_items"], **money, "amount_outstanding": to_stored_float(money["total"])}
     before = row.version
-    await write_agreement(session, cid, row.entity_id, {"status": _status(sub), "cancel_at_period_end": last}, None)
+    await write_agreement(session, cid, row.entity_id, changes, None)
     await session.flush()
     await session.refresh(row)
     return ("updated" if row.version != before else "noop"), notice
