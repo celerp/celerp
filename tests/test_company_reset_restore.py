@@ -157,6 +157,43 @@ async def test_a_signed_upload_ticket_without_its_login_or_session_is_refused(re
     forged = {k: v for k, v in {**good, **claims}.items() if v is not None}
     ticket = jwt.encode(forged, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
+    await _refused_ticket(real_client, real_engine, ticket, data)
+
+
+@pytest.mark.parametrize("kind", ["access", "refresh", "old-version", "other-key", "not-a-token"])
+async def test_a_token_of_another_kind_is_refused_as_an_upload_ticket(real_client, real_engine, monkeypatch,
+                                                                      tmp_path, kind):
+    """Only an upload ticket opens the upload: an access or refresh token for the same login
+    and session nonce, a ticket of another token version, one signed with another key and
+    one that is no token at all are each refused before the body is read."""
+    from jose import jwt
+
+    from celerp.config import settings
+    from celerp.credentials import create_access_token, create_refresh_token
+    from celerp.services.auth import upload_ticket_claims
+
+    _local_files(monkeypatch, tmp_path)
+    _, data = await _reset_last_company(real_client, real_engine)
+    signed_in = await real_client.post(START_SIGN_IN, json={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    good = upload_ticket_claims(signed_in.json()["upload_ticket"])
+    sub, snonce, elsewhere = good["sub"], good["snonce"], "00000000-0000-0000-0000-000000000001"
+    ticket = {
+        "access": lambda: create_access_token(sub, elsewhere, "owner", snonce=snonce)[0],
+        "refresh": lambda: create_refresh_token(sub, elsewhere, snonce=snonce),
+        "old-version": lambda: jwt.encode({**good, "auth_ver": good["auth_ver"] - 1}, settings.jwt_secret,
+                                          algorithm=settings.jwt_algorithm),
+        "other-key": lambda: jwt.encode(good, settings.jwt_secret + "-other", algorithm=settings.jwt_algorithm),
+        "not-a-token": lambda: "not-a-token",
+    }[kind]()
+
+    await _refused_ticket(real_client, real_engine, ticket, data)
+
+
+async def _refused_ticket(real_client, real_engine, ticket: str, data: bytes) -> None:
+    """*ticket* is no upload ticket: the claims reader gives nothing, the ticket check and
+    the upload answer 401, and no company is made."""
+    from celerp.services.auth import upload_ticket_claims
+
     assert upload_ticket_claims(ticket) is None
     assert (await real_client.get(START_SIGN_IN, headers={"X-Upload-Ticket": ticket})).status_code == 401
     r = await real_client.post("/company-backups/start-company/read", files={"file": ("harbor.celerp-company", data)},
