@@ -192,6 +192,21 @@ async def test_stripe_list_read_page_by_page(stripe_company):
     assert {(await doc_of(co, i))["ref_id"] for i in ("in_1", "in_2")} == {"EX-0001", "EX-0002"}
 
 
+async def test_a_stripe_page_saying_more_follow_with_nothing_to_follow_from_fails_the_run(stripe_company):
+    """A list page that says more follow but holds nothing to follow from is never taken as the
+    end of the list: the run fails with its keyed reason and the next run reads it whole."""
+    co = stripe_company
+    await turned_on(co)
+    co.relay.add(invoice("in_1", number="EX-0001", finalized="2026-03-01T10:00:00"))
+    co.relay.answer["/api/invoices"] = httpx.Response(200, json={"object": "list", "data": [], "has_more": True})
+    refused = await sync(co)
+    assert not refused.ok and refused.created == 0
+    assert any("connectors.stripe_list_in_part" in line for line in refused.errors), refused.errors
+    del co.relay.answer["/api/invoices"]
+    again = await sync(co)
+    assert again.ok and (await doc_of(co, "in_1"))["ref_id"] == "EX-0001"
+
+
 async def test_stripe_invoice_import_posts_once(stripe_company):
     co = stripe_company
     await turned_on(co)

@@ -205,6 +205,21 @@ async def test_subscription_unmappable_interval_listed(stripe_company, subscript
     assert await agreement_of(co, "sub_two") is None and await agreement_of(co, "sub_ok") is not None
 
 
+async def test_subscription_with_items_past_the_embedded_page_is_listed(stripe_company, subscriptions_running,
+                                                                        monkeypatch):
+    """A subscription body embeds only the first page of its items: one that says more follow
+    is never imported as billing just those."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    await turned_on(co)
+    more = subscription("sub_more")
+    more["items"]["has_more"] = True
+    co.relay.add(more, subscription("sub_ok"))
+    result = await sync(co, "subscriptions")
+    assert "Stripe gives this list only in part" in reasons(result)
+    assert await agreement_of(co, "sub_more") is None and await agreement_of(co, "sub_ok") is not None
+
+
 async def test_subscription_interval_maps_or_is_listed(stripe_company, subscriptions_running, monkeypatch):
     """A day count imports as a custom interval; a metered price or a count of weeks with no
     frequency of its own is listed, never imported as the nearest frequency."""
