@@ -46,6 +46,7 @@ from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
 SOURCE_NAME = "Sage 50 / Peachtree"
+DAMAGED = "migration.err_ptb_damaged"
 # The largest backup accepted. What its files unpack to is bounded by tabular.BoundedZip.
 MAX_BACKUP_BYTES = 512 * 1024 * 1024
 DICTIONARY = ("FILE.DDF", "FIELD.DDF")
@@ -93,7 +94,7 @@ def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
     name = artifact.original_name
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
-            raise ScanError(t("migration.err_export_archive_too_large", name=name))
+            raise ScanError(t("migration.err_file_too_large"))
         try:
             with zipfile.ZipFile(file) as archive:
                 infos: dict[str, zipfile.ZipInfo] = {}
@@ -360,7 +361,7 @@ def read_ptb(artifact: Artifact, currency: str | None) -> PtbBook:
     reader.read_journals()
     book.notes_applied_as_stated = True       # residuals() resolves each memo's ApplyToInvoice itself
     steps.roles_from_ledger(book)
-    steps.tax_rates(book)
+    steps.tax_rates(book, steps.SOURCE_TAX_ACCOUNT)
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents), "Journal": len(book.journals)})
     return book

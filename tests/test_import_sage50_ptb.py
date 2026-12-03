@@ -639,7 +639,7 @@ def test_ptb_directory_past_the_budget_refused_unopened(tmp_path, monkeypatch):
     data = build.ptb()
     monkeypatch.setattr(tabular, "ZIP_METADATA_BUDGET", 100)
     monkeypatch.setattr(ptb_book.zipfile, "ZipFile", unopened)
-    assert _refusal(tmp_path, data) == t("migration.err_export_archive_too_large", name="Books.ptb")
+    assert _refusal(tmp_path, data) == t("migration.err_file_too_large")
 
 
 # ── Recognition and the scan routes ──────────────────────────────────────────

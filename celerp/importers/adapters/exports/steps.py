@@ -58,8 +58,13 @@ def roles_from_ledger(book: Book) -> None:
                 book.contact(contact).roles.add("supplier")
 
 
-def tax_rates(book: Book) -> None:
-    """A tax code's rate from a leading percentage in its name, otherwise from the lines that use it."""
+# A charging tax rate with no tax account, for a source whose only way out is asking on GitHub.
+SOURCE_TAX_ACCOUNT = "migration.err_source_tax_account"
+
+
+def tax_rates(book: Book, refusal: str) -> None:
+    """A tax code's rate from a leading percentage in its name, otherwise from the lines that use it.
+    *refusal* is the source's message for a charging rate with no tax account to post to."""
     for code in book.tax_codes.values():
         head = code.name.split("%", 1)[0].strip()
         if "%" in code.name and head.replace(".", "", 1).isdigit():
@@ -72,7 +77,7 @@ def tax_rates(book: Book) -> None:
             # A source that names each rate's own account keeps it; others post to the tax account.
             code.account = code.account or book.tax_account
             if code.account is None:
-                raise ScanError(t("migration.err_export_tax_account", tax=code.name))
+                raise ScanError(t(refusal, tax=code.name))
 
 
 def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]]]) -> None:
@@ -153,10 +158,11 @@ def refuse_stale_aged(book: Book, label: str, as_at: date) -> None:
         raise ScanError(t("migration.err_export_aged_stale", label=label, as_at=show(as_at), last=show(last)))
 
 
-def check_precision(book: Book, currency_refusal: str) -> None:
+def check_precision(book: Book, currency_refusal: str, precision_refusal: str) -> None:
     """Every amount the set states fits the minor units of its currency: each is imported as the
     source printed it, never rounded to fit, in a currency Celerp knows. One that does not
-    refuses the set by name; *currency_refusal* is the source's message for an unknown currency,
+    refuses the set by name; *currency_refusal* and *precision_refusal* are the source's messages
+    for an unknown currency and for an amount finer than its currency keeps,
     naming the base currency itself when that is the code Celerp does not know."""
     if book.base and book.base not in KNOWN_CURRENCY_CODES:
         raise ScanError(t(currency_refusal, where=t("migration.base_currency"), currency=book.base))
@@ -166,7 +172,7 @@ def check_precision(book: Book, currency_refusal: str) -> None:
         if currency not in KNOWN_CURRENCY_CODES:
             raise ScanError(t(currency_refusal, where=where, currency=currency))
         if value is not None and value != round_money(value, currency):
-            raise ScanError(t("migration.err_export_precision", where=where, value=f"{value:,f}", currency=currency,
+            raise ScanError(t(precision_refusal, where=where, value=f"{value:,f}", currency=currency,
                               places=currency_dp(currency)))
 
     for doc in book.documents.values():

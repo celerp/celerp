@@ -530,7 +530,7 @@ def test_qbd_source_named_in_its_list_entry_and_damage_refusal(tmp_path, monkeyp
     monkeypatch.setattr(adapter, "read_in", broken)
     with pytest.raises(SourceRevisionError) as refused:
         adapter.build_manifest([_copy(tmp_path, QBW, SYNTHETIC_QBW)], USD)
-    assert str(refused.value) == t("migration.err_export_damaged", source="QuickBooks Desktop")
+    assert str(refused.value) == t("migration.err_qbd_damaged")
 
 
 class PanicException(BaseException):
@@ -563,7 +563,7 @@ def test_qbd_openqbw_errors_become_scan_errors(tmp_path, monkeypatch, where, rai
         monkeypatch.setattr(rows, "rows", broken)
     with pytest.raises(ScanError) as refused:
         _read(tmp_path, QBW, SYNTHETIC_QBW)
-    expected = reason if shown == "reason" else t("migration.err_export_damaged", source="QuickBooks Desktop")
+    expected = reason if shown == "reason" else t("migration.err_qbd_damaged")
     assert str(refused.value) == expected
 
 

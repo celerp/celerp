@@ -44,6 +44,8 @@ from ui.i18n import t
 SOURCE_SYSTEM = "xero"
 
 SOURCE_NAME = "Xero"
+DAMAGED = "migration.err_xero_damaged"
+ACCOUNT_MISSING = "migration.err_xero_account_missing"
 
 KIND = "xero-snapshot"
 # How a snapshot starts, as the fetch writes it: an object whose first member is its kind, after
@@ -690,7 +692,7 @@ def _check_accounts(book: Book) -> None:
     """Every journal line names an account in the chart."""
     missing = sorted({ln.account for j in book.journals for ln in j.lines if ln.account not in book.accounts})
     if missing:
-        raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(c or "?" for c in missing)))
+        raise ScanError(t(ACCOUNT_MISSING, accounts=", ".join(c or "?" for c in missing)))
 
 
 def year_end(organisation: dict, fiscal_year_start) -> tuple[tuple[int, int], int | None]:
@@ -752,7 +754,7 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
                 raise ScanError(t(BALANCES, date=on.isoformat()))
     if missing:
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
-        raise ScanError(t("migration.err_export_account_missing", accounts=listed))
+        raise ScanError(t(ACCOUNT_MISSING, accounts=listed))
     steps.roll_up_trial_balances(book, list(years.values()))
     return {on for year in years.values() for on, balances in year.items() if not balances}
 
@@ -819,7 +821,7 @@ def read_xero(artifacts: ArtifactSet) -> Book:
         if code.rate:
             code.account = book.tax_account
             if code.account is None:
-                raise ScanError(t("migration.err_export_tax_account", tax=code.name))
+                raise ScanError(t(steps.SOURCE_TAX_ACCOUNT, tax=code.name))
     contacts = _contacts(book, snapshot)
     _items(book, snapshot)
     docs = _documents(book, snapshot, contacts, taxes)

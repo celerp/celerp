@@ -41,6 +41,7 @@ from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
 SOURCE_NAME = "Express"
+DAMAGED = "migration.err_express_damaged"
 BASE = "THB"
 KINDS = {"invoice": "receivable invoice", "bill": "payable invoice"}
 RECORDS = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}   # document type -> (table, RECTYP)

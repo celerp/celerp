@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from celerp.importers import tabular
 from celerp.importers.adapters.base import Artifact, ArtifactSet, ArtifactSpec, MigrationDecisions, ScanError, single
 from celerp.importers.adapters.exports import files as export_files, steps
-from celerp.importers.adapters.exports.adapter import BookSourceAdapter
+from celerp.importers.adapters.exports.adapter import SOURCE_CURRENCY, BookSourceAdapter
 from celerp.importers.adapters.exports.book import Book
 from celerp.importers.adapters.exports.bundle import coverage
 from celerp.importers.adapters.exports.ledger import Ledger
@@ -55,7 +55,7 @@ def _zip_files(artifact: Artifact) -> dict[str, bytes]:
     table is charged to the shared unpack limits (tabular.BoundedZip) before any is opened."""
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
-            raise ScanError(t("migration.err_export_archive_too_large", name=artifact.original_name))
+            raise ScanError(t("migration.err_file_too_large"))
         try:
             with zipfile.ZipFile(file) as archive:
                 names = _folder_names(archive)
@@ -84,6 +84,8 @@ def _tables(files: dict[str, bytes]) -> tuple[express.Tables, int]:
 class ExpressAdapter(BookSourceAdapter):
     key = express.SOURCE_SYSTEM
     display_name = express.SOURCE_NAME
+    damaged_refusal = express.DAMAGED
+    currency_refusal = SOURCE_CURRENCY
     accepts_key = "migration.express_accepts"
     artifact_specs = (ArtifactSpec("backup", "Express backup or company folder zip", (".5", ".zip"),
                                    export_files.LIMITS.file_bytes),)

@@ -19,6 +19,7 @@ BLOCKER = CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER
 class Sage50Adapter(ChosenCurrencyAdapter):
     key = ptb.SOURCE_SYSTEM
     display_name = ptb.SOURCE_NAME
+    damaged_refusal = ptb.DAMAGED
     accepts_key = "migration.sage50_accepts"
     skipped = {ptb.QUOTE: CoverageClass.UNSUPPORTED_NONFINANCIAL, ptb.BEGINNING: BLOCKER, ptb.VOIDED: BLOCKER,
                ptb.RETAINAGE: BLOCKER, ptb.PREPAYMENT: BLOCKER, ptb.UNMATCHED: BLOCKER}

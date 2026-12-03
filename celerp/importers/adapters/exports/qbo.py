@@ -416,7 +416,7 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
     _trial_balances(book, tables, account)
     _aging(book, tables)
     steps.roles_from_ledger(book)
-    steps.tax_rates(book)
+    steps.tax_rates(book, "migration.err_qbo_tax_account")
     book.company_name = company_name(tables)
     book.object_counts.update({"Account": len(book.accounts), "Contact": len(book.contacts), "Item": len(book.items),
                                "Invoice or bill": len(book.documents), "Journal": len(book.journals)})

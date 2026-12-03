@@ -634,7 +634,7 @@ class _Reader:
                     last.taxes.append(LineTax(code, difference))
         for x in (x for ln in lines for x in ln.taxes):
             if book.tax_account_for(x.code) is None:
-                raise ScanError(t("migration.err_export_tax_account", tax=x.code or ""))
+                raise ScanError(t("migration.err_odoo_tax_account", tax=x.code or ""))
         total, tax_total = _dec(move["amount_total"]), _dec(move["amount_tax"])
         withheld: dict[str, Decimal] = defaultdict(lambda: ZERO)
         if doc_type in ("invoice", "credit_note"):

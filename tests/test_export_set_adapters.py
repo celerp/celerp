@@ -499,7 +499,7 @@ def test_an_amount_finer_than_its_currency_is_refused_never_rounded(tmp_path):
     """A pound amount of three decimal places cannot be the books' figure: it is refused by name,
     where reading it at cents would have changed it unseen."""
     files = _qbo_cell("Sales by Customer Detail.xlsx", "M6", "1.675")
-    assert t("migration.err_export_precision", where="Sales by Customer Detail.xlsx INV-0001", value="10.075",
+    assert t("migration.err_source_precision", where="Sales by Customer Detail.xlsx INV-0001", value="10.075",
              currency="GBP", places=2) in _refused(tmp_path, files)
 
 
@@ -576,10 +576,10 @@ def test_a_contact_in_an_unknown_currency_is_refused_by_name():
     from celerp.importers.adapters.exports.book import Book, Contact
     from celerp.importers.adapters.exports.steps import check_precision
     book = Book("Xero", base="GBP", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="GBP")})
-    check_precision(book, "migration.err_export_currency")
+    check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
     book.contacts["Zed"] = Contact("Zed", {"supplier"}, currency="ZZZ")
     with pytest.raises(ScanError) as refused:
-        check_precision(book, "migration.err_export_currency")
+        check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
     assert str(refused.value) == t("migration.err_export_currency", where="Zed", currency="ZZZ")
     assert "export it again" in str(refused.value) and "https://github.com/celerp/celerp/issues" in str(refused.value), "a real code the source exports gets a way out besides a new export"
 
@@ -592,7 +592,7 @@ def test_a_base_currency_celerp_does_not_know_is_named_as_the_base():
     from celerp.importers.adapters.exports.steps import check_precision
     book = Book("Xero", base="ZZZ", unstated_balance=None, contacts={"Acme": Contact("Acme", {"customer"}, currency="ZZZ")})
     with pytest.raises(ScanError) as refused:
-        check_precision(book, "migration.err_export_currency")
+        check_precision(book, "migration.err_export_currency", "migration.err_source_precision")
     assert str(refused.value) == t("migration.err_export_currency", where=t("migration.base_currency"), currency="ZZZ")
 
 
@@ -617,6 +617,53 @@ def _read_book(key, tmp_path, monkeypatch):
 def test_every_book_source_names_its_own_way_out_for_an_unstated_balance():
     """Every adapter reading a book has a row here; the Manager reader builds no such book."""
     assert set(UNSTATED_REFUSALS) == set(CASES) - {"manager_io"}
+
+
+# Each book source's refusal for a file that does not convert, a currency Celerp does not know and
+# an amount finer than its currency keeps. A source whose currency the user chose is told to check
+# that choice; the others, whose file states the currency, are sent to GitHub Issues.
+SOURCE_REFUSALS = {
+    "quickbooks_online": ("migration.err_export_damaged", "migration.err_export_currency",
+                          "migration.err_source_precision"),
+    "xero": ("migration.err_xero_damaged", "migration.err_source_currency", "migration.err_source_precision"),
+    "express": ("migration.err_express_damaged", "migration.err_source_currency", "migration.err_source_precision"),
+    "sage50": ("migration.err_ptb_damaged", "migration.err_source_currency", "migration.err_export_precision"),
+    "qbd": ("migration.err_qbd_damaged", "migration.err_source_currency", "migration.err_export_precision"),
+}
+
+
+def test_every_book_source_has_its_own_refusals():
+    from celerp.importers.adapters.exports.adapter import BookSourceAdapter
+    from celerp.importers.adapters.registry import list_adapters
+    assert {a.key for a in list_adapters() if isinstance(a, BookSourceAdapter)} == set(SOURCE_REFUSALS)
+
+
+@pytest.mark.parametrize("key", sorted(SOURCE_REFUSALS))
+def test_a_book_source_refuses_with_its_own_way_out(key, monkeypatch):
+    """A refusal shared by every book source names the step that fixes that source's own file:
+    a damaged Xero copy is fetched again, a damaged backup is made again in its program, an unknown
+    currency or an over-precise amount in a file that states its currency goes to GitHub Issues."""
+    from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers.adapters.exports.book import Book
+    from celerp.importers.adapters.exports.steps import check_precision
+    damaged, currency, precision = SOURCE_REFUSALS[key]
+    adapter = get_adapter(key)
+
+    def unreadable(artifacts):
+        raise ValueError("not a value the source writes")
+
+    monkeypatch.setattr(adapter, "matches", unreadable)
+    with pytest.raises(SourceRevisionError) as refused:
+        adapter.detect([])
+    assert str(refused.value) == t(damaged, source=adapter.display_name)
+    with pytest.raises(ScanError) as refused:
+        check_precision(Book(key, base="ZZZ", unstated_balance=None), adapter.currency_refusal,
+                        adapter.precision_refusal)
+    assert str(refused.value) == t(currency, where=t("migration.base_currency"), currency="ZZZ")
+    book = Book(key, base="GBP", unstated_balance=None, aged={"x": (date(2024, 1, 31), {"Acme": Decimal("1.005")})})
+    with pytest.raises(ScanError) as refused:
+        check_precision(book, adapter.currency_refusal, adapter.precision_refusal)
+    assert str(refused.value) == t(precision, where="Acme, 31 Jan 2024", value="1.005", currency="GBP", places=2)
 
 
 @pytest.mark.parametrize("key", sorted(UNSTATED_REFUSALS))

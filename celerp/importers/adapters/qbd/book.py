@@ -25,7 +25,6 @@ import openqbw
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import Artifact, ScanError
-from celerp.importers.adapters.exports.adapter import DAMAGED
 from celerp.importers.adapters.exports.book import ZERO, Account, Book, Contact, GLJournal, GLLine, Item
 from celerp.importers.adapters.exports.files import money
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
@@ -34,6 +33,7 @@ from ui.i18n import t
 
 SOURCE_SYSTEM = "qbd"
 SOURCE_NAME = "QuickBooks Desktop"
+DAMAGED = "migration.err_qbd_damaged"
 # A company file names itself at its superblock.
 SUPERBLOCK_AT, SUPERBLOCK_MAGIC = 20, (0xDA7ABA5E).to_bytes(4, "little")
 

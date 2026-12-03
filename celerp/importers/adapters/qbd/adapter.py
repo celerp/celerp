@@ -16,6 +16,7 @@ from ui.i18n import t
 class QbdAdapter(ChosenCurrencyAdapter):
     key = qbd.SOURCE_SYSTEM
     display_name = qbd.SOURCE_NAME
+    damaged_refusal = qbd.DAMAGED
     accepts_key = "migration.qbd_accepts"
     skipped = {qbd.NON_POSTING: CoverageClass.UNSUPPORTED_NONFINANCIAL}
     notes = {qbd.NON_POSTING: "migration.qbd_non_posting_note"}

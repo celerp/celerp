@@ -531,8 +531,7 @@ def test_express_zip_directory_past_the_budget_refused_unopened(tmp_path, monkey
     data = build.folder_zip()
     monkeypatch.setattr(tabular, "ZIP_METADATA_BUDGET", 100)
     monkeypatch.setattr(express_adapter.zipfile, "ZipFile", unopened)
-    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_export_archive_too_large",
-                                                                   name="SIAMPAPER.zip")
+    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_file_too_large")
 
 
 def test_express_zip_whose_tables_do_not_unpack_refused_as_no_company_folder(tmp_path):

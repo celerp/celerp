@@ -1648,7 +1648,7 @@ def test_xero_snapshot_in_an_unknown_currency_refused_by_name(tmp_path, books, c
     damage(payload, code)
     with pytest.raises(ScanError) as refused:
         XeroAdapter().build_manifest(_artifacts(tmp_path, payload), MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-    tail = t("migration.err_xero_currency", where="", currency=code).strip()
+    tail = t("migration.err_source_currency", where="", currency=code).strip()
     assert "github.com/celerp/celerp/issues" in tail and "in Xero" not in tail and "file" not in tail
     where = str(refused.value).removesuffix(tail).strip()
     assert str(refused.value).endswith(tail) and where
@@ -1717,14 +1717,14 @@ def test_xero_snapshot_taxed_rates_post_to_the_tax_account_or_are_refused_withou
         if row.get("SystemAccount") == "GST":
             del row["SystemAccount"]
     refused = _refused(tmp_path, payload)
-    assert refused in {t("migration.err_export_tax_account", tax=name) for name, (_, rate) in build.TAX_TYPES.items() if rate}
+    assert refused in {t("migration.err_source_tax_account", tax=name) for name, (_, rate) in build.TAX_TYPES.items() if rate}
 
 
 def test_xero_snapshot_journal_line_on_an_account_not_in_the_chart_refused(tmp_path, books):
     """A journal line posting to an account code the chart does not hold refuses the snapshot naming it."""
     lines = _first_journal(payload := build.snapshot(books))["JournalLines"]
     lines[0]["AccountCode"] = lines[1]["AccountCode"] = "999"
-    assert _refused(tmp_path, payload) == t("migration.err_export_account_missing", accounts="999")
+    assert _refused(tmp_path, payload) == t("migration.err_xero_account_missing", accounts="999")
 
 
 def test_xero_snapshot_trial_balance_row_short_of_cells_refused(tmp_path, books):
@@ -1741,7 +1741,7 @@ def test_xero_snapshot_trial_balance_account_read_from_its_label_and_missing_ref
     payload = build.snapshot(books)
     row = _trial_balance_rows(payload)[0]
     row["Cells"][0] = {"Value": "Old suspense (999)"}
-    assert _refused(tmp_path, payload) == t("migration.err_export_account_missing", accounts="999 Old suspense (999)")
+    assert _refused(tmp_path, payload) == t("migration.err_xero_account_missing", accounts="999 Old suspense (999)")
 
 
 async def test_xero_snapshot_invalid_content_fails_fetch(real_engine, real_client, relay, data_dir, scanned):

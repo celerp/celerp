@@ -44,6 +44,8 @@ from ui.i18n import t
 
 FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 DAMAGED = "migration.err_export_damaged"
+SOURCE_CURRENCY = "migration.err_source_currency"
+SOURCE_PRECISION = "migration.err_source_precision"
 CURRENCY_QUESTION = "currency"
 T = TypeVar("T")
 
@@ -53,8 +55,11 @@ class BookSourceAdapter:
     key: str
     display_name: str
     accepts_key: str
-    # The refusal for a record in a currency Celerp does not know, saying how to fix it at the source.
+    # Each refusal a source shares with the others, worded with that source's own way out: a file
+    # that does not convert, a currency Celerp does not know, an amount finer than its currency keeps.
+    damaged_refusal = DAMAGED
     currency_refusal = "migration.err_export_currency"
+    precision_refusal = SOURCE_PRECISION
     read: Callable[[ArtifactSet], Book]            # the source's reader
     matches: Callable[[ArtifactSet], bool]         # whether the uploaded file is laid out as this source's
     artifact_specs: tuple[ArtifactSpec, ...]       # the source's one native file
@@ -75,13 +80,13 @@ class BookSourceAdapter:
         try:
             return step()
         except CONVERSION_ERRORS as exc:
-            raise SourceRevisionError(t(DAMAGED, source=self.display_name)) from exc
+            raise SourceRevisionError(t(self.damaged_refusal, source=self.display_name)) from exc
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
         """The set's books as the decisions read them, every amount checked against its currency.
         A source that asks a question reads its answer here."""
         book = self.read(artifacts)
-        steps.check_precision(book, self.currency_refusal)
+        steps.check_precision(book, self.currency_refusal, self.precision_refusal)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
@@ -147,12 +152,14 @@ class ChosenCurrencyAdapter(BookSourceAdapter):
     """A source whose file names no currency Celerp can rely on: the scan asks which currency the
     books are kept in, nothing is built until it is answered, and every amount is checked against it."""
     read_in: Callable[[Artifact, str | None], Book]  # the file's books in a currency, "" or None before one is chosen
+    currency_refusal = SOURCE_CURRENCY
+    precision_refusal = "migration.err_export_precision"  # the way out is choosing the currency the books are kept in
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
         currency = decisions.mappings.get(CURRENCY_QUESTION)
         book = self.read_in(artifacts[0], currency)
         if currency:
-            steps.check_precision(book, self.currency_refusal)
+            steps.check_precision(book, self.currency_refusal, self.precision_refusal)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
@@ -177,7 +184,8 @@ class XeroAdapter(BookSourceAdapter):
     key = xero.SOURCE_SYSTEM
     display_name = xero.SOURCE_NAME
     accepts_key = "migration.xero_accepts"
-    currency_refusal = "migration.err_xero_currency"
+    damaged_refusal = xero.DAMAGED
+    currency_refusal = SOURCE_CURRENCY
     skipped = {xero.DELETED: CoverageClass.IGNORED_NON_BUSINESS, xero.TRANSFER: CoverageClass.MAPPED_WITH_LOSS,
                xero.ALLOCATED: CoverageClass.MAPPED_WITH_LOSS}
 
