@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 import uuid
+from decimal import Decimal
 
 import pytest
 
@@ -127,8 +128,8 @@ def test_allocate_landed_cost_is_largest_remainder():
 
     goods = [{"key": i, "value": 1.0, "qty": 1.0} for i in range(7)]
     out = allocate_landed_cost(goods, [{"kind": "freight", "amount": 0.05}], "USD")
-    shares = sorted(out[i].get("freight", 0.0) for i in range(7))
-    assert shares == [0.0, 0.0, 0.01, 0.01, 0.01, 0.01, 0.01], shares
+    shares = sorted(out[i].get("freight", Decimal(0)) for i in range(7))
+    assert shares == [0, 0, *[Decimal("0.01")] * 5], shares
 
 
 async def test_bill_lines_never_take_a_negative_freight_pool(client, session, auth):
@@ -159,6 +160,7 @@ _SPREADERS = {
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
     (_AJE, "create_for_supplier_return"): "what a return takes off a bill in another currency",
+    (_AJE, "moved_costs"): "a cost claim's amount over the units it moves to another lot",
     (_AJE, "_shares"): "a cost of sales over its lots and accounts, and a cost claim over its lots",
     (_AJE, "_revenue_shares"): "a credit note's revenue over the accounts its invoice sold on, discounts included",
     (_AJE, "_line_allocations"): "a sale's net and revenue over its lines",

@@ -213,14 +213,14 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     r = await _return(client, auth, cn, sku, 1, lot)
     assert r.status_code == 200, r.text
     back = r.json()["received_items"][0]
-    assert back["cost_price"] == 10.0, back
+    assert back["cost_total"] == 10.0, back
     made = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == back["item_id"],
         LedgerEntry.event_type == "item.created"))).scalars().one()
     assert (made.metadata_ or {}).get(VALUED_FROM_KEY) == shipped, made.metadata_
     r = await _return(client, auth, cn, sku, 1)
     assert r.status_code == 200, r.text
-    assert r.json()["received_items"][0]["cost_price"] == 10.0, r.text
+    assert r.json()["received_items"][0]["cost_total"] == 10.0, r.text
     r = await _return(client, auth, cn, sku, 1)
     assert r.status_code == 422, r.text
     await session.rollback()
