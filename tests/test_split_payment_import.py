@@ -487,6 +487,25 @@ async def test_a_refund_kept_before_its_share_was_recorded_follows_the_share(str
     assert (await _unmatched(co))["refunds"] == []
 
 
+async def test_deleting_a_share_a_person_recorded_puts_that_share_back_and_nothing_else(stripe_company):
+    """in_a's 700.00 share recorded on in_c beside in_c's own share, then deleted from in_c: the
+    700.00 is unmatched again under its share, in_c keeps its own share, and the payment's 1300.00
+    is all still posted or unmatched."""
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    c = await doc_of(co, "in_c")
+    recorded = next(p for p in c["payments"] if p.get("allocation") == "pi_split:in_a")
+
+    r = await co.api.delete(f"/docs/doc:stripe:invoice:in_c/payments/{recorded['index']}", headers=co.headers)
+
+    assert r.status_code == 200, r.text
+    assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == [("pi_split:in_a", 700.0)]
+    b, c = _held(await doc_of(co, "in_b")), _held(await doc_of(co, "in_c"))
+    assert (b, c) == ([300.0], [300.0])
+    assert sum(b) + sum(c) + 700 == 1300
+
+
 async def test_a_ledger_rebuild_gives_back_every_split_payment_record_as_stored(stripe_company):
     """Shares posted on two invoices, one recorded by a person beside another invoice's own share,
     refunds off two shares and the release: replaying the ledger rebuilds every record exactly as
