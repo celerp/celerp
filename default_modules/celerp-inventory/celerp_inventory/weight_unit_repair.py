@@ -113,7 +113,10 @@ async def repair_weight_units(session: AsyncSession) -> dict:
 async def _notify(session: AsyncSession, company_id, corrected: int, skipped: list[str]) -> None:
     """Tell the company once what the repair did: how many items it corrected, where to see
     them, and each item it could not correct. Each sentence is a keyed message, so the bell
-    shows it in the reader's language."""
+    shows it in the reader's language. Nothing corrected and nothing skipped (every stale row
+    re-read clean) is nothing to tell: no notice."""
+    if not corrected and not skipped:
+        return
     from celerp.accounting_roles import catalog_refusal
     from celerp.notifications.service import notify_once
     from ui.i18n import t

@@ -251,3 +251,28 @@ async def test_transform_refuses_a_child_weight_unit_that_contradicts_its_sell_u
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["params"]["field"] == field
     assert (await _state(session, auth, parent))["status"] == "available"
+
+
+async def test_a_repair_that_finds_nothing_left_to_correct_sends_no_notice(client, auth, session, monkeypatch):
+    """An item another writer corrected between the scan and the re-read is not counted, and
+    a company with nothing corrected and nothing skipped gets no notice (never an empty one)."""
+    from celerp.services import migrations
+    from celerp_inventory import weight_unit_repair
+
+    item = await _create(client, auth, "RACED", 1000, "carat")
+    await _as_an_earlier_release_left_it(session, auth, item)
+    real_stale, real_staged = weight_unit_repair._stale_fields, migrations.is_company_migration_staged
+    scanned = {"done": False}
+
+    async def staged_then_corrected(session_, company_id):
+        scanned["done"] = True  # runs after the scan: from here the re-read finds it clean
+        return await real_staged(session_, company_id)
+
+    monkeypatch.setattr(migrations, "is_company_migration_staged", staged_then_corrected)
+    monkeypatch.setattr(weight_unit_repair, "_stale_fields",
+                        lambda state, unit_map: {} if scanned["done"] else real_stale(state, unit_map))
+    await _reset_marker(session)
+    await _start(session)
+    assert scanned["done"]
+    assert await _repairs(session, auth) == 0
+    assert not [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
