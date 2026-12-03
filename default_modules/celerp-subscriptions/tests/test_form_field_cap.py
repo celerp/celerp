@@ -82,6 +82,8 @@ RENDERERS = {
         "owner": "celerp", "mode": "manual_due", "stop_date": "2026-04-01", "currency": "USD", "tax": "0",
         "first_period": {"start": "2026-04-01", "end": "2026-04-30"}, "binding": "b",
         "lines": [{"description": f"Plan {i}", "quantity": 1} for i in range(n)]}),
+    # Stripe bills it / Celerp bills it posts who bills only, whatever the agreement holds.
+    "_decide_panel": lambda n: subs_ui._decide_panel("doc:SUB-0", "celerp", "2026-04-01"),
 }
 
 

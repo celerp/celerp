@@ -26,6 +26,7 @@ from ui.i18n import sentence  # noqa: E402
 from migration_support import real_client, real_engine  # noqa: E402,F401  (fixtures)
 from stripe_connector_support import agreement_of, stripe_company, stripe_relay  # noqa: E402,F401  (fixtures)
 from test_stripe_subscriptions import _imported, _on_day, _until, subscriptions_running  # noqa: E402,F401
+from test_takeover_outcomes import _refused_takeover  # noqa: E402
 
 _ROWS = [r for r in status_census.ui_actions() if r.actions]
 _FACT = re.compile(r"\b(?:[A-Z]{2,5}-\d{4}-\d{4}|\d{4}-\d{2}-\d{2})\b")
@@ -305,8 +306,20 @@ async def _billing_owner(stripe_company, monkeypatch, arm):
     assert _toast(r)["message"] == sentence("subscriptions.takeover_done", date="2026-04-01"), _toast(r)
 
 
+async def _billing_owner_settle(stripe_company, monkeypatch, arm):
+    """Celerp bills it, said while Stripe cannot be asked, names the day Celerp bills from, as stored."""
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "manual_due")
+    arm()
+    r = await co.ui.post(f"/subscriptions/{eid}/billing-owner/settle", data={"decided": "celerp"})
+    _not_refused(r)
+    assert _until(await agreement_of(co, "sub_1")) == "2026-04-01"
+    assert _toast(r)["message"] == sentence("subscriptions.takeover_done", date="2026-04-01"), _toast(r)
+
+
 # Routes only an agreement imported from Stripe reaches, each driven over a Stripe company.
-STRIPE_SCENARIOS = {"POST /subscriptions/{entity_id}/billing-owner": _billing_owner}
+STRIPE_SCENARIOS = {"POST /subscriptions/{entity_id}/billing-owner": _billing_owner,
+                    "POST /subscriptions/{entity_id}/billing-owner/settle": _billing_owner_settle}
 SCENARIOS = {
     "POST /subscriptions/generate-due": _generate_all_due,
     "POST /subscriptions/catch-up/{action}": _catch_up,

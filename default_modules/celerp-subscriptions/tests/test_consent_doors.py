@@ -35,6 +35,9 @@ from stripe_connector_support import stripe_company, stripe_relay  # noqa: E402,
 from test_stripe_subscriptions import (  # noqa: E402,F401  (fixture and the takeover's refusal case)
     subscriptions_running, test_takeover_refused_before_stripe_without_mode_permission as _billing_owner,
 )
+from test_takeover_outcomes import (  # noqa: E402  (Celerp bills it, said while Stripe cannot be asked)
+    test_celerp_bills_it_asks_the_person_deciding_for_the_modes_permission as _billing_owner_settle,
+)
 
 # The route doors that write a status, read from the code.
 STATUS_DOORS = sorted(name for name, (_, keys, _) in route_doors().items() if "status" in keys)
@@ -154,7 +157,7 @@ DOORS = {
     "cancel_subscription": _cancel,
 }
 # Doors only an agreement imported from Stripe reaches, each driven over a Stripe company.
-STRIPE_DOORS = {"billing_owner": _billing_owner}
+STRIPE_DOORS = {"billing_owner": _billing_owner, "billing_owner_settle": _billing_owner_settle}
 
 
 def test_the_census_reads_every_route_door():

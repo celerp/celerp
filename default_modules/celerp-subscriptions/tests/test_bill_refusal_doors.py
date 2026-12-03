@@ -105,7 +105,8 @@ def test_every_door_that_makes_an_agreement_bill_asks_the_bill_path():
     """Activate, Resume, Bill automatically and Bill from Celerp instead, and any route added later
     that activates an agreement or chooses how it bills, ask bill_refusal; bill_refusal runs _bill itself."""
     doors = set(billable_routes()) | {name for name, (_, sets, _) in route_doors().items() if "generation_mode" in sets}
-    assert doors == {"activate_subscription", "resume_subscription", "change_schedule", "billing_owner"}
+    assert doors == {"activate_subscription", "resume_subscription", "change_schedule", "billing_owner",
+                     "billing_owner_settle"}
     source = inspect.getsource(routes._build_router)  # the routes are closures of _build_router
     # A door asks in its own body or through a routes helper that does (activate_agreement,
     # shared with the demo data that activates agreements the same way).
@@ -116,6 +117,11 @@ def test_every_door_that_makes_an_agreement_bill_asks_the_bill_path():
     if (_calls(takeover._refuse, "bill_refusal") and _calls(takeover._admitted, "_refuse")
             and _calls(takeover.change_billing_owner, "_admitted")):
         asking.add("takeover.change_billing_owner")
+    # Celerp bills it, said while Stripe cannot be asked, asks in takeover._write_decided, which
+    # the settle of the move (takeover._settle_move) runs for takeover.settle_now.
+    if (_calls(takeover._write_decided, "bill_refusal") and _calls(takeover._settle_move, "_write_decided")
+            and _calls(takeover.settle_now, "_settle_move")):
+        asking.add("takeover.settle_now")
     for door in doors:
         body = source.split(f"async def {door}(", 1)[1].split("\n    @router.", 1)[0]
         assert "billing.bill_refusal(" in body or any(f"{name}(" in body for name in asking), door

@@ -695,6 +695,83 @@ async def test_while_stripe_refuses_a_person_says_who_bills_it_recorded_as_their
     assert _owner_of(await agreement_of(co, "sub_1")) == ("stripe" if decided == "celerp" else "celerp")
 
 
+async def _refused_takeover(co, monkeypatch, mode: str) -> str:
+    """A takeover in ``mode`` Stripe applied, then a settle read Stripe refuses for good."""
+    from celerp_subscriptions import takeover
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode=mode)
+    co.relay.cancel_answer = LASTING["connectors.connect_lapsed"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    return eid
+
+
+async def test_celerp_bills_it_asks_the_person_deciding_for_the_modes_permission(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Celerp bills it brings the takeover's mode into force: a role without that mode's
+    permission is refused (403) and the change stays moving; a role with it settles it."""
+    from test_helpers import invite_user
+    from agreement_kit import revoke
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "auto_invoice")
+    async with maker(co.engine)() as s:
+        manager = {"Authorization": "Bearer " + await invite_user(co.api, s, co.headers,
+                                                                  f"m-{uuid.uuid4().hex[:6]}@test.test", "manager")}
+    await revoke(co.api, co.headers, "automate_billing", "manager")
+
+    r = await co.api.post(f"/subscriptions/{eid}/billing-owner/settle", headers=manager, json={"decided": "celerp"})
+    assert r.status_code == 403, r.text
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving"
+    r = await _settle(co, eid, decided="celerp")
+    assert r.status_code == 200 and r.json()["generation_mode"] == "auto_invoice", r.text
+
+
+async def test_celerp_bills_it_is_refused_when_its_first_bill_would_be(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Celerp bills it asks the bill path as every door that makes an agreement bill: a line
+    whose tax is unset refuses it by name (409), Stripe not asked, and the change stays moving."""
+    from celerp_subscriptions.billing import write_agreement
+    co = stripe_company
+    eid = await _refused_takeover(co, monkeypatch, "auto_invoice")
+    lines = [{**line, "taxes": None} for line in (await agreement_of(co, "sub_1"))["line_items"]]
+    async with maker(co.engine)() as s:
+        await write_agreement(s, uuid.UUID(co.cid), eid, {"line_items": lines}, None)
+        await s.commit()
+    asked = len(co.relay.cancels)
+
+    r = await _settle(co, eid, decided="celerp")
+    assert r.status_code == 409 and _code(r) == "subscriptions.err_bill_refused", r.text
+    assert r.json()["detail"]["params"]["reason"]["message_key"] == "documents.err_line_tax_unset"
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving" and len(co.relay.cancels) == asked
+
+
+async def test_the_agreement_page_offers_stripe_bills_it_and_celerp_bills_it_only_once_stripe_refused(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A moving change shows Check with Stripe again; Stripe bills it / Celerp bills it appear only
+    once a lasting refusal is recorded, beside that refusal, and each opens a confirm that posts who
+    bills to the settle and names what to check in Stripe first."""
+    from celerp_subscriptions import takeover
+    from ui.i18n import sentence, t
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    await _left_moving(co, monkeypatch, eid, applied=True, owner="celerp", mode="manual_due")
+    page = (await co.ui.get(f"/subscriptions/{eid}")).text
+    assert f'hx-post="/subscriptions/{eid}/billing-owner/settle"' in page
+    assert "billing-owner/decide?" not in page
+
+    co.relay.cancel_answer = LASTING["connectors.connect_lapsed"]
+    await takeover.settle_moving(uuid.UUID(co.cid))
+    page = (await co.ui.get(f"/subscriptions/{eid}")).text
+    assert f'hx-post="/subscriptions/{eid}/billing-owner/settle"' in page
+    assert t("subscriptions.btn_stripe_bills_it") in page and t("subscriptions.btn_celerp_bills_it") in page
+    for owner in ("stripe", "celerp"):
+        assert f"/subscriptions/{eid}/billing-owner/decide?owner={owner}&amp;date=2026-04-01" in page
+        panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/decide?owner={owner}&date=2026-04-01")
+        assert panel.status_code == 200 and f'name="decided" value="{owner}"' in panel.text
+        assert sentence(f"subscriptions.billing_owner_decide_{owner}", date="2026-04-01").split(".")[0] in panel.text
+
+
 async def test_a_person_who_says_stripe_bills_it_while_stripe_ends_it_is_shown_the_disagreement(
         stripe_company, subscriptions_running, monkeypatch):
     """Stripe applied the takeover (the subscription ends at its period end) and then could not be
