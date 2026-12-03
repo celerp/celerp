@@ -100,6 +100,37 @@ def test_rows_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(tabular, "MAX_HELD", 1)
     assert _refusal(tmp_path, monkeypatch, company_rows()) == t("migration.err_file_too_large")
 
+
+def test_a_single_table_larger_than_the_budget_refuses_before_it_is_held_whole(tmp_path, monkeypatch):
+    """openqbw decodes a table one row page at a time and each row is charged as it is decoded: a
+    table that alone holds more than the budget is refused part way, never held whole first."""
+    from celerp.importers import tabular
+
+    tables = company_rows()
+    account = tables["abmc_account_user"][0]
+    tables["abmc_account_user"] = [{**account, "account_id": 1000 + n} for n in range(20_000)]
+    served = _serve(monkeypatch, tables)
+    one_row = tabular.Holding(0, AssertionError())
+    one_row.charge(tables["abmc_account_user"][0])
+    monkeypatch.setattr(tabular, "MAX_HELD", len(SYNTHETIC_QBW) + 100 * one_row.held)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, QBW, SYNTHETIC_QBW)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert served.read["abmc_account_user"].served <= 101
+
+
+def test_a_company_file_larger_than_the_budget_refuses_before_it_is_opened(tmp_path, monkeypatch):
+    """openqbw holds the company file's decoded pages for the read: a file larger than the budget is
+    refused before openqbw opens it."""
+    from celerp.importers import tabular
+
+    served = _serve(monkeypatch)
+    monkeypatch.setattr(tabular, "MAX_HELD", len(SYNTHETIC_QBW) - 1)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, QBW, SYNTHETIC_QBW)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert served.opened == []
+
 def _coverage(tmp_path, source: pathlib.Path = QBW, data: bytes | None = None) -> dict:
     manifest = _adapter().build_manifest([_copy(tmp_path, source, data)], USD)
     return {r.source_type: r for r in manifest.coverage}

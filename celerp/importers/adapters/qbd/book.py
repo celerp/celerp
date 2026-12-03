@@ -114,9 +114,12 @@ def read_qbd(artifact: Artifact, currency: str | None) -> QbdBook:
             company = Path(scratch) / "Company.QBW"
             qbb.unpack(path, company)
             path = company
+        # openqbw holds the company file's decoded pages, about the file's own size, for the read.
+        holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
+        holding.hold(path.stat().st_size)
         with _refusing():
             reader = openqbw.open_book(str(path), lenient=True)
-        return _Reader(reader, Path(artifact.original_name).stem, currency or "").read()
+        return _Reader(reader, holding, Path(artifact.original_name).stem, currency or "").read()
 
 
 @contextmanager
@@ -134,6 +137,16 @@ def _refusing() -> Iterator[None]:
         if type(exc).__name__ != "PanicException":
             raise
         raise ScanError(t(DAMAGED, source=SOURCE_NAME)) from exc
+
+
+def _decoded(rows: Iterator[dict]) -> Iterator[dict]:
+    """Each row openqbw decodes, as it decodes it, its failures refused as every openqbw call's."""
+    while True:
+        with _refusing():
+            row = next(rows, None)
+        if row is None:
+            return
+        yield row
 
 
 def _named(rows: Rows, key: str) -> dict[int, str]:
@@ -180,11 +193,9 @@ def _superseded(lines: list[tuple[str, dict]]) -> set[tuple[int, int]]:
 
 
 class _Reader:
-    def __init__(self, reader, company: str, currency: str) -> None:
+    def __init__(self, reader, holding: tabular.Holding, company: str, currency: str) -> None:
         self.reader = reader
-        # openqbw builds each table's rows whole, so they are charged as each table is read: the
-        # read is refused before the next table once they hold more than MAX_HELD.
-        self.holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
+        self.holding = holding
         with _refusing():
             self.tables, unread = reader.tables, len(reader.unresolved_pages)
         self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency, unread_pages=unread)
@@ -195,18 +206,23 @@ class _Reader:
         self.vendors: dict[int, str] = {}
 
     def rows(self, table: str) -> Rows:
+        """The table's rows, each charged to the read's budget as openqbw decodes it (one row page
+        at a time), so a table larger than the budget is refused part way, never held whole."""
+        kept: Rows = []
         with warnings.catch_warnings():
-            # openqbw also warns of what a lenient read skipped; the report carries the same facts.
+            # openqbw also warns of what a lenient read skipped; the rows carry the same facts.
             warnings.simplefilter("ignore", openqbw.OpenQBWWarning)
             with _refusing():
-                report = self.reader.rows(table)
-        for row in report.items:
-            self.holding.charge(row)
-        if report.rejected:
-            self.book.rejected[table] = len(report.rejected)
-        # QuickBooks deletes only a record nothing posts to, and keeps its row (with no name, and an
-        # account's balance as it was): the books carry no deleted record.
-        return [r for r in report.items if not r.get("is_deleted_bool")]
+                rows = self.reader.rows(table)
+            for row in _decoded(rows):
+                self.holding.charge(row)
+                # QuickBooks deletes only a record nothing posts to, and keeps its row (with no
+                # name, and an account's balance as it was): the books carry no deleted record.
+                if not row.get("is_deleted_bool"):
+                    kept.append(row)
+        if rows.rejected:
+            self.book.rejected[table] = len(rows.rejected)
+        return kept
 
     def read(self) -> QbdBook:
         book = self.book

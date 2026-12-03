@@ -171,18 +171,44 @@ def company_rows() -> dict[str, list[dict]]:
     return copy.deepcopy(tables)
 
 
+class TableRows:
+    """`openqbw.TableRows` over a list: rows come as they are iterated (`served` counts them), and
+    `rejected` is the lenient read's skipped records once the iteration ends, with an
+    `OpenQBWWarning` as openqbw issues."""
+
+    def __init__(self, rows: list[dict], rejected: list, warnings_found: list):
+        self._rows, self._rejected = iter(rows), rejected
+        self.rejected: list = []
+        self.warnings = warnings_found
+        self.served = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> dict:
+        row = next(self._rows, None)
+        if row is None:
+            if self._rejected and not self.rejected:
+                self.rejected = self._rejected
+                warnings.warn("openqbw: skipped undecodable records", openqbw.OpenQBWWarning, stacklevel=2)
+            raise StopIteration
+        self.served += 1
+        return row
+
+
 class RowsBook:
     """`openqbw.open_book(path)` over `tables` instead of a company file: `rows(table)` returns the
-    table's rows with those listed in `rejected` (table -> skipped records) as the lenient read
-    reports them, and `unresolved` row pages that did not decode; like openqbw, a read that skipped
-    records or met such pages also issues an `OpenQBWWarning`. `opened` holds every path opened,
-    with whether it was opened leniently."""
+    table's rows as a `TableRows`, with those listed in `rejected` (table -> skipped records) as the
+    lenient read reports them, and `unresolved` row pages that did not decode; like openqbw, a read
+    that skipped records or met such pages also issues an `OpenQBWWarning`. `opened` holds every
+    path opened, with whether it was opened leniently; `read` each table's `TableRows`."""
 
     def __init__(self, tables: dict[str, list[dict]], rejected: dict[str, list] | None = None,
                  unresolved: list[int] | None = None):
         self._tables, self._rejected = tables, rejected or {}
         self.unresolved_pages = list(unresolved or [])
         self.opened: list[tuple[str, bool]] = []
+        self.read: dict[str, TableRows] = {}
 
     def open_book(self, path, *, lenient=False):
         self.opened.append((str(path), lenient))
@@ -196,6 +222,7 @@ class RowsBook:
         rejected = list(self._rejected.get(table, []))
         found = [types.SimpleNamespace(kind="undecoded_row_pages", message="row pages did not decode")
                  ] if self.unresolved_pages else []
-        for message in ["skipped undecodable records"] * bool(rejected) + [w.message for w in found]:
-            warnings.warn(f"openqbw: {message}", openqbw.OpenQBWWarning, stacklevel=2)
-        return types.SimpleNamespace(items=list(self._tables.get(table, [])), rejected=rejected, warnings=found)
+        for w in found:
+            warnings.warn(f"openqbw: {w.message}", openqbw.OpenQBWWarning, stacklevel=2)
+        self.read[table] = TableRows(list(self._tables.get(table, [])), rejected, found)
+        return self.read[table]

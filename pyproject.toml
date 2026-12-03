@@ -72,7 +72,7 @@ dependencies = [
     "celerp-postgres>=17.10,<18; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')",
     # QuickBooks Desktop company files (.qbw/.qbb) for the migration importer,
     # read through the openqbw module this package provides.
-    "celerp-qbw==0.3.0",
+    "celerp-qbw==0.4.0",
 ]
 
 [project.urls]
