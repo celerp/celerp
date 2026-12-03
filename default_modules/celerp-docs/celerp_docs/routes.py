@@ -89,7 +89,7 @@ from celerp_docs.sequences import (
     peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
-from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
+from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
 from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
@@ -5920,9 +5920,11 @@ async def record_receipt(session: AsyncSession, company_id, row: Projection, pay
             name, remaining = it.name or it.sku or it.item_id, max(Decimal(0), ordered - before)
             raise HTTPException(status_code=422, detail=refusal(
                 "docs.receive_more_than_line",
-                f"{name}: this line is for {ordered:g} and {before:g} has been received, so at most "
-                f"{remaining:g} more can be received. Change the line first to receive more.",
-                name=name, ordered=f"{ordered:g}", received=f"{before:g}", remaining=f"{remaining:g}"))
+                f"{name}: this line is for {plain_number(ordered)} and {plain_number(before)} has been "
+                f"received, so at most {plain_number(remaining)} more can be received. Change the line "
+                "first to receive more.",
+                name=name, ordered=plain_number(ordered), received=plain_number(before),
+                remaining=plain_number(remaining)))
 
     # Received parcels each get a fresh sequential barcode so every physical lot is
     # scannable and barcode uniqueness (the physical-lot key now that SKU may repeat)
@@ -6915,7 +6917,7 @@ def _historical_line(doc: dict, moved: dict, already: Decimal) -> dict:
         raise HTTPException(status_code=422, detail=t("documents.err_line_value_does_not_hold_item", value=index + 1, item_id=moved['item_id']))
     still_open = to_decimal(line.get("quantity") or 0) - already
     if to_decimal(moved["quantity"]) > still_open:
-        raise HTTPException(status_code=422, detail=t("documents.err_line_value_at_most_still_open", value=index + 1, still_open=f'{still_open:g}'))
+        raise HTTPException(status_code=422, detail=t("documents.err_line_value_at_most_still_open", value=index + 1, still_open=plain_number(still_open)))
     return line
 
 
@@ -13060,7 +13062,7 @@ def _returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, 
     return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
-async def _return_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
+async def _returned_parts(session, company_id, invoice_id: str, items: list[ReturnReceivedItem],
                         item_rows: list[Projection], item_by_id: dict[str, dict],
                         ) -> list[tuple[ReturnReceivedItem, dict, Decimal]]:
     """Split a return on a credit note raised on invoice ``invoice_id`` over the lots the
@@ -13080,7 +13082,7 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
         return sorted((lot for lot, flat in shipped.items() if str(flat.get("sku") or "").strip() == sku),
                       key=lambda lot: shipped[lot].get("created_at") or "", reverse=True)
 
-    def take(lots: list[str], qty) -> list[tuple[str, Decimal]]:
+    def take_units(lots: list[str], qty) -> list[tuple[str, Decimal]]:
         out, qty = [], to_decimal(qty)
         for lot in lots:
             got = min(qty, left[lot])
@@ -13091,7 +13093,7 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
         return out
 
     for sold_from, sku, qty in (await returned_lots(session, company_id, [invoice_id])).get(invoice_id, []):
-        take([sold_from] if sold_from in left else of_sku(sku), qty)
+        take_units([sold_from] if sold_from in left else of_sku(sku), qty)
     parts: list[tuple[ReturnReceivedItem, dict, Decimal]] = []
     for it in items:
         lots = [it.item_id] if it.item_id in left else of_sku(it.sku)
@@ -13099,8 +13101,8 @@ async def _return_parts(session, company_id, invoice_id: str, items: list[Return
         if to_decimal(it.quantity) > room_qty:
             went_qty = sum((sent[lot] for lot in lots), Decimal(0))
             raise HTTPException(status_code=422, detail=(
-                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=f'{it.quantity:g}', went=f'{went_qty:g}', value=f'{went_qty - room_qty:g}', max=f'{max(room_qty, Decimal(0)):g}')))
-        parts += [(it, shipped[lot], got) for lot, got in take(lots, it.quantity)]
+                t("documents.err_sku_quantity_cannot_come_back_credit", sku=it.sku, quantity=plain_number(it.quantity), went=plain_number(went_qty), value=plain_number(went_qty - room_qty), max=plain_number(max(room_qty, Decimal(0))))))
+        parts += [(it, shipped[lot], got) for lot, got in take_units(lots, it.quantity)]
     return parts
 
 
@@ -13118,7 +13120,7 @@ async def receive_return(
     Item values are resolved server-side (not trusted from the UI):
     - Case 1: CN has original_doc_id -> the goods come back from the lots the invoice
       shipped, no more than it shipped less what came back already, at the cost they
-      shipped at (_return_parts).
+      shipped at (_returned_parts).
     - Case 2: No original_doc_id -> query sold inventory by SKU (LIFO), use those values.
     Creates new inventory items (status=available) and a reversing COGS JE.
     """
@@ -13192,7 +13194,7 @@ async def receive_return(
     # Each part of the return: the item, the sold lot it comes back from, and how many.
     parts: list[tuple[ReturnReceivedItem, dict, Decimal]] = []
     if invoice_found:
-        parts = await _return_parts(session, company_id, original_doc_id, payload.items, item_rows, item_by_id)
+        parts = await _returned_parts(session, company_id, original_doc_id, payload.items, item_rows, item_by_id)
     else:
         # No invoice to read what shipped from: the sold lot is the one the line names,
         # else the most recent sold lot of the SKU, at most what those sold lots hold.

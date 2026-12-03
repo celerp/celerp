@@ -520,12 +520,17 @@ def validate_line_quantity(
     validate_quantity(qty, decimals, label=label)
 
 
-def plain_number(quantity: float) -> str:
+def plain_number(quantity: float | Decimal | int) -> str:
     """A number with every digit it holds and no trailing zeros, never rounded to a few
     significant digits or written in exponent form (12345.678 stays 12345.678, 7.0 is 7).
-    It is rounded to 10 places first, the precision quantity writers round to, so a float
-    sum such as 0.1 + 0.2 reads 0.3."""
-    return format(Decimal(str(round(quantity, 10) + 0.0)).normalize(), "f")
+    A Decimal or whole number is written exactly as it is; a float is rounded to 10 places
+    first, the precision quantity writers round to, so a float sum such as 0.1 + 0.2 reads 0.3."""
+    exact = isinstance(quantity, (Decimal, int)) and not isinstance(quantity, bool)
+    d = Decimal(quantity) if exact else Decimal(str(round(quantity, 10) + 0.0))
+    text = format(d, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if d == 0 else text
 
 
 def format_qty(value, unit_name: str | None, unit_map: dict[str, dict]) -> str:

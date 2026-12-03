@@ -4697,18 +4697,18 @@ async def moved_costs(session, company_id, *, doc_id: str, cycle_tag: str,
             over -= qty
             moved.append((claim, qty))
         # What each invoice still holds of the lot once its moving units are gone.
-        left = {c.doc_id: _Dec(0) for c, _ in moved}
+        units_left = {c.doc_id: _Dec(0) for c, _ in moved}
         for c in on:
-            if c.doc_id in left:
-                left[c.doc_id] += to_decimal(c.qty)
+            if c.doc_id in units_left:
+                units_left[c.doc_id] += to_decimal(c.qty)
         for c, qty in moved:
-            left[c.doc_id] -= qty
+            units_left[c.doc_id] -= qty
         for claim, qty in moved:
             moving.setdefault(claim.doc_id, []).append(
                 UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=to_float(qty), key=claim.key,
                                amount=to_stored_float(received_share(claim.amount, 0, qty, to_decimal(claim.qty), currency))
                                if claim.qty else 0.0, on_hand=claim.on_hand,
-                               left=to_float(max(left[claim.doc_id], _Dec(0)))))
+                               left=to_float(max(units_left[claim.doc_id], _Dec(0)))))
     return moving
 
 

@@ -718,8 +718,9 @@ def received_share(amount: _MoneyInput, before: Decimal | int, after: Decimal | 
     b, a, w = (_exact_quantity(q) for q in (before, after, whole))
     if not (0 <= b <= a <= w and w > 0):
         from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
-        raise refused(422, "money.err_share_outside_whole", before=figure_text(b), after=figure_text(a),
-                      whole=figure_text(w))
+        from celerp.services.units import plain_number  # units imports money
+        raise refused(422, "money.err_share_outside_whole", before=plain_number(b), after=plain_number(a),
+                      whole=plain_number(w))
     total = to_decimal(amount)
     return round_money(total * a / w, currency) - round_money(total * b / w, currency)
 
