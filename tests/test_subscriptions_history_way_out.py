@@ -269,6 +269,9 @@ NAMED_DOORS = {
     "subscriptions.err_bill_refused_draft": ("+ Add item, activate", "test_bill_refusal_doors"),
     "subscriptions.err_billed_by_stripe": ("Bill from Celerp instead", "test_takeover_bills_from_next_period"),
     "subscriptions.err_takeover_terms_differ": ("Sync now", "test_takeover_refuses_terms_stripe_changed_since_the_import"),
+    "subscriptions.err_billing_owner_stripe_answers": (
+        "Check with Stripe again",
+        "test_while_stripe_refuses_a_person_says_who_bills_it_recorded_as_theirs_and_undone_as_any_change"),
 }
 
 

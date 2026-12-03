@@ -1046,7 +1046,7 @@ def _moving_section(entity_id: str, move: dict) -> FT:
     it, each opening its confirm (_decide_panel) in #sub-billing-owner."""
     base = f"/subscriptions/{entity_id}/billing-owner"
     refused = move.get("refused")
-    said = sentence("subscriptions.billing_owner_refused", reason=t(refused["key"], **refused["params"])) \
+    said = sentence("subscriptions.billing_owner_refused", reason=sentence(refused["key"], **refused["params"])) \
         if refused else t("subscriptions.billing_owner_moving")
     buttons = [Button(t("subscriptions.btn_check_with_stripe"), type="button", cls="btn btn--secondary btn--sm",
                       hx_post=f"{base}/settle", hx_target="#sub-billing-owner", hx_swap="innerHTML")]
