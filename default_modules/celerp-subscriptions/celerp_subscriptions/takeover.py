@@ -338,8 +338,6 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         binding = (await _preview(session, company_id, await billing.locked_agreement(
             session, company_id, entity_id, scheduled=False), owner, mode, stop, terms))["binding"]
         await session.commit()
-        if actor in session:
-            await session.refresh(actor)
         try:
             # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
             answer = await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=False)
