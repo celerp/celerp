@@ -329,6 +329,33 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
     await assert_settled(client, session, auth)
 
 
+async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
+    """A release valued a whole return of 2 from one of the 2 sold lots. Neither lot then takes
+    a 3rd unit back, named or on its invoice: the units past what that lot sold count against
+    the SKU's other sold lot."""
+    from sqlalchemy import update
+    sku = f"RLG-{uuid.uuid4().hex[:4]}"
+    lots, invoices = [], []
+    for cost in (30.0, 10.0):
+        lots.append(await _lot(client, auth, sku, 1, cost))
+        invoices.append(await _invoice(client, auth, [(lots[-1], sku, 1)]))
+        await _ship(client, auth, invoices[-1], lots[-1])
+    r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 2}]), sku, 2)
+    assert r.status_code == 200, r.text
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_([b["item_id"] for b in r.json()["received_items"]])))).scalars().all()
+    for m in made:  # as the release recorded it: both units valued from the one lot
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == m.id).values(
+            metadata_={**(m.metadata_ or {}), VALUED_FROM_KEY: lots[1]}))
+    await session.commit()
+    for lot, invoice in zip(lots, invoices):
+        for note, key in ((None, "documents.err_return_over_sold"), (invoice, "documents.err_sku_quantity_cannot_come_back_credit")):
+            r = await _return(client, auth, await _cn(client, auth, note, [{"sku": sku, "qty": 1}]), sku, 1, lot)
+            params = await _refused(session, r, key)
+            assert params["max"] == "0", params
+
+
 # Credit note lines that name no lot
 
 

@@ -53,16 +53,30 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
 async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
     """Per sold lot, how many of its units are back in stock on credit notes now and the cost
     they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
-    note still holds (an undone return no longer counts), at the cost_total it was made with."""
-    from sqlalchemy import select
+    note still holds (an undone return no longer counts), at the cost_total it was made with.
+
+    No lot has more back than it went out with: units a return recorded past that (a release
+    valued a whole return from one lot) count against the other sold lots of its SKU, most
+    recent first, each at its own share of what its sale relieved, so what is back of a SKU
+    is never more than what went out and every lot still sums to its own cost."""
+    from sqlalchemy import or_, select
 
     from celerp.models.ledger import LedgerEntry
+    from celerp.services import auto_je
+    from celerp.services.money import received_share
 
     if not lot_ids:
         return {}
+    items = Projection.company_id == cid, Projection.entity_type == "item"
+    skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
+        *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
+    pool = {r.entity_id: r.state or {} for r in (await session.execute(select(Projection).where(*items, or_(
+        Projection.entity_id.in_(lot_ids),
+        (Projection.state["status"].as_string() == "sold") & Projection.state["sku"].as_string().in_(skus),
+    )))).scalars().all()}
     made = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
-        LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(lot_ids),
+        LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(list(pool)),
     ))).scalars().all()
     sold_from = {e.entity_id: e.metadata_[VALUED_FROM_KEY] for e in made}
     cost = {e.entity_id: to_decimal((e.data or {}).get("cost_total") or 0) for e in made}
@@ -77,7 +91,24 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
             if (lot := sold_from.get(r.get("item_id"))) is not None:
                 units, value = out.get(lot, (Decimal(0), Decimal(0)))
                 out[lot] = (sum_quantities((units, r.get("quantity"))), value + cost[r["item_id"]])
-    return out
+    sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
+    if any(units > sent[lot] for lot, (units, _) in out.items()):
+        currency = await auto_je.company_currency(session, cid)
+        for lot, (units, value) in list(out.items()):
+            excess = units - sent[lot]
+            if excess <= 0:
+                continue
+            out[lot] = (sent[lot], value)
+            sku = str(pool[lot].get("sku") or "").strip()
+            for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku),
+                                key=lambda o: (pool[o].get("created_at") or "", o), reverse=True):
+                had, worth = out.get(other, (Decimal(0), Decimal(0)))
+                got = min(excess, sent[other] - had)
+                if got > 0:
+                    out[other] = (had + got, worth + received_share(
+                        auto_je.lot_cost_of_sale(pool[other]), had, had + got, sent[other], currency))
+                    excess -= got
+    return {lot: back for lot, back in out.items() if lot in lot_ids}
 
 
 @dataclass(frozen=True)
