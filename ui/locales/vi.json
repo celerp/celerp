@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "Celerp đã sửa trọng lượng đã lưu của {count} mặt hàng bán theo trọng lượng, để nay khớp với số lượng hiển thị, theo đơn vị bán của mặt hàng. Những gì mặt hàng hiển thị không thay đổi. Lịch sử của nó ghi lại việc sửa này.",
   "notice.weight_unit_repair.corrected_many": "Celerp đã sửa trọng lượng đã lưu của {count} mặt hàng bán theo trọng lượng, để mỗi mặt hàng nay khớp với số lượng hiển thị, theo đơn vị bán của nó. Những gì các mặt hàng này hiển thị không thay đổi. Lịch sử của từng mặt hàng ghi lại việc sửa này.",
   "notice.weight_unit_repair.skipped_one": "{count} mặt hàng chưa thể sửa lúc này: {items}. Mặt hàng sẽ được sửa vào lần chỉnh sửa tiếp theo.",
-  "notice.weight_unit_repair.skipped_many": "{count} mặt hàng chưa thể sửa lúc này: {items}. Mỗi mặt hàng sẽ được sửa vào lần chỉnh sửa tiếp theo."
+  "notice.weight_unit_repair.skipped_many": "{count} mặt hàng chưa thể sửa lúc này: {items}. Mỗi mặt hàng sẽ được sửa vào lần chỉnh sửa tiếp theo.",
+  "notice.received_legacy.title": "Đã chuyển các tệp nhập trước đây sang Chứng từ chia sẻ",
+  "notice.received_legacy.body_one": "Celerp đã chuyển {count} chứng từ mà một công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
+  "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem."
 }

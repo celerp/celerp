@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "Celerp は重量で販売する {count} 件の商品の保存重量を修正し、販売単位で表示数量と一致させました。商品の表示内容は変わっていません。修正は履歴に記録されています。",
   "notice.weight_unit_repair.corrected_many": "Celerp は重量で販売する {count} 件の商品の保存重量を修正し、それぞれ販売単位で表示数量と一致させました。これらの商品の表示内容は変わっていません。修正は各商品の履歴に記録されています。",
   "notice.weight_unit_repair.skipped_one": "{count} 件の商品は今は修正できませんでした: {items}。次に編集したときに修正されます。",
-  "notice.weight_unit_repair.skipped_many": "{count} 件の商品は今は修正できませんでした: {items}。それぞれ次に編集したときに修正されます。"
+  "notice.weight_unit_repair.skipped_many": "{count} 件の商品は今は修正できませんでした: {items}。それぞれ次に編集したときに修正されます。",
+  "notice.received_legacy.title": "以前の取り込みを共有文書に移動しました",
+  "notice.received_legacy.body_one": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。",
+  "notice.received_legacy.body_many": "Celerp は、他社があなたと共有した書類 {count} 件を書類から共有文書に移動しました。共有された書類は今後ここに置かれます。内容は変わっていません。共有文書を開いて確認してください。"
 }

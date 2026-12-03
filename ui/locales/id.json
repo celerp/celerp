@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "Celerp memperbaiki berat tersimpan {count} barang yang dijual per berat, sehingga kini sama dengan jumlah yang ditampilkan, dalam satuan jual barang tersebut. Tampilan barang tidak berubah. Riwayatnya mencatat perbaikan ini.",
   "notice.weight_unit_repair.corrected_many": "Celerp memperbaiki berat tersimpan {count} barang yang dijual per berat, sehingga masing-masing kini sama dengan jumlah yang ditampilkan, dalam satuan jual barang tersebut. Tampilan barang-barang ini tidak berubah. Riwayat setiap barang mencatat perbaikan ini.",
   "notice.weight_unit_repair.skipped_one": "{count} barang belum dapat diperbaiki sekarang: {items}. Barang ini diperbaiki saat berikutnya diedit.",
-  "notice.weight_unit_repair.skipped_many": "{count} barang belum dapat diperbaiki sekarang: {items}. Setiap barang diperbaiki saat berikutnya diedit."
+  "notice.weight_unit_repair.skipped_many": "{count} barang belum dapat diperbaiki sekarang: {items}. Setiap barang diperbaiki saat berikutnya diedit.",
+  "notice.received_legacy.title": "Impor sebelumnya dipindahkan ke Dokumen Bersama",
+  "notice.received_legacy.body_one": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya.",
+  "notice.received_legacy.body_many": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya."
 }

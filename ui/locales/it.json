@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "Celerp ha corretto il peso salvato di {count} articolo venduto a peso: ora corrisponde alla quantità mostrata, nell'unità in cui l'articolo è venduto. Ciò che l'articolo mostra non è cambiato. La sua cronologia riporta la correzione.",
   "notice.weight_unit_repair.corrected_many": "Celerp ha corretto il peso salvato di {count} articoli venduti a peso: ognuno ora corrisponde alla quantità mostrata, nell'unità in cui l'articolo è venduto. Ciò che questi articoli mostrano non è cambiato. La cronologia di ogni articolo riporta la correzione.",
   "notice.weight_unit_repair.skipped_one": "{count} articolo non è stato corretto ora: {items}. Verrà corretto alla prossima modifica.",
-  "notice.weight_unit_repair.skipped_many": "{count} articoli non sono stati corretti ora: {items}. Ognuno verrà corretto alla prossima modifica."
+  "notice.weight_unit_repair.skipped_many": "{count} articoli non sono stati corretti ora: {items}. Ognuno verrà corretto alla prossima modifica.",
+  "notice.received_legacy.title": "Importazioni precedenti spostate in Documenti condivisi",
+  "notice.received_legacy.body_one": "Celerp ha spostato {count} documento che un'altra azienda ha condiviso con te da Documenti a Documenti condivisi, dove ora si trovano i documenti condivisi. Il contenuto non è cambiato. Apri Documenti condivisi per vederlo.",
+  "notice.received_legacy.body_many": "Celerp ha spostato {count} documenti che altre aziende hanno condiviso con te da Documenti a Documenti condivisi, dove ora si trovano i documenti condivisi. Il contenuto non è cambiato. Apri Documenti condivisi per vederli."
 }

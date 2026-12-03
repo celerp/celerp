@@ -1561,3 +1561,35 @@ async def test_a_received_order_a_quotation_cannot_total_is_refused_naming_both_
     assert detail["message_key"] == "documents.err_received_list_total"
     assert detail["params"] == {"total": "205.00", "list_total": "200.00"}
     assert detail["code"] == "received_list_total"
+
+
+@pytest.mark.asyncio
+async def test_an_import_moved_at_startup_tells_the_company_where_it_went(client, session):
+    """An earlier import the user saw in Documents and the startup move takes to Shared Documents
+    is told to its company once, with a link to Shared Documents (UX rule 2d)."""
+    from sqlalchemy import select
+
+    from celerp.migrations._data_reconcile import set_meta
+    from celerp.models.notification import Notification
+    from celerp_docs.received_legacy import LEGACY_RECEIVED_KEY, move_legacy_imports
+
+    tok = await _token(client)
+    company_id = uuid.UUID((await client.get("/companies/me", headers=_h(tok))).json()["id"])
+    for n in (1, 2):
+        await _legacy_import(session, company_id, f"doc:rcv:told0000{n}", {
+            "doc_type": "invoice", "ref_id": f"OLD-T{n}", "company_name": "Old Sender", "total": 50.0,
+            "line_items": []})
+    await session.commit()
+    assert (await client.get("/docs/doc:rcv:told00001", headers=_h(tok))).status_code == 200
+
+    conn = await session.connection()
+    await conn.run_sync(lambda c: set_meta(c, LEGACY_RECEIVED_KEY, ""))
+    assert (await move_legacy_imports(session))["moved"] == 2
+    await session.commit()
+
+    assert (await client.get("/docs/doc:rcv:told00001", headers=_h(tok))).status_code == 404
+    told = (await session.execute(select(Notification).where(
+        Notification.company_id == company_id, Notification.action_url == "/docs/received"))).scalars().all()
+    assert len(told) == 1
+    assert told[0].i18n["params"] == {"count": 2}
+    assert told[0].body == t("notice.received_legacy.body_many", "en", count=2)

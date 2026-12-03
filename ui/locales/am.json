@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "Celerp በክብደት የሚሸጥ {count} ዕቃ የተቀመጠ ክብደት አስተካክሏል፤ አሁን በሚሸጥበት መለኪያ ከሚታየው ብዛት ጋር ይዛመዳል። ዕቃው የሚያሳየው አልተለወጠም። ታሪኩ ማስተካከያውን ይዘረዝራል።",
   "notice.weight_unit_repair.corrected_many": "Celerp በክብደት የሚሸጡ {count} ዕቃዎች የተቀመጠ ክብደት አስተካክሏል፤ እያንዳንዱ አሁን በሚሸጥበት መለኪያ ከሚታየው ብዛት ጋር ይዛመዳል። እነዚህ ዕቃዎች የሚያሳዩት አልተለወጠም። የእያንዳንዱ ዕቃ ታሪክ ማስተካከያውን ይዘረዝራል።",
   "notice.weight_unit_repair.skipped_one": "{count} ዕቃ አሁን ሊስተካከል አልቻለም፦ {items}። በሚቀጥለው ጊዜ ሲታረም ይስተካከላል።",
-  "notice.weight_unit_repair.skipped_many": "{count} ዕቃዎች አሁን ሊስተካከሉ አልቻሉም፦ {items}። እያንዳንዱ በሚቀጥለው ጊዜ ሲታረም ይስተካከላል።"
+  "notice.weight_unit_repair.skipped_many": "{count} ዕቃዎች አሁን ሊስተካከሉ አልቻሉም፦ {items}። እያንዳንዱ በሚቀጥለው ጊዜ ሲታረም ይስተካከላል።",
+  "notice.received_legacy.title": "ቀደም ሲል የገቡ ሰነዶች ወደ የተጋሩ ሰነዶች ተዛውረዋል",
+  "notice.received_legacy.body_one": "Celerp ሌላ ኩባንያ ያጋራዎትን {count} ሰነድ ከሰነዶች ወደ የተጋሩ ሰነዶች አዛውሯል፣ የተጋሩ ሰነዶች አሁን የሚቀመጡበት ቦታ ነው። በይዘቱ ላይ ምንም ለውጥ የለም። ለማየት የተጋሩ ሰነዶችን ይክፈቱ።",
+  "notice.received_legacy.body_many": "Celerp ሌሎች ኩባንያዎች ያጋሩዎትን {count} ሰነዶች ከሰነዶች ወደ የተጋሩ ሰነዶች አዛውሯል፣ የተጋሩ ሰነዶች አሁን የሚቀመጡበት ቦታ ነው። በይዘታቸው ላይ ምንም ለውጥ የለም። ለማየት የተጋሩ ሰነዶችን ይክፈቱ።"
 }

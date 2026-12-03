@@ -9334,5 +9334,8 @@
   "notice.weight_unit_repair.corrected_one": "O Celerp corrigiu o peso guardado de {count} item vendido por peso, que agora corresponde à quantidade mostrada, na unidade em que o item é vendido. O que o item mostra não mudou. O seu histórico regista a correção.",
   "notice.weight_unit_repair.corrected_many": "O Celerp corrigiu o peso guardado de {count} itens vendidos por peso, que agora correspondem à quantidade mostrada, na unidade em que cada item é vendido. O que estes itens mostram não mudou. O histórico de cada item regista a correção.",
   "notice.weight_unit_repair.skipped_one": "{count} item não pôde ser corrigido agora: {items}. Será corrigido da próxima vez que for editado.",
-  "notice.weight_unit_repair.skipped_many": "{count} itens não puderam ser corrigidos agora: {items}. Cada um será corrigido da próxima vez que for editado."
+  "notice.weight_unit_repair.skipped_many": "{count} itens não puderam ser corrigidos agora: {items}. Cada um será corrigido da próxima vez que for editado.",
+  "notice.received_legacy.title": "Importações anteriores movidas para Documentos compartilhados",
+  "notice.received_legacy.body_one": "O Celerp moveu {count} documento que outra empresa compartilhou com você de Documentos para Documentos compartilhados, onde ficam agora os documentos compartilhados. O conteúdo não mudou. Abra Documentos compartilhados para vê-lo.",
+  "notice.received_legacy.body_many": "O Celerp moveu {count} documentos que outras empresas compartilharam com você de Documentos para Documentos compartilhados, onde ficam agora os documentos compartilhados. O conteúdo não mudou. Abra Documentos compartilhados para vê-los."
 }
