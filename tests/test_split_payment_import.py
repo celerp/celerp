@@ -709,3 +709,26 @@ async def test_a_refund_applied_in_another_company_is_taken_back_there_once(stri
     assert await receive_refund(reversal) is True
     assert await _outstanding(co, other) == 770.0
     assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+async def test_two_applies_and_stripe_reversing_the_refund_at_once_leave_no_refund(stripe_company):
+    """Two people apply a refund that names no invoice while Stripe reverses it: the reversal
+    finds the refund applied meanwhile and takes it back there, so both invoices end with
+    nothing refunded and no refund waits."""
+    import asyncio
+
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    reversal = {**_refund(co, "re_open", None), "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}
+    out = await asyncio.gather(_apply(co, "re_open", "doc:stripe:invoice:in_a"),
+                               _apply(co, "re_open", "doc:stripe:invoice:in_b"),
+                               receive_refund(reversal), return_exceptions=True)
+    assert not any(isinstance(o, BaseException) for o in out), out
+    if (await _unmatched(co))["refunds"]:
+        assert await receive_refund(reversal) is True  # a reversal kept beside its refund follows when delivered again
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0.0, 0.0]
+    assert (await _unmatched(co))["refunds"] == []
+

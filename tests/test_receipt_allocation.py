@@ -132,3 +132,24 @@ def test_the_guard_sees_a_write_outside_the_allocation(tmp_path):
                    "    await s.execute(update(UnmatchedPayment).values(amount_minor=1))\n"
                    "    await s.execute(update(UnmatchedPayment).values(recorded_company=None))\n")
     assert _writes_outside_allocate(bad) == ["writer.py:2 in f", "writer.py:3 in f"]
+
+
+def test_every_delivery_that_can_find_its_payment_moved_takes_it_again():
+    """Class guard: a receive_* that can reach ``raise _Moved`` (a person moved the payment or
+    its refund while it ran) carries _again_when_moved, so the race answers by taking the
+    delivery again, never by a failed delivery."""
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "celerp/services/payments.py").read_text(encoding="utf-8"))
+    fns = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    calls = {k: {c.func.id for c in ast.walk(v) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+             for k, v in fns.items()}
+    moving = {k for k, v in fns.items() if any(isinstance(r, ast.Raise) and isinstance(r.exc, ast.Call)
+                                              and getattr(r.exc.func, "id", "") == "_Moved" for r in ast.walk(v))}
+    while grown := {k for k, c in calls.items() if k not in moving and c & moving}:
+        moving |= grown
+    receivers = {k for k in moving if k.startswith("receive_")}
+    assert receivers, "no delivery reaches _Moved: the guard no longer sees the raise"
+    bare = [k for k in receivers if "_again_when_moved" not in {getattr(d, "id", "") for d in fns[k].decorator_list}]
+    assert not bare, bare

@@ -13,6 +13,7 @@ refused before anything is written (``needs_modules``) and not acknowledged.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import uuid
 from datetime import date, datetime, time, timezone
@@ -240,7 +241,31 @@ def _reached(answer: tuple[int, dict] | None, closure: PaymentClosure, states: t
         for state in states]
 
 
+class _Moved(Exception):
+    """A person recorded the unmatched payment on an invoice, or applied its kept refund,
+    while it was being delivered; delivered again, it goes there."""
+
+
+_MOVED_ATTEMPTS = 3
+
+
+def _again_when_moved(receive):
+    """Take a delivery again at once, re-read under its locks, when a person moved its
+    payment or refund while it ran (_Moved), as Cloud would deliver it again; still moving
+    after _MOVED_ATTEMPTS, it raises, so Cloud delivers it again."""
+    @functools.wraps(receive)
+    async def again(payload: dict) -> bool:
+        for _ in range(_MOVED_ATTEMPTS - 1):
+            try:
+                return await receive(payload)
+            except _Moved:
+                pass
+        return await receive(payload)
+    return again
+
+
 @_on_invoices
+@_again_when_moved
 async def receive_payment(payload: dict) -> bool:
     """Record an online payment delivered by Celerp Connect: on its invoice, on the
     books its payment page opened with and the day it was paid (``managed``: Stripe
@@ -878,11 +903,6 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
     return None
 
 
-class _Moved(Exception):
-    """A person recorded the unmatched payment on an invoice while it was being
-    delivered; delivered again, it goes there."""
-
-
 def _delivered_for(payload) -> tuple[str, str, str] | None:
     """The company, invoice and payment a Celerp Connect delivery names, read one way
     for the payment and every later delivery of it (refund, release, dispute, fees), so a
@@ -1046,6 +1066,7 @@ async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
 
 
 @_on_invoices
+@_again_when_moved
 async def receive_refund(payload: dict) -> bool:
     """Apply a change to a refund of an online payment delivered by Celerp Connect
     (``record_stripe_refund``), or keep it with the unmatched payments, whole, when it
@@ -1251,6 +1272,7 @@ async def _release_split(cid: uuid.UUID | None, reference: str, parts: list[tupl
 
 
 @_on_invoices
+@_again_when_moved
 async def receive_release(payload: dict) -> bool:
     """Record that an online payment delivered by Celerp Connect is no longer linked to
     Stripe (Stripe was disconnected): on its invoice (``record_stripe_release``), or on
