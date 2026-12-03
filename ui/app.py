@@ -403,6 +403,30 @@ app.add_middleware(NoticeMiddleware)
 app.add_middleware(TokenRefreshMiddleware)
 
 
+def _body_refusal(request: Request, status_code: int, detail: str) -> Response:
+    """The UI's answer to a body the API's limits refuse, given before the body is read:
+    a toast for an htmx request, otherwise a page with the reason and a way back."""
+    from urllib.parse import urlsplit
+    from ui.components.shell import minimal_shell, toast_header
+    from ui.i18n import t
+    if request.headers.get("hx-request"):
+        return Response(status_code=status_code, headers=toast_header(detail, "error"))
+    back = urlsplit(request.headers.get("referer") or "/")
+    page = minimal_shell(
+        Div(P(detail, cls="flash flash--error"),
+            A(t("btn.back"), href=safe_url(back.path + (f"?{back.query}" if back.query else "")), cls="btn btn--primary"),
+            cls="content-area"),
+        title=detail, request=request,
+    )
+    return html_response(page, status_code=status_code)
+
+
+from celerp.middleware import MaxBodySizeMiddleware  # noqa: E402
+
+# Inside I18nMiddleware, so the refusal is in the reader's language.
+app.add_middleware(MaxBodySizeMiddleware, refuse=_body_refusal)
+
+
 # ── i18n middleware: set context language per request ───────────────────────────
 
 from ui.i18n import I18nMiddleware  # noqa: E402

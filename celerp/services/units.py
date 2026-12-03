@@ -143,12 +143,12 @@ def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
     return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
 
 
-def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str) -> tuple[str, dict] | None:
+def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict]) -> str | None:
     """The first weight field a user gives (``given``) that contradicts what an item sold by
-    a weight unit stores (net_weight_fields of ``item``, the state after the write), as
-    (field, refusal); None when every given weight field agrees. ``label`` names a field for
-    the message. The event writer stores the sell unit whatever a writer passes; this tells a
-    user who typed a different value instead of dropping it."""
+    a weight unit stores (net_weight_fields of ``item``, the state after the write); None
+    when every given weight field agrees. The event writer stores the sell unit whatever a
+    writer passes; net_weight_refusal tells a user who typed a different value instead of
+    dropping it."""
     fields = net_weight_fields(item, unit_map)
     for key in ("weight_unit", "weight"):
         value = given.get(key)
@@ -163,10 +163,20 @@ def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label
             except (TypeError, ValueError, OverflowError):
                 agrees = False
         if not agrees:
-            shown = expected if key == "weight_unit" else plain_number(float(expected))
-            return key, catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
-                                        unit=item.get("sell_by"), expected=shown)
+            return key
     return None
+
+
+def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str):
+    """The refusal naming net_weight_conflict's field (``label`` names it for the message)
+    and the value the item stores there; nothing when there is no conflict."""
+    key = net_weight_conflict(given, item, unit_map)
+    if key is None:
+        return
+    expected = net_weight_fields(item, unit_map)[key]
+    shown = expected if key == "weight_unit" else plain_number(float(expected))
+    return catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
+                           unit=item.get("sell_by"), expected=shown)
 
 
 def is_pieces_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:

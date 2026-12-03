@@ -195,3 +195,69 @@ async def test_document_file_upload_reuses_canonical_file_limit():
     assert await _drive(mw, "/docs/doc:x/files", MAX_FILE_BYTES + 256 * 1024 + 1) == 413
     assert await _drive(mw, "/docs/doc:x/files/extra", 30 * 1024 * 1024) == 413
     assert await _drive(mw, "/crm/contacts/import/batch", 30 * 1024 * 1024) == 413
+
+
+# ── An upload is refused before its body is taken ─────────────────────────────
+
+async def _declared_upload(app, path: str, *, headers: dict | None = None, chunks: int = 64):
+    """POST a multipart upload declaring a 2 GB body; return (response, body chunks the
+    server pulled before it answered)."""
+    import httpx
+    pulled = {"n": 0}
+
+    async def body():
+        yield b"--XB\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n"
+        for _ in range(chunks):
+            pulled["n"] += 1
+            yield b"\0" * 65536
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post(path, content=body(), headers={
+            "content-type": "multipart/form-data; boundary=XB", "content-length": "2000000000", **(headers or {})})
+    return r, pulled["n"]
+
+
+@pytest.mark.asyncio
+async def test_the_ui_refuses_an_oversized_upload_before_reading_it():
+    """The UI applies the API's body limits: a declared 2 GB file for a document is
+    refused at once, as a page for a form post and as a toast for an htmx request."""
+    from ui.app import app
+    r, pulled = await _declared_upload(app, "/docs/doc:x/files", headers={"cookie": "celerp_token=x"})
+    assert r.status_code == 413 and pulled == 0
+    assert "too large" in r.text
+    r, pulled = await _declared_upload(app, "/docs/doc:x/files", headers={"hx-request": "true"})
+    assert r.status_code == 413 and pulled == 0
+    assert "too large" in r.headers["hx-trigger"]
+
+
+def test_ui_forwarding_paths_take_the_limit_of_the_api_path_they_feed():
+    """A UI page that hands its upload to an API path the cap exempts or raises gets that
+    same limit, so the UI never refuses what the API accepts."""
+    from celerp.middleware import MAX_BODY_BYTES, body_limit
+    from celerp.services.company_backup import MAX_UPLOAD_BYTES
+    for path in ("/setup/import-backup", "/settings/bulk-attach", "/setup/migrate/scan",
+                 "/setup/new-company/migrate/scan", "/backup/import"):
+        assert body_limit(path) is None, path
+    for base in ("/settings/restore-backup", "/setup/restore-backup", "/setup/new-company/restore-backup",
+                 "/setup/start-company/restore-backup"):
+        assert body_limit(f"{base}/read") == MAX_UPLOAD_BYTES + 256 * 1024, base
+    assert body_limit("/settings/logo") == MAX_BODY_BYTES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/items/files/bulk", "/items/attachments/bulk", "/backup/import"])
+async def test_an_anonymous_upload_to_an_uncapped_path_is_refused_before_its_body(client, path):
+    from celerp.main import app
+    r, pulled = await _declared_upload(app, path)
+    assert r.status_code in (401, 403), r.text
+    assert pulled == 0
+
+
+@pytest.mark.asyncio
+async def test_a_bootstrap_restore_on_a_set_up_installation_is_refused_before_its_body(client):
+    from celerp.main import app
+    await client.post("/auth/register", json={"company_name": "SetUpCo", "email": "s@test.example",
+                                              "name": "Owner", "password": "pwvalid1"})
+    r, pulled = await _declared_upload(app, "/backup/import-bootstrap")
+    assert r.status_code == 403, r.text
+    assert pulled == 0

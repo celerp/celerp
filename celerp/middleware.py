@@ -65,6 +65,42 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+# The request-body limit both the API and the UI apply; one source for the number.
+MAX_BODY_BYTES = 10 * 1024 * 1024
+
+# Bulk file/cert import and backup restore legitimately upload large archives, so they take
+# no body cap: bulk imports are bounded by the WS tunnel frame size and the per-file 50 MB
+# limit in store_upload(); a .celerp-backup restore is a trusted whole-instance archive (DB +
+# files) that is inherently large; the two migration scan uploads stream to disk under their
+# own per-file and total caps. Each of these routes checks its caller before it reads the
+# body. The UI pages that hand their upload to one of them are listed beside it.
+_UNCAPPED = (
+    "/items/files/bulk", "/items/attachments/bulk", "/backup/import", "/backup/import-bootstrap",
+    "/migrations/bootstrap/scan", "/migrations/scan",
+    "/settings/bulk-attach", "/setup/import-backup", "/migrate/scan",
+)
+# A company backup, which carries the company's attachment files, is staged under its own
+# total cap; the UI's restore pages send theirs to the same reads.
+_COMPANY_ARCHIVE = (
+    "/company-backups/read", "/company-backups/bootstrap/read", "/company-backups/start-company/read",
+    "/restore-backup/read",
+)
+_MULTIPART_FRAMING = 256 * 1024
+
+
+def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
+    """The most bytes a request body to *path* may carry, ``None`` for no cap."""
+    if path.endswith(_UNCAPPED):
+        return None
+    if path.endswith(_COMPANY_ARCHIVE):
+        from celerp.services.company_backup import MAX_UPLOAD_BYTES
+        return MAX_UPLOAD_BYTES + _MULTIPART_FRAMING
+    if _DOC_FILE.fullmatch(path):
+        from celerp.services.attachments import MAX_FILE_BYTES
+        return MAX_FILE_BYTES + _MULTIPART_FRAMING
+    return default
+
+
 class MaxBodySizeMiddleware:
     """Pure ASGI middleware - rejects request bodies larger than the limit.
 
@@ -72,53 +108,34 @@ class MaxBodySizeMiddleware:
     body sent without one (chunked) is counted as it streams: once it passes the
     limit the app sees the client as gone and the response is a 413. Nothing is
     buffered here, so streaming responses (CSV exports, SSE) are unaffected.
+    ``refuse(request, status, text)`` builds the refusal: the API answers JSON, the
+    UI a page or a toast.
     """
 
-    def __init__(self, app: ASGIApp, max_body_size_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_body_size_bytes: int = MAX_BODY_BYTES, refuse=error_response) -> None:
         self.app = app
         self.max_body_size_bytes = int(max_body_size_bytes)
+        self.refuse = refuse
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        # Bulk file/cert import and backup restore legitimately upload large archives;
-        # exempt them from the body cap. Bulk imports are bounded by the WS tunnel frame
-        # size and the per-file 50 MB limit in store_upload(); a .celerp-backup restore is
-        # a trusted whole-instance archive (DB + files) that is inherently large. The two
-        # migration scan uploads stream to disk under their own per-file and total caps, and a
-        # company backup, which carries the company's attachment files, is staged under the
-        # same total cap.
-        if scope.get("path", "").endswith(
-            ("/items/files/bulk", "/items/attachments/bulk", "/backup/import", "/backup/import-bootstrap",
-             "/migrations/bootstrap/scan", "/migrations/scan")
-        ):
+        limit = body_limit(scope.get("path", ""), self.max_body_size_bytes)
+        if limit is None:
             await self.app(scope, receive, send)
             return
-
-        limit = self.max_body_size_bytes
-        if scope.get("path", "").endswith((
-            "/company-backups/read", "/company-backups/bootstrap/read",
-            "/company-backups/start-company/read",
-        )):
-            from celerp.services.company_backup import MAX_UPLOAD_BYTES
-            limit = MAX_UPLOAD_BYTES + 256 * 1024  # account for multipart framing
-        elif _DOC_FILE.fullmatch(scope.get("path", "")):
-            from celerp.services.attachments import MAX_FILE_BYTES
-            limit = MAX_FILE_BYTES + 256 * 1024
 
         headers = dict(scope.get("headers", []))
         cl = headers.get(b"content-length")
         if cl is not None:
             try:
                 if int(cl) > limit:
-                    response = error_response(Request(scope), 413, t("error.upload_too_large"))
-                    await response(scope, receive, send)
+                    await self.refuse(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
                     return
             except ValueError:
-                response = error_response(Request(scope), 400, t("error.invalid_content_length"))
-                await response(scope, receive, send)
+                await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
 
         received = 0
@@ -151,7 +168,7 @@ class MaxBodySizeMiddleware:
             if not too_large:
                 raise
         if too_large and not started:
-            await error_response(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
+            await self.refuse(Request(scope), 413, t("error.upload_too_large"))(scope, receive, send)
 
 
 class SlidingTokenRefreshMiddleware:
@@ -355,7 +372,10 @@ class OlderStockMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS:
+        # An uncapped upload (body_limit) is streamed to its route, never held here: its
+        # route reads the body only after its caller checks, and none of them runs again.
+        if (scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS
+                or body_limit(scope.get("path", "")) is None):
             await self.app(scope, receive, send)
             return
         body, more = [], True

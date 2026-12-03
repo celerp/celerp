@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
@@ -32,6 +32,7 @@ from celerp.db import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.config import settings
+from celerp.services.attachments import uploaded_form
 from celerp.services.auth import require_install_owner
 from celerp.services.backup import BackupResult
 from ui.i18n import t
@@ -283,13 +284,13 @@ async def export_cloud(backup_id: str) -> FileResponse:
 @router.post("/import", openapi_extra=agent_excluded("company"))
 async def import_backup(
     request: Request,
-    file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ):
     """Import a .celerp-backup file."""
     from celerp.services.backup_import import run_recovery, validate_archive
 
-    tmp_path = await _spool_upload(file)
+    async with uploaded_form(request) as form:
+        tmp_path = await _spool_upload(form["file"])
     try:
         try:
             validate_archive(tmp_path)
@@ -325,8 +326,7 @@ public_router = APIRouter()
 
 @public_router.post("/import-bootstrap", openapi_extra=agent_excluded("session"))
 async def import_backup_bootstrap(
-    file: UploadFile = File(...),
-    setup_code: str | None = Form(None),
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ):
     """Restore a backup into an unbootstrapped installation."""
@@ -335,7 +335,6 @@ async def import_backup_bootstrap(
     from celerp.services import bootstrap
     from celerp.services.backup_import import bootstrap_recovery, validate_archive
 
-    setup_code_configured = bootstrap.verify_setup_code(setup_code)
     existing = (await session.execute(select(User.id).limit(1))).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(
@@ -343,7 +342,10 @@ async def import_backup_bootstrap(
             detail=t("error.restore_already_set_up"),
         )
 
-    tmp_path = await _spool_upload(file)
+    async with uploaded_form(request) as form:
+        setup_code = form.get("setup_code")
+        setup_code_configured = bootstrap.verify_setup_code(setup_code if isinstance(setup_code, str) else None)
+        tmp_path = await _spool_upload(form["file"])
     try:
         try:
             validate_archive(tmp_path)

@@ -130,6 +130,25 @@ def check_file_size(size: int) -> None:
     if size > MAX_FILE_BYTES:
         raise Refused("error.file_too_large", mb=MAX_FILE_BYTES // 1024 // 1024)
 
+
+@asynccontextmanager
+async def uploaded_form(request, field: str = "file"):
+    """The request's form, read only now, with an uploaded file in *field*; closed on exit.
+
+    A route the body cap leaves uncapped (celerp.middleware.body_limit) takes the Request
+    instead of an UploadFile parameter and enters this after its caller checks, because
+    FastAPI reads a file parameter's whole body before any dependency runs."""
+    from fastapi import HTTPException
+    from starlette.datastructures import UploadFile
+
+    form = await request.form()
+    try:
+        if not isinstance(form.get(field), UploadFile):
+            raise HTTPException(status_code=422, detail=t("error.no_file"))
+        yield form
+    finally:
+        await form.close()
+
 # Longest side of the JPEG list thumbnail derived from every image upload.
 _THUMB_MAX_SIDE = 160
 # Largest image (in pixels) a thumbnail is decoded from; bigger uploads keep their original and

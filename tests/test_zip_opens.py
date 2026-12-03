@@ -47,7 +47,7 @@ PREFLIGHT_CALLERS = {
     "celerp/importers/adapters/odoo/dump.py:__init__": ("scan:odoo",),
     "celerp/modules/importer.py:install_from_zip": ("install_from_zip",),
     "celerp/services/company_backup.py:read_backup": ("read_backup",),
-    f"{ATTACHMENTS}:bulk_attach_files": ("files/bulk",),
+    f"{ATTACHMENTS}:_attach_archive": ("files/bulk",),
 }
 WAYS = [way for ways in PREFLIGHT_CALLERS.values() for way in ways]
 

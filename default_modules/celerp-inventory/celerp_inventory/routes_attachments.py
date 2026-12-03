@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path as _Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,6 +48,7 @@ from celerp.services.attachments import (
     remove_attachment,
     resolve_preview_image_id,
     storing,
+    uploaded_form,
 )
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_projections
@@ -195,7 +196,7 @@ async def set_preview_image(
 
 @router.post("/attachments/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_legacy(
-    file: UploadFile = File(...),
+    request: Request,
     override_hero: bool = Query(False),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -203,7 +204,7 @@ async def bulk_attach_legacy(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Deprecated: redirects to /items/files/bulk."""
-    return await bulk_attach_files(file=file, override_hero=override_hero, company_id=company_id, user=user, session=session)
+    return await bulk_attach_files(request, override_hero=override_hero, company_id=company_id, user=user, session=session)
 
 
 def _detect_tag_and_label(stem: str) -> tuple[str, str | None, bool]:
@@ -236,7 +237,7 @@ def _detect_tag_and_label(stem: str) -> tuple[str, str | None, bool]:
 
 @router.post("/files/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_files(
-    file: UploadFile = File(...),
+    request: Request,
     override_hero: bool = Query(False, description="If true, override existing hero image for matched items"),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -257,6 +258,11 @@ async def bulk_attach_files(
     Returns:
       {matched, unmatched, errors, report: [{sku, file, status, url, tag, is_hero}]}
     """
+    async with uploaded_form(request) as form:
+        return await _attach_archive(form["file"], override_hero, company_id, user, session)
+
+
+async def _attach_archive(file, override_hero: bool, company_id, user, session: AsyncSession) -> dict:
     import mimetypes as _mt
     from starlette.datastructures import Headers as _Headers
 

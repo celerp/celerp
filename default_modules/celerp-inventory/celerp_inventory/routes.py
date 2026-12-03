@@ -2509,9 +2509,9 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # edit_inventory_amounts (a create defines the item, not a hand-edit); value only.
     for _amt in AMOUNT_ITEM_KEYS & set(data):
         _check_amount(_amt, data.get(_amt))
-    _conflict = net_weight_refusal(data, data, unit_map, _field_name)
-    if _conflict:
-        raise HTTPException(status_code=422, detail=_conflict[1])
+    weight_refusal = net_weight_refusal(data, data, unit_map, _field_name)
+    if weight_refusal:
+        raise HTTPException(status_code=422, detail=weight_refusal)
     cost_refusal = negative_cost_error(lot_label(data, entity_id), *(data.get(k) for k in GOODS_COST_KEYS))
     if cost_refusal:
         raise HTTPException(status_code=422, detail=cost_refusal)
@@ -2831,9 +2831,9 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     if changed_keys & {"weight", "weight_unit", "quantity", "sell_by"}:
         _given = {k: (payload.fields_changed[k] or {}).get("new") for k in ("weight", "weight_unit") if k in changed_keys}
         _after = {**_proj.state, **{k: (c or {}).get("new") for k, c in payload.fields_changed.items()}}
-        _conflict = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)), _field_name)
-        if _conflict:
-            raise HTTPException(status_code=422, detail=_conflict[1])
+        weight_refusal = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)), _field_name)
+        if weight_refusal:
+            raise HTTPException(status_code=422, detail=weight_refusal)
 
     if "sku" in changed_keys:
         from celerp_inventory.services import stamp_catalog_family_members
