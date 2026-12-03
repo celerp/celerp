@@ -6,7 +6,7 @@
   "routes": ["/setup/new-company/migrate", "/setup/new-company", "/setup/new-company/fresh", "/migrations/{run_id}", "/migrations/{run_id}/verify", "/migrations/{run_id}/complete", "/migrations/{run_id}/discard"],
   "permission": "manage_company_settings",
   "order": 6,
-  "checked": "b605f01342f58b9c2ef578d23b0aedab7b54fe481fbc0e5dce40dd8892b7f708",
+  "checked": "ab0ac72256e811956b491025dc3a27d374c1e7dc26b66a8cbc8f35915aaf2585",
   "steps": [
     {
       "text": "To add a company, open {title}: {fresh} creates an empty company you set up step by step, and {move} brings a company's books over from another accounting system.",
