@@ -21,8 +21,8 @@
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
     {
-      "text": "Once {access} is connected, this page has a {website} tab and an {accounting} tab, where you connect a store or books app and choose how often it syncs. The {payments} tab is where you connect Stripe so customers can pay your invoices online. After that, {stripe_on} on the {accounting} tab brings in the customers, invoices, subscriptions and payouts already in Stripe.",
-      "labels": {"access": "settings_cloud.web_access", "website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments", "stripe_on": "connectors.stripe_turn_on"},
+      "text": "Once {access} is connected, this page has a {website} tab and an {accounting} tab, where you connect a store or books app and choose how often it syncs. The {payments} tab is where you connect Stripe so customers can pay your invoices online. After that, turning on Stripe sync from the Stripe card on the {accounting} tab brings in the customers, invoices, subscriptions and payouts already in Stripe.",
+      "labels": {"access": "settings_cloud.web_access", "website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments"},
       "image": null,
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
