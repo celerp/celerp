@@ -1440,6 +1440,11 @@ def _stripe_issue_day(obj: dict, issued, tz, what: str) -> str:
     return _stripe_day(obj.get("effective_at") or issued, tz, what)
 
 
+def stripe_invoice_doc(invoice_id: str) -> str:
+    """The entity id of the Celerp invoice imported from the Stripe invoice *invoice_id*."""
+    return f"doc:stripe:invoice:{invoice_id}"
+
+
 def stripe_invoice_fingerprint(invoice: dict) -> str:
     """The commercial identity of a finalized Stripe invoice: its number, currency, total and
     lines. Stripe keeps these fixed once an invoice is finalized, so a change is listed."""
@@ -1708,7 +1713,7 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
                 return "skipped"
             invoice_ref = note.get("invoice")
             invoice_ref = invoice_ref.get("id") if isinstance(invoice_ref, dict) else invoice_ref
-            invoice_id = f"doc:stripe:invoice:{invoice_ref}"
+            invoice_id = stripe_invoice_doc(invoice_ref)
             invoice = await session.get(Projection, {"company_id": cid, "entity_id": invoice_id})
             if not isinstance(invoice_ref, str) or invoice is None or not invoice.state.get("finalized"):
                 raise StripeListed("connectors.stripe_invoice_missing")
@@ -1775,7 +1780,7 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
 
-    entity_ids = {f"doc:stripe:invoice:{i}": i for i in invoice_ids}
+    entity_ids = {stripe_invoice_doc(i): i for i in invoice_ids}
     if not entity_ids:
         return set()
     async with SessionLocal() as session:
@@ -1808,7 +1813,7 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     if invoice.get("amount_paid") == 0 and not invoice.get("paid_out_of_band"):
         return None
     cid = uuid.UUID(str(company_id))
-    entity_id = f"doc:stripe:invoice:{invoice['id']}"
+    entity_id = stripe_invoice_doc(invoice["id"])
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
             row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
@@ -1847,7 +1852,7 @@ async def settle_stripe_customer_credit(company_id: str, invoice_id: str):
                    Decimal(0))
 
     cid = uuid.UUID(str(company_id))
-    entity_id = f"doc:stripe:invoice:{invoice_id}"
+    entity_id = stripe_invoice_doc(invoice_id)
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
             row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
