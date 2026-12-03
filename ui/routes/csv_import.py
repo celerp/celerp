@@ -36,6 +36,7 @@ from ui.i18n import get_lang, refusal_text, t
 from ui.components.table import empty_mark, searchable_select
 
 from celerp.importers import tabular
+from celerp.services.csv_export import csv_unquote_rows
 from celerp.output.doc_print import fmt_money
 from celerp.importers.tabular import (  # re-exported for the existing CSV importers
     CsvImportSpec,
@@ -963,7 +964,7 @@ def read_tabular_source(
         return [], None, t("import.err_no_header", file=filename)
     if not rows:
         return [], None, t("import.err_empty", file=filename)
-    return rows, header_row, None
+    return csv_unquote_rows(rows), header_row, None
 
 
 async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], str | None]:

@@ -2291,6 +2291,8 @@ def setup_routes(app):
             return _J({"error": str(exc)}, status_code=400)
         if not fieldnames:
             return _J({"error": t("doc.csv_no_headers")}, status_code=400)
+        from celerp.services.csv_export import csv_unquote_rows
+        csv_unquote_rows(rows)  # a cell the line-item export protected reads back as typed
 
         # Map CSV headers to canonical names
         col_map: dict[str, str] = {}

@@ -28,7 +28,7 @@ _LOCALES = Path(__file__).resolve().parent.parent / "ui" / "locales"
 
 async def _ui_request(method: str, path: str, **kwargs):
     from ui.app import app as ui_app
-    company = _company({})
+    company = {**_company({}), "current_role": "owner"}  # the role the API reports for the owner token
     with patch("ui.routes.auth.api_get_company", new=AsyncMock(return_value=company)), \
          patch("ui.api_client.get_company", new=AsyncMock(return_value=company)):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:

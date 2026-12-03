@@ -79,7 +79,7 @@ from celerp.services.peer_import import peer_batch
 from celerp.services.business_time import business_date_at
 from celerp.services.cost_visibility import (COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS, apply_field_visibility,
                                              restricted_field_keys)
-from celerp.services.csv_export import csv_stream, resolve_export_cols
+from celerp.services.csv_export import csv_stream, csv_unquote_rows, resolve_export_cols
 from celerp.services.demo import demo_item_ids
 from celerp.services.goods_cost import GOODS_COST_KEYS, GOODS_COST_UNKNOWN, lot_label, negative_cost_error
 from celerp.services.field_schema import AMOUNT_EDIT_GATED_KEYS, AMOUNT_ITEM_KEYS, DEFAULT_ITEM_SCHEMA, NUMERIC_SCHEMA_TYPES, reject_system_item_fields
@@ -2082,6 +2082,7 @@ async def _build_item_preview(
         if exc.header_lines:
             detail.update(code="header_row_required", lines=exc.header_lines)
         raise HTTPException(status_code=422, detail=detail)
+    csv_unquote_rows(rows)  # a cell an export protected reads back as the stored value
     # The same suggestion the browser mapper renders; the caller's mapping
     # overrides it column by column.
     category_attrs = union_category_attr_keys(all_category_schemas(settings))

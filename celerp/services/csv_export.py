@@ -32,13 +32,27 @@ def resolve_export_cols(cols: str | None, default: list[str], allowed: Iterable[
     return wanted
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
 def csv_safe(cell):
     """Neutralize spreadsheet formula injection: user-authored strings (memos, account and
     contact names) must never execute when the export is opened in a spreadsheet, so string
     cells starting with a formula trigger character get a leading single quote."""
-    if isinstance(cell, str) and cell and cell[0] in ("=", "+", "-", "@", "\t", "\r"):
+    if isinstance(cell, str) and cell and cell[0] in _FORMULA_START:
         return "'" + cell
     return cell
+
+
+def csv_unquote_rows(rows: list[dict]) -> list[dict]:
+    """The reverse of `csv_safe` for rows read back from a file: a cell the export protected
+    (a single quote before a formula trigger character) comes back as the value the user
+    stored, so export then import is identity. Rows are changed in place and returned."""
+    for row in rows:
+        for key, cell in row.items():
+            if isinstance(cell, str) and len(cell) > 1 and cell[0] == "'" and cell[1] in _FORMULA_START:
+                row[key] = cell[1:]
+    return rows
 
 
 def csv_line(cols: list[str], row: dict | None = None) -> str:
