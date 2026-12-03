@@ -66,31 +66,64 @@ async def test_f01_sample_bills_follow_the_books_currency(client, session, curre
     assert len(bills) == 4 and {b["currency"] for b in bills} == {"USD"}
 
 
-@pytest.mark.parametrize("currency,cost,stored", [
-    ("USD", "100.005", "100.01"),
-    ("JPY", "1000003.4", "1000003"),
-    ("KWD", "100.1255", "100.126"),
-])
-async def test_f01_contributed_cost_equals_journal(client, session, currency, cost, stored):
-    """A cost entered with more places than the currency has is rounded once, and the
-    asset, its movement and its journal all hold that one amount."""
+@pytest.mark.parametrize("currency,cost", [("USD", "100.01"), ("JPY", "1000003"), ("KWD", "100.126")])
+async def test_f01_contributed_cost_equals_journal(client, session, currency, cost):
+    """A cost entered at the currency's precision is kept as typed, and the asset, its
+    movement and its journal all hold that one amount."""
     fa = await _demo(client, session, currency)
     await _managed_from(fa)
     class_id = (await fa.classes())["Vehicles"]["id"]
     body = {"kind": "contributed", "class_id": class_id, "name": "Car", "available_date": "2026-01-15",
             "cost": cost, "credit_account": "3100"}
     preview = await fa.ok(await fa.post("/assets", {**body, "preview": True, "op_key": "c-1"}))
-    assert preview["assets"][0]["cost"] == stored
-    assert preview["journals"][0]["lines"][0]["debit"] == stored
+    assert preview["assets"][0]["cost"] == cost
+    assert preview["journals"][0]["lines"][0]["debit"] == cost
     done = await fa.operate("/assets", body, key="c-2")
     car = done["assets"][0]["id"]
     (mv,) = await _movements(fa, car)
-    assert mv["amounts"]["cost"] == stored
+    assert mv["amounts"]["cost"] == cost
     je = await _acquisition(fa, car)
-    assert D(str(je["entries"][0]["debit"])) == D(stored)
+    assert D(str(je["entries"][0]["debit"])) == D(cost)
     asset = await fa.asset(car)
-    assert D(asset["cost"]) == D(stored) and D(asset["nbv"]) == D(stored)
+    assert D(asset["cost"]) == D(cost) and D(asset["nbv"]) == D(cost)
     await fa.fold_matches(car)
+
+
+def _minor_unit(r) -> bool:
+    return r.status_code == 422 and r.json()["detail"].get("message_key") == "acct.err_amount_minor_unit"
+
+
+@pytest.mark.parametrize("currency,finer", [("USD", "1000.005"), ("JPY", "1000.5"), ("KWD", "1000.0005")])
+async def test_an_amount_finer_than_the_currency_is_refused_at_every_door_never_rounded(client, session, currency,
+                                                                                         finer):
+    """A cost, a fair value, a replaced part's estimate, an insured value and a sale price typed
+    finer than the books' currency are refused by name, never rounded into another figure, and
+    nothing is recorded."""
+    fa = await _demo(client, session, currency)
+    await _managed_from(fa)
+    classes = await fa.classes()
+    car = await _contributed(fa)
+    land = await _contributed(fa, "Plot", cls="Land", cost="600")
+    before = await _movements(fa, car), await _movements(fa, land)
+    doors = [
+        ("/assets", {"kind": "contributed", "class_id": classes["Vehicles"]["id"], "name": "Car",
+                     "available_date": "2026-01-15", "cost": finer, "credit_account": "3100", "preview": True}),
+        (f"/classes/{classes['Land']['id']}/revalue", {"date": "2026-03-31", "preview": True,
+                                                       "rows": [{"asset_id": land, "fair_value": finer,
+                                                                 "basis": "Valuer report"}]}),
+        (f"/assets/{car}/add", {"kind": "replacement", "date": "2026-06-30", "amount": "4000",
+                                "credit_account": "3100", "name": "Engine", "life_months": 36,
+                                "replaced": {"estimate": finer}, "preview": True}),
+        (f"/assets/{car}/reminders", {"kind": "insurance", "insurer": "Mutual", "policy": "P-1",
+                                      "insured_value": finer, "due": "2026-12-31"}),
+        (f"/assets/{car}/sell", {"date": "2026-05-20", "price": finer, "contact_id": await fa.buyer(),
+                                 "preview": True}),
+    ]
+    for i, (path, body) in enumerate(doors):
+        r = await fa.post(path, {**body, "op_key": f"m-{i}"})
+        assert _minor_unit(r), (path, r.status_code, r.text[:300])
+    assert (await _movements(fa, car), await _movements(fa, land)) == before
+    assert not (await fa.asset(car)).get("sale")
 
 
 async def test_f01_jpy_run_and_sale_have_no_fraction(client, session):

@@ -203,9 +203,10 @@ async def _replaced(session, company_id, books, asset_id: str, asset: dict, cls:
         return disposal._plan_asset(books, part_id, part, part_cls,
                                     await asset_movements(session, company_id, part_id), day, Decimal(1),
                                     to_decimal(part.get("quantity")), roles)
-    from celerp.services.money import round_money
+    from celerp.services.money import money_value
 
-    estimate = round_money(setup.number(replaced["estimate"], "The estimated cost of the old part"), books.currency)
+    estimate = money_value(setup.number(replaced["estimate"], "The estimated cost of the old part"), books.currency,
+                           zero_ok=True)
     cost = to_decimal(asset.get("cost"))
     if estimate <= 0 or estimate >= cost:
         raise setup.refuse("fixed_assets.err_estimated_cost_old_part_more_than", number=asset['number'], said=said(cost, books.currency))

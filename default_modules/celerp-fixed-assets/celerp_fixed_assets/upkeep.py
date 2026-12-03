@@ -100,7 +100,7 @@ async def _field(session, company_id, field: str, value, kind: str):
     if field == "insured_value":
         if value in (None, ""):
             return None
-        from celerp.services.money import round_money
+        from celerp.services.money import money_value
 
         try:
             amount = setup.number(value, "The insured value")
@@ -108,7 +108,7 @@ async def _field(session, company_id, field: str, value, kind: str):
             raise setup.refuse("fixed_assets.err_enter_insured_value_as_amount_such") from None
         if amount < 0:
             raise setup.refuse("fixed_assets.err_enter_insured_value_as_amount_such")
-        return str(round_money(amount, await setup.currency(session, company_id)))
+        return str(money_value(amount, await setup.currency(session, company_id), zero_ok=True))
     text = _text(value)
     if field == KINDS[kind] and not text:
         raise setup.refuse(_DETAIL_REFUSAL[field])

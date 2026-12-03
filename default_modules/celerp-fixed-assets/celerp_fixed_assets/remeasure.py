@@ -56,14 +56,14 @@ REVIEWS_URL = "/fixed-assets/reviews"
 
 
 def _money(value, field: str, currency: str) -> Decimal:
-    from celerp.services.money import round_money
+    from celerp.services.money import money_value
 
     if value in (None, ""):
         raise setup.refuse("fixed_assets.err_enter_field", field=field)
     amount = setup.number(value, f"The {field}")
     if amount < 0:
         raise setup.refuse("fixed_assets.err_field_must_zero_more", field=field)
-    return round_money(amount, currency)
+    return money_value(amount, currency, zero_ok=True)
 
 
 def _basis(body: dict) -> str | None:

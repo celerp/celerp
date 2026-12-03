@@ -29,7 +29,7 @@ from decimal import Decimal
 from celerp.accounting_roles import catalog_refusal, refusal, refused
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.money import books_currency, money_text, round_money, to_decimal, to_stored_float, money_total
+from celerp.services.money import books_currency, money_text, money_total, money_value, round_money, to_decimal, to_stored_float
 from celerp_fixed_assets import setup, sources
 from celerp_fixed_assets.projections import BUCKETS, said
 from celerp_fixed_assets.store import _emit, _entities, _journal, _state, recorded
@@ -105,14 +105,12 @@ def _amount(value, field: str, *, positive: bool = False) -> Decimal:
 
 
 def _money_in(value, field: str, currency: str, *, positive: bool = False) -> Decimal:
-    """A money amount the user entered, rounded once to the precision of ``currency``; one the
-    books cannot store is refused here, naming the figure as entered (to_stored_float)."""
+    """A money amount the user entered, kept exactly as typed: one the books cannot store is
+    refused naming the figure as entered (to_stored_float), and one finer than ``currency``'s
+    minor unit is refused by name (money_value), never rounded into another figure."""
     typed = _amount(value, field, positive=positive)
-    amount = round_money(typed, currency)
-    if positive and amount == 0:
-        raise setup.refuse("fixed_assets.err_more_than_zero", field=field)
-    to_stored_float(amount, shown=typed)
-    return amount
+    to_stored_float(round_money(typed, currency), shown=typed)
+    return money_value(typed, currency, zero_ok=True)
 
 
 def _date(value, field: str) -> str:
