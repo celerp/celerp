@@ -119,15 +119,16 @@ async def test_a_connector_carrying_orders_under_its_own_record_key_shows_the_da
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("uncounted", [["payouts"], ["subscriptions"], []])
-async def test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself(uncounted):
+@pytest.mark.parametrize("uncounted,sent", [(["payouts"], []), (["subscriptions"], []), ([], ["payouts"]), ([], [])])
+async def test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself(uncounted, sent):
     """The page renders what the preview names: the import-from day and its notice
     always, the tables it filled, a line for each record it cannot count before the sync
-    runs, and "reads nothing" only when the preview reads nothing at all."""
+    runs, a line for each record that only sends, and "reads nothing" only when the preview
+    names nothing at all."""
     notice = t("connectors.preview_orders_from_opening", opening="2026-05-25", start="2026-05-26")
     preview = {key: [] for key in ("matches", "new", "no_sku", "problems", "to_publish", "orders")} | {
         "directions": STRIPE, "orders_from": "2026-05-26", "start_notice": notice, "order_effect": "",
-        "stock_changes": 0, "posting_orders": 0, "tables": [], "uncounted": uncounted,
+        "stock_changes": 0, "posting_orders": 0, "tables": [], "uncounted": uncounted, "sent": sent,
     }
     html = (await _client_get("/settings/connectors/stripe/first-sync?orders_from=2026-05-20",
                               preview=AsyncMock(return_value=preview), directions=STRIPE)).text
@@ -135,7 +136,9 @@ async def test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_de
     assert notice in html
     for key in uncounted:
         assert t("connectors.preview_uncounted", kind=t(f"connectors.flow_{key}")) in html
-    assert (t("connectors.preview_nothing") in html) is (not uncounted)
+    for key in sent:
+        assert t("connectors.preview_sends_only", kind=t(f"connectors.flow_{key}")) in html
+    assert (t("connectors.preview_nothing") in html) is (not uncounted and not sent)
     assert t("connectors.preview_match_title") not in html
 
 

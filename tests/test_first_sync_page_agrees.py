@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 
 from celerp import connectors
-from celerp.connectors.base import DirectionError, SyncDirection, validate_directions
+from celerp.connectors.base import DirectionError, SyncDirection, entity_flow_label, validate_directions
 from connector_test_support import connected
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from test_first_sync_requests import _set_company_zone, store_answers, store_owner  # noqa: F401
@@ -81,6 +81,9 @@ def _assert_agrees(status: int, api: dict, page: str, label: str) -> None:
     assert api["start_notice"] and api["start_notice"] in page, f"{label}: notice missing"
     on = any(v != SyncDirection.OFF.value for v in api["directions"].values())
     assert (t("connectors.preview_nothing") in page) is (not on), f"{label}: reads-nothing line"
+    for key in api["sent"]:
+        assert api["directions"][key] == SyncDirection.OUTBOUND.value, f"{label}: {key} imports"
+        assert t("connectors.preview_sends_only", kind=entity_flow_label(key)) in page, f"{label}: {key} sends"
 
 
 @pytest.mark.parametrize("on", ["payouts", "subscriptions"])

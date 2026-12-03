@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "Aucun élément.",
   "connectors.preview_nothing": "Avec ces sens de synchronisation, aucune donnée ne sera lue lors de la première synchronisation. Choisissez un sens ci-dessus.",
   "connectors.preview_uncounted": "{kind} : l'aperçu ne peut pas les compter. La première synchronisation les importe à partir du jour indiqué ci-dessus.",
+  "connectors.preview_sends_only": "{kind} : la première synchronisation les envoie seulement et n'en importe aucun, donc le jour ci-dessus ne s'applique pas.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nom dans Celerp",
   "connectors.preview_store_name": "Nom dans {service}",

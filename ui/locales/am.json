@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "እዚህ ምንም የለም።",
   "connectors.preview_nothing": "በእነዚህ አቅጣጫዎች የመጀመሪያው ማመሳሰል ምንም አያነብም። ከላይ አቅጣጫ ይምረጡ።",
   "connectors.preview_uncounted": "{kind}፦ ቅድመ እይታው እነዚህን መቁጠር አይችልም። የመጀመሪያው ማመሳሰል ከላይ ካለው ቀን ጀምሮ ያስመጣቸዋል።",
+  "connectors.preview_sends_only": "{kind}: የመጀመሪያው ማመሳሰል እነዚህን ብቻ ይልካል እንጂ ምንም አያስገባም፤ ስለዚህ ከላይ ያለው ቀን አይመለከታቸውም።",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "በCelerp ያለው ስም",
   "connectors.preview_store_name": "በ{service} ያለው ስም",

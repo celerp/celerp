@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "لا توجد عناصر هنا.",
   "connectors.preview_nothing": "لن تقرأ المزامنة الأولى أي بيانات بهذه الاتجاهات. حدّد اتجاهًا أعلاه.",
   "connectors.preview_uncounted": "{kind}: لا تستطيع المعاينة عدّ هذه العناصر. ستستوردها المزامنة الأولى بدءًا من التاريخ أعلاه.",
+  "connectors.preview_sends_only": "{kind}: المزامنة الأولى ترسل هذه فقط ولا تستورد أيًا منها، لذا لا ينطبق اليوم أعلاه.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "الاسم في Celerp",
   "connectors.preview_store_name": "الاسم في {service}",

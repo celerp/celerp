@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "該当項目はありません。",
   "connectors.preview_nothing": "現在の同期方向では初回同期で何も読み取れません。上で同期方向を設定してください。",
   "connectors.preview_uncounted": "{kind}: プレビューではこれらを数えられません。初回同期で上記の日付以降のものをインポートします。",
+  "connectors.preview_sends_only": "{kind}: 最初の同期ではこれらを送信するだけで取り込みは行わないため、上の日付は適用されません。",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Celerp の商品名",
   "connectors.preview_store_name": "{service} の商品名",

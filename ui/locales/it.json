@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "Nessun elemento.",
   "connectors.preview_nothing": "Con queste direzioni, la prima sincronizzazione non legge alcun dato. Imposta una direzione qui sopra.",
   "connectors.preview_uncounted": "{kind}: l'anteprima non può contarli. La prima sincronizzazione li importa a partire dal giorno indicato sopra.",
+  "connectors.preview_sends_only": "{kind}: la prima sincronizzazione li invia soltanto e non ne importa nessuno, quindi il giorno sopra non si applica.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nome in Celerp",
   "connectors.preview_store_name": "Nome in {service}",

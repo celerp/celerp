@@ -159,6 +159,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
 
     tabs = [s for s in _SHOW if _SHOW_KEY[s] in preview.get("tables", ())]
     uncounted = preview.get("uncounted", ())
+    sent = preview.get("sent", ())
     if show not in tabs:
         show = next((s for s in tabs if preview[_SHOW_KEY[s]]), tabs[0] if tabs else "")
     nav = Div(*[
@@ -185,8 +186,10 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         P(preview["order_effect"], cls="flash flash--info") if preview.get("order_effect") else Span(),
         *[P(t("connectors.preview_uncounted", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
           for key in uncounted],
+        *[P(t("connectors.preview_sends_only", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
+          for key in sent],
         nav,
-        _section(platform, preview, show, lang) if show else Span() if uncounted
+        _section(platform, preview, show, lang) if show else Span() if uncounted or sent
         else P(t("connectors.preview_nothing", lang)),
         _match_choice(platform, preview, lang),
         id=f"first-sync-preview-{platform}",

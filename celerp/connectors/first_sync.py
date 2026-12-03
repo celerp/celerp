@@ -44,10 +44,12 @@ class FirstSyncPreview:
     start_notice: str = ""  # why the first day is later than the day picked, when it is
     stock_changes: int = 0  # matches whose store stock becomes Celerp's
     # What the directions read, walked over entity_flows: the lists above the first sync
-    # fills (in that order), and each record that is on whose imports no list counts before
-    # they run. Both empty: the directions read nothing.
+    # fills (in that order), each record that is on whose imports no list counts before
+    # they run, and each record that is on but only sends to the platform. All three
+    # empty: the directions do nothing.
     tables: tuple[str, ...] = ()
     uncounted: tuple[str, ...] = ()
+    sent: tuple[str, ...] = ()
     new_created: bool = False  # the products new to Celerp are created, not left out
     # The receipt Start must hand back: a digest of every row above, with the connection
     # and store it was read from (_version).
@@ -211,6 +213,7 @@ async def build_preview(
     pulled = {key: [sync for sync in each if sync in connector.entity_flows[key].inbound] for key, each in runs.items()}
     preview.uncounted = tuple(key for key, each in pulled.items()
                               if each and not any(sync in _SYNC_LISTS for sync in each))
+    preview.sent = tuple(key for key, each in runs.items() if each and not pulled[key])
 
     if "orders" in syncs:
         orders = await connector.preview_orders(ctx, start)

@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "Không có mục nào.",
   "connectors.preview_nothing": "Với các hướng hiện tại, lần đồng bộ đầu tiên sẽ không đọc dữ liệu. Hãy chọn hướng ở phía trên.",
   "connectors.preview_uncounted": "{kind}: bản xem trước không đếm được các mục này. Lần đồng bộ đầu tiên sẽ nhập chúng từ ngày ở trên.",
+  "connectors.preview_sends_only": "{kind}: lần đồng bộ đầu tiên chỉ gửi các mục này đi và không nhập mục nào, nên ngày ở trên không áp dụng.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Tên trong Celerp",
   "connectors.preview_store_name": "Tên trong {service}",

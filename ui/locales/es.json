@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "No hay nada aquí.",
   "connectors.preview_nothing": "Con estas direcciones, la primera sincronización no leerá ningún dato. Seleccione una dirección arriba.",
   "connectors.preview_uncounted": "{kind}: la vista previa no puede contarlos. La primera sincronización los importa desde el día indicado arriba.",
+  "connectors.preview_sends_only": "{kind}: la primera sincronización solo los envía y no importa ninguno, así que el día de arriba no se aplica.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nombre en Celerp",
   "connectors.preview_store_name": "Nombre en {service}",

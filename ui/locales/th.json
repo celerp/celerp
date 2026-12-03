@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "ไม่มีรายการ",
   "connectors.preview_nothing": "การซิงค์ครั้งแรกจะไม่อ่านข้อมูลใด ๆ เมื่อใช้ทิศทางเหล่านี้ โปรดเลือกทิศทางด้านบน",
   "connectors.preview_uncounted": "{kind}: ตัวอย่างนี้นับรายการเหล่านี้ไม่ได้ การซิงค์ครั้งแรกจะนำเข้าตั้งแต่วันที่ด้านบน",
+  "connectors.preview_sends_only": "{kind}: การซิงค์ครั้งแรกจะส่งรายการเหล่านี้ออกไปเท่านั้นและไม่นำเข้าเลย วันที่ด้านบนจึงไม่มีผล",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "ชื่อใน Celerp",
   "connectors.preview_store_name": "ชื่อใน {service}",

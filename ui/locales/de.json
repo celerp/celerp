@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "Keine Einträge vorhanden.",
   "connectors.preview_nothing": "Mit diesen Richtungen werden bei der ersten Synchronisierung keine Daten gelesen. Wählen Sie oben eine Richtung aus.",
   "connectors.preview_uncounted": "{kind}: Die Vorschau kann diese nicht zählen. Die erste Synchronisierung importiert sie ab dem oben genannten Tag.",
+  "connectors.preview_sends_only": "{kind}: Die erste Synchronisierung sendet diese nur und importiert keine, daher gilt der Tag oben nicht.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Name in Celerp",
   "connectors.preview_store_name": "Name in {service}",

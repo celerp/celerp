@@ -6731,6 +6731,7 @@
   "connectors.preview_none": "Tidak ada data.",
   "connectors.preview_nothing": "Dengan arah ini, sinkronisasi pertama tidak akan membaca data apa pun. Atur arah di atas.",
   "connectors.preview_uncounted": "{kind}: pratinjau tidak dapat menghitungnya. Sinkronisasi pertama mengimpornya mulai dari tanggal di atas.",
+  "connectors.preview_sends_only": "{kind}: sinkronisasi pertama hanya mengirim data ini dan tidak mengimpor satu pun, jadi hari di atas tidak berlaku.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nama di Celerp",
   "connectors.preview_store_name": "Nama di {service}",

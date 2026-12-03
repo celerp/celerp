@@ -6821,6 +6821,7 @@
   "connectors.preview_none": "Nothing here.",
   "connectors.preview_nothing": "With these directions the first sync reads nothing. Set a direction above.",
   "connectors.preview_uncounted": "{kind}: the preview cannot count these. The first sync imports them from the day above.",
+  "connectors.preview_sends_only": "{kind}: the first sync only sends these and imports none, so the day above does not apply.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Celerp name",
   "connectors.preview_store_name": "{service} name",
