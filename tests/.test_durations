@@ -36331,6 +36331,6 @@
     "tests/test_routers/test_doc_money_and_history.py::test_a_draft_with_no_lines_keeps_its_typed_total_when_an_edit_names_an_empty_line_list": 0.3216881670523435,
     "tests/test_routers/test_doc_money_and_history.py::test_choosing_a_contact_in_another_currency_keeps_a_lines_less_drafts_total": 0.4548757222946733,
     "tests/test_supplier_return_after_customer_return.py::test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash": 0.0033650079276412725,
-    "tests/test_supplier_return_after_customer_return.py::test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns": 0.983949813991785,
-    "tests/test_supplier_return_after_customer_return.py::test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns": 1.0561592769809067
+    "tests/test_supplier_return_after_customer_return.py::test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns": 1.93,
+    "tests/test_supplier_return_after_customer_return.py::test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns": 0.77
 }
