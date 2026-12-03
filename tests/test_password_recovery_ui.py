@@ -335,6 +335,8 @@ async def test_every_sign_in_refusal_shows_message_and_recovery_link(client, ui)
         "forced": await ui.post("/login-force", data={"email": OWNER, "password": "wrong-password"}),
         "start company": await ui.post("/setup/start-company", data={
             "email": OWNER, "password": "wrong-password", "company_name": "Next Co"}),
+        "backup restore": await ui.post("/setup/start-company/restore-backup/sign-in", data={
+            "email": OWNER, "password": "wrong-password"}),
     }
     for name, r in refusals.items():
         assert r.status_code == 200, (name, r.status_code)

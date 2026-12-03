@@ -46,7 +46,7 @@ from celerp.services.auth import (
     password_attempts,
     password_needs_rehash,
     request_caller,
-    upload_ticket_subject,
+    upload_ticket_claims,
     validate_access_token,
     validate_password,
 )
@@ -201,13 +201,15 @@ async def companyless_login(session: AsyncSession, email: str, password: str, ca
 async def companyless_ticket(session: AsyncSession, ticket: str | None) -> User:
     """The login an upload ticket was given to (companyless_login, then
     credentials.create_upload_ticket), when it is active and still has no company; 401
-    for a missing, made-up or expired ticket, 409 once the login has a company."""
-    subject = upload_ticket_subject(ticket)
+    for a missing, made-up or expired ticket or one whose sessions ended since (a password
+    reset), 409 once the login has a company."""
+    from celerp.services.session_tracker import get_nonce
+    claims = upload_ticket_claims(ticket)
     try:
-        user = await session.get(User, uuid.UUID(subject)) if subject else None
+        user = await session.get(User, uuid.UUID(claims["sub"])) if claims else None
     except ValueError:
         user = None
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or claims["snonce"] != await get_nonce(session, str(user.id)):
         raise HTTPException(status_code=401, detail=t("auth.session_expired_signin"))
     if await first_usable_company_link(session, user.id) is not None:
         raise HTTPException(status_code=409, detail=t(HAS_COMPANY))

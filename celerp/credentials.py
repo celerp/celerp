@@ -64,13 +64,16 @@ def create_access_token(
 UPLOAD_TICKET_SECONDS = 3600
 
 
-def create_upload_ticket(subject: str) -> str:
+def create_upload_ticket(subject: str, *, snonce: str) -> str:
     """Return a short-lived proof that *subject*, a login with no company, signed in just
-    now: the company backup upload checks it before it reads a byte of the body."""
+    now: the company backup upload checks it before it reads a byte of the body. Bound to
+    the login's session nonce (session_tracker.get_nonce), so whatever ends its sessions,
+    a password reset above all, ends the ticket too."""
     payload = {
         "auth_ver": AUTH_TOKEN_VERSION,
         "type": "upload",
         "sub": subject,
+        "snonce": snonce,
         "exp": datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_TICKET_SECONDS),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)

@@ -264,16 +264,19 @@ def decode_access_token(token: str) -> dict:
     return claims
 
 
-def upload_ticket_subject(ticket: str | None) -> str | None:
-    """The login an upload ticket (credentials.create_upload_ticket) was given to, or None
-    when it is missing, made up, expired or another kind of token."""
+def upload_ticket_claims(ticket: str | None) -> dict | None:
+    """The claims of an upload ticket (credentials.create_upload_ticket): the login it was
+    given to and that login's session nonce then; None when it is missing, made up,
+    expired or another kind of token."""
     try:
         claims = jwt.decode(ticket or "", settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     except JWTError:
         return None
     if claims.get("auth_ver") != AUTH_TOKEN_VERSION or claims.get("type") != "upload":
         return None
-    return claims.get("sub") or None
+    if not claims.get("sub") or not isinstance(claims.get("snonce"), str):
+        return None
+    return claims
 
 
 def get_token_claims(token: str) -> dict | None:

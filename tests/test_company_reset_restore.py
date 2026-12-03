@@ -33,6 +33,7 @@ from ui.routes.company_backup import TICKET_COOKIE
 pytestmark = pytest.mark.asyncio
 
 RESTORE = "/company-backups/start-company/restore"
+START_SIGN_IN = "/company-backups/start-company/sign-in"
 START = "/setup/start-company"
 BASE = "/setup/start-company/restore-backup"
 NAME = "Harbor Goods Ltd"
@@ -109,6 +110,32 @@ async def test_wrong_credentials_restore_nothing(real_client, real_engine, monke
     assert await count(real_engine, "companies") == 0
     assert {t: rows for t, rows in (await snapshot(real_engine)).items() if t not in ("user_auth_state",)} == \
         {t: rows for t, rows in before.items() if t not in ("user_auth_state",)}
+
+
+async def test_a_password_reset_voids_an_upload_ticket_given_before_it(real_client, real_engine, monkeypatch,
+                                                                         tmp_path):
+    """A ticket is a sign-in: a password reset ends it like every other session, so whoever
+    signed in with the old password can no longer upload."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from celerp.models.company import User
+    from celerp.services.password_reset import reset_password
+
+    _local_files(monkeypatch, tmp_path)
+    boss, data = await _reset_last_company(real_client, real_engine)
+    signed_in = await real_client.post(START_SIGN_IN, json={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    ticket = {"X-Upload-Ticket": signed_in.json()["upload_ticket"]}
+    assert (await real_client.get(START_SIGN_IN, headers=ticket)).status_code == 204
+
+    async with AsyncSession(real_engine) as s:
+        await reset_password(s, await s.get(User, boss), "a-new-password-9", method="terminal")
+        await s.commit()
+
+    assert (await real_client.get(START_SIGN_IN, headers=ticket)).status_code == 401
+    r = await real_client.post("/company-backups/start-company/read", files={"file": ("harbor.celerp-company", data)},
+                               headers=ticket)
+    assert r.status_code == 401, r.text
+    assert (await _read(real_client, data, password="a-new-password-9")).status_code == 200
 
 
 async def test_a_login_that_has_a_company_is_told_to_sign_in(real_client, real_engine, monkeypatch, tmp_path):
@@ -193,13 +220,35 @@ async def test_start_company_page_offers_restoring_a_backup(ui, real_client, rea
     assert NAME in _page(await _follow(ui, r))
 
 
+async def test_a_ticket_that_ran_out_after_the_preview_still_restores(ui, real_client, real_engine, monkeypatch,
+                                                                        tmp_path):
+    """The restore asks for the password again, so a sign-in that ran out while the preview
+    was open does not send the login back to upload the copy again."""
+    _local_files(monkeypatch, tmp_path)
+    _, data = await _reset_last_company(real_client, real_engine)
+    ui.cookies.clear()
+    await _sign_in(ui)
+    preview = _page(await _upload_and_preview(ui, BASE, data))
+    ui.cookies.delete(TICKET_COOKIE, path=BASE)
+
+    wrong = await ui.post(f"{BASE}/restore", data={**_hidden(preview), "email": OWNER_EMAIL,
+                                                    "password": "wrong-password"})
+    assert wrong.status_code == 200 and t("auth.invalid_credentials", "en") in _page(wrong)
+    assert await count(real_engine, "companies") == 0
+    r = await ui.post(f"{BASE}/restore", data={**_hidden(preview), "email": OWNER_EMAIL,
+                                                "password": OWNER_PASSWORD})
+    assert r.status_code == 303, r.text
+    [(cid, _)] = await _companies(real_engine)
+    assert _claims(_cookie(r, "celerp_token"))["company_id"] == cid
+
+
 async def test_start_company_restore_shows_errors_on_the_page(ui, real_client, real_engine, monkeypatch, tmp_path):
     _local_files(monkeypatch, tmp_path)
     _, data = await _reset_last_company(real_client, real_engine)
     ui.cookies.clear()
 
     r = await ui.post(f"{BASE}/sign-in", data={"email": OWNER_EMAIL, "password": "wrong-password"})
-    assert r.status_code == 401 and t("auth.invalid_credentials", "en") in _page(r)
+    assert r.status_code == 200 and t("auth.invalid_credentials", "en") in _page(r)
     r = await ui.post(f"{BASE}/read", files={"file": ("harbor.celerp-company", data, "application/octet-stream")})
     assert r.status_code == 200 and 'action="/setup/start-company/restore-backup/sign-in"' in r.text
 

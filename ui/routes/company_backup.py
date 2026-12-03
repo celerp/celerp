@@ -172,7 +172,7 @@ async def _gate(request: Request, mode: WizardMode):
     try:
         await api.company_backup_start_signed_in(ticket)
     except APIError as e:
-        return _html(await _sign_in_page(request, mode, _message(e), _status(e)))
+        return _html(await _sign_in_page(request, mode, _message(e)))
     return None
 
 
@@ -180,8 +180,8 @@ def _sign_in(form) -> tuple[str, str]:
     return str(form.get("email", "")).strip(), str(form.get("password", ""))
 
 
-async def _sign_in_page(request: Request, mode: WizardMode, error: str | None = None, status_code: int = 200,
-                        email: str = ""):
+async def _sign_in_page(request: Request, mode: WizardMode, error: str | None = None, email: str = ""):
+    """The sign-in step; a refusal shows on it, answered 200 like every other sign-in page."""
     return wizard_page(
         request,
         auth_header(t(_TITLE), t("auth.sign_in_to_continue")),
@@ -190,7 +190,6 @@ async def _sign_in_page(request: Request, mode: WizardMode, error: str | None = 
              Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
              method="post", action=safe_url(f"{mode.base}/sign-in"), cls="auth-form"),
         back_link(mode.back),
-        status_code=status_code,
         title=_TITLE,
     )
 
@@ -200,7 +199,7 @@ async def _start_sign_in(request: Request, mode: WizardMode):
     try:
         ticket = (await api.company_backup_start_sign_in(email, password))["upload_ticket"]
     except APIError as e:
-        return await _sign_in_page(request, mode, _message(e), _status(e), email=email)
+        return await _sign_in_page(request, mode, _message(e), email=email)
     resp = RedirectResponse(mode.base, status_code=303)
     _set_cookie(resp, mode, request, TICKET_COOKIE, ticket, UPLOAD_TICKET_SECONDS)
     return resp
@@ -1017,7 +1016,9 @@ async def _reactivate(request: Request, mode: WizardMode):
 
 
 async def _restore(request: Request, mode: WizardMode):
-    if (denied := await _gate(request, mode)) is not None:
+    # A login with no company gives its password again here, which the restore checks, so
+    # a sign-in that ran out while the preview was open does not undo the upload.
+    if mode is not START_COMPANY and (denied := await _gate(request, mode)) is not None:
         return denied
     upload_token = request.cookies.get(UPLOAD_COOKIE)
     if not upload_token:
