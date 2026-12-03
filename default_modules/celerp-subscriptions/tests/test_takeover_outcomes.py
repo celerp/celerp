@@ -14,7 +14,7 @@ import uuid
 import httpx
 import pytest
 
-from migration_support import real_client, real_engine  # noqa: F401
+from migration_support import maker, real_client, real_engine  # noqa: F401
 from stripe_connector_support import agreement_of, stripe_company, stripe_relay  # noqa: F401
 from test_stripe_subscriptions import (  # noqa: F401
     _change_of, _code, _imported, _on_day, _owner, _preview, _reprice, subscriptions_running,
@@ -73,6 +73,38 @@ async def test_terms_stripe_changed_between_the_confirms_read_and_its_write_refu
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
     ag = await agreement_of(co, "sub_1")
     assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+
+
+async def test_an_agreement_changed_by_someone_else_while_stripe_wrote_refuses_and_undoes(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Someone else edits the agreement's notes while Stripe applies the confirm's write: Stripe's
+    terms still match, but the agreement is not the one the preview bound, so the confirm refuses
+    (409), undoes its Stripe write, and Stripe keeps billing the agreement."""
+    from celerp_subscriptions import billing, takeover
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = takeover._stripe
+
+    async def stripe(*args, preview, undo=False, **kwargs):
+        answer = await real(*args, preview=preview, undo=undo, **kwargs)
+        if not preview and not undo:
+            async with maker(co.engine)() as s:
+                await billing.write_agreement(s, uuid.UUID(co.cid), eid, {"notes": "edited meanwhile"}, None)
+                await s.commit()
+        return answer
+    monkeypatch.setattr(takeover, "_stripe", stripe)
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_preview_differs"
+    assert _asked(co) == [(True, False), (False, True)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    ag = await agreement_of(co, "sub_1")
+    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+    assert ag["notes"] == "edited meanwhile"
 
 
 async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_and_answered_on_retry(
