@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp tidak dapat membaca {part} dari Xero ({detail}), jadi pembacaan dihentikan. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp.",
   "migration.xero_att_ended": "Sesi masuk Xero berakhir. Ambil lagi untuk mendapatkan tautan masuk baru.",
   "migration.xero_att_not_imported_doc": "Dokumen ini tidak diimpor ke Celerp.",
+  "migration.xero_att_ambiguous": "Tidak dilampirkan: dokumen ini diimpor dari set ekspor, yang tidak menyimpan id Xero, dan nomornya tidak mengarah ke tepat satu dokumen yang diimpor. Lampirkan filenya ke dokumen yang benar secara manual.",
   "migration.xero_att_doc_gone": "{file}: dokumen tidak lagi ada di Celerp.",
   "migration.xero_att_confirm_gone": "Masuk Xero ini tidak lagi menunggu konfirmasi. Ambil lagi untuk masuk.",
   "migration.xero_att_operation_changed": "Halaman ini menampilkan proses masuk Xero sebelumnya yang sudah diganti, jadi tidak ada yang diubah. Periksa organisasi yang ditampilkan sekarang, lalu konfirmasi atau hentikan yang itu.",

@@ -25,7 +25,7 @@ import calendar
 import json
 import math
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
@@ -49,7 +49,7 @@ KIND = "xero-snapshot"
 # How a snapshot starts, as the fetch writes it: an object whose first member is its kind, after
 # any byte order mark and white space. A file is recognised by these leading bytes alone, so
 # detection asks nothing more of a file from another source, and only the read applies the limits.
-HEAD = re.compile(rb'(?:\xef\xbb\xbf)?\s*\{\s*"kind"\s*:\s*' + re.escape(json.dumps(KIND).encode()))
+HEAD = re.compile(rb'(?:\xef\xbb\xbf)?\s*\{\s*"kind"\s*:\s*' + re.escape(json.dumps(KIND, ensure_ascii=False).encode()))
 HEAD_BYTES = 1024
 SNAPSHOT = "migration.err_xero_snapshot_unreadable"
 FIELD = "migration.err_xero_snapshot_field"
@@ -405,11 +405,17 @@ def _credits(book: Book, snapshot: dict, contacts: dict[str, str]) -> dict[str, 
     return out
 
 
+def document_key(resource: str, xero_id: str) -> str:
+    """The source id a Xero invoice, bill or credit note is imported under: its resource and its
+    Xero id. The attachment fetch finds the imported document by the same key."""
+    return f"{resource}:{xero_id}"
+
+
 def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                taxes: dict[str, str]) -> dict[str, tuple[Document, _Row]]:
     """Invoices, bills and credit notes; returns each carried document, with the record it was
-    read from, by its Xero id. A number two contacts share keys each by its contact; a number one
-    contact holds twice keys the later one by its Xero id too, so each document is kept."""
+    read from, by its Xero id. Each is keyed by its typed Xero id (document_key), never by its
+    number, which Xero lets two documents share or leave out."""
     rows = []
     for resource, id_field, number_field in (("Invoices", "InvoiceID", "InvoiceNumber"),
                                              ("CreditNotes", "CreditNoteID", "CreditNoteNumber")):
@@ -418,7 +424,6 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
             status = DOCUMENT_STATUS[row.enum("Status", DOCUMENT_STATUS)]
             rows.append((row, row.id(id_field), row.text(number_field), doc_type, status,
                          _contact(book, contacts, row), resource))
-    numbers = Counter((doc_type in ("invoice", "credit_note"), number) for _, _, number, doc_type, _, _, _ in rows)
     by_id: dict[str, tuple[Document, _Row]] = {}
     for row, xero_id, number, doc_type, status, contact, resource in rows:
         if status is None:
@@ -452,9 +457,7 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
             due = row.amount("RemainingCredit", optional=status != "posted")
         else:
             due = row.amount("AmountDue")
-        key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[(sales, number)] > 1 else "")
-        if key in book.documents:
-            key += f"|{xero_id}"
+        key = document_key(resource, xero_id)
         doc = Document(
             key=key, number=number, doc_type=doc_type, source_type=row.text("Type"), contact=contact,
             reference=row.text("Reference"), date=row.date("Date"), due=row.date("DueDate", optional=True),

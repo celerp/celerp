@@ -1455,7 +1455,7 @@ def test_xero_snapshot_document_without_a_number_or_listed_contact_and_item(tmp_
     """An invoice with no number reads by its Xero id, its contact missing from the contact list
     is added as an unlisted customer, a bank transaction's missing contact is added as unlisted,
     and an item code missing from the item list is added from its line."""
-    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.importers.adapters.exports.xero import document_key, read_xero
     payload = build.snapshot(books)
     row = next(r for r in payload["pages"]["Invoices"][0]["body"]["Invoices"]
                if r["Status"] != "DELETED" and r["LineItems"])
@@ -1466,7 +1466,7 @@ def test_xero_snapshot_document_without_a_number_or_listed_contact_and_item(tmp_
     spent = next(r for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"] if r.get("Contact"))
     spent["Contact"] = {"ContactID": "counter-id", "Name": "Counter Sale"}
     book = read_xero(_artifacts(tmp_path, payload))
-    doc = book.documents[f"S:{row['InvoiceID']}"]
+    doc = book.documents[document_key("Invoices", row["InvoiceID"])]
     assert (doc.number, doc.contact) == (row["InvoiceID"], "Walk-in Buyer")
     walk_in = book.contacts["Walk-in Buyer"]
     assert (walk_in.listed, walk_in.roles) == (False, {"customer"})

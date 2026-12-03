@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp konnte {part} nicht aus Xero lesen ({detail}) und hat das Lesen beendet. Starten Sie mit der Schaltfläche unten neu. Wenn das wieder passiert, aktualisieren Sie Celerp.",
   "migration.xero_att_ended": "Die Xero-Anmeldung ist abgelaufen. Rufen Sie erneut ab, um einen neuen Anmeldelink zu erhalten.",
   "migration.xero_att_not_imported_doc": "Dieses Dokument wurde nicht in Celerp importiert.",
+  "migration.xero_att_ambiguous": "Nicht angehängt: Dieses Dokument wurde aus einem Exportsatz importiert, der keine Xero-ID enthält, und seine Nummer führt nicht zu genau einem importierten Dokument. Hängen Sie die Dateien von Hand an das richtige Dokument an.",
   "migration.xero_att_doc_gone": "{file}: Das Dokument existiert in Celerp nicht mehr.",
   "migration.xero_att_confirm_gone": "Diese Xero-Anmeldung wartet nicht mehr auf eine Bestätigung. Rufen Sie erneut ab, um sich anzumelden.",
   "migration.xero_att_operation_changed": "Diese Seite zeigte eine frühere Xero-Anmeldung, die inzwischen ersetzt wurde, daher wurde nichts geändert. Prüfen Sie die jetzt angezeigte Organisation und bestätigen oder stoppen Sie diese.",

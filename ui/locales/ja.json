@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp は Xero から {part} を読み取れなかったため ({detail})、読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。",
   "migration.xero_att_ended": "Xeroのサインインが終了しました。新しいサインインリンクを取得するには、もう一度取得してください。",
   "migration.xero_att_not_imported_doc": "このドキュメントはCelerpにインポートされていません。",
+  "migration.xero_att_ambiguous": "添付されていません: この書類は Xero の ID を保持しないエクスポートセットから取り込まれたため、番号から取り込み済みの書類を 1 件に特定できません。ファイルは正しい書類に手動で添付してください。",
   "migration.xero_att_doc_gone": "{file}: このドキュメントはCelerpにもう存在しません。",
   "migration.xero_att_confirm_gone": "このXeroのサインインは確認待ちではなくなりました。もう一度取得してサインインしてください。",
   "migration.xero_att_operation_changed": "このページには、すでに置き換えられた以前の Xero サインインが表示されていたため、何も変更されていません。現在表示されている組織を確認してから、確定または停止してください。",

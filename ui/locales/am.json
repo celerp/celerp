@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp {part}ን ከXero ማንበብ አልቻለም ({detail})፤ ስለዚህ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።",
   "migration.xero_att_ended": "የXero መግቢያ አብቅቷል። ለአዲስ የመግቢያ አገናኝ እንደገና ያምጡ።",
   "migration.xero_att_not_imported_doc": "ይህ ሰነድ ወደ Celerp አልገባም።",
+  "migration.xero_att_ambiguous": "አልተያያዘም፦ ይህ ሰነድ የXero መለያ ከማይይዝ የወጪ ስብስብ ነው የገባው፣ ቁጥሩም ወደ አንድ የገባ ሰነድ ብቻ አይመራም። ፋይሎቹን ወደ ትክክለኛው ሰነድ በእጅ ያያይዙ።",
   "migration.xero_att_doc_gone": "{file}: ሰነዱ ከእንግዲህ በCelerp ውስጥ የለም።",
   "migration.xero_att_confirm_gone": "ይህ የXero መግቢያ ከእንግዲህ ማረጋገጫ እየጠበቀ አይደለም። ለመግባት እንደገና ያምጡ።",
   "migration.xero_att_operation_changed": "ይህ ገጽ ከዚያ በኋላ የተተካ የቀድሞ የXero መግቢያ አሳይቶ ነበር፣ ስለዚህ ምንም አልተቀየረም። አሁን የሚታየውን ድርጅት ይፈትሹ፣ ከዚያ ያንን ያረጋግጡ ወይም ያቁሙ።",

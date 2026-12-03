@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "O Celerp não conseguiu ler {part} do Xero ({detail}) e parou a leitura. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp.",
   "migration.xero_att_ended": "O login no Xero terminou. Busque novamente para obter um novo link de login.",
   "migration.xero_att_not_imported_doc": "Este documento não foi importado para o Celerp.",
+  "migration.xero_att_ambiguous": "Não anexado: este documento foi importado de um conjunto de exportação, que não guarda o id do Xero, e o seu número não leva a exatamente um documento importado. Anexe os ficheiros ao documento certo à mão.",
   "migration.xero_att_doc_gone": "{file}: o documento não existe mais no Celerp.",
   "migration.xero_att_confirm_gone": "Este início de sessão no Xero já não aguarda confirmação. Obtenha novamente para iniciar sessão.",
   "migration.xero_att_operation_changed": "Esta página mostrava um início de sessão anterior no Xero que já foi substituído, por isso nada foi alterado. Verifique a organização mostrada agora e confirme ou pare essa.",

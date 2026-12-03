@@ -10,12 +10,13 @@ with its route contract."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from company_backup_support import token
 from fixtures.xero_snapshot import build
@@ -56,8 +57,10 @@ class FakeRelay:
         self.no_account = False
 
     def document(self, kind: str, number: str, xero_type: str, contact: str,
-                 *files: tuple[str, str, bytes], **values) -> str:
-        doc_id = str(uuid.uuid4())
+                 *files: tuple[str, str, bytes], doc_id: str | None = None, **values) -> str:
+        """A document of this organisation; by default it has the Xero id the snapshot gave the
+        document of that number."""
+        doc_id = doc_id or build.xero_id("document", number)
         key = "CreditNoteID" if kind == "CreditNotes" else "InvoiceID"
         number_key = "CreditNoteNumber" if kind == "CreditNotes" else "InvoiceNumber"
         (self.credit_notes if kind == "CreditNotes" else self.invoices).append(
@@ -133,12 +136,15 @@ async def _imported(engine, monkeypatch, tmp_path):
     return run, auth(await token(engine, run.created_by_user_id, run.company_id))
 
 
-async def _doc_files(engine, run, number_key: str) -> list[dict]:
+async def _doc_files(engine, run, doc) -> list[dict]:
+    """The files on the document the fixture's *doc* was imported as, found by its Xero id."""
+    from celerp.importers.adapters.exports.xero import document_key
     from celerp.models.migration import MigrationEntityMap
     from celerp.models.projections import Projection
+    key = document_key("CreditNotes" if doc.credit else "Invoices", build.xero_id("document", doc.number))
     async with maker(engine)() as s:
         entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
-            MigrationEntityMap.migration_run_id == run.id, MigrationEntityMap.source_external_id == number_key))
+            MigrationEntityMap.migration_run_id == run.id, MigrationEntityMap.source_external_id == key))
         row = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
         return row.state.get("files") or []
 
@@ -158,7 +164,7 @@ async def _advance(run, now: datetime | None = None) -> None:
         await fetching.advance(fetch_id, now=now)
 
 
-def test_a_xero_document_is_found_by_the_key_the_snapshot_gave_it():
+def test_an_export_set_document_is_found_by_the_key_the_export_set_gave_it():
     from celerp.services.migration_xero_attachments import document_keys
     assert document_keys("Invoices", {"Type": "ACCREC", "InvoiceNumber": "INV-1", "Contact": {"Name": "A Ltd"}}) \
         == ["S:INV-1|A Ltd", "S:INV-1"]
@@ -215,10 +221,10 @@ async def test_files_in_xero_are_attached_to_the_imported_documents(real_engine,
     assert (done["attached"], done["total"]) == (4, 4)
     assert done["unmatched"] == [{"document": "INV-9999", "contact": "Gone Customer", "files": 1,
                                   "reason": "This document was not imported into Celerp."}]
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"S:{invoice.number}")] == ["receipt.pdf"]
-    assert sorted(f["filename"] for f in await _doc_files(real_engine, run, f"P:{bill.number}")) \
+    assert [f["filename"] for f in await _doc_files(real_engine, run, invoice)] == ["receipt.pdf"]
+    assert sorted(f["filename"] for f in await _doc_files(real_engine, run, bill)) \
         == ["bill.pdf", "delivery.png"]
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"S:{note.number}")] == ["note.pdf"]
+    assert [f["filename"] for f in await _doc_files(real_engine, run, note)] == ["note.pdf"]
     # The files of a document Celerp never imported are not downloaded.
     assert not any(p.endswith(relay.files[gone][0][0]) for p in relay.reads())
     # Finishing closes the Xero access and leaves a notice.
@@ -238,7 +244,7 @@ async def test_files_in_xero_are_attached_to_the_imported_documents(real_engine,
     await _advance(run)
     assert len(relay.reads()) > reads
     assert (await real_client.get(base, headers=headers)).json()["attached"] == 4
-    assert len(await _doc_files(real_engine, run, f"P:{bill.number}")) == 2
+    assert len(await _doc_files(real_engine, run, bill)) == 2
 
 
 async def test_xero_limits_pause_the_fetch_and_stop_ends_it(real_engine, real_client, relay, monkeypatch, tmp_path):
@@ -353,7 +359,7 @@ async def test_a_file_too_large_to_download_is_left_unattached_at_once(real_engi
     assert (done["attached"], done["total"]) == (1, 2)
     assert done["unmatched"] == [{"document": bill.number, "contact": bill.contact, "files": 1,
                                   "reason": t("migration.xero_att_too_large", file="scan.pdf")}]
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"P:{bill.number}")] == ["bill.pdf"]
+    assert [f["filename"] for f in await _doc_files(real_engine, run, bill)] == ["bill.pdf"]
     scan_id = relay.files[next(iter(relay.files))][1][0]
     assert sum(p.endswith(scan_id) for p in relay.reads()) == 1
 
@@ -390,7 +396,7 @@ async def test_files_wait_while_the_import_is_busy_or_running_again(real_engine,
     async def still_waiting() -> None:
         view = (await real_client.get(base, headers=headers)).json()
         assert view["status"] == "fetching", view
-        assert await _doc_files(real_engine, run, f"P:{bill.number}") == []
+        assert await _doc_files(real_engine, run, bill) == []
 
     async with maker(real_engine)() as holder:
         assert await _try_xact_lock(holder, run.id)
@@ -404,7 +410,7 @@ async def test_files_wait_while_the_import_is_busy_or_running_again(real_engine,
     await _advance(run)
     done = (await real_client.get(base, headers=headers)).json()
     assert (done["status"], done["attached"], done["total"]) == ("done", 1, 1), done
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"P:{bill.number}")] == ["bill.pdf"]
+    assert [f["filename"] for f in await _doc_files(real_engine, run, bill)] == ["bill.pdf"]
 
 
 async def test_files_stop_with_why_once_the_import_has_ended(real_engine, real_client, relay, monkeypatch,
@@ -416,7 +422,7 @@ async def test_files_stop_with_why_once_the_import_has_ended(real_engine, real_c
     await _advance(run)
     view = (await real_client.get(base, headers=headers)).json()
     assert (view["status"], view["error"]) == ("failed", t("migration.xero_att_import_ended")), view
-    assert await _doc_files(real_engine, run, f"P:{bill.number}") == []
+    assert await _doc_files(real_engine, run, bill) == []
 
 
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
@@ -492,30 +498,24 @@ async def test_confirm_and_stop_act_only_on_the_organisation_reviewed(real_engin
 
 async def test_files_of_another_organisation_with_the_same_numbers_are_never_attached(
         real_engine, real_client, relay, monkeypatch, tmp_path):
-    """Two Xero organisations can both have an INV-0001 for a customer of the same name. The
-    files are attached only when Xero's date, currency, total and contact match the document
-    imported; the owner can then sign in to the right organisation and fetch again."""
+    """Two Xero organisations can both have an INV-0001 for a customer of the same name, with
+    the same date and total. A document is found only by the Xero id it was imported with, so
+    the other organisation's files are never attached; signed in to the right organisation,
+    its files are attached once Xero's date, currency, total and contact match the document."""
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)
     invoice, note = _first("Sales invoice"), _first("Sales credit note")
     other = relay.document("Invoices", invoice.number, "ACCREC", invoice.contact,
-                           ("theirs.pdf", "application/pdf", PDF),
-                           **{**_in_xero(invoice), "DateString": "2019-02-03T00:00:00", "Total": 12.5})
-    # The note carries only Xero's JSON date form, which still matches the imported date.
-    when = int(datetime(note.issued.year, note.issued.month, note.issued.day, tzinfo=timezone.utc).timestamp() * 1000)
-    note_values = {k: v for k, v in _in_xero(note).items() if k != "DateString"}
+                           ("theirs.pdf", "application/pdf", PDF), doc_id=str(uuid.uuid4()), **_in_xero(invoice))
     relay.document("CreditNotes", note.number, "ACCRECCREDIT", note.contact, ("their-note.pdf", "application/pdf", PDF),
-                   **{**note_values, "Date": f"/Date({when}+0000)/", "Total": float(note.total) + 1})
+                   doc_id=str(uuid.uuid4()), **_in_xero(note))
 
     wrong = await _fetch_from(real_client, run, headers, relay, "Other Trading Ltd", OTHER_TENANT)
     assert wrong["status"] == "done" and wrong["organisation"] == "Other Trading Ltd"
     assert (wrong["attached"], wrong["total"]) == (0, 0)
-    reasons = {row["document"]: row["reason"] for row in wrong["unmatched"]}
-    assert set(reasons) == {invoice.number, note.number}
-    assert "date" in reasons[invoice.number] and "total" in reasons[invoice.number]
-    assert "total" in reasons[note.number] and "date" not in reasons[note.number]
-    assert "fetch again" in reasons[invoice.number]
-    assert await _doc_files(real_engine, run, f"S:{invoice.number}") == []
-    assert await _doc_files(real_engine, run, f"S:{note.number}") == []
+    assert {row["document"]: row["reason"] for row in wrong["unmatched"]} == {
+        invoice.number: t("migration.xero_att_not_imported_doc"), note.number: t("migration.xero_att_not_imported_doc")}
+    assert await _doc_files(real_engine, run, invoice) == []
+    assert await _doc_files(real_engine, run, note) == []
     # Nothing of the other organisation's files was downloaded.
     assert not any(p.endswith(relay.files[other][0][0]) for p in relay.reads())
 
@@ -524,19 +524,119 @@ async def test_files_of_another_organisation_with_the_same_numbers_are_never_att
     relay.credit_notes.clear()
     relay.document("Invoices", invoice.number, "ACCREC", invoice.contact, ("receipt.pdf", "application/pdf", PDF),
                    **_in_xero(invoice))
+    # The note carries only Xero's JSON date form, which still matches the imported date.
+    when = int(datetime(note.issued.year, note.issued.month, note.issued.day, tzinfo=timezone.utc).timestamp() * 1000)
+    note_values = {k: v for k, v in _in_xero(note).items() if k != "DateString"}
     relay.document("CreditNotes", note.number, "ACCRECCREDIT", note.contact, ("note.pdf", "application/pdf", PDF),
-                   **_in_xero(note))
+                   **{**note_values, "Date": f"/Date({when}+0000)/"})
     bill = _first("Bill")
     relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("bill.pdf", "application/pdf", PDF),
-                   **{**_in_xero(bill), "CurrencyCode": "USD" if bill.currency != "USD" else "EUR"})
+                   **{**_in_xero(bill), "CurrencyCode": "USD" if bill.currency != "USD" else "EUR",
+                      "DateString": "2019-02-03T00:00:00", "Total": 12.5})
     right = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
     assert right["status"] == "done", right
     assert (right["attached"], right["total"]) == (2, 2)
     assert [row["document"] for row in right["unmatched"]] == [bill.number]
-    assert "currency" in right["unmatched"][0]["reason"]
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"S:{invoice.number}")] == ["receipt.pdf"]
-    assert [f["filename"] for f in await _doc_files(real_engine, run, f"S:{note.number}")] == ["note.pdf"]
-    assert await _doc_files(real_engine, run, f"P:{bill.number}") == []
+    assert all(field in right["unmatched"][0]["reason"] for field in ("currency", "date", "total", "fetch again"))
+    assert [f["filename"] for f in await _doc_files(real_engine, run, invoice)] == ["receipt.pdf"]
+    assert [f["filename"] for f in await _doc_files(real_engine, run, note)] == ["note.pdf"]
+    assert await _doc_files(real_engine, run, bill) == []
+
+
+async def test_each_document_gets_its_own_files_even_when_another_shares_every_detail(
+        real_engine, real_client, relay, monkeypatch, tmp_path):
+    """Xero lets a credit note share an invoice's number, contact, date, currency and total, and
+    lets a document have no number. Each is imported under its Xero id and its files are
+    attached to it by that id, never to the other document that looks the same."""
+    import copy
+    payload = build.snapshot()
+    invoices = payload["pages"]["Invoices"][0]["body"]["Invoices"]
+    first = next(r for r in invoices if r["Status"] == "AUTHORISED" and r["Type"] == "ACCREC" and r["LineItems"])
+    numberless = {**copy.deepcopy(first), "InvoiceID": str(uuid.uuid4()), "Status": "DRAFT",
+                  "AmountDue": first["Total"], "AmountPaid": 0}
+    numberless.pop("InvoiceNumber")
+    numberless.pop("Payments", None)
+    twin = {k: v for k, v in copy.deepcopy(first).items()
+            if k not in ("InvoiceID", "InvoiceNumber", "AmountDue", "AmountPaid", "Payments")}
+    twin.update(CreditNoteID=str(uuid.uuid4()), CreditNoteNumber=first["InvoiceNumber"], Type="ACCRECCREDIT",
+                Status="DRAFT", RemainingCredit=first["Total"])
+    invoices.append(numberless)
+    payload["pages"]["CreditNotes"][0]["body"]["CreditNotes"].append(twin)
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", json.dumps(payload).encode())],
+                                      {"mode": "full_history"}, monkeypatch, tmp_path, fetched=True)
+    assert rejected == [] and run.status == "ready_to_finalize"
+    headers = auth(await token(real_engine, run.created_by_user_id, run.company_id))
+    values = _in_xero(next(d for d in build.simulate().documents if d.number == first["InvoiceNumber"]))
+    placed = (("Invoices", first, "InvoiceID", "first.pdf"), ("CreditNotes", twin, "CreditNoteID", "twin.pdf"),
+              ("Invoices", numberless, "InvoiceID", "numberless.pdf"))
+    for kind, row, id_field, name in placed:
+        relay.document(kind, row.get("InvoiceNumber", row.get("CreditNoteNumber", "")), row["Type"],
+                       row["Contact"]["Name"], (name, "application/pdf", PDF), doc_id=row[id_field], **values)
+
+    done = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
+    assert done["status"] == "done", done
+    assert (done["attached"], done["total"], done["unmatched"]) == (3, 3, [])
+    from celerp.importers.adapters.exports.xero import document_key
+    from celerp.models.migration import MigrationEntityMap
+    from celerp.models.projections import Projection
+    async with maker(real_engine)() as s:
+        for kind, row, id_field, name in placed:
+            entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
+                MigrationEntityMap.migration_run_id == run.id,
+                MigrationEntityMap.source_external_id == document_key(kind, row[id_field])))
+            projection = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
+            assert [f["filename"] for f in projection.state.get("files") or []] == [name]
+
+
+async def _as_export_set_run(engine, run, keys: dict[str, str]) -> None:
+    """Re-key the run's documents as an import from a Xero export set keyed them, by number:
+    *keys* maps a fixture number to its export-set key; every other document gets a number of
+    its own, so no document keeps a Xero id."""
+    from celerp.models.migration import MigrationEntityMap
+    by_id = {build.xero_id("document", number): key for number, key in keys.items()}
+    async with maker(engine)() as s:
+        rows = (await s.scalars(select(MigrationEntityMap).where(
+            MigrationEntityMap.migration_run_id == run.id, or_(
+                MigrationEntityMap.source_external_id.startswith("Invoices:"),
+                MigrationEntityMap.source_external_id.startswith("CreditNotes:"))))).all()
+        for n, row in enumerate(rows):
+            row.source_external_id = by_id.get(row.source_external_id.partition(":")[2], f"P:export-set-{n}")
+        await s.commit()
+
+
+async def test_an_export_set_run_matches_by_number_only_where_it_finds_exactly_one_document(
+        real_engine, real_client, relay, monkeypatch, tmp_path):
+    """A run imported from an export set before snapshots kept no Xero id. Its documents are
+    found by side, number and contact only where those find exactly one imported document that
+    no other Xero document has files on; anything else is refused with why, never guessed."""
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    invoice, bill, note = _first("Sales invoice"), _first("Bill"), _first("Sales credit note")
+    # The note was keyed by the invoice's number for another contact: that number finds two documents.
+    await _as_export_set_run(real_engine, run, {invoice.number: f"S:{invoice.number}|{invoice.contact}",
+                                                note.number: f"S:{invoice.number}",
+                                                bill.number: f"P:{bill.number}"})
+    relay.document("Invoices", invoice.number, "ACCREC", invoice.contact, ("receipt.pdf", "application/pdf", PDF),
+                   **_in_xero(invoice))
+    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("bill.pdf", "application/pdf", PDF),
+                   **_in_xero(bill))
+    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("other-bill.pdf", "application/pdf", PDF),
+                   doc_id=str(uuid.uuid4()), **_in_xero(bill))
+    relay.document("Invoices", "", "ACCPAY", bill.contact, ("loose.pdf", "application/pdf", PDF),
+                   doc_id=str(uuid.uuid4()), **_in_xero(bill))
+
+    done = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
+    assert done["status"] == "done", done
+    assert (done["attached"], done["total"]) == (1, 1)
+    ambiguous = t("migration.xero_att_ambiguous")
+    assert sorted((row["document"], row["reason"]) for row in done["unmatched"]) == sorted(
+        [(invoice.number, ambiguous), (bill.number, ambiguous), ("", ambiguous)])
+    from celerp.models.migration import MigrationEntityMap
+    from celerp.models.projections import Projection
+    async with maker(real_engine)() as s:
+        entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
+            MigrationEntityMap.migration_run_id == run.id, MigrationEntityMap.source_external_id == f"P:{bill.number}"))
+        projection = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
+    assert [f["filename"] for f in projection.state.get("files") or []] == ["bill.pdf"]
 
 
 async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refused(

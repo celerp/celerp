@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp non è riuscito a leggere {part} da Xero ({detail}) e ha interrotto la lettura. Ricomincia con il pulsante qui sotto. Se succede di nuovo, aggiorna Celerp.",
   "migration.xero_att_ended": "L'accesso a Xero è terminato. Recupera di nuovo per ottenere un nuovo link di accesso.",
   "migration.xero_att_not_imported_doc": "Questo documento non è stato importato in Celerp.",
+  "migration.xero_att_ambiguous": "Non allegato: questo documento è stato importato da un set di esportazione, che non conserva l'id Xero, e il suo numero non porta a un solo documento importato. Allega i suoi file al documento giusto a mano.",
   "migration.xero_att_doc_gone": "{file}: il documento non esiste più in Celerp.",
   "migration.xero_att_confirm_gone": "Questo accesso a Xero non è più in attesa di conferma. Recupera di nuovo per accedere.",
   "migration.xero_att_operation_changed": "Questa pagina mostrava un accesso a Xero precedente che nel frattempo è stato sostituito, quindi non è stato modificato nulla. Controlla l'organizzazione mostrata ora, poi confermala o interrompila.",

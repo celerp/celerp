@@ -6581,6 +6581,7 @@
   "migration.xero_read_blocked": "Celerp could not read {part} from Xero ({detail}), so it stopped the read. Start again with the button below. If this keeps happening, update Celerp.",
   "migration.xero_att_ended": "The Xero sign-in ended. Fetch again for a new sign-in link.",
   "migration.xero_att_not_imported_doc": "This document was not imported into Celerp.",
+  "migration.xero_att_ambiguous": "Not attached: this document was imported from an export set, which keeps no Xero id, and its number does not lead to exactly one imported document. Attach its files to the right document by hand.",
   "migration.xero_att_doc_gone": "{file}: the document no longer exists in Celerp.",
   "migration.xero_att_confirm_gone": "This Xero sign-in is no longer waiting to be confirmed. Fetch again to sign in.",
   "migration.xero_att_operation_changed": "This page showed an earlier Xero sign-in that has since been replaced, so nothing was changed. Check the organisation shown now, then confirm or stop that one.",

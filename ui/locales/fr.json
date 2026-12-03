@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp n'a pas pu lire {part} depuis Xero ({detail}) et a arrêté la lecture. Recommencez avec le bouton ci-dessous. Si cela se reproduit, mettez Celerp à jour.",
   "migration.xero_att_ended": "La connexion à Xero a pris fin. Relancez la récupération pour obtenir un nouveau lien de connexion.",
   "migration.xero_att_not_imported_doc": "Ce document n'a pas été importé dans Celerp.",
+  "migration.xero_att_ambiguous": "Non joint : ce document a été importé depuis un jeu d'export, qui ne conserve pas l'identifiant Xero, et son numéro ne mène pas à un seul document importé. Joignez ses fichiers au bon document à la main.",
   "migration.xero_att_doc_gone": "{file} : le document n'existe plus dans Celerp.",
   "migration.xero_att_confirm_gone": "Cette connexion à Xero n'attend plus de confirmation. Relancez la récupération pour vous connecter.",
   "migration.xero_att_operation_changed": "Cette page affichait une connexion Xero antérieure qui a depuis été remplacée, donc rien n'a été modifié. Vérifiez l'organisation affichée maintenant, puis confirmez-la ou arrêtez-la.",

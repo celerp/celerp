@@ -43,7 +43,7 @@ from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
 from celerp.importers.adapters.exports import xero
 from celerp.importers.adapters.exports.xero import (PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE, collection,
-                                                     year_end, year_ends)
+                                                     document_key, year_end, year_ends)
 from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
@@ -85,10 +85,9 @@ SALES_TYPES = ("ACCREC", "ACCRECCREDIT")
 
 
 def document_keys(kind: str, doc: dict) -> list[str]:
-    """The keys the Xero export set gave this document, most specific first: ``S:`` for
-    sales and ``P:`` for purchases, then its number, with the contact appended when the
-    number was not unique. A document without a number was exported without one and
-    cannot be matched."""
+    """The keys an import from a Xero export set gave this document, most specific first:
+    ``S:`` for sales and ``P:`` for purchases, then its number, with the contact appended when
+    the number was not unique. A document without a number was exported without one."""
     number = str(doc.get("CreditNoteNumber" if kind == "CreditNotes" else "InvoiceNumber") or "").strip()
     if not number:
         return []
@@ -808,10 +807,10 @@ class _Fetch:
                 continue
             number = str(doc.get("CreditNoteNumber" if kind == "CreditNotes" else "InvoiceNumber") or "")
             contact = str((doc.get("Contact") or {}).get("Name") or "")
-            target = await self.target(document_keys(kind, doc))
-            if target is None:
+            target = await self.target(kind, doc)
+            if isinstance(target, str):
                 counts["unmatched"].append({"document": number, "contact": contact, "files": len(files),
-                                            "reason": t("migration.xero_att_not_imported_doc")})
+                                            "reason": target})
                 continue
             differ = differences(doc, await self.imported(target))
             if differ:
@@ -829,18 +828,42 @@ class _Fetch:
                                                 "reason": problem})
         return counts
 
-    async def target(self, keys: list[str]) -> tuple[str, str] | None:
-        if not keys:
-            return None
+    async def target(self, kind: str, doc: dict) -> tuple[str, str] | str:
+        """The imported document Xero's *doc* is, or why it has none. A snapshot import keyed
+        each document by its typed Xero id (document_key), so only that key finds it. An import
+        from an export set kept no Xero id: its documents are found by number (document_keys)
+        only where the number finds exactly one imported document no other Xero document has
+        files attached to."""
+        typed = document_key(kind, _document_id(kind, doc))
+        legacy = document_keys(kind, doc)
         async with _maker()() as s:
             found = (await s.execute(select(
                 MigrationEntityMap.source_external_id, MigrationEntityMap.target_entity_type,
                 MigrationEntityMap.target_entity_id).where(
                 MigrationEntityMap.migration_run_id == self.run_id,
-                MigrationEntityMap.source_external_id.in_(keys)))).all()
-        by_key = {k: (entity_type, str(entity_id)) for k, entity_type, entity_id in found
-                  if entity_type in FILE_ATTACHED_EVENTS}
-        return next((by_key[k] for k in keys if k in by_key), None)
+                MigrationEntityMap.target_entity_type.in_(tuple(FILE_ATTACHED_EVENTS)),
+                MigrationEntityMap.source_external_id.in_([typed, *legacy])))).all()
+            by_key = {k: (entity_type, str(entity_id)) for k, entity_type, entity_id in found}
+            if typed in by_key:
+                return by_key[typed]
+            snapshot = await s.scalar(select(MigrationEntityMap.id).where(
+                MigrationEntityMap.migration_run_id == self.run_id,
+                MigrationEntityMap.target_entity_type.in_(tuple(FILE_ATTACHED_EVENTS)),
+                or_(*(MigrationEntityMap.source_external_id.startswith(f"{k}:") for k in KINDS))).limit(1))
+            if snapshot is not None:
+                return t("migration.xero_att_not_imported_doc")
+            targets = {by_key[k] for k in legacy if k in by_key}
+            if not legacy or len(targets) > 1:
+                return t("migration.xero_att_ambiguous")
+            if not targets:
+                return t("migration.xero_att_not_imported_doc")
+            target = targets.pop()
+            claimed = (await s.scalars(select(LedgerEntry.metadata_).where(
+                LedgerEntry.company_id == self.company_id, LedgerEntry.entity_id == target[1],
+                LedgerEntry.idempotency_key.startswith(_idempotency_key(self.run_id, ""))))).all()
+        if any((m or {}).get("xero_document", typed) != typed for m in claimed):
+            return t("migration.xero_att_ambiguous")
+        return target
 
     async def imported(self, target: tuple[str, str]) -> dict:
         """The source values this migration imported the *target* document with."""
@@ -891,7 +914,8 @@ class _Fetch:
                 await s.commit()
                 return f"{name}: {exc}"
             await attach_file(s, self.company_id, entity_type, entity_id, stored, self.user_id,
-                              source="migration", idempotency_key=key)
+                              source="migration", idempotency_key=key,
+                              metadata_={"xero_document": document_key(kind, doc_id)})
             await s.execute(delete(MigrationCleanupTask).where(MigrationCleanupTask.id == task_id))
             await s.commit()
         return None

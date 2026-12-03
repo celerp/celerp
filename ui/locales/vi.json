@@ -6478,6 +6478,7 @@
   "migration.xero_read_blocked": "Celerp không đọc được {part} từ Xero ({detail}), nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
   "migration.xero_att_ended": "Phiên đăng nhập Xero đã kết thúc. Lấy lại để nhận liên kết đăng nhập mới.",
   "migration.xero_att_not_imported_doc": "Tài liệu này chưa được nhập vào Celerp.",
+  "migration.xero_att_ambiguous": "Chưa đính kèm: chứng từ này được nhập từ bộ xuất dữ liệu, vốn không giữ mã Xero, và số của nó không dẫn tới đúng một chứng từ đã nhập. Hãy tự đính kèm tệp vào đúng chứng từ.",
   "migration.xero_att_doc_gone": "{file}: tài liệu không còn tồn tại trong Celerp.",
   "migration.xero_att_confirm_gone": "Lần đăng nhập Xero này không còn chờ xác nhận. Hãy tải lại để đăng nhập.",
   "migration.xero_att_operation_changed": "Trang này hiển thị một lần đăng nhập Xero trước đó đã được thay thế, nên không có gì bị thay đổi. Hãy kiểm tra tổ chức đang hiển thị, rồi xác nhận hoặc dừng tổ chức đó.",
