@@ -17,6 +17,7 @@ import pytest
 from test_consignment_in_sale import (
     AP, COGS, _books, _consign, _customer_return, _posted, _sell, _settled, _state,
 )
+from migration_support import real_client, real_engine  # noqa: F401  (fixtures)
 from test_cost_restatement import _item
 
 pytestmark = pytest.mark.asyncio
@@ -249,3 +250,79 @@ async def test_supplier_returns_started_on_the_release_charge_the_full_return_ta
     assert float((await _state(session, auth, bill))["amount_outstanding"]) == 15.0
     await _owed_on_ap(session, auth, bill)
     await _settled(client, session, auth)
+
+
+async def test_a_voided_supplier_return_gives_its_tax_back_to_the_next_return(client, session, auth):
+    """Line 0 (3 units, 1.00 tax) of a paid bill: two units sent back one by one, the second
+    return's vendor credit memo voided (which undoes that return and puts its unit back in the
+    lot it went back from), then the last two units sent back, the first twice with one key (the
+    retry adds nothing). The returns standing take the line's whole 1.00 tax, the books settle
+    and rebuilding from the events gives the stored states: an undone return leaves no billed share behind for the next one to count on."""
+    bill, lots = await _two_lines(client, session, auth, "bill", qty=3)
+    paid = float((await _state(session, auth, bill))["amount_outstanding"])
+    r = await client.post(f"/docs/{bill}/payment", headers=auth["headers"],
+                          json={"amount": paid, "payment_date": "2026-03-02", "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+    notes = []
+    for _ in range(2):
+        r = await _return(client, auth, bill, lots[0], 1)
+        assert r.status_code == 200, r.text
+        notes.append(r.json()["supplier_credit_doc_id"])
+    session.expire_all()
+    undone = (await _state(session, auth, bill))["returned_items"][-1]
+    undone = undone.get("returned_lot_id") or undone["item_id"]
+    r = await client.post(f"/docs/{notes[1]}/void", headers=auth["headers"], json={"reason": "sent back by mistake"})
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert float((await _state(session, auth, bill))["returned_credit"]) == pytest.approx(5.33, abs=0.01)
+    again = {"items": [{"item_id": undone, "quantity_returned": 1}], "idempotency_key": f"again-{uuid.uuid4().hex}"}
+    for _ in range(2):
+        r = await client.post(f"/docs/{bill}/return-items", headers=auth["headers"], json=again)
+        assert r.status_code == 200, r.text
+    r = await _return(client, auth, bill, lots[0], 1)
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    assert float((await _state(session, auth, bill))["returned_credit"]) == 16.0
+    await _settled(client, session, auth)
+    from test_unknown_cost_lifecycle import _replays
+    await _replays(session, auth["company_id"])
+
+
+async def test_supplier_returns_rebuild_and_restore_with_their_tax_shares(real_engine, real_client, tmp_path, monkeypatch):
+    """Line 0 (3 units, 1.00 tax): two units sent back one by one. Rebuilding the company from
+    its events gives the stored states, and its backup restores as a new company with the same
+    states, in which sending the last unit back takes the rest of the line's tax: 16.00 back in
+    all, as in the company it came from."""
+    from migration_support import maker
+    from test_company_backup import _bk_local, _bk_restore_new, _bk_setup
+    from test_helpers import provision_company_books
+    from test_unknown_cost_lifecycle import _normalized, _replays, _states
+
+    from company_backup_support import download, token
+    from celerp.services.lot_origin import place_company_stock
+
+    _bk_local(monkeypatch, tmp_path)
+    _user, cid, tok = await _bk_setup(real_engine)
+    headers = {"Authorization": f"Bearer {tok}"}
+    async with maker(real_engine)() as s:
+        await provision_company_books(s, cid)
+        await place_company_stock(s, cid)
+        await s.commit()
+        auth = {"headers": headers, "company_id": cid}
+        bill, lots = await _two_lines(real_client, s, auth, "bill", qty=3)
+        for _ in range(2):
+            assert (await _return(real_client, auth, bill, lots[0], 1)).status_code == 200
+        await _replays(s, cid)
+        held = _normalized((await _states(s, cid)).values())
+
+    copy = await _bk_restore_new(real_client, tok, await download(real_client, tok))
+    async with maker(real_engine)() as s:
+        assert _normalized((await _states(s, copy)).values()) == held
+        await _replays(s, copy)
+        rows = await _states(s, copy)
+        bill_c = next(k for k, st in rows.items() if st.get("doc_type") == "bill")
+        lot_c = next(x["item_id"] for x in rows[bill_c]["returned_items"])
+    auth_c = {"headers": {"Authorization": f"Bearer {await token(real_engine, _user, copy)}"}, "company_id": copy}
+    assert (await _return(real_client, auth_c, bill_c, lot_c, 1)).status_code == 200
+    async with maker(real_engine)() as s:
+        assert float((await _states(s, copy))[bill_c]["returned_credit"]) == 16.0
