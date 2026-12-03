@@ -268,6 +268,7 @@ NAMED_DOORS = {
     "subscriptions.err_bill_refused": ("cancel, new subscription", "test_bill_refusal_doors"),
     "subscriptions.err_bill_refused_draft": ("+ Add item, activate", "test_bill_refusal_doors"),
     "subscriptions.err_billed_by_stripe": ("Bill from Celerp instead", "test_takeover_bills_from_next_period"),
+    "subscriptions.err_takeover_terms_differ": ("Sync now", "test_takeover_refuses_terms_stripe_changed_since_the_import"),
 }
 
 
