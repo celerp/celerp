@@ -826,7 +826,7 @@ def _build_router() -> APIRouter:
             session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
             dry_run=body.dry_run, binding=body.binding, actor=user)
 
-    @router.post("/{entity_id}/billing-owner/settle", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": "*"}, summary="Settle a change of who bills an agreement still being confirmed with Stripe: ask Stripe again, or, while Stripe refuses to be asked, say who bills it.")
+    @router.post("/{entity_id}/billing-owner/settle", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions/{entity_id}", "x-celerp-agent-result-permissions": "*"}, summary="Settle a change of who bills an agreement still being confirmed with Stripe: ask Stripe again, or, while Stripe refuses to be asked, say who bills it.")
     async def billing_owner_settle(
         entity_id: str,
         body: SettleOwnerBody,
