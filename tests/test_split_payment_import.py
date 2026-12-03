@@ -177,6 +177,37 @@ async def _apply(co, refund_id: str, entity_id: str | None):
                              json={"refund_id": refund_id, "cycle": 1, "entity_id": entity_id})
 
 
+@pytest.mark.parametrize("cycle", [0, 2**31, -1])
+@pytest.mark.parametrize("method,path", [
+    ("get", "/payments/unmatched/refunds/invoices"), ("post", "/payments/unmatched/refunds/apply"),
+    ("post", "/payments/unmatched/refunds/unapply")])
+async def test_a_kept_refund_cycle_no_refund_can_have_is_refused_naming_it(stripe_company, method, path, cycle):
+    co = stripe_company
+    named = {"refund_id": "re_open", "cycle": cycle, "entity_id": "doc:stripe:invoice:in_a"}
+    r = await (co.api.get(path, headers=co.headers, params=named) if method == "get"
+               else co.api.post(path, headers=co.headers, json=named))
+    assert r.status_code == 422, r.text
+    assert "cycle" in r.text
+
+
+@pytest.mark.parametrize("field,value", [("cycle", 2**31), ("amount_minor", 2**63)])
+async def test_a_delivered_refund_number_no_refund_can_have_names_no_refund(stripe_company, field, value):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+
+    assert await receive_refund({**_refund(co, "re_open", None), field: value}) is False
+    assert (await _unmatched(co))["refunds"] == []
+
+
+async def test_the_largest_kept_refund_cycle_is_looked_up_not_refused_as_input(stripe_company):
+    co = stripe_company
+    r = await co.api.post("/payments/unmatched/refunds/unapply", headers=co.headers,
+                          json={"refund_id": "re_open", "cycle": 2**31 - 1})
+    assert r.status_code == 409, r.text
+
+
 async def test_a_kept_refund_tells_the_company_once_with_the_way_to_apply_it(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company

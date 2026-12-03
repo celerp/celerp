@@ -1820,3 +1820,21 @@ async def test_opening_a_payment_page_tells_the_company_whose_sync_it_parks_once
     assert told[0].title == "Stripe sync in Syncing Shop is paused"
     assert "Stripe sync in Syncing Shop is paused to keep this company's money out of its books" in told[0].body
     assert await _notices(session, str(other), "notice.stripe_sync_parked.title") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("generation", [0, 2**31, True, "3"])
+async def test_a_restore_generation_no_column_can_hold_leaves_the_restore_unconfirmed(session, monkeypatch, generation):
+    from celerp.models.payment_closure import PaymentRecovery
+    from celerp.services import payments
+    recovery = PaymentRecovery(recovery_id=uuid.uuid4(), company_ids=[])
+    session.add(recovery)
+    await session.commit()
+
+    async def answer(path, payload):
+        return 200, {"generation": generation, "recovery_id": payload["recovery_id"]}
+    monkeypatch.setattr(payments, "_cloud_answer", answer)
+
+    assert await payments.report_recoveries(session) is None
+    await session.refresh(recovery)
+    assert recovery.generation is None

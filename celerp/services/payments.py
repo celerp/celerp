@@ -23,6 +23,7 @@ from sqlalchemy import case, delete, func, select, update
 
 from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
+from celerp.schemas.numbers import BIGINTEGER_MAX, INTEGER_MAX
 from celerp.services.money import round_money, to_decimal
 from ui.i18n import t
 from celerp.accounting_roles import Refused
@@ -1100,7 +1101,7 @@ async def receive_refund(payload: dict) -> bool:
     named = _delivered_for(payload)
     refund_id, transition = (str(payload.get(k) or "") for k in ("refund_id", "transition")) if named else ("", "")
     amount_minor, cycle = (payload.get("amount_minor"), payload.get("cycle")) if named else (None, None)
-    if not (named and refund_id and transition in REFUND_TRANSITIONS and _counted(amount_minor) and _counted(cycle)):
+    if not (named and refund_id and transition in REFUND_TRANSITIONS and _counted(amount_minor) and _counted(cycle, INTEGER_MAX)):
         return False
     company_id, entity_id, reference = named
     key = reference
@@ -1242,9 +1243,10 @@ async def _notify_unmatched_refund(session, cid: uuid.UUID, refund: dict) -> Non
         i18n={"title": "notice.refund_unmatched.title", "body": "notice.refund_unmatched.body", "params": params})
 
 
-def _counted(value) -> bool:
-    """A whole number of at least one, as delivered (not a string or a boolean)."""
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+def _counted(value, most: int = BIGINTEGER_MAX) -> bool:
+    """A whole number from one to *most* (by default the largest a BigInteger column
+    stores), as delivered (not a string or a boolean)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most
 
 
 async def _apply_release(session, cid, entity_id: str, key: str, released_at: datetime, *,
@@ -1649,7 +1651,7 @@ async def report_recoveries(session) -> int | None:
         if answer is not None and answer[0] == 409 and answer[1].get("detail") in _REFUSED:
             raise PaymentsNotClosed(answer[1]["detail"])
         generation = answer[1].get("generation") if answer is not None and answer[0] == 200 else None
-        if (type(generation) is not int or generation < 1
+        if (not _counted(generation, INTEGER_MAX)
                 or answer[1].get("recovery_id") != str(recovery.recovery_id)):
             return None
         recovery.generation = generation

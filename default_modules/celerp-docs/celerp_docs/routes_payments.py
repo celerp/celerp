@@ -27,6 +27,7 @@ from celerp.db import get_session
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company
 from celerp.models.projections import Projection
+from celerp.schemas.numbers import Count
 from celerp.services import payments as pay
 from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY
 from celerp.services.account_roles import resolve
@@ -656,7 +657,7 @@ async def payments_unmatched_paid_date(body: UnmatchedPaidDateBody, company_id=D
 
 class UnmatchedRefundBody(BaseModel):
     refund_id: str
-    cycle: int
+    cycle: Count
 
 
 class UnmatchedRefundApplyBody(UnmatchedRefundBody):
@@ -664,7 +665,7 @@ class UnmatchedRefundApplyBody(UnmatchedRefundBody):
 
 
 @router.get("/payments/unmatched/refunds/invoices", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True}, summary="List the invoices of this company an unmatched refund can be applied to.")
-async def payments_unmatched_refund_invoices(refund_id: str, cycle: int, company_id=Depends(get_current_company_id),
+async def payments_unmatched_refund_invoices(refund_id: str, cycle: Count, company_id=Depends(get_current_company_id),
                                              session: AsyncSession = Depends(get_session)) -> dict:
     """The invoices of the current company holding the payment the kept refund
     (*refund_id*, *cycle*) gives money back from, by reference: the ones a person can
