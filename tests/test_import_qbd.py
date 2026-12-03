@@ -384,21 +384,27 @@ def test_qbb_memory_bounded_by_file_size(damage):
 
     from celerp.importers.adapters.qbd import qbb
 
+    def read_once():
+        try:
+            return qbb._Compound(data).read(qbb.COMPANY), None
+        except ScanError as error:
+            return None, str(error)
+
     data = SYNTHETIC_QBB if damage is None else damage(SYNTHETIC_QBB)
-    damaged = t("migration.err_qbb_damaged")  # the refusal's catalog loads outside the measured window
+    # A first read outside the measured window: first-run warm-up (the refusal's catalog, a coverage
+    # tracer's bookkeeping) is not the reader's memory; the second read is measured.
+    first = read_once()
     tracemalloc.start()
     try:
-        try:
-            read, refused = qbb._Compound(data).read(qbb.COMPANY), None
-        except ScanError as error:
-            read, refused = None, str(error)
+        read, refused = read_once()
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+    assert (read, refused) == first
     if damage is None:
         assert zlib.decompress(read) == SYNTHETIC_QBW
     else:
-        assert refused == damaged
+        assert refused == t("migration.err_qbb_damaged")
     assert peak <= len(data) + BOOKKEEPING
 
 
