@@ -216,13 +216,15 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
     """Under the company lock: the first answer of the same request (``replay``), else the
     agreement as committed, past the refusals made before Stripe is asked. A request whose
     change Stripe was left without (``billing_owner_change``) is refused as Stripe not holding it
-    (409): Stripe applies a request key once."""
+    (409): Stripe applies a request key once. One that asked Stripe for what it held already is
+    made again, as its write under the key changes nothing in Stripe."""
     company = await locked_company(session, company_id)
     if replay and (prior := await find_event_by_idempotency(session, company_id, key)) is not None:
         return None, prior.metadata_["result"]
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
     change = proj.state.get("billing_owner_change") or {}
-    if replay and change.get("key") == key and change.get("state") == "unchanged":
+    if (replay and change.get("key") == key and change.get("state") == "unchanged"
+            and change.get("held_cancel") != change.get("cancel")):
         raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
     await _refuse(session, company, proj, owner, mode, actor)
     return proj, None
@@ -263,9 +265,9 @@ async def _mark(session, company_id, entity_id: str, marker: dict, state: str, a
 async def _reconciled(session, company_id, entity_id: str, actor, actor_id) -> None:
     """Settle a change of who bills that an earlier confirm left asked of Stripe with no outcome
     recorded (the process ended or the request was cancelled between Stripe's write and the
-    commit): Stripe is read, never written. When Stripe holds what the change asked and held
-    something else before it, the change is recorded as made, under that confirm's key (so its
-    retry answers as the first try would), with Stripe's current period end; otherwise it is
+    commit): Stripe is read, never written. When Stripe holds what the change asked, whether or
+    not it held it already before, the change is recorded as made, under that confirm's key (so
+    its retry answers as the first try would), with Stripe's current period end; otherwise it is
     recorded as Stripe left as it was. Stripe unreadable refuses the turn (its HTTPException),
     the change left asked."""
     await locked_company(session, company_id)
@@ -278,8 +280,7 @@ async def _reconciled(session, company_id, entity_id: str, actor, actor_id) -> N
     await _unlocked(session, actor)
     held = await _stripe(company_id, sub_id, cancel=marker["cancel"],
                          request_key=marker["request_key"], preview=True)
-    applied = bool(held.get("cancel_at_period_end")) == marker["cancel"] != marker["held_cancel"]
-    if not applied:
+    if bool(held.get("cancel_at_period_end")) != marker["cancel"]:
         await _mark(session, company_id, entity_id, marker, "unchanged", actor_id)
         return
     stop = _stripe_day(held["current_period_end"], tz) if marker["cancel"] else None

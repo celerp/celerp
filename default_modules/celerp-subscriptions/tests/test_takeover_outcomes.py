@@ -153,6 +153,86 @@ async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_an
     assert _asked(co) == [(True, False)]
 
 
+async def test_a_takeover_stripe_already_held_whose_commit_was_cut_off_is_answered_as_made_on_retry(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe already ends the subscription at the period end when the takeover is previewed; the
+    confirm's write is made and the request is cut off before its commit. The retry under the same
+    key finds Stripe holding what was asked and answers the takeover as made, never that Stripe did
+    not apply it, and Stripe is asked nothing more."""
+    import asyncio
+    from sqlalchemy.ext.asyncio import AsyncSession
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["cancel_at_period_end"] = True
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real_commit = AsyncSession.commit
+
+    async def cut_off(self):
+        if co.relay.writes():
+            monkeypatch.setattr(AsyncSession, "commit", real_commit)
+            raise asyncio.CancelledError("the request was cut off before its commit")
+        await real_commit(self)
+    monkeypatch.setattr(AsyncSession, "commit", cut_off)
+    key = str(uuid.uuid4())
+
+    with pytest.raises(asyncio.CancelledError):
+        await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert _asked(co) == [(True, False)]
+    assert _change_of(await agreement_of(co, "sub_1")) == "started"
+
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["owner"] == "celerp" and again.json()["stripe_until"]
+    assert _asked(co) == [(True, False)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
+    ag = await agreement_of(co, "sub_1")
+    assert ag["stripe_until"] == again.json()["stripe_until"] and _change_of(ag) == "done"
+
+
+async def test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_made_on_retry(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe already ends the subscription at the period end; the confirm's write reaches Stripe
+    and its answer is lost, so the confirm fails and nothing is changed here. Stripe holds what was
+    asked, so a retry under the same key is never answered that Stripe did not apply it: the
+    preview it was bound to is out of date (the failed confirm recorded its change of who bills on
+    the agreement), and the new preview confirmed under that key is made."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["cancel_at_period_end"] = True
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    real = co.relay._cancel
+
+    def answer_lost(request, sub_id):
+        made = real(request, sub_id)
+        if not json.loads(request.content)["preview"]:
+            monkeypatch.setattr(co.relay, "_cancel", real)
+            return httpx.Response(502, json={"detail": "Stripe did not answer in time."})
+        return made
+    monkeypatch.setattr(co.relay, "_cancel", answer_lost)
+    key = str(uuid.uuid4())
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert r.status_code == 502, r.text
+    ag = await agreement_of(co, "sub_1")
+    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+
+    stale = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+    assert stale.status_code == 409 and _code(stale) == "subscriptions.err_takeover_preview_differs"
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["owner"] == "celerp" and again.json()["stripe_until"]
+    assert [undo for _, undo in _asked(co)] == [False, False]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
+    ag = await agreement_of(co, "sub_1")
+    assert ag["stripe_until"] == again.json()["stripe_until"] and _change_of(ag) == "done"
+
+
 NOT_APPLIED = "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again."
 
 
