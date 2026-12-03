@@ -2227,9 +2227,9 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
             session, company_id, settings, role, data,
             kind="doc", contact_id=payload.contact_id, contact=contact, client_values=data, chosen=chosen,
         ))
-        if data.get("currency") != created_currency:
+        if (contact_currency := data.get("currency")) != created_currency:
             # The contact's currency holds the figures typed into the document, so they must fit it.
-            refuse_finer_document_money(data, data["currency"], data.get("discount_type"))
+            refuse_finer_document_money(data, contact_currency, data.get("discount_type"))
 
     data["amount_paid"] = 0.0
     data["amount_outstanding"] = to_float(data.get("total", 0))

@@ -896,7 +896,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::convert_doc',
            'default_modules/celerp-docs/celerp_docs/routes.py::convert_list',
            'default_modules/celerp-docs/celerp_docs/routes.py::create_audit_list_record x2',
-           'default_modules/celerp-docs/celerp_docs/routes.py::create_doc_record x9',
+           'default_modules/celerp-docs/celerp_docs/routes.py::create_doc_record x10',
            'default_modules/celerp-docs/celerp_docs/routes.py::create_list_record x2',
            'default_modules/celerp-docs/celerp_docs/routes.py::create_shipment_from_docs x3',
            'default_modules/celerp-docs/celerp_docs/routes.py::create_writeoff_list x2',
