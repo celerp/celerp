@@ -580,11 +580,6 @@
   "reason": "Tests request this route with the API client mocked, so none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /lists/{entity_id}/items/csv",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
   "route": "ui POST /lists/{entity_id}/notes",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
@@ -1268,6 +1263,12 @@
  {
   "site": "default_modules/celerp-inventory/celerp_inventory/services.py upsert_external_product emit_event",
   "count": 3,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "default_modules/celerp-inventory/celerp_inventory/weight_unit_repair.py repair_weight_units emit_event",
+  "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
