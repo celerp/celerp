@@ -32553,5 +32553,10 @@
     "tests/test_weight_sold_net_weight.py::test_transform_refuses_a_child_weight_unit_that_contradicts_its_sell_unit": 0.19849081989377737,
     "tests/test_bulk_upload_limits.py::test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_read": 2.1900372749660164,
     "tests/test_csv_export_formula_guard.py::test_every_stored_value_reads_back_as_it_was_stored": 0.006348094204440713,
-    "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/company-backups/start-company/sign-in]": 0.30636236583814025
+    "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/company-backups/start-company/sign-in]": 0.30636236583814025,
+    "tests/test_company_reset_restore.py::test_a_password_reset_voids_an_upload_ticket_given_before_it": 1.8856000797823071,
+    "tests/test_company_reset_restore.py::test_a_ticket_that_ran_out_after_the_preview_still_restores": 1.7438737340271473,
+    "tests/test_mutation_census_read_routes.py::test_a_read_safe_function_writing_company_data_is_found": 0.006763665936887264,
+    "tests/test_mutation_census_read_routes.py::test_every_read_safe_function_writes_only_infrastructure_tables": 23.71131346304901,
+    "tests/test_unit_precision_race_pg.py::test_an_item_write_seals_its_weight_by_the_units_committed_before_its_lock": 0.37591217388398945
 }
