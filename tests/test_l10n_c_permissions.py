@@ -35,6 +35,8 @@ def _routes(module: str, branch: str, handle: str, op: str) -> list[tuple[str, s
         ("admin", "POST", "/compliance/records", {"json": {"kind": "promotion"}}),
         ("admin", "POST", f"/companies/me/modules/{module}/disable", {}),
         ("manager", "PATCH", "/docs/sequences/invoice", {"json": {"authority_range": {"invoice": {"from": 0}}}}),
+        ("operator", "POST", f"/docs/{uuid.uuid4()}/finalize", {}),
+        ("operator", "POST", f"/docs/{uuid.uuid4()}/void", {"json": {}}),
     ]
 
 
@@ -43,8 +45,9 @@ PAGES = (("manager", "/settings/tax-compliance"), ("manager", "/settings/tax-com
 
 
 async def test_permissions_c_routes(client, session, zz_modules, data_dir):
-    """[S1] [S2] [S5] [S9] [S10] [V3] [V9] Each route refuses the roles below the one P5 names
-    and lets that role through; the pages show no tax compliance content below their role."""
+    """[S1] [S2] [S3] [S4] [S5] [S6] [S9] [S10] [V3] [V9] Each route refuses the roles below the one
+    P5 names and lets that role through; the pages show no tax compliance content below their
+    role; a document page read logged out is a login redirect."""
     auth = await zz_company(client, session, "zzPH")
     g = await governed(client, auth, "zzPH")
     tokens = {role: await _member_token(session, auth["company_id"], role, f"{role}-{uuid.uuid4().hex[:6]}@t.test")
@@ -65,6 +68,13 @@ async def test_permissions_c_routes(client, session, zz_modules, data_dir):
                 assert "PTU-0001" not in page.text and g["handle"] not in page.text, (role, path)
             else:
                 assert page.status_code == 200, (role, path, page.status_code)
+
+    from httpx import ASGITransport, AsyncClient
+
+    from ui.app import app as ui_app
+    async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as anonymous:
+        r = await anonymous.get(f"/docs/{uuid.uuid4()}", follow_redirects=False)
+    assert r.status_code in (302, 303) and r.headers["location"].startswith("/login"), (r.status_code, r.headers)
 
 
 async def test_permissions_c_path_ids_refused(client, session, zz_modules, data_dir):
