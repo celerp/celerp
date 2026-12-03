@@ -51,9 +51,14 @@ CELLS = {
     ("delivery", "tail_refusal"): ("accepted", "issued", "Delivered through the tax authority network"),
 }
 
-# The fixture authority's scripted answer for each grid answer.
+# The fixture authority's scripted answer for each grid answer. A refusal after the answer
+# follows the answer its call allows: accepted to a send, cancelled to a void's cancel.
 SCRIPTED = {"accepted": "accepted", "rejected": "rejected", "cancelled": "cancelled", "refused_cancel": "refused",
             "outcome_unknown": "timeout", "tail_refusal": "accepted"}
+
+
+def _scripted(kind: str, answer: str) -> str:
+    return "cancelled" if (kind, answer) == ("void", "tail_refusal") else SCRIPTED[answer]
 
 
 def test_outcome_grid_matches_code():
@@ -95,7 +100,7 @@ async def test_outcome_grid_cell(client, session, zz_modules, data_dir, _authori
     import celerp_l10n_zzes.compliance as zzes
 
     op_state, doc_state, page_text = CELLS[(kind, answer)]
-    scripted = SCRIPTED[answer]
+    scripted = _scripted(kind, answer)
     t0 = _now()
     if kind == "return":
         auth, g, loc = await _setup(client, session, "zzES")
