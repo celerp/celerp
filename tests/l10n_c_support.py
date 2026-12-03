@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -17,9 +18,11 @@ FROM = "2026-01-01"
 
 
 @pytest.fixture()
-def _mock_get_modules_default():
+def _mock_get_modules_default(monkeypatch):
     """Imported by a test module whose Modules page reads the real module list: it replaces
-    the shared fixture that answers every module list empty."""
+    the shared fixture that answers every module list empty, and answers the marketplace
+    catalog empty so the page never reaches off this machine."""
+    monkeypatch.setattr("ui.marketplace_catalog.fetch_catalog", AsyncMock(return_value=([], False)))
     yield
 
 

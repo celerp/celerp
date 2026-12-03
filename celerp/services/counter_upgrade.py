@@ -9,6 +9,7 @@ the settings as text, so a SQL_ASCII database converts the same as a UTF8 one.
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import sqlalchemy as sa
@@ -33,13 +34,24 @@ def _save(conn, company_id, company: SimpleNamespace) -> None:
                  {"s": dump_existing_json(company.settings), "c": str(company_id)})
 
 
+def _numbering():
+    """The numbering of the Documents module shipped with this release. A migration runs before
+    any module loads, and the counters it converts are in this release's shape, so it imports
+    the bundled copy whether or not Documents runs."""
+    from celerp.modules.loader import BUNDLED_SOURCE_DIR
+
+    folder = str(BUNDLED_SOURCE_DIR / "celerp-docs")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    from celerp_docs import sequences
+    return sequences
+
+
 def upgrade_counters_connection(conn, company_id) -> int:
     """Convert one company's counters on ``conn`` and return how many changed; a run after the
     conversion changes none and writes nothing."""
-    from celerp_docs.sequences import convert_stored_counters
-
     company = _company(conn, company_id, lock=True)
-    moved = convert_stored_counters(company, business_today(company.settings.get("timezone")))
+    moved = _numbering().convert_stored_counters(company, business_today(company.settings.get("timezone")))
     if moved:
         _save(conn, company_id, company)
     return moved
@@ -47,8 +59,7 @@ def upgrade_counters_connection(conn, company_id) -> int:
 
 def downgrade_refusal_connection(conn) -> str | None:
     """Why an older release cannot take this database's counters, or None."""
-    from celerp_docs.sequences import cannot_go_back
-
+    cannot_go_back = _numbering().cannot_go_back
     for company_id in _companies(conn):
         if cannot_go_back(_company(conn, company_id)):
             return "Cannot downgrade while a company numbers documents by branch, authority range or financial year"
@@ -57,8 +68,7 @@ def downgrade_refusal_connection(conn) -> str | None:
 
 def downgrade_counters_connection(conn) -> None:
     """Every company's counters back in the old shape on ``conn`` (the refusal is asked first)."""
-    from celerp_docs.sequences import restore_stored_counters
-
+    restore_stored_counters = _numbering().restore_stored_counters
     for company_id in _companies(conn):
         company = _company(conn, company_id, lock=True)
         if restore_stored_counters(company):

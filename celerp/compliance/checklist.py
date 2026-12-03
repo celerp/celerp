@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH, credentials, entries, gate, obligation, records
 from celerp.compliance.guard import version_refusal
 from celerp.models.company import Company
+from celerp.modules.boundary import is_running
 from celerp.modules.keyed_slot import manifest_of
 from celerp.services.business_time import business_today
 from ui.i18n import t
@@ -56,11 +57,18 @@ def rule_changes(module: str, day: date) -> list[dict]:
                   key=lambda c: c["effective"])
 
 
+def _ending_ranges(settings: dict, day: date) -> list[dict]:
+    """Authority number ranges running out; none while Documents, which numbers from them, is
+    not running."""
+    if not is_running("celerp-docs"):
+        return []
+    from celerp_docs.sequences import ending_ranges
+    return ending_ranges(settings, day)
+
+
 async def checklist(session: AsyncSession, company: Company) -> dict:
     """``{ready, items, rule_changes, ranges}`` for the company's obligation; no items and not
     ready when it has none."""
-    from celerp_docs.sequences import ending_ranges
-
     settings = company.settings or {}
     day = business_today(settings.get("timezone"))
     ob = obligation.named(settings)
@@ -76,4 +84,4 @@ async def checklist(session: AsyncSession, company: Company) -> dict:
         _permits(settings, day),
     ]
     return {"ready": all(i["ready"] for i in items), "items": items,
-            "rule_changes": rule_changes(module, day), "ranges": ending_ranges(settings, day)}
+            "rule_changes": rule_changes(module, day), "ranges": _ending_ranges(settings, day)}

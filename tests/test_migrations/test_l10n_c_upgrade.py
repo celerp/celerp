@@ -66,6 +66,23 @@ def _assert_converted(sequences: dict, monkeypatch) -> None:
     assert next_doc_ref(co, "bill", ()) == "BILL-0009"
 
 
+def test_counter_conversion_imports_where_no_module_has_loaded():
+    """`celerp migrate` runs before any module loads, so only core is importable; the upgrade
+    still reaches the numbering of the Documents module shipped with this release."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    probe = ("import sys; from celerp.services import counter_upgrade; "
+             "assert 'celerp_docs' not in sys.modules; "
+             "print(counter_upgrade._numbering().convert_stored_counters.__name__)")
+    run = subprocess.run([sys.executable, "-c", probe], cwd=root, capture_output=True, text=True,
+                         env={"PATH": "", "PYTHONPATH": str(root)}, timeout=60)
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert run.stdout.strip() == "convert_stored_counters"
+
+
 def test_counter_conversion_from_old_shape(monkeypatch):
     from celerp.services import counter_upgrade
     from celerp_docs.sequences import convert_counters
