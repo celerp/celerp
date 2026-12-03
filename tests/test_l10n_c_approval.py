@@ -119,6 +119,15 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
         assert not [x for x in await records.rows(session, auth["company_id"]) if x.kind == "classification"]
 
 
+def test_package_path_of_a_module_that_cannot_be_found():
+    """A module name with no importable package, including one whose parent package is missing
+    (the lookup itself raises), has no folder."""
+    from celerp.compliance import records
+
+    assert records.package_path("celerp_l10n_no_such_module") is None
+    assert records.package_path("celerp_l10n_no_such_module.compliance") is None
+
+
 async def test_update_held_when_regulated_outputs_differ(client, session, zz_modules, data_dir, cfg_dir, monkeypatch):
     """[S8] [X11] A candidate with a differing output digest, or a check that crashes or times
     out, ends FAILED fiscal_held before migrate; the old install runs on; the card names the
