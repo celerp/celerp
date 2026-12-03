@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Cette entreprise ne peut pas être réinitialisée en toute sécurité : {tables} n'a pas pu être identifié comme des données d'entreprise. Aucune donnée n'a été supprimée.",
   "company_reset.crossing": "Cette entreprise ne peut pas être réinitialisée en toute sécurité : {tables} contient à la fois des données d'installation et des données d'entreprise. Aucune donnée n'a été supprimée.",
   "company_reset.connected": "Déconnectez {connectors} avant de réinitialiser cette entreprise. Aucune donnée n'a été supprimée.",
+  "company_reset.xero_read_open": "Cette entreprise lit encore depuis Xero. Cliquez sur Arrêter sur la page Lire la comptabilité depuis Xero, ou dans Pièces jointes dans Xero pour une importation, puis réinitialisez l'entreprise. Rien n'a été supprimé.",
   "migration.err_company_name_empty": "Saisissez le nom de l'entreprise.",
   "migration.err_company_name_too_long": "Le nom de l'entreprise doit comporter au maximum {max} caractères.",
   "migration.err_company_name_bad_character": "Le nom de l'entreprise contient un caractère qui ne peut pas être enregistré.",

@@ -60,7 +60,7 @@ from celerp.services import cloud_entitlement
 from celerp.services import migration_scan_store as store
 from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, store_file
 from celerp.services.company_handoff_sender import cloud_json
-from celerp.services.company_lock import lock_company
+from celerp.services.company_lock import hold_company, lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
 from celerp.services.money import round_money
 from celerp.services.migrations import _try_xact_lock
@@ -146,9 +146,29 @@ async def close_at_relay(cloud_id: str | None) -> None:
     if not cloud_id or await closed_at_relay(cloud_id):
         return
     logger.warning("Closing Xero attachment fetch %s at the relay failed; it is asked again at startup", cloud_id)
-    async with _maker()() as s:
-        await s.execute(pg_insert(MigrationRelayClose).values(cloud_id=cloud_id).on_conflict_do_nothing())
-        await s.commit()
+    await owe_closes([cloud_id])
+
+
+async def owe_closes(cloud_ids: Iterable[str | None]) -> None:
+    """Record each relay fetch whose close is still owed, for the sweep to ask the relay until
+    it confirms (sweep_cleanup_tasks). Written and committed on its own connection, so it
+    stands whatever the caller's transaction does and takes no lock the caller holds."""
+    owed = sorted({cloud_id for cloud_id in cloud_ids if cloud_id})
+    if owed:
+        async with _maker()() as s:
+            await s.execute(pg_insert(MigrationRelayClose).values([{"cloud_id": c} for c in owed])
+                            .on_conflict_do_nothing())
+            await s.commit()
+
+
+async def company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, str | None]]:
+    """The status and relay fetch of every Xero read *company_id* started: its snapshot reads
+    and its imports' attachment fetches."""
+    runs = select(MigrationRun.id).where(MigrationRun.company_id == company_id)
+    return [(status, cloud_id) for status, cloud_id in (await session.execute(
+        select(MigrationAttachmentFetch.status, MigrationAttachmentFetch.cloud_id).where(or_(
+            MigrationAttachmentFetch.started_in_company_id == company_id,
+            MigrationAttachmentFetch.migration_run_id.in_(runs))))).all()]
 
 
 def _require_xero(run: MigrationRun) -> None:
@@ -368,6 +388,11 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
             raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
         return await _snapshot_view(current)
 
+    # The company is held until the read is written: a reset either waits for it and then
+    # finds the read open, or went first and this start keeps nothing.
+    if company_id is not None and not await hold_company(session, company_id):
+        await session.commit()
+        return await lost(None)
     # The login's row serialises its starts: one snapshot fetch per login in each company.
     await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
     row = await _snapshot_row(session, user_id, company_id, lock=True)
@@ -418,12 +443,6 @@ async def stop_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: store
     row = await _owned_snapshot(session, fetch_id, owner, company_id, lock=True)
     await _stop_row(session, row, operation)
     return await _snapshot_view(row)
-
-
-async def discarded_cloud_id(session: AsyncSession, run_id: uuid.UUID) -> str | None:
-    """The relay fetch to close when a migration is discarded with its fetch still open."""
-    row = await _row(session, run_id)
-    return row.cloud_id if row is not None and row.status in OPEN else None
 
 
 async def _attached_any(session: AsyncSession, run_id: uuid.UUID) -> bool:

@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Non è possibile reimpostare questa azienda in modo sicuro: {tables} non è stato identificato come dato aziendale. Non è stato eliminato nulla.",
   "company_reset.crossing": "Questa azienda non può essere reimpostata in modo sicuro: {tables} contiene sia i dati di installazione che quelli aziendali. Nulla è stato eliminato.",
   "company_reset.connected": "Disconnetti {connectors} prima di reimpostare questa azienda. Non è stato eliminato nulla.",
+  "company_reset.xero_read_open": "Questa azienda sta ancora leggendo da Xero. Premi Interrompi nella pagina Leggi la contabilità da Xero, oppure in Allegati in Xero per un'importazione, poi reimposta l'azienda. Non è stato eliminato nulla.",
   "migration.err_company_name_empty": "Inserisci il nome dell'azienda.",
   "migration.err_company_name_too_long": "Il nome dell'azienda deve essere al massimo di {max} caratteri.",
   "migration.err_company_name_bad_character": "Il nome dell'azienda contiene un carattere non salvabile.",

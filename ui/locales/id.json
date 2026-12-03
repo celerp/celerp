@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Perusahaan ini tidak dapat diatur ulang dengan aman: {tables} tidak dapat diidentifikasi sebagai data perusahaan. Tidak ada yang dihapus.",
   "company_reset.crossing": "Perusahaan ini tidak dapat diatur ulang dengan aman: {tables} menyimpan data instalasi dan data perusahaan. Tidak ada yang dihapus.",
   "company_reset.connected": "Putuskan sambungan {connectors} sebelum mengatur ulang perusahaan ini. Tidak ada yang dihapus.",
+  "company_reset.xero_read_open": "Perusahaan ini masih membaca dari Xero. Tekan Hentikan di halaman Baca pembukuan dari Xero, atau di Lampiran di Xero untuk impor, lalu atur ulang perusahaan. Tidak ada yang dihapus.",
   "migration.err_company_name_empty": "Masukkan nama perusahaan.",
   "migration.err_company_name_too_long": "Nama perusahaan harus memiliki panjang maksimal {max} karakter.",
   "migration.err_company_name_bad_character": "Nama perusahaan mengandung karakter yang tidak dapat disimpan.",

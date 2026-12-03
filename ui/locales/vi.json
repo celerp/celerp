@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Không thể cài lại công ty này một cách an toàn: {tables} không thể được xác định là dữ liệu của công ty. Không có dữ liệu nào bị xóa.",
   "company_reset.crossing": "Không thể cài lại công ty này một cách an toàn: {tables} chứa cả dữ liệu cài đặt và dữ liệu công ty. Không có dữ liệu nào bị xóa.",
   "company_reset.connected": "Hãy ngắt kết nối {connectors} trước khi cài lại công ty này. Không có gì bị xóa.",
+  "company_reset.xero_read_open": "Công ty này vẫn đang đọc dữ liệu từ Xero. Nhấn Dừng trên trang Đọc sổ sách kế toán từ Xero, hoặc tại Tệp đính kèm trong Xero đối với một lần nhập, rồi đặt lại công ty. Không có gì bị xóa.",
   "migration.err_company_name_empty": "Nhập tên công ty.",
   "migration.err_company_name_too_long": "Tên công ty phải có tối đa {max} ký tự.",
   "migration.err_company_name_bad_character": "Tên công ty chứa một ký tự không thể lưu được.",

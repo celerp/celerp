@@ -1270,6 +1270,10 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "They usually come from an installed module or a direct database change. Nothing was "
                 "deleted. Ask whoever installed that module or changed the database to remove those "
                 "records, then discard again.", table=table))
+    # Every Xero read the company started goes with it (the fetch table's keys delete it) and
+    # its access at the relay is owed a close, asked by the fetch loop until the relay confirms.
+    from celerp.services.migration_xero_attachments import company_fetches, owe_closes  # it imports this module
+    await owe_closes(cloud_id for _, cloud_id in await company_fetches(session, company.id))
     run_ids = list((await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all())
     owner_id = run.created_by_user_id

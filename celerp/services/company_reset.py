@@ -56,6 +56,8 @@ INSTALL_WIDE = {
 
 AI_BATCH_ACTIVE = ("Wait for the assistant to finish its work before resetting this company. "
                    "Nothing was deleted.")
+XERO_READ_OPEN = ("This company is still reading from Xero. Press Stop on the Read the books from Xero "
+                  "page, or on Attachments in Xero for an import, then reset the company. Nothing was deleted.")
 # Another transaction in the way: the reset rolls back and is refused as busy.
 _LEASE_TABLES = ("connector_execution_leases", "connector_execution_heartbeats")
 BUSY = ("40P01", "40001", "55P03")  # deadlock, serialization failure, lock wait timed out
@@ -381,6 +383,15 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
     from celerp.ai import jobs
     if await jobs.company_runs_now(session, company.id):
         raise ResetRefused(409, AI_BATCH_ACTIVE)
+    # A Xero read holds access to the organisation at the relay until it ends; one that ended
+    # is deleted with the company, and its close is owed to the relay until it confirms (owed
+    # even if the reset does not commit: an ended read never needs the access again). A read
+    # is written under the company's key lock, so none can start once this check passed.
+    from celerp.services import migration_xero_attachments as xero_reads
+    reads = await xero_reads.company_fetches(session, company.id)
+    if any(status in xero_reads.OPEN for status, _ in reads):
+        raise ResetRefused(409, refusal("company_reset.xero_read_open", XERO_READ_OPEN))
+    await xero_reads.owe_closes(cloud_id for _, cloud_id in reads)
     run_ids = [str(r) for r in (await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all()]
     # Last, so a refusal above never closes the payments of a company that stays. They

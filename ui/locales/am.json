@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "ይህ ኩባንያ ደህንነቱ በተጠበቀ ሁኔታ ዳግም ሊጀመር አይችልም፡ {tables} የኩባንያ ውሂብ ተብሎ ሊታወቅ አልቻለም። ምንም ነገር አልተሰረዘም።",
   "company_reset.crossing": "ይህ ኩባንያ ደህንነቱ በተጠበቀ ሁኔታ ዳግም ሊጀመር አይችልም፡ {tables} የመጫኛውንም የኩባንያውንም ውሂብ ይይዛሉ። ምንም ነገር አልተሰረዘም።",
   "company_reset.connected": "ይህንን ኩባንያ ዳግም ከማስጀመርዎ በፊት {connectors} ን ያላቅቁ። ምንም ነገር አልተሰረዘም።",
+  "company_reset.xero_read_open": "ይህ ኩባንያ አሁንም ከXero እያነበበ ነው። በ«የXero የሂሳብ መዝገቦችን አንብብ» ገጽ ላይ፣ ወይም ለማስመጣት በ«በXero ውስጥ ያሉ አባሪዎች» ላይ «አቁም»ን ይጫኑ፣ ከዚያ ኩባንያውን እንደገና ያስጀምሩ። ምንም አልተሰረዘም።",
   "migration.err_company_name_empty": "የኩባንያ ስም ያስገቡ።",
   "migration.err_company_name_too_long": "የኩባንያው ስም ቢበዛ {max} ቁምፊዎች መሆን አለበት።",
   "migration.err_company_name_bad_character": "የኩባንያው ስም ሊቀመጥ የማይችል ቁምፊ ይዟል።",

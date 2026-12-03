@@ -816,6 +816,93 @@ async def test_xero_snapshot_finish_opens_scan_and_notifies(real_engine, real_cl
     assert await count(real_engine, "notifications") == 0
 
 
+async def _reset(client, headers: dict, email: str = "other@example.com"):
+    return await client.post("/companies/me/reset", json={"company_name": _books_name(email)}, headers=headers)
+
+
+async def _at(client, relay, headers: dict, status: str) -> str:
+    """A snapshot read of the company held at *status*: signing in, confirming or fetching."""
+    if status == "fetching":
+        return await _confirmed(client, relay, headers)
+    started = await client.post(BASE, headers=headers)
+    assert started.status_code in (200, 201), started.text
+    fetch_id = started.json()["fetch_id"]
+    if status == "confirming":
+        relay.connect()
+        await _advance(fetch_id)
+    assert (await _view(client, fetch_id, headers))["status"] == status
+    return fetch_id
+
+
+async def _company_reads(engine, co) -> list:
+    from celerp.models.migration import MigrationAttachmentFetch
+    async with maker(engine)() as s:
+        return (await s.scalars(select(MigrationAttachmentFetch.id).where(
+            MigrationAttachmentFetch.started_in_company_id == co))).all()
+
+
+@pytest.mark.parametrize("status", ["signing_in", "confirming", "fetching"])
+async def test_a_company_with_an_open_xero_read_is_not_reset_until_the_read_is_stopped(
+        real_engine, real_client, relay, data_dir, status):
+    """A reset never leaves a Xero read the company started: while it is open the reset is
+    refused saying how to stop it, nothing is read or deleted, and once it is stopped the
+    reset removes it and the relay holds no access for the company."""
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _at(real_client, relay, headers, status)
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
+    refused = await _reset(real_client, headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["message_key"] == "company_reset.xero_read_open"
+    assert (await _row(real_engine, fetch_id)).status == status and relay.fetches[cloud_id]["status"] != "closed"
+    assert await count(real_engine, "companies") >= 1
+
+    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers,
+                                     json=await _reviewed(real_client, fetch_id, headers))
+    assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
+    reads = len(relay.reads)
+    assert (await _reset(real_client, headers)).status_code == 200
+    await _advance(fetch_id)
+    assert await _company_reads(real_engine, co) == [] and await _row(real_engine, fetch_id) is None
+    assert relay.fetches[cloud_id]["status"] == "closed" and len(relay.reads) == reads
+    assert not _snapshot_files(data_dir)
+
+
+async def test_a_reset_removes_a_finished_xero_read_and_asks_the_relay_to_close_it(
+        real_engine, real_client, relay, data_dir):
+    """A finished read whose close the relay never confirmed is removed with the company,
+    and the close stays owed until the relay answers."""
+    from celerp.models.migration import MigrationRelayClose
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _confirmed(real_client, relay, headers)
+    relay.close_fails = True
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done"
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
+    async with maker(real_engine)() as s:  # as if the process stopped before the close was owed
+        await s.execute(MigrationRelayClose.__table__.delete())
+        await s.commit()
+    assert (await _reset(real_client, headers)).status_code == 200
+    assert await _company_reads(real_engine, co) == []
+    async with maker(real_engine)() as s:
+        assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == [cloud_id]
+
+
+async def test_a_read_started_as_its_company_is_reset_closes_its_xero_access(real_engine, real_client, relay, data_dir):
+    """A start that reaches the database after its company was reset keeps nothing: the
+    sign-in it opened at the relay is closed and the start is refused."""
+    from fastapi import HTTPException
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    assert (await _reset(real_client, headers)).status_code == 200
+    async with maker(real_engine)() as s:
+        with pytest.raises(HTTPException) as refused:
+            await fetching.start_snapshot(s, store.company_owner(boss, co), co)
+    assert refused.value.status_code == 409
+    assert relay.creates() == 1 and relay.fetches[relay.last]["status"] == "closed"
+    assert await _company_reads(real_engine, co) == []
+
+
 def _named(name: str):
     return lambda *args, **kwargs: any(getattr(a, "name", a) == name for a in (*args, *kwargs.values()))
 

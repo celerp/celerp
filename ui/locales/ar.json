@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "لا يمكن إعادة ضبط هذه الشركة بأمان: لم يتم التعرف على {tables} كبيانات للشركة. لم يتم حذف أي شيء.",
   "company_reset.crossing": "لا يمكن إعادة ضبط هذه الشركة بأمان: {tables} يحتوي على بيانات التثبيت وبيانات الشركة. لم يتم حذف أي شيء.",
   "company_reset.connected": "افصل {connectors} قبل إعادة ضبط هذه الشركة. لم يتم حذف أي شيء.",
+  "company_reset.xero_read_open": "لا تزال هذه الشركة تقرأ من Xero. اضغط «إيقاف» في صفحة «قراءة الدفاتر المحاسبية من Xero»، أو في «المرفقات في Xero» لعملية استيراد، ثم أعد تعيين الشركة. لم يتم حذف أي شيء.",
   "migration.err_company_name_empty": "أدخل اسم الشركة.",
   "migration.err_company_name_too_long": "يجب ألا يتجاوز اسم الشركة {max} حرفًا.",
   "migration.err_company_name_bad_character": "يحتوي اسم الشركة على حرف لا يمكن حفظه.",

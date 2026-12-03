@@ -746,13 +746,11 @@ async def finalize_run(run_id: uuid.UUID, body: FinalizeIn | None = None,
 async def discard_run(run_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_context),
                       session: AsyncSession = Depends(get_session)) -> dict:
     run = await _owned_run(session, run_id, ctx)
-    open_fetch = await xero_attachments.discarded_cloud_id(session, run.id)
     try:
         redirect = await migrations.discard(session, run)
     except BaseException:
         await session.rollback()
         raise
-    await xero_attachments.close_at_relay(open_fetch)
     return {"redirect": redirect}
 
 

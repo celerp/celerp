@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "この会社は安全にリセットできません。{tables} を会社データとして識別できませんでした。何も削除されませんでした。",
   "company_reset.crossing": "この会社は安全にリセットできません。{tables}にはインストールデータと会社データの両方が含まれています。何も削除されませんでした。",
   "company_reset.connected": "この会社をリセットする前に、{connectors} の接続を解除してください。何も削除されませんでした。",
+  "company_reset.xero_read_open": "この会社はまだXeroから読み取り中です。「Xeroから帳簿を読み取る」ページ、またはインポートの場合は「Xeroの添付ファイル」で「停止」を押してから、会社をリセットしてください。何も削除されませんでした。",
   "migration.err_company_name_empty": "会社名を入力してください。",
   "migration.err_company_name_too_long": "会社名は最大で{max}文字までです。",
   "migration.err_company_name_bad_character": "会社名に保存できない文字が含まれています。",

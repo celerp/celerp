@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Dieses Unternehmen konnte nicht sicher zurückgesetzt werden: {tables} konnte nicht als Unternehmensdaten identifiziert werden. Es wurden keine Daten gelöscht.",
   "company_reset.crossing": "Dieses Unternehmen kann nicht sicher zurückgesetzt werden: {tables} enthält sowohl Installations- als auch Unternehmensdaten. Es wurden keine Daten gelöscht.",
   "company_reset.connected": "Trennen Sie {connectors}, bevor Sie dieses Unternehmen zurücksetzen. Es wurden keine Daten gelöscht.",
+  "company_reset.xero_read_open": "Dieses Unternehmen liest noch aus Xero. Klicken Sie auf der Seite „Buchhaltungsdaten aus Xero einlesen“ oder bei einem Import unter „Anhänge in Xero“ auf „Stoppen“ und setzen Sie das Unternehmen dann zurück. Es wurden keine Daten gelöscht.",
   "migration.err_company_name_empty": "Geben Sie einen Unternehmensnamen ein.",
   "migration.err_company_name_too_long": "Der Unternehmensname darf höchstens {max} Zeichen lang sein.",
   "migration.err_company_name_bad_character": "Der Unternehmensname enthält ein Zeichen, das nicht gespeichert werden kann.",

@@ -8281,6 +8281,7 @@
   "company_reset.unplaced": "Esta empresa no se puede reiniciar de forma segura: {tables} no se pudo identificar como datos de la empresa. No se eliminó nada.",
   "company_reset.crossing": "Esta empresa no se puede reiniciar de forma segura: {tables} contiene datos de instalación y de la empresa. No se eliminó nada.",
   "company_reset.connected": "Desconecte {connectors} antes de reiniciar esta empresa. No se eliminó nada.",
+  "company_reset.xero_read_open": "Esta empresa sigue leyendo de Xero. Pulse Detener en la página Leer la contabilidad de Xero, o en Adjuntos en Xero si es una importación, y luego restablezca la empresa. No se eliminó nada.",
   "migration.err_company_name_empty": "Ingrese el nombre de la empresa.",
   "migration.err_company_name_too_long": "El nombre de la empresa debe tener como máximo {max} caracteres.",
   "migration.err_company_name_bad_character": "El nombre de la empresa contiene un carácter que no se puede guardar.",

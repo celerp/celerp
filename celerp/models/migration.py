@@ -209,7 +209,10 @@ class MigrationAttachmentFetch(Base):
         sa.Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
     )
     # The company a snapshot read was started from and belongs to: its notice and fiscal year.
-    started_in_company_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid(as_uuid=True), nullable=True)
+    # A company reset deletes it with the company.
+    started_in_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=True
+    )
     operation_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), nullable=False)
     cloud_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # signing_in, fetching, waiting (a Xero limit), done, stopped or failed
