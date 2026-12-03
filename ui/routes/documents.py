@@ -2225,14 +2225,15 @@ def setup_routes(app):
             return h
         return _CSV_ALIASES.get(h)
 
-    async def _export_line_items_csv(request: Request, entity_id: str):
-        """Shared: export a doc/list's line items as CSV."""
+    async def _export_line_items_csv(request: Request, entity_id: str, read):
+        """Shared: export a doc/list's line items as CSV. `read` is the resource's own read
+        (api.get_doc or api.get_list): a list is not a document and the documents API refuses it."""
         from starlette.responses import Response as _Resp
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await read(token, entity_id)
         except APIError as e:
             return api.refusal_response(e)
         line_items = doc.get("line_items") or []
@@ -2264,11 +2265,16 @@ def setup_routes(app):
     @app.get("/docs/{entity_id}/items/csv")
     async def doc_items_export_csv(request: Request, entity_id: str):
         """Export a document's line items as CSV."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_doc)
 
     @app.post("/docs/{entity_id}/items/csv")
     async def doc_items_import_csv(request: Request, entity_id: str):
         """Import line items from CSV and append to document."""
+        return await _import_line_items_csv(request, entity_id, api.get_doc, api.patch_doc)
+
+    async def _import_line_items_csv(request: Request, entity_id: str, read, write):
+        """Shared: append CSV rows to a doc/list's lines. `read`/`write` are the resource's own
+        read and patch (api.get_doc/patch_doc or api.get_list/patch_list)."""
         from starlette.responses import JSONResponse as _J
         token = _token(request)
         if not token:
@@ -2300,7 +2306,7 @@ def setup_routes(app):
 
         # A row with no tax of its own is a new line like any other (_new_line_taxes).
         try:
-            doc = await api.get_doc(token, entity_id)
+            doc = await read(token, entity_id)
             new_taxes = await _new_line_taxes(token, doc.get("doc_type"), doc)
         except APIError as e:
             if e.status == 401:
@@ -2392,8 +2398,8 @@ def setup_routes(app):
 
         # Appended to the lines as they stand; the server recalculates the money.
         try:
-            await api.patch_doc(token, entity_id, {"line_items": (doc.get("line_items") or []) + new_lines},
-                                expected_version=doc.get("version"))
+            await write(token, entity_id, {"line_items": (doc.get("line_items") or []) + new_lines},
+                        expected_version=doc.get("version"))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -2499,12 +2505,12 @@ def setup_routes(app):
     @app.get("/lists/{entity_id}/items/csv")
     async def list_items_export_csv(request: Request, entity_id: str):
         """Export a list's line items as CSV - delegates to shared handler."""
-        return await _export_line_items_csv(request, entity_id)
+        return await _export_line_items_csv(request, entity_id, api.get_list)
 
     @app.post("/lists/{entity_id}/items/csv")
     async def list_items_import_csv(request: Request, entity_id: str):
-        """Import line items from CSV and append to list - delegates to doc handler."""
-        return await doc_items_import_csv(request, entity_id)
+        """Import line items from CSV and append to list - delegates to shared handler."""
+        return await _import_line_items_csv(request, entity_id, api.get_list, api.patch_list)
 
     @app.get("/docs/{entity_id}/print")
     async def doc_print_view(request: Request, entity_id: str):

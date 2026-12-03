@@ -82,7 +82,7 @@ async def test_line_items_csv_named_by_its_number(ui_client, monkeypatch, kind, 
     """RED before the change: same header failure on the line-items CSV export."""
     import ui.api_client as api
 
-    monkeypatch.setattr(api, "get_doc", AsyncMock(return_value={
+    monkeypatch.setattr(api, "get_doc" if kind == "docs" else "get_list", AsyncMock(return_value={
         "ref_id": ref, "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 100}]}))
     ui_client.cookies.update({"celerp_token": make_test_token(role="owner")})
     r = await ui_client.get(f"/{kind}/doc:1/items/csv")

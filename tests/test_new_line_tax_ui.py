@@ -349,12 +349,13 @@ async def test_a_line_field_edit_saves_against_the_version_it_read(ui_client):
 
 async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_read():
     """A UI route that reads a document and saves its line_items back from that read passes the
-    version it read, as the list paths do. The editor's own save forwards the version the page read
+    version it read, as the list paths do (the CSV import writes through the resource's own patch,
+    `write`). The editor's own save forwards the version the page read
     (tests/test_doc_line_save_version.py)."""
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent / "ui"
     calls = [m.group(0) for p in root.rglob("*.py")
-             for m in re.finditer(r'api\.patch_doc\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
+             for m in re.finditer(r'(?:api\.patch_doc|\bawait write)\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
     assert len(calls) == 6 and all("expected_version=" in call for call in calls), calls

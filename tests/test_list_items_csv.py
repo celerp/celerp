@@ -1,0 +1,62 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+
+"""#437: a list's line-items CSV reads (and an import writes) through the lists API. A list is
+not a document, so the documents API refuses it; the export and import of a list never touch it."""
+
+from __future__ import annotations
+
+import csv
+import io
+import os
+from unittest.mock import AsyncMock, patch
+
+os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from test_helpers import make_test_token
+from ui.api_client import APIError
+
+_LIST = {"entity_id": "list:Q-1", "ref_id": "Q-1", "list_type": "quotation", "version": 3,
+         "line_items": [{"sku": "RB-1", "description": "Ruby", "quantity": 2, "unit_price": 10.0}]}
+# What GET /docs/{id} answers for a list: the documents API reads only documents.
+_NOT_A_DOC = AsyncMock(side_effect=APIError(404, "Document not found"))
+
+
+@pytest_asyncio.fixture
+async def ui_client():
+    from ui.app import app as ui_app
+    async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui", follow_redirects=False) as c:
+        c.cookies.update({"celerp_token": make_test_token(role="owner")})
+        yield c
+
+
+@pytest.mark.asyncio
+async def test_list_csv_export_reads_the_list_and_exports_its_lines(ui_client):
+    with patch("ui.api_client.get_doc", new=_NOT_A_DOC), \
+         patch("ui.api_client.get_list", new=AsyncMock(return_value=_LIST)):
+        r = await ui_client.get("/lists/list:Q-1/items/csv")
+    assert r.status_code == 200, r.text
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert rows[1][:5] == ["RB-1", "Ruby", "2", "", "10.0"]
+    assert "Q-1_items.csv" in r.headers["content-disposition"]
+
+
+@pytest.mark.asyncio
+async def test_list_csv_import_appends_through_the_list(ui_client):
+    patch_list = AsyncMock(return_value={"event_id": "e1"})
+    with patch("ui.api_client.get_doc", new=_NOT_A_DOC), \
+         patch("ui.api_client.patch_doc", new=AsyncMock(side_effect=AssertionError("documents API"))), \
+         patch("ui.api_client.get_list", new=AsyncMock(return_value=_LIST)), \
+         patch("ui.api_client.patch_list", new=patch_list), \
+         patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": []})):
+        r = await ui_client.post("/lists/list:Q-1/items/csv",
+                                 files={"file": ("lines.csv", b"description,quantity,unit_price\nPearl,1,5\n")})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "imported": 1}
+    entity_id, fields = patch_list.await_args.args[1:3]
+    assert entity_id == "list:Q-1" and patch_list.await_args.kwargs["expected_version"] == 3
+    assert [li["description"] for li in fields["line_items"]] == ["Ruby", "Pearl"]
