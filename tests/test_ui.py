@@ -39,7 +39,7 @@ from ui.routes.inventory import _IMPORT_SPEC
 from ui.components.shell import _CLIENT_JS
 from ui.i18n import refusal_text, t
 from celerp.services.permissions import missing_permission_text
-from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background
+from test_helpers import assert_not_permitted_redirect, make_test_token, authed_cookies, settle_background, patch_item_reads
 from ui.config import API_BASE as _API_BASE
 
 
@@ -7821,7 +7821,7 @@ class TestBulkSelectionClear:
         ]
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(side_effect=items_data)),
+            patch_item_reads(AsyncMock(side_effect=items_data)),
             patch("ui.api_client.merge_items", new=AsyncMock(return_value=merge_result)),
         ):
             r = await ui_client.post(
@@ -13130,7 +13130,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13160,7 +13160,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13185,7 +13185,7 @@ class TestBulkActionsPhase6SendTo:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13205,7 +13205,7 @@ class TestBulkActionsPhase6SendTo:
         existing_doc = {"line_items": [{"description": "Old line", "quantity": 1, "unit_price": 100}]}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing_doc)),
             patch("ui.api_client.patch_doc", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
         ):
@@ -13249,7 +13249,7 @@ class TestBulkActionsPhase6SendTo:
         mock_create = AsyncMock(return_value={"id": "list:L-001"})
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.create_list", new=mock_create),
         ):
             r = await ui_client.post(
@@ -13265,7 +13265,7 @@ class TestBulkActionsPhase6SendTo:
         existing_list = {"line_items": [{"description": "Old", "quantity": 1, "unit_price": 50}], "version": 7}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PIECE_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PIECE_ITEM)),
             patch("ui.api_client.get_list", new=AsyncMock(return_value=existing_list)),
             patch("ui.api_client.patch_list", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
         ):
@@ -13429,7 +13429,7 @@ class TestReorderPurchaseLineConversion:
             return {"reorder_point": 7, "reorder_qty": 24}
 
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(side_effect=_get_item)),
+            patch_item_reads(AsyncMock(side_effect=_get_item)),
             patch("ui.api_client.get_reorder_suggestion", new=AsyncMock(side_effect=_get_sugg)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "box", "decimals": 0}])),
         ):
@@ -13650,7 +13650,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=self._VAT7)),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13681,7 +13681,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch_item_reads(AsyncMock(return_value=item)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13700,7 +13700,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._PO_ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._PO_ITEM)),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=existing)),
             patch("ui.api_client.patch_doc", new=AsyncMock(return_value={"event_id": "e1"})) as mock_patch,
@@ -13747,7 +13747,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13804,7 +13804,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13839,7 +13839,7 @@ class TestSendToPurchaseOrder:
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_document_taxes", new=AsyncMock(return_value=[])),
-            patch("ui.api_client.get_item", new=_get_item),
+            patch_item_reads(_get_item),
             patch("ui.api_client.get_units", new=AsyncMock(return_value=self._UNITS)),
             patch("ui.api_client.create_doc", new=mock_create),
         ):
@@ -13870,7 +13870,7 @@ class TestSendToExistingList:
         mock_patch = AsyncMock(return_value={"event_id": "e1"})
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value=self._ITEM)),
+            patch_item_reads(AsyncMock(return_value=self._ITEM)),
             patch("ui.api_client.get_list", new=AsyncMock(return_value=existing)),
             patch("ui.api_client.patch_list", new=mock_patch),
         ):
@@ -15723,7 +15723,7 @@ class TestPriceLists:
         item = {"entity_id": "item:1", "sku": "TEST", "name": "Widget",
                 "retail_price": 100, "wholesale_price": 65, "cost_price": 40,
                 "sell_by": "piece", "quantity": 5}
-        with patch("ui.api_client.get_item", new=AsyncMock(return_value=item)):
+        with patch_item_reads(AsyncMock(return_value=item)):
             lines = await _line_items_from_inventory("tok", ["item:1"], price_list="Wholesale")
         assert len(lines) == 1
         assert lines[0]["unit_price"] == 65.0
@@ -15735,7 +15735,7 @@ class TestPriceLists:
         from ui.routes.documents import _line_items_from_inventory
         item = {"entity_id": "item:1", "sku": "TEST", "name": "Widget",
                 "retail_price": 100, "sell_by": "piece", "quantity": 1}
-        with patch("ui.api_client.get_item", new=AsyncMock(return_value=item)):
+        with patch_item_reads(AsyncMock(return_value=item)):
             lines = await _line_items_from_inventory("tok", ["item:1"], price_list="VIP")
         assert lines[0]["unit_price"] == 0.0
 

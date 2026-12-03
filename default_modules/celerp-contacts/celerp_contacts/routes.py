@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import os
 import uuid
 from datetime import datetime, timezone
@@ -25,6 +23,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.attachments import attach_file, local_attachment_url_path, remove_attachment, storing
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
+from celerp.services.csv_export import csv_stream
 from celerp.services.peer_import import peer_batch
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.currencies import require_email, require_phone
@@ -789,14 +788,8 @@ async def export_contacts_csv(
         contacts = [c for c in contacts if ql in str(c.get("name", "")).lower() or ql in str(c.get("email", "")).lower()]
 
     _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type"]
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=_COLS, extrasaction="ignore")
-    writer.writeheader()
-    for c in contacts:
-        writer.writerow({col: c.get(col, "") for col in _COLS})
-    output.seek(0)
     return StreamingResponse(
-        iter([output.getvalue()]),
+        csv_stream(_COLS, contacts),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=contacts.csv"},
     )

@@ -1589,8 +1589,7 @@ async def _line_items_from_inventory(token: str, entity_ids: list[str], price_li
 
     line_taxes = await _new_line_taxes(token, doc_type, doc)
     line_items = []
-    for eid in entity_ids:
-        item = await api.get_item(token, eid)
+    for eid, item in zip(entity_ids, await api.get_items(token, entity_ids)):
         sku = item.get("sku", "")
         name = item.get("name", "")
         sell_by = item.get("sell_by") or "piece"
@@ -1695,8 +1694,7 @@ async def _reorder_lines_from_inventory(token: str, entity_ids: list[str], doc_t
     line_taxes = await _new_line_taxes(token, doc_type, doc)
     unit_map = build_unit_map(await api.get_units(token))
     lines, unset = [], []
-    for eid in entity_ids:
-        item = await api.get_item(token, eid)
+    for eid, item in zip(entity_ids, await api.get_items(token, entity_ids)):
         pu = item.get("purchase_unit") or item.get("sell_by") or "piece"
         decimals = unit_decimals(pu, unit_map)
         line = _reorder_po_line(item, unit_decimals=decimals)
@@ -1732,10 +1730,14 @@ async def _po_line_suggestions(token: str, doc: dict) -> dict[str, str]:
         unit_map = build_unit_map(await api.get_units(token))
     except Exception:
         unit_map = {}
+    try:
+        items = await api.get_items_metadata(token, targets)
+    except Exception:
+        return out
     for eid in targets:
+        item = items.get(eid)
         try:
-            item = await api.get_item(token, eid)
-            sugg = await api.get_reorder_suggestion(token, eid)
+            sugg = await api.get_reorder_suggestion(token, eid) if item else {}
         except Exception:
             continue
         sv = sugg.get("reorder_qty")
@@ -2239,25 +2241,21 @@ def setup_routes(app):
         line_items = doc.get("line_items") or []
         doc_ref = (doc.get("ref_id") or doc.get("doc_number") or entity_id).replace(" ", "_")
 
-        import io as _io, csv as _csv
-        buf = _io.StringIO()
-        writer = _csv.writer(buf)
-        writer.writerow(_CSV_COLUMNS)
-        for li in line_items:
-            writer.writerow([
-                li.get("sku") or "",
-                li.get("description") or li.get("name") or "",
-                li.get("quantity", 0),
-                li.get("unit") or "",
-                li.get("unit_price", 0),
-                li.get("discount_pct") or 0,
-                li.get("tax_code") or "",
-                li.get("tax_rate") or 0,
-                li.get("hs_code") or "",
-                li.get("account_code") or "",
-            ])
+        from celerp.services.csv_export import csv_line
+        rows = [{
+            "sku": li.get("sku") or "",
+            "description": li.get("description") or li.get("name") or "",
+            "quantity": li.get("quantity", 0),
+            "unit": li.get("unit") or "",
+            "unit_price": li.get("unit_price", 0),
+            "discount_pct": li.get("discount_pct") or 0,
+            "tax_code": li.get("tax_code") or "",
+            "tax_rate": li.get("tax_rate") or 0,
+            "hs_code": li.get("hs_code") or "",
+            "account_code": li.get("account_code") or "",
+        } for li in line_items]
         return _Resp(
-            content=buf.getvalue(),
+            content="".join([csv_line(_CSV_COLUMNS), *(csv_line(_CSV_COLUMNS, r) for r in rows)]),
             media_type="text/csv",
             headers={"Content-Disposition": content_disposition("attachment", f"{doc_ref}_items.csv")},
         )

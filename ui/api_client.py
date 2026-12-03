@@ -1631,6 +1631,16 @@ async def get_items_metadata(token: str, entity_ids: list[str]) -> dict[str, dic
     return merged
 
 
+async def get_items(token: str, entity_ids: list[str]) -> list[dict]:
+    """Every selected item, in the order given, read in bulk (get_items_metadata). An id that
+    is not an item raises APIError 404, as get_item does, so nothing is built from part of a
+    selection."""
+    found = await get_items_metadata(token, entity_ids)
+    if any(eid not in found for eid in entity_ids):
+        raise APIError(404, t("inventory.err_items_not_found"))
+    return [found[eid] for eid in entity_ids]
+
+
 async def get_reorder_suggestion(token: str, entity_id: str) -> dict:
     """Velocity-based reorder suggestion: {reorder_point, reorder_qty} (sell units),
     values None when there is no outbound history. Read-only display hint."""

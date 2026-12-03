@@ -3634,12 +3634,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if not target_sku_from:
             return Div(P(t("inv.target_item_selection_is_required"), cls="flash flash--warning"), id="bulk-action-result")
         # Fetch items to name the merged SKU in the post-merge filter.
-        items = []
-        for eid in entity_ids:
-            try:
-                items.append(await api.get_item(token, eid))
-            except APIError as e:
-                return Div(P(str(e.detail), cls="flash flash--error"), id="bulk-action-result")
+        try:
+            items = await api.get_items(token, entity_ids)
+        except APIError as e:
+            return Div(P(str(e.detail), cls="flash flash--error"), id="bulk-action-result")
         # Attribute conflict resolution lives entirely in the merge endpoint (schema-aware: dropdowns
         # and custom attributes collapse to the "Mixed" system value, numeric fields drop). The UI
         # must not duplicate that logic.
@@ -4237,10 +4235,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     from celerp.services.reorder import group_by_supplier
                     # A failed read reaches the outer handler before anything is created, never
                     # an item silently left out of every supplier group.
-                    items = []
-                    for eid in entity_ids:
-                        it = await api.get_item(token, eid)
-                        items.append({"entity_id": eid, "preferred_supplier": it.get("preferred_supplier")})
+                    items = [{"entity_id": eid, "preferred_supplier": it.get("preferred_supplier")}
+                             for eid, it in zip(entity_ids, await api.get_items(token, entity_ids))]
                     groups = group_by_supplier(items)
                     created: list[tuple[str, str, str]] = []
                     failed: list[str] = []

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from test_helpers import patch_item_reads
 from celerp.tax_regimes import get_regime
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
 from ui.api_client import APIError
@@ -33,7 +34,7 @@ def _taxes(country: str = "TH") -> AsyncMock:
 async def _post(ui_client, url: str, body: bytes, *, taxes: AsyncMock, create=None, doc=None, patch_doc=None):
     ui_client.cookies.update(_authed())
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
+        patch_item_reads(AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_units", new=AsyncMock(return_value=[{"name": "piece", "decimals": 0}])),
         patch("ui.api_client.get_document_taxes", new=taxes),
         patch("ui.api_client.create_doc", new=create or AsyncMock(return_value={"id": "doc:NEW-1"})),
@@ -62,7 +63,7 @@ async def test_a_new_invoice_from_items_starts_with_the_default_line_tax(ui_clie
     taxes = _taxes(country)
     create = AsyncMock(return_value={"id": "list:L-1"})
     with (
-        patch("ui.api_client.get_item", new=AsyncMock(return_value=_ITEM)),
+        patch_item_reads(AsyncMock(return_value=_ITEM)),
         patch("ui.api_client.get_document_taxes", new=taxes),
         patch("ui.api_client.create_list", new=create),
     ):
