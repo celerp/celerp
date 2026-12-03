@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy.orm.attributes import flag_modified
 
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, User
@@ -130,12 +131,19 @@ async def test_bill_parts_above_its_total_are_refused(session):
 
 @pytest.mark.asyncio
 async def test_bill_total_above_its_lines_is_refused_with_a_message(client, session):
+    """A draft bill an older version stored with a typed total of 120 over 100 of lines (this
+    version computes the total from the lines at create) is refused at Issue with a message."""
     auth = await _company(session, "USD")
     r = await client.post("/docs", headers=auth["headers"], json={
-        "doc_type": "bill", "total": 120,
+        "doc_type": "bill",
         "line_items": [{"description": "Service", "quantity": 1, "unit_price": 100, "receive_as": "expense"}],
     })
     assert r.status_code == 200, r.text
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": r.json()["id"]})
+    await session.refresh(row)
+    row.state["total"] = 120.0
+    flag_modified(row, "state")
+    await session.commit()
     r = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"])
     assert r.status_code == 422, r.text
     assert "don't add up to the total of 120.00 USD" in refusal_text(r.json()["detail"])

@@ -465,10 +465,10 @@ def figures_from_lines(*line_lists) -> bool:
 
 
 def money_from_lines(data: dict, currency: str) -> dict:
-    """A document given its lines but no total, with its money taken from those lines: each
-    line's total (its own, or quantity times unit price) and the document's subtotal,
-    discount, taxes and total (document_money). The one rule for a document created in the
-    app, a draft imported without totals and a conversion. With no lines there is nothing to work
+    """A document given its lines, with its money taken from those lines, never from a total
+    sent beside them: each line's total (its own, or quantity times unit price) and the
+    document's subtotal, discount, taxes and total (document_money). The one rule for a
+    document created in the app, a draft imported without totals and a conversion. With no lines there is nothing to work
     the money out from, so the figures given stand (figures_from_lines)."""
     if not figures_from_lines(data.get("line_items")):
         return dict(data)

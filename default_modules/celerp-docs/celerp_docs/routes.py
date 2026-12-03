@@ -2140,10 +2140,6 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
 
     # Locked, so the total checked is the one the invoice's last writer left.
     inv = await credit_note_original(session, company_id, payload.model_dump(), for_update=True)
-    if inv is not None:
-        original_total = to_float(inv.state.get("total", 0) or 0)
-        if payload.total > original_total + 1e-9:
-            raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_credit_over_invoice"))
     bill = await supplier_credit_original(session, company_id, payload.model_dump(), for_update=True)
 
     _assert_date_order(payload.model_dump(exclude_none=True))
@@ -2216,10 +2212,12 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
 
     created_currency = data.get("currency", "USD")
     refuse_finer_document_money(data, created_currency, data.get("discount_type"))
-    # Compute the money from the lines and header inputs when no total is given, by the same rule
-    # every later edit applies (header discount before tax, shipping in the total).
-    if not payload.total:
-        data.update(money_from_lines(data, created_currency))
+    # The money comes from the lines and header inputs by the same rule every later edit applies
+    # (header discount before tax, shipping in the total), never from a total sent beside them;
+    # a document with no lines keeps the figures given (money_from_lines).
+    data.update(money_from_lines(data, created_currency))
+    if inv is not None and to_decimal(data.get("total", 0) or 0) > to_decimal(inv.state.get("total", 0) or 0):
+        raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_credit_over_invoice"))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
 
     if contact is not None:

@@ -47,7 +47,7 @@ def _h(tok: str) -> dict:
 
 
 async def _doc(client, tok, **kw) -> str:
-    merged = {"doc_type": "invoice", "contact_id": "c1", "subtotal": 10, "tax": 0, "total": 10, **kw}
+    merged = {"doc_type": "invoice", "contact_id": "c1", "subtotal": 10, "tax": 0, **kw}
     # Default a single line (amount = subtotal) so the doc can be finalized; callers
     # that need an empty/custom set pass line_items explicitly.
     merged.setdefault("line_items", [{"description": "Item", "quantity": 1,
@@ -65,7 +65,7 @@ async def _doc(client, tok, **kw) -> str:
 async def test_doc_summary_invoice_branch(client):
     """GET /docs/summary with a finalized invoice hits the AR accumulator branch."""
     tok = await _reg(client, "SummaryCo")
-    inv_id = await _doc(client, tok, total=100)
+    inv_id = await _doc(client, tok, subtotal=100)
     await client.post(f"/docs/{inv_id}/send", headers=_h(tok), json={})
     await client.post(f"/docs/{inv_id}/finalize", headers=_h(tok))
     await client.post(f"/docs/{inv_id}/payment", headers=_h(tok), json={"payment_date": "2026-01-15", "amount": 40, "bank_account": "1111"})
@@ -87,7 +87,7 @@ async def test_doc_summary_invoice_branch(client):
 async def test_doc_refund_success(client):
     """POST /docs/{id}/refund with valid amount succeeds (line 422-428)."""
     tok = await _reg(client, "RefundCo")
-    inv_id = await _doc(client, tok, total=50)
+    inv_id = await _doc(client, tok, subtotal=50)
     await client.post(f"/docs/{inv_id}/send", headers=_h(tok), json={})
     await client.post(f"/docs/{inv_id}/finalize", headers=_h(tok))
     await client.post(f"/docs/{inv_id}/payment", headers=_h(tok), json={"payment_date": "2026-01-15", "amount": 30, "bank_account": "1111"})
