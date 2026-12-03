@@ -138,6 +138,33 @@ async def test_a_password_reset_voids_an_upload_ticket_given_before_it(real_clie
     assert (await _read(real_client, data, password="a-new-password-9")).status_code == 200
 
 
+@pytest.mark.parametrize("claims", [{"sub": None}, {"sub": ""}, {"snonce": None}, {"snonce": 123}, {"snonce": ["n"]}],
+                         ids=["no-sub", "empty-sub", "no-snonce", "number-snonce", "list-snonce"])
+async def test_a_signed_upload_ticket_without_its_login_or_session_is_refused(real_client, real_engine, monkeypatch,
+                                                                              tmp_path, claims):
+    """A ticket signed with the right key, version and type still names the login it was
+    given to and that login's session nonce as text; without either it is no ticket, and
+    the upload refuses it before reading the body."""
+    from jose import jwt
+
+    from celerp.config import settings
+    from celerp.services.auth import upload_ticket_claims
+
+    _local_files(monkeypatch, tmp_path)
+    _, data = await _reset_last_company(real_client, real_engine)
+    signed_in = await real_client.post(START_SIGN_IN, json={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    good = upload_ticket_claims(signed_in.json()["upload_ticket"])
+    forged = {k: v for k, v in {**good, **claims}.items() if v is not None}
+    ticket = jwt.encode(forged, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+    assert upload_ticket_claims(ticket) is None
+    assert (await real_client.get(START_SIGN_IN, headers={"X-Upload-Ticket": ticket})).status_code == 401
+    r = await real_client.post("/company-backups/start-company/read", files={"file": ("harbor.celerp-company", data)},
+                               headers={"X-Upload-Ticket": ticket})
+    assert r.status_code == 401, r.text
+    assert await count(real_engine, "companies") == 0
+
+
 async def test_a_login_that_has_a_company_is_told_to_sign_in(real_client, real_engine, monkeypatch, tmp_path):
     _local_files(monkeypatch, tmp_path)
     boss = await owner(real_engine)
