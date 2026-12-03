@@ -268,6 +268,19 @@ async def _refused(session, r, key: str) -> dict:
     return detail["params"]
 
 
+def _names_the_button(key: str, params: dict) -> None:
+    """The refusal names the memo page's Revert to Draft button as that page labels it, in
+    every language."""
+    from ui.i18n import _current_lang, available_langs, refusal_text, t
+    for lang in available_langs():
+        token = _current_lang.set(lang)
+        try:
+            text = refusal_text({"message": "", "message_key": key, "params": params})
+            assert t("doc.revert_to_draft") in text, (lang, text)
+        finally:
+            _current_lang.reset(token)
+
+
 async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, session, auth):
     """What of a lot is back is one fact, whichever credit note took it: a unit returned on
     a note raised on no invoice cannot come back again on a note raised on the invoice that
@@ -281,6 +294,7 @@ async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, 
     params = await _refused(session, await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1),
                             "documents.err_sku_quantity_cannot_come_back_credit")
     assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
+    _names_the_button("documents.err_sku_quantity_cannot_come_back_credit", params)
 
     sku = f"RTW-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 30.0)
@@ -291,6 +305,7 @@ async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, 
     params = await _refused(session, await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1),
                             "documents.err_return_over_sold")
     assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
+    _names_the_button("documents.err_return_over_sold", params)
     await assert_settled(client, session, auth)
 
 
@@ -326,9 +341,7 @@ async def test_a_line_with_nothing_to_return_names_the_step_on_the_memo(client, 
     for qty in (0, -1):
         params = await _refused(session, await _return(client, auth, cn, sku, qty), "documents.err_return_line_quantity")
         assert params["sku"] == sku and float(params["quantity"]) == qty, params
-    r = await _return(client, auth, cn, sku, 0)
-    assert "Revert to Draft" in str(r.json()["detail"]), r.text
-    await session.rollback()
+        _names_the_button("documents.err_return_line_quantity", params)
     assert float((await _state(session, auth, lot))["quantity"]) == 2.0
     await assert_settled(client, session, auth)
 

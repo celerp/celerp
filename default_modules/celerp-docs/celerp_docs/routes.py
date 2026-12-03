@@ -13192,7 +13192,8 @@ async def receive_return(
         if it.quantity <= 0:
             # The quantity comes from the memo's line, so the way out is on the memo.
             raise HTTPException(status_code=422, detail=t(
-                "documents.err_return_line_quantity", sku=it.sku, quantity=plain_number(it.quantity)))
+                "documents.err_return_line_quantity", sku=it.sku, quantity=plain_number(it.quantity),
+                button=t("doc.revert_to_draft")))
         sell_by = sell_by_map.get(it.sku or "") or cn_line_sell_by.get(it.sku or "") or None
         validate_line_quantity(it.quantity, sell_by, unit_map, label=it.sku)
 
@@ -13239,7 +13240,8 @@ async def receive_return(
         back = await returned_from(session, company_id, sorted(shipped))
         parts, over = _returned_parts(payload.items, shipped, back)
         if over:
-            raise HTTPException(status_code=422, detail=t("documents.err_sku_quantity_cannot_come_back_credit", **over))
+            raise HTTPException(status_code=422, detail=t("documents.err_sku_quantity_cannot_come_back_credit", **over,
+                                                             button=t("doc.revert_to_draft")))
     else:
         # No invoice to read what shipped from: the goods come back from the sold lots, and
         # an item with no sold lot to come back from has no known origin.
@@ -13250,7 +13252,8 @@ async def receive_return(
         back = await returned_from(session, company_id, sorted(sold))
         parts, over = _returned_parts(payload.items, sold, back)
         if over:
-            raise HTTPException(status_code=422, detail=t("documents.err_return_over_sold", **over))
+            raise HTTPException(status_code=422, detail=t("documents.err_return_over_sold", **over,
+                                                             button=t("doc.revert_to_draft")))
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
