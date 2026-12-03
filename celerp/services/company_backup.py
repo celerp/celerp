@@ -1788,7 +1788,7 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
     # Taken outside the savepoint, so the replay's rollback keeps the lock.
     await lock_company(session, company_id)
     if rebuild:
-        await ProjectionEngine.rebuild(session, company_id)
+        await ProjectionEngine.rebuild(session, company_id, keep_booked=True)
         await session.flush()
         return
     savepoint = await session.begin_nested()

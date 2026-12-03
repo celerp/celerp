@@ -1,0 +1,928 @@
+{
+ "companies": {
+  "booked": {
+   "accounts": [
+    {
+     "account_type": "asset",
+     "code": "1000",
+     "name": "Assets",
+     "parent_code": null
+    },
+    {
+     "account_type": "asset",
+     "code": "1100",
+     "name": "Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1110",
+     "name": "Cash and Cash Equivalents",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1120",
+     "name": "Accounts Receivable",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130",
+     "name": "Inventory",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-P",
+     "name": "Inventory - Purchased",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-OB",
+     "name": "Inventory - Opening Balance",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-FRT",
+     "name": "Inventory - Freight Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-INS",
+     "name": "Inventory - Insurance Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-DTY",
+     "name": "Inventory - Import Duty Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-IVT",
+     "name": "Inventory - Non-Recoverable Import VAT Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-WIP",
+     "name": "Inventory - Work in Progress",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1140",
+     "name": "Prepaid Expenses",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1150",
+     "name": "VAT Receivable (Input VAT)",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1170",
+     "name": "Disputed Payments",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1200",
+     "name": "Non-Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1210",
+     "name": "Property, Plant and Equipment",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1220",
+     "name": "Accumulated Depreciation",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1230",
+     "name": "Intangible Assets",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1240",
+     "name": "Assets Under Construction",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "liability",
+     "code": "2000",
+     "name": "Liabilities",
+     "parent_code": null
+    },
+    {
+     "account_type": "liability",
+     "code": "2100",
+     "name": "Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2110",
+     "name": "Accounts Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2115",
+     "name": "Consignor Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2120",
+     "name": "VAT Payable (Output VAT)",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2130",
+     "name": "Withholding Tax Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2140",
+     "name": "Accrued Expenses",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2150",
+     "name": "Social Security Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2160",
+     "name": "Deferred Revenue",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2200",
+     "name": "Non-Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2210",
+     "name": "Long-term Loans",
+     "parent_code": "2200"
+    },
+    {
+     "account_type": "equity",
+     "code": "3000",
+     "name": "Equity",
+     "parent_code": null
+    },
+    {
+     "account_type": "equity",
+     "code": "3100",
+     "name": "Registered Capital",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3200",
+     "name": "Retained Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3300",
+     "name": "Current Year Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3400",
+     "name": "Revaluation Surplus",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4000",
+     "name": "Revenue",
+     "parent_code": null
+    },
+    {
+     "account_type": "revenue",
+     "code": "4100",
+     "name": "Sales Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4200",
+     "name": "Service Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4300",
+     "name": "Other Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4400",
+     "name": "Interest Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5000",
+     "name": "Cost of Goods Sold",
+     "parent_code": null
+    },
+    {
+     "account_type": "cogs",
+     "code": "5100",
+     "name": "Cost of Goods Sold",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5200",
+     "name": "Direct Labor",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5300",
+     "name": "Manufacturing Overhead",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6000",
+     "name": "Operating Expenses",
+     "parent_code": null
+    },
+    {
+     "account_type": "expense",
+     "code": "6100",
+     "name": "Salaries and Wages",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6200",
+     "name": "Rent",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6300",
+     "name": "Utilities",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6400",
+     "name": "Depreciation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6410",
+     "name": "Impairment of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6500",
+     "name": "Professional Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6600",
+     "name": "Marketing and Advertising",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6700",
+     "name": "Insurance",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6800",
+     "name": "Office Supplies",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6900",
+     "name": "Travel and Transportation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6940",
+     "name": "Online Payment Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6945",
+     "name": "Payment Dispute Losses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6950",
+     "name": "Miscellaneous Expenses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6960",
+     "name": "Foreign Exchange Difference",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6970",
+     "name": "Inventory Shrinkage & Write-offs",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6980",
+     "name": "Gain or Loss on Disposal of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1111",
+     "name": "Default Bank Account (Checking)",
+     "parent_code": "1110"
+    }
+   ],
+   "company": {
+    "name": "CostCo",
+    "settings": {
+     "currency": "USD",
+     "inventory_origin_schema": 1,
+     "posting_role_scopes": {
+      "accumulated_depreciation": [
+       "1220"
+      ],
+      "asset_disposal_clearing": [
+       "1160"
+      ],
+      "assets_under_construction": [
+       "1240"
+      ],
+      "cash_and_equivalents": [
+       "1110"
+      ],
+      "cogs": [
+       "5100"
+      ],
+      "consignor_payable": [
+       "2115"
+      ],
+      "default_deposit": [
+       "1111"
+      ],
+      "deferred_revenue": [
+       "2160"
+      ],
+      "depreciation_expense": [
+       "6400"
+      ],
+      "disposal_gain": [
+       "6980"
+      ],
+      "disposal_loss": [
+       "6980"
+      ],
+      "disputed_payments": [
+       "1170"
+      ],
+      "fixed_assets": [
+       "1210"
+      ],
+      "fx_gain": [
+       "6960"
+      ],
+      "fx_loss": [
+       "6960"
+      ],
+      "general_expense": [
+       "6950"
+      ],
+      "impairment_loss": [
+       "6410"
+      ],
+      "intangible_assets": [
+       "1230"
+      ],
+      "inventory": [
+       "1130"
+      ],
+      "inventory_opening": [
+       "1130-OB"
+      ],
+      "inventory_purchased": [
+       "1130-P"
+      ],
+      "landed_duty": [
+       "1130-DTY"
+      ],
+      "landed_freight": [
+       "1130-FRT"
+      ],
+      "landed_import_vat": [
+       "1130-IVT"
+      ],
+      "landed_insurance": [
+       "1130-INS"
+      ],
+      "online_payment_fees": [
+       "6940"
+      ],
+      "payable": [
+       "2110"
+      ],
+      "payment_dispute_losses": [
+       "6945"
+      ],
+      "receivable": [
+       "1120"
+      ],
+      "retained_earnings": [
+       "3200"
+      ],
+      "revaluation_surplus": [
+       "3400"
+      ],
+      "sales_revenue": [
+       "4100"
+      ],
+      "stock_gain": [
+       "4300"
+      ],
+      "stock_shrinkage": [
+       "6970"
+      ],
+      "tax_input": [
+       "1150"
+      ],
+      "tax_output": [
+       "2120"
+      ],
+      "work_in_progress": [
+       "1130-WIP"
+      ]
+     },
+     "posting_roles": {
+      "accumulated_depreciation": "1220",
+      "asset_disposal_clearing": "1160",
+      "assets_under_construction": "1240",
+      "cash_and_equivalents": "1110",
+      "cogs": "5100",
+      "consignor_payable": "2115",
+      "default_deposit": "1111",
+      "deferred_revenue": "2160",
+      "depreciation_expense": "6400",
+      "disposal_gain": "6980",
+      "disposal_loss": "6980",
+      "disputed_payments": "1170",
+      "fixed_assets": "1210",
+      "fx_gain": "6960",
+      "fx_loss": "6960",
+      "general_expense": "6950",
+      "impairment_loss": "6410",
+      "intangible_assets": "1230",
+      "inventory": "1130",
+      "inventory_opening": "1130-OB",
+      "inventory_purchased": "1130-P",
+      "landed_duty": "1130-DTY",
+      "landed_freight": "1130-FRT",
+      "landed_import_vat": "1130-IVT",
+      "landed_insurance": "1130-INS",
+      "online_payment_fees": "6940",
+      "payable": "2110",
+      "payment_dispute_losses": "6945",
+      "receivable": "1120",
+      "retained_earnings": "3200",
+      "revaluation_surplus": "3400",
+      "sales_revenue": "4100",
+      "stock_gain": "4300",
+      "stock_shrinkage": "6970",
+      "tax_input": "1150",
+      "tax_output": "2120",
+      "work_in_progress": "1130-WIP"
+     },
+     "posting_roles_schema": 5,
+     "timezone": "Pacific/Kiritimati"
+    }
+   },
+   "company_id": "f3642f33-f457-444a-afbb-8ec00220b73b",
+   "items": {
+    "BIG": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+    "SMALL": "item:9b7f411f-ee7b-401d-b800-5af634915700"
+   },
+   "ledger": [
+    {
+     "actor": true,
+     "data": {
+      "allow_splitting": true,
+      "attributes": {},
+      "inventory_type": "stocked",
+      "name": "BIG",
+      "quantity": 3.0,
+      "sell_by": "piece",
+      "sku": "BIG",
+      "status": "draft",
+      "tax_codes": []
+     },
+     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_price": 100000000000000.1,
+      "price_type": "cost_price"
+     },
+     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_type": "item",
+     "event_type": "item.pricing.set",
+     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61:price:cost_price",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_status": "available",
+      "ts": "2026-12-03T11:28:24.148839+00:00"
+     },
+     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_type": "item",
+     "event_type": "item.status.set",
+     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61:make-available",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "inventory_account_code": "1130-OB"
+     },
+     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_type": "item",
+     "event_type": "item.inventory_account.recorded",
+     "idempotency_key": "lot-account:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "metadata": {
+      "recorded_by": "made available"
+     },
+     "source": "system",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 300000000000000.25
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 300000000000000.25,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "draft-stock:3:c",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "draft-stock:3:p",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "allow_splitting": true,
+      "attributes": {},
+      "inventory_type": "stocked",
+      "name": "SMALL",
+      "quantity": 3.0,
+      "sell_by": "piece",
+      "sku": "SMALL",
+      "status": "draft",
+      "tax_codes": []
+     },
+     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_price": 10.1,
+      "price_type": "cost_price"
+     },
+     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_type": "item",
+     "event_type": "item.pricing.set",
+     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc:price:cost_price",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_status": "available",
+      "ts": "2026-12-03T11:28:24.201829+00:00"
+     },
+     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_type": "item",
+     "event_type": "item.status.set",
+     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc:make-available",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "inventory_account_code": "1130-OB"
+     },
+     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_type": "item",
+     "event_type": "item.inventory_account.recorded",
+     "idempotency_key": "lot-account:item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "metadata": {
+      "recorded_by": "made available"
+     },
+     "source": "system",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 30.3
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 30.3,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "draft-stock:9:c",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "draft-stock:9:p",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T11:28:23.761357+00:00"
+    }
+   ],
+   "projections": [
+    {
+     "created_at": "2026-12-03T11:28:24.134278+00:00",
+     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "cost_base": 300000000000000.25,
+      "cost_landed": 0.0,
+      "cost_total": 300000000000000.25,
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "name": "BIG",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 3.0,
+      "sell_by": "piece",
+      "sku": "BIG",
+      "status": "available",
+      "tax_codes": []
+     },
+     "updated_at": "2026-12-03T11:28:24.160975+00:00",
+     "version": 4
+    },
+    {
+     "created_at": "2026-12-03T11:28:24.194839+00:00",
+     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "cost_base": 30.3,
+      "cost_landed": 0.0,
+      "cost_total": 30.3,
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "name": "SMALL",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 3.0,
+      "sell_by": "piece",
+      "sku": "SMALL",
+      "status": "available",
+      "tax_codes": []
+     },
+     "updated_at": "2026-12-03T11:28:24.211680+00:00",
+     "version": 10
+    },
+    {
+     "created_at": "2026-12-03T11:28:24.172163+00:00",
+     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 300000000000000.25
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 300000000000000.25,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T11:28:24.176828+00:00",
+     "version": 6
+    },
+    {
+     "created_at": "2026-12-03T11:28:24.221351+00:00",
+     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 30.3
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 30.3,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T11:28:24.225797+00:00",
+     "version": 12
+    }
+   ],
+   "runs": {},
+   "user_id": "b750be5b-4877-4699-a6fa-a3900db7e18f"
+  }
+ }
+}

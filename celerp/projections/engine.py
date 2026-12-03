@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
@@ -43,6 +43,11 @@ MERGE_EVENTS = frozenset({
 
 # The kernel's own events, applied whichever modules are loaded.
 _KERNEL_PREFIX = "sys."
+
+# Where a rebuild under older projection rules keeps the amounts a record held (rebuild
+# keep_booked): the metadata of the record's last ledger entry, which no projection handler
+# reads, so a release without this key replays that entry as it always did.
+BOOKED_KEY = "booked_values"
 
 
 def _not_found(entity_type: str) -> HTTPException:
@@ -91,6 +96,29 @@ class Transition:
 
     before: dict | None
     after: dict
+
+
+def _booked_fields() -> dict[str, tuple[str, ...]]:
+    """Entity type (a projection_handler prefix less its dot) -> the state fields its module
+    names as amounts the books carry ("booked_fields")."""
+    from celerp.modules.slots import get as get_slot
+
+    return {c["prefix"].rstrip("."): tuple(c["booked_fields"])
+            for c in get_slot("projection_handler") if c.get("booked_fields")}
+
+
+def _held(state: dict, fields) -> dict:
+    """What ``state`` holds of ``fields``; a field it lacks is None."""
+    return {f: state.get(f) for f in fields}
+
+
+def _put_booked(state: dict, booked: dict) -> None:
+    """Set the amounts ``booked`` names on ``state``; None removes the field."""
+    for field, value in booked.items():
+        if value is None:
+            state.pop(field, None)
+        else:
+            state[field] = value
 
 
 def _merge(state: dict, _event_type: str, data: dict) -> dict:
@@ -157,8 +185,12 @@ class ProjectionEngine:
     def replay(state: dict, entry: LedgerEntry) -> dict:
         """The state after ``entry``: a document or List line stored without a line id gets
         the id derived from its record id and position, and the record's numbers are stored
-        stripped (strip_numbers), so every build of the state agrees."""
+        stripped (strip_numbers), so every build of the state agrees. An entry that keeps the
+        amounts its record held (BOOKED_KEY) leaves them as they were booked."""
         next_state = ProjectionEngine._apply(state, entry.event_type, entry.data)
+        booked = (getattr(entry, "metadata_", None) or {}).get(BOOKED_KEY)
+        if booked is not None:
+            _put_booked(next_state, booked)
         if entry.entity_type in ("doc", "list"):
             # Imported here: document_lines imports lot_origin, which imports this module.
             from celerp.services.document_lines import fill_line_ids
@@ -307,12 +339,17 @@ class ProjectionEngine:
         return Transition(before=before, after=fields["state"])
 
     @staticmethod
-    async def rebuild(session, company_id=None) -> None:
+    async def rebuild(session, company_id=None, *, keep_booked: bool = False) -> None:
         """Replace the projections with a replay of the ledger. Refused, before anything is
         deleted, when the ledger holds events of a module that is not enabled: replaying
         without its handler would rebuild those records wrong (UnhandledEventsError).
         A replay runs under the lock of every company it replays, which the owning operation
-        takes first, so no write lands mid-replay and is lost."""
+        takes first, so no write lands mid-replay and is lost.
+
+        ``keep_booked``: the records were built by older projection rules, whose amounts the
+        journal was booked from. The amount the ledger booked is the one authority for a
+        historical event's value, so a replay never re-derives it with this build's
+        arithmetic: each record keeps what it held (_keep_booked)."""
         from celerp.models.company import Company
         from celerp.services.company_lock import holds_company_lock
         companies = [company_id] if company_id is not None else \
@@ -322,6 +359,12 @@ class ProjectionEngine:
         unknown = await ProjectionEngine.unreplayable(session, company_id)
         if unknown:
             raise UnhandledEventsError(unknown)
+        fields = _booked_fields() if keep_booked else {}
+        held = {(r.company_id, r.entity_id): _held(r.state or {}, fields[r.entity_type])
+                for r in (await session.execute(
+                    select(Projection.company_id, Projection.entity_id, Projection.entity_type, Projection.state)
+                    .where(Projection.company_id.in_(companies), Projection.entity_type.in_(fields)))).all()
+                } if fields else {}
         # One delete per company, in id order, so each names the company whose rows it takes.
         for company in sorted(companies, key=str):
             await session.execute(delete(Projection).where(Projection.company_id == company))
@@ -338,3 +381,25 @@ class ProjectionEngine:
                 await ProjectionEngine._write(session, entry, projection)
             if done % 1000 == 0 or done == total:
                 log.info("Rebuilding records: %d of %d ledger entries", done, total)
+        if held:
+            await ProjectionEngine._keep_booked(session, held, {(e.company_id, e.entity_id): e for e in entries})
+
+    @staticmethod
+    async def _keep_booked(session, held: dict, last: dict) -> None:
+        """Give each replayed record back the amounts it held before the replay, where they
+        differ, and keep them on its last ledger entry (BOOKED_KEY) so every later replay, a
+        restore of a backup included, gives the same record. A rerun finds nothing to keep."""
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id.in_({c for c, _ in held}), Projection.entity_id.in_({e for _, e in held})))).scalars()
+        for row in rows:
+            key = (row.company_id, row.entity_id)
+            if key not in held or key not in last:
+                continue
+            booked, entry = held[key], last[key]
+            if _held(row.state or {}, booked) == booked:
+                continue
+            entry.metadata_ = {**(entry.metadata_ or {}), BOOKED_KEY: booked}
+            state = dict(row.state or {})
+            _put_booked(state, booked)
+            row.state = state
+        await session.flush()

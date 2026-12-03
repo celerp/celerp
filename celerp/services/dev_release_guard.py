@@ -10,6 +10,10 @@ runs in the lifespan, not the CLI, because rebuild needs every projection handle
 (kernel `sys.*` + each loaded module) registered, which only happens here, and
 it runs before the modules' start hooks, which read the projections.
 
+The stored projections were built by the older rules the journal was booked from,
+so the rebuild keeps the amounts they hold (`keep_booked`): an upgrade never
+changes a value the books carry.
+
 Gated by the `projection_version` and `projection_semantics` markers so it runs
 once per change. Before
 rebuilding it pre-checks that this build can replay every `event_type` in the
@@ -36,7 +40,7 @@ log = logging.getLogger(__name__)
 # state from the same ledger events, so every installation that upgrades past the
 # change rebuilds its projections once. Independent of the app version: a release
 # that changes no handler leaves it alone and its upgrade skips the rebuild.
-PROJECTION_SEMANTICS = 3
+PROJECTION_SEMANTICS = 4
 PROJECTION_SEMANTICS_KEY = "projection_semantics"
 
 
@@ -103,7 +107,7 @@ async def run_upgrade_guard(session: "AsyncSession") -> dict:
         from celerp.services.company_lock import lock_company
 
         await lock_company(session, *(await session.execute(select(Company.id))).scalars().all())
-        await ProjectionEngine.rebuild(session)
+        await ProjectionEngine.rebuild(session, keep_booked=True)
         rebuilt = True
         log.info("Upgrade guard: rebuilt projections (from %s, semantics %s) for version %s, semantics %s",
                  marker, semantics, __version__, PROJECTION_SEMANTICS)
