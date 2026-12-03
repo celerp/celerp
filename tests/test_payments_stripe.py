@@ -989,9 +989,11 @@ async def test_unmatched_payments_are_listed_newest_first(client, session):
     assert r.status_code == 200
     assert r.json() == {"items": [
         {"reference": "pi_new", "amount": 5000, "currency": "JPY", "company_id": "c-new", "company_name": None,
-         "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None},
+         "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None,
+         "paid_on_set_by_person": False, "action": "set_paid_date"},
         {"reference": "pi_old", "amount": 1070.0, "currency": "USD", "company_id": "c-old", "company_name": None,
-         "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25"},
+         "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25",
+         "paid_on_set_by_person": False, "action": None},
     ], "refunds": []}
 
 
