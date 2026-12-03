@@ -153,6 +153,8 @@ async def test_every_stored_refusal_reads_back_as_its_reason_and_next_step(case,
             "batch": None, "links": [], "invoices": [], "error": json.loads(json.dumps({"detail": stored}))}, "th")),
     }
     assert sentence and sentence != generic
+    # Kept as the keyed refusal itself, so a reader never has to guess it from a bare reason code.
+    assert isinstance(stored, dict) and stored.get("message_key"), stored
     for where, text in shown.items():
         assert sentence in text, (where, text)
         assert "message_key" not in text and generic not in text, (where, text)

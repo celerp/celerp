@@ -44,7 +44,7 @@ class FirstSyncPreview:
     start_notice: str = ""  # why the first day is later than the day picked, when it is
     stock_changes: int = 0  # matches whose store stock becomes Celerp's
     # What the directions read, walked over entity_flows: the lists above the first sync
-    # fills (in that order), and each record that is on whose syncs no list counts before
+    # fills (in that order), and each record that is on whose imports no list counts before
     # they run. Both empty: the directions read nothing.
     tables: tuple[str, ...] = ()
     uncounted: tuple[str, ...] = ()
@@ -207,7 +207,9 @@ async def build_preview(
         preview.new_created = "products" in syncs
     tables |= {name for sync in syncs for name in _SYNC_LISTS.get(sync, ())}
     preview.tables = tuple(name for name in _LISTS if name in tables)
-    preview.uncounted = tuple(key for key, each in runs.items()
+    # Only an import is bounded by the day above; a flow that only sends to the platform is not uncounted.
+    pulled = {key: [sync for sync in each if sync in connector.entity_flows[key].inbound] for key, each in runs.items()}
+    preview.uncounted = tuple(key for key, each in pulled.items()
                               if each and not any(sync in _SYNC_LISTS for sync in each))
 
     if "orders" in syncs:

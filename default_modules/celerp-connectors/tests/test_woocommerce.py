@@ -906,6 +906,36 @@ async def test_preview_writes_nothing(woo, connector_session):
     assert [p["sku"] for p in preview.new] == ["NEW-1"]
     assert [p["name"] for p in preview.no_sku] == ["Untitled"]
     assert [p["sku"] for p in preview.to_publish] == ["ONLY-1"]
+    assert preview.new_created is True  # products come in, so the new ones are created
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_preview_counts_as_uncounted_only_imports_and_creates_new_products_only_when_they_come_in(
+        woo, connector_session, monkeypatch):
+    """A record that only sends to the store is not an import the day bounds, so the
+    preview never calls it uncounted; a record that imports with no list is. New store
+    products are created only when products come in."""
+    from celerp.connectors.base import EntityFlow
+    from celerp.connectors.first_sync import build_preview
+
+    session = connector_session
+    cid = await seed_company(session, "PreviewUncounted")
+    await connect(session, cid, "woocommerce", _WIDEST)
+    ctx = ConnectorContext(company_id=str(cid), access_token="ck:cs", store_handle="https://store.example.com")
+    _store_with_catalog_and_orders()
+    start = datetime(2026, 9, 1, tzinfo=timezone.utc)
+
+    preview = await build_preview(woo, ctx, _WIDEST, start.date(), start, config_id=1)
+    assert preview.uncounted == ()  # stock only goes out
+
+    out_only = {**_WIDEST, "products": "outbound"}
+    preview = await build_preview(woo, ctx, out_only, start.date(), start, config_id=1)
+    assert preview.new_created is False and preview.uncounted == ()
+
+    monkeypatch.setattr(woo, "entity_flows", {**woo.entity_flows, "customers": EntityFlow(inbound=("contacts",))})
+    preview = await build_preview(woo, ctx, {**_WIDEST, "customers": "inbound"}, start.date(), start, config_id=1)
+    assert preview.uncounted == ("customers",)
 
 
 @pytest.mark.asyncio
