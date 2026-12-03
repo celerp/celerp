@@ -173,7 +173,7 @@ def test_doc_lines_headers_align_over_their_column_and_qty_inputs_uniform(page, 
     quantity input is the same width on every row (the unit slot is reserved even when a row has
     no unit)."""
     g = api.post("/items", json={"status": "available", "sku": "HQ-G", "name": "Gold", "quantity": 10, "sell_by": "carat",
-                                 "weight": 2, "weight_unit": "carat"}).json()["id"]
+                                 "weight": 10, "weight_unit": "carat"}).json()["id"]
     r = api.post("/docs", json={"doc_type": "invoice", "status": "draft", "line_items": [
         {"sku": "HQ-G", "entity_id": g, "name": "Gold", "quantity": 2, "unit_price": 500, "line_total": 1000},
         {"name": "Plain", "quantity": 1, "unit_price": 120, "line_total": 120}], "total": 1120})

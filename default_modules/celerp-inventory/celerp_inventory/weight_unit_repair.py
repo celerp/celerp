@@ -34,6 +34,13 @@ log = logging.getLogger(__name__)
 
 WEIGHT_UNIT_REPAIR_KEY = "weight_unit_repair"
 _NOTICE = "notice.weight_unit_repair"
+# Each sentence of the notice, by what it reports and whether it counts one item or many.
+_PARTS = {
+    ("corrected", "one"): "notice.weight_unit_repair.corrected_one",
+    ("corrected", "many"): "notice.weight_unit_repair.corrected_many",
+    ("skipped", "one"): "notice.weight_unit_repair.skipped_one",
+    ("skipped", "many"): "notice.weight_unit_repair.skipped_many",
+}
 
 
 def _stale_fields(state: dict, unit_map: dict) -> dict:
@@ -112,7 +119,7 @@ async def _notify(session: AsyncSession, company_id, corrected: int, skipped: li
     from ui.i18n import t
 
     def part(key: str, count: int, **params) -> dict:
-        return catalog_refusal(f"{_NOTICE}.{key}_{'one' if count == 1 else 'many'}", count=count, **params)
+        return catalog_refusal(_PARTS[key, "one" if count == 1 else "many"], count=count, **params)
 
     parts = ([part("corrected", corrected)] if corrected else []) + \
             ([part("skipped", len(skipped), items=", ".join(skipped))] if skipped else [])
