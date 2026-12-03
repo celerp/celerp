@@ -1726,7 +1726,8 @@ async def patch_column_prefs(
         else:
             raise refused(422, "settings.err_column_table_unknown", table=table)
     if len(mine) > MAX_COLUMN_TABLES:
-        raise refused(422, "settings.err_column_tables_full", limit=MAX_COLUMN_TABLES)
+        raise refused(422, "settings.err_column_tables_full", limit=MAX_COLUMN_TABLES,
+                      button=catalog_refusal("btn.reset_columns"))
     every_user[str(user.id)] = mine
     settings["column_prefs"] = every_user
     company.settings = settings

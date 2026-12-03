@@ -377,8 +377,24 @@ async def test_a_table_with_no_column_setup_is_refused_by_name(client, table):
     assert (await client.get("/companies/me/column-prefs", headers=headers)).json() == {}
 
 
+def _names_reset_columns(detail: dict, monkeypatch) -> None:
+    """The refusal names the list's Reset columns button as the list labels it, in every
+    language, and follows the button when its label changes."""
+    import ui.i18n as i18n
+    from ui.i18n import _current_lang, available_langs, refusal_text
+    load = i18n._cached_load
+    monkeypatch.setattr(i18n, "_cached_load", lambda lang: {**load(lang), "btn.reset_columns": f"Relabelled {lang}"})
+    for lang in available_langs():
+        token = _current_lang.set(lang)
+        try:
+            text = refusal_text(detail)
+            assert f"Relabelled {lang}" in text and "{" not in text, (lang, text)
+        finally:
+            _current_lang.reset(token)
+
+
 @pytest.mark.asyncio
-async def test_one_user_stores_a_bounded_number_of_tables(client):
+async def test_one_user_stores_a_bounded_number_of_tables(client, monkeypatch):
     """Each save stays under the per-call limit, yet the tables one user keeps never pass the
     bound: the save that would pass it is refused whole, and forgetting a table makes room."""
     from celerp.routers.companies import MAX_COLUMN_TABLES
@@ -390,7 +406,9 @@ async def test_one_user_stores_a_bounded_number_of_tables(client):
     assert r.status_code == 200, r.text
     r = await client.patch("/companies/me/column-prefs", headers=headers, json={"prefs": {names[-1]: {"order": ["sku"]}}})
     assert r.status_code == 422, r.text
-    assert r.json()["detail"]["message"] == t("settings.err_column_tables_full", limit=MAX_COLUMN_TABLES)
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "settings.err_column_tables_full", detail
+    _names_reset_columns(detail, monkeypatch)
     assert len((await client.get("/companies/me/column-prefs", headers=headers)).json()) == MAX_COLUMN_TABLES
     # a table already kept still saves, and forgetting one makes room for the next
     assert (await client.patch("/companies/me/column-prefs", headers=headers,
