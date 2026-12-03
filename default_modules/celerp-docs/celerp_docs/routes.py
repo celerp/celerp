@@ -12985,7 +12985,7 @@ class ReceiveReturnPayload(BaseModel):
     idempotency_key: str | None = None
 
 
-def _returned_lot_origin(ref: dict, quantity: float) -> dict:
+def _returned_lot_origin(ref: dict, cost: Decimal) -> dict:
     """What a lot a customer returned keeps of the sold lot it came back from: the sold lot
     itself (``returned_from``, so the goods trace back to the receipt that brought them in),
     and the inventory account its value goes back to, or for consigned goods the consignment
@@ -12993,20 +12993,23 @@ def _returned_lot_origin(ref: dict, quantity: float) -> dict:
     came_from = {"returned_from": ref["id"]} if ref.get("id") else {}
     if not is_consigned(ref):
         return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
-                                if _returned_cost(ref, quantity) > 0 else {})}
+                                if cost > 0 else {})}
     return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _returned_cost(lot: dict, quantity: float) -> Decimal:
-    """What ``quantity`` units of a sold lot cost as they shipped (auto_je.lot_cost_of_sale),
-    exact: the absolute cost a return of them comes back at, all that the sale relieved when
-    they are all of it, never what its stock left behind costs now."""
+def _returned_cost(lot: dict, back: tuple[float, Decimal], quantity: float, currency: str) -> Decimal:
+    """What ``quantity`` units of a sold lot bring back when ``back`` (units, cost) of it are
+    back in stock already: the share of what the sale relieved (auto_je.lot_cost_of_sale) that
+    all of them take (received_share) less what those before them came back at. Returns in
+    parts so add up to that cost exactly, the last part takes what rounding left, and an
+    undone return in between changes nothing; never what its stock left behind costs now."""
     from celerp.services import auto_je
 
     sold = to_decimal(lot.get("quantity"))
     if sold > 0:
-        return auto_je.lot_cost_of_sale(lot) * to_decimal(quantity) / sold
+        units, cost = back
+        return received_share(auto_je.lot_cost_of_sale(lot), 0, units + quantity, sold, currency) - cost
     return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
@@ -13171,7 +13174,13 @@ async def receive_return(
     _return_barcodes = await allocate_internal_codes(session, company_id, len(parts))
 
     # --- Create returned inventory items ---
+    from celerp.services.fulfill import returned_from
+
     now = datetime.now(timezone.utc).isoformat()
+    currency = await auto_je.company_currency(session, company_id)
+    # What of each sold lot is back already (units, cost), read from the books, so each part
+    # takes its turn.
+    back = await returned_from(session, company_id, sorted({ref["id"] for _, ref, _ in parts if ref.get("id")}))
     lot_costs: dict[str, Decimal] = {}
     received_items = []
 
@@ -13203,12 +13212,15 @@ async def receive_return(
                 detail=t("documents.err_return_origin_unknown", sku=it.sku),
             )
 
+        before = back.get(ref.get("id"), (0.0, Decimal(0)))
+        cost = _returned_cost(ref, before, quantity, currency)
+        back[ref.get("id")] = (before[0] + quantity, before[1] + to_decimal(round_basis(cost)))
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
             "quantity": quantity,
             "sell_by": resolved_sell_by,
-            "cost_total": round_basis(_returned_cost(ref, quantity)),
+            "cost_total": round_basis(cost),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
             **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
             "unit_price": to_float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
@@ -13222,7 +13234,7 @@ async def receive_return(
             "description": ref.get("description") or li_fallback.get("description") or "",
             # Returned goods go back onto the account the sold lot was valued in, and
             # consigned goods go back on consignment, owed to no one again.
-            **(_returned_lot_origin(ref, quantity) if ref else {}),
+            **(_returned_lot_origin(ref, cost) if ref else {}),
             "category": ref.get("category") or li_fallback.get("category") or "",
             "attributes": ref.get("attributes") or li_fallback.get("attributes") or {},
             **extra_prices,
@@ -13267,7 +13279,7 @@ async def receive_return(
         })
 
     result = {"received_items": received_items, "total_cogs_reversed": money_text(
-        money_total(lot_costs.values()), await auto_je.company_currency(session, company_id))}
+        money_total(lot_costs.values()), currency)}
     await emit_event(
         session,
         company_id=company_id,

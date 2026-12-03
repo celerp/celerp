@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import uuid as _uuid
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
+from celerp.services.money import to_decimal
 from celerp.services.units import is_non_stock_line
 
 
@@ -45,6 +47,36 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
     out: dict[str, list[tuple[str | None, str, float]]] = {}
     for lot, (doc_id, sku, qty) in back.items():
         out.setdefault(doc_id, []).append((sold_from.get(lot), sku, qty))
+    return out
+
+
+async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[float, Decimal]]:
+    """Per sold lot, how many of its units are back in stock on credit notes now and the cost
+    they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
+    note still holds (an undone return no longer counts), at the cost_total it was made with."""
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
+
+    if not lot_ids:
+        return {}
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
+        LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(lot_ids),
+    ))).scalars().all()
+    sold_from = {e.entity_id: e.metadata_[VALUED_FROM_KEY] for e in made}
+    cost = {e.entity_id: to_decimal((e.data or {}).get("cost_total") or 0) for e in made}
+    notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
+    if not notes:
+        return {}
+    out: dict[str, tuple[float, Decimal]] = {}
+    for n in (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "doc", Projection.entity_id.in_(list(notes)),
+    ))).scalars().all():
+        for r in (n.state or {}).get("return_received_items") or []:
+            if (lot := sold_from.get(r.get("item_id"))) is not None:
+                units, value = out.get(lot, (0.0, Decimal(0)))
+                out[lot] = (units + float(r.get("quantity") or 0), value + cost[r["item_id"]])
     return out
 
 

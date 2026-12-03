@@ -156,6 +156,7 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
+    ("default_modules/celerp-docs/celerp_docs/routes.py", "_returned_cost"): "a sale's cost over the returns that bring it back",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",
@@ -337,9 +338,11 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
     if currency:
         extra.update(currency=currency, conversion_rate=rate)
     rate = rate or 1.0
+    # Prices in the bill's own smallest unit: yen have no decimal places.
+    unit = 100 if currency == "JPY" else 1
     docs, lots = [], []
-    for i, (q, p, s) in enumerate([(13, 0.37, 1.01), (7, 3.33, 11.11), (11, 1.07, 0.97), (9, 2.21, 0.13),
-                                   (17, 0.19, 3.07)]):
+    for i, (q, p, s) in enumerate([(13, 37, 101), (7, 333, 1111), (11, 107, 97), (9, 221, 13), (17, 19, 307)]):
+        p, s = p * unit / 100, s * unit / 100
         doc, [lot] = await _received(client, session, auth, [_goods(p, q)], from_order=bool(i % 2),
                                      shipping=s, **extra)
         docs.append(doc)
@@ -380,8 +383,9 @@ async def test_accounts_payable_follows_what_is_owed_through_many_partial_return
 @pytest.mark.parametrize("currency, rate", [("EUR", 36.123457), ("JPY", 0.0067)], ids=["EUR", "JPY"])
 async def test_returning_a_bill_one_unit_at_a_time_ends_exactly(client, session, auth, currency, rate):
     await _seed(session, auth)
-    doc, [lot] = await _received(client, session, auth, [_goods(0.37, 13)], from_order=False, shipping=1.01,
-                                 currency=currency, conversion_rate=rate, **_VAT)
+    unit = 100 if currency == "JPY" else 1  # yen have no decimal places
+    doc, [lot] = await _received(client, session, auth, [_goods(0.37 * unit, 13)], from_order=False,
+                                 shipping=1.01 * unit, currency=currency, conversion_rate=rate, **_VAT)
     for i in range(13):
         r = await _return(client, auth, doc, lot, 1)
         assert r.status_code == 200, r.text

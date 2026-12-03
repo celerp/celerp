@@ -1,0 +1,171 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Every part-of-a-whole money split telescopes: whatever the partition of a quantity, the
+parts of an amount add up to the whole exactly, and taking every part back restores it
+exactly, on the stored lots and in the journal. One oracle drives each split through its real
+door (a customer return, a receipt of a bill's landed cost, a return to the supplier, a quantity
+cut and its restore) over fixed and seeded random partitions in currencies of 0, 2 and 3
+decimal places."""
+from __future__ import annotations
+
+import random
+import uuid
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from test_bill_money_to_the_cent import _goods, _sell
+from test_cost_restatement import _item, _state
+from test_money_stock_and_contact_invariants import _auth_company
+from test_receipt_accounting import _doc, _finalize, _receive, _return
+
+# A whole that no partition below divides evenly, in each currency's own places.
+_WHOLE = {"USD": "100.00", "JPY": "1000", "VND": "1000000", "KWD": "10.001"}
+_PRICE = {"USD": "10.01", "JPY": "1001", "VND": "100001", "KWD": "1.001"}
+_FIXED = [(1, 1, 1), (2, 1), (1, 2), (1, 1, 1, 1, 1), (2, 2, 3)]
+
+
+def _partitions(seed: str) -> list[tuple[int, ...]]:
+    rng, parts, left = random.Random(seed), [], 7
+    while left:
+        parts.append(take := rng.randint(1, left))
+        left -= take
+    return [*_FIXED, tuple(parts)]
+
+
+def _d(v) -> Decimal:
+    return Decimal(str(v or 0))
+
+
+async def _net(session, company_id, *accounts: str) -> dict[str, Decimal]:
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry"))).scalars().all()
+    out = dict.fromkeys(accounts, Decimal(0))
+    for p in rows:
+        if p.state.get("status") == "posted":
+            for e in p.state.get("entries", []):
+                if e.get("account") in out:
+                    out[e["account"]] += _d(e.get("debit")) - _d(e.get("credit"))
+    return out
+
+
+_CURRENCIES = pytest.mark.parametrize("currency", sorted(_WHOLE))
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_a_customer_return_in_parts_puts_back_exactly_what_the_sale_relieved(client, session, currency):
+    auth = await _auth_company(session, currency)
+    whole = _d(_WHOLE[currency])
+    for parts in _partitions(f"return-{currency}"):
+        lot = await _item(client, auth, float(whole), qty=sum(parts))
+        sku = (await _state(session, auth, lot))["sku"]
+        stock = (await _net(session, auth["company_id"], "1130-OB"))["1130-OB"]
+        invoice = await _sell(client, auth, lot, sum(parts))
+        back = []
+        for qty in parts:
+            r = await client.post("/docs", headers=auth["headers"], json={
+                "doc_type": "credit_note", "original_doc_id": invoice, "total": 50 * qty, "subtotal": 50 * qty,
+                "tax": 0, "line_items": [{"name": "Lot", "sku": sku, "quantity": qty, "unit_price": 50,
+                                          "sell_by": "piece"}]})
+            assert r.status_code == 200, r.text
+            note = r.json()["id"]
+            await _finalize(client, auth, note)
+            r = await client.post(f"/docs/{note}/receive-return", headers=auth["headers"],
+                                  json={"items": [{"sku": sku, "quantity": qty, "item_id": lot}]})
+            assert r.status_code == 200, (parts, r.text)
+            back.append(r.json()["received_items"][0]["item_id"])
+        costs = [_d((await _state(session, auth, b))["cost_total"]) for b in back]
+        assert sum(costs) == whole, (currency, parts, costs)
+        books = await _net(session, auth["company_id"], "5100", "1130-OB")
+        assert books["5100"] == 0, (currency, parts, books)
+        assert books["1130-OB"] == stock, (currency, parts, books)
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_landed_cost_received_in_parts_capitalises_the_charge_and_goes_back_whole(client, session, currency):
+    auth = await _auth_company(session, currency)
+    freight, price = _d(_WHOLE[currency]), _d(_PRICE[currency])
+    for parts in _partitions(f"landed-{currency}"):
+        qty = sum(parts)
+        start = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        bill = await _doc(client, auth, "bill", [{**_goods(float(price), qty)}], shipping=float(freight))
+        await _finalize(client, auth, bill)
+        sku = (await _state(session, auth, bill))["line_items"][0]["sku"]
+        before = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        for n in parts:
+            r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads",
+                                                    "quantity_received": n})
+            assert r.status_code == 200, (parts, r.text)
+        lots = (await _state(session, auth, bill))["received_item_ids"]
+        carried = [_d((await _state(session, auth, lot))["cost_total"]) for lot in lots]
+        assert sum(carried) == freight + price * qty, (currency, parts, carried)
+        books = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        # The receipts move the freight out of clearing into stock, all of it and no more.
+        assert books["1130-FRT"] == before["1130-FRT"] - freight, (currency, parts, books)
+        assert books["1130-P"] - before["1130-P"] == freight, (currency, parts, books)
+        for lot, n in zip(lots, parts):
+            r = await _return(client, auth, bill, lot, n, key=str(uuid.uuid4()))
+            assert r.status_code == 200, (parts, r.text)
+        assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == start, (currency, parts)
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_goods_sent_back_to_the_supplier_in_parts_take_out_exactly_what_came_in(client, session, currency):
+    auth = await _auth_company(session, currency)
+    freight, price = _d(_WHOLE[currency]), _d(_PRICE[currency])
+    for parts in _partitions(f"supplier-{currency}"):
+        qty = sum(parts)
+        start = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        bill = await _doc(client, auth, "bill", [{**_goods(float(price), qty)}], shipping=float(freight))
+        await _finalize(client, auth, bill)
+        sku = (await _state(session, auth, bill))["line_items"][0]["sku"]
+        r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads",
+                                                "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        [lot] = (await _state(session, auth, bill))["received_item_ids"]
+        assert _d((await _state(session, auth, lot))["cost_total"]) == freight + price * qty, (currency, parts)
+        for n in parts:
+            r = await _return(client, auth, bill, lot, n, key=str(uuid.uuid4()))
+            assert r.status_code == 200, (parts, r.text)
+        assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == start, (currency, parts)
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_a_quantity_cut_in_parts_and_its_restore_keep_the_whole(client, session, currency):
+    auth = await _auth_company(session, currency)
+    whole = _d(_WHOLE[currency])
+    for parts in _partitions(f"cut-{currency}"):
+        qty = sum(parts)
+        lot = await _item(client, auth, float(whole), qty=qty + 1)
+        left = qty + 1
+        for n in parts:
+            left -= n
+            r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": left})
+            assert r.status_code == 200, (parts, r.text)
+        r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": qty + 1})
+        assert r.status_code == 200, (parts, r.text)
+        assert _d((await _state(session, auth, lot))["cost_total"]) == whole, (currency, parts)
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_a_lot_sold_in_parts_costs_exactly_what_it_carried(client, session, currency):
+    auth = await _auth_company(session, currency)
+    whole = _d(_WHOLE[currency])
+    for parts in _partitions(f"sale-{currency}"):
+        lot = await _item(client, auth, float(whole), qty=sum(parts))
+        stock = (await _net(session, auth["company_id"], "1130-OB"))["1130-OB"]
+        cogs = (await _net(session, auth["company_id"], "5100"))["5100"]
+        for n in parts:
+            await _sell(client, auth, lot, n)
+        books = await _net(session, auth["company_id"], "5100", "1130-OB")
+        assert books["5100"] - cogs == whole, (currency, parts, books)
+        assert books["1130-OB"] == stock - whole, (currency, parts, books)
