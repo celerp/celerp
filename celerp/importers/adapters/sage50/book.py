@@ -97,18 +97,28 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
         try:
             with zipfile.ZipFile(file) as archive:
                 infos: dict[str, zipfile.ZipInfo] = {}
-                for i in archive.infolist():  # found by name, letter case and folder aside: never two
+                repeated: set[str] = set()
+                for i in archive.infolist():  # found by name, letter case and folder aside
                     if not i.is_dir() and infos.setdefault(PurePosixPath(i.filename).name.upper(), i) is not i:
-                        raise tabular.DuplicateMember(i.filename)
-                if not all(d in infos for d in DICTIONARY):
+                        repeated.add(PurePosixPath(i.filename).name.upper())
+
+                def entry(file_name: str) -> zipfile.ZipInfo | None:
+                    """The one file of that name, or None; a name the reader uses held twice is refused,
+                    never read with one of the two dropped."""
+                    if file_name in repeated:
+                        raise tabular.DuplicateMember(file_name)
+                    return infos.get(file_name)
+
+                found = {d: entry(d) for d in DICTIONARY}
+                if not all(found.values()):
                     raise ScanError(t("migration.err_ptb_no_dictionary", name=name))
                 reader = tabular.BoundedZip(archive)
-                dictionary = reader.read_all(infos[d] for d in DICTIONARY)
-                out = {d: dictionary[infos[d].filename] for d in DICTIONARY}
+                dictionary = reader.read_all(found.values())
+                out = {d: dictionary[info.filename] for d, info in found.items()}
                 tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"])
                 located = {}
                 for table in TABLES:
-                    info = infos.get(tables[table].location.upper()) if table in tables else None
+                    info = entry(tables[table].location.upper()) if table in tables else None
                     if info is None:
                         raise ScanError(t("migration.err_ptb_page", table=table, page=0))
                     located[table] = info
@@ -116,8 +126,11 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
                 out.update((table, read[info.filename]) for table, info in located.items())
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_file_too_large")) from exc
+        except tabular.DuplicateMember as exc:
+            repeat = PurePosixPath(str(exc).replace("\\", "/")).name
+            raise ScanError(t("migration.err_ptb_repeated_file", name=name, file=repeat)) from exc
         except tabular.ZIP_ERRORS as exc:
-            raise ScanError(t("migration.err_ptb_no_dictionary", name=name)) from exc
+            raise ScanError(t("migration.err_ptb_unreadable", name=name)) from exc
     out["tables"] = tables
     return out
 

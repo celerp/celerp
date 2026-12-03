@@ -204,14 +204,14 @@ def test_express_backup_files_differing_only_by_case_refused():
 
 
 def test_express_container_files_past_the_held_limit_refused(monkeypatch):
-    """Files that each pass the ratio check but together unpack past the held limit are refused,
-    naming the file that crosses it."""
+    """Files that each pass the ratio check but together unpack past the held limit are refused as
+    too large, never as a damaged file."""
     from celerp.importers import tabular
     from celerp.importers.adapters.express import container
 
     members = build.members()
     monkeypatch.setattr(tabular, "MAX_HELD", sum(map(len, members.values())) - 1)
-    assert _refused(container.walk, build.backup()) == t("migration.err_express_entry", name=list(members)[-1])
+    assert _refused(container.walk, build.backup()) == t("migration.err_file_too_large")
 
 
 # ── DBF tables ────────────────────────────────────────────────────────────────

@@ -63,23 +63,36 @@ def _book(tmp_path, tables=None, **kwargs):
     return _read(tmp_path, build.ptb(tables, **kwargs))
 
 
-def test_ptb_files_of_one_name_in_two_folders_refused(tmp_path):
-    """The reader finds each file by its name, letter case aside, without its folder: a backup
-    holding two files of one such name is refused as a backup it cannot read, never read with
-    one of them dropped."""
+@pytest.mark.parametrize("used", [0, -1])  # the dictionary's first file, and the last table file
+def test_ptb_files_of_one_name_in_two_folders_refused_by_that_name(tmp_path, used):
+    """The reader finds each file it uses by its name, letter case aside, without its folder: a
+    backup holding two files of such a name is refused with the name repeated, never read with one
+    of them dropped, and never told it has no dictionary."""
     import io
-
-    from celerp.importers.adapters.base import ScanError
 
     data = io.BytesIO(build.ptb())
     with zipfile.ZipFile(data) as archive:
-        first = archive.infolist()[0]
-        copy = (f"Other/{first.filename.rsplit('/', 1)[-1].lower()}", archive.read(first))
+        first = archive.infolist()[used]
+        repeat = first.filename.rsplit('/', 1)[-1]
+        copy = (f"Other/{repeat.lower()}", archive.read(first))
     with zipfile.ZipFile(data, "a") as archive:
         archive.writestr(*copy)
     with pytest.raises(ScanError) as refused:
         _read(tmp_path, data.getvalue())
-    assert str(refused.value) == t("migration.err_ptb_no_dictionary", name="Books.ptb")
+    assert str(refused.value) == t("migration.err_ptb_repeated_file", name="Books.ptb", file=repeat)
+
+
+def test_ptb_unused_file_of_one_name_in_two_folders_is_read(tmp_path):
+    """A file the reader never opens may repeat its name across folders (desktop.ini in two of
+    them): the backup reads as it would without it."""
+    import io
+
+    data = io.BytesIO(build.ptb())
+    with zipfile.ZipFile(data, "a") as archive:
+        archive.writestr("Letters/desktop.ini", b"[x]")
+        archive.writestr("Other/index.ddf", b"[x]")  # INDEX.DDF: the reader never opens it
+        archive.writestr("Forms/DESKTOP.INI", b"[x]")
+    assert _read(tmp_path, data.getvalue()).accounts == _book(tmp_path).accounts
 
 
 def _adapter():
@@ -474,12 +487,33 @@ NOT_A_PTB = "This is not a Sage 50 backup (.ptb): it has no FILE.DDF"
 @pytest.mark.parametrize("data", [
     build.ptb(omit=("FILE.DDF",)),
     build.ptb(omit=("FILE.DDF", "FIELD.DDF", "INDEX.DDF")),
-    b"not a zip at all",
-], ids=["no FILE.DDF", "no dictionary", "not a zip"])
+], ids=["no FILE.DDF", "no dictionary"])
 def test_ptb_refuses_missing_ddf(tmp_path, data):
     with pytest.raises(ScanError) as refused:
         _adapter().inspect([_artifact(tmp_path, data)])
     assert NOT_A_PTB in str(refused.value)
+
+
+def _crc_damaged(member: str) -> bytes:
+    """A backup whose `member` holds one changed byte, so it fails its own check when unpacked."""
+    import io
+
+    data = bytearray(build.ptb())
+    info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo(member)
+    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    data[start + info.compress_size // 2] ^= 0xFF
+    return bytes(data)
+
+
+@pytest.mark.parametrize("data", [b"not a zip at all", "FILE.DDF", "COMPANY.DAT"],
+                         ids=["not a zip", "damaged dictionary", "damaged table file"])
+def test_ptb_unreadable_or_damaged_refused_as_such_never_as_missing_its_dictionary(tmp_path, data):
+    """A file that is no zip, or a backup one of whose files is damaged, is refused as unreadable:
+    a backup that holds FILE.DDF is never told it has none."""
+    data = data if isinstance(data, bytes) else _crc_damaged(data)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, data)
+    assert str(refused.value) == t("migration.err_ptb_unreadable", name="Books.ptb")
 
 
 def test_ptb_amounts_checked_against_the_chosen_currency(tmp_path):
