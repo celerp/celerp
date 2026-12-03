@@ -4,8 +4,9 @@
 agreement keyed by its ``stripe_subscription_id``; while Stripe bills it, its status and an
 end-of-period cancel follow Stripe, and every Stripe invoice of it is placed on the period it
 bills (anything that fits no open period waits in history review). Once Celerp takes the
-billing over (``stripe_until``), nothing of Stripe's is followed again; who bills it on which
-day is only a notice (overlap). Every agreement change goes through write_agreement."""
+billing over (billing.ownership), nothing of Stripe's is followed again; who bills it on which
+day is only a notice (overlap). A change of who bills left moving is settled from Stripe by the
+sync (takeover.settle_moving). Every agreement change goes through write_agreement."""
 from __future__ import annotations
 
 import uuid
@@ -14,7 +15,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
-from celerp_subscriptions.billing import doc_state, periods_of, write_agreement
+from celerp_subscriptions.billing import CELERP, MOVING, doc_state, ownership, periods_of, write_agreement
 from celerp_subscriptions.periods import BILLED, Schedule
 
 UNMAPPABLE = "connectors.stripe_unmappable"
@@ -140,31 +141,35 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
             tz = await company_timezone(session, cid)
             today = await company_today(session, cid)
             ends = _ends(sub, tz, today)
-            if existing is not None:
-                outcome, notice = await _follow(session, cid, existing, sub, terms, ends, today)
+            if existing is None:
+                code, lines = terms["currency"], terms["line_items"]
+                anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing date")
+                money = document_money({}, lines, code, keep_unrated_tax=True)
+                ref = await claim_number(session, company, draft_counter("subscription_invoice"))
+                contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None
+                data = {"doc_type": "subscription_invoice", "ref_id": ref, "contact_id": contact_id,
+                        "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
+                        "line_items": lines, "currency": code, **money, "amount_paid": 0.0,
+                        "amount_outstanding": to_stored_float(money["total"]), "issue_date": anchor,
+                        "start_date": anchor, "anchor_date": anchor, **terms["schedule"], "billing_timing": "advance",
+                        "generation_mode": "manual_due", "status": _status(sub), "stripe_subscription_id": sub_id}
+                actor = await _owner_actor(session, cid, "the Stripe subscription")
+                await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type="doc.created",
+                                 data=data, actor_id=actor.id, location_id=None, source="subscription",
+                                 idempotency_key=idem_key)
+                await session.flush()
+                row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
+                _, notice = await _follow(session, cid, row, sub, terms, ends, today)
+                await place_stripe_invoices(session, cid, entity_id)
                 await session.commit()
-                return outcome, notice
-            code, lines = terms["currency"], terms["line_items"]
-            anchor = _stripe_day(sub.get("billing_cycle_anchor"), tz, "billing date")
-            money = document_money({}, lines, code, keep_unrated_tax=True)
-            ref = await claim_number(session, company, draft_counter("subscription_invoice"))
-            contact = (await session.get(Projection, {"company_id": cid, "entity_id": contact_id})) if contact_id else None
-            data = {"doc_type": "subscription_invoice", "ref_id": ref, "contact_id": contact_id,
-                    "contact_name": ((contact.state or {}).get("name") if contact is not None else None) or sub_id,
-                    "line_items": lines, "currency": code, **money, "amount_paid": 0.0,
-                    "amount_outstanding": to_stored_float(money["total"]), "issue_date": anchor,
-                    "start_date": anchor, "anchor_date": anchor, **terms["schedule"], "billing_timing": "advance",
-                    "generation_mode": "manual_due", "status": _status(sub), "stripe_subscription_id": sub_id}
-            actor = await _owner_actor(session, cid, "the Stripe subscription")
-            await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type="doc.created",
-                             data=data, actor_id=actor.id, location_id=None, source="subscription",
-                             idempotency_key=idem_key)
-            await session.flush()
-            row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
-            _, notice = await _follow(session, cid, row, sub, terms, ends, today)
-            await place_stripe_invoices(session, cid, entity_id)
+                return "created", notice
+            outcome, notice = await _follow(session, cid, existing, sub, terms, ends, today)
+            moving = ownership(existing.state or {}).owner == MOVING
             await session.commit()
-            return "created", notice
+    if moving:
+        from celerp_subscriptions.takeover import settle_moving
+        await settle_moving(cid, entity_id)
+    return outcome, notice
 
 
 def overlap(until: date, ends: date | None, today: date) -> str:
@@ -183,7 +188,7 @@ def overlap(until: date, ends: date | None, today: date) -> str:
 
 
 async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> tuple[str, str | None]:
-    """The sync's notice for an agreement Celerp took over (``stripe_until``), from its overlap
+    """The sync's notice for an agreement Celerp took over (billing.ownership), from its overlap
     state, naming only steps that work in it: Keep billing in Stripe while the hand-back is
     admitted (takeover.hand_back_refusal), and the Stripe change that leaves one side billing.
     Stripe having billed past the day and stopped is recorded once as ``stripe_ended`` and said
@@ -192,7 +197,7 @@ async def _overlap_notice(session, cid, row, ends: date | None, today: date) -> 
 
     state = row.state
     label = state.get("ref_id") or row.entity_id
-    until = date.fromisoformat(str(state["stripe_until"]))
+    until = ownership(state).until
     match overlap(until, ends, today):
         case "clean":
             return "noop", None
@@ -226,11 +231,15 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
     stripe_terms), and the last period a Stripe end keeps, with a notice (a cancel inside a period
     keeps the period holding it; one at a period's end names the day nothing bills from). A
     schedule or currency Stripe changed is not followed: taking the billing over refuses it. Once
-    Celerp bills it from ``stripe_until``, only the notice of who bills it (_overlap_notice).
+    Celerp bills it (billing.ownership), only the notice of who bills it (_overlap_notice); while
+    a change of who bills is moving, nothing (its settling reads Stripe itself, settle_moving).
     Returns (outcome, notice)."""
     state = row.state or {}
     label = state.get("ref_id") or row.entity_id
-    if state.get("stripe_until"):
+    owner = ownership(state).owner
+    if owner == MOVING:
+        return "noop", None
+    if owner == CELERP:
         return await _overlap_notice(session, cid, row, ends, today)
     schedule = Schedule.from_state(state)
     last, notice = None, None

@@ -65,7 +65,7 @@ UNSET = {
     "periods": {}, "consents": {}, "history_review": [], "history_set_aside": [], "billing_failure": None,
     "released_bills": {}, "resume_restarts": False, "recognize_over_service_period": False,
     "kind": "subscription", "beneficiary_contact_id": None, "grace_days": 0, "amendments": [],
-    "stripe_subscription_id": None, "stripe_until": None, "stripe_ended": None, "billing_owner_change": None,
+    "stripe_subscription_id": None, "billing_owner": None, "stripe_ended": None,
 }
 
 
@@ -124,8 +124,6 @@ TERMS = {
     "billing_timing": Term("choice", "subscriptions.err_schedule_timing", choices=TIMINGS),
     "term_start": Term("date", "subscriptions.err_schedule_date"),
     "term_end": Term("date", "subscriptions.err_schedule_date"),
-    # The day Celerp takes billing over from Stripe: periods starting before it are Stripe's.
-    "stripe_until": Term("date", "subscriptions.err_schedule_date"),
     "cancel_at_period_end": Term("whole", "subscriptions.err_cancel_period"),
     "catchup_periods": Term("whole", "subscriptions.err_catchup_window", low=0, high=CATCHUP_CAP),
     "generation_mode": Term("choice", "subscriptions.err_generation_mode", choices=GENERATION_MODES),

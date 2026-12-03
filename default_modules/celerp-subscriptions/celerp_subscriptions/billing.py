@@ -17,7 +17,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -103,10 +103,33 @@ def periods_of(state: dict) -> dict[str, dict]:
     return copy.deepcopy(dict(state.get("periods") or {}))
 
 
-def billed_by_stripe(state: dict) -> bool:
-    """Stripe bills the agreement: it was imported from a Stripe subscription and Celerp has not
-    taken its billing over (``stripe_until``)."""
-    return bool(state.get("stripe_subscription_id")) and not state.get("stripe_until")
+STRIPE, CELERP, MOVING = "stripe", "celerp", "moving"
+
+
+@dataclass(frozen=True)
+class Ownership:
+    """Who bills an agreement, the one reading of its ``billing_owner`` record: None for one not
+    imported from Stripe (Celerp bills it), STRIPE, CELERP from ``until`` (the first day Celerp
+    bills; the periods starting before it are Stripe's), or MOVING while a change of who bills
+    is asked of Stripe and not settled yet (``move``: its direction ``to``, the boundary day
+    ``until``, the preview it was approved on, its request key and when it started). Nothing
+    bills a period while it is moving."""
+    owner: str | None
+    until: date | None = None
+    move: dict | None = None
+
+    @property
+    def celerp_bills(self) -> bool:
+        return self.owner in (None, CELERP)
+
+
+def ownership(state: dict) -> Ownership:
+    """The agreement's Ownership: every reader of who bills it asks here."""
+    if not state.get("stripe_subscription_id"):
+        return Ownership(None)
+    record = state.get("billing_owner") or {"owner": STRIPE}
+    until = date.fromisoformat(str(record["until"])) if record.get("until") else None
+    return Ownership(record["owner"], until, record if record["owner"] == MOVING else None)
 
 
 def first_celerp_period(schedule: Schedule, day: date) -> int:
@@ -118,23 +141,27 @@ def first_celerp_period(schedule: Schedule, day: date) -> int:
 
 def _stripe_floor(state: dict) -> int | None:
     """Once Celerp took billing over from Stripe, the first period it bills; else None."""
-    until = state.get("stripe_until")
-    return first_celerp_period(Schedule.from_state(state), date.fromisoformat(str(until))) \
-        if until and on_schedule(state) else None
+    owned = ownership(state)
+    return first_celerp_period(Schedule.from_state(state), owned.until) \
+        if owned.owner == CELERP and on_schedule(state) else None
 
 
 def billing_floor(state: dict) -> int | None:
     """The lowest period Celerp bills, or None for no floor. While earlier documents wait for
     review, the periods before the anchor are not billed; once Celerp took billing over from
-    Stripe, the periods starting before ``stripe_until`` are Stripe's."""
+    Stripe, the periods starting before its day (ownership) are Stripe's."""
     floors = [f for f in (0 if state.get("history_review") else None, _stripe_floor(state)) if f is not None]
     return max(floors, default=None)
 
 
 def refuse_stripe_owned(state: dict, k: int | None = None) -> None:
-    """409 while Stripe bills the agreement, or when period ``k`` starts before Celerp takes its
-    billing over (``stripe_until``): no period is billed or changed by both."""
-    if billed_by_stripe(state) or (k is not None and (floor := _stripe_floor(state)) is not None and k < floor):
+    """409 unless Celerp bills the agreement (ownership): while Stripe bills it, while a change of
+    who bills it is being settled with Stripe, or when period ``k`` starts before Celerp takes
+    its billing over: no period is billed or changed by both."""
+    owned = ownership(state)
+    if owned.owner == MOVING:
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_billing_owner_moving"))
+    if not owned.celerp_bills or (k is not None and (floor := _stripe_floor(state)) is not None and k < floor):
         raise HTTPException(status_code=409, detail=t("subscriptions.err_billed_by_stripe"))
 
 
@@ -443,9 +470,9 @@ async def guard_agreement_status(*, session, entry, transition) -> None:
 
 def billable(state: dict) -> bool:
     """The one rule for whether an agreement's periods can bill: it is active and on a
-    schedule its stored terms build (on_schedule), and Stripe does not bill it (billed_by_stripe).
-    Every other status, named or not, bills nothing."""
-    return state.get("status") == "active" and on_schedule(state) and not billed_by_stripe(state)
+    schedule its stored terms build (on_schedule), and Celerp bills it (ownership: not Stripe, and
+    no change of who bills it unsettled). Every other status, named or not, bills nothing."""
+    return state.get("status") == "active" and on_schedule(state) and ownership(state).celerp_bills
 
 
 # Why a status does not bill, for the ones an agreement holds; any other reads the last.

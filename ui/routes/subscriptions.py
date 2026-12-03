@@ -29,7 +29,8 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.record_quantities import template_label
 from celerp.accounting_roles import RECOGNIZE_FIELD
 from celerp.services.business_time import business_today
-from celerp_subscriptions.billing import ENDED, amendments_of, bills, doc_kind, lines_on, send_written
+from celerp_subscriptions.billing import (CELERP, ENDED, MOVING, amendments_of, bills, doc_kind, lines_on,
+                                         ownership, send_written)
 from celerp_subscriptions.periods import BILLED, COLLECT_MODE, UNRESOLVED, shown
 from celerp_subscriptions.summary import NEEDS_YOU, SUMMARY_WINDOW
 from ui.components.activity import change_text, format_timestamp, register_fields
@@ -240,14 +241,24 @@ def _amendments_change(c: dict) -> str | None:
                      for a in c.get("new") or [] if isinstance(a, dict) and a not in old) or None
 
 
-_BILLING_CHANGE_STATES = {"started": "subscriptions.billing_change_started",
-                          "unchanged": "subscriptions.billing_change_unchanged"}
+def _owner_until(record: dict) -> str | None:
+    """The day Celerp bills from under a settled billing_owner record, or the one it billed from
+    before a move back to Stripe; None when Stripe billed."""
+    if record.get("owner") == "celerp" or (record.get("owner") == "moving" and record.get("to") == "stripe"):
+        return record.get("until")
+    return None
 
 
-def _billing_change_line(change: dict) -> str | None:
-    """The history line of a recorded change of who bills: asked, or Stripe left as it was."""
-    key = _BILLING_CHANGE_STATES.get((change.get("new") or {}).get("state"))
-    return t(key) if key else None
+def _billing_owner_line(change: dict) -> str:
+    """The history line of a change of who bills (billing.ownership): asked of Stripe, Stripe left
+    it as it was, or the day Stripe bills until, set or dropped."""
+    old, new = change.get("old") or {}, change.get("new") or {}
+    if new.get("owner") == "moving":
+        return t("subscriptions.billing_change_started")
+    if old.get("owner") == "moving" and new.get("owner") != old.get("to"):
+        return t("subscriptions.billing_change_unchanged")
+    after = new.get("until") if new.get("owner") == "celerp" else None
+    return change_text(t("subscriptions.stripe_bills_until"), _owner_until(old), after)
 
 
 register_fields({
@@ -259,15 +270,11 @@ register_fields({
     "billing_failure": ("subscriptions.notice_billing_failed_title", _billing_failure_change),
     "history_review": _counted("subscriptions.history_heading"),
     "history_set_aside": _counted("subscriptions.history_set_aside"),
-    # Taking billing over names the day Stripe stops; handing it back drops the day.
-    "stripe_until": ("subscriptions.stripe_bills_until",
-                     lambda c: change_text(t("subscriptions.stripe_bills_until"), c.get("old"), c.get("new"))),
     # Stripe billed past that day and then stopped: the day it stopped, recorded once by the sync.
     "stripe_ended": ("subscriptions.stripe_billed_until",
                      lambda c: change_text(t("subscriptions.stripe_billed_until"), c.get("old"), c.get("new"))),
-    # A change of who bills, recorded before Stripe is asked: asked, or Stripe left as it was. Its
-    # outcome when Stripe applied it is the stripe_until line written in the same event.
-    "billing_owner_change": ("subscriptions.billing_change", _billing_change_line),
+    # Who bills: a change asked of Stripe, Stripe leaving it as it was, or the day Stripe bills until.
+    "billing_owner": ("subscriptions.billing_change", _billing_owner_line),
     "resume_restarts": None,
     "released_bills": None,
 })
@@ -1012,12 +1019,16 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
 def _owner_section(entity_id: str, sub: dict) -> FT | str:
     """Who bills an agreement imported from Stripe: Stripe, with Bill from Celerp instead, or
     Stripe until the day Celerp takes over, with Keep billing in Stripe. Each opens the
-    preview of the change in #sub-billing-owner; the server refuses a hand back after that day."""
-    if not sub.get("stripe_subscription_id"):
+    preview of the change in #sub-billing-owner; the server refuses a hand back after that day.
+    While a change of who bills is being settled with Stripe, only that, with no button."""
+    owned = ownership(sub)
+    if owned.owner is None:
         return ""
-    until = sub.get("stripe_until")
-    if until:
-        said, owner, label = sentence("subscriptions.billed_by_stripe_until", date=until), "stripe", "subscriptions.btn_keep_billing_in_stripe"
+    if owned.owner == MOVING:
+        return Div(P(t("subscriptions.billing_owner_moving")), Div(id="sub-billing-owner"))
+    if owned.owner == CELERP:
+        said = sentence("subscriptions.billed_by_stripe_until", date=owned.until.isoformat())
+        owner, label = "stripe", "subscriptions.btn_keep_billing_in_stripe"
     else:
         said, owner, label = t("subscriptions.billed_by_stripe"), "celerp", "subscriptions.btn_bill_from_celerp"
     return Div(
