@@ -20,6 +20,8 @@ from test_bill_money_to_the_cent import _goods, _sell
 from test_cost_restatement import _item, _state
 from test_money_stock_and_contact_invariants import _auth_company
 from test_receipt_accounting import _doc, _finalize, _receive, _return
+from test_receive_selected_lines import _stamp_line_ids
+from test_return_selected_lines import _return_lines
 
 # A whole that no partition below divides evenly, in each currency's own places.
 _WHOLE = {"USD": "100.00", "JPY": "1000", "VND": "1000000", "KWD": "10.001"}
@@ -167,6 +169,35 @@ async def test_goods_sent_back_to_the_supplier_in_parts_take_out_exactly_what_ca
             r = await _return(client, auth, bill, lot, n, key=str(uuid.uuid4()))
             assert r.status_code == 200, (parts, r.text)
         assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == start, (currency, parts)
+
+
+# Goods a bill adds to a lot already on hand go back in parts at what the bill charged for
+# them: the lot keeps exactly what it carried before, and the bill's goods and freight leave
+# the books exactly.
+@_CURRENCIES
+@pytest.mark.asyncio
+async def test_goods_a_bill_added_to_a_lot_go_back_in_parts_and_the_lot_keeps_its_own(client, session, currency):
+    auth = await _auth_company(session, currency)
+    price = _d(_PRICE[currency])
+    for parts in _partitions(f"topped-{currency}"):
+        own = _amount(currency, parts)
+        qty = _whole(parts)
+        lot = await _item(client, auth, float(own), qty=1, sell_by=_unit(parts))
+        start = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        bill = await _doc(client, auth, "bill", [{"item_id": lot, "name": "Lot", "quantity": qty,
+                                                  "unit_price": float(price), "sell_by": _unit(parts)}],
+                          shipping=float(_WHOLE[currency]))
+        await _finalize(client, auth, bill)
+        [line_id] = await _stamp_line_ids(session, auth, bill)
+        r = await _receive(client, auth, bill, {"source_line_id": line_id, "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        for n in parts:
+            r = await _return_lines(client, auth, bill, {"line_id": line_id, "quantity_returned": n},
+                                    idempotency_key=str(uuid.uuid4()))
+            assert r.status_code == 200, (parts, r.text)
+        assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == start, (currency, parts)
+        state = await _state(session, auth, lot)
+        assert (_d(state["quantity"]), _d(state["cost_total"])) == (1, own), (currency, parts, state)
 
 
 # Unit prices whose tax comes to just over half a cent at the company's rate, so a share of

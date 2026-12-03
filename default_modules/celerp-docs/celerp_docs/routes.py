@@ -90,7 +90,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import allocate_pro_rata, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -6838,42 +6838,43 @@ def _line_additions(doc: dict) -> dict[str, dict[int | None, tuple[float, float]
     return names its line when it went back by line; one by lot comes off the lot's lines in
     line order, at each line's own cost per unit."""
     lines = doc.get("line_items") or []
-    added: dict[str, dict[int | None, tuple[float, float]]] = {}
+    added: dict[str, dict[int | None, tuple[Decimal, Decimal]]] = {}
     for x in doc.get("received_items") or []:
         if "lot_quantity_added" in x:
             by_line = added.setdefault(x["item_id"], {})
             index = received_line_index(lines, x)
-            qty, cost = by_line.get(index, (0.0, 0.0))
-            by_line[index] = (qty + float(x["lot_quantity_added"]), round_basis(to_decimal(cost) + to_decimal(x["lot_cost_added"]), refuse=False))
+            qty, cost = by_line.get(index, (Decimal(0), Decimal(0)))
+            by_line[index] = (sum_quantities((qty, x["lot_quantity_added"])), money_total((cost, x["lot_cost_added"])))
     for x in doc.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in added and "lot_quantity_taken" in x:
-            _take_off_lines(added[lot], float(x["lot_quantity_taken"]), to_float(x["lot_cost_taken"] or 0),
-                            x.get("source_line_index"))
-    return {lot: {index: (max(0.0, round_basis(qty, refuse=False)), max(0.0, round_basis(cost, refuse=False)))
+            _take_off_lines(added[lot], x["lot_quantity_taken"], x["lot_cost_taken"] or 0, x.get("source_line_index"))
+    return {lot: {index: (to_float(max(Decimal(0), qty)), max(0.0, round_basis(cost, refuse=False)))
                   for index, (qty, cost) in by_line.items()} for lot, by_line in added.items()}
 
 
-def _take_off_lines(by_line: dict[int | None, tuple[float, float]], units: float, cost: float,
-                    line: int | None) -> None:
+def _take_off_lines(by_line: dict, units, cost, line: int | None) -> None:
     """Take ``units`` costing ``cost`` that went back off what each line added to a lot (line ->
     (stock quantity, cost)): off the line named, else off the lines in line order, each at its
-    share of the cost."""
+    share of the cost. Quantities and costs are read exactly (to_decimal) and kept as Decimals,
+    and the last line taken from takes what the others left of ``cost``, so the parts taken
+    off always sum to it."""
     order = [line] if line in by_line else sorted(by_line, key=lambda i: (i is None, i or 0))
-    left = units
+    units, cost = to_decimal(units), to_decimal(cost)
+    left, cost_left = units, cost
     for n, index in enumerate(order):
-        qty, line_cost = by_line[index]
-        take = left if n == len(order) - 1 else min(left, max(0.0, qty))
-        if take <= 1e-12:
+        qty, line_cost = (to_decimal(v) for v in by_line[index])
+        take = left if n == len(order) - 1 else min(left, max(Decimal(0), qty))
+        if take <= 0:
             continue
-        by_line[index] = (qty - take, round_basis(to_decimal(line_cost) - (
-            to_decimal(cost) * to_decimal(take) / to_decimal(units) if units > 1e-12 else 0), refuse=False))
-        left -= take
+        part = cost_left if take == left else cost * take / units
+        by_line[index] = (qty - take, money_net(line_cost, part))
+        left, cost_left = left - take, money_net(cost_left, part)
 
 
 def _lot_additions(doc: dict) -> dict[str, tuple[float, float]]:
     """Lot id -> (stock quantity, cost) the document's receipts added to lots already on hand
     and that is still there: what came in, less what went back (_line_additions, all lines)."""
-    return {lot: (round_basis(sum(qty for qty, _ in by_line.values()), refuse=False), round_basis(money_total(c for _, c in by_line.values()), refuse=False))
+    return {lot: (to_float(sum_quantities(qty for qty, _ in by_line.values())), round_basis(money_total(c for _, c in by_line.values()), refuse=False))
             for lot, by_line in _line_additions(doc).items()}
 
 
@@ -6975,10 +6976,10 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
     new_lines = [dict(li) for li in state.get("line_items") or []]
     barcodes = await allocate_internal_codes(session, company_id, len(lines))
     doc_number = state.get("doc_number") or state.get("ref_id") or ""
-    delivered: dict[int, float] = {}
+    delivered: dict[int, Decimal] = {}
     for moved, barcode in zip(lines, barcodes):
         index = moved["line"]
-        line = _historical_line(state, moved, delivered.get(index, 0.0))
+        line = _historical_line(state, moved, delivered.get(index, Decimal(0)))
         item = await session.get(Projection, {"company_id": company_id, "entity_id": moved["item_id"]})
         if item is None:
             raise HTTPException(status_code=422, detail=t("documents.err_item_item_id_does_not_exist", item_id=moved['item_id']))
@@ -7004,9 +7005,8 @@ async def record_historical_delivery(session: AsyncSession, company_id, entity_i
         )
         if index not in delivered:
             new_lines[index] = {**line, "entity_id": lot_id, "item_id": lot_id}
-        delivered[index] = delivered.get(index, 0.0) + quantity
-    full = {i for i, quantity in delivered.items()
-            if abs(quantity - float(new_lines[i].get("quantity") or 0)) <= 1e-9}
+        delivered[index] = sum_quantities((delivered.get(index), quantity))
+    full = {i for i, quantity in delivered.items() if quantity == to_decimal(new_lines[i].get("quantity") or 0)}
     await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type="doc.updated",
         data={"fields_changed": {"line_items": {"old": state.get("line_items"), "new": new_lines}}},
@@ -7150,32 +7150,34 @@ async def _returnable_quantities(session: AsyncSession, company_id, doc_id: str,
     Goods the document already held when it was imported go back only as far as the import
     recorded what they added to their lot (lot_quantity_added): goods no line priced were left
     unmarked, and what they cost is not known, so no return takes them off at a made-up cost."""
-    got: dict[str, float] = {}
-    legacy: dict[str, float] = {}  # purchase order receipts made before lots recorded what they added
+    got: dict[str, Decimal] = {}
+    legacy: dict[str, Decimal] = {}  # purchase order receipts made before lots recorded what they added
     received = doc.get("received_items") or []
     lots = await _receipt_lots(session, company_id, doc_id, doc) or [None] * len(received)
     unrecorded: int | None = None  # entries held from the import, ahead of every receive event
+    # Units are added and taken off exactly (sum_quantities): 0.3 received less 0.1 sent back
+    # leaves 0.2, never the float 0.19999999999999998.
     for index, (x, into) in enumerate(zip(received, lots)):
         if "lot_quantity_added" in x:
-            got[x["item_id"]] = got.get(x["item_id"], 0.0) + float(x["lot_quantity_added"] or 0)
+            got[x["item_id"]] = sum_quantities((got.get(x["item_id"]), x["lot_quantity_added"]))
         elif into is not None and not into[1]:
             if unrecorded is None:
                 recorded = await _recorded_receipts(session, company_id, doc_id, len(received))
                 unrecorded = len(_imported_part(received, [], recorded)[0])
             if index >= unrecorded:
-                legacy[into[0]] = legacy.get(into[0], 0.0) + float(x.get("quantity_received") or 0)
+                legacy[into[0]] = sum_quantities((legacy.get(into[0]), x.get("quantity_received")))
     if legacy:
         rows = (await session.execute(select(Projection).where(
             Projection.company_id == company_id, Projection.entity_id.in_(list(legacy))))).scalars().all()
-        conversion = {r.entity_id: float(r.state.get("purchase_conversion_factor") or 1) for r in rows}
+        conversion = {r.entity_id: to_decimal(r.state.get("purchase_conversion_factor") or 1) for r in rows}
         for item_id, qty in legacy.items():
-            got[item_id] = got.get(item_id, 0.0) + qty * conversion.get(item_id, 1)
+            got[item_id] = sum_quantities((got.get(item_id), qty * conversion.get(item_id, 1)))
     for item_id, (qty, _cost) in (await _parcels_made(session, company_id, doc)).items():
-        got[item_id] = got.get(item_id, 0.0) + qty
+        got[item_id] = sum_quantities((got.get(item_id), qty))
     for x in doc.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in got:
-            got[lot] -= float(x.get("quantity_returned") or 0)
-    return got
+            got[lot] -= to_decimal(x.get("quantity_returned"))
+    return {lot: to_float(qty) for lot, qty in got.items()}
 
 
 def _holds_goods(received: list[dict], left: dict[str, float]) -> bool:
@@ -7462,7 +7464,7 @@ async def _line_return_lots(session: AsyncSession, company_id, doc_id: str, doc:
         if into is not None and into[0] in fed and into[0] not in shared:
             index = received_line_index(doc.get("line_items") or [], x)
             came, _left = line_parts.get((into[0], index), (0.0, 0.0))
-            line_parts[(into[0], index)] = (came + float(x["lot_quantity_added"] or 0),
+            line_parts[(into[0], index)] = (to_float(sum_quantities((came, x["lot_quantity_added"]))),
                                             line_added.get(into[0], {}).get(index, (0.0, 0.0))[0])
     ids = sorted({lot for lots in lots_by_line.values() for lot in lots})
     if lock:
@@ -7606,7 +7608,7 @@ def _line_takes(lots: list[tuple[str, float]], whole_only: dict[str, float],
             take = gives[lot] if lot in whole_only else min(q, left)
             if take > eps:
                 takes.append((lot, take))
-                left -= take
+                left = to_float(sum_quantities((left, -take)))
         return takes
     after = _line_reach_ranges(lots, whole_only, qty, eps) or _line_reach_bits(lots, whole_only, qty, eps)
     if after is None:
@@ -7624,10 +7626,10 @@ def _line_takes(lots: list[tuple[str, float]], whole_only: dict[str, float],
             # The fewest units the later lots can be left to make up gives the most here.
             cap = min(q, left)
             low = lowest(i + 1, left, cap)
-            take = min(cap, left - low) if low is not None and left - low >= -eps else 0.0
+            take = min(cap, to_float(sum_quantities((left, -low)))) if low is not None and left - low >= -eps else 0.0
         if take > eps:
             takes.append((lot, take))
-            left -= take
+            left = to_float(sum_quantities((left, -take)))
     return takes
 
 
@@ -7733,7 +7735,7 @@ def _in_receipt_order(lots: list[tuple[str, float]], qty: float, eps: float) -> 
         take = min(q, left)
         if take > eps:
             takes.append((lot, take))
-            left -= take
+            left = to_float(sum_quantities((left, -take)))
     return takes
 
 
@@ -7924,7 +7926,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     # Per inventory account of the lots sent back from: what the lots gave up, and the goods
     # cost of it that leaves with the goods.
     lot_moved: dict[str, Decimal] = {}
-    goods_off: dict[str, float] = {}
+    goods_off: dict[str, Decimal] = {}
     # The tax a finalized bill charged on each line's goods, per unit of what they cost.
     charging = await _bill_charge_rates(session, company_id, entity_id, row.state) if owned else None
     tax = Decimal(0)
@@ -8004,28 +8006,33 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             basis = goods_basis(item.state) or 0.0
             # A line sent back by line goes at its own cost, in a lot other lines fed too.
             by_line = line_added.get(root, {})
-            qty_added, cost_added = by_line[line_index] if line_index in by_line else added.get(root, (0.0, 0.0))
-            taken = min(it.quantity_returned, qty_added)
-            taken_cost = cost_added if taken == qty_added else cost_added * taken / qty_added if qty_added else 0.0
-            others_qty = current_qty - qty_added
-            rest = to_float(to_decimal(it.quantity_returned) - to_decimal(taken))
-            rest_cost = (basis - cost_added) * rest / others_qty if others_qty > 1e-9 else 0.0
-            made_qty, made_cost = made.get(root, (0.0, None))
-            own_units = taken if root in added else rest if root in made else 0.0
+            # Quantities and costs are read exactly (to_decimal), so the units of a return in
+            # parts sum to what came in and the last of them take exactly the cost left.
+            qty_added, cost_added = (to_decimal(v) for v in (
+                by_line[line_index] if line_index in by_line else added.get(root, (0, 0))))
+            returning = to_decimal(it.quantity_returned)
+            taken = min(returning, qty_added)
+            taken_cost = received_share(cost_added, 0, taken, qty_added, currency) if qty_added > 0 else Decimal(0)
+            others_qty = to_decimal(current_qty) - qty_added
+            rest = returning - taken
+            rest_cost = money_net(basis, cost_added) * rest / others_qty if others_qty > 0 else Decimal(0)
+            made_qty, made_cost = made.get(root, (0, None))
+            own_units = taken if root in added else rest if root in made else Decimal(0)
             origin = lot_account(item.state)
             target = origin if goods_role == AccountRole.INVENTORY_PURCHASED else goods_role
-            billed_rest: float | None = None
-            if rest > 1e-9 and made_cost is not None and made_qty > 1e-9 and target == origin:
+            billed_rest: Decimal | None = None
+            if rest > 0 and made_cost is not None and to_decimal(made_qty) > 0 and target == origin:
                 made_q, before = to_decimal(made_qty), made_gone.get(root, Decimal(0))
-                after = before + to_decimal(it.quantity_returned) - to_decimal(taken)
+                after = before + rest
                 charged_before = received_share(made_cost, 0, min(before, made_q), made_q, currency)
-                billed_rest = rest_cost = to_stored_float(
-                    received_share(made_cost, min(before, made_q), min(after, made_q), made_q, currency))
+                billed_rest = rest_cost = received_share(made_cost, min(before, made_q), min(after, made_q), made_q,
+                                                         currency)
                 made_gone[root] = after
-                if others_qty > 1e-9 and abs(others_qty - float(made_q - before)) <= 1e-9:
+                if others_qty > 0 and others_qty == made_q - before:
                     # The lot holds only what this document made it with: its units go at what
                     # they were charged plus their share of any correction to the lot's cost.
-                    rest_cost = billed_rest + (basis - cost_added - made_cost + float(charged_before)) * rest / others_qty
+                    rest_cost = billed_rest + money_total(
+                        (basis, -cost_added, -to_decimal(made_cost), charged_before)) * rest / others_qty
             # The goods leave stock at that cost, never at more than the lot carries: what the
             # price comes to beyond that goes to stock shrinkage, and the units that stay keep
             # what is left.
@@ -8035,10 +8042,10 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             # their price, any others at what they cost. The lot giving up more or less than that
             # is the difference auto_je.create_for_supplier_return classifies (R09).
             if billed_rest is not None:
-                billed_lot = to_stored_float(round_money(taken_cost, currency)) + billed_rest
+                billed_lot = money_total((taken_cost, billed_rest))
             else:
                 billed_lot = at_cost if taken else share
-            goods[target] = goods.get(target, 0.0) + share
+            goods[target] = money_total((goods.get(target, 0), share))
             billed[target] = money_total((billed.get(target, 0.0), billed_lot))
             value = round_money(share, currency) - round_money(billed_lot, currency)
             # The part of that difference a correction to the lot's cost made goes back through
@@ -8069,10 +8076,10 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 # What the document charged for the units it takes back, so its next return
                 # out of the lot is charged at its price too, whatever the lot carried.
                 taken_cost = to_stored_float(round_money(taken_cost, currency))
-                returned[-1].update({"lot_quantity_taken": taken, "lot_cost_taken": taken_cost})
+                returned[-1].update({"lot_quantity_taken": to_float(taken), "lot_cost_taken": taken_cost})
                 # Later goods in this return count these off what the document added.
                 lot_qty, lot_cost = added[root]
-                added[root] = (lot_qty - taken, lot_cost - taken_cost)
+                added[root] = (to_decimal(lot_qty) - taken, money_net(lot_cost, taken_cost))
                 _take_off_lines(by_line, taken, taken_cost, line_index)
             if freight_of is None:
                 freight_of = await _bill_freight(session, company_id, entity_id, row.state, currency)
@@ -8124,7 +8131,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 Projection, {"company_id": company_id, "entity_id": it.item_id}, populate_existing=True)).state
             moved = value_moved(lot_before, kept, currency)
             if target == origin:
-                goods_off[origin] = goods_off.get(origin, 0.0) + share
+                goods_off[origin] = money_total((goods_off.get(origin, 0), share))
             else:
                 moved -= to_decimal(share)
             lot_moved[origin] = money_total((lot_moved.get(origin, Decimal(0)), moved))
@@ -8844,7 +8851,7 @@ async def mark_received_goods(session: AsyncSession, company_id, data: dict) -> 
     lines = data.get("line_items") or []
     marked = False
     unpriced: list[str] = []
-    so_far: dict[int, float] = {}  # purchase units of each line received ahead of an entry
+    so_far: dict[int, Decimal] = {}  # purchase units of each line received ahead of an entry
     for n, x in enumerate(received):
         quantity = float(x.get("quantity_received") or 0)
         lot_state: dict = {}
@@ -8855,9 +8862,9 @@ async def mark_received_goods(session: AsyncSession, company_id, data: dict) -> 
         # wherever the record is read later.
         sku = x.get("sku") or lot_state.get("sku")
         line_index = received_line_index(lines, {**x, "sku": sku})
-        before = so_far.get(line_index, 0.0) if line_index is not None else 0.0
+        before = so_far.get(line_index, Decimal(0)) if line_index is not None else Decimal(0)
         if line_index is not None:
-            so_far[line_index] = before + quantity
+            so_far[line_index] = sum_quantities((before, x.get("quantity_received")))
         if (not x.get("item_id") or (x.get("receive_as") or "stock") != "stock"
                 or "lot_quantity_added" in x or quantity <= 0):
             continue

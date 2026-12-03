@@ -460,13 +460,13 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
         return CostCarve(None, part_landed, None, rest_landed, known)
     if part_goods is not None:
         part = round_basis(part_goods)
-        return CostCarve(part, part_landed, round_basis(basis - part), rest_landed, known)
+        return CostCarve(part, part_landed, round_basis(money_net(basis, part)), rest_landed, known)
     rest = kept(basis)
     if landed_of is None and not named and basis > 0:
         once = round_basis(to_decimal(kept(money_total([basis, *pools.values()]))) - money_total(rest_landed.values()))
         if 0 <= once <= basis:
             rest = once
-    return CostCarve(round_basis(basis - rest), part_landed, rest, rest_landed, known)
+    return CostCarve(round_basis(money_net(basis, rest)), part_landed, rest, rest_landed, known)
 
 
 def cost_kept(state: dict, new_qty: float, currency: str) -> dict:
