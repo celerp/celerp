@@ -186,3 +186,110 @@ async def test_shipped_goods_received_back_reverse_their_cost(client, session, h
     Only the received unit and b leave cost of sales: 0.00, stock 160.00."""
     _, _, gl = await _play(client, session, [*SHIPPED[history], credit_note_return("a"), revert_lines("b")])
     assert _books(gl) == (0.0, 160.0), gl
+
+
+# -- Older-stock placement moved the sold goods onto another inventory account (#442) ------
+
+def placed_elsewhere(*names: str):
+    """The lots as a release before lots recorded their account left them, then placed
+    automatically: the account their sale relieved stops serving its role, a new account
+    takes it over, and the older-stock placement records the lots on the new one."""
+    async def step(client, session, auth, ctx):
+        from sqlalchemy import delete
+
+        from celerp.models.ledger import LedgerEntry
+        from celerp.services.lot_origin import RECORDED, place_older_stock
+        from test_posting_roles_lots import _new_inventory_account, _remap
+
+        cid, ids = auth["company_id"], [ctx[n] for n in names]
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id == cid, Projection.entity_id.in_(ids))
+            .execution_options(populate_existing=True))).scalars().all()
+        ctx["relieved"] = {r.state["inventory_account_code"] for r in rows}.pop()
+        for row in rows:
+            row.state = {k: v for k, v in row.state.items() if k != "inventory_account_code"}
+        await session.execute(delete(LedgerEntry).where(
+            LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(ids), LedgerEntry.event_type == RECORDED))
+        await session.commit()
+        role = "inventory_opening" if ctx["relieved"] == "1130-OB" else "inventory_purchased"
+        await _remap(session, auth, await _new_inventory_account(client, auth, "1139"), role)
+        assert await place_older_stock(session, cid)
+        await session.commit()
+        session.expire_all()
+        (ctx["placed"],) = {(await _state(session, auth, i))["inventory_account_code"] for i in ids}
+        assert ctx["placed"] != ctx["relieved"]
+    return step
+
+
+PLACED_SALE = [make("a", 300.0), make("b", 100.0), legacy_invoice("a", "b"), legacy_fulfil("a", "b"),
+               placed_elsewhere("a", "b")]
+
+
+@pytest.mark.parametrize("taken_back, cogs", [(("a", "b"), 0.0), (("b",), 300.0)])
+async def test_goods_placed_on_another_account_since_their_sale_can_be_taken_back(
+        client, session, taken_back, cogs):
+    """Lots a (300.00) and b (100.00) shipped on an older invoice whose fulfilment relieved
+    account A; the placement then recorded both on account B. Taking goods back gives back
+    only their share of the cost, onto B, where they now sit; A keeps what the sale
+    relieved, so each inventory account holds the goods recorded on it."""
+    auth, ctx, gl = await _play(client, session, [*PLACED_SALE, set_available(*taken_back)])
+    returned = 400.0 - cogs
+    assert round(gl.get(COGS, 0.0), 2) == cogs, gl
+    assert gl.get(ctx["placed"], 0.0) == returned, gl
+    assert gl.get(ctx["relieved"], 0.0) == 0.0, gl
+    # Running the true-up again changes nothing.
+    from celerp.services import auto_je
+    await auto_je.reconcile_doc_cogs(session, company_id=auth["company_id"], user_id=auth["user_id"],
+                                     doc_id=ctx["doc"], cycle_tag="again", ts=None, trigger="test")
+    await session.commit()
+    assert await gl_totals(session, auth["company_id"]) == gl
+
+
+async def test_placed_goods_whose_cost_no_longer_matches_the_sale_are_still_refused(client, session):
+    """The placement explains only the account: a cost that changed since the sale was
+    booked, with no adjustment recorded, still refuses and changes nothing."""
+    auth, ctx, before = await _play(client, session, PLACED_SALE)
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx["a"]})
+    row.state = {**row.state, "cost_total": 330.0}
+    await session.commit()
+    r = await client.post(f"/docs/{ctx['doc']}/set-available", headers=auth["headers"],
+                          json={"line_entity_ids": [ctx["b"]]})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message_key"] == "documents.cogs_share_unknown"
+    await session.rollback()
+    assert await gl_totals(session, auth["company_id"]) == before
+
+
+def demo_lots(*names: str):
+    """The gemstones demo company, seeded as a new company is, and ``names`` its first
+    demo lots on hand at distinct costs."""
+    async def step(client, session, auth, ctx):
+        from celerp.services.demo import seed_demo_items
+
+        await seed_demo_items(session, auth["company_id"], auth["user_id"], vertical="gemstones")
+        await session.commit()
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id == auth["company_id"], Projection.entity_type == "item"))).scalars().all()
+        costs: dict[float, str] = {}
+        for row in sorted(rows, key=lambda r: r.entity_id):
+            cost = float(row.state.get("cost_total") or 0)
+            if row.state.get("status") == "available" and cost and row.state.get("inventory_account_code"):
+                costs.setdefault(cost, row.entity_id)
+        for name, item_id in zip(names, costs.values()):
+            ctx[name] = item_id
+        assert all(n in ctx for n in names)
+    return step
+
+
+async def test_demo_company_placed_goods_taken_back_keep_each_inventory_account_whole(client, session):
+    """On the demo company: two demo lots shipped on an older invoice, placed onto another
+    account since, one taken back. Every inventory account then holds exactly the goods
+    on hand that record it, and cost of sales keeps the lot still sold."""
+    from test_posting_roles_lot_origin import _books_match_lots
+
+    auth, ctx, gl = await _play(client, session, [
+        demo_lots("a", "b"), legacy_invoice("a", "b"), legacy_fulfil("a", "b"), placed_elsewhere("a", "b"),
+        set_available("b")])
+    still_sold = (await _state(session, auth, ctx["a"]))["cost_total"]
+    assert round(gl.get(COGS, 0.0), 2) == round(float(still_sold), 2), gl
+    await _books_match_lots(session, auth, ctx["relieved"], ctx["placed"], "1130-P", "1130-OB")

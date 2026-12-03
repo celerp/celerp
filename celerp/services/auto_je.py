@@ -66,7 +66,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
+from celerp.services.lot_origin import held_value, in_stock, is_stock_type, placed_automatically, recorded_value
 from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
@@ -4820,7 +4820,12 @@ async def _legacy_cogs_truth(
     it, each at its cost of sale; those lots are what it covers, and the invoice
     recognizes the ones still out. Either way the basis must
     reproduce what was posted, per account to the cent, or the share of a lot taken back
-    is unknown and CogsShareUnknown is raised. Lots shipped after a fulfilment entry were
+    is unknown and CogsShareUnknown is raised. A lot an older-stock placement recorded
+    since (lot_origin.placed_automatically) had no account when the entry relieved it:
+    the entry's relief beyond the other lots, on whichever accounts it fell, must equal
+    those lots' cost to the cent, stays recognized there, and a placed lot taken back
+    gives its cost back to the account the placement put it on, which the placement's
+    transfer left holding its value. Lots shipped after a fulfilment entry were
     never booked by it and are left as they are.
     """
     jes = await _doc_recognition_jes(session, company_id, doc_id)
@@ -4859,16 +4864,31 @@ async def _legacy_cogs_truth(
         return await _recognized_total(session, company_id, doc_id, doc_state, books)
     covered = await _lots_booked_at_fulfilment(
         session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
+    placed = await placed_automatically(session, company_id, [lot.entity_id for lot in covered])
     booked_lots: dict[str, float] = {}
+    placed_cost = 0.0
     truth: dict[str, float] = {}
     out_ids = {lot.entity_id for lot in out}
     for lot in covered:
         code, cost = lot_account(lot.state or {}), lot_cost_of_sale(lot.state or {})
+        if lot.entity_id in placed:
+            # Its share stays on the account the entry relieved; taken back, it returns to
+            # the account the placement put it on, where its value now sits.
+            placed_cost += cost
+            if lot.entity_id not in out_ids:
+                truth[code] = truth.get(code, 0.0) - cost
+            continue
         booked_lots[code] = booked_lots.get(code, 0.0) + cost
         if lot.entity_id in out_ids:
             truth[code] = truth.get(code, 0.0) + cost
-    if _money(booked_lots) != basis:
+    kept = _money(booked_lots)
+    relieved = {code: basis.get(code, _Dec(0)) - kept.get(code, _Dec(0)) for code in basis.keys() | kept.keys()}
+    if (any(v < 0 for v in relieved.values())
+            or sum(relieved.values(), _Dec(0)) != round_money(placed_cost, currency)):
         raise CogsShareUnknown()
+    for code, amount in relieved.items():
+        if amount:
+            truth[code] = truth.get(code, 0.0) + float(amount)
     return truth
 
 
