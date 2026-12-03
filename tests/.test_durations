@@ -32563,5 +32563,13 @@
     "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[list-snonce]": 0.738,
     "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[no-snonce]": 0.718,
     "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[no-sub]": 1.284,
-    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[number-snonce]": 0.773
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[number-snonce]": 0.773,
+    "default_modules/celerp-inventory/tests/test_import_service.py::test_upsert_weight_without_a_unit_reads_the_weight_sold_item_unit": 0.21067335200496018,
+    "tests/test_company_backup_integrity.py::test_a_backup_from_before_weight_followed_quantity_restores": 1.3972735030110925,
+    "tests/test_company_reset_restore.py::test_a_token_of_another_kind_is_refused_as_an_upload_ticket[access]": 0.5875174570828676,
+    "tests/test_company_reset_restore.py::test_a_token_of_another_kind_is_refused_as_an_upload_ticket[not-a-token]": 0.5779143909458071,
+    "tests/test_company_reset_restore.py::test_a_token_of_another_kind_is_refused_as_an_upload_ticket[old-version]": 0.6210557969752699,
+    "tests/test_company_reset_restore.py::test_a_token_of_another_kind_is_refused_as_an_upload_ticket[other-key]": 0.5686288648284972,
+    "tests/test_company_reset_restore.py::test_a_token_of_another_kind_is_refused_as_an_upload_ticket[refresh]": 0.6395967269781977,
+    "tests/test_projection_semantics_pin.py::test_a_projection_handler_change_comes_with_its_semantics": 0.04862119280733168
 }
