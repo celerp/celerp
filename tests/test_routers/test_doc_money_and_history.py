@@ -118,6 +118,30 @@ async def test_a_draft_with_no_lines_keeps_the_total_typed(client):
     assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
 
 
+@pytest.mark.asyncio
+async def test_a_draft_with_no_lines_keeps_its_total_through_convert_and_reprice(client):
+    """A quotation with a total and no lines converts to an invoice charging that total, and
+    repricing a draft with no lines leaves its total as it is: no lines means nothing to work
+    a total out from."""
+    token = await _register(client)
+    quote = (await client.post("/docs", headers=_h(token), json={
+        "doc_type": "quotation", "contact_id": "contact:1", "total": 250, "currency": "USD",
+    })).json()["id"]
+    r = await client.post(f"/docs/{quote}/convert", headers=_h(token), json={})
+    assert r.status_code == 200, r.text
+    invoice = (await client.get(f"/docs/{r.json()['target_doc_id']}", headers=_h(token))).json()
+    assert invoice["total"] == 250.0
+    for kind in ("invoice", "purchase_order"):
+        eid = (await client.post("/docs", headers=_h(token), json={
+            "doc_type": kind, "contact_id": "contact:1", "total": 250, "currency": "USD",
+        })).json()["id"]
+        version = (await client.get(f"/docs/{eid}", headers=_h(token))).json()["version"]
+        r = await client.post(f"/docs/{eid}/reprice", headers=_h(token),
+                              json={"price_list": "Retail", "expected_version": version})
+        assert r.status_code == 200, r.text
+        assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 250.0, kind
+
+
 # ── Issue 2: semantic history for header-discount edits ───────────────────────
 
 class TestDiscountHistorySummary:

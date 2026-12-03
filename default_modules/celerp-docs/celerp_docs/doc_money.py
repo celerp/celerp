@@ -460,7 +460,10 @@ def money_from_lines(data: dict, currency: str) -> dict:
     """A document given its lines but no total, with its money taken from those lines: each
     line's total (its own, or quantity times unit price) and the document's subtotal,
     discount, taxes and total (document_money). The one rule for a document created in the
-    app and a draft imported without totals."""
+    app, a draft imported without totals and a conversion. With no lines there is nothing to work
+    the money out from, so the figures given stand."""
+    if not any(isinstance(line, dict) for line in data.get("line_items") or []):
+        return dict(data)
     lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency), what="received.th_line_total")}
              for line in data.get("line_items") or [] if isinstance(line, dict)]
     return {**data, **document_money(data, lines, currency, keep_unrated_tax=True), "line_items": lines}

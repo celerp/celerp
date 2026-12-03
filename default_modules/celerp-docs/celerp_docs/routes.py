@@ -2218,7 +2218,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     refuse_finer_document_money(data, created_currency, data.get("discount_type"))
     # Compute the money from the lines and header inputs when no total is given, by the same rule
     # every later edit applies (header discount before tax, shipping in the total).
-    if not payload.total and payload.line_items:
+    if not payload.total:
         data.update(money_from_lines(data, created_currency))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
 
@@ -9982,7 +9982,9 @@ async def reprice_doc(
     new_values = {
         "price_list": payload.price_list,
         "line_items": updated_lines,
-        **document_money(row.state, updated_lines, currency, keep_unrated_tax=True, stored=row.state),
+        # With no lines there is nothing to work the money out from: the figures it holds stand.
+        **(document_money(row.state, updated_lines, currency, keep_unrated_tax=True, stored=row.state)
+           if updated_lines else {}),
     }
     fields_changed = {
         field: {"old": row.state.get(field), "new": value}
