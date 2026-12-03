@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "O valor {amount} não pode ser guardado. O Celerp guarda valores abaixo de {bound}, depois de arredondados às casas decimais da moeda. Introduza um valor menor.",
   "money.err_total_too_large": "{what}: {amount} não pode ser guardado. O Celerp guarda valores abaixo de {bound}. Altere os números a partir dos quais é calculado.",
   "money.err_total_unstorable": "{what}: {amount} não pode ser guardado com exatidão. O Celerp guarda qualquer valor com até {digits} algarismos significativos, incluindo as casas decimais. Altere os números a partir dos quais é calculado.",
+  "money.err_share_outside_whole": "As quantidades {before} a {after} ficam fora do total de {whole} pelo qual este valor é repartido, por isso nenhuma parte pode ser tirada. Verifique as quantidades já recebidas ou devolvidas.",
   "acct.err_je_bank_currency": "A conta {account} é uma conta bancária mantida em {currency}. Introduza essa linha em {currency} com a respetiva taxa de câmbio e, em seguida, contabilize o lançamento.",
   "acct.err_bank_code_mixed_currencies": "A conta contábil {account} contém contas bancárias mantidas em moedas diferentes: {banks}. O saldo de uma conta contábil só pode ser lido em uma moeda. Mantenha esta conta bancária em uma moeda já usada nessa conta contábil ou adicione-a em uma conta contábil própria.",
   "acct.err_bank_code_change_together": "A conta contábil {account} contém estas contas bancárias: {banks}. Alterar apenas esta para {currency} deixaria a conta contábil em duas moedas, por isso nada foi alterado. Altere todas para {currency} de uma vez: marque \"{together}\" ao editar a moeda ou use o botão na página do banco.",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "Produto principal: {share}%",
   "item.attribute_not_in_category": "A categoria {category} não tem o atributo {attributes}. Adicione-o a {category} em Configurações > Estoque > Categorias, ou deixe-o vazio.",
   "table.not_applicable": "n.a.",
-  "table.not_applicable_hint": "A categoria deste item não usa este atributo. Clique duas vezes para ver o motivo."
+  "table.not_applicable_hint": "A categoria deste item não usa este atributo. Clique duas vezes para ver o motivo.",
+  "landed.err_clearing_overdrawn": "Este recebimento moveria {amount} de {kind}, mas só restam {left} da cobrança da fatura ali. Verifique as quantidades já recebidas nesta fatura."
 }

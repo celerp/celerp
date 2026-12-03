@@ -28,6 +28,7 @@ from celerp.accounting_roles import (
     Refused,
     catalog_refusal,
     refusal,
+    refused,
 )
 from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
@@ -2165,20 +2166,18 @@ def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], 
 _LANDED_ROLES = frozenset(role.value for role in LANDED_ROLE_BY_KIND.values())
 
 
-async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> dict[str, dict[str, _Dec]]:
-    """Per landed-cost role, the clearing accounts a bill's charges sit in and how much
-    is on each, read off the bill's own entry; for a bill received before it was
-    finalized, off what its receipts drew from clearing."""
-    bill = await session.get(Projection, {"company_id": company_id, "entity_id": f"je:auto:{doc_id}:bill"})
-    if bill is not None and (bill.state or {}).get("status") == "posted":
-        rows, sign = [bill], 1
-    else:
-        rows = [row for row in (await session.execute(_select(Projection).where(
-            Projection.company_id == company_id,
-            Projection.entity_type == "journal_entry",
-            Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
-        ))).scalars().all() if row.state.get("status") == "posted"]
-        sign = -1
+async def _posted_landed_caps(session, company_id, doc_id: str) -> list[Projection]:
+    """The posted entries that capitalised a bill's landed cost from clearing on its receipts."""
+    return [row for row in (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id,
+        Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
+    ))).scalars().all() if row.state.get("status") == "posted"]
+
+
+def _on_landed_roles(rows, sign: int, settings: dict) -> dict[str, dict[str, _Dec]]:
+    """Per landed-cost role, what ``rows`` put on each clearing account (debit less credit,
+    times ``sign``)."""
     held: dict[str, dict[str, _Dec]] = {}
     for row in rows:
         for e in row.state.get("entries") or []:
@@ -2189,14 +2188,47 @@ async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> d
     return held
 
 
+async def _posted_bill_entry(session, company_id, doc_id: str) -> Projection | None:
+    bill = await session.get(Projection, {"company_id": company_id, "entity_id": f"je:auto:{doc_id}:bill"})
+    return bill if bill is not None and (bill.state or {}).get("status") == "posted" else None
+
+
+async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> dict[str, dict[str, _Dec]]:
+    """Per landed-cost role, the clearing accounts a bill's charges sit in and how much
+    is on each, read off the bill's own entry; for a bill received before it was
+    finalized, off what its receipts drew from clearing."""
+    if (bill := await _posted_bill_entry(session, company_id, doc_id)) is not None:
+        return _on_landed_roles([bill], 1, settings)
+    return _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), -1, settings)
+
+
 async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amounts: dict[str, _Dec],
-                          currency: str, *, debit: bool) -> list[dict]:
-    """Each kind of landed cost in ``amounts`` on the clearing account the bill parked
-    it in, split by what the bill put on each where it used more than one. A charge the
-    bill has not recognized yet draws on the kind's current clearing account."""
-    held = await landed_clearing(session, company_id, doc_id, settings)
+                          currency: str) -> list[dict]:
+    """Each kind of landed cost in ``amounts`` drawn off the clearing account the bill parked
+    it in. Once the bill is posted, a draw is weighed by what each of its clearing accounts
+    still holds of the bill's charge (what the bill parked less what its posted receipts
+    drew), and a draw beyond that is refused by name (landed.err_clearing_overdrawn): so
+    the receipt that takes the last of a charge empties each account exactly, however the
+    goods were split. A charge the bill has not recognized yet draws on the kind's current
+    clearing account."""
+    bill = await _posted_bill_entry(session, company_id, doc_id)
+    if bill is not None:
+        held = _on_landed_roles([bill], 1, settings)
+        for role, drawn in _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), 1,
+                                            settings).items():
+            on_role = held.setdefault(role, {})
+            for code, v in drawn.items():
+                on_role[code] = money_total((on_role.get(code, _Dec(0)), v))
+    else:
+        held = await landed_clearing(session, company_id, doc_id, settings)
     parked = {kind: {c: v for c, v in held.get(LANDED_ROLE_BY_KIND[kind].value, {}).items() if v > 0}
               for kind, amt in amounts.items() if amt}
+    if bill is not None:
+        for kind, codes in parked.items():
+            if amounts[kind] > (left := money_total(codes.values())):
+                raise refused(422, "landed.err_clearing_overdrawn",
+                              kind=catalog_refusal(f"posting.role.landed_{kind}"),
+                              amount=money_text(amounts[kind], currency), left=money_text(left, currency))
     unheld = [LANDED_ROLE_BY_KIND[kind] for kind, codes in parked.items() if not codes]
     acc = await resolve_many(session, company_id, unheld) if unheld else {}
     lines = []
@@ -2206,8 +2238,7 @@ async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amou
         order = sorted(codes)
         for code, share in zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)):
             if share:
-                amount = to_stored_float(share)
-                lines.append(_line(code, role, debit=amount if debit else 0.0, credit=0.0 if debit else amount))
+                lines.append(_line(code, role, credit=to_stored_float(share)))
     return lines
 
 
@@ -2243,7 +2274,7 @@ async def create_for_landed_capitalisation(
     acc = await resolve_many(session, company_id, list(spent)) if spent else {}
     entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
                *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items())),
-               *await _clearing_lines(session, company_id, doc_id, settings, credits, currency, debit=False)]
+               *await _clearing_lines(session, company_id, doc_id, settings, credits, currency)]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -5319,11 +5350,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     the sales expensed it. With ``sent_back`` None (an undone receipt) all of it is stock
     shrinkage, so the undo never takes back more than the lots still hold and the books follow
     the lots."""
-    rows = [row for row in (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
-    ))).scalars().all() if row.state.get("status") == "posted"]
+    rows = await _posted_landed_caps(session, company_id, doc_id)
     on_lots: dict[str, _Dec] = {}
     lot_roles = {R.INVENTORY_PURCHASED.value, R.INVENTORY_OPENING.value}
     for row in rows:

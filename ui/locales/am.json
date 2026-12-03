@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "መጠኑ {amount} ሊቀመጥ አይችልም። Celerp የሚያስቀምጠው በገንዘቡ የአስርዮሽ ቦታዎች ከተጠጋጋ በኋላ ከ{bound} በታች የሆኑ መጠኖችን ነው። ያነሰ መጠን ያስገቡ።",
   "money.err_total_too_large": "{what}: {amount} ሊቀመጥ አይችልም። Celerp የሚያስቀምጠው ከ{bound} በታች የሆኑ መጠኖችን ነው። የሚሰላበትን አሃዞች ይቀይሩ።",
   "money.err_total_unstorable": "{what}: {amount} በትክክል ሊቀመጥ አይችልም። Celerp አስርዮሽን ጨምሮ እስከ {digits} ጉልህ አሃዞች ያለውን ማንኛውንም መጠን ያስቀምጣል። የሚሰላበትን አሃዞች ይቀይሩ።",
+  "money.err_share_outside_whole": "ብዛቶቹ ከ{before} እስከ {after} ይህ መጠን ከሚከፋፈልበት ጠቅላላ {whole} ውጭ ናቸው፣ ስለዚህ ምንም ድርሻ መውሰድ አይቻልም። አስቀድመው የተቀበሉትን ወይም የተመለሱትን ብዛቶች ያረጋግጡ።",
   "acct.err_je_bank_currency": "{account} በ{currency} የሚተዳደር የባንክ ሂሳብ ነው። ያንን የሂሳብ ግቤት መስመር በ{currency} ከምንዛሬ ተመኑ ጋር ያስገቡ፣ ከዚያም ግቤቱን ይመዝግቡ።",
   "acct.err_bank_code_mixed_currencies": "የሂሳብ መዝገብ {account} በተለያዩ ምንዛሬዎች የተያዙ የባንክ ሂሳቦችን ይዟል፦ {banks}። የሂሳብ መዝገብ ቀሪ ሂሳብ የሚነበበው በአንድ ምንዛሬ ብቻ ነው። ይህን የባንክ ሂሳብ በዚያ የሂሳብ መዝገብ ላይ አስቀድሞ በሚሠራበት ምንዛሬ ይያዙ፣ ወይም በራሱ የሂሳብ መዝገብ ላይ ያክሉት።",
   "acct.err_bank_code_change_together": "የሂሳብ መዝገብ {account} እነዚህን የባንክ ሂሳቦች ይዟል: {banks}። ይህን ብቻ ወደ {currency} መቀየር የሂሳብ መዝገቡን በሁለት ምንዛሬዎች ይተወዋል፣ ስለዚህ ምንም አልተቀየረም። ሁሉንም በአንድ ጊዜ ወደ {currency} ይቀይሩ: ምንዛሬውን ሲያርትዑ \"{together}\" ላይ ምልክት ያድርጉ፣ ወይም በባንኩ ገጽ ላይ ያለውን አዝራር ይጠቀሙ።",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "ዋና ምርት: {share}%",
   "item.attribute_not_in_category": "የ{category} ምድብ {attributes} የሚባል መለያ የለውም። በቅንብሮች > ክምችት > ምድቦች ውስጥ ወደ {category} ያክሉት፣ ወይም ባዶ ይተዉት።",
   "table.not_applicable": "አይመለከትም",
-  "table.not_applicable_hint": "የዚህ ዕቃ ምድብ ይህን መለያ አይጠቀምም። ምክንያቱን ለማየት ሁለቴ ጠቅ ያድርጉ።"
+  "table.not_applicable_hint": "የዚህ ዕቃ ምድብ ይህን መለያ አይጠቀምም። ምክንያቱን ለማየት ሁለቴ ጠቅ ያድርጉ።",
+  "landed.err_clearing_overdrawn": "ይህ ደረሰኝ {amount} ከ{kind} ያንቀሳቅሳል፣ ነገር ግን እዚያ የቀረው የሂሳብ ክፍያ {left} ብቻ ነው። በዚህ ሂሳብ ላይ አስቀድመው የተቀበሉትን ብዛቶች ያረጋግጡ።"
 }

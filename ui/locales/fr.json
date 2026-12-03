@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "Le montant {amount} ne peut pas être enregistré. Celerp enregistre les montants inférieurs à {bound}, une fois arrondis aux décimales de leur devise. Saisissez un montant plus petit.",
   "money.err_total_too_large": "{what} : {amount} ne peut pas être enregistré. Celerp enregistre les montants inférieurs à {bound}. Modifiez les chiffres à partir desquels il est calculé.",
   "money.err_total_unstorable": "{what} : {amount} ne peut pas être enregistré exactement. Celerp enregistre tout montant d'au plus {digits} chiffres significatifs, décimales comprises. Modifiez les chiffres à partir desquels il est calculé.",
+  "money.err_share_outside_whole": "Les quantités {before} à {after} sortent du total de {whole} sur lequel ce montant est réparti, aucune part ne peut donc en être prise. Vérifiez les quantités déjà reçues ou retournées.",
   "acct.err_je_bank_currency": "Le compte {account} est un compte bancaire tenu en {currency}. Saisissez cette ligne en {currency} avec son taux de change, puis comptabilisez l'écriture.",
   "acct.err_bank_code_mixed_currencies": "Le compte général {account} contient des comptes bancaires tenus dans des devises différentes : {banks}. Le solde d'un compte général ne peut se lire que dans une seule devise. Tenez ce compte bancaire dans une devise déjà utilisée sur ce compte général, ou ajoutez-le sur un compte général qui lui est propre.",
   "acct.err_bank_code_change_together": "Le compte général {account} contient ces comptes bancaires : {banks}. Passer seulement celui-ci en {currency} laisserait le compte général dans deux devises, donc rien n'a été modifié. Passez-les tous en {currency} en même temps : cochez \"{together}\" lorsque vous modifiez la devise, ou utilisez le bouton de la page de la banque.",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "Produit principal : {share} %",
   "item.attribute_not_in_category": "La catégorie {category} n'a pas d'attribut {attributes}. Ajoutez-le à {category} dans Paramètres > Stocks > Catégories, ou laissez-le vide.",
   "table.not_applicable": "s.o.",
-  "table.not_applicable_hint": "La catégorie de cet article n'utilise pas cet attribut. Double-cliquez pour savoir pourquoi."
+  "table.not_applicable_hint": "La catégorie de cet article n'utilise pas cet attribut. Double-cliquez pour savoir pourquoi.",
+  "landed.err_clearing_overdrawn": "Cette réception déplacerait {amount} hors de {kind}, mais il ne reste que {left} des frais de la facture à cet endroit. Vérifiez les quantités déjà reçues sur cette facture."
 }

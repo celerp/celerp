@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "金額 {amount} は保存できません。Celerp が保存できるのは、通貨の小数桁に丸めた後で {bound} 未満の金額です。より小さい金額を入力してください。",
   "money.err_total_too_large": "{what}: {amount} は保存できません。Celerp が保存できるのは {bound} 未満の金額です。計算の元になる数値を変更してください。",
   "money.err_total_unstorable": "{what}: {amount} は正確に保存できません。Celerp が保存できるのは、小数部を含めて有効数字 {digits} 桁までの金額です。計算の元になる数値を変更してください。",
+  "money.err_share_outside_whole": "数量 {before} から {after} は、この金額を配分する合計 {whole} の範囲外のため、配分額を算出できません。すでに入荷または返品した数量を確認してください。",
   "acct.err_je_bank_currency": "{account}は{currency}建ての銀行口座です。この仕訳行の金額を{currency}で入力し、為替レートを指定してから仕訳を記帳してください。",
   "acct.err_bank_code_mixed_currencies": "元帳勘定 {account} には異なる通貨で管理されている銀行口座があります: {banks}。元帳勘定の残高は1つの通貨でしか読めません。この銀行口座をその元帳勘定ですでに使われている通貨で管理するか、専用の元帳勘定に追加してください。",
   "acct.err_bank_code_change_together": "勘定科目 {account} には次の銀行口座があります: {banks}。この口座だけを {currency} に変更すると勘定科目に2つの通貨が混在するため、何も変更していません。すべてを同時に {currency} に変更してください: 通貨を編集するときに「{together}」にチェックを入れるか、銀行ページのボタンを使用します。",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "主製品: {share}%",
   "item.attribute_not_in_category": "カテゴリー {category} には属性 {attributes} がありません。設定 > 在庫 > カテゴリー で {category} に追加するか、空欄のままにしてください。",
   "table.not_applicable": "対象外",
-  "table.not_applicable_hint": "この品目のカテゴリーはこの属性を使いません。ダブルクリックで理由を表示します。"
+  "table.not_applicable_hint": "この品目のカテゴリーはこの属性を使いません。ダブルクリックで理由を表示します。",
+  "landed.err_clearing_overdrawn": "この入荷では {kind} から {amount} を振り替えることになりますが、請求書の費用はそこに {left} しか残っていません。この請求書ですでに入荷した数量を確認してください。"
 }

@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "The amount {amount} can't be stored. Celerp stores amounts below {bound} once rounded to their currency's decimal places. Enter a smaller amount.",
   "money.err_total_too_large": "{what}: {amount} can't be stored. Celerp stores amounts below {bound}. Change the figures it is worked out from.",
   "money.err_total_unstorable": "{what}: {amount} can't be stored exactly. Celerp stores any amount of up to {digits} significant digits, decimals included. Change the figures it is worked out from.",
+  "money.err_share_outside_whole": "The quantities {before} to {after} fall outside the {whole} this amount is shared over, so no share of it can be taken. Check the quantities already received or returned.",
   "acct.err_je_bank_currency": "Account {account} is a bank account kept in {currency}. Enter that line in {currency} with its exchange rate, then post the entry.",
   "acct.err_bank_code_mixed_currencies": "Ledger account {account} holds bank accounts kept in different currencies: {banks}. A ledger account's balance can be read in one currency only. Keep this bank account in a currency already used on that ledger account, or add it on a ledger account of its own.",
   "acct.err_bank_code_change_together": "Ledger account {account} holds these bank accounts: {banks}. Changing only this one to {currency} would leave the ledger account in two currencies, so nothing was changed. Change them all to {currency} at once: tick \"{together}\" when you edit the currency, or use the button on the bank page.",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "Main product: {share}%",
   "item.attribute_not_in_category": "The {category} category has no {attributes} attribute. Add it to {category} in Settings > Inventory > Categories, or leave it empty.",
   "table.not_applicable": "n/a",
-  "table.not_applicable_hint": "This item's category does not use this attribute. Double-click to see why."
+  "table.not_applicable_hint": "This item's category does not use this attribute. Double-click to see why.",
+  "landed.err_clearing_overdrawn": "This receipt would move {amount} out of {kind}, but only {left} of the bill's charge is left there. Check the quantities already received on this bill."
 }

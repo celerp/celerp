@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "Jumlah {amount} tidak dapat disimpan. Celerp menyimpan jumlah di bawah {bound} setelah dibulatkan ke desimal mata uangnya. Masukkan jumlah yang lebih kecil.",
   "money.err_total_too_large": "{what}: {amount} tidak dapat disimpan. Celerp menyimpan jumlah di bawah {bound}. Ubah angka yang menjadi dasar perhitungannya.",
   "money.err_total_unstorable": "{what}: {amount} tidak dapat disimpan dengan tepat. Celerp menyimpan jumlah hingga {digits} digit signifikan, termasuk desimal. Ubah angka yang menjadi dasar perhitungannya.",
+  "money.err_share_outside_whole": "Jumlah {before} sampai {after} berada di luar total {whole} yang menjadi dasar pembagian nilai ini, sehingga tidak ada bagian yang bisa diambil. Periksa jumlah yang sudah diterima atau dikembalikan.",
   "acct.err_je_bank_currency": "Akun {account} adalah rekening bank yang dicatat dalam {currency}. Masukkan baris tersebut dalam {currency} beserta kursnya, lalu bukukan jurnalnya.",
   "acct.err_bank_code_mixed_currencies": "Akun buku besar {account} memuat rekening bank yang dicatat dalam mata uang berbeda: {banks}. Saldo akun buku besar hanya dapat dibaca dalam satu mata uang. Catat rekening bank ini dalam mata uang yang sudah digunakan pada akun buku besar tersebut, atau tambahkan pada akun buku besarnya sendiri.",
   "acct.err_bank_code_change_together": "Akun buku besar {account} memuat rekening bank berikut: {banks}. Mengubah hanya rekening ini ke {currency} akan membuat akun buku besar memakai dua mata uang, jadi tidak ada yang diubah. Ubah semuanya ke {currency} sekaligus: centang \"{together}\" saat mengedit mata uang, atau gunakan tombol di halaman bank.",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "Produk utama: {share}%",
   "item.attribute_not_in_category": "Kategori {category} tidak memiliki atribut {attributes}. Tambahkan ke {category} di Pengaturan > Persediaan > Kategori, atau biarkan kosong.",
   "table.not_applicable": "t/a",
-  "table.not_applicable_hint": "Kategori barang ini tidak memakai atribut ini. Klik dua kali untuk melihat alasannya."
+  "table.not_applicable_hint": "Kategori barang ini tidak memakai atribut ini. Klik dua kali untuk melihat alasannya.",
+  "landed.err_clearing_overdrawn": "Penerimaan ini akan memindahkan {amount} dari {kind}, tetapi biaya tagihan yang tersisa di sana hanya {left}. Periksa jumlah yang sudah diterima pada tagihan ini."
 }

@@ -150,6 +150,47 @@ async def test_landed_cost_received_in_parts_capitalises_the_charge_and_goes_bac
 
 @_CURRENCIES
 @pytest.mark.asyncio
+async def test_receipts_undone_and_made_again_in_parts_empty_the_clearing_account_and_no_more(
+        client, session, currency):
+    from fastapi import HTTPException
+
+    from celerp.services import auto_je
+    from celerp.services.account_roles import current_settings
+
+    auth = await _auth_company(session, currency)
+    price = _d(_PRICE[currency])
+    for parts in _partitions(f"landed-again-{currency}"):
+        freight = _amount(currency, parts)
+        bill = await _doc(client, auth, "bill", [{**_goods(float(price), _whole(parts))}], shipping=float(freight))
+        await _finalize(client, auth, bill)
+        sku = (await _state(session, auth, bill))["line_items"][0]["sku"]
+        before = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+
+        async def receive_in_parts():
+            for n in parts:
+                r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads",
+                                                        "quantity_received": n})
+                assert r.status_code == 200, (parts, r.text)
+
+        await receive_in_parts()
+        r = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+        assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == before, (currency, parts)
+        await receive_in_parts()
+        books = await _net(session, auth["company_id"], "1130-P", "1130-FRT")
+        assert books["1130-FRT"] == before["1130-FRT"] - freight, (currency, parts, books)
+        # The clearing account holds none of the bill's charge now, so a draw of one minor unit
+        # more is refused by name rather than posted past it.
+        one = Decimal(1).scaleb(-_PLACES[currency])
+        with pytest.raises(HTTPException) as refused:
+            await auto_je._clearing_lines(session, auth["company_id"], bill,
+                                          await current_settings(session, auth["company_id"]),
+                                          {"freight": one}, currency)
+        assert refused.value.detail["message_key"] == "landed.err_clearing_overdrawn", refused.value.detail
+
+
+@_CURRENCIES
+@pytest.mark.asyncio
 async def test_goods_sent_back_to_the_supplier_in_parts_take_out_exactly_what_came_in(client, session, currency):
     auth = await _auth_company(session, currency)
     price = _d(_PRICE[currency])

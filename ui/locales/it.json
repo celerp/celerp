@@ -204,6 +204,7 @@
   "money.err_amount_too_large": "L'importo {amount} non può essere salvato. Celerp salva importi inferiori a {bound}, una volta arrotondati ai decimali della loro valuta. Inserisci un importo più piccolo.",
   "money.err_total_too_large": "{what}: {amount} non può essere salvato. Celerp salva importi inferiori a {bound}. Modifica le cifre da cui viene calcolato.",
   "money.err_total_unstorable": "{what}: {amount} non può essere salvato esattamente. Celerp salva qualsiasi importo fino a {digits} cifre significative, decimali inclusi. Modifica le cifre da cui viene calcolato.",
+  "money.err_share_outside_whole": "Le quantità da {before} a {after} sono fuori dal totale di {whole} su cui è ripartito questo importo, quindi non se ne può prendere alcuna quota. Controlla le quantità già ricevute o restituite.",
   "acct.err_je_bank_currency": "Il conto {account} è un conto bancario denominato in {currency}. Inserisci quella riga in {currency} con il relativo tasso di cambio, quindi contabilizza la registrazione.",
   "acct.err_bank_code_mixed_currencies": "Il conto di contabilità generale {account} contiene conti bancari tenuti in valute diverse: {banks}. Il saldo di un conto si può leggere in una sola valuta. Tieni questo conto bancario in una valuta già usata su quel conto, oppure aggiungilo su un conto tutto suo.",
   "acct.err_bank_code_change_together": "Il conto di contabilità generale {account} contiene questi conti bancari: {banks}. Modificare solo questo in {currency} lascerebbe il conto in due valute, quindi non è stato modificato nulla. Modificali tutti in {currency} insieme: seleziona \"{together}\" quando modifichi la valuta, oppure usa il pulsante nella pagina della banca.",
@@ -9366,5 +9367,6 @@
   "inventory.main_share": "Prodotto principale: {share}%",
   "item.attribute_not_in_category": "La categoria {category} non ha l'attributo {attributes}. Aggiungilo a {category} in Impostazioni > Magazzino > Categorie, oppure lascialo vuoto.",
   "table.not_applicable": "n.a.",
-  "table.not_applicable_hint": "La categoria di questo articolo non usa questo attributo. Fai doppio clic per vedere perché."
+  "table.not_applicable_hint": "La categoria di questo articolo non usa questo attributo. Fai doppio clic per vedere perché.",
+  "landed.err_clearing_overdrawn": "Questo ricevimento sposterebbe {amount} da {kind}, ma lì restano solo {left} dell'addebito della fattura. Controlla le quantità già ricevute su questa fattura."
 }
