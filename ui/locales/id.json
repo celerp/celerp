@@ -6670,6 +6670,7 @@
   "connectors.stripe_adopted_elsewhere": "Diimpor oleh instalasi Celerp lain",
   "connectors.stripe_adopted_for_another_destination": "Diimpor untuk perusahaan atau dokumen lain di Celerp ini",
   "connectors.stripe_not_recorded": "Pembayaran Stripe belum dicatat: {code}",
+  "connectors.stripe_settlement_pending": "Stripe belum menyelesaikan pembayaran ini. Celerp mencatatnya pada sinkronisasi berikutnya setelah Stripe menyelesaikannya.",
   "connectors.stripe_not_admitted": "Celerp Connect saat ini tidak menerima pembayaran atau perubahan Stripe untuk perusahaan ini. Akun Stripe-nya mungkin perlu dihubungkan ulang atau sedang diputus, atau pembayaran online perusahaan mungkin ditutup. Periksa Stripe di Konektor.",
   "connectors.stripe_relisted": "Baca ulang seluruh data sejak {date}: sinkronisasi terakhir sudah lebih dari 29 hari yang lalu",
   "connectors.stripe_relisted_all": "Baca ulang seluruh data: sinkronisasi terakhir sudah lebih dari 29 hari yang lalu",

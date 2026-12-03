@@ -6760,6 +6760,7 @@
   "connectors.stripe_adopted_elsewhere": "Imported by another Celerp installation",
   "connectors.stripe_adopted_for_another_destination": "Imported for another company or document in this Celerp",
   "connectors.stripe_not_recorded": "Stripe payment not recorded: {code}",
+  "connectors.stripe_settlement_pending": "Stripe has not settled this payment yet. Celerp records it on a later sync, once Stripe does.",
   "connectors.stripe_not_admitted": "Celerp Connect is not taking Stripe payments or changes for this company right now. Its Stripe account may need reconnecting or may be disconnecting, or the company's online payments may be closed. Check Stripe under Connectors.",
   "connectors.stripe_relisted": "Re-read everything since {date}: the last sync was over 29 days ago",
   "connectors.stripe_relisted_all": "Re-read everything: the last sync was over 29 days ago",

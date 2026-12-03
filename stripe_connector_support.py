@@ -216,9 +216,10 @@ class StripeRelay:
             pages = self.unlinked_pages or [self.unlinked]
             n = int(request.url.params.get("cursor", "ev:0").split(":")[1] or 0)
             # Each names when it settled (a card payment as it is made), and the listing
-            # keeps those settled since.
-            data = [{"settled": p["created"], **p} for p in pages[n]]
-            data = [p for p in data if p["settled"] >= since]
+            # keeps those settled since; one Stripe has not settled yet (``pending``) is
+            # named with no settlement when it was made since.
+            data = [{"settled": None if p.get("pending") else p["created"], **p} for p in pages[n]]
+            data = [p for p in data if (p["created"] if p.get("pending") else p["settled"]) >= since]
             more = n + 1 < len(pages)
             return httpx.Response(200, json={"object": "list", "data": data, "has_more": more,
                                              "next_cursor": f"ev:{n + 1}" if more else None})
@@ -278,7 +279,7 @@ class StripeRelay:
                   for p in self.payments.get(obj["id"]) or obj["payments"]["data"]]
                  if obj["object"] == "invoice"
                  else [(obj["id"], obj.get("amount_received") or obj.get("amount_captured"),
-                        obj["currency"], obj["created"])])
+                        obj["currency"], obj.get("settled") or obj["created"])])
         if obj["object"] == "invoice" and not parts and (obj.get("paid_out_of_band") or obj["amount_paid"]):
             return httpx.Response(200, json={"adopted": [], "status": "paid_outside_stripe"})
         delivered = {d["reference"] for d in self.pending} | {a.get("reference") for a in self.adopted}

@@ -1187,6 +1187,44 @@ async def test_unlinked_payment_recorded_only_when_it_settled_since_import_from(
     assert sorted(a["object_id"] for a in co.relay.adopted) == ["pi_across", "pi_after"]
 
 
+async def test_a_payment_stripe_settles_after_a_sync_is_recorded_once_with_its_settlement_date(
+        stripe_company):
+    """Stripe reports a payment succeeded before its balance transaction exists (an
+    asynchronous capture). The first sync finds it pending: nothing recorded, listed as
+    pending, and the next sync's listing is held back to when it was made, whatever the
+    watermark passed meanwhile. Once Stripe settles it, it is recorded once, dated when Stripe
+    settled it, and the listing starts from the watermark again."""
+    co = stripe_company
+    await turned_on(co)
+    made, settled = epoch("2026-03-10T10:00:00"), epoch("2026-03-10T11:00:00")
+    pay = {"id": "pi_async", "object": "payment_intent", "amount_received": 2500,
+           "currency": "usd", "created": made}
+    co.relay.unlinked = [{**pay, "pending": True}]
+    first = await sync(co)
+    assert first.ok and co.relay.adopted == [], co.relay.adopted
+    (entry,) = first.attention
+    assert entry["id"] == "pi_async" and entry["settled"] is None and entry["created"] == made
+    assert entry["reason"]["message_key"] == "connectors.stripe_settlement_pending"
+
+    still = await sync(co)  # the watermark is past when it was made; still pending
+    assert still.ok and [a["id"] for a in still.attention] == ["pi_async"]
+    co.relay.unlinked = [{**pay, "settled": settled}]
+    co.relay.add({**pay, "settled": settled})
+    recorded = await sync(co)
+    assert recorded.ok and recorded.attention == [], recorded.attention
+    assert [a["object_id"] for a in co.relay.adopted] == ["pi_async"]
+    (delivered,) = [d for d in co.relay.pending if d["reference"] == "pi_async"]
+    assert delivered["paid_at"] == datetime.fromtimestamp(settled, timezone.utc).isoformat()
+    starts = [int(r.url.params["created[gte]"]) for r in co.relay.requests
+              if r.url.path.endswith("/unlinked_payments")]
+    assert starts[1] == made and starts[2] == made  # held while it was pending
+    assert (await sync(co)).ok
+    starts = [int(r.url.params["created[gte]"]) for r in co.relay.requests
+              if r.url.path.endswith("/unlinked_payments")]
+    assert starts[3] > made  # back to the watermark
+    assert [a["object_id"] for a in co.relay.adopted] == ["pi_async"]  # never twice
+
+
 async def test_unlinked_payment_in_unknown_currency_is_listed(stripe_company):
     # A payment with no invoice in a currency Celerp cannot keep is listed with its reason;
     # the run goes on and nothing is recorded for it.

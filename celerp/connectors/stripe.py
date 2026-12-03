@@ -174,6 +174,11 @@ _ISSUED = frozenset({"open", "paid", "uncollectible"})
 _RELISTED = "connectors.stripe_relisted"
 _RELISTED_ALL = "connectors.stripe_relisted_all"
 _NOT_RECORDED = "connectors.stripe_not_recorded"
+# A payment that has succeeded but that Stripe has not settled yet: the relay lists it as
+# pending and refuses to record it (settlement_pending) until Stripe makes its balance
+# transaction, so it is never dated by another clock.
+_SETTLEMENT_PENDING = "connectors.stripe_settlement_pending"
+_ADOPT_REFUSED = {**RELAY_REFUSED, "settlement_pending": _SETTLEMENT_PENDING}
 
 # How the next run knows a carried attention entry is still true, by the reason it was listed
 # with (_kind): _still_true judges each before Stripe is asked about any of them.
@@ -185,14 +190,19 @@ _NOT_RECORDED = "connectors.stripe_not_recorded"
 #   payment that pays no invoice adopted again), as Stripe, the relay, the books or a module
 #   must change first; a reason of the books or of an import refused (refusal_detail), one no
 #   rule names, and a SETTLED reason on anything but an invoice are retried too;
+# - PENDING: a payment Stripe has not settled yet (_SETTLEMENT_PENDING). A payment that pays no
+#   invoice is listed again from when it was made until it settles (sync_orders holds the
+#   listing's start there), so its settlement is judged against the import boundary then; an
+#   invoice is read again and retried like RETRIED;
 # - RUN: the run's line about itself, never carried.
-_SETTLED, _BOOKS, _RETRIED, _RUN = "settled", "books", "retried", "run"
+_SETTLED, _BOOKS, _RETRIED, _PENDING, _RUN = "settled", "books", "retried", "pending", "run"
 _LIVENESS = {
     **dict.fromkeys((_PAID_OUTSIDE, _UNCOLLECTIBLE, _BALANCE_UNHELD, _NOT_RECORDED,
                      *RELAY_REFUSED.values()), _SETTLED),
     **dict.fromkeys((_BALANCE_UNPOSTED, _BALANCE_AFTER_MARK, _BALANCE_FEE, _BALANCE_FEE_NOTICED,
                      _BALANCE_REST, _BALANCE_THEN_MARK), _BOOKS),
     **dict.fromkeys((_GONE, *_MODULE_OFF.values()), _RETRIED),
+    _SETTLEMENT_PENDING: _PENDING,
     **dict.fromkeys((_RELISTED, _RELISTED_ALL), _RUN),
 }
 
@@ -244,6 +254,26 @@ def _imports_from(obj: dict[str, Any], orders_from: datetime | None) -> bool:
         return True
     at = obj.get("settled") if obj.get("object") in _PAYMENTS else obj.get("created")
     return at is not None and int(at) >= orders_from.timestamp()
+
+
+def _held(since: datetime | None, pending: list[dict[str, Any]]) -> datetime | None:
+    """Where the listing of payments that pay no invoice starts: *since*, held back to when the
+    oldest payment still pending (_PENDING) was made, so the listing names it again once
+    Stripe settles it, whatever the watermark has passed meanwhile. None lists everything."""
+    made = [datetime.fromtimestamp(int(e["created"]), timezone.utc)
+            for e in pending if isinstance(e.get("created"), int)]
+    if since is None or not made:
+        return since
+    return min(since, *made)
+
+
+def _pending_entry(payment: dict[str, Any]) -> dict[str, Any]:
+    """The attention entry of a payment the relay lists as pending: carried with when it was
+    made, for _held, until Stripe settles it."""
+    payment_id = str(payment["id"])
+    return {"id": payment_id, "label": payment_id, "object": payment.get("object"),
+            "currency": str(payment.get("currency") or ""), "created": payment.get("created"),
+            "settled": None, "reason": catalog_refusal(_SETTLEMENT_PENDING)}
 
 
 async def _paid_from(company_id: str, orders_from: datetime | None) -> datetime | None:
@@ -568,7 +598,7 @@ class StripeConnector(ConnectorBase):
             if code in _PAUSED_CODES:
                 raise CheckoutPaused
             if code not in _ADOPT_DONE:
-                reason = (catalog_refusal(RELAY_REFUSED[code]) if code in RELAY_REFUSED
+                reason = (catalog_refusal(_ADOPT_REFUSED[code]) if code in _ADOPT_REFUSED
                           else refusal(_NOT_RECORDED, detail["message"], code=code) if detail.get("message")
                           else catalog_refusal(_NOT_RECORDED, code=code))
                 held = code in _HELD_FOR_GOOD and not object_id.startswith("in_")
@@ -728,11 +758,18 @@ class StripeConnector(ConnectorBase):
             paid_from = await _paid_from(ctx.company_id, orders_from)
             # A payment a person marked reconciled is not asked for again: _carried keeps it as marked.
             marked = {e.get("id") for e in attention or [] if e.get("object") in _PAYMENTS and e.get("reconciled")}
-            for payment in await self._list("unlinked_payments", start or orders_from):
+            pending = [e for e in attention or [] if e.get("object") in _PAYMENTS and _kind(e) == _PENDING]
+            for payment in await self._list("unlinked_payments", _held(start or orders_from, pending)):
                 if payment["id"] in marked:
                     continue
                 seen.add(payment["id"])
+                if payment.get("pending"):
+                    result.attention.append(_pending_entry(payment))
+                    continue
                 await self._adopt_unlinked(ctx, payment, paid_from, result)
+            # The listing started at or before each pending payment was made, so it judged each
+            # again: one it no longer names was recorded meanwhile, or is not Celerp's to record.
+            seen |= {e.get("id") for e in pending}
             for entry in attention or []:
                 if (entry.get("object") in _PAYMENTS and _kind(entry) == _RETRIED
                         and entry.get("id") not in seen | marked):

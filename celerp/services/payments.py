@@ -315,9 +315,13 @@ async def receive_payment(payload: dict) -> bool:
                 log.error("Invoice %s refused online payment %s: %s", entity_id, reference, exc.detail)
                 live = await _lock_company_of(session, cid)  # the rollback let the company lock go
         from sqlalchemy.dialects.postgresql import insert
+        # Kept before Stripe reported when it settled: a later delivery that names it dates it,
+        # so a person can record it on an invoice (record_unmatched_payment); nothing else moves.
         await session.execute(insert(UnmatchedPayment).values(
             reference=reference, amount_minor=amount_minor, currency=currency,
-            former_company=company_id, document=entity_id or None, paid_at=paid_at).on_conflict_do_nothing())
+            former_company=company_id, document=entity_id or None, paid_at=paid_at).on_conflict_do_update(
+                index_elements=[UnmatchedPayment.reference],
+                set_={"paid_at": func.coalesce(UnmatchedPayment.paid_at, paid_at)}))
         if live:
             if row is not None:
                 from celerp.services import collection

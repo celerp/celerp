@@ -6670,6 +6670,7 @@
   "connectors.stripe_adopted_elsewhere": "Đã được nhập bởi một bản cài đặt Celerp khác",
   "connectors.stripe_adopted_for_another_destination": "Đã được nhập cho một công ty hoặc chứng từ khác trong Celerp này",
   "connectors.stripe_not_recorded": "Chưa ghi nhận khoản thanh toán Stripe: {code}",
+  "connectors.stripe_settlement_pending": "Stripe chưa quyết toán khoản thanh toán này. Celerp sẽ ghi nhận ở lần đồng bộ sau, khi Stripe quyết toán xong.",
   "connectors.stripe_not_admitted": "Celerp Connect hiện không nhận thanh toán hay thay đổi Stripe cho công ty này. Tài khoản Stripe có thể cần kết nối lại hoặc đang ngắt kết nối, hoặc thanh toán trực tuyến của công ty có thể đã đóng. Hãy kiểm tra Stripe trong mục Trình kết nối.",
   "connectors.stripe_relisted": "Đọc lại toàn bộ dữ liệu kể từ {date}: lần đồng bộ gần nhất đã cách đây hơn 29 ngày",
   "connectors.stripe_relisted_all": "Đọc lại toàn bộ dữ liệu: lần đồng bộ gần nhất đã cách đây hơn 29 ngày",

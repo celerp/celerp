@@ -6670,6 +6670,7 @@
   "connectors.stripe_adopted_elsewhere": "別のCelerp環境でインポート済みです",
   "connectors.stripe_adopted_for_another_destination": "このCelerpで別の会社またはドキュメントにインポート済みです",
   "connectors.stripe_not_recorded": "Stripeの支払いが記録されていません：{code}",
+  "connectors.stripe_settlement_pending": "Stripe はこの支払いをまだ決済していません。Stripe が決済すると、Celerp は後の同期で記録します。",
   "connectors.stripe_not_admitted": "Celerp Connect は現在、この会社の Stripe の支払いと変更を受け付けていません。Stripe アカウントの再接続が必要か、接続解除中か、会社のオンライン支払いが閉じられている可能性があります。コネクタで Stripe を確認してください。",
   "connectors.stripe_relisted": "{date}以降のすべてのデータを再取得します。前回の同期から29日を超えています",
   "connectors.stripe_relisted_all": "すべてのデータを再取得します。前回の同期から29日を超えています",

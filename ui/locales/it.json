@@ -6670,6 +6670,7 @@
   "connectors.stripe_adopted_elsewhere": "Importato da un'altra installazione di Celerp",
   "connectors.stripe_adopted_for_another_destination": "Importato per un'altra azienda o un altro documento in questo Celerp",
   "connectors.stripe_not_recorded": "Pagamento Stripe non registrato: {code}",
+  "connectors.stripe_settlement_pending": "Stripe non ha ancora regolato questo pagamento. Celerp lo registra in una sincronizzazione successiva, appena Stripe lo fa.",
   "connectors.stripe_not_admitted": "Celerp Connect al momento non accetta pagamenti o modifiche Stripe per questa azienda. Il suo account Stripe potrebbe dover essere ricollegato o essere in fase di disconnessione, oppure i pagamenti online dell'azienda potrebbero essere chiusi. Controlla Stripe in Connettori.",
   "connectors.stripe_relisted": "Rileggi tutti i dati da {date}: l'ultima sincronizzazione risale a più di 29 giorni fa",
   "connectors.stripe_relisted_all": "Rileggi tutti i dati: l'ultima sincronizzazione risale a più di 29 giorni fa",

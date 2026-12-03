@@ -6670,6 +6670,7 @@
   "connectors.stripe_adopted_elsewhere": "በሌላ የCelerp ጭነት ቀድሞ ገብቷል",
   "connectors.stripe_adopted_for_another_destination": "በዚህ Celerp ውስጥ ለሌላ ኩባንያ ወይም ሰነድ ገብቷል",
   "connectors.stripe_not_recorded": "የStripe ክፍያ አልተመዘገበም፦ {code}",
+  "connectors.stripe_settlement_pending": "Stripe ይህን ክፍያ ገና አላጠናቀቀም። Stripe ሲያጠናቅቀው Celerp በኋላ በሚደረግ ማመሳሰል ይመዘግበዋል።",
   "connectors.stripe_not_admitted": "Celerp Connect አሁን ለዚህ ኩባንያ የStripe ክፍያዎችን ወይም ለውጦችን አይቀበልም። የStripe መለያው እንደገና መገናኘት ሊያስፈልገው ወይም እየተቋረጠ ሊሆን ይችላል፣ ወይም የኩባንያው የመስመር ላይ ክፍያዎች ተዘግተው ሊሆን ይችላል። Stripeን በማገናኛዎች ውስጥ ያረጋግጡ።",
   "connectors.stripe_relisted": "ከ{date} ጀምሮ ሁሉንም እንደገና አንብብ፤ ከመጨረሻው ማመሳሰል በኋላ ከ29 ቀናት በላይ ጊዜ አልፏል",
   "connectors.stripe_relisted_all": "ሁሉንም እንደገና አንብብ፤ ከመጨረሻው ማመሳሰል በኋላ ከ29 ቀናት በላይ ጊዜ አልፏል",
