@@ -451,6 +451,36 @@ async def _template_on_a_schedule(s, company_id) -> bool:
     return bool(templates) and all(st.get("anchor_date") == "2026-03-01" for st in templates)
 
 
+async def _carat_item_with_its_gram_unit(s, company_id) -> None:
+    """A carat-sold item as an earlier release stored it, with the gram unit it was made from,
+    and the repair's once-per-database marker cleared, as on a database that never ran it."""
+    from celerp.events.engine import emit_event
+    from celerp.migrations._data_reconcile import get_meta
+    from celerp.models.projections import Projection
+    from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
+
+    item = f"item:{uuid.uuid4().hex}"
+    await emit_event(s, company_id=company_id, entity_id=item, entity_type="item", event_type="item.created",
+                     data={"sku": f"WU-{item[-6:]}", "name": "Ruby", "quantity": 12.0, "sell_by": "carat"},
+                     actor_id=None, location_id=None, source="test", idempotency_key=f"test:item.created:{item}",
+                     metadata_={})
+    row = await s.get(Projection, (company_id, item))
+    row.state = {**row.state, "weight": 2.4, "weight_unit": "gram"}
+    conn = await s.connection()
+    await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY))  # creates the table on a fresh database
+    await s.execute(text("DELETE FROM instance_meta WHERE key = :k"), {"k": WEIGHT_UNIT_REPAIR_KEY})
+
+
+async def _carat_items_store_carats(s, company_id) -> bool:
+    from celerp.models.projections import Projection
+
+    rows = (await s.execute(select(Projection.state).where(
+        Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
+    carats = [st for st in rows if st.get("sell_by") == "carat"]
+    return bool(carats) and all((st.get("weight_unit"), st.get("weight")) == ("carat", st.get("quantity"))
+                                for st in carats)
+
+
 # Each backfill, with what makes a company need it and whether the backfill reached it.
 LIFECYCLE_BACKFILLS = {
     "celerp_accounting.routes:backfill_chart_of_accounts_hook": (_drop_chart, _has_chart),
@@ -467,6 +497,8 @@ LIFECYCLE_BACKFILLS = {
                                                        _shipping_doc_codes_saved),
     "celerp_subscriptions.migration:migrate_schedules_hook": (_template_from_earlier_release,
                                                               _template_on_a_schedule),
+    "celerp_inventory.weight_unit_repair:weight_unit_repair_hook": (_carat_item_with_its_gram_unit,
+                                                                    _carat_items_store_carats),
 }
 # Needs a staged company cannot have: only the migration writes to it, and it never
 # emits doc.shared_import, which nothing but imports from before Received wrote.
