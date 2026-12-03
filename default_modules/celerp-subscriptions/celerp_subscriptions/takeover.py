@@ -52,21 +52,36 @@ class Bound(BaseModel):
     terms: dict | None
 
 
-async def _stripe(company_id, sub_id: str, *, cancel: bool, request_key: str, preview: bool,
-                  undo: bool = False) -> dict:
+class _Generation:
+    """The installation's payment generation for one turn, which every relay call of it carries:
+    read once, at its first call. The sync reads it before its turn holds the one database
+    connection its connector execution allows (the read opens a session of its own). 409 while
+    payments wait for a System Recovery restore."""
+    value: int | None = None
+
+    async def __call__(self) -> int:
+        from celerp.services.payments import CheckoutPaused, checkout_generation
+        if self.value is None:
+            try:
+                self.value = await checkout_generation()
+            except CheckoutPaused as exc:
+                raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_paused")) from exc
+        return self.value
+
+
+async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: bool, request_key: str,
+                  preview: bool, undo: bool = False) -> dict:
     """Ask the relay to set whether the Stripe subscription ends at its current period end (a
     preview only reads), admitted as every payment of the company is; what Stripe holds after
     it, read afresh by the relay: the end of the current period (epoch seconds) and whether it
     ends there. Any other answer, or none, raises the HTTPException naming its cause (409 while
     payments wait for a System Recovery restore)."""
     from celerp.connectors.stripe import _PAUSED_CODES, RELAY_REFUSED, set_cancel_at_period_end
-    from celerp.services.payments import CheckoutPaused
 
     try:
         resp = await set_cancel_at_period_end(sub_id, company_id=str(company_id), cancel=cancel,
-                                              request_key=request_key, preview=preview, undo=undo)
-    except CheckoutPaused as exc:
-        raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_paused")) from exc
+                                              request_key=request_key, preview=preview, undo=undo,
+                                              generation=await generation())
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
                                                       detail=type(exc).__name__)) from exc
@@ -218,9 +233,37 @@ async def _owner_turn(session, company_id, entity_id: str):
     advisory lock on a connection of its own, held until its transaction ends with the block."""
     bind = session.bind
     async with (bind if isinstance(bind, AsyncEngine) else bind.engine).begin() as conn:
-        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                           {"k": f"billing-owner:{company_id}:{entity_id}"})
+        await conn.execute(_turn_lock("pg_advisory_xact_lock"), _turn_key(company_id, entity_id))
         yield
+
+
+def _turn_lock(function: str):
+    return text(f"SELECT {function}(hashtextextended(:k, 0))")
+
+
+def _turn_key(company_id, entity_id: str) -> dict:
+    return {"k": f"billing-owner:{company_id}:{entity_id}"}
+
+
+@asynccontextmanager
+async def _sync_turn(company_id, entity_id: str):
+    """The same turn (_owner_turn's lock) for the sync, whose connector execution holds one
+    connection at a time: a session on the connection holding the lock, at session level so it
+    outlives the session's commits, and released when the block ends."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from celerp.db import engine
+
+    async with engine.connect() as conn:
+        await conn.execute(_turn_lock("pg_advisory_lock"), _turn_key(company_id, entity_id))
+        await conn.commit()
+        try:
+            async with AsyncSession(bind=conn, expire_on_commit=False) as session:
+                yield session
+        finally:
+            await conn.rollback()
+            await conn.execute(_turn_lock("pg_advisory_unlock"), _turn_key(company_id, entity_id))
+            await conn.commit()
 
 
 async def _unlocked(session, actor) -> None:
@@ -232,7 +275,7 @@ async def _unlocked(session, actor) -> None:
 
 
 async def _admitted(session, company_id, entity_id: str, owner: str, mode: str | None, key: str,
-                    actor, *, replay: bool) -> tuple[Projection | None, dict | None]:
+                    actor, generation: _Generation, *, replay: bool) -> tuple[Projection | None, dict | None]:
     """Under the company lock: the first answer of the same request (``replay``), else the
     agreement as committed, past the refusals made before Stripe is asked. A retry of a change
     still moving under its key is settled from Stripe first (_settle); one Stripe was left
@@ -246,7 +289,7 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         move = billing.ownership(proj.state).move
         if move is not None and move["key"] == key:
-            return None, await _settle(session, company_id, entity_id, move, actor, failure=HTTPException(
+            return None, await _settle(session, company_id, entity_id, move, actor, generation, failure=HTTPException(
                 status_code=409, detail=t("subscriptions.err_stripe_change_not_applied")))
         left = await find_event_by_idempotency(session, company_id, _unchanged_key(key))
         if left is not None and left.metadata_["held_cancel"] != left.metadata_["cancel"]:
@@ -316,7 +359,7 @@ async def _write_unchanged(session, company_id, entity_id: str, move: dict, acto
 _ENDED = object()  # Stripe's answer when the subscription has ended (SubscriptionEnded)
 
 
-async def _settle(session, company_id, entity_id: str, move: dict, actor, held=None,
+async def _settle(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
                   failure: Exception | None = None) -> dict:
     """The one transition out of moving, inside the change's turn (_owner_turn): the answer when
     made; otherwise Stripe is undone and the agreement goes back to who billed before, and
@@ -338,7 +381,8 @@ async def _settle(session, company_id, entity_id: str, move: dict, actor, held=N
         if held is None:
             await _unlocked(session, actor)
             try:
-                held = await _stripe(company_id, sub_id, cancel=cancel, request_key=move["request_key"], preview=True)
+                held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=move["request_key"],
+                                     preview=True)
             except SubscriptionEnded:
                 held = _ENDED
             await locked_company(session, company_id)
@@ -363,13 +407,14 @@ async def _settle(session, company_id, entity_id: str, move: dict, actor, held=N
             await session.rollback()
             if (landed := await find_event_by_idempotency(session, company_id, move["key"])) is None:
                 raise
+            result = landed.metadata_["result"]
             await session.rollback()
-            return landed.metadata_["result"]
+            return result
     if held is not _ENDED and move["held_cancel"] != cancel:
         await _unlocked(session, actor)
         try:
-            await _stripe(company_id, sub_id, cancel=not cancel, request_key=move["request_key"], preview=False,
-                          undo=True)
+            await _stripe(company_id, sub_id, generation, cancel=not cancel, request_key=move["request_key"],
+                          preview=False, undo=True)
         except Exception:
             log.warning("undoing the Stripe change on %s failed; it stays moving", sub_id, exc_info=True)
             raise (failure or reason) from None
@@ -381,20 +426,38 @@ async def _settle(session, company_id, entity_id: str, move: dict, actor, held=N
     raise failure or reason
 
 
-async def settle_moving(company_id, entity_id: str) -> None:
-    """Settle a change of who bills left moving (its confirm cut off, its answer lost, an undo
-    that failed) from Stripe, for the sync: a person who never retries is not left with an
-    agreement nothing bills. One that cannot be settled now stays moving for the next sync."""
+async def settle_moving(company_id) -> None:
+    """Settle every change of who bills the company left moving (its confirm cut off, its answer
+    lost, an undo that failed) from Stripe, at each subscriptions sync, whether or not Stripe
+    lists its subscription in that run (a write Stripe never applied leaves the subscription as
+    it was, so an incremental pull never lists it): a person who never retries is not left with
+    an agreement nothing bills. One that cannot be settled now stays moving for the next sync."""
     from celerp.db import SessionLocal
 
-    async with SessionLocal() as session, _owner_turn(session, company_id, entity_id):
+    async with SessionLocal() as session:
+        moving = [p.entity_id for p in await billing.agreements(session, company_id)
+                  if billing.ownership(p.state or {}).owner == MOVING]
+    if not moving:
+        return
+    generation = _Generation()
+    try:
+        await generation()
+    except HTTPException:
+        log.warning("payments wait for a System Recovery restore; the next sync settles who bills %s", moving)
+        return
+    for entity_id in moving:
+        await _settle_moving(company_id, entity_id, generation)
+
+
+async def _settle_moving(company_id, entity_id: str, generation: _Generation) -> None:
+    async with _sync_turn(company_id, entity_id) as session:
         await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         if (move := billing.ownership(proj.state).move) is None:
             await session.commit()
             return
         try:
-            await _settle(session, company_id, entity_id, move, None)
+            await _settle(session, company_id, entity_id, move, None, generation)
         except Exception:
             # Settled back to who billed before (its reason raised), or left moving.
             await session.rollback()
@@ -418,17 +481,18 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     (Stripe not written) settles it as Stripe left it. The same ``request_key`` repeats the first
     answer, settling a change still moving under it first. The company lock is never held while
     the relay is asked: changes of who bills one agreement take turns (_owner_turn)."""
-    key = f"billing-owner:{entity_id}:{request_key}"
+    key, generation = f"billing-owner:{entity_id}:{request_key}", _Generation()
     async with _owner_turn(session, company_id, entity_id):
-        proj, prior = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=not dry_run)
+        proj, prior = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation,
+                                      replay=not dry_run)
         if prior is not None:
             return prior
         sub_id, cancel = proj.state["stripe_subscription_id"], owner == CELERP
         tz = await company_timezone(session, company_id)
         await _unlocked(session, actor)
-        held = await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=True)
+        held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key, preview=True)
         stop = _stripe_day(held["current_period_end"], tz) if cancel else None
-        proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=False)
+        proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
         if not cancel:
             stop = billing.ownership(proj.state).until
         terms = _stripe_terms(proj.state, held) if cancel else None
@@ -445,17 +509,14 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         await billing.write_agreement(session, company_id, entity_id, {"billing_owner": move}, actor.id)
         await session.commit()
         try:
-            answer = await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=False)
+            answer = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key,
+                                   preview=False)
         except SubscriptionEnded:
             answer = _ENDED
         except Exception as exc:
             # Refused by the relay, or the answer was lost: Stripe is read again (_settle).
             await session.rollback()
             await locked_company(session, company_id)
-            return await _settle(session, company_id, entity_id, move, actor, failure=exc)
+            return await _settle(session, company_id, entity_id, move, actor, generation, failure=exc)
         await locked_company(session, company_id)
-        return await _settle(session, company_id, entity_id, move, actor, held=answer)
-        await locked_company(session, company_id)
-        if (result := await _settle(session, company_id, entity_id, move, actor, held=answer)) is None:
-            raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-    return result
+        return await _settle(session, company_id, entity_id, move, actor, generation, held=answer)

@@ -596,7 +596,7 @@ async def test_takeover_asks_stripe_as_the_company_under_the_current_generation(
 
     async def paused() -> int:
         raise payments.CheckoutPaused
-    monkeypatch.setattr("celerp.connectors.stripe.checkout_generation", paused)
+    monkeypatch.setattr("celerp.services.payments.checkout_generation", paused)
     asked = len(co.relay.cancels)
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
     assert r.status_code == 409 and "System Recovery restore" in _text(r), r.text
@@ -1068,13 +1068,13 @@ async def test_takeover_leaves_the_company_free_while_stripe_is_asked(stripe_com
     eid = (await _imported(co))["entity_id"]
     real, asked = takeover._stripe, []
 
-    async def company_free(company_id, sub_id, **kw):
+    async def company_free(company_id, sub_id, generation, **kw):
         async with maker(co.engine)() as other:
             await other.execute(text("SELECT id FROM companies WHERE id = :c FOR UPDATE NOWAIT"),
                                 {"c": co.cid})
             await other.rollback()
         asked.append(kw["preview"])
-        return await real(company_id, sub_id, **kw)
+        return await real(company_id, sub_id, generation, **kw)
     monkeypatch.setattr(takeover, "_stripe", company_free)
     assert (await _take_over(co, eid)).status_code == 200
     assert (await _hand_back(co, eid)).status_code == 200

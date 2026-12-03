@@ -329,16 +329,14 @@ def _headers() -> dict[str, str]:
 
 
 async def set_cancel_at_period_end(sub_id: str, *, company_id: str, cancel: bool, request_key: str,
-                                   preview: bool, undo: bool) -> httpx.Response:
+                                   preview: bool, undo: bool, generation: int) -> httpx.Response:
     """The relay's answer to setting whether a Stripe subscription ends at its current period
     end, the one write Celerp makes in Stripe (a person taking billing over, or handing it
     back, from the agreement page); a preview reads the same and writes nothing. Stripe applies
     a repeated ``request_key`` once. An ``undo`` takes back the write made under ``request_key``:
     the relay settles that write under its own key first, so no try of it can land after the
-    undo. It carries the company and the installation's payment
-    generation, admitted as every payment is; raises CheckoutPaused while a System Recovery
-    restore is unconfirmed."""
-    generation = await checkout_generation()
+    undo. It carries the company and the installation's payment ``generation``
+    (checkout_generation), admitted as every payment is."""
     async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S) as client:
         return await client.post(_relay(f"subscriptions/{sub_id}/cancel-at-period-end"), headers=_headers(),
                                  json={"cancel": cancel, "request_key": request_key, "preview": preview, "undo": undo,
@@ -700,9 +698,20 @@ class StripeConnector(ConnectorBase):
                                  attention: list[dict] | None = None) -> SyncResult:
         """Pull Stripe subscriptions -> Celerp agreements Stripe bills
         (``upsert_agreement_from_stripe``), each placing the invoices imported for it, with
-        Subscriptions on (_sync_each)."""
-        return await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
-                                     attention, lambda sub: self._agreement(ctx, sub), "celerp-subscriptions")
+        Subscriptions on (_sync_each); then every change of who bills left moving is settled
+        from Stripe, listed in this run or not (settle_moving_agreements)."""
+        result = await self._sync_each(SyncEntity.SUBSCRIPTIONS, "subscriptions", "sub_", since, orders_from,
+                                       attention, lambda sub: self._agreement(ctx, sub), "celerp-subscriptions")
+        if result.ok:
+            try:
+                await self._settle_moving(ctx)
+            except ModuleOff:
+                pass  # Subscriptions off bills nothing; its next sync with it on settles them.
+        return result
+
+    @needs_modules("celerp-docs", "celerp-subscriptions")
+    async def _settle_moving(self, ctx: ConnectorContext) -> None:
+        await _upsert.settle_moving_agreements(ctx.company_id)
 
     @needs_modules("celerp-docs", "celerp-subscriptions")
     async def _agreement(self, ctx: ConnectorContext, sub: dict[str, Any]) -> tuple[str, str | None]:

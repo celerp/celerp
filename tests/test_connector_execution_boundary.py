@@ -148,9 +148,9 @@ async def test_every_connector_store_client_requires_an_execution():
     exempt = {
         "celerp_key.py": "verifies a peer key with a GET at connect",
         "stripe.py:set_cancel_at_period_end": (
-            "the one Stripe write, a person confirming who bills one agreement: it runs under that "
-            "agreement's row lock (no sync writes Stripe), Stripe applies its request key once, and "
-            "a refused commit undoes it in Stripe (celerp_subscriptions.takeover)"),
+            "the one Stripe write, who bills one agreement: a person's confirm, or the sync settling "
+            "a change left moving, each in that agreement's turn; Stripe applies its request key "
+            "once, and a change Stripe does not hold is undone in Stripe (celerp_subscriptions.takeover)"),
     }
     root = Path(__file__).resolve().parents[1] / "celerp" / "connectors"
     missing = []

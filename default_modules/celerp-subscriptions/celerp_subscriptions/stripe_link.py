@@ -164,11 +164,7 @@ async def upsert_agreement_from_stripe(company_id: str, sub: dict) -> tuple[str,
                 await session.commit()
                 return "created", notice
             outcome, notice = await _follow(session, cid, existing, sub, terms, ends, today)
-            moving = ownership(existing.state or {}).owner == MOVING
             await session.commit()
-    if moving:
-        from celerp_subscriptions.takeover import settle_moving
-        await settle_moving(cid, entity_id)
     return outcome, notice
 
 
