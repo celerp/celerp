@@ -36317,5 +36317,20 @@
     "tests/test_money_partition_oracle.py::test_landed_cost_received_in_parts_capitalises_the_charge_and_goes_back_whole[USD]": 4.422758799977601,
     "tests/test_money_partition_oracle.py::test_landed_cost_received_in_parts_capitalises_the_charge_and_goes_back_whole[VND]": 3.5961937778629363,
     "tests/test_routers/test_doc_money_and_history.py::test_a_draft_with_no_lines_keeps_its_total_through_convert_and_reprice": 0.4556089388206601,
-    "tests/test_routers/test_doc_money_and_history.py::test_a_draft_with_no_lines_keeps_the_total_typed": 0.40920280013233423
+    "tests/test_routers/test_doc_money_and_history.py::test_a_draft_with_no_lines_keeps_the_total_typed": 0.40920280013233423,
+    "tests/test_exact_amount_pipeline.py::test_a_live_write_with_no_company_known_judges_by_every_minor_unit": 0.0567412069067359,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_about_lines_another_way_is_caught[def f(lines):\\n    has = bool(lines)\\n    if has:\\n        data.update(money_from_lines(data, c))]": 0.005098005058243871,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_about_lines_another_way_is_caught[src0]": 0.004576318897306919,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_about_lines_another_way_is_caught[src2]": 0.004844660870730877,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_about_lines_another_way_is_caught[values = {**(document_money(s, updated_lines, c, keep_unrated_tax=True) if updated_lines else {})}]": 0.004668193170800805,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_the_predicate_passes[if changed:\\n    data.update(document_money(data, lines, c, keep_unrated_tax=False))]": 0.004326041089370847,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_the_predicate_passes[src0]": 0.004206639714539051,
+    "tests/test_figures_from_lines_guard.py::test_a_figure_door_that_asks_the_predicate_passes[src1]": 0.004461064003407955,
+    "tests/test_figures_from_lines_guard.py::test_every_figure_door_asks_figures_from_lines": 5.419796507805586,
+    "tests/test_routers/test_doc_money_and_history.py::test_a_draft_that_gains_lines_then_loses_them_is_worth_its_lines": 0.9030092949979007,
+    "tests/test_routers/test_doc_money_and_history.py::test_a_draft_with_no_lines_keeps_its_typed_total_when_an_edit_names_an_empty_line_list": 0.3216881670523435,
+    "tests/test_routers/test_doc_money_and_history.py::test_choosing_a_contact_in_another_currency_keeps_a_lines_less_drafts_total": 0.4548757222946733,
+    "tests/test_supplier_return_after_customer_return.py::test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash": 0.0033650079276412725,
+    "tests/test_supplier_return_after_customer_return.py::test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns": 0.983949813991785,
+    "tests/test_supplier_return_after_customer_return.py::test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns": 1.0561592769809067
 }
