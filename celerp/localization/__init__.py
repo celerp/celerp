@@ -58,7 +58,7 @@ COMPLIANCE_BLOCKS = {"identity_schemes": [], "subdivisions": [], "subdivision_ru
 @lru_cache(maxsize=1)
 def packs() -> dict[str, dict]:
     """``{code: {"currency", "taxes", "cash_basis_cutoff", "retired", "item_rate_table", the
-    COMPLIANCE_BLOCKS, "tags", "version", "sha256"}}`` for every lock entry whose pack matches its digest: ``taxes`` are the pack's tax
+    COMPLIANCE_BLOCKS, "tags", "calendar", "version", "sha256"}}`` for every lock entry whose pack matches its digest: ``taxes`` are the pack's tax
     codes, each a validated TaxCode dump keeping the pack's id."""
     from celerp.localization.taxcodes import TaxCode
     loaded: dict[str, dict] = {}
@@ -79,7 +79,7 @@ def packs() -> dict[str, dict]:
                             "cash_basis_cutoff": pack.get("cash_basis_cutoff"), "retired": pack.get("retired", []),
                             "item_rate_table": pack.get("item_rate_table", []),
                             **{block: pack.get(block, empty) for block, empty in COMPLIANCE_BLOCKS.items()},
-                            "tags": pack.get("tags", []), "version": entry.get("version"), "sha256": entry["sha256"]}
+                            "tags": pack.get("tags", []), "calendar": pack.get("calendar", "gregorian"), "version": entry.get("version"), "sha256": entry["sha256"]}
         except (ValueError, KeyError, TypeError) as exc:  # NoRateInForce and pydantic errors are ValueErrors
             log.error("Country pack %s does not have the pack format: %s", path.name, exc)
     return loaded

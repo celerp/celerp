@@ -238,7 +238,7 @@ async def _draft(session, company_id, user_id, data: dict, before=None) -> str:
 
     company = await locked_company(session, company_id)
     data = money_from_lines(data, data["currency"])
-    ref = await claim_number(session, company, draft_counter(data["doc_type"]))
+    ref = await claim_number(session, company, draft_counter(data["doc_type"], company.settings or {}))
     doc_id = f"doc:{ref}"
     data.update(ref_id=ref, status="draft", amount_paid=0.0, amount_outstanding=to_stored_float(amount_due(data)))
     if before is not None:

@@ -908,7 +908,7 @@ def test_unknown_exclusion_reason_is_refused():
     assert agent_markers.agent_excluded("session") == {"x-celerp-agent-excluded": "session"}
     assert set(agent_markers.AGENT_EXCLUSIONS) == {
         "session", "internal", "public", "machine", "secret", "claim_step", "company", "switch",
-        "no_company", "installation", "assistant",
+        "no_company", "installation", "authority_statement", "assistant",
     }
     assert all(reason.strip().endswith(".") for reason in agent_markers.AGENT_EXCLUSIONS.values())
     with pytest.raises(ValueError):

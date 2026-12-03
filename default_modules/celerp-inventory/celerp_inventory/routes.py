@@ -2610,16 +2610,19 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     """Change item fields (``fields_changed``: ``{field: {"old": ..., "new": ...}}``). A
     ``cost_total`` here is the item's goods cost, without the landed cost (freight, duty)
     it carries; the list's Cost Total column and the CSV export show goods plus landed
-    cost. A new value of null clears the goods cost."""
+    cost. A new value of null clears the goods cost. The same change sent again answers as
+    the first time, field messages included."""
     if payload.idempotency_key:
         replay = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
         if replay is not None:
             if replay.event_type != "item.updated" or replay.entity_id != entity_id:
                 raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
+            messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
             if set(payload.fields_changed) & COST_ITEM_KEYS:
                 from celerp_inventory.services import cost_correction_notice
-                return {"event_id": replay.id, "cost_correction": await cost_correction_notice(session, company_id, replay)}
-            return {"event_id": replay.id}
+                return {"event_id": replay.id, **messages,
+                        "cost_correction": await cost_correction_notice(session, company_id, replay)}
+            return {"event_id": replay.id, **messages}
 
     # Guard: restricted fields require a role at the schema-configured floor.
     from celerp.services.field_schema import get_effective_field_schema

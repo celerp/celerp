@@ -1163,6 +1163,9 @@ _REFUSAL_WAY_OUT = {
         "user", "the WOO- number the order's attention line settles: Mark reconciled or Import as WOO-<n>-<k>"),
     (f"{_DOCS}/doc_service.py", "_woocommerce_order_number"): (
         "system", "the WOO- number composed from a store order: held elsewhere, the order waits on a person"),
+    (f"{_DOCS}/sequences.py", "claim_number"): (
+        "user", "a governed series' next number another record holds: that record is renumbered, "
+                "since a series a tax authority governs never skips a number"),
     (f"{_DOCS}/routes.py", "revert_doc_to_draft"): (
         "system", "the order number a bill was converted from: held elsewhere, the bill stays a bill"),
 }

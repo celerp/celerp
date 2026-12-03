@@ -175,13 +175,13 @@ def authorized(found: list[ComplianceRecordRow], version: str) -> bool:
             and bool(_of(found, "authorization", version)))
 
 
-def _refuse(key: str, field: str, **params) -> None:
+def _refuse(key: str, /, field: str, **params) -> None:
     from celerp.accounting_roles import catalog_refusal
 
     raise HTTPException(status_code=422, detail=catalog_refusal(key, field=field, **params))
 
 
-def _conflict(key: str, **params) -> None:
+def _conflict(key: str, /, **params) -> None:
     from celerp.accounting_roles import catalog_refusal
 
     raise HTTPException(status_code=409, detail=catalog_refusal(key, **params))

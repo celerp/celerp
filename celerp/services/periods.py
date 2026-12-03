@@ -6,6 +6,8 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
+from celerp.accounting_roles import Refused
+
 
 def month_index(day: date) -> int:
     return day.year * 12 + day.month - 1
@@ -78,3 +80,49 @@ def fiscal_year_bounds(day: date, start_month: int) -> tuple[date, date]:
     end_month = date(end_index // 12, end_index % 12 + 1, 1)
     start_index = end_index - 11
     return date(start_index // 12, start_index % 12 + 1, 1), end_month.replace(day=days_in_month(end_month))
+
+
+class CalendarError(Refused):
+    """The calendar a company's country pack names is not one Celerp can place a day on."""
+
+
+# Julian day number of Meskerem 1, year 1, and the offset from it to date.toordinal().
+_ETHIOPIAN_EPOCH = 1724221 - 1721425
+
+
+def _ethiopian(year: int, month: int) -> date:
+    """The first day of ``month`` (1 to 13) of Ethiopian ``year``: twelve months of 30 days
+    and a short thirteenth, every fourth year a leap year (year % 4 == 3)."""
+    return date.fromordinal(_ETHIOPIAN_EPOCH + 365 * (year - 1) + year // 4 + 30 * (month - 1))
+
+
+def _ethiopian_year(start_month: int, day: date) -> tuple[date, int]:
+    year = day.year - 7
+    while day < _ethiopian(year, start_month):
+        year -= 1
+    return _ethiopian(year, start_month), year
+
+
+def _gregorian_year(start_month: int, day: date) -> tuple[date, int]:
+    start = fiscal_year_bounds(day, start_month)[0]
+    return start, start.year
+
+
+_CALENDARS = {"gregorian": _gregorian_year, "ethiopian": _ethiopian_year}
+
+
+def financial_year(day: date, settings: dict, pack: dict) -> tuple[date, int]:
+    """(first day, year it starts in on the pack's calendar) of the company's financial year
+    holding ``day``. ``fiscal_year_start`` names the month on the calendar ``pack`` names
+    (Gregorian when it names none); a calendar Celerp does not know raises CalendarError
+    naming the company's country pack."""
+    name = (pack or {}).get("calendar") or "gregorian"
+    if name not in _CALENDARS:
+        raise CalendarError("localization.err_calendar_unknown", calendar=str(name),
+                            country=(settings.get("localization") or {}).get("country") or "")
+    return _CALENDARS[name](fiscal_year_start_month(settings.get("fiscal_year_start")), day)
+
+
+def financial_year_start(day: date, settings: dict, pack: dict) -> date:
+    """The first day of the company's financial year holding ``day`` (financial_year)."""
+    return financial_year(day, settings, pack)[0]

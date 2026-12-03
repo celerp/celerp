@@ -695,7 +695,7 @@ async def issue_document(session, company: Company, tid: str, state: dict, doc: 
     kind = doc["doc_type"]
     # The template may predate a precision change; its units are checked on the document it makes.
     await require_moving_fits_units(session, company.id, tid, "doc", doc, template=template_label(state, tid))
-    ref = await claim_number(session, company, draft_counter(kind))
+    ref = await claim_number(session, company, draft_counter(kind, company.settings or {}))
     doc_id = f"doc:{ref}"
     doc = {**doc, "ref_id": ref, **resolve_document_terms(state, company.settings or {}, kind)}
     if "customer_note" in state:

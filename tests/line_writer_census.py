@@ -79,6 +79,7 @@ ROWS: dict[str, tuple[str, str]] = {
         "ARRIVAL", "required keyword origin: accounting_system for QuickBooks and Xero, none for a shop order"),
     **_many("celerp/routers/companies.py", "batch_import_settings", "NON-LINE"),
     **_many(f"{_CORE}/attachments.py", "attach_file", "NON-LINE"),
+    **_many("celerp/compliance/returns.py", "_record", "NON-LINE", "tax_return.* events: a return's figures and filing"),
     f"{_CORE}/auto_je.py::_emit_auto_posted_je": ("DERIVED-JE", "every document posting"),
     **_many(f"{_CORE}/lot_origin.py", "_record _place _normalize _move correct_placements", "NON-LINE"),
     f"{_CORE}/peer_journals.py::_post_client_journal": (

@@ -9706,5 +9706,16 @@
   "compliance.startup_check_failed": "The fiscal check at start found outputs that differ from what the compliance module expects. Update or reinstall the module, then restart Celerp.",
   "update.reason.fiscal_held": "held by the fiscal check: its tax outputs differ for an approved taxpayer, or could not be compared",
   "update.fiscal_held_next": "Classify the change under Settings > Tax compliance > Approval for each taxpayer named, or run this version on a separate installation.",
-  "shell.update_held": "Taxpayers: {names}. Outputs that differ: {differences}."
+  "shell.update_held": "Taxpayers: {names}. Outputs that differ: {differences}.",
+  "localization.err_calendar_unknown": "The {country} country pack uses the {calendar} calendar, which Celerp cannot read, so it cannot work out the financial year for this number. Update the country pack, or use a numbering pattern without a financial-year token.",
+  "documents.err_numbering_fy_unset": "Set the start of the financial year in the company settings before using a financial-year token in a pattern.",
+  "documents.err_numbering_range_used": "The {series} series has used every number in its authority range {reference}. Add the next range the tax authority granted before issuing.",
+  "documents.err_numbering_range_expired": "The authority range {reference} of the {series} series expired on {expires}. Add the next range the tax authority granted before issuing.",
+  "documents.err_numbering_branch_unknown": "{branch} is not a branch or point of sale under Tax compliance.",
+  "documents.err_numbering_next_given": "This series has already given number {given}. A series the tax authority governs cannot go back, so enter {next} or more.",
+  "documents.err_range_series": "{series} is not a numbering series of this document type.",
+  "documents.err_range_numbers": "The authority range of {series} needs a first number of 1 or more and a last number no lower than the first.",
+  "documents.err_range_expires": "Enter the expiry date of the authority range of {series} as YYYY-MM-DD.",
+  "documents.err_range_reference": "Enter the authority reference of {series}, 1 to 100 characters.",
+  "documents.err_range_overlap": "The authority ranges of {series} and {other} overlap. Two series cannot give the same numbers."
 }

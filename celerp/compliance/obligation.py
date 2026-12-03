@@ -57,6 +57,13 @@ def branches(settings: dict | None) -> list[dict]:
     return list(value(settings).get("branches") or [])
 
 
+def doc_branch(settings: dict | None, state: dict) -> str | None:
+    """The branch a document is issued under: the one branch at the location it is issued
+    from, None when no branch, or more than one point of sale, is at that location."""
+    found = [b["branch_id"] for b in branches(settings) if b["location_id"] == str(state.get("from_location_id") or "")]
+    return found[0] if len(found) == 1 else None
+
+
 def modules() -> list[str]:
     """The running modules that fill the tax compliance slot, the ones an obligation can name."""
     return sorted({e["_module"] for e in slots.get(KEY) if e.get("_module")})
@@ -66,7 +73,7 @@ def has_entries(module: str) -> bool:
     return module in modules()
 
 
-def _refuse(key: str, field: str, **params) -> None:
+def _refuse(key: str, /, field: str, **params) -> None:
     raise HTTPException(status_code=422, detail=catalog_refusal(key, field=field, **params))
 
 

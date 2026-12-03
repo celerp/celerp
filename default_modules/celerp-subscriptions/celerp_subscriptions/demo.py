@@ -86,7 +86,7 @@ async def seed_demo_agreements(session, company_id, user_id) -> None:
         line = {"line_id": str(uuid.uuid4()), "name": sample.name, "description": sample.name,
                 "quantity": sample.quantity, "unit_price": float(sample.price)}
         money = document_money({}, [line], currency, keep_unrated_tax=True)
-        ref = await claim_number(session, company, draft_counter("subscription_invoice"))
+        ref = await claim_number(session, company, draft_counter("subscription_invoice", company.settings or {}))
         doc_id = f"doc:{ref}"
         data = {"doc_type": "subscription_invoice", "ref_id": ref, "contact_name": sample.customer,
                 "line_items": [line], "currency": currency, **money, "amount_paid": 0.0,

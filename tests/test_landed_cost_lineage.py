@@ -155,6 +155,7 @@ _FA_SETUP = "default_modules/celerp-fixed-assets/celerp_fixed_assets/setup.py"
 _SPREADERS = {
     ("celerp/services/money.py", "allocate_pro_rata"): "the allocator",
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
+    ("celerp/services/cash_basis.py", "_move_lines"): "a document's cash-basis tax as it falls due over the accounts it is due to",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "_clearing_lines"): "landed cost over its clearing roles",
     (_AJE, "bill_line_charges"): "a bill's discount and tax over its lines",

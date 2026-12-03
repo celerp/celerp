@@ -46,6 +46,8 @@ from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_l
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
 from celerp.localization.identity import document_day
+from celerp.compliance.obligation import doc_branch
+from celerp.services.periods import CalendarError
 from celerp.localization.language import document_language
 from celerp.localization.pack_fields import pack_field_messages
 from celerp.localization.subdivision import line_tax_component
@@ -1658,6 +1660,8 @@ class SequencePatch(BaseModel):
     prefix: str | None = None
     pattern: str | None = None
     next: int | None = Field(default=None, strict=True)
+    branch_series: dict | None = Field(default=None, description="The pattern of each branch or point of sale's own series, {branch_id: pattern}; replaces the whole map.")
+    authority_range: dict | None = Field(default=None, description="The number range a tax authority granted each series, {series: {from, to, expires, reference}}, the series being the document type or <type>@<branch_id>; replaces the whole map.")
 
 
 @router.get("/sequences", dependencies=[require_permission("manage_module_settings")], openapi_extra={"x-celerp-agent": True}, summary="List the numbering sequence of each document type, such as the next invoice number.")
@@ -1686,7 +1690,8 @@ async def patch_sequence(doc_type: str, payload: SequencePatch, company_id: str 
         from celerp.modules.boundary import require_on
         require_on(company.settings, module)
     try:
-        update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next)
+        update_sequence(company, doc_type, prefix=payload.prefix, pattern=payload.pattern, next_num=payload.next,
+                        branch_series=payload.branch_series, authority_range=payload.authority_range)
     except Refused as e:
         raise HTTPException(status_code=422, detail=e.detail) from e
     row = next(r for r in await numbering_rows(session, company) if r["doc_type"] == doc_type)
@@ -2258,7 +2263,7 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     if payload.ref_id:
         ref_id = await require_number_free(session, company_id, payload.ref_id)
     else:
-        ref_id = await claim_number(session, company, draft_counter(payload.doc_type))
+        ref_id = await claim_number(session, company, draft_counter(payload.doc_type, company.settings or {}))
     entity_id = f"doc:{ref_id}"
 
     data = payload.model_dump(exclude_none=True)
@@ -3120,20 +3125,26 @@ async def finalize_document(
             "Goods on this line are in stock. Use Return items on the bill so they leave stock; a vendor "
             "credit memo adjusts a price or a charge only."))
 
-    # Invoices: assign real INV number on finalize, preserving PF ref.
-    # On re-finalize (after revert-to-draft) the doc already holds the INV ref
-    # and the original source_proforma_ref — reuse both so no counter slot is wasted
+    # A type whose drafts are numbered from another counter (draft_counter: invoices, and credit
+    # notes under an obligation) takes its own number at finalize, dated by the document and in
+    # its branch's series, keeping the draft number as source_proforma_ref.
+    # On re-finalize (after revert-to-draft) the doc already holds its own number
+    # and the original source_proforma_ref; reuse both so no counter slot is wasted
     # and the proforma link stays intact.
-    if doc_type == "invoice":
-        existing_inv_ref = _initial_doc_state.get("ref_id", "")
+    if draft_counter(doc_type, settings) != doc_type:
+        existing_ref = _initial_doc_state.get("ref_id", "")
         is_re_finalize = bool(_initial_doc_state.get("revert_count", 0))
-        if is_re_finalize and existing_inv_ref and not existing_inv_ref.startswith("PF-"):
-            # Reuse existing INV ref; keep existing source_proforma_ref untouched.
-            finalize_data["ref_id"] = existing_inv_ref
+        if is_re_finalize and existing_ref and not existing_ref.startswith("PF-"):
+            # Reuse the existing number; keep existing source_proforma_ref untouched.
+            finalize_data["ref_id"] = existing_ref
         else:
-            inv_ref = await claim_number(session, _company, "invoice")
-            finalize_data["ref_id"] = inv_ref
-            finalize_data["source_proforma_ref"] = existing_inv_ref
+            try:
+                finalize_data["ref_id"] = await claim_number(
+                    session, _company, doc_type, document_day(_initial_doc_state.get("issue_date"), settings),
+                    doc_branch(settings, _initial_doc_state))
+            except CalendarError as e:
+                raise HTTPException(status_code=422, detail=e.detail) from e
+            finalize_data["source_proforma_ref"] = existing_ref
             await session.flush()
 
     # Purchase Orders: "Convert to Bill" - assign BILL number, change doc_type
@@ -8534,7 +8545,7 @@ async def convert_doc(entity_id: str, payload: DocConvertBody | None = None, com
         valid_until = state.get("valid_until")
         if valid_until and valid_until < business_date_of(None, (company.settings or {}).get("timezone")):
             raise HTTPException(status_code=409, detail=t("documents.err_quote_expired"))
-        ref = await claim_number(session, company, draft_counter("invoice"))
+        ref = await claim_number(session, company, draft_counter("invoice", company.settings or {}))
         new_doc_id = f"doc:{ref}"
         # The invoice is a new draft conversion of the quotation (record_copy), its money worked out
         # from its lines and the quoted money inputs as for any document created.
@@ -10631,7 +10642,7 @@ async def convert_list(
     # document keeps the line ids): it is re-stamped to the new document first, so it is
     # its own when it is created; the create then refuses a line reserved elsewhere or a draft.
     to_transfer = await _held_lots(session, company_id, entity_id)
-    ref = await claim_number(session, company, draft_counter(payload.target_type))
+    ref = await claim_number(session, company, draft_counter(payload.target_type, company.settings or {}))
     new_doc_id = f"doc:{ref}"
     # The document is a conversion of the list (record_copy), its money worked out from its lines and
     # the quoted money inputs by the document rule (money_from_lines), as for any document created.
@@ -12657,7 +12668,7 @@ async def _write_draw(session, company_id, role: str, settings: dict, user, comp
     memo = memo_row.state
     draw_id = _step_key(key, "lines_invoiced")
     if target is None:
-        doc_number = await claim_number(session, company, draft_counter("invoice"))
+        doc_number = await claim_number(session, company, draft_counter("invoice", company.settings or {}))
         invoice_id = f"doc:{doc_number}"
     else:
         invoice_id, doc_number = target.entity_id, _ref(target)

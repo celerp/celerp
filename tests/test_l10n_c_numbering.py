@@ -174,6 +174,7 @@ async def test_pack_calendar_unknown_refuses_numbering(monkeypatch, client, sess
 
     # Ungoverned issue: refused naming the pack; the draft stays a draft.
     auth = await zz_company(client, session, "zzET", "USD")
+    ok(await client.patch("/companies/me/books", headers=auth["headers"], json={"fiscal_year_start": "11-01"}))
     ok(await client.patch("/docs/sequences/invoice", headers=auth["headers"],
                           json={"pattern": "{PREFIX}-{FYYY}-{####}"}))
     doc_id = await doc(client, auth, "invoice", [line(100)])

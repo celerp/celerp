@@ -20,6 +20,7 @@ from celerp.models.projections import (
 )
 from celerp.services.business_time import business_today
 from celerp.services.company_lock import lock_company
+from celerp.services.periods import CalendarError, financial_year
 
 _PREFIX_BY_DOC_TYPE = {
     "invoice": "INV",
@@ -84,14 +85,40 @@ def _store(company: Company, writes: dict[str, dict]) -> None:
 # Default pattern for all new companies
 DEFAULT_PATTERN = "{PREFIX}-{YY}{MM}-{####}"
 
+# The financial-year tokens: the year the financial year starts in, two and four digits.
+_FY_TOKENS = ("{FYYY}", "{FY}")
 
-def _expand_pattern(pattern: str, prefix: str, day: date, seq_num: int) -> str:
+
+def _fy_pattern(pattern: str) -> bool:
+    return any(token in pattern for token in _FY_TOKENS)
+
+
+class _Day(NamedTuple):
+    """The day a number is given on, and the financial year holding it when the pattern
+    names one: (first day, year it starts in on the company's calendar)."""
+    day: date
+    fy: tuple[date, int] | None
+
+
+def _numbering_day(settings: dict, pattern: str, day: date | None) -> _Day:
+    """The document's own date, or the company's business day when it has none. The
+    financial year is read only for a pattern that shows it, so only such a pattern meets a
+    calendar the country pack names and Celerp cannot use (CalendarError)."""
+    from celerp.localization import applied_pack
+
+    day = day or business_today(settings.get("timezone"))
+    return _Day(day, financial_year(day, settings, applied_pack(settings)) if _fy_pattern(pattern) else None)
+
+
+def _expand_pattern(pattern: str, prefix: str, on: _Day, seq_num: int) -> str:
     """Expand a numbering pattern into a concrete document reference."""
     # Count # chars to determine padding width
     match = re.search(r"\{(#+)\}", pattern)
     pad = len(match.group(1)) if match else 2
 
-    result = pattern
+    day, result = on.day, pattern
+    if on.fy:
+        result = result.replace("{FYYY}", f"{on.fy[1]:04d}").replace("{FY}", f"{on.fy[1] % 100:02d}")
     result = result.replace("{PREFIX}", prefix)
     result = result.replace("{YYYY}", str(day.year))
     result = result.replace("{YY}", f"{day.year % 100:02d}")
@@ -102,66 +129,51 @@ def _expand_pattern(pattern: str, prefix: str, day: date, seq_num: int) -> str:
     return result
 
 
-def _period(pattern: str, day: date) -> tuple:
-    """The numbering period ``day`` falls in, as far as the pattern can tell periods apart.
+def _period(pattern: str, on: _Day) -> str:
+    """The key of the numbering period ``on`` falls in, as far as the pattern can tell periods
+    apart; each period keeps its own counter (``period_counters``).
 
-    No year token: one period forever. A month needs the year and a day needs the month,
-    so {DD} without {MM} counts through the year and {MM} without a year never resets."""
-    if "{YYYY}" not in pattern and "{YY}" not in pattern:
-        return ()
-    if "{MM}" not in pattern:
-        return (day.year,)
-    if "{DD}" not in pattern:
-        return (day.year, day.month)
-    return (day.year, day.month, day.day)
-
-
-def _stored_day(seq: dict) -> date | None:
-    """The day the counter last numbered a document, or None when it never has."""
-    try:
-        year = int(seq.get("year") or 0)
-        return date(year, int(seq.get("month") or 1), int(seq.get("day") or 1)) if year else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _numbering_day(settings: dict, seq: dict) -> date:
-    """The company's business day, never earlier than the day the counter last used, so a
-    timezone change cannot move numbering back into a finished period."""
-    today = business_today(settings.get("timezone"))
-    stored = _stored_day(seq)
-    return max(today, stored) if stored else today
-
-
-def _next_number(seq: dict, pattern: str, day: date) -> int:
-    """The number the next document on ``day`` takes: 1 once ``day`` is in a later period
-    than the last numbered document, otherwise the saved next number."""
-    stored = _stored_day(seq)
-    if stored and _period(pattern, day) > _period(pattern, stored):
-        return 1
-    return int(seq.get("next") or 1)
+    No year token: one period forever. A financial-year token starts a period on the first day
+    of each financial year. A month needs a year and a day needs the month, so {DD} without
+    {MM} counts through the year and {MM} without a year never resets."""
+    parts = [on.fy[0].isoformat()] if on.fy else []
+    if "{YYYY}" in pattern or "{YY}" in pattern:
+        parts.append(str(on.day.year))
+    if parts and "{MM}" in pattern:
+        parts.append(f"{on.day.month:02d}")
+        if "{DD}" in pattern:
+            parts.append(f"{on.day.day:02d}")
+    return "/".join(parts) or "*"
 
 
 # The tokens Celerp fills in a numbering pattern, besides the sequence token ({#}, {##}, ...).
-_PATTERN_TOKENS = frozenset({"PREFIX", "YYYY", "YY", "MM", "DD"})
+_PATTERN_TOKENS = frozenset({"PREFIX", "YYYY", "YY", "FYYY", "FY", "MM", "DD"})
 
 
-def require_pattern(pattern: str) -> str:
-    """Return ``pattern`` when it numbers documents, else refuse it. A pattern is text and
-    whole tokens: exactly one sequence token, any of the tokens Celerp fills in, and no curly
-    bracket outside a token, so every number it gives is filled in completely."""
+def require_pattern(pattern: str, field: str = "pattern") -> str:
+    """Return ``pattern`` when it numbers documents, else refuse it naming ``field``. A pattern
+    is text and whole tokens: exactly one sequence token, any of the tokens Celerp fills in,
+    and no curly bracket outside a token, so every number it gives is filled in completely."""
     pieces = re.split(r"(\{[^{}]*\})", pattern)
     text, tokens = pieces[0::2], [piece[1:-1] for piece in pieces[1::2]]
     sequence = [token for token in tokens if re.fullmatch(r"#+", token)]
     if not sequence:
-        raise Refused("documents.err_numbering_no_sequence_token", example="{####}")
+        raise Refused("documents.err_numbering_no_sequence_token", example="{####}", field=field)
     unknown = [f"{{{token}}}" for token in tokens if token not in _PATTERN_TOKENS and token not in sequence]
     if unknown:
-        raise Refused("documents.err_numbering_unknown_tokens", tokens=", ".join(unknown))
+        raise Refused("documents.err_numbering_unknown_tokens", tokens=", ".join(unknown), field=field)
     if len(sequence) > 1:
-        raise Refused("documents.err_numbering_many_sequence_tokens", example="{####}")
+        raise Refused("documents.err_numbering_many_sequence_tokens", example="{####}", field=field)
     if any("{" in part or "}" in part for part in text):
-        raise Refused("documents.err_numbering_stray_brace", example="{YYYY}")
+        raise Refused("documents.err_numbering_stray_brace", example="{YYYY}", field=field)
+    return pattern
+
+
+def _require_company_pattern(settings: dict, pattern: str, field: str) -> str:
+    """require_pattern, and a financial-year token only once the company has a financial year."""
+    require_pattern(pattern, field)
+    if _fy_pattern(pattern) and not settings.get("fiscal_year_start"):
+        raise Refused("documents.err_numbering_fy_unset", field=field)
     return pattern
 
 
@@ -191,45 +203,94 @@ def require_doc_type(doc_type: str) -> str:
     return doc_type
 
 
-def _counter(settings: dict, counter: str) -> tuple[dict, str, str, date, int]:
-    """(state, prefix, pattern, numbering day, next number) of ``counter``."""
-    seq = dict((settings.get("sequences") or {}).get(counter) or {})
-    prefix = str(seq.get("prefix") or _PREFIX_BY_DOC_TYPE[counter])
-    pattern = str(seq.get("pattern") or DEFAULT_PATTERN)
-    day = _numbering_day(settings, seq)
-    return seq, prefix, pattern, day, _next_number(seq, pattern, day)
+class _Series(NamedTuple):
+    """One numbering series of a counter: the company's own, or a branch's (``branch_series``),
+    whose state is kept under ``<counter>@<branch_id>`` and which takes the counter's prefix."""
+    key: str
+    state: dict
+    prefix: str
+    pattern: str
+    range: dict | None
 
 
-def _first_free(settings: dict, counter: str, held: Collection[str]) -> tuple[str, dict]:
-    """(the reference the next document of ``counter`` takes, the counter once it is taken):
-    the first number from the counter's next one that is not in ``held`` (held_numbers). The
-    preview and the number given both read this one rule, and a number too long to store is
-    refused here (require_storable_number), before the counter it returns moves."""
-    seq, prefix, pattern, day, number = _counter(settings, counter)
-    while (ref := _expand_pattern(pattern, prefix, day, number)) in held:
+def _series(settings: dict, counter: str, branch: str | None) -> _Series:
+    sequences = settings.get("sequences") or {}
+    base = dict(sequences.get(counter) or {})
+    prefix = str(base.get("prefix") or _PREFIX_BY_DOC_TYPE[counter])
+    key, state, pattern = counter, base, str(base.get("pattern") or DEFAULT_PATTERN)
+    if branch and (branch_pattern := (base.get("branch_series") or {}).get(branch)):
+        key = f"{counter}@{branch}"
+        state, pattern = dict(sequences.get(key) or {}), str(branch_pattern)
+    return _Series(key, state, prefix, pattern, (base.get("authority_range") or {}).get(key))
+
+
+def _counter(settings: dict, counter: str, day: date | None = None,
+             branch: str | None = None) -> tuple[_Series, _Day, str, int]:
+    """(series, numbering day, period key, next number) of ``counter``: the counter of the
+    period the day falls in, never below the start of the series' authority range."""
+    series = _series(settings, counter, branch)
+    on = _numbering_day(settings, series.pattern, day)
+    period = _period(series.pattern, on)
+    number = int((series.state.get("period_counters") or {}).get(period) or 1)
+    if series.range:
+        number = max(number, int(series.range["from"]))
+    return series, on, period, number
+
+
+def _first_free(settings: dict, counter: str, held: Collection[str], day: date | None = None,
+                branch: str | None = None) -> tuple[str, str, dict]:
+    """(the reference the next document of ``counter`` takes, the key of its series, the
+    series once it is taken): the first number from the series' next one that is not in
+    ``held`` (held_numbers). The preview and the number given both read this one rule; a number
+    past the series' authority range, or a day after the range expires, is refused naming the
+    series and the range's reference (409), and a number too long to store is refused
+    (require_storable_number), before the series it returns moves."""
+    series, on, period, number = _counter(settings, counter, day, branch)
+    while (ref := _expand_pattern(series.pattern, series.prefix, on, number)) in held:
         number += 1
+    if (rng := series.range) and (number > int(rng["to"]) or on.day > date.fromisoformat(rng["expires"])):
+        raise HTTPException(status_code=409, detail=catalog_refusal(
+            "documents.err_numbering_range_used" if number > int(rng["to"]) else "documents.err_numbering_range_expired",
+            series=series.key, reference=rng["reference"], expires=rng["expires"]))
     require_storable_number(ref)
-    seq.update(next=number + 1, year=day.year, month=day.month, day=day.day, prefix=prefix, pattern=pattern)
-    return ref, seq
+    state = {**series.state, "period_counters": {**(series.state.get("period_counters") or {}), period: number + 1}}
+    if series.key == counter:
+        state.update(prefix=series.prefix, pattern=series.pattern)
+    return ref, series.key, state
 
 
-def next_doc_ref(company: Company, doc_type: str, held: Collection[str]) -> str:
+def next_doc_ref(company: Company, doc_type: str, held: Collection[str], day: date | None = None,
+                 branch: str | None = None) -> str:
     """Take the next reference of ``doc_type``'s counter that is not in ``held`` and advance
-    the counter past it.
+    the counter past it: the counter of the period ``day`` (the document's date; the company's
+    business day when None) falls in, in ``branch``'s series when it has one.
 
     ``company`` must come from locked_company(), taken before any document row lock;
     a counter change on any other company object is refused at flush."""
     require_doc_type(doc_type)
-    ref, seq = _first_free(dict(company.settings or {}), doc_type, held)
-    _store(company, {doc_type: seq})
+    ref, key, state = _first_free(dict(company.settings or {}), doc_type, held, day, branch)
+    _store(company, {key: state})
     return ref
 
 
-def draft_counter(doc_type: str) -> str:
-    """The counter a new draft of ``doc_type`` is numbered from. A draft invoice is numbered
-    from the proforma counter; finalize gives it its invoice number, so no invoice number goes
-    unused."""
-    return "proforma" if doc_type == "invoice" else doc_type
+# The types whose numbers a tax authority governs while the company's obligation is in force.
+_GOVERNED_TYPES = frozenset({"invoice", "credit_note"})
+
+
+def governed(settings: dict, doc_type: str) -> bool:
+    """Whether ``doc_type`` is numbered under the company's tax authority obligation today:
+    its numbers go without gaps and never back."""
+    from celerp.compliance import obligation
+
+    return doc_type in _GOVERNED_TYPES and obligation.in_force(
+        settings, business_today(settings.get("timezone"))) is not None
+
+
+def draft_counter(doc_type: str, settings: dict) -> str:
+    """The counter a new draft of ``doc_type`` is numbered from. A draft invoice, and a draft
+    credit note under an obligation, is numbered from the proforma counter; finalize gives it
+    its own number, so a deleted draft leaves no gap in the series."""
+    return "proforma" if doc_type == "invoice" or doc_type == "credit_note" and governed(settings, doc_type) else doc_type
 
 
 # The numbers a Document or List shows, keeps and is stored under.
@@ -309,16 +370,16 @@ async def free_number(session: AsyncSession, company_id, number: object, **check
 _WINDOW = 16
 
 
-async def held_numbers(session: AsyncSession, company_id, settings: dict,
-                       counters: Iterable[str]) -> frozenset[str]:
-    """The numbers, as ``counters`` give them, that a Document or List holds among those the
-    counters give next, as number_holder decides, read until each counter reaches a free one.
-    The window doubles, so a long run of taken numbers costs a few indexed reads, never one per
-    number."""
+async def held_numbers(session: AsyncSession, company_id, settings: dict, counters: Iterable[str],
+                       day: date | None = None, branch: str | None = None) -> frozenset[str]:
+    """The numbers, as ``counters`` give them on ``day`` in ``branch``'s series, that a
+    Document or List holds among those the counters give next, as number_holder decides, read
+    until each counter reaches a free one. The window doubles, so a long run of taken numbers
+    costs a few indexed reads, never one per number."""
     held: set[str] = set()
     size, todo = _WINDOW, set(counters)
     while todo:
-        windows = {counter: _candidates(settings, counter, size) for counter in todo}
+        windows = {counter: _candidates(settings, counter, size, day, branch) for counter in todo}
         wanted = sa.values(sa.column("number", sa.Text), name="wanted").data(
             [(ref,) for ref in sorted({ref for refs in windows.values() for ref in refs})])
         # One join per number, so each candidate is read through that number's index.
@@ -330,24 +391,30 @@ async def held_numbers(session: AsyncSession, company_id, settings: dict,
     return frozenset(held)
 
 
-def _candidates(settings: dict, counter: str, count: int) -> list[str]:
+def _candidates(settings: dict, counter: str, count: int, day: date | None, branch: str | None) -> list[str]:
     """The ``count`` references ``counter`` gives from its next number, taken or not."""
-    _seq, prefix, pattern, day, number = _counter(settings, counter)
-    return [_expand_pattern(pattern, prefix, day, n) for n in range(number, number + count)]
+    series, on, _period, number = _counter(settings, counter, day, branch)
+    return [_expand_pattern(series.pattern, series.prefix, on, n) for n in range(number, number + count)]
 
 
-async def claim_number(session: AsyncSession, company: Company, counter: str) -> str:
-    """The next number of ``counter`` that no Document or List holds. A number a user, an
-    import or another counter already gave is skipped, never reused, and nothing is
-    renumbered. ``company`` comes from locked_company(), as for next_doc_ref()."""
-    held = await held_numbers(session, company.id, dict(company.settings or {}), [counter])
-    return next_doc_ref(company, counter, held)
+async def claim_number(session: AsyncSession, company: Company, counter: str, day: date | None = None,
+                       branch: str | None = None) -> str:
+    """The next number of ``counter`` (next_doc_ref) that no Document or List holds. A number
+    a user, an import or another counter already gave is skipped, never reused, and nothing is
+    renumbered; a governed type (governed) skips nothing: a held number is refused naming it,
+    and the refusal rolls the counter back with the transaction, so its series has no gap.
+    ``company`` comes from locked_company(), as for next_doc_ref()."""
+    settings = dict(company.settings or {})
+    if governed(settings, counter):
+        return await require_number_free(session, company.id, next_doc_ref(company, counter, (), day, branch))
+    held = await held_numbers(session, company.id, settings, [counter], day, branch)
+    return next_doc_ref(company, counter, held, day, branch)
 
 
 async def peek_draft_ref(session: AsyncSession, company: Company, doc_type: str) -> str:
     """The reference the next new draft of ``doc_type`` would take, without taking it."""
     settings = dict(company.settings or {})
-    counter = draft_counter(doc_type)
+    counter = draft_counter(doc_type, settings)
     return _first_free(settings, counter, await held_numbers(session, company.id, settings, [counter]))[0]
 
 
@@ -367,20 +434,23 @@ def _row_counters(settings: dict) -> dict[str, str]:
 
 def get_all_sequences(company: Company, held: Collection[str]) -> list[dict]:
     """The numbering config of every counter something draws, one row per doc type, with the
-    reference its next document takes past the numbers in ``held`` (held_numbers), or, when that
-    number is too long to store, the refusal its next document meets."""
+    current period's next number and the reference its next document takes past the numbers in
+    ``held`` (held_numbers), or the refusal its next document meets (a number too long to store,
+    an authority range used up or expired, a calendar the country pack names that Celerp cannot
+    use)."""
     settings = dict(company.settings or {})
-    sequences = settings.get("sequences") or {}
     rows = []
     for doc_type, counter in _row_counters(settings).items():
-        _seq, prefix, pattern, _day, _number = _counter(settings, counter)
+        series = _series(settings, counter, None)
         try:
+            number = _counter(settings, counter)[3]
             preview, refusal = _first_free(settings, counter, held)[0], None
         except HTTPException as e:
             preview, refusal = None, e.detail
-        rows.append({"doc_type": doc_type, "prefix": prefix, "pattern": pattern,
-                     "next": int((sequences.get(counter) or {}).get("next") or 1),
-                     "preview": preview, "refusal": refusal})
+        except CalendarError as e:
+            number, preview, refusal = None, None, e.detail
+        rows.append({"doc_type": doc_type, "prefix": series.prefix, "pattern": series.pattern,
+                     "next": number, "preview": preview, "refusal": refusal})
     return rows
 
 
@@ -388,8 +458,14 @@ async def numbering_rows(session: AsyncSession, company: Company) -> list[dict]:
     """The Numbering tab's rows (get_all_sequences), each preview the number its next
     document gets."""
     settings = dict(company.settings or {})
-    return get_all_sequences(company, await held_numbers(
-        session, company.id, settings, set(_row_counters(settings).values())))
+    counters = set(_row_counters(settings).values())
+    try:
+        held = await held_numbers(session, company.id, settings, counters)
+    except CalendarError:
+        # Each row whose pattern needs the calendar shows its refusal (get_all_sequences).
+        held = await held_numbers(session, company.id, settings, {
+            c for c in counters if not _fy_pattern(_series(settings, c, None).pattern)})
+    return get_all_sequences(company, held)
 
 
 def _namespace(counter: str, seq: dict) -> str:
@@ -398,9 +474,69 @@ def _namespace(counter: str, seq: dict) -> str:
     return pattern.replace("{PREFIX}", str(seq.get("prefix") or _PREFIX_BY_DOC_TYPE[counter]))
 
 
+def _branch_series(settings: dict, raw) -> dict[str, str]:
+    """``raw`` as the branch series of a type ({branch_id: pattern}), each branch one the
+    company's obligation names and each pattern one require_pattern accepts (V6)."""
+    from celerp.compliance import obligation
+
+    if not isinstance(raw, dict):
+        raise Refused("documents.err_numbering_branch_unknown", branch=str(raw), field="branch_series")
+    known = {b["branch_id"] for b in obligation.branches(settings)}
+    for branch, pattern in raw.items():
+        if branch not in known:
+            raise Refused("documents.err_numbering_branch_unknown", branch=str(branch), field="branch_series")
+        if not isinstance(pattern, str):
+            raise Refused("documents.err_numbering_no_sequence_token", example="{####}", field="branch_series")
+        _require_company_pattern(settings, pattern, "branch_series")
+    return dict(raw)
+
+
+_RANGE_KEYS = frozenset({"from", "to", "expires", "reference"})
+
+
+def _refuse_range(key: str, /, series: str, **params):
+    raise Refused(key, series=series, field="authority_range", **params)
+
+
+def _authority_ranges(doc_type: str, seq: dict, raw) -> dict[str, dict]:
+    """``raw`` as the authority ranges of a type ({series key: {from, to, expires, reference}}),
+    each series the type's own or one of its branch series, each range whole and valid, and no
+    two ranges sharing a number (V5)."""
+    from celerp.localization.identity import iso_day
+
+    series_keys = {doc_type, *(f"{doc_type}@{b}" for b in seq.get("branch_series") or {})}
+    if not isinstance(raw, dict):
+        _refuse_range("documents.err_range_series", str(raw))
+    ranges: dict[str, dict] = {}
+    for series, rng in raw.items():
+        if series not in series_keys:
+            _refuse_range("documents.err_range_series", str(series))
+        if not isinstance(rng, dict) or set(rng) != _RANGE_KEYS:
+            _refuse_range("documents.err_range_numbers", series)
+        first, last = rng["from"], rng["to"]
+        if not all(type(n) is int for n in (first, last)) or first < 1 or last < first:
+            _refuse_range("documents.err_range_numbers", series)
+        try:
+            expires = iso_day(rng["expires"]).isoformat()
+        except (TypeError, ValueError):
+            _refuse_range("documents.err_range_expires", series)
+        reference = rng["reference"].strip() if isinstance(rng["reference"], str) else ""
+        if not 1 <= len(reference) <= 100:
+            _refuse_range("documents.err_range_reference", series)
+        ranges[series] = {"from": first, "to": last, "expires": expires, "reference": reference}
+    ordered = sorted(ranges.items(), key=lambda item: item[1]["from"])
+    for (one, a), (other, b) in zip(ordered, ordered[1:]):
+        if b["from"] <= a["to"]:
+            _refuse_range("documents.err_range_overlap", one, other=other)
+    return ranges
+
+
 def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
-                    pattern: str | None = None, next_num: int | None = None) -> None:
-    """Update numbering config for a single doc type.
+                    pattern: str | None = None, next_num: int | None = None,
+                    branch_series: dict | None = None, authority_range: dict | None = None) -> None:
+    """Update numbering config for a single doc type. ``branch_series`` and ``authority_range``
+    replace the type's whole map; ``next_num`` sets the counter of today's period, and a governed
+    type (governed) never goes back to or below a number it already gave.
 
     ``company`` must come from locked_company(), as for next_doc_ref()."""
     require_doc_type(doc_type)
@@ -422,16 +558,26 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
             raise Refused("documents.err_numbering_prefix_braces")
         seq["prefix"] = prefix
     if pattern is not None:
-        seq["pattern"] = require_pattern(pattern)
+        seq["pattern"] = _require_company_pattern(settings, pattern, "pattern")
+    if branch_series is not None:
+        seq["branch_series"] = _branch_series(settings, branch_series)
+    if authority_range is not None:
+        seq["authority_range"] = _authority_ranges(doc_type, seq, authority_range)
     if next_num is not None:
         if next_num < 1:
-            raise Refused("documents.err_numbering_next_min")
-        # The number belongs to today's period, so the reset for a later period cannot discard it.
-        day = _numbering_day(settings, seq)
-        seq.update(next=next_num, year=day.year, month=day.month, day=day.day)
+            raise Refused("documents.err_numbering_next_min", field="next")
+        _series_now, _on, period, number = _counter({**settings, "sequences": {**sequences, doc_type: seq}}, doc_type)
+        if governed(settings, doc_type) and next_num < number:
+            raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
+        seq["period_counters"] = {**(seq.get("period_counters") or {}), period: next_num}
 
-    # The counter's next number must be one a record can be stored under.
-    _first_free({**settings, "sequences": {**sequences, doc_type: seq}}, doc_type, ())
+    # The counter's next number must be one a record can be stored under. A calendar the
+    # country pack names that Celerp cannot use is refused where a number is given, not here,
+    # so the pattern can be saved before the pack is updated.
+    try:
+        _first_free({**settings, "sequences": {**sequences, doc_type: seq}}, doc_type, ())
+    except CalendarError:
+        pass
 
     # Two counters with one format would give the same numbers, so the second is refused.
     target = _namespace(doc_type, seq)
