@@ -737,6 +737,24 @@ async def test_legal_fields_check_gets_the_documents_pack_fields(client, session
     assert _CHECKED == [("document", {"ph_or_number": "OR-7"}), ("document", {})]
 
 
+@pytest.mark.parametrize("to, day, governed_on_day", [
+    (None, "2025-12-31", False),         # before the obligation starts
+    (None, "2026-01-01", True),          # its first day
+    ("2026-06-30", "2026-06-30", True),  # its last day
+    ("2026-06-30", "2026-07-01", False)])  # after it ended
+def test_obligation_governs_only_within_its_dates(to, day, governed_on_day):
+    """The pre-issue guard's first step: an invoice is governed only on a tax point within the
+    obligation's dates; a document type the obligation does not cover is never governed."""
+    from datetime import date
+
+    from celerp.compliance import obligation
+    ob = {"country": "zzPH", "module": "celerp_l10n_zzph", "from": "2026-01-01", "to": to}
+    settings = {obligation.KEY: {"obligation": ob, "branches": []}}
+    on = date.fromisoformat(day)
+    assert obligation.governs(settings, "invoice", on) == (ob if governed_on_day else None)
+    assert obligation.governs(settings, "bill", on) is None
+
+
 # -- Faults around the two transactions -----------------------------------------------------------------
 
 async def test_issue_fault_injection(client, session, zz_modules, data_dir, monkeypatch, _authority):
