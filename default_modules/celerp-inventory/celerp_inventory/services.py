@@ -435,12 +435,13 @@ def carve_cost(state: dict, part_qty: float, currency: str, part_goods: float | 
     ``landed_part`` gives the part the amount named, never more than the pool holds, in place
     of its quantity share: goods a bill added to a lot carry that bill's landed cost per unit
     of its own goods, not per unit of the whole lot."""
-    qty = float(state.get("quantity") or 0)
+    # The units the lot keeps, subtracted exactly: 1 - 0.7 in floating point is not 0.3.
+    qty, part_q = to_decimal(state.get("quantity") or 0), to_decimal(part_qty)
 
     def kept(amount: float) -> float:
         if qty <= 0:
             return 0.0
-        rest, _part = allocate_pro_rata(amount, [to_decimal(qty - part_qty), to_decimal(part_qty)], currency)
+        rest, _part = allocate_pro_rata(amount, [qty - part_q, part_q], currency)
         if rest > to_decimal(amount):
             # A cost under a cent rounded up: the lot keeps a cent less, never more than it
             # holds, so the part takes what is left and neither side goes below zero.
@@ -478,7 +479,7 @@ def cost_kept(state: dict, new_qty: float, currency: str) -> dict:
     old = float(state.get("quantity") or 0)
     if not state.get("landed_costs") or old <= 0 or not 0 < float(new_qty) < old:
         return {}
-    carve = carve_cost(state, old - float(new_qty), currency)
+    carve = carve_cost(state, to_decimal(state.get("quantity") or 0) - to_decimal(new_qty), currency)
     out: dict = {"landed_costs": carve.rest_landed}
     if carve.rest_goods is not None:
         out["cost_base"] = carve.rest_goods

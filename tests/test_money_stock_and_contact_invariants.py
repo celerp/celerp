@@ -7,6 +7,7 @@ import asyncio
 import types
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -505,9 +506,10 @@ async def _account_net(session, company_id, account: str) -> float:
         select(Projection).where(Projection.company_id == company_id,
                                  Projection.entity_type == "journal_entry")
     )).scalars().all()
-    return round(sum(float(e.get("debit") or 0) - float(e.get("credit") or 0)
-                     for p in rows if p.state.get("status") == "posted"
-                     for e in p.state.get("entries", []) if e.get("account") == account), 3)
+    # Summed as Decimals: a float sum of figures near 1e14 is off by a few thousandths.
+    return float(sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+                      for p in rows if p.state.get("status") == "posted"
+                      for e in p.state.get("entries", []) if e.get("account") == account), Decimal(0)))
 
 
 @pytest.mark.asyncio

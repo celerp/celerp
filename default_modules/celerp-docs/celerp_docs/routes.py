@@ -7225,6 +7225,8 @@ class _BillCharges:
 
     lines: dict[int, tuple[Decimal, Decimal, Decimal]]  # stock line -> (amount, discount, tax)
     lot_line: dict[str, int]  # lot -> the one stock line its goods came in on
+    booked: dict[int, Decimal]  # stock line -> what the bill's entry debits for it, in the books' currency
+    rate: Decimal  # the bill's exchange rate to the books' currency
 
     def tax_line(self, lot: str, line: int | None = None) -> int | None:
         """The stock line whose tax goods from ``lot`` carry: the line named, else the lot's
@@ -7234,14 +7236,16 @@ class _BillCharges:
 
     def tax_share(self, line: int | None, before, billed, currency: str) -> Decimal:
         """The tax the bill charged on goods of ``line`` (tax_line) it charged ``billed`` for,
-        after goods of that line it charged ``before`` for came back: its share of the line's
-        tax per what the line charged after its discount (received_share), so the returns of a
-        line in parts take exactly the tax of the whole."""
-        picked = [self.lines[line]] if line is not None else list(self.lines.values())
-        net = money_total(a - d for a, d, _ in picked)
+        after goods of that line it charged ``before`` for came back, all in the books' currency
+        (``currency``): its share of the line's tax, converted, per what the bill's entry booked
+        for the line (received_share), so the returns of a line in parts take exactly the tax of
+        the whole. Goods charged beyond what the line booked carry none of its tax."""
+        picked = [line] if line is not None else list(self.lines)
+        net = money_total(self.booked.get(i, Decimal(0)) for i in picked)
         if net <= 0:
             return Decimal(0)
-        return received_share(money_total(t for _, _, t in picked), before, money_total((before, billed)), net, currency)
+        tax = to_base(money_total(self.lines[i][2] for i in picked), self.rate, currency)
+        return received_share(tax, min(before, net), min(money_total((before, billed)), net), net, currency)
 
     def settles(self, state: dict, rate, currency: str) -> tuple[Decimal, dict] | None:
         """Once every stock line came in whole and all of it went back: what the bill charged
@@ -7284,7 +7288,10 @@ async def _bill_charge_rates(session: AsyncSession, company_id, doc_id: str, sta
         # Goods a customer returned came in on the line of the receipt lot they were sold from.
         lot_line.update({lot: lot_line[receipt] for lot, receipt in
                          (await bought_receipt_lots(session, company_id, state)).items() if receipt in lot_line})
-    return _BillCharges(lines=stock, lot_line=lot_line)
+    base_currency = await auto_je.company_currency(session, company_id)
+    booked = auto_je.bill_line_base(state, base_currency)
+    return _BillCharges(lines=stock, lot_line=lot_line, booked={i: booked.get(i, Decimal(0)) for i in stock},
+                        rate=to_decimal(require_doc_rate(state, base_currency)))
 
 
 def _receipt_lots_by_line(state: dict, lots: list[tuple[str, bool] | None]
@@ -7907,11 +7914,11 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     # Lots this document's receipts created go back at what it charged for them, whatever their
     # cost was corrected to since: units already sent back from them are counted off first.
     made = await _parcels_made(session, company_id, row.state) if owned else {}
-    made_gone: dict[str, float] = {}
+    made_gone: dict[str, Decimal] = {}
     for x in row.state.get("returned_items") or []:
         if (lot := _received_lot_of(x)) in made:
-            made_gone[lot] = made_gone.get(lot, 0.0) + float(
-                x.get("quantity_returned") or 0) - float(x.get("lot_quantity_taken") or 0)
+            made_gone[lot] = (sum_quantities((made_gone.get(lot, Decimal(0)), x.get("quantity_returned")))
+                              - to_decimal(x.get("lot_quantity_taken") or 0))
     # The document's own units each lot it brought goods into has sent back (_own_units_back).
     own_back = _own_units_back(row.state, made)
     # Per inventory account of the lots sent back from: what the lots gave up, and the goods
@@ -8009,17 +8016,16 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             target = origin if goods_role == AccountRole.INVENTORY_PURCHASED else goods_role
             billed_rest: float | None = None
             if rest > 1e-9 and made_cost is not None and made_qty > 1e-9 and target == origin:
-                before = made_gone.get(root, 0.0)
-
-                def _charged(units: float) -> float:
-                    return to_stored_float(round_money(made_cost * min(units, made_qty) / made_qty, currency))
-
-                billed_rest = rest_cost = _charged(before + rest) - _charged(before)
-                made_gone[root] = before + rest
-                if others_qty > 1e-9 and abs(others_qty - (made_qty - before)) <= 1e-9:
+                made_q, before = to_decimal(made_qty), made_gone.get(root, Decimal(0))
+                after = before + to_decimal(it.quantity_returned) - to_decimal(taken)
+                charged_before = received_share(made_cost, 0, min(before, made_q), made_q, currency)
+                billed_rest = rest_cost = to_stored_float(
+                    received_share(made_cost, min(before, made_q), min(after, made_q), made_q, currency))
+                made_gone[root] = after
+                if others_qty > 1e-9 and abs(others_qty - float(made_q - before)) <= 1e-9:
                     # The lot holds only what this document made it with: its units go at what
                     # they were charged plus their share of any correction to the lot's cost.
-                    rest_cost = billed_rest + (basis - cost_added - made_cost + _charged(before)) * rest / others_qty
+                    rest_cost = billed_rest + (basis - cost_added - made_cost + float(charged_before)) * rest / others_qty
             # The goods leave stock at that cost, never at more than the lot carries: what the
             # price comes to beyond that goes to stock shrinkage, and the units that stay keep
             # what is left.

@@ -11,6 +11,7 @@ the lot later spreads it, never adds to it.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -65,11 +66,11 @@ async def _received(client, session, auth, lines, *, from_order: bool, **extra):
     return doc, (await _state(session, auth, doc))["received_item_ids"]
 
 
-async def _sell(client, auth, lot: str, qty: float, sell_by: str = "piece") -> str:
+async def _sell(client, auth, lot: str, qty: float, sell_by: str = "piece", price: str = "50") -> str:
     r = await client.post("/docs", headers=auth["headers"], json={
         "doc_type": "invoice", "line_items": [{"entity_id": lot, "name": "Lot", "quantity": qty,
-                                               "unit_price": 50.0, "sell_by": sell_by}],
-        "total": 50.0 * qty})
+                                               "unit_price": float(price), "sell_by": sell_by}],
+        "total": float(Decimal(price) * Decimal(str(qty)))})
     assert r.status_code == 200, r.text
     doc = r.json()["id"]
     assert (await _post(client, auth, doc, "finalize")).status_code == 200
