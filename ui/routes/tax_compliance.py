@@ -371,7 +371,7 @@ def setup_routes(app):
         form = await request.form()
         body = {"location_id": form.get("location_id") or "", "pos": form.get("pos") or "",
                 "permit": {"reference": form.get("reference") or "", "scope": form.get("scope") or "", **_dates(form)}}
-        return await _obligation_after(request, lambda token: api.compliance_branch_save(token, body))
+        return await _obligation_after(request, lambda token: api.compliance_branch_add(token, body))
 
     async def _current(token: str, branch_id: str | None, field: str):
         """The value shown in the cell, and the read it came from."""
@@ -407,7 +407,7 @@ def setup_routes(app):
             else:
                 branch = next((b for b in stored.get("branches") or [] if b["branch_id"] == branch_id), {})
                 body = {"pos": typed} if field == "pos" else {"permit": {**branch.get("permit", {}), field: typed or None}}
-                await api.compliance_branch_save(token, body, branch_id)
+                await api.compliance_branch_update(token, branch_id, body)
         except APIError as e:
             return _editor(branch_id, field, typed, modules)(P(api.error_message(e), cls="cell-error"))
         return _cell(branch_id, field, typed or None)
@@ -464,12 +464,12 @@ def setup_routes(app):
     @app.post(CREDENTIALS_PATH)
     async def compliance_credential_add(request: Request):
         form, file = await _upload(request)
-        return await _after(request, lambda token: api.compliance_credential_save(token, form, file))
+        return await _after(request, lambda token: api.compliance_credential_add(token, form, file))
 
     @app.post(CREDENTIALS_PATH + "/{handle}/replace")
     async def compliance_credential_replace(request: Request, handle: str):
         form, file = await _upload(request)
-        return await _after(request, lambda token: api.compliance_credential_save(token, form, file, handle))
+        return await _after(request, lambda token: api.compliance_credential_replace(token, handle, form, file))
 
     @app.post(CREDENTIALS_PATH + "/{handle}/delete")
     async def compliance_credential_delete(request: Request, handle: str):

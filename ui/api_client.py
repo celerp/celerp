@@ -1398,13 +1398,22 @@ async def compliance_credentials(token: str) -> list[dict]:
         return _raise(await c.get("/compliance/credentials")).json()
 
 
-async def compliance_credential_save(token: str, form: dict, file: tuple[str, bytes, str] | None,
-                                     handle: str | None = None) -> dict:
-    """POST a new credential, or a replacement of ``handle``: ``form`` holds label, module and a
-    pasted ``secret``; ``file`` the uploaded one as (name, bytes, type)."""
-    path = f"/compliance/credentials/{_segment(handle)}/replace" if handle else "/compliance/credentials"
+async def _compliance_credential_post(token: str, path: str, form: dict,
+                                      file: tuple[str, bytes, str] | None) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(path, data=form, files={"file": file} if file else None)).json()
+
+
+async def compliance_credential_add(token: str, form: dict, file: tuple[str, bytes, str] | None) -> dict:
+    """POST a new credential: ``form`` holds label, module and a pasted ``secret``; ``file`` the
+    uploaded one as (name, bytes, type)."""
+    return await _compliance_credential_post(token, "/compliance/credentials", form, file)
+
+
+async def compliance_credential_replace(token: str, handle: str, form: dict,
+                                        file: tuple[str, bytes, str] | None) -> dict:
+    """POST a replacement of credential ``handle``, with ``form`` and ``file`` as for an add."""
+    return await _compliance_credential_post(token, f"/compliance/credentials/{_segment(handle)}/replace", form, file)
 
 
 async def compliance_credential_delete(token: str, handle: str) -> dict:
@@ -1430,12 +1439,16 @@ async def compliance_obligation_save(token: str, value: dict, digest: str) -> di
         return _raise(await c.put("/compliance/obligation", json={"tax_compliance": value, "digest": digest})).json()
 
 
-async def compliance_branch_save(token: str, body: dict, branch_id: str | None = None) -> dict:
-    """POST a new branch, or PATCH ``branch_id`` with ``body``."""
+async def compliance_branch_add(token: str, body: dict) -> dict:
+    """POST a new branch."""
     async with _api_client(token) as c:
-        if branch_id:
-            return _raise(await c.patch(f"/compliance/branches/{_segment(branch_id)}", json=body)).json()
         return _raise(await c.post("/compliance/branches", json=body)).json()
+
+
+async def compliance_branch_update(token: str, branch_id: str, body: dict) -> dict:
+    """PATCH branch ``branch_id`` with ``body``."""
+    async with _api_client(token) as c:
+        return _raise(await c.patch(f"/compliance/branches/{_segment(branch_id)}", json=body)).json()
 
 
 async def compliance_records(token: str) -> list[dict]:
