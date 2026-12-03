@@ -328,3 +328,21 @@ def test_history_counts_the_periods_waiting_for_review_and_set_aside():
         assert _field_name(field) == t(label)
         assert _FIELD_DESCRIBERS[field]({"old": [{}], "new": [{}, {}, {}]}) == f"{t(label)}: 3"
         assert _FIELD_DESCRIBERS[field]({"old": [{}], "new": [{}]}) is None
+
+
+def test_history_names_a_change_of_who_bills_only_when_asked_or_left_as_it_was():
+    """A recorded change of who bills reads as asked (started) or as Stripe left it (unchanged), in
+    every language; any other state, or a change recorded without one, adds no line."""
+    import ui.routes.subscriptions  # noqa: F401  (registers the agreement's History fields)
+    from ui.components.activity import _FIELD_DESCRIBERS, _field_name
+    line = _FIELD_DESCRIBERS["billing_owner_change"]
+    assert _field_name("billing_owner_change") == t("subscriptions.billing_change")
+    for state in ("started", "unchanged"):
+        key = f"subscriptions.billing_change_{state}"
+        assert line({"old": None, "new": {"state": state}}) == t(key)
+        missing = [p.name for p in sorted((REPO / "ui/locales").glob("*.json"))
+                   if not json.loads(p.read_text(encoding="utf-8")).get(key)]
+        assert not missing, (key, missing)
+    for change in ({"old": None, "new": {"state": "done"}}, {"old": None, "new": {"state": None}},
+                   {}, {"new": None}, {"new": {}}):
+        assert line(change) is None, change
