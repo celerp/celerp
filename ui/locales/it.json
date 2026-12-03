@@ -4694,6 +4694,7 @@
   "documents.err_return_cn_finalize": "Finalizza la nota di credito prima di ricevere la merce restituita.",
   "documents.err_items_required": "Aggiungi almeno un articolo, poi riprova.",
   "documents.err_return_over_sold": "{sku}: {quantity} non può rientrare. Venduti: {went}. Già rientrati: {value}. Possono ancora rientrare: {max}. Per riprenderne meno, usa Torna a bozza su questa nota di credito e riduci la quantità della sua riga. Così si riduce anche l'importo del credito.",
+  "documents.err_return_line_quantity": "{sku}: la riga di questa nota di credito ha una quantità di {quantity}, quindi non può rientrare nulla. Per farla rientrare, usa Torna a bozza su questa nota di credito e porta la quantità della sua riga sopra zero. Così cambia anche l'importo del credito.",
   "documents.err_return_origin_unknown": "Celerp non può ricevere indietro {sku} perché non trova la vendita di origine. Crea la nota di credito dalla fattura con Crea nota di credito, poi riprova. Se l'articolo è stato venduto fuori da Celerp, aggiungilo al magazzino con Rettifica scorte in Preventivi.",
   "documents.err_undo_return_cn_only": "Solo una nota di credito può annullare il ricevimento di un reso.",
   "documents.err_undo_return_none": "Non è stata ricevuta merce restituita su questa nota di credito, quindi non c'è nulla da annullare.",

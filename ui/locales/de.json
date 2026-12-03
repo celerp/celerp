@@ -4694,6 +4694,7 @@
   "documents.err_return_cn_finalize": "Stellen Sie die Gutschrift fertig, bevor Sie retournierte Waren einbuchen.",
   "documents.err_items_required": "Fügen Sie mindestens einen Artikel hinzu und versuchen Sie es erneut.",
   "documents.err_return_over_sold": "{sku}: {quantity} kann nicht zurückgenommen werden. Verkauft: {went}. Bereits zurück: {value}. Kann noch zurück: {max}. Um weniger zurückzunehmen, verwenden Sie bei dieser Gutschrift „Zurück zum Entwurf“ und verringern Sie die Menge in ihrer Zeile. Dadurch sinkt auch der Gutschriftsbetrag.",
+  "documents.err_return_line_quantity": "{sku}: Die Zeile dieser Gutschrift hat die Menge {quantity}, daher kann nichts davon zurückgenommen werden. Um sie zurückzunehmen, verwenden Sie bei dieser Gutschrift „Zurück zum Entwurf“ und setzen Sie die Menge in ihrer Zeile über null. Dadurch ändert sich auch der Gutschriftsbetrag.",
   "documents.err_return_origin_unknown": "Celerp kann {sku} nicht zurücknehmen, da der ursprüngliche Verkauf nicht gefunden wurde. Erstellen Sie die Gutschrift auf der Rechnung mit Gutschrift erstellen und versuchen Sie es erneut. Wurde der Artikel außerhalb von Celerp verkauft, buchen Sie ihn mit Bestand anpassen unter Angebote wieder ein.",
   "documents.err_undo_return_cn_only": "Nur über eine Gutschrift kann der Eingang retournierter Waren rückgängig gemacht werden.",
   "documents.err_undo_return_none": "Auf dieser Gutschrift wurden keine Retouren eingebucht. Es gibt daher nichts rückgängig zu machen.",

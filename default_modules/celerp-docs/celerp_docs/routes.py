@@ -13189,6 +13189,10 @@ async def receive_return(
     }
     unit_map = await _get_unit_map(session, company_id)
     for it in payload.items:
+        if it.quantity <= 0:
+            # The quantity comes from the memo's line, so the way out is on the memo.
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_return_line_quantity", sku=it.sku, quantity=plain_number(it.quantity)))
         sell_by = sell_by_map.get(it.sku or "") or cn_line_sell_by.get(it.sku or "") or None
         validate_line_quantity(it.quantity, sell_by, unit_map, label=it.sku)
 
@@ -13225,9 +13229,6 @@ async def receive_return(
         if str(flat.get("status") or "").lower() == "sold" and flat.get("sku") in all_skus:
             sold[r.entity_id] = flat
 
-    for it in payload.items:
-        if it.quantity <= 0:
-            raise HTTPException(status_code=422, detail=t("error.qty_positive", label=it.sku))
     from celerp.services.fulfill import returned_from
 
     # Each part of the return: the item, the sold lot it comes back from, and how many. What

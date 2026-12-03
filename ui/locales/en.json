@@ -4767,6 +4767,7 @@
   "documents.err_return_cn_finalize": "Finalize the credit memo before receiving the returned goods.",
   "documents.err_items_required": "Add at least one item, then try again.",
   "documents.err_return_over_sold": "{sku}: {quantity} cannot come back. Sold: {went}. Already back: {value}. Can still come back: {max}. To take back less, use Revert to Draft on this credit memo and lower the quantity on its line. This also lowers the credit amount.",
+  "documents.err_return_line_quantity": "{sku}: the line on this credit memo has a quantity of {quantity}, so nothing on it can come back. To return it, use Revert to Draft on this credit memo and set the quantity on its line above zero. This also changes the credit amount.",
   "documents.err_return_origin_unknown": "Celerp can't receive {sku} back because it can't find where it was sold. Make the credit memo from the invoice with Create Credit Memo, then try again. If the item was sold outside Celerp, add it to stock with Adjust stock in Quotations instead.",
   "documents.err_undo_return_cn_only": "Only a credit memo can undo received returns.",
   "documents.err_undo_return_none": "No returned goods have been received on this credit memo, so there is nothing to undo.",

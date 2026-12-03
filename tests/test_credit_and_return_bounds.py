@@ -317,6 +317,22 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
 # Credit note lines that name no lot
 
 
+async def test_a_line_with_nothing_to_return_names_the_step_on_the_memo(client, session, auth):
+    """Receive Returns sends each memo line's own quantity; the screen has no quantity to change,
+    so a line of zero or less is refused with the step the memo page offers, and nothing moves."""
+    sku = f"RZQ-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 2, 30.0)
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 1}])
+    for qty in (0, -1):
+        params = await _refused(session, await _return(client, auth, cn, sku, qty), "documents.err_return_line_quantity")
+        assert params["sku"] == sku and float(params["quantity"]) == qty, params
+    r = await _return(client, auth, cn, sku, 0)
+    assert "Revert to Draft" in str(r.json()["detail"]), r.text
+    await session.rollback()
+    assert float((await _state(session, auth, lot))["quantity"]) == 2.0
+    await assert_settled(client, session, auth)
+
+
 async def test_a_credit_note_line_without_a_lot_releases_the_goods_of_its_sku(client, session, auth):
     sku = f"CNS-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 3, 30.0)
