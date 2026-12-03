@@ -32939,5 +32939,8 @@
     "default_modules/celerp-subscriptions/tests/test_history_and_lists.py::test_history_names_a_change_of_who_bills_only_when_asked_or_left_as_it_was": 0.10814919276162982,
     "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_did_not_apply_is_refused_with_its_own_way_out": 1.6037363109644502,
     "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_an_agreement_changed_by_someone_else_while_stripe_wrote_refuses_and_undoes": 0.999452592805028,
-    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply": 1.1771114019211382
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply": 1.1771114019211382,
+    "default_modules/celerp-subscriptions/tests/test_collection.py::test_an_attempt_cloud_was_too_busy_to_send_is_asked_again": 1.5626066490076482,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_takeover_stripe_already_held_whose_commit_was_cut_off_is_answered_as_made_on_retry": 1.576640629209578,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_made_on_retry": 1.7538901478983462
 }
