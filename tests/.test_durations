@@ -33297,5 +33297,6 @@
     "tests/test_import_sage50_ptb.py::test_ptb_unreadable_or_damaged_refused_as_such_never_as_missing_its_dictionary[not a zip]": 0.0077768980991095304,
     "tests/test_import_sage50_ptb.py::test_ptb_unused_file_of_one_name_in_two_folders_is_read": 0.023049572948366404,
     "tests/test_import_xero_snapshot.py::test_a_snapshot_that_would_build_more_than_memory_holds_is_refused_unparsed": 0.010082370834425092,
-    "tests/test_import_xero_snapshot.py::test_the_fetch_stops_by_the_measure_the_reader_refuses_by": 1.7253089947625995
+    "tests/test_import_xero_snapshot.py::test_the_fetch_stops_by_the_measure_the_reader_refuses_by": 1.7253089947625995,
+    "tests/test_migration_scan_store.py::test_reserved_scan_part_refused_past_the_cap_by_its_own_chunks": 0.04201818001456559
 }
