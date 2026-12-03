@@ -7,7 +7,7 @@ and leaves the agreement billed by Stripe again. One call previews (``dry_run``)
 the preview is bound with the shared preview digest and the mode's checks run before Stripe is
 asked. A confirm records the agreement as moving (its direction, boundary day, the preview it
 was approved on and its request key) before Stripe is asked, and every way out of moving (the
-confirm's answer, its retry, the sync) goes through one transition (_settle)."""
+confirm's answer, its retry, the sync) goes through one transition (_settle_move)."""
 from __future__ import annotations
 
 import json
@@ -293,7 +293,7 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
                     actor, generation: _Generation, *, replay: bool) -> tuple[Projection | None, dict | None]:
     """Under the company lock: the first answer of the same request (``replay``), else the
     agreement as committed, past the refusals made before Stripe is asked. A retry of a change
-    still moving under its key is settled from Stripe first (_settle); one Stripe was left
+    still moving under its key is settled from Stripe first (_settle_move); one Stripe was left
     without is refused naming why Stripe does not hold it (409): Stripe applies a request key
     once. One that asked Stripe for what it held already is made again, as its write under the
     key changes nothing in Stripe."""
@@ -304,7 +304,7 @@ async def _admitted(session, company_id, entity_id: str, owner: str, mode: str |
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         move = billing.ownership(proj.state).move
         if move is not None and move["key"] == key:
-            return None, await _settle(session, company_id, entity_id, move, actor, generation)
+            return None, await _settle_move(session, company_id, entity_id, move, actor, generation)
         left = await find_event_by_idempotency(session, company_id, _unchanged_key(key))
         if left is not None and left.metadata_["held_cancel"] != left.metadata_["cancel"]:
             raise HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
@@ -372,7 +372,7 @@ async def _write_unchanged(session, company_id, entity_id: str, move: dict, acto
 _ENDED = object()  # Stripe's answer when the subscription has ended (SubscriptionEnded)
 
 
-async def _settle(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
+async def _settle_move(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
                   failure: Exception | None = None) -> dict:
     """The one transition out of moving, inside the change's turn (_owner_turn): the answer when
     made; otherwise Stripe is undone and the agreement goes back to who billed before, and
@@ -471,7 +471,7 @@ async def _settle_moving(company_id, entity_id: str, generation: _Generation) ->
             await session.commit()
             return
         try:
-            await _settle(session, company_id, entity_id, move, None, generation)
+            await _settle_move(session, company_id, entity_id, move, None, generation)
         except Exception:
             # Settled back to who billed before (its reason raised), or left moving.
             await session.rollback()
@@ -491,7 +491,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
     the way out unless they are the agreement's). The confirm needs the preview's ``binding``
     (422 without one, 409 when the agreement, Stripe's period end or Stripe's terms moved since),
     records the agreement as moving with the preview it approved, and asks Stripe once; its
-    answer, or Stripe read again when the answer is lost, settles it (_settle). A relay refusal
+    answer, or Stripe read again when the answer is lost, settles it (_settle_move). A relay refusal
     (Stripe not written) settles it as Stripe left it. The same ``request_key`` repeats the first
     answer, settling a change still moving under it first. The company lock is never held while
     the relay is asked: changes of who bills one agreement take turns (_owner_turn)."""
@@ -528,9 +528,9 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         except SubscriptionEnded:
             answer = _ENDED
         except Exception as exc:
-            # Refused by the relay, or the answer was lost: Stripe is read again (_settle).
+            # Refused by the relay, or the answer was lost: Stripe is read again (_settle_move).
             await session.rollback()
             await locked_company(session, company_id)
-            return await _settle(session, company_id, entity_id, move, actor, generation, failure=exc)
+            return await _settle_move(session, company_id, entity_id, move, actor, generation, failure=exc)
         await locked_company(session, company_id)
-        return await _settle(session, company_id, entity_id, move, actor, generation, held=answer)
+        return await _settle_move(session, company_id, entity_id, move, actor, generation, held=answer)
