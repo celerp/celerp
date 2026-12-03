@@ -84,13 +84,14 @@ LEGACY_CONTACT_FIELDS: dict[str, str] = {
 # owes, the unattended modes with their consents, whether its bills recognize over their
 # service period, its amendments (line quantities from an effective date), and the Stripe
 # subscription that bills it with the day Celerp takes the billing over and the day Stripe
-# stopped when it billed past that day. The module's owned_fields_census
+# stopped when it billed past that day, and the change of who bills it that is under way
+# with Stripe (billing_owner_change). The module's owned_fields_census
 # test reads every key it writes and fails on one missing here.
 SCHEDULE_OWNED_FIELDS: frozenset[str] = frozenset({
     "source_agreement", "period_index", "service_start", "service_end",
     "periods", "released_bills", "history_review", "history_set_aside", "resume_restarts",
     "consents", "generation_mode", "auto_send", "billing_failure", "recognize_over_service_period", "amendments",
-    "stripe_subscription_id", "stripe_until", "stripe_ended",
+    "stripe_subscription_id", "stripe_until", "stripe_ended", "billing_owner_change",
 })
 # What an earlier release kept on a template instead of a schedule. Only data that release
 # wrote holds them, and moving the template onto a schedule removes them; no writer takes them.
