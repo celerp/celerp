@@ -32935,5 +32935,9 @@
     "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_terms_stripe_changed_between_the_confirms_read_and_its_write_refuse_and_undo": 1.3141751079820096,
     "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py]": 0.004985850071534514,
     "tests/test_stripe_legacy_payments.py::test_a_page_payment_with_no_time_it_was_paid_is_kept_unmatched_not_dated_today": 0.4761515560094267,
-    "tests/test_unmatched_record.py::test_one_kept_without_the_time_it_was_paid_is_refused_not_dated_when_it_arrived": 0.5096002677455544
+    "tests/test_unmatched_record.py::test_one_kept_without_the_time_it_was_paid_is_refused_not_dated_when_it_arrived": 0.5096002677455544,
+    "default_modules/celerp-subscriptions/tests/test_history_and_lists.py::test_history_names_a_change_of_who_bills_only_when_asked_or_left_as_it_was": 0.10814919276162982,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_change_stripe_did_not_apply_is_refused_with_its_own_way_out": 1.6037363109644502,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_an_agreement_changed_by_someone_else_while_stripe_wrote_refuses_and_undoes": 0.999452592805028,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply": 1.1771114019211382
 }
