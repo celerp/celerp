@@ -56,3 +56,16 @@ async def test_a_protected_cell_reads_back_as_the_stored_value(client):
     assert err is None, err
     row = next(r for r in rows if r["phone"].endswith("5678"))
     assert {k: row[k] for k in stored} == stored
+
+
+
+async def test_every_stored_value_reads_back_as_it_was_stored():
+    """Export then import is identity for every value, including one that itself starts
+    with a quote before a formula character ("'=x", "'+66"), and no exported cell starts
+    with a formula character."""
+    from celerp.services.csv_export import _FORMULA_START, csv_safe, csv_unquote_rows
+    shapes = ["{t}x", "'{t}x", "''{t}x", "'''{t}", "x{t}", "{t}", "''x{t}"]
+    values = {s.format(t=t) for s in shapes for t in _FORMULA_START} | {"", "'", "''", "'x", "x'", "plain"}
+    broken = [(v, csv_safe(v)) for v in sorted(values)
+              if csv_unquote_rows([{"v": csv_safe(v)}]) != [{"v": v}] or csv_safe(v)[:1] in _FORMULA_START]
+    assert broken == []
