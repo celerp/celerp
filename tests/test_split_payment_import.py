@@ -41,9 +41,13 @@ async def _unmatched(co) -> dict:
     return r.json()
 
 
-def _held(doc: dict, reference: str = "pi_split") -> list[float]:
+def _held(doc: dict, part: str = "pi_split:in_") -> list[float]:
+    """The payment pi_split's postings on *doc* whose part (allocation_of) starts with *part*:
+    by default the invoice shares, each posted under the payment's own reference."""
+    from celerp.services.payments import allocation_of
     return [float(p["amount"]) for p in doc.get("payments") or []
-            if p.get("reference") == reference and p.get("status") != "deleted"]
+            if p.get("reference") == "pi_split" and (allocation_of(p) or "").startswith(part)
+            and p.get("status") != "deleted"]
 
 
 async def test_a_payment_over_two_invoices_and_the_balance_records_each_share_once(stripe_company):
@@ -94,13 +98,15 @@ async def test_an_invoice_imported_later_takes_its_share_when_the_payment_comes_
     await _two_open_invoices(co, second=False)
     assert await receive_payment(_split(co, 90000)) is True
     assert _held(await doc_of(co, "in_a")) == [600.0]
-    assert (await _unmatched(co))["items"] == []  # in_b's share waits for in_b, never a guess
+    # in_b's share is kept until in_b exists, never only acknowledged and never a guess
+    assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == [("pi_split:in_b", 300.0)]
 
     co.relay.change("invoice.finalized", invoice("in_b", number="EX-B", status="open", amount=30000))
     assert (await sync(co)).ok
     assert await receive_payment({**_split(co, 90000), "entity_id": "doc:stripe:invoice:in_b"}) is True
 
     assert _held(await doc_of(co, "in_a")) == [600.0] and _held(await doc_of(co, "in_b")) == [300.0]
+    assert (await _unmatched(co))["items"] == []
 
 
 async def test_a_share_its_invoice_refuses_stays_unmatched_under_its_own_key(stripe_company):

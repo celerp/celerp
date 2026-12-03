@@ -115,8 +115,8 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
     refunded, may be deleted: that puts it back with them (``payments.return_unmatched``)."""
     payment = next((p for p in payments if p.get("index") == index), None)
     if event_type == "doc.payment.deleted" and payment is not None and not payment.get("refunded"):
-        from celerp.services.payments import recorded_unmatched
-        if payment.get("reference") in await recorded_unmatched(session, company_id, entity_id):
+        from celerp.services.payments import allocation_of, recorded_unmatched
+        if allocation_of(payment) in await recorded_unmatched(session, company_id, entity_id):
             return
     if index in await stripe_payment_indexes(session, company_id, entity_id, payments):
         raise HTTPException(status_code=422, detail=STRIPE_OWNED_PAYMENT)

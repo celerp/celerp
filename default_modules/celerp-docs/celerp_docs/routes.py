@@ -59,6 +59,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
+from celerp.services.payments import allocation_of
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
 from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
@@ -1945,7 +1946,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
     # Recorded by a person from the unmatched payments: deleting it puts it back there.
     if recorded := await recorded_unmatched(session, company_id, entity_id):
-        doc["payments"] = [p | {"unmatched": True} if p.get("reference") in recorded and p.get("status") == "active"
+        doc["payments"] = [p | {"unmatched": True} if allocation_of(p) in recorded and p.get("status") == "active"
                            and not p.get("refunded") else p for p in doc.get("payments") or []]
     if doc.get("doc_type") == "memo":
         try:
@@ -4467,6 +4468,15 @@ def holds_online_payment(doc_state: dict, reference: str | None) -> bool:
         for p in doc_state.get("payments", []))
 
 
+def holds_allocation(doc_state: dict, allocation: str | None) -> bool:
+    """Whether the document holds the part *allocation* of an online payment
+    (``allocation_of``): the same part is recorded once, while one payment's other
+    shares may sit on the same document. A deleted payment does not hold it."""
+    return bool(allocation) and any(
+        p.get("method") == ONLINE_METHOD and allocation_of(p) == allocation and p.get("status") != "deleted"
+        for p in doc_state.get("payments", []))
+
+
 async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
                             *, source: str, actor_id, idempotency_key: str,
                             request: str | None = None, commit: bool = True, moves_cash: bool = True,
@@ -4519,7 +4529,7 @@ async def apply_doc_payment(session, company_id, entity_id: str, body: dict,
         raise HTTPException(status_code=409, detail=not_payable(doc_state))
     # Replay guard for online payments: the same Stripe charge delivered twice records
     # exactly once. A manual payment's reference is free text two instalments may share.
-    if body.get("method") == ONLINE_METHOD and holds_online_payment(doc_state, body.get("reference")):
+    if body.get("method") == ONLINE_METHOD and holds_allocation(doc_state, allocation_of(body)):
         raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_payment_recorded"))
     doc_currency = str(doc_state.get("currency") or "USD").upper()
     payment_currency = str(body.get("currency") or doc_currency).upper()
@@ -5231,7 +5241,7 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
         await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=actor_id,
                                                     doc_id=entity_id, payment_index=payment_index)
 
-    await return_unmatched(session, company_id, entity_id, payment.get("reference"))
+    await return_unmatched(session, company_id, entity_id, allocation_of(payment))
     return {"event_id": entry.id}
 
 

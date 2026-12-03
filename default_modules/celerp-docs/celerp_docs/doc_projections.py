@@ -397,6 +397,9 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             "books": data.get("books"),
             "status": "active",
         })
+        if data.get("allocation"):
+            # The part of a split or kept online payment it records (payments.allocation_of).
+            current["payments"][-1]["allocation"] = data["allocation"]
     elif event_type == "doc.payment.voided":
         idx = data["payment_index"]
         payments = current.get("payments", [])

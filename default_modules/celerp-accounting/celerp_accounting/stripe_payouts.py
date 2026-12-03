@@ -127,16 +127,18 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
         return []
     found = None
     if kind in _CHARGES:
+        # Every active posting of the payment: a payment split over invoices, or a share of
+        # it a person recorded on another invoice, is posted once per share.
         reference = str(move.get("payment_intent") or source)
-        for doc_id in (await session.execute(select(LedgerEntry.entity_id).where(
+        entries = []
+        for doc_id in (await session.execute(select(LedgerEntry.entity_id).distinct().where(
                 LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
-                ledger_field(PAYMENT_REFERENCE) == reference))).scalars():
+                ledger_field(PAYMENT_REFERENCE) == reference).order_by(LedgerEntry.entity_id))).scalars():
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
-            payment = next((p for p in ((row.state or {}) if row else {}).get("payments", [])
-                            if p.get("reference") == reference and p.get("status") == "active"), None)
-            if payment is not None:
-                return [f"je:auto:{doc_id}:pay:{payment['index']}"]
-        return None
+            entries += [f"je:auto:{doc_id}:pay:{p['index']}"
+                        for p in ((row.state or {}) if row else {}).get("payments", [])
+                        if p.get("reference") == reference and p.get("status") == "active"]
+        return entries or None
     if not source:
         return None
     if kind in _PAYOUTS:

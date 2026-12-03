@@ -147,11 +147,15 @@ async def _checked_books(session: AsyncSession, company_id, books) -> tuple[str,
 async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
                                 reference: str, amount_minor: int, currency: str,
                                 paid_at: datetime.datetime | None, context, managed: bool,
-                                idempotency_key: str | None = None, request_key: str | None = None):
+                                allocation: str | None = None, idempotency_key: str | None = None,
+                                request_key: str | None = None):
     """Record a confirmed online charge as a payment on its invoice. Only
     ``payments.receive_payment`` calls it, and ``payments.record_unmatched_payment``
     for one a person records on an invoice from the unmatched payments, under an
-    *idempotency_key* of its own (each recording is one; the charge is *reference*).
+    *idempotency_key* of its own (each recording is one). *reference* is the charge,
+    the payment's identity for good; *allocation* is the part of it this payment
+    records (``allocation_of``): a share of a split payment, or the unmatched payment
+    a person records, kept under its key. None records the whole charge.
     *request_key* is the collection attempt's own key that Cloud delivers with a card
     charge it collected; a page payment and a person's recording carry none.
 
@@ -166,15 +170,16 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     kind without *paid_at* is refused (422): the day a payment counts from is never
     invented.
 
-    The same charge (Stripe payment_intent) recorded again is a quiet None. A charge
+    The same allocation of a charge recorded again is a quiet None. A charge
     the invoice cannot take whole (it is already paid, or owes less than the charge)
     raises the invoice's 409: apply_doc_payment decides that under the document's
     row lock, against what it owes at that moment. The caller commits, so the refunds
     Stripe reported before the payment could be recorded apply with it."""
     if not reference:
         return None
-    from celerp_docs.routes import ONLINE_METHOD, holds_online_payment
-    if holds_online_payment(doc_state, reference):
+    from celerp_docs.routes import ONLINE_METHOD, holds_allocation
+    allocation = allocation or reference
+    if holds_allocation(doc_state, allocation):
         return None  # already recorded - a repeated delivery
     if not managed:
         try:
@@ -195,11 +200,13 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
             "method": ONLINE_METHOD, "reference": reference}
     if managed:
         body["stripe_managed"] = True
+    if allocation != reference:
+        body["allocation"] = allocation
     try:
         entry, _amount = await apply_doc_payment(
             session, company_id, entity_id, body,
             source="stripe", actor_id=await _company_owner_id(session, company_id),
-            idempotency_key=idempotency_key or reference, books=(base, rate), commit=False,
+            idempotency_key=idempotency_key or allocation, books=(base, rate), commit=False,
         )
     except HTTPException as exc:
         if exc.status_code == 409 and exc.detail == t("documents.err_payment_recorded"):

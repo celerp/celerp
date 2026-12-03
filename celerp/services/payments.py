@@ -296,11 +296,12 @@ async def receive_payment(payload: dict) -> bool:
         row = await session.get(Projection, (cid, entity_id)) if live and entity_id else None
         document = ((row.state or {}).get("ref_id") or (row.state or {}).get("doc_number")) if row is not None else None
         if row is not None:
-            kept = (await session.execute(delete(UnmatchedPayment).where(
-                UnmatchedPayment.reference == reference).returning(
-                    UnmatchedPayment.released_at, UnmatchedPayment.recorded_company))).first()
+            rows = await _lock_receipt(session, reference)
+            kept = rows.get(reference)
             if kept is not None and kept.recorded_company is not None:
                 raise _Moved(reference)
+            await _allocate(session, rows, reference, company_id, amount_minor, currency, paid_at,
+                            posted=amount_minor, kept=[], rest=(reference, None))
             await _lock_kept_refunds(session, reference)
             released_at = kept.released_at if kept is not None else None
             try:
@@ -320,14 +321,8 @@ async def receive_payment(payload: dict) -> bool:
                 await session.rollback()
                 log.error("Invoice %s refused online payment %s: %s", entity_id, reference, exc.detail)
                 live = await _lock_company_of(session, cid)  # the rollback let the company lock go
-        from sqlalchemy.dialects.postgresql import insert
-        # Kept before Stripe reported when it settled: a later delivery that names it dates it,
-        # so a person can record it on an invoice (record_unmatched_payment); nothing else moves.
-        await session.execute(insert(UnmatchedPayment).values(
-            reference=reference, amount_minor=amount_minor, currency=currency,
-            former_company=company_id, document=entity_id or None, paid_at=paid_at).on_conflict_do_update(
-                index_elements=[UnmatchedPayment.reference],
-                set_={"paid_at": func.coalesce(UnmatchedPayment.paid_at, paid_at)}))
+        await _allocate(session, await _lock_receipt(session, reference), reference, company_id, amount_minor,
+                        currency, paid_at, posted=0, kept=[], rest=(reference, entity_id or None))
         if live:
             if row is not None:
                 from celerp.services import collection
@@ -360,16 +355,85 @@ def _share_key(reference: str, part: str) -> str:
     return f"{reference}:{part}"
 
 
+def receipt_of(key: str) -> str:
+    """The provider payment the unmatched payment *key* belongs to: the key itself, or
+    the payment its share key (_share_key) splits. Stripe ids hold no colon."""
+    return key.split(":", 1)[0]
+
+
+def allocation_of(payment: dict) -> str | None:
+    """The part of its online payment a payment entry on a document records: a share of
+    a split payment, or an unmatched payment a person recorded, under its key
+    (``allocation``), otherwise the whole payment, its reference."""
+    return payment.get("allocation") or payment.get("reference")
+
+
+async def _lock_receipt(session, receipt: str) -> dict:
+    """Lock every unmatched payment of the provider payment *receipt* (the whole payment
+    and each share of it), in key order, after its company (_lock_company_of): the rows
+    _allocate makes match the payment's current allocation."""
+    return {r.reference: r for r in (await session.execute(select(
+        UnmatchedPayment.reference, UnmatchedPayment.amount_minor, UnmatchedPayment.released_at,
+        UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document).where(
+            (UnmatchedPayment.reference == receipt)
+            | UnmatchedPayment.reference.startswith(receipt + ":", autoescape=True))
+        .order_by(UnmatchedPayment.reference).with_for_update())).all()}
+
+
+async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
+                    paid_at: datetime | None, *, posted: int, kept: list[tuple[str, int, str | None]],
+                    rest: tuple[str, str | None]) -> list[tuple[str, int, str | None]]:
+    """Make the unmatched payments of the provider payment *receipt*, which received
+    *amount_minor* (its *rows*, locked by _lock_receipt), hold exactly what its current
+    allocation does not record on an invoice: each *kept* (key, amount, invoice) part,
+    and under the *rest* (key, invoice) whatever is left once the *posted* amount this
+    delivery records on invoices, the kept parts and every part a person recorded on
+    an invoice are counted. Returns the parts written.
+
+    Every delivery of a payment writes its unmatched payments here, so what is
+    recorded on invoices plus what is kept equals the amount received at every step:
+    a part whose invoice does not exist (not imported, deleted, its company gone) is
+    kept, never only acknowledged; a part the allocation no longer names is taken off
+    and one it names for another amount is kept at that amount, so a changed
+    allocation replays its current state, never an earlier one. A part a person
+    recorded on an invoice is theirs and is never changed here."""
+    from sqlalchemy.dialects.postgresql import insert
+    recorded = {k for k, r in rows.items() if r.recorded_company is not None}
+    left = (amount_minor - posted - sum(a for _, a, _ in kept)
+            - sum(rows[k].amount_minor for k in recorded))
+    parts = [p for p in kept if p[0] not in recorded]
+    if left > 0 and rest[0] not in recorded:
+        parts.append((rest[0], left, rest[1]))
+    elif left:
+        log.error("Online payment %s: its allocation does not add up to the %s received (%s left)",
+                  receipt, amount_minor, left)
+    written = {k for k, _, _ in parts}
+    if drop := [k for k in rows if k not in recorded and k not in written]:
+        await session.execute(delete(UnmatchedPayment).where(UnmatchedPayment.reference.in_(drop)))
+    for key, amount, document in sorted(parts):
+        # Kept before Stripe reported when it settled: a later delivery that names it dates it,
+        # so a person can record it on an invoice (record_unmatched_payment).
+        await session.execute(insert(UnmatchedPayment).values(
+            reference=key, amount_minor=amount, currency=currency, former_company=former_company,
+            document=document, paid_at=paid_at).on_conflict_do_update(
+                index_elements=[UnmatchedPayment.reference],
+                set_={"amount_minor": amount, "currency": currency, "document": document,
+                      "paid_at": func.coalesce(UnmatchedPayment.paid_at, paid_at)}))
+    return sorted(parts)
+
+
 async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, parts: list[tuple[str, int]],
                          amount_minor: int, currency: str, paid_at: datetime | None, managed: bool) -> None:
     """Record a payment Stripe split over several invoices (and the customer's balance):
     each share on the imported invoice it pays, under the payment's reference, once per
-    invoice (``record_stripe_payment`` keyed by the share), with the refunds kept for that
-    invoice applied after it. An invoice not imported yet takes its share when it is: the
-    relay delivers the payment again once that invoice is adopted. A share its invoice
-    refuses, and what Stripe left on the customer's balance, are kept among the unmatched
-    payments under their own key (_share_key) for a person to record; the whole payment
-    when its company is gone. A share a person recorded on an invoice stays there.
+    share (``record_stripe_payment`` with the share's key as its allocation), with the
+    refunds kept for that invoice applied after it. A share whose invoice is not
+    imported, a share its invoice refuses, and what Stripe left on the customer's
+    balance are kept among the unmatched payments under their own key (_share_key) for
+    a person to record (_allocate); the whole payment, less what a person recorded,
+    when its company is gone. A share kept for an invoice not imported yet is recorded
+    on it, and leaves the unmatched payments, when the relay delivers the payment again
+    once that invoice is adopted. A share a person recorded on an invoice stays there.
 
     Locks follow every payment writer's order (company, unmatched payments, kept refunds,
     documents), so the unmatched rows are written before any document is locked: a share
@@ -379,43 +443,39 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     from celerp.services.company_lock import lock_projections
     from celerp_docs.doc_service import stripe_invoice_doc
     from celerp_docs.routes_payments import record_stripe_payment
-    balance = amount_minor - sum(a for _, a in parts)
+    former = str(payload["company_id"])
     refused: set[str] = set()
     while True:
         async with _own_session() as session:
             live = bool(cid) and await _lock_company_of(session, cid)
-            keys = [_share_key(reference, i) for i, _ in parts] + [_share_key(reference, "balance")]
-            moved = {r.reference for r in (await session.execute(
-                select(UnmatchedPayment.reference, UnmatchedPayment.recorded_company)
-                .where(UnmatchedPayment.reference.in_(keys)).order_by(UnmatchedPayment.reference)
-                .with_for_update())).all() if r.recorded_company is not None}
+            rows = await _lock_receipt(session, reference)
             if not live:
-                await _keep_unmatched(session, None, payload, [(reference, amount_minor, None)], currency, paid_at)
+                await _allocate(session, rows, reference, former, amount_minor, currency, paid_at,
+                                posted=0, kept=[], rest=(reference, None))
                 await session.commit()
                 return
+            moved = {k for k, r in rows.items() if r.recorded_company is not None}
             docs = {i: stripe_invoice_doc(i) for i, _ in parts}
             imported = {i for i, d in docs.items()
                         if (row := await session.get(Projection, (cid, d))) is not None and row.entity_type == "doc"}
-            todo = [(i, a) for i, a in parts if _share_key(reference, i) not in moved and i in imported]
-            kept = [(_share_key(reference, i), a, docs[i]) for i, a in todo if i in refused]
-            if balance > 0 and _share_key(reference, "balance") not in moved:
-                kept.append((_share_key(reference, "balance"), balance, None))
-            await session.execute(delete(UnmatchedPayment).where(UnmatchedPayment.reference.in_(
-                [_share_key(reference, i) for i, _ in todo if i not in refused])))
-            await _keep_unmatched(session, cid, payload, kept, currency, paid_at)
+            open_parts = [(i, a) for i, a in parts if _share_key(reference, i) not in moved]
+            todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
+            kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
+            for key, amount, document in await _allocate(
+                    session, rows, reference, former, amount_minor, currency, paid_at,
+                    posted=sum(a for _, a in todo), kept=kept, rest=(_share_key(reference, "balance"), None)):
+                await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
-            rows = await lock_projections(session, cid, sorted(docs[i] for i, _ in todo if i not in refused))
+            docrows = await lock_projections(session, cid, sorted(docs[i] for i, _ in todo))
             for invoice_id, share in todo:
-                if invoice_id in refused:
-                    continue
                 doc_id = docs[invoice_id]
                 try:
                     async with session.begin_nested():
                         await record_stripe_payment(
-                            session, cid, doc_id, dict(rows[doc_id].state), reference=reference,
+                            session, cid, doc_id, dict(docrows[doc_id].state), reference=reference,
                             amount_minor=share, currency=currency, paid_at=paid_at,
                             context=payload.get("context"), managed=managed,
-                            idempotency_key=_share_key(reference, invoice_id))
+                            allocation=_share_key(reference, invoice_id))
                 except HTTPException as exc:
                     if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
                         raise
@@ -427,22 +487,6 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 await session.commit()
                 return
             await session.rollback()
-
-
-async def _keep_unmatched(session, cid: uuid.UUID | None, payload: dict, kept: list[tuple[str, int, str | None]],
-                          currency: str, paid_at: datetime | None) -> None:
-    """Keep each (key, amount, invoice) part of a payment among the unmatched payments,
-    dated once Stripe settles it, and tell the company once for each (none when *cid* is
-    None: its company is gone)."""
-    from sqlalchemy.dialects.postgresql import insert
-    for key, amount, document in sorted(kept):
-        await session.execute(insert(UnmatchedPayment).values(
-            reference=key, amount_minor=amount, currency=currency, former_company=str(payload["company_id"]),
-            document=document, paid_at=paid_at).on_conflict_do_update(
-                index_elements=[UnmatchedPayment.reference],
-                set_={"paid_at": func.coalesce(UnmatchedPayment.paid_at, paid_at)}))
-        if cid is not None:
-            await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
 
 
 async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: str, amount: str) -> None:
@@ -1253,10 +1297,10 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         raise UnmatchedRefused(reason)
     try:
         books = await payment_books(session, company_id, state)
-        await record_stripe_payment(session, company_id, entity_id, state, reference=reference,
+        await record_stripe_payment(session, company_id, entity_id, state, reference=receipt_of(reference),
                                     amount_minor=kept.amount_minor, currency=kept.currency,
                                     paid_at=kept.paid_at, context=books, managed=True,
-                                    idempotency_key=f"{reference}:{uuid.uuid4().hex}")
+                                    allocation=reference, idempotency_key=f"{reference}:{uuid.uuid4().hex}")
     except (ValueError, HTTPException) as exc:
         if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):
             raise
