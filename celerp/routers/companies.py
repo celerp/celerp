@@ -2314,10 +2314,10 @@ async def disable_module(
         "modules.change_busy",
         f"Another change to modules is in progress, so the {label} module was not turned off. "
         "Try again in a minute.", module=label))
-    with refused_past_lock_timeout(changing):
+    with refused_past_lock_timeout(lambda: changing):
         await hold_module_gate(session, company_id, module_name)
     await settle_module_use(company_id, module_name)
-    with refused_past_lock_timeout(changing):
+    with refused_past_lock_timeout(lambda: changing):
         await hold_module_state(session, bounded=True)
     _, company = await take_company_locks(
         session, lambda: hold_company_modules(session, company_id), lambda: locked_company(session, company_id))

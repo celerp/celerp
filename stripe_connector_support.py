@@ -17,6 +17,7 @@ import time
 import uuid
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
+from unittest import mock
 
 import httpx
 import pytest
@@ -129,6 +130,10 @@ def event(etype: str, obj: dict) -> dict:
     """A Stripe event about ``obj``, stamped with the moment it happens, as Stripe stamps it."""
     return {"id": f"evt_{uuid.uuid4().hex[:12]}", "object": "event", "type": etype,
             "created": int(time.time()), "data": {"object": {"id": obj["id"], "object": obj["object"]}}}
+
+
+async def _no_wait(_delay: float) -> None:
+    return None
 
 
 class StripeRelay:
@@ -323,6 +328,10 @@ class StripeRelay:
             await receive_payment(delivery)
 
     def __enter__(self):
+        # A retried answer comes back at once: the stand-in has no rate to wait out, and the
+        # client's 1 + 2 + 4 s backoff would otherwise add seven seconds to every refused read.
+        self._no_wait = mock.patch("celerp.connectors.http.asyncio", SimpleNamespace(sleep=_no_wait))
+        self._no_wait.start()
         self.mock = respx.mock(assert_all_called=False)
         self.mock.__enter__()
         self.mock.get(f"{RELAY}/tokens/stripe/context").mock(side_effect=self._context)
@@ -341,6 +350,7 @@ class StripeRelay:
         return self
 
     def __exit__(self, *exc):
+        self._no_wait.stop()
         return self.mock.__exit__(*exc)
 
 

@@ -125,7 +125,7 @@ async def judge_module_writes(session: AsyncSession, company_id) -> None:
         return
     try:
         if not done:
-            with refused_past_lock_timeout(ModuleBusy(min(names))):
+            with refused_past_lock_timeout(lambda: ModuleBusy(min(names))):
                 await share_company_modules(session, company_id)
         note(session, "modules", (str(company_id), names - done))
         row = (await session.execute(select(Company.settings).where(Company.id == company_id))).first()

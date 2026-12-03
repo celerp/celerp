@@ -152,7 +152,7 @@ jobs:
   process:
     name: Process tests
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -193,8 +193,10 @@ jobs:
           # Run on the Postgres service (each xdist worker gets its own database).
           CELERP_TEST_DATABASE_URL: postgresql+asyncpg://celerp:celerp@localhost:5432/celerp_test
           CELERP_MUTATION_CENSUS: ${{ runner.temp }}/mutation-census
+        # These run in about 400-470 s on a typical runner; a slow one stretches that by up
+        # to 1.6 times, as for the shards, so the timeout allows for it.
         run: >
-          timeout 600 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
+          timeout 780 pytest tests/ default_modules/*/tests/ -m "process and not integration and not real_packs" -n auto -q --tb=short --no-cov
           --ignore=tests/test_visual.py
           --ignore=tests/test_browser
 
