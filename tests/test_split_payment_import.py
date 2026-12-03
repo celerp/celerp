@@ -504,3 +504,46 @@ async def test_a_release_marks_every_share_wherever_it_is_held(stripe_company):
             marks[p.get("allocation")] = p.get("stripe_released_at")
     assert set(marks) == {"pi_split:in_a", "pi_split:in_b", "pi_split:in_c"}
     assert all(marks.values()), marks
+
+
+async def _reset(co, monkeypatch) -> None:
+    """Delete the company (an installation Celerp Connect has no closing to prepare for)."""
+    from celerp.services import payments
+    async def no_closure(_cid):
+        return None
+    monkeypatch.setattr(payments, "prepare_company_closure", no_closure)
+    r = await co.api.post("/companies/me/reset", json={"company_name": "Stripe Studio"}, headers=co.headers)
+    assert r.status_code == 200, r.text
+
+
+async def _kept_rows(co) -> list[tuple]:
+    from migration_support import maker
+    from sqlalchemy import text
+    async with maker(co.engine)() as s:
+        return [tuple(r) for r in (await s.execute(text(
+            "SELECT reference, amount_minor, recorded_company FROM unmatched_payments "
+            "WHERE reference LIKE 'pi_split%' ORDER BY reference"))).all()]
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_a_split_payment_delivered_again_after_its_company_is_deleted_keeps_what_it_received(
+        stripe_company, monkeypatch, recorded):
+    """$900 split: $800 posted on two invoices, $100 kept unmatched (or recorded on an invoice
+    by a person). The company is deleted and the payment delivered again: what can still be
+    allocated is the $900 received, once, never the $100 kept as well."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000, shares=(("in_a", 60000), ("in_b", 20000)))
+    assert await receive_payment(delivery) is True
+    if recorded:
+        r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                              json={"reference": "pi_split:balance", "entity_id": "doc:stripe:invoice:in_b"})
+        assert r.status_code == 200, r.text
+    assert sum(a for _, a, _ in await _kept_rows(co)) == 10000
+
+    await _reset(co, monkeypatch)
+    assert await receive_payment(delivery) is True
+    assert await receive_payment(delivery) is True
+
+    assert await _kept_rows(co) == [("pi_split", 90000, None)]
