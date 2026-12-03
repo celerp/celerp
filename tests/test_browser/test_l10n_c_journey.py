@@ -146,9 +146,9 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
         ok(await client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"authority_range": {
             "invoice": {"from": 1, "to": 1, "expires": "2099-12-31", "reference": "ATP-END"}}}))
         past = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc)
-        return last_month, numbered, await post(client, auth, f"/docs/{past}/finalize")
+        return old, last_month, numbered, await post(client, auth, f"/docs/{past}/finalize")
 
-    last_month, numbered, past = _run(api_server, numbering)
+    old, last_month, numbered, past = _run(api_server, numbering)
     assert last_month.strftime("%Y%m") in numbered["ref_id"], numbered["ref_id"]
     assert past.status_code == 409 and "ATP-END" in past.text, past.text
 
@@ -173,7 +173,7 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
         vtoken = await _member_token(session, auth["company_id"], "viewer", f"viewer-{uuid.uuid4().hex[:6]}@x.example")
         vh = {"Authorization": f"Bearer {vtoken}"}
         draft = await doc(client, auth, "invoice", [line(10.0)], from_location_id=loc)
-        reads = [(await client.get(f"/docs/{accepted}", headers=vh)).status_code]
+        reads = [(await client.get(f"/docs/{old}", headers=vh)).status_code]
         edits = [
             (await client.put("/compliance/obligation", headers=vh, json={"tax_compliance": {}, "digest": "x"})).status_code,
             (await client.post("/compliance/branches", headers=vh, json={"location_id": loc})).status_code,
@@ -190,4 +190,4 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
 
     vtoken, reads, edits = _run(api_server, viewer)
     assert reads == [200] and edits == [403] * len(edits), (reads, edits)
-    assert control in _text(page, ui_server, vtoken, f"/docs/{accepted}")
+    assert numbered["legal_facts"]["authority"]["control_number"] in _text(page, ui_server, vtoken, f"/docs/{old}")
