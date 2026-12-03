@@ -975,11 +975,118 @@ async def test_xero_snapshot_write_failure_fails_fetch(real_engine, real_client,
     assert scanned == []
 
     # Stored pages the disk cannot give back when the file is assembled.
-    def unreadable(token, *, owner):
+    def unreadable(token, name, *, owner):
         raise store.ScanStoreError(507, t(store.STORE_FAILED))
-    monkeypatch.setattr(store, "read_parts", unreadable)
+    monkeypatch.setattr(store, "read_part", unreadable)
     await ends_with(t(store.STORE_FAILED))
     assert scanned == []
+
+
+def _no_parse(monkeypatch) -> None:
+    """The snapshot reader may not parse a snapshot: its size alone refuses it."""
+    import types
+    from celerp.importers.adapters.exports import xero
+
+    def parsed(*_a, **_k):
+        raise AssertionError("the snapshot was parsed")
+    monkeypatch.setattr(xero, "json", types.SimpleNamespace(loads=parsed))
+
+
+async def test_a_xero_read_past_the_snapshot_limit_is_refused_while_reading(real_engine, real_client, relay,
+                                                                           data_dir, books, monkeypatch, scanned):
+    """The stored pages pass the snapshot limit part way through the invoices: the read ends
+    there with the reason, before the rest of Xero's daily limit is spent, and never assembles."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", 200_000)
+    assembled = []
+    monkeypatch.setattr(fetching._Fetch, "assemble_snapshot", lambda self: assembled.append(self))
+    fetch_id = await _confirmed(real_client, relay, headers)
+    view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert view["status"] == "failed" and t("migration.err_xero_snapshot_too_large", limit="0.2") in view["error"]
+    read = [resource for resource, _ in relay.reads]
+    assert read.count("Invoices") < 4 and "Payments" not in read, read
+    assert assembled == [] and scanned == []
+    _parts_gone((await _row(real_engine, fetch_id)).scan_token)
+    assert _snapshot_files(data_dir) == []
+
+
+async def test_a_read_whose_stored_pages_pass_the_limit_is_refused_once_without_parsing(
+        real_engine, real_client, relay, data_dir, books, monkeypatch):
+    """Pages stored under a larger limit (a read begun before an upgrade) are refused at the
+    finish by their size, without the snapshot being parsed, and the refusal ends the read:
+    the next round neither assembles nor reads again."""
+    from celerp.importers.adapters.exports import xero
+    from celerp.services import migration_xero_attachments as fetching
+    _, _, headers = await _company_owner(real_engine)
+    fetch_id = await _confirmed(real_client, relay, headers)
+    real_close = fetching.close_at_relay
+    interrupt_after(monkeypatch, fetching, "close_at_relay", before=True)  # every page stored, none assembled
+    now = datetime.now(timezone.utc)
+    with pytest.raises(Interrupted):
+        for step in range(60):
+            await _advance(fetch_id, now + timedelta(minutes=10 * step))
+    monkeypatch.setattr(fetching, "close_at_relay", real_close)
+    monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", 200_000)
+    _no_parse(monkeypatch)
+    assembled, real_assemble = [], fetching._Fetch.assemble_snapshot
+
+    async def assemble(self):
+        assembled.append(self)
+        await real_assemble(self)
+    monkeypatch.setattr(fetching._Fetch, "assemble_snapshot", assemble)
+    await _advance(fetch_id, now + timedelta(days=1))
+    view = await _view(real_client, fetch_id, headers)
+    assert view["status"] == "failed" and t("migration.err_xero_snapshot_too_large", limit="0.2") in view["error"]
+    reads = len(relay.reads)
+    await _advance(fetch_id, now + timedelta(days=2))
+    assert len(assembled) == 1 and len(relay.reads) == reads
+    assert (await _view(real_client, fetch_id, headers))["status"] == "failed"
+    _parts_gone((await _row(real_engine, fetch_id)).scan_token)
+    assert _snapshot_files(data_dir) == []
+
+
+async def test_assembling_the_snapshot_holds_one_page_at_a_time(real_engine, data_dir, monkeypatch):
+    """The snapshot file is written from the stored pages one page at a time: what the
+    assembly holds stays near one page, not the sum of the pages."""
+    import tracemalloc
+    from types import SimpleNamespace
+    from celerp.services import migration_scan_store as store
+    from celerp.services import migration_xero_attachments as fetching
+
+    async def closed(_cloud_id):
+        return True
+    monkeypatch.setattr(fetching, "close_at_relay", closed)
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
+    token = store.reserve(owner)
+    page = {"params": {"page": "1"}, "body": {"Invoices": [{"InvoiceID": "x" * 1000}] * 1000}}  # ~1 MB
+    pages = 32
+    for n in range(1, pages + 1):
+        store.write_part(token, fetching._part_name("Invoices", n), [json.dumps(page).encode()], owner=owner)
+    row = SimpleNamespace(job=fetching.SNAPSHOT, id=uuid.uuid4(), operation_id="op", cloud_id="c", status="fetching",
+                          progress={"Invoices": pages}, started_by_user_id=None, started_in_company_id=None,
+                          scan_token=token, scan_owner=list(owner), organisation="", tenant_id="t",
+                          bound_tenant_id="t", bound_organisation="")
+    fetch = fetching._Fetch(None, row, datetime.now(timezone.utc))
+    tracemalloc.start()
+    try:
+        await fetch.assemble_snapshot()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    written = store._reserved(token, owner) / store._PARTS / fetching.SNAPSHOT_FILE
+    snapshot = json.loads(written.read_bytes())
+    assert snapshot["pages"]["Invoices"] == [page] * pages and snapshot["progress"] == {
+        **{r: 0 for r in xero_resources()}, "Invoices": pages}
+    size = len(json.dumps(page))
+    assert peak < 6 * size < written.stat().st_size / 4, (peak, size)
+    store.delete_scan(token)
+
+
+def xero_resources():
+    from celerp.importers.adapters.exports.xero import SNAPSHOT_RESOURCES
+    return SNAPSHOT_RESOURCES
 
 
 # ── The snapshot's content ───────────────────────────────────────────────────
@@ -1152,6 +1259,34 @@ def test_xero_snapshot_invalid_content_refused(tmp_path, books, damage):
     assert "Invoices" in str(refused.value)
     if "progress" not in str(refused.value).lower():
         assert "1" in str(refused.value)  # the record's position
+
+
+def test_a_snapshot_past_the_limit_is_refused_by_its_size_unparsed(tmp_path, books, monkeypatch):
+    """The snapshot reader charges what it holds to the import memory budget: a snapshot one
+    byte past the limit is refused by its size, before it is parsed; one at the limit is read."""
+    from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers.adapters.exports import xero
+    artifacts = _artifacts(tmp_path, build.snapshot(books))
+    size = artifacts[0].size_bytes
+    monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", size)
+    assert xero.matches(artifacts) and xero.read_xero(artifacts).company_name == build.COMPANY
+    monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", size - 1)
+    _no_parse(monkeypatch)
+    for read in (xero.matches, xero.read_xero):
+        with pytest.raises(SourceRevisionError) as refused:
+            read(artifacts)
+        assert str(refused.value) == t("migration.err_xero_snapshot_too_large", limit=f"{(size - 1) / 10 ** 6:g}")
+
+
+def test_the_snapshot_limit_charges_the_read_to_the_import_memory_budget():
+    """The limit is the Xero file's declared per-file limit, and a read of a snapshot that size
+    stays within what one import may hold in memory."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import xero
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+    from celerp.services.migration_scan_store import _per_file_limit
+    assert _per_file_limit(XeroAdapter) == xero.MAX_SNAPSHOT_BYTES
+    assert xero.MAX_SNAPSHOT_BYTES * xero.HELD_PER_BYTE <= tabular.MAX_HELD
 
 
 def test_xero_snapshot_of_another_kind_or_without_its_organisation_refused(tmp_path, books):
@@ -1769,7 +1904,7 @@ async def test_xero_snapshot_start_replaces_an_earlier_fetch_and_yields_to_a_rac
     assert relay.last != winner.cloud_id and relay.fetches[relay.last]["status"] == "closed"
     assert relay.fetches[winner.cloud_id]["status"] == "signing_in"
     _parts_gone(ours)
-    assert winner.scan_token == theirs and store.read_parts(theirs, owner=owner_key) == {}
+    assert winner.scan_token == theirs and not any((store._reserved(theirs, owner_key) / store._PARTS).iterdir())
 
 
 # Evidence, never assumed: what Xero did not give is refused or named, never read as nothing.

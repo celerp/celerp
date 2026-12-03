@@ -30,12 +30,13 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 
-from celerp.importers.adapters.base import ArtifactSet, ScanError, single
+from celerp.importers.adapters.base import ArtifactSet, ScanError, SourceRevisionError, single
 from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
-from celerp.importers.adapters.exports.files import money
+from celerp.importers.adapters.exports.files import LIMITS, money
+from celerp.importers.tabular import MAX_HELD
 from celerp.services.money import round_money
 from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
@@ -52,6 +53,13 @@ PAGES = "migration.err_xero_snapshot_pages"
 TOTAL = "migration.err_xero_snapshot_total"
 BALANCES = "migration.err_xero_snapshot_balances"
 CONTACT_BALANCE = "migration.err_xero_snapshot_contact_balance"
+TOO_LARGE = "migration.err_xero_snapshot_too_large"
+# What reading a snapshot holds is charged to MAX_HELD as Python holds it: the parsed document and
+# the book built from it take about nine bytes for each byte of the file (measured on the fixture
+# snapshot with its invoices repeated, 10 to 85 MB). So the snapshot's limit, the per-file limit
+# its file declares and the fetch stops at, keeps the whole read within MAX_HELD.
+HELD_PER_BYTE = 10
+MAX_SNAPSHOT_BYTES = min(LIMITS.file_bytes, MAX_HELD // HELD_PER_BYTE)
 # What a snapshot holds, in the order the fetch reads it: the trial balance dates come from the
 # records before it. The fetch (services/migration_xero_attachments.py) reads these and no others.
 SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
@@ -242,9 +250,17 @@ class _Row:
         return [_Row(self.resource, self.index, v) for v in value]
 
 
+def too_large() -> SourceRevisionError:
+    """The refusal of a snapshot past MAX_SNAPSHOT_BYTES."""
+    return SourceRevisionError(t(TOO_LARGE, limit=f"{MAX_SNAPSHOT_BYTES / 10 ** 6:g}"))
+
+
 def _load(artifacts: ArtifactSet) -> dict | None:
-    """The snapshot's content, or None when the file is not a Xero snapshot."""
+    """The snapshot's content, or None when the file is not a Xero snapshot. A file past
+    MAX_SNAPSHOT_BYTES is refused by its size, before it is parsed."""
     artifact = single(artifacts, SNAPSHOT)
+    if artifact.size_bytes > MAX_SNAPSHOT_BYTES:
+        raise too_large()
     try:
         data = json.loads(artifact.path.read_bytes(), parse_constant=lambda c: None)
     except (ValueError, OSError, RecursionError):

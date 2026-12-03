@@ -29,6 +29,7 @@ import json
 import logging
 import mimetypes
 import uuid
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -40,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
+from celerp.importers.adapters.exports import xero
 from celerp.importers.adapters.exports.xero import (PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE, collection,
                                                      year_end, year_ends)
 from celerp.models.company import Company, User
@@ -460,6 +462,14 @@ class _Pause(Exception):
     """Stop this round: the fetch was saved with its new status and when to try again."""
 
 
+class _PartMissing(Exception):
+    """A stored page of *resource* the snapshot is assembled from is missing or unreadable."""
+
+    def __init__(self, resource: str) -> None:
+        super().__init__(resource)
+        self.resource = resource
+
+
 class _Fetch:
     """One round of one fetch. Every write is conditional on the fetch still being the
     same operation in a live status, so a stop or a new fetch wins over a round in flight."""
@@ -709,7 +719,9 @@ class _Fetch:
                     return
                 continue
             reads = int(self.progress.get(resource, 0)) + 1
-            await self.store(_part_name(resource, reads), {"params": params, "body": body})
+            held = await self.store(_part_name(resource, reads), [dump_json({"params": params, "body": body}).encode()])
+            if held > xero.MAX_SNAPSHOT_BYTES:  # the snapshot could not be imported: no more of the daily limit goes
+                await self.fail(str(xero.too_large()))
             value = self._next(resource, value, body)
             self.progress[resource] = reads
             if value is None:
@@ -719,11 +731,11 @@ class _Fetch:
                 return
         await self.finish_snapshot()
 
-    async def store(self, name: str, payload: dict) -> None:
-        """Write one part of the snapshot. A store that cannot write ends the fetch; a stop
-        that came first wins."""
+    async def store(self, name: str, data: Iterable[bytes]) -> int:
+        """Write one part of the snapshot from the chunks *data*; the bytes the parts now hold.
+        A store that cannot write ends the fetch; a stop that came first wins."""
         try:
-            store.write_part(self.scan_token, name, dump_json(payload).encode("utf-8"), owner=self.scan_owner)
+            return store.write_part(self.scan_token, name, data, owner=self.scan_owner)
         except store.ScanStoreError as exc:
             if not await self.still_live():
                 raise _Pause from exc
@@ -751,29 +763,32 @@ class _Fetch:
             store.delete_scan(self.scan_token)
 
     async def assemble_snapshot(self) -> None:
-        """Close the Xero access and write xero-snapshot.json from the stored pages."""
+        """Close the Xero access and write xero-snapshot.json from the stored pages, one page
+        at a time, so what it holds stays near one page whatever the pages come to."""
         await close_at_relay(self.cloud_id)
+        progress = {resource: int(self.progress.get(resource, 0)) for resource in SNAPSHOT_RESOURCES}
+        head = dump_json({"kind": "xero-snapshot", "organisation_id": self.tenant_id,
+                          "fetched_at": datetime.now(timezone.utc).isoformat(), "progress": progress,
+                          "fiscal_year_start": self.progress.get("fiscal_year_start"),
+                          "unreadable": self.progress.get("unreadable", [])})
+
+        def chunks():
+            yield f'{head[:-1]}, "pages": {{'.encode()
+            for i, resource in enumerate(SNAPSHOT_RESOURCES):
+                yield f'{", " if i else ""}{dump_json(resource)}: ['.encode()
+                for n in range(1, progress[resource] + 1):
+                    try:
+                        page = json.loads(store.read_part(self.scan_token, _part_name(resource, n), owner=self.scan_owner))
+                        page = {"params": page["params"], "body": page["body"]}
+                    except (KeyError, ValueError, TypeError) as exc:
+                        raise _PartMissing(resource) from exc
+                    yield f'{", " if n > 1 else ""}{dump_json(page)}'.encode()
+                yield b"]"
+            yield b"}}"
         try:
-            parts = store.read_parts(self.scan_token, owner=self.scan_owner)
-        except store.ScanStoreError as exc:
-            if not await self.still_live():
-                raise _Pause from exc
-            await self.fail(refusal_text(exc.detail))
-        pages: dict[str, list[dict]] = {}
-        for resource in SNAPSHOT_RESOURCES:
-            pages[resource] = []
-            for n in range(1, int(self.progress.get(resource, 0)) + 1):
-                try:
-                    page = json.loads(parts[_part_name(resource, n)])
-                    pages[resource].append({"params": page["params"], "body": page["body"]})
-                except (KeyError, ValueError, TypeError):
-                    await self.fail(t("migration.xero_snapshot_part_missing", resource=resource))
-        await self.store(SNAPSHOT_FILE, {
-            "kind": "xero-snapshot", "organisation_id": self.tenant_id,
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
-            "progress": {r: len(p) for r, p in pages.items()}, "pages": pages,
-            "fiscal_year_start": self.progress.get("fiscal_year_start"),
-            "unreadable": self.progress.get("unreadable", [])})
+            await self.store(SNAPSHOT_FILE, chunks())
+        except _PartMissing as missing:
+            await self.fail(t("migration.xero_snapshot_part_missing", resource=missing.resource))
 
     async def page(self, kind: str, rows: list[dict]) -> dict:
         """Attach the files of one page of documents. A page interrupted part way is read

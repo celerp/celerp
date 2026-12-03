@@ -56,7 +56,7 @@ async def migrate_set(engine, files: list[tuple[str, bytes]], decisions: dict, m
         if fetched:
             ((name, data),) = files
             token = store.reserve(owner)
-            store.write_part(token, name, data, owner=owner)
+            store.write_part(token, name, [data], owner=owner)
             scan = await store.scan_reserved(token, name, owner=owner)
         else:
             scan = await store.create_scan(upload_parts(*files), owner=owner)

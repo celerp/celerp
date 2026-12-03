@@ -24,7 +24,7 @@ import secrets
 import shutil
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
@@ -538,34 +538,39 @@ def _reserved(token: str, owner: ScanOwner) -> Path:
     return directory
 
 
-def write_part(token: str, name: str, data: bytes, *, owner: ScanOwner) -> None:
-    """Write one part of a reserved scan atomically, replacing a part of the same name.
-    The parts together are capped at ``MAX_AGGREGATE_BYTES``."""
+def write_part(token: str, name: str, data: Iterable[bytes], *, owner: ScanOwner) -> int:
+    """Write one part of a reserved scan atomically from the chunks *data*, replacing a part of
+    the same name; returns the bytes the parts now hold. The parts together are capped at
+    ``MAX_AGGREGATE_BYTES``."""
     parts = _reserved(token, owner) / _PARTS
     path = parts / _sanitize_name(name)
     try:
         held = sum(p.stat().st_size for p in parts.iterdir() if p.is_file() and p != path)
-        if held + len(data) > MAX_AGGREGATE_BYTES:
-            raise ScanStoreError(413, t("migration.err_upload_too_large"))
         tmp = path.with_name(path.name + ".tmp")
         try:
             with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
-                for start in range(0, len(data), _WRITE_BYTES):
-                    fh.write(data[start:start + _WRITE_BYTES])
+                for chunk in data:
+                    held += len(chunk)
+                    if held > MAX_AGGREGATE_BYTES:
+                        raise ScanStoreError(413, t("migration.err_upload_too_large"))
+                    for start in range(0, len(chunk), _WRITE_BYTES):
+                        fh.write(chunk[start:start + _WRITE_BYTES])
             os.replace(tmp, path)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
     except OSError as exc:
         raise ScanStoreError(500, t(STORE_FAILED)) from exc
+    return held
 
 
-def read_parts(token: str, *, owner: ScanOwner) -> dict[str, bytes]:
-    """Every part written to a reserved scan so far, by name."""
-    parts = _reserved(token, owner) / _PARTS
+def read_part(token: str, name: str, *, owner: ScanOwner) -> bytes | None:
+    """The part *name* written to a reserved scan, or None when there is none."""
+    path = _reserved(token, owner) / _PARTS / _sanitize_name(name)
     try:
-        return {p.name: p.read_bytes() for p in sorted(parts.iterdir())
-                if p.is_file() and not p.name.endswith(".tmp")}
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
     except OSError as exc:
         raise ScanStoreError(500, t(STORE_FAILED)) from exc
 

@@ -339,15 +339,15 @@ async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserv
 
     owner, other = store.company_owner(uuid.uuid4(), uuid.uuid4()), store.company_owner(uuid.uuid4(), uuid.uuid4())
     token = store.reserve(owner)
-    store.write_part(token, "Invoices.json", b"[]", owner=owner)
+    store.write_part(token, "Invoices.json", [b"[]"], owner=owner)
     uploaded = (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
     for refused_token, refused_owner in ((token, other), (uploaded, owner)):
-        for call in (lambda: store.write_part(refused_token, "Invoices.json", b"[]", owner=refused_owner),
-                     lambda: store.read_parts(refused_token, owner=refused_owner)):
+        for call in (lambda: store.write_part(refused_token, "Invoices.json", [b"[]"], owner=refused_owner),
+                     lambda: store.read_part(refused_token, "Invoices.json", owner=refused_owner)):
             with pytest.raises(store.ScanStoreError) as exc:
                 call()
             assert (exc.value.status_code, exc.value.detail) == (410, EXPIRED)
-    assert store.read_parts(token, owner=owner) == {"Invoices.json": b"[]"}
+    assert store.read_part(token, "Invoices.json", owner=owner) == b"[]"
 
 
 async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
@@ -362,7 +362,7 @@ async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
 
     async def finished_read(owner) -> str:
         token = store.reserve(owner)
-        store.write_part(token, "books.fake", fake_bytes(), owner=owner)
+        store.write_part(token, "books.fake", [fake_bytes()], owner=owner)
         return (await store.scan_reserved(token, "books.fake", owner=owner)).token
 
     async def uploaded(owner) -> str:
@@ -399,13 +399,13 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
 
     owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
     token = store.reserve(owner)
-    store.write_part(token, "Invoices.json", b"[]", owner=owner)
+    store.write_part(token, "Invoices.json", [b"[]"], owner=owner)
     parts = store._scans_root() / token / "parts"
 
     def disk_fails(*args, **kwargs):
         raise OSError(5, "Input/output error")
-    for patched, call in (((store.os, "replace"), lambda: store.write_part(token, "Contacts.json", b"[]", owner=owner)),
-                          ((pathlib.Path, "read_bytes"), lambda: store.read_parts(token, owner=owner))):
+    for patched, call in (((store.os, "replace"), lambda: store.write_part(token, "Contacts.json", [b"[]"], owner=owner)),
+                          ((pathlib.Path, "read_bytes"), lambda: store.read_part(token, "Invoices.json", owner=owner))):
         with monkeypatch.context() as mp:
             mp.setattr(*patched, disk_fails)
             with pytest.raises(store.ScanStoreError) as exc:
@@ -419,7 +419,7 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
     assert (exc.value.status_code, exc.value.detail) == (500, t(store.STORE_FAILED))
     assert not (store._scans_root() / token).exists()
     token = store.reserve(owner)  # the scan is read, then recording it fails: refused, nothing kept
-    store.write_part(token, "books.fake", fake_bytes(), owner=owner)
+    store.write_part(token, "books.fake", [fake_bytes()], owner=owner)
     real_write_json = store._write_json
 
     def scan_json_fails(path, payload):
@@ -437,7 +437,7 @@ async def test_reserved_scan_disk_failures_refused_and_a_damaged_reservation_pur
     (store._scans_root() / damaged / "reserved.json").write_text("not a reservation")
     store.purge_expired()
     assert not (store._scans_root() / damaged).exists()
-    assert store.read_parts(sound, owner=owner) == {}
+    assert store.read_part(sound, "Invoices.json", owner=owner) is None
 
 
 @pytest.mark.asyncio

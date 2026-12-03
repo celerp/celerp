@@ -184,7 +184,7 @@ class XeroAdapter(BookSourceAdapter):
     notes = {xero.TRANSFER: "migration.coverage_xero_transfer_note", xero.ALLOCATED: xero.ALLOCATED_NOTE}
     read = staticmethod(xero.read_xero)
     matches = staticmethod(xero.matches)
-    artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), files.LIMITS.file_bytes),)
+    artifact_specs = (ArtifactSpec("snapshot", "Xero snapshot", (".json",), xero.MAX_SNAPSHOT_BYTES),)
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         """The adjustment row names every account it brings to Xero's trial balance, by date and
