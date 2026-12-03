@@ -36365,5 +36365,8 @@
     "tests/test_typed_doc_quantity_doors.py::test_a_picked_line_or_lot_quantity_that_is_no_number_is_refused_naming_it[nan]": 0.005166151095181704,
     "tests/test_typed_doc_quantity_doors.py::test_receive_goods_says_which_line_holds_no_number[0-Enter a quantity above 0 for each selected line]": 0.008696901146322489,
     "tests/test_typed_doc_quantity_doors.py::test_receive_goods_says_which_line_holds_no_number[1,5-Line 1: 1,5 isn't a number]": 0.005921256961300969,
-    "tests/test_typed_doc_quantity_doors.py::test_receive_goods_says_which_line_holds_no_number[abc-Line 1: abc isn't a number]": 0.0066642980091273785
+    "tests/test_typed_doc_quantity_doors.py::test_receive_goods_says_which_line_holds_no_number[abc-Line 1: abc isn't a number]": 0.0066642980091273785,
+    "tests/test_credit_and_return_bounds.py::test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back": 2.3366474348586053,
+    "tests/test_typed_doc_quantity_doors.py::test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal[-1]": 0.017280984204262495,
+    "tests/test_typed_doc_quantity_doors.py::test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal[0]": 0.006349983159452677
 }
