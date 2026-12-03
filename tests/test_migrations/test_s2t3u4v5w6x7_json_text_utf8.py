@@ -222,6 +222,7 @@ _DIGEST = "hashed or compared, never stored as JSON in the database"
 _FILE = "written to a file and read back with json.loads"
 _WIRE = "sent over HTTP, a stream or a log line, never stored in the database"
 _PAGE = "written into a page the browser reads, never stored in the database"
+_ROUNDTRIP = "read straight back with json.loads, so only the parsed value is kept, never the text"
 # Every json.dumps in the app's sources (shipped_sources) that may write \u escapes, by (file, function), and why that is
 # safe: none of them puts JSON into the database, where dump_json is the one writer.
 _ASCII_DUMPS = {
@@ -306,6 +307,7 @@ _ASCII_DUMPS = {
     ("default_modules/celerp-inventory/celerp_inventory/services.py", "write_import_batch"): _DIGEST,
     ("default_modules/celerp-labels/celerp_labels/ui_routes.py", "_build_field_options_js"): _PAGE,
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_fingerprint"): _DIGEST,
+    ("default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py", "_approved"): _ROUNDTRIP,
 }
 
 

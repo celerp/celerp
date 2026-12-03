@@ -707,6 +707,10 @@
   "GET /payments/unmatched/invoices": {
     "query:reference": "Reference of the unmatched payment to find open invoices for."
   },
+  "GET /payments/unmatched/refunds/invoices": {
+    "query:refund_id": "Provider refund id of the unmatched refund to find invoices for.",
+    "query:cycle": "Cycle of the unmatched refund: how many times the payment provider has put this refund through."
+  },
   "GET /reports/expiring": {
     "query:days": "Number of days ahead to include when finding expiring inventory."
   },
