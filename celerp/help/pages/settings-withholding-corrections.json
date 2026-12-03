@@ -18,13 +18,13 @@
       "text": "Tick the bills, choose a date in an open period and click {post}. Each correction moves the withheld tax out of input tax into withheld tax payable, and the bill moves to {done}.",
       "labels": {"post": "tax.corrections_post", "done": "tax.corrections_done"},
       "image": null,
-      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": []}
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": [{"click": "#corrections-waiting .bulk-select"}]}
     },
     {
       "text": "To reverse a correction, tick the bill under {done} and click {undo}. The bill goes back on the list.",
       "labels": {"done": "tax.corrections_done", "undo": "btn.undo"},
       "image": null,
-      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": []}
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": [{"click": "#corrections-done .bulk-select"}]}
     }
   ],
   "related": ["core.tax-returns"]

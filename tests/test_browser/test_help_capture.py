@@ -2,8 +2,8 @@
 
 One case per page: each step's capture recipe opens its route on a company filled
 with demo data, runs its actions, and the step's selector and the English text of
-every label it names must be visible (as text or as a field's placeholder; a hidden
-copy elsewhere on the page, such as in a closed menu, does not count). With HELP_CAPTURE_WRITE=1 each step that
+every label it names must be visible (as text, as a field's placeholder or as a choice of a
+visible select; a hidden copy elsewhere on the page, such as in a closed menu, does not count). With HELP_CAPTURE_WRITE=1 each step that
 declares an image is written as a cropped webp carrying the capture marker, the
 only way a help image is made.
 """
@@ -144,6 +144,7 @@ def demo_token(api_server, api):
             assert r.status_code == 200, r.text
             await seed_funds_and_deferred_revenue(client, auth, contacts, date.fromisoformat(today))
             await seed_bank_statement(client, auth, date.fromisoformat(today))
+            await seed_withholding_corrections(client, token, today)
             # The default label templates are created through their write route, so no
             # page's first read seeds them: which labels page reads first depends on test order.
             for preset in PRESET_TEMPLATES:
@@ -215,6 +216,34 @@ async def seed_bank_statement(client: httpx.AsyncClient, auth: dict, today: date
     assert r.status_code == 200, r.text
 
 
+async def seed_withholding_corrections(client: httpx.AsyncClient, token: str, today: str) -> None:
+    """Two bills an earlier version posted with withholding as negative tax, through the upgrade
+    every company goes through; one is corrected on the company's today, so the corrections page
+    lists one bill waiting and one corrected. The upgrade notice is closed as the user does, so
+    the dashboard captures stay as they were."""
+    from jose import jwt
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from tax_legacy_support import old_bill, upgrade
+
+    claims = jwt.get_unverified_claims(token)
+    owner = {"company_id": uuid.UUID(claims["company_id"]), "user_id": uuid.UUID(claims["sub"])}
+    engine = create_async_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            await old_bill(session, owner)
+            corrected = await old_bill(session, owner)
+            await upgrade(session, owner)
+    finally:
+        await engine.dispose()
+    auth = {"Authorization": f"Bearer {token}"}
+    r = await client.post(f"/settings/taxes/withholding-corrections/{corrected}", headers=auth, json={"date": today})
+    assert r.status_code == 200, r.text
+    r = await client.post("/settings/taxes/upgrade-notice/dismiss", headers=auth)
+    assert r.status_code == 200, r.text
+
+
 @pytest.fixture
 def demo_page(page, browser_context, demo_token):
     set_session_cookies(browser_context, demo_token)
@@ -268,7 +297,8 @@ def test_help_capture_every_page(demo_page, help_page):
         for key in step["labels"].values():
             label = _visible_label(key)
             if label:
-                shown = demo_page.get_by_text(label).or_(demo_page.get_by_placeholder(label))
+                shown = (demo_page.get_by_text(label).or_(demo_page.get_by_placeholder(label))
+                         .or_(demo_page.locator("select").filter(has=demo_page.get_by_role("option", name=label))))
                 expect(shown.filter(visible=True).first).to_be_visible()
         if _WRITE and step["image"]:
             _write_image(target, help_page.help_dir / step["image"])
