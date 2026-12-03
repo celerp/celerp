@@ -463,6 +463,10 @@ async def test_clearance_unknown_queries_first(client, session, zz_modules, data
     # A sent row found after a restart is queried, not sent again.
     third = await _draft(client, auth, loc)
     op3 = await _issue(client, auth, third)
+    rows_before = len(await operations.history(session, op3))
+    with pytest.raises(ValueError, match="Unknown statutory operation state"):
+        await operations.append_state(session, op3, "sendt")
+    assert len(await operations.history(session, op3)) == rows_before
     await operations.append_state(session, op3, "sent")
     await session.commit()
     _authority.CALLS.clear()
