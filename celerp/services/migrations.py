@@ -1272,7 +1272,7 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "records, then discard again.", table=table))
     # Every Xero read the company started goes with it (the fetch table's keys delete it) and
     # its access at the relay is owed a close, asked by the fetch loop until the relay confirms.
-    from celerp.services.migration_xero_attachments import company_fetches, owe_closes  # it imports this module
+    from celerp.services.migration_xero_attachments import company_fetches, delete_login_fetches, owe_closes  # it imports this module
     await owe_closes(cloud_id for _, cloud_id in await company_fetches(session, company.id))
     run_ids = list((await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all())
@@ -1287,10 +1287,18 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     await session.execute(text("DELETE FROM companies WHERE id = :c"), {"c": str(company.id)})
     redirect = "/"
     if bootstrap:
+        # A login removed takes its own Xero reads with it and their access at the relay is
+        # owed a close the same way; a login kept keeps them.
+        kept = await session.begin_nested()
+        reads = await delete_login_fetches(session, owner_id)
         gone = await session.execute(text(db_catalog.delete_users_left_without_a_company(
             db_catalog.own_keys(await db_catalog.read(session)))), {"members": [owner_id]})
         if gone.rowcount:
+            await kept.commit()
+            await owe_closes(reads)
             redirect = "/setup"
+        else:
+            await kept.rollback()
     elif await first_usable_company_link(session, owner_id) is None:
         redirect = START_COMPANY_PAGE  # the login has no company left
     # A table changed outside Celerp after the first check is reached by the deletes and

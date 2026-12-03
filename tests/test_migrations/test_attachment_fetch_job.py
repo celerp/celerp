@@ -20,7 +20,7 @@ from .conftest import run_migration_ops
 CREATED = "c7v8w9x0y1z2_migration_attachment_fetches"
 JOB = "d5e2f8a3b0c4_attachment_fetch_job"
 RELAY_CLOSES = "e7f4a9b1c2d5_relay_closes"
-COMPANY_KEY = "f8a5b2c6d3e7_fetch_company_key"
+OWNER_KEYS = "f8a5b2c6d3e7_fetch_owner_keys"
 
 
 @pytest.fixture()
@@ -140,9 +140,10 @@ def test_attachment_fetch_job_migration_round_trip(base_db):
             _fetch(conn, user_id, None)
 
 
-def test_a_read_whose_company_is_gone_is_deleted_and_its_relay_access_close_is_owed(base_db):
-    """The company key revision: a read of a company already deleted goes, its relay fetch is
-    owed a close, a live company's read stays and is deleted with that company from then on."""
+def test_a_read_goes_with_its_company_and_login_and_one_whose_company_is_gone_owes_its_close(base_db):
+    """The owner keys revision: a read of a company already deleted goes, its relay fetch is
+    owed a close, a live company's read stays and is deleted with that company from then on,
+    and a read is deleted with the login that started it."""
     with base_db.begin() as conn:
         conn.execute(text("CREATE TABLE companies (id UUID PRIMARY KEY)"))
     run_migration_ops(base_db, JOB)
@@ -155,7 +156,7 @@ def test_a_read_whose_company_is_gone_is_deleted_and_its_relay_access_close_is_o
         orphan = _fetch(conn, user_id, None, job="snapshot", company_id=gone)
         conn.execute(text("UPDATE migration_attachment_fetches SET cloud_id = 'cloud-' || left(id::text, 8)"))
 
-    run_migration_ops(base_db, COMPANY_KEY)
+    run_migration_ops(base_db, OWNER_KEYS)
     with base_db.connect() as conn:
         assert conn.execute(text("SELECT id FROM migration_attachment_fetches")).scalars().all() == [kept]
         assert conn.execute(text("SELECT cloud_id FROM migration_relay_closes")).scalars().all() == [
@@ -163,8 +164,17 @@ def test_a_read_whose_company_is_gone_is_deleted_and_its_relay_access_close_is_o
     with base_db.begin() as conn:
         conn.execute(text("DELETE FROM companies WHERE id = :id"), {"id": live})
     assert _rows(base_db) == {}
-
-    run_migration_ops(base_db, COMPANY_KEY, "downgrade")
+    with base_db.begin() as conn:  # a login's read goes with the login
+        _fetch(conn, user_id, None, job="snapshot")
     with base_db.begin() as conn:
+        conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+    assert _rows(base_db) == {}
+
+    run_migration_ops(base_db, OWNER_KEYS, "downgrade")
+    with base_db.begin() as conn:
+        user_id = _user(conn)
         _fetch(conn, user_id, None, job="snapshot", company_id=gone)
     assert len(_rows(base_db)) == 1
+    with pytest.raises(IntegrityError):
+        with base_db.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})

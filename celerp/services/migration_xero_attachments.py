@@ -161,6 +161,14 @@ async def owe_closes(cloud_ids: Iterable[str | None]) -> None:
             await s.commit()
 
 
+async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> list[str | None]:
+    """Delete every Xero read *user_id* started and return their relay fetches. The caller
+    holds the login's row (provisioning.hold_owner), as every start does before it writes, so
+    none is written meanwhile."""
+    return list((await session.scalars(delete(MigrationAttachmentFetch).where(
+        MigrationAttachmentFetch.started_by_user_id == user_id).returning(MigrationAttachmentFetch.cloud_id))).all())
+
+
 async def company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, str | None]]:
     """The status and relay fetch of every Xero read *company_id* started: its snapshot reads
     and its imports' attachment fetches."""
@@ -393,8 +401,11 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     if company_id is not None and not await hold_company(session, company_id):
         await session.commit()
         return await lost(None)
-    # The login's row serialises its starts: one snapshot fetch per login in each company.
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    # The login's row serialises its starts: one snapshot fetch per login in each company. A
+    # login removed meanwhile keeps nothing.
+    if await session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True)) is None:
+        await session.commit()
+        return await lost(None)
     row = await _snapshot_row(session, user_id, company_id, lock=True)
     if row is not None and (row.operation_id, row.status) != seen:
         await session.commit()

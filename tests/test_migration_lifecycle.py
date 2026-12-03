@@ -563,6 +563,64 @@ async def test_discard_staged_company_is_complete_or_noop(real_client, real_engi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other_company", [False, True], ids=["removed", "kept"])
+async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(real_client, real_engine,
+                                                                                migration_env, monkeypatch,
+                                                                                other_company):
+    """The owner removed by a first-run discard had a Xero read of its own: the login is gone
+    with it and the running app closes the read's access at the relay. An owner kept by
+    another company keeps the read and its access."""
+    import httpx
+    from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.services import cloud_entitlement
+    from celerp.services import migration_xero_attachments as fetching
+
+    held = {"snap-1": "connected"}
+
+    async def request(method, path, **_kw):
+        held[path.rsplit("/", 1)[1]] = "closed"
+        return httpx.Response(200, json={"status": "closed"})
+
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
+    r = await scan_upload(real_client, fake_bytes())
+    scan_token = r.json()["scan_token"]
+    assert (await save_decisions(real_client, scan_token)).status_code == 200
+    r = await real_client.post("/migrations/bootstrap/start", json={
+        "scan_token": scan_token, "company_name": "Moved Co", "timezone": "UTC", "name": "Owner",
+        "email": "owner@example.com", "password": "ownerpw123"})
+    assert r.status_code == 201, r.text
+    token, run_id = r.json()["access_token"], r.json()["run_id"]
+    owner_id = (await load_run(real_engine, uuid.UUID(run_id))).created_by_user_id
+    async with maker(real_engine)() as s:
+        s.add(MigrationAttachmentFetch(job="snapshot", started_by_user_id=owner_id, operation_id=uuid.uuid4(),
+                                       status="done", cloud_id="snap-1", organisation="Demo Books", progress={}))
+        await s.commit()
+
+    if other_company:
+        from celerp.models.company import User
+        from celerp.services.provisioning import provision_additional_company
+        async with maker(real_engine)() as s:
+            await provision_additional_company(s, user=await s.get(User, owner_id), company_name="Second Co")
+            await s.commit()
+
+    r = await real_client.post(f"/migrations/{run_id}/discard", headers=auth(token))
+    assert r.status_code == 200 and r.json() == {"redirect": "/" if other_company else "/setup"}, r.text
+    assert await count(real_engine, "users") == int(other_company)
+    assert await count(real_engine, "migration_attachment_fetches") == int(other_company)
+    rounds = 0
+
+    async def sleep(_s):
+        nonlocal rounds
+        rounds += 1
+        if rounds > 1:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await fetching.fetch_loop()
+    assert held == {"snap-1": "connected" if other_company else "closed"}
+
+
+@pytest.mark.asyncio
 async def test_reconciliation_provider_failure_blocks_finalize(real_engine, migration_env, monkeypatch):
     from celerp.models.company import Company
     from celerp.services import migrations

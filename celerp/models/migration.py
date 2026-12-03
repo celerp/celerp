@@ -206,7 +206,7 @@ class MigrationAttachmentFetch(Base):
     scan_owner: Mapped[list | None] = mapped_column(sa.JSON, nullable=True)
     scan_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_by_user_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+        sa.Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     # The company a snapshot read was started from and belongs to: its notice and fiscal year.
     # A company reset deletes it with the company.
