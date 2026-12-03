@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "የተመለሱ እቃዎች ሊቀበሉ የሚችሉት በክሬዲት ማስታወሻ ብቻ ነው።",
   "documents.err_return_cn_finalize": "የተመለሱ እቃዎችን ከመቀበልዎ በፊት የክሬዲት ማስታወሻውን ያጠናቅቁ።",
   "documents.err_items_required": "ቢያንስ አንድ ዕቃ ያክሉና እንደገና ይሞክሩ።",
-  "documents.err_return_over_sold": "ከ{sku} የተሸጠው {available} ብቻ ነው፣ ስለዚህ {qty} መልሰው መቀበል አይችሉም። ብዛቱን ይቀንሱ።",
+  "documents.err_return_over_sold": "{sku}: {quantity} መመለስ አይችልም፦ {went} ተሽጠዋል እና {value} አስቀድመው ተመልሰዋል፣ ስለዚህ {max} መመለስ ይችላሉ። መጠኑን ይቀንሱ።",
   "documents.err_return_origin_unknown": "Celerp {sku}ን ወደ ክምችት መመለስ አይችልም፣ ምክንያቱም የመጀመሪያ ሽያጩን አላገኘም። በደረሰኙ ላይ «የክሬዲት ማስታወሻ ፍጠር» በመጠቀም ማስታወሻ ይፍጠሩና እንደገና ይሞክሩ። እቃው ከCelerp ውጭ ከተሸጠ በዋጋ ጥቅሶች ውስጥ «ክምችት አስተካክል» በመጠቀም ወደ ክምችት ያስገቡት።",
   "documents.err_undo_return_cn_only": "የተመለሱ እቃዎችን መቀበል መቀልበስ የሚቻለው በክሬዲት ማስታወሻ ብቻ ነው።",
   "documents.err_undo_return_none": "በዚህ የክሬዲት ማስታወሻ ላይ የተመለሱ እቃዎች አልተቀበሉም፣ ስለዚህ የሚቀለበስ ነገር የለም።",

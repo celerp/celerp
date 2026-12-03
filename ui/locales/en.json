@@ -4766,7 +4766,7 @@
   "documents.err_return_cn_only": "Returned goods can only be received on a credit memo.",
   "documents.err_return_cn_finalize": "Finalize the credit memo before receiving the returned goods.",
   "documents.err_items_required": "Add at least one item, then try again.",
-  "documents.err_return_over_sold": "Only {available} of {sku} were sold, so you can't receive {qty} back. Lower the quantity.",
+  "documents.err_return_over_sold": "{sku}: {quantity} cannot come back: {went} were sold and {value} came back already, so {max} can come back. Lower the quantity.",
   "documents.err_return_origin_unknown": "Celerp can't receive {sku} back because it can't find where it was sold. Make the credit memo from the invoice with Create Credit Memo, then try again. If the item was sold outside Celerp, add it to stock with Adjust stock in Quotations instead.",
   "documents.err_undo_return_cn_only": "Only a credit memo can undo received returns.",
   "documents.err_undo_return_none": "No returned goods have been received on this credit memo, so there is nothing to undo.",

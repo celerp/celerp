@@ -229,6 +229,36 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     await assert_settled(client, session, auth)
 
 
+async def test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sold(client, session, auth):
+    """A credit note raised on no invoice takes its return from the SKU's sold lots, each
+    no more than it sold less what came back already, each at its own cost."""
+    sku = f"RET-{uuid.uuid4().hex[:4]}"
+    sold = []
+    for cost in (30.0, 10.0):
+        lot = await _lot(client, auth, sku, 1, cost)
+        sold.append((await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot))["fulfilled"][0])
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "ref_id": f"CN-{uuid.uuid4().hex[:6]}", "total": 80.0,
+        "line_items": [{"name": "Lot", "sku": sku, "quantity": 2, "unit_price": 40.0, "line_total": 80.0, "sell_by": "piece"}]})
+    assert r.status_code == 200, r.text
+    cn = r.json()["id"]
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"], json={})).status_code == 200
+    r = await _return(client, auth, cn, sku, 2)
+    assert r.status_code == 200, r.text
+    back = r.json()["received_items"]
+    assert sorted(b["cost_total"] for b in back) == [10.0, 30.0], back
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id.in_([b["item_id"] for b in back]),
+        LedgerEntry.event_type == "item.created"))).scalars().all()
+    assert sorted((m.metadata_ or {}).get(VALUED_FROM_KEY) for m in made) == sorted(sold), [m.metadata_ for m in made]
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 422, r.text
+    await session.rollback()
+    detail = str(r.json()["detail"])
+    assert "2 were sold" in detail and "2 came back" in detail, detail
+    await assert_settled(client, session, auth)
+
+
 # Credit note lines that name no lot
 
 

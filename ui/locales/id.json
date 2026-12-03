@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "Barang retur hanya dapat diterima melalui nota kredit.",
   "documents.err_return_cn_finalize": "Selesaikan nota kredit sebelum menerima barang retur.",
   "documents.err_items_required": "Tambahkan setidaknya satu barang, lalu coba lagi.",
-  "documents.err_return_over_sold": "Hanya {available} {sku} yang terjual, jadi Anda tidak bisa menerima kembali {qty}. Kurangi jumlahnya.",
+  "documents.err_return_over_sold": "{sku}: {quantity} tidak dapat dikembalikan: {went} terjual dan {value} sudah kembali, jadi {max} dapat kembali. Kurangi jumlahnya.",
   "documents.err_return_origin_unknown": "Celerp tidak dapat menerima kembali {sku} karena tidak menemukan penjualan asalnya. Buat nota kredit dari faktur dengan Buat Nota Kredit, lalu coba lagi. Jika barang dijual di luar Celerp, tambahkan ke stok menggunakan Sesuaikan stok di Penawaran.",
   "documents.err_undo_return_cn_only": "Hanya nota kredit yang dapat membatalkan penerimaan barang retur.",
   "documents.err_undo_return_none": "Belum ada barang retur yang diterima pada nota kredit ini, sehingga tidak ada yang perlu dibatalkan.",

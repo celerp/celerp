@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "Chỉ có thể nhận hàng trả lại trên phiếu ghi có.",
   "documents.err_return_cn_finalize": "Hoàn tất phiếu ghi có trước khi nhập hàng trả lại.",
   "documents.err_items_required": "Hãy thêm ít nhất một mặt hàng rồi thử lại.",
-  "documents.err_return_over_sold": "Chỉ bán {available} {sku}, nên không thể nhận lại {qty}. Hãy giảm số lượng.",
+  "documents.err_return_over_sold": "{sku}: không thể nhận lại {quantity}: đã bán {went} và đã trả lại {value}, nên chỉ có thể nhận lại {max}. Hãy giảm số lượng.",
   "documents.err_return_origin_unknown": "Celerp không thể nhận lại {sku} vì không tìm thấy giao dịch bán ban đầu. Hãy tạo phiếu ghi có từ hóa đơn bằng Tạo phiếu ghi có rồi thử lại. Nếu hàng bán ngoài Celerp, hãy nhập kho bằng Điều chỉnh tồn kho trong Báo giá.",
   "documents.err_undo_return_cn_only": "Chỉ phiếu ghi có mới có thể hoàn tác việc nhận hàng trả lại.",
   "documents.err_undo_return_none": "Chưa nhận hàng trả lại trên phiếu ghi có này nên không có gì để hoàn tác.",

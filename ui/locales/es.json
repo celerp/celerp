@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "Solo se pueden recibir devoluciones en una nota de crédito.",
   "documents.err_return_cn_finalize": "Finaliza la nota de crédito antes de recibir los artículos devueltos.",
   "documents.err_items_required": "Añada al menos un artículo e inténtelo de nuevo.",
-  "documents.err_return_over_sold": "Solo se vendieron {available} de {sku}, así que no puede recibir {qty} de vuelta. Reduzca la cantidad.",
+  "documents.err_return_over_sold": "{sku}: {quantity} no puede volver: se vendieron {went} y ya volvieron {value}, por lo que pueden volver {max}. Reduzca la cantidad.",
   "documents.err_return_origin_unknown": "Celerp no puede recibir de vuelta {sku} porque no encuentra la venta original. Cree la nota de crédito desde la factura con Crear nota de crédito y vuelva a intentarlo. Si el artículo se vendió fuera de Celerp, añádalo al inventario mediante Ajustar existencias en Presupuestos.",
   "documents.err_undo_return_cn_only": "Solo una nota de crédito puede deshacer una recepción de devoluciones.",
   "documents.err_undo_return_none": "No se han recibido artículos devueltos en esta nota de crédito, así que no hay nada que deshacer.",

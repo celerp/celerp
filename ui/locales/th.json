@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "รับสินค้าที่คืนได้เฉพาะในใบลดหนี้",
   "documents.err_return_cn_finalize": "ยืนยันใบลดหนี้ก่อนรับสินค้าที่คืน",
   "documents.err_items_required": "เพิ่มสินค้าอย่างน้อยหนึ่งรายการ แล้วลองอีกครั้ง",
-  "documents.err_return_over_sold": "{sku} ขายไปเพียง {available} จึงรับคืน {qty} ไม่ได้ ลดจำนวนลง",
+  "documents.err_return_over_sold": "{sku}: รับคืน {quantity} ไม่ได้ ขายไปแล้ว {went} และรับคืนแล้ว {value} จึงรับคืนได้อีก {max} โปรดลดจำนวนลง",
   "documents.err_return_origin_unknown": "Celerp รับ {sku} คืนไม่ได้เพราะไม่พบแหล่งที่ขายสินค้า ให้สร้างใบลดหนี้จากใบแจ้งหนี้ด้วยปุ่มสร้างใบลดหนี้แล้วลองอีกครั้ง หากขายสินค้านอก Celerp ให้เพิ่มสต็อกด้วยปรับสต็อกในหน้าใบเสนอราคาแทน",
   "documents.err_undo_return_cn_only": "มีเพียงใบลดหนี้เท่านั้นที่ยกเลิกการรับสินค้าคืนได้",
   "documents.err_undo_return_none": "ยังไม่มีการรับสินค้าคืนในใบลดหนี้นี้ จึงไม่มีรายการให้ยกเลิก",

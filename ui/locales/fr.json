@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "Les marchandises retournées ne peuvent être réceptionnées que sur un avoir.",
   "documents.err_return_cn_finalize": "Finalisez l'avoir avant de réceptionner les marchandises retournées.",
   "documents.err_items_required": "Ajoutez au moins un article, puis réessayez.",
-  "documents.err_return_over_sold": "Seulement {available} de {sku} ont été vendus, vous ne pouvez donc pas en reprendre {qty}. Réduisez la quantité.",
+  "documents.err_return_over_sold": "{sku} : {quantity} ne peut pas être repris : {went} ont été vendus et {value} sont déjà revenus, donc {max} peuvent revenir. Réduisez la quantité.",
   "documents.err_return_origin_unknown": "Celerp ne peut pas reprendre {sku} car la vente d'origine est introuvable. Créez l'avoir depuis la facture avec Créer un avoir, puis réessayez. Si l'article a été vendu hors de Celerp, ajoutez-le au stock avec Ajuster le stock dans Devis.",
   "documents.err_undo_return_cn_only": "Seul un avoir peut annuler la réception de marchandises retournées.",
   "documents.err_undo_return_none": "Aucune marchandise retournée n'a été réceptionnée sur cet avoir : rien à annuler.",

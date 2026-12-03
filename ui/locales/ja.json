@@ -4693,7 +4693,7 @@
   "documents.err_return_cn_only": "返品商品の入庫はクレジットメモでのみ処理できます。",
   "documents.err_return_cn_finalize": "返品された商品を入庫する前に、クレジットメモを確定してください。",
   "documents.err_items_required": "少なくとも 1 つの品目を追加してから、もう一度お試しください。",
-  "documents.err_return_over_sold": "{sku} の販売数は {available} だけなので、{qty} を戻すことはできません。数量を減らしてください。",
+  "documents.err_return_over_sold": "{sku}: {quantity} は戻せません。販売数は {went}、返品済みは {value} のため、戻せるのは {max} です。数量を減らしてください。",
   "documents.err_return_origin_unknown": "元の販売が見つからないため、Celerp は {sku} を返品入庫できません。請求書の「クレジットメモを作成」からメモを作成して再試行してください。Celerp 以外で販売した商品は、「見積書」の「在庫調整」で入庫してください。",
   "documents.err_undo_return_cn_only": "返品入庫を取り消せるのはクレジットメモのみです。",
   "documents.err_undo_return_none": "このクレジットメモでは返品商品がまだ入庫されていないため、取り消すものはありません。",
