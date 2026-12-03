@@ -58,8 +58,11 @@ from static_calls import _called, _receiver  # noqa: E402
 
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 READING = {"GET", "HEAD"}
-# Functions a read route reaches whose writes no read makes, each with the reason: the
-# static scan of a read route no test requested neither enters nor reports them.
+# Functions a route reaches whose writes are no company data, each with the reason: the
+# static scan of a route neither enters nor reports them. A function is admitted only while
+# every database write it reaches lands in a table mutation_observer.INFRASTRUCTURE names
+# (test_mutation_census_read_routes holds it); a mutating API request it sends is judged at
+# the API route, which the census holds itself.
 READ_SAFE = {
     "ui.api_client.get_items_metadata": "POST /items/metadata carries the id list; the route only reads",
     "ui.api_client.manufacturing_requirements": "POST /manufacturing/to-make/requirements carries the item ids; "
@@ -74,6 +77,8 @@ READ_SAFE = {
                                        "job's statements again with the edits in the body; it writes nothing",
     "celerp.ai.files.keep_uploads": "keeps uploaded files in the upload store on disk, not in the database; it holds "
                                     "the company only so a company reset waits for the files, then rolls back",
+    "celerp.routers.auth.authenticate": "upgrades the login's stored password hash in users, not company data: no "
+                                        "request through it can make a company write",
 }
 
 

@@ -105,11 +105,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.delete."
  },
  {
-  "route": "api POST /migrations/start-company/scan",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches write update."
- },
- {
   "route": "api DELETE /migrations/templates/{source_system}",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit."
