@@ -507,11 +507,17 @@ async def test_a_release_marks_every_share_wherever_it_is_held(stripe_company):
 
 
 async def _reset(co, monkeypatch) -> None:
-    """Delete the company (an installation Celerp Connect has no closing to prepare for)."""
+    """Disconnect Stripe and delete the company (an installation Celerp Connect has no closing
+    to prepare for)."""
+    from migration_support import maker
+    from sqlalchemy import text
     from celerp.services import payments
     async def no_closure(_cid):
         return None
     monkeypatch.setattr(payments, "prepare_company_closure", no_closure)
+    async with maker(co.engine)() as s:
+        await s.execute(text("DELETE FROM connector_configs WHERE company_id = :c"), {"c": str(co.cid)})
+        await s.commit()
     r = await co.api.post("/companies/me/reset", json={"company_name": "Stripe Studio"}, headers=co.headers)
     assert r.status_code == 200, r.text
 
