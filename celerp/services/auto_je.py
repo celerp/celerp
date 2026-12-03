@@ -2189,7 +2189,9 @@ def _on_landed_roles(rows, sign: int, settings: dict) -> dict[str, dict[str, _De
 
 
 async def _posted_bill_entry(session, company_id, doc_id: str) -> Projection | None:
-    bill = await session.get(Projection, {"company_id": company_id, "entity_id": f"je:auto:{doc_id}:bill"})
+    """The bill's entry standing now, whichever generation it is (current_entry), if posted."""
+    bill = await session.get(Projection, {"company_id": company_id, "entity_id": await current_entry(
+        session, company_id, f"je:auto:{doc_id}:bill")})
     return bill if bill is not None and (bill.state or {}).get("status") == "posted" else None
 
 
@@ -3254,6 +3256,12 @@ _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 _GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "rtn-bill")
 
 
+def _without_restores(je_id: str) -> str:
+    """``je_id`` (a whole id or a suffix) with its unvoid-restore generations stripped:
+    fin:2:unvoid:1 -> fin:2, je:auto:doc:B:bill:unvoid:2 -> je:auto:doc:B:bill."""
+    return re.sub(r"(?::unvoid(?::\d+)?)+$", "", je_id)
+
+
 def _recognition_root(suffix: str, goods_movements: bool = False) -> str | None:
     """The recognition root of a JE id suffix, or None for non-recognition JEs.
 
@@ -3264,7 +3272,7 @@ def _recognition_root(suffix: str, goods_movements: bool = False) -> str | None:
     own receipts and returns to the supplier (rcv:0, rtn:0 and their restores) root to
     themselves. Otherwise a payment (pay:0) or receipt (rcv:0) suffix returns None.
     """
-    root = re.sub(r"(?::unvoid(?::\d+)?)+$", "", suffix)
+    root = _without_restores(suffix)
     if _FULFILLMENT_COGS.fullmatch(root):
         return root
     if goods_movements and root.split(":")[0] in _GOODS_MOVEMENTS:
@@ -5067,29 +5075,45 @@ async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) 
 
 
 async def current_entry(session, company_id, je_id: str) -> str:
-    """The live entry standing for ``je_id``: the entry itself, unless Change fund voided it
-    and posted it again (``replaced_by``), when the copy it was replaced by, followed to the
-    latest one."""
+    """The live entry standing for ``je_id``: the entry itself, unless it was voided and
+    posted again, when the copy standing in its place: the one Change fund named
+    (``replaced_by``), followed to the latest, or, for a document's entry voided with the
+    document and restored by its unvoid, the posted restore of the same entry
+    (_without_restores of its id equals the entry's own)."""
     seen = {je_id}
     while True:
         row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
         state = (row.state or {}) if row is not None else {}
-        nxt = state.get("replaced_by") if state.get("status") == "void" else None
+        if state.get("status") != "void":
+            return je_id
+        nxt = state.get("replaced_by") or await _posted_restore(session, company_id, je_id)
         if not nxt or nxt in seen:
             return je_id
         seen.add(nxt)
         je_id = nxt
 
 
+async def _posted_restore(session, company_id, je_id: str) -> str | None:
+    """The posted generation of entry ``je_id``: the entry it restores or one of its
+    unvoid restores (_restore_id), the latest when more than one stands."""
+    base = _without_restores(je_id)
+    posted = (await session.execute(_select(Projection.entity_id).where(
+        Projection.company_id == company_id,
+        or_(Projection.entity_id == base, Projection.entity_id.startswith(f"{base}:unvoid", autoescape=True)),
+        Projection.state["status"].as_string() == "posted"))).scalars().all()
+    standing = [eid for eid in posted if _without_restores(eid) == base]
+    return max(standing, key=lambda eid: [int(n) if n.isdigit() else 0 for n in eid[len(base):].split(":")],
+               default=None)
+
+
 async def live_entries(session, company_id, ids) -> dict[str, str]:
-    """Each of ``ids`` -> the entry standing for it now (current_entry): itself, or, where
-    Change fund voided it and posted it again, the copy."""
+    """Each of ``ids`` -> the entry standing for it now (current_entry): itself, or, where it
+    was voided and posted again, the copy."""
     ids = list(dict.fromkeys(ids))
-    replaced = set((await session.execute(_select(Projection.entity_id).where(
+    voided = set((await session.execute(_select(Projection.entity_id).where(
         Projection.company_id == company_id, Projection.entity_id.in_(ids),
-        Projection.state["status"].as_string() == "void",
-        Projection.state["replaced_by"].as_string().is_not(None)))).scalars().all()) if ids else set()
-    return {je_id: await current_entry(session, company_id, je_id) if je_id in replaced else je_id for je_id in ids}
+        Projection.state["status"].as_string() == "void"))).scalars().all()) if ids else set()
+    return {je_id: await current_entry(session, company_id, je_id) if je_id in voided else je_id for je_id in ids}
 
 
 def _restore_id(doc_id: str, root: str, family) -> str:
