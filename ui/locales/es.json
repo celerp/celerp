@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "Esta factura está en otra moneda que el pago.",
   "pay.unmatched_refused_paid": "Esta factura ya está pagada.",
   "pay.unmatched_refused_too_small": "Esta factura debe menos que el pago.",
-  "pay.unmatched_refused_no_paid_time": "Stripe nunca informó cuándo se hizo este pago, así que no se puede fechar en una factura.",
+  "pay.unmatched_refused_no_paid_time": "Stripe nunca informó cuándo se hizo este pago. Haga doble clic en su celda Pagado el para indicar el día en que se pagó y luego regístrelo.",
   "pay.unmatched_refused_refused": "Esta factura no puede recibir este pago.",
   "pay.unmatched_refund_applied_to": "Aplicado a",
   "pay.unmatched_refund_undo": "Deshacer",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Aplicar a una factura de esta empresa un reembolso guardado con los pagos sin asignar.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Deshacer la aplicación de un reembolso guardado a una factura.",
   "field.refund_id": "Reembolso",
-  "field.cycle": "Ciclo de reembolso"
+  "field.cycle": "Ciclo de reembolso",
+  "pay.unmatched_refused_paid_time_reported": "Stripe informó cuándo se hizo este pago, así que el día en que se pagó no se puede cambiar.",
+  "pay.unmatched_refused_paid_in_future": "El día en que se pagó no puede ser posterior a hoy.",
+  "pay.unmatched_paid_on_by_person": "introducido a mano",
+  "pay.unmatched_paid_on_needed": "Indique el día en que se pagó",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Indicar el día de pago de un pago en línea sin asignar que Stripe nunca fechó.",
+  "field.paid_on": "Pagado el"
 }

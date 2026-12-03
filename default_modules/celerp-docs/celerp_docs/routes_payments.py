@@ -536,7 +536,9 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
     payment is on its invoice, each newest first. Each date is a business day in the
     timezone of the company the row books in: its own company while that exists,
     else this one, which recording it from here books it on; none when that
-    timezone is not usable."""
+    timezone is not usable. A payment Stripe never dated says so ("action":
+    "set_paid_date"): a person sets the day it was paid before recording it, and a day
+    a person set is marked as theirs."""
     payments, refunds = await pay.unmatched_payments(session), await pay.unmatched_refunds(session)
     names, applied, books_company = await _names_still_here(session, [*payments, *refunds])
     here = await session.get(Company, company_id)
@@ -552,6 +554,8 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
     return {"items": [{
         "reference": p.reference, "amount": float(pay.stripe_amount(p.amount_minor, p.currency)),
         "currency": p.currency, **names(p), "received_on": day(p, p.received_at), "paid_on": day(p, p.paid_at),
+        "paid_on_set_by_person": p.paid_at_set_by is not None,
+        "action": "set_paid_date" if p.paid_at is None else None,
     } for p in payments], "refunds": [{
         "refund_id": r.refund_id, "cycle": r.cycle, "transition": r.transition, "reference": r.reference,
         "amount": float(pay.stripe_amount(r.amount_minor, r.currency)), "currency": r.currency,
@@ -572,6 +576,8 @@ UNMATCHED_REFUSALS = {
     "paid": "pay.unmatched_refused_paid",
     "too_small": "pay.unmatched_refused_too_small",
     "no_paid_time": "pay.unmatched_refused_no_paid_time",
+    "paid_time_reported": "pay.unmatched_refused_paid_time_reported",
+    "paid_in_future": "pay.unmatched_refused_paid_in_future",
     "refused": "pay.unmatched_refused_refused",
     "not_held": "pay.unmatched_refund_not_held",
     "refund_refused": "pay.unmatched_refund_refused",
@@ -626,6 +632,26 @@ async def payments_unmatched_record(body: UnmatchedRecordBody, company_id=Depend
         raise _unmatched_refused(refused.reason) from None
     await session.commit()
     return {"reference": body.reference, "entity_id": body.entity_id}
+
+
+class UnmatchedPaidDateBody(BaseModel):
+    reference: str
+    paid_on: datetime.date | None
+
+
+@router.post("/payments/unmatched/paid-date", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/payments"}, summary="Set the day an unmatched online payment Stripe never dated was paid.")
+async def payments_unmatched_paid_date(body: UnmatchedPaidDateBody, company_id=Depends(get_current_company_id),
+                                       user=Depends(get_current_user),
+                                       session: AsyncSession = Depends(get_session)) -> dict:
+    """Set, or clear with null, the day an unmatched payment Stripe never dated was
+    paid (``payments.set_unmatched_paid_date``), so it can be recorded on an invoice:
+    409 with the reason when it cannot be, and nothing changes."""
+    try:
+        await pay.set_unmatched_paid_date(session, company_id, body.reference, body.paid_on, str(user.id))
+    except pay.UnmatchedRefused as refused:
+        raise _unmatched_refused(refused.reason) from None
+    await session.commit()
+    return {"reference": body.reference, "paid_on": body.paid_on.isoformat() if body.paid_on else None}
 
 
 class UnmatchedRefundBody(BaseModel):

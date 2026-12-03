@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "Esta fatura está numa moeda diferente da do pagamento.",
   "pay.unmatched_refused_paid": "Esta fatura já está paga.",
   "pay.unmatched_refused_too_small": "Esta fatura deve menos do que o pagamento.",
-  "pay.unmatched_refused_no_paid_time": "A Stripe nunca informou quando este pagamento foi feito, por isso ele não pode ser datado numa fatura.",
+  "pay.unmatched_refused_no_paid_time": "A Stripe nunca informou quando este pagamento foi feito. Clique duas vezes na célula Pago em para informar o dia do pagamento e depois registre-o.",
   "pay.unmatched_refused_refused": "Esta fatura não pode receber este pagamento.",
   "pay.unmatched_refund_applied_to": "Aplicado a",
   "pay.unmatched_refund_undo": "Desfazer",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Aplicar a uma fatura desta empresa um reembolso guardado com os pagamentos não correspondidos.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Desfazer a aplicação de um reembolso guardado a uma fatura.",
   "field.refund_id": "Reembolso",
-  "field.cycle": "Ciclo de reembolso"
+  "field.cycle": "Ciclo de reembolso",
+  "pay.unmatched_refused_paid_time_reported": "A Stripe informou quando este pagamento foi feito, por isso o dia do pagamento não pode ser alterado.",
+  "pay.unmatched_refused_paid_in_future": "O dia do pagamento não pode ser posterior a hoje.",
+  "pay.unmatched_paid_on_by_person": "inserido manualmente",
+  "pay.unmatched_paid_on_needed": "Informe o dia do pagamento",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Definir o dia de pagamento de um pagamento online não associado que a Stripe nunca datou.",
+  "field.paid_on": "Pago em"
 }

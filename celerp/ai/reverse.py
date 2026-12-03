@@ -500,6 +500,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/payments/connect'): 'reason:no_record_change',
     # Reconnecting restores the payment link.
     ('POST', '/payments/disconnect'): 'tool:POST /payments/connect',
+    # Setting it again, or to null, undoes a day a person set.
+    ('POST', '/payments/unmatched/paid-date'): 'tool:POST /payments/unmatched/paid-date',
     ('POST', '/payments/unmatched/record'): 'reason:counter_document',
     ('POST', '/payments/unmatched/refunds/apply'): 'tool:POST /payments/unmatched/refunds/unapply',
     ('POST', '/payments/unmatched/refunds/unapply'): 'tool:POST /payments/unmatched/refunds/apply',

@@ -62,7 +62,8 @@ RELEASE_CHAIN = ["p3e4f5a6b7c8", "q4f5a6b7c8d9", "r5g6b7c8d9e0", "s6h7c8d9e0f1",
 # stored as UTF-8 text on every encoding, then what each issued invoice sold, then one usage
 # row per AI service operation, then the index a conversation's messages are read in order by,
 # then one default location per company, then unmatched payments that name no invoice, then the
-# indexes a Stripe balance move's source entries are looked up by.
+# indexes a Stripe balance move's source entries are looked up by, then refunds a person applied,
+# then the day a person set for an unmatched payment Stripe never dated.
 SHIPPED_HEAD = "y3p4q5r6s7t8"
 AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0", "b6u7v8w9x0y1",
                  "c7v8w9x0y1z2", "d8w9x0y1z2a3", "e9x0y1z2a3b4", "f0y1z2a3b4c5", "g1z2a3b4c5d6",
@@ -71,7 +72,7 @@ AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0",
                  "p9q0r1s2t3u4", "q0r1s2t3u4v5", "o0c1d2e3f4a5", "r1s2t3u4v5w6",
                  "t3u4v5w6x7y8", "u4v5w6x7y8z9", "v5w6x7y8z9a0", "w6x7b8s9l0n1",
                  "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "d5e2f8a3b0c4", "e6f3a9b4c1d5",
-                 "f7a4b0c5d2e6"]
+                 "f7a4b0c5d2e6", "g9b1c6d3e8f7"]
 
 # The newest revision a database can already carry from the module and payment work
 # that reaches main before this release.

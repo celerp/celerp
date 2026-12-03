@@ -155,6 +155,30 @@ def _invoice_cell(reference: str, document_ref: str | None, named: bool = True) 
                         placeholder=None if named else t("pay.unmatched_no_invoice"))
 
 
+def _paid_on_url(reference: str) -> str:
+    return f"/settings/payments/unmatched/{quote(reference, safe='')}/paid-on"
+
+
+def _paid_on_cell(payment: dict) -> FT:
+    """The day the payment was paid. Stripe's day is plain text; a payment Stripe never
+    dated is click-to-edit, so a person enters the day before recording it, and a day a
+    person entered is marked as theirs."""
+    if payment.get("action") != "set_paid_date" and not payment.get("paid_on_set_by_person"):
+        return Td(payment.get("paid_on") or EMPTY)
+    cell = display_cell(payment["reference"], "paid_on", payment.get("paid_on"), cell_type="date",
+                        edit_url=f"{_paid_on_url(payment['reference'])}/edit",
+                        placeholder=t("pay.unmatched_paid_on_needed"))
+    if not payment.get("paid_on_set_by_person"):
+        return cell
+    return cell(Span(" ", t("pay.unmatched_paid_on_by_person"), cls="text-muted"))
+
+
+def _paid_on_editor(reference: str, value: str = "") -> FT:
+    """The date input for the day the payment was paid: Enter saves it, Esc puts the cell back."""
+    return editable_cell(reference, "paid_on", value, cell_type="date", patch_url=_paid_on_url(reference),
+                         aria_label=t("pay.unmatched_paid_on"))
+
+
 def _invoice_editor(reference: str, invoices: list[dict], value: str = "") -> FT:
     """The searchable list of the invoices the payment can be recorded on: Enter
     records it, Esc puts the cell back."""
@@ -180,7 +204,7 @@ def _unmatched_payments(payments: list[dict]) -> FT | str:
         Div(Table(
             Thead(Tr(Th(t("pay.unmatched_received")), Th(t("pay.unmatched_paid_on")), Th(t("label.reference")),
                      Th(t("label.amount"), cls="cell--number"), Th(t("th.company")), Th(t("th.document")))),
-            Tbody(*[Tr(Td(p.get("received_on") or EMPTY), Td(p.get("paid_on") or EMPTY), Td(p["reference"]),
+            Tbody(*[Tr(Td(p.get("received_on") or EMPTY), _paid_on_cell(p), Td(p["reference"]),
                        Td(fmt_money(p["amount"], p["currency"]), cls="cell--money"),
                        _where(p)[0], _invoice_cell(p["reference"], p.get("document_ref"), p.get("document_id") is not None))
                     for p in payments]),
@@ -417,6 +441,37 @@ def setup_routes(app):
             return _R("", headers={"HX-Retarget": "closest tr", "HX-Reswap": "delete"})
         row = await _payment_row(token, reference)
         return _invoice_cell(reference, (row or {}).get("document_ref"))
+
+    @app.get("/settings/payments/unmatched/{reference}/paid-on/edit")
+    async def unmatched_paid_on_edit(request: Request, reference: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        row = await _payment_row(token, reference)
+        return _paid_on_editor(reference, (row or {}).get("paid_on") or "")
+
+    @app.patch("/settings/payments/unmatched/{reference}/paid-on")
+    async def unmatched_paid_on_set(request: Request, reference: str):
+        """Save the day the payment was paid (an empty value clears a day a person
+        entered). Refused, the editor stays open with the reason (GDR 2e)."""
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        value = str((await request.form()).get("value", "")).strip()
+        try:
+            await api.set_unmatched_paid_date(token, reference, value or None)
+        except APIError as e:
+            return _paid_on_editor(reference, value)(P(_refusal(e), cls="cell-error"))
+        row = await _payment_row(token, reference)
+        return _paid_on_cell(row) if row else Td(EMPTY)
+
+    @app.get("/settings/payments/unmatched/{reference}/paid-on/display")
+    async def unmatched_paid_on_display(request: Request, reference: str):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        row = await _payment_row(token, reference)
+        return _paid_on_cell(row) if row else Td(EMPTY)
 
     @app.get("/settings/payments/unmatched/{reference}/invoice/display")
     async def unmatched_invoice_display(request: Request, reference: str):

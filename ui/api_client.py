@@ -3599,6 +3599,12 @@ async def record_unmatched_payment(token: str, reference: str, entity_id: str) -
                                    json={"reference": reference, "entity_id": entity_id})).json()
 
 
+async def set_unmatched_paid_date(token: str, reference: str, paid_on: str | None) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/paid-date",
+                                   json={"reference": reference, "paid_on": paid_on})).json()
+
+
 async def get_unmatched_refund_invoices(token: str, refund_id: str, cycle: int) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.get("/payments/unmatched/refunds/invoices",

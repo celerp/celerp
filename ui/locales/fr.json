@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "Cette facture est dans une autre devise que le paiement.",
   "pay.unmatched_refused_paid": "Cette facture est déjà payée.",
   "pay.unmatched_refused_too_small": "Cette facture doit moins que le paiement.",
-  "pay.unmatched_refused_no_paid_time": "Stripe n'a jamais indiqué quand ce paiement a été effectué ; il ne peut donc pas être daté sur une facture.",
+  "pay.unmatched_refused_no_paid_time": "Stripe n'a jamais indiqué quand ce paiement a été effectué. Double-cliquez sur sa cellule Payé le pour saisir le jour du paiement, puis enregistrez-le.",
   "pay.unmatched_refused_refused": "Cette facture ne peut pas recevoir ce paiement.",
   "pay.unmatched_refund_applied_to": "Appliqué à",
   "pay.unmatched_refund_undo": "Annuler",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Appliquer à une facture de cette entreprise un remboursement conservé avec les paiements non rapprochés.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Annuler l'application d'un remboursement conservé à une facture.",
   "field.refund_id": "Remboursement",
-  "field.cycle": "Cycle de remboursement"
+  "field.cycle": "Cycle de remboursement",
+  "pay.unmatched_refused_paid_time_reported": "Stripe a indiqué quand ce paiement a été effectué : le jour du paiement ne peut donc pas être modifié.",
+  "pay.unmatched_refused_paid_in_future": "Le jour du paiement ne peut pas être postérieur à aujourd'hui.",
+  "pay.unmatched_paid_on_by_person": "saisi à la main",
+  "pay.unmatched_paid_on_needed": "Saisir le jour du paiement",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Définir le jour de paiement d'un paiement en ligne non rapproché que Stripe n'a jamais daté.",
+  "field.paid_on": "Payé le"
 }

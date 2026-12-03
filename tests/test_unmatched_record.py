@@ -219,6 +219,73 @@ async def test_one_kept_before_its_settlement_is_dated_when_a_later_delivery_nam
     assert (payment["reference"], payment["payment_date"]) == ("pi_lost", PAID.date().isoformat())
 
 
+def _set_paid_on(client, tok, paid_on, reference="pi_lost"):
+    return client.post("/payments/unmatched/paid-date", headers=_h(tok),
+                       json={"reference": reference, "paid_on": paid_on})
+
+
+async def _undated(client, tok) -> tuple[str, dict]:
+    """A payable invoice and the delivery of a payment kept with no time it was paid
+    (an earlier release kept one when Stripe had not settled it yet), listed with the
+    next step: set the day it was paid."""
+    from celerp.services.payments import receive_payment
+    eid, _ = await _payable_invoice(client, tok)
+    delivery = {"company_id": _company_id(tok), "entity_id": "doc:deleted", "reference": "pi_lost",
+                "amount_minor": 107000, "currency": "usd", "paid_at": None, "context": BOOKS, "managed": True}
+    assert await receive_payment(delivery) is True
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (None, "set_paid_date", False)
+    return eid, delivery
+
+
+@pytest.mark.asyncio
+async def test_a_person_dates_one_stripe_never_dated_and_then_records_it_on_that_day(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+
+    r = await _set_paid_on(client, tok, "2026-07-10")
+    assert r.status_code == 200, r.text
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == ("2026-07-10", None, True)
+
+    assert (await _record(client, tok, eid)).status_code == 200
+    (payment,) = (await _doc_state(client, tok, eid))["payments"]
+    assert (payment["reference"], payment["payment_date"]) == ("pi_lost", "2026-07-10")
+
+
+@pytest.mark.asyncio
+async def test_a_day_a_person_set_is_undone_by_clearing_it_and_never_set_after_today(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    future = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+
+    r = await _set_paid_on(client, tok, future)
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_future")
+    assert (await _set_paid_on(client, tok, "2026-07-10")).status_code == 200
+    assert (await _set_paid_on(client, tok, None)).status_code == 200
+
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (None, "set_paid_date", False)
+    assert (await _record(client, tok, eid)).json()["detail"] == _refused("no_paid_time")
+
+
+@pytest.mark.asyncio
+async def test_a_time_stripe_reports_replaces_a_persons_day_and_cannot_be_changed(client, session, payments_on):
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, delivery = await _undated(client, tok)
+    assert (await _set_paid_on(client, tok, "2026-07-01")).status_code == 200
+
+    assert await receive_payment({**delivery, "paid_at": PAID.isoformat()}) is True
+    assert await receive_payment(delivery) is True  # a copy without the time keeps Stripe's
+
+    (item,) = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
+    assert (item["paid_on"], item["action"], item["paid_on_set_by_person"]) == (
+        PAID.date().isoformat(), None, False)
+    r = await _set_paid_on(client, tok, "2026-07-01")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_time_reported")
+
+
 @pytest.mark.asyncio
 async def test_a_role_without_record_payments_is_refused(client, session, payments_on):
     from sqlalchemy import update

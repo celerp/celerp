@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "Diese Rechnung ist in einer anderen Währung als die Zahlung.",
   "pay.unmatched_refused_paid": "Diese Rechnung ist bereits bezahlt.",
   "pay.unmatched_refused_too_small": "Auf dieser Rechnung ist weniger offen als die Zahlung.",
-  "pay.unmatched_refused_no_paid_time": "Stripe hat nie gemeldet, wann diese Zahlung erfolgte, daher kann sie auf keiner Rechnung datiert werden.",
+  "pay.unmatched_refused_no_paid_time": "Stripe hat nie gemeldet, wann diese Zahlung erfolgt ist. Doppelklicken Sie auf die Zelle „Bezahlt am“, um den Zahlungstag einzugeben, und erfassen Sie die Zahlung dann.",
   "pay.unmatched_refused_refused": "Diese Rechnung kann diese Zahlung nicht aufnehmen.",
   "pay.unmatched_refund_applied_to": "Angewendet auf",
   "pay.unmatched_refund_undo": "Rückgängig",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Eine bei den nicht zugeordneten Zahlungen gehaltene Erstattung auf eine Rechnung dieses Unternehmens anwenden.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Die Anwendung einer gehaltenen Erstattung auf eine Rechnung rückgängig machen.",
   "field.refund_id": "Erstattung",
-  "field.cycle": "Erstattungszyklus"
+  "field.cycle": "Erstattungszyklus",
+  "pay.unmatched_refused_paid_time_reported": "Stripe hat gemeldet, wann diese Zahlung erfolgt ist, daher kann der Zahlungstag nicht geändert werden.",
+  "pay.unmatched_refused_paid_in_future": "Der Zahlungstag darf nicht nach dem heutigen Tag liegen.",
+  "pay.unmatched_paid_on_by_person": "manuell eingegeben",
+  "pay.unmatched_paid_on_needed": "Zahlungstag eingeben",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Den Zahlungstag einer nicht zugeordneten Online-Zahlung festlegen, die Stripe nie datiert hat.",
+  "field.paid_on": "Bezahlt am"
 }

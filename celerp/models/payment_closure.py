@@ -74,7 +74,11 @@ class UnmatchedPayment(Base):
     received_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False)
     # When the customer paid, as the payment provider reported it; None when not reported.
+    # A person sets it for a payment the provider never dated (``payments.set_unmatched_paid_date``).
     paid_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # The user who set paid_at, None while it is the provider's: a time the provider
+    # reports later replaces it.
+    paid_at_set_by: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     # When the payment stopped being linked to Stripe (Stripe was disconnected); applied
     # with the payment once it is recorded on its invoice. None while it is linked.
     released_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)

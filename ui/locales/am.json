@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "ይህ ደረሰኝ ከክፍያው በተለየ ምንዛሪ ነው።",
   "pay.unmatched_refused_paid": "ይህ ደረሰኝ አስቀድሞ ተከፍሏል።",
   "pay.unmatched_refused_too_small": "የዚህ ደረሰኝ ቀሪ ዕዳ ከክፍያው ያነሰ ነው።",
-  "pay.unmatched_refused_no_paid_time": "Stripe ይህ ክፍያ መቼ እንደተፈጸመ ስላላሳወቀ በደረሰኝ ላይ ቀን ሊሰጠው አይችልም።",
+  "pay.unmatched_refused_no_paid_time": "Stripe ይህ ክፍያ መቼ እንደተፈጸመ አላሳወቀም። የተከፈለበትን ቀን ለማስገባት የተከፈለበት ቀን ሕዋሱን ሁለቴ ጠቅ ያድርጉ፣ ከዚያ ይመዝግቡት።",
   "pay.unmatched_refused_refused": "ይህ ደረሰኝ ይህን ክፍያ መቀበል አይችልም።",
   "pay.unmatched_refund_applied_to": "የተተገበረበት",
   "pay.unmatched_refund_undo": "ቀልብስ",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "ካልተዛመዱ ክፍያዎች ጋር የተያዘ ተመላሽ ገንዘብን በዚህ ኩባንያ ደረሰኝ ላይ ተግብር።",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "የተያዘ ተመላሽ ገንዘብን በደረሰኝ ላይ መተግበርን ቀልብስ።",
   "field.refund_id": "ተመላሽ ገንዘብ",
-  "field.cycle": "የተመላሽ ገንዘብ ዙር"
+  "field.cycle": "የተመላሽ ገንዘብ ዙር",
+  "pay.unmatched_refused_paid_time_reported": "Stripe ይህ ክፍያ መቼ እንደተፈጸመ አሳውቋል፣ ስለዚህ የተከፈለበት ቀን ሊቀየር አይችልም።",
+  "pay.unmatched_refused_paid_in_future": "የተከፈለበት ቀን ከዛሬ በኋላ ሊሆን አይችልም።",
+  "pay.unmatched_paid_on_by_person": "በእጅ የገባ",
+  "pay.unmatched_paid_on_needed": "የተከፈለበትን ቀን ያስገቡ",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Stripe ቀን ያልሰጠውን ያልተዛመደ የመስመር ላይ ክፍያ የተከፈለበትን ቀን ያዘጋጁ።",
+  "field.paid_on": "የተከፈለበት ቀን"
 }

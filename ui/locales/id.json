@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "Faktur ini dalam mata uang yang berbeda dari pembayaran.",
   "pay.unmatched_refused_paid": "Faktur ini sudah dibayar.",
   "pay.unmatched_refused_too_small": "Sisa tagihan faktur ini lebih kecil dari pembayaran.",
-  "pay.unmatched_refused_no_paid_time": "Stripe tidak pernah melaporkan kapan pembayaran ini dilakukan, jadi pembayaran ini tidak dapat diberi tanggal pada faktur.",
+  "pay.unmatched_refused_no_paid_time": "Stripe tidak pernah melaporkan kapan pembayaran ini dilakukan. Klik dua kali sel Dibayar pada untuk memasukkan tanggal pembayarannya, lalu catat.",
   "pay.unmatched_refused_refused": "Faktur ini tidak dapat menerima pembayaran ini.",
   "pay.unmatched_refund_applied_to": "Diterapkan ke",
   "pay.unmatched_refund_undo": "Batalkan",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Terapkan pengembalian dana yang disimpan bersama pembayaran yang belum dicocokkan ke faktur perusahaan ini.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Batalkan penerapan pengembalian dana yang disimpan pada faktur.",
   "field.refund_id": "Pengembalian dana",
-  "field.cycle": "Siklus pengembalian dana"
+  "field.cycle": "Siklus pengembalian dana",
+  "pay.unmatched_refused_paid_time_reported": "Stripe sudah melaporkan kapan pembayaran ini dilakukan, jadi tanggal pembayarannya tidak dapat diubah.",
+  "pay.unmatched_refused_paid_in_future": "Tanggal pembayaran tidak boleh setelah hari ini.",
+  "pay.unmatched_paid_on_by_person": "dimasukkan manual",
+  "pay.unmatched_paid_on_needed": "Masukkan tanggal pembayaran",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Atur tanggal pembayaran untuk pembayaran online yang belum dicocokkan dan tidak pernah diberi tanggal oleh Stripe.",
+  "field.paid_on": "Dibayar pada"
 }

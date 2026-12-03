@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "هذه الفاتورة بعملة غير عملة الدفعة.",
   "pay.unmatched_refused_paid": "هذه الفاتورة مدفوعة بالفعل.",
   "pay.unmatched_refused_too_small": "المبلغ المستحق على هذه الفاتورة أقل من الدفعة.",
-  "pay.unmatched_refused_no_paid_time": "لم تُبلغ Stripe عن وقت إجراء هذه الدفعة، لذا لا يمكن تأريخها على فاتورة.",
+  "pay.unmatched_refused_no_paid_time": "لم تُبلغ Stripe مطلقًا عن وقت إجراء هذه الدفعة. انقر نقرًا مزدوجًا على خلية تاريخ الدفع لإدخال يوم الدفع، ثم سجّلها.",
   "pay.unmatched_refused_refused": "لا يمكن تسجيل هذه الدفعة على هذه الفاتورة.",
   "pay.unmatched_refund_applied_to": "مطبَّق على",
   "pay.unmatched_refund_undo": "تراجع",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "تطبيق استرداد محفوظ مع المدفوعات غير المطابقة على فاتورة لهذه الشركة.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "التراجع عن تطبيق استرداد محفوظ على فاتورة.",
   "field.refund_id": "الاسترداد",
-  "field.cycle": "دورة الاسترداد"
+  "field.cycle": "دورة الاسترداد",
+  "pay.unmatched_refused_paid_time_reported": "أبلغت Stripe عن وقت إجراء هذه الدفعة، لذا لا يمكن تغيير يوم الدفع.",
+  "pay.unmatched_refused_paid_in_future": "لا يمكن أن يكون يوم الدفع بعد اليوم.",
+  "pay.unmatched_paid_on_by_person": "أُدخل يدويًا",
+  "pay.unmatched_paid_on_needed": "أدخل يوم الدفع",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "تحديد يوم الدفع لدفعة إلكترونية غير مطابقة لم تحدد Stripe تاريخها مطلقًا.",
+  "field.paid_on": "تاريخ الدفع"
 }

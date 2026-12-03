@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "この請求書は支払いと通貨が異なります。",
   "pay.unmatched_refused_paid": "この請求書は支払い済みです。",
   "pay.unmatched_refused_too_small": "この請求書の未払額は支払額より少ないです。",
-  "pay.unmatched_refused_no_paid_time": "Stripe からこの支払いの日時が報告されていないため、請求書に日付を付けられません。",
+  "pay.unmatched_refused_no_paid_time": "Stripe はこの支払いの日時を報告していません。支払日のセルをダブルクリックして支払われた日を入力してから、記録してください。",
   "pay.unmatched_refused_refused": "この請求書はこの支払いを受けられません。",
   "pay.unmatched_refund_applied_to": "適用先",
   "pay.unmatched_refund_undo": "元に戻す",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "未照合の支払いとともに保留されている返金を、この会社の請求書に適用します。",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "保留中の返金の請求書への適用を取り消します。",
   "field.refund_id": "返金",
-  "field.cycle": "返金サイクル"
+  "field.cycle": "返金サイクル",
+  "pay.unmatched_refused_paid_time_reported": "Stripe がこの支払いの日時を報告しているため、支払日は変更できません。",
+  "pay.unmatched_refused_paid_in_future": "支払日に今日より後の日付は指定できません。",
+  "pay.unmatched_paid_on_by_person": "手入力",
+  "pay.unmatched_paid_on_needed": "支払日を入力",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Stripe が日付を報告していない未照合のオンライン支払いの支払日を設定します。",
+  "field.paid_on": "支払日"
 }

@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 
 from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
@@ -410,15 +410,19 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
     written = {k for k, _, _ in parts}
     if drop := [k for k in rows if k not in recorded and k not in written]:
         await session.execute(delete(UnmatchedPayment).where(UnmatchedPayment.reference.in_(drop)))
+    # Kept before Stripe reported when it settled: a later delivery that names it dates it,
+    # replacing a day a person set (set_unmatched_paid_date), so a person can record it on an
+    # invoice (record_unmatched_payment). A time Stripe already reported is kept.
+    dated = {} if paid_at is None else {
+        "paid_at": case((UnmatchedPayment.paid_at_set_by.is_not(None), paid_at),
+                        else_=func.coalesce(UnmatchedPayment.paid_at, paid_at)),
+        "paid_at_set_by": None}
     for key, amount, document in sorted(parts):
-        # Kept before Stripe reported when it settled: a later delivery that names it dates it,
-        # so a person can record it on an invoice (record_unmatched_payment).
         await session.execute(insert(UnmatchedPayment).values(
             reference=key, amount_minor=amount, currency=currency, former_company=former_company,
             document=document, paid_at=paid_at).on_conflict_do_update(
                 index_elements=[UnmatchedPayment.reference],
-                set_={"amount_minor": amount, "currency": currency, "document": document,
-                      "paid_at": func.coalesce(UnmatchedPayment.paid_at, paid_at)}))
+                set_={"amount_minor": amount, "currency": currency, "document": document, **dated}))
     return sorted(parts)
 
 
@@ -1346,8 +1350,9 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     in the caller's transaction; every later delivery of it, its refunds and its
     release goes to this invoice. Raises UnmatchedRefused, with nothing recorded,
     when the payment is no longer on the list, belongs to another company that still
-    exists, carries no time Stripe reported it paid (the day it counts from is never
-    the day it arrived), or the invoice cannot take it whole. Recording it on the same invoice
+    exists, carries no time it was paid (the day it counts from is never the day it
+    arrived; a person sets it first, ``set_unmatched_paid_date``), or the invoice
+    cannot take it whole. Recording it on the same invoice
     twice changes nothing. Deleting the payment from the invoice puts it back
     (``return_unmatched``)."""
     from fastapi import HTTPException
@@ -1392,6 +1397,36 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         await _apply_parked_refunds(session, company_id, entity_id, reference, origin=origin)
     else:
         await _apply_release(session, company_id, entity_id, reference, kept.released_at, origin=origin)
+
+
+async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str, paid_on: date | None,
+                                  user_id: str) -> None:
+    """Set the day the unmatched payment *reference* was paid, for one Stripe never
+    dated: the start of *paid_on* in the business timezone of *company_id*, which
+    recording it from there books it in, set by *user_id*. None clears a day a person
+    set. The list shows the day as a person's, and a time Stripe reports later
+    replaces it (_allocate). Raises UnmatchedRefused, with nothing changed, when the
+    payment is no longer on the list, belongs to another company that still exists,
+    carries a time Stripe reported ("paid_time_reported"), or *paid_on* is after today
+    there ("paid_in_future")."""
+    from celerp.services.business_time import company_timezone
+    if not await _lock_company_of(session, company_id):
+        raise UnmatchedRefused("gone")
+    kept = await session.scalar(select(UnmatchedPayment).where(
+        UnmatchedPayment.reference == reference).with_for_update())
+    if kept is None or kept.recorded_company is not None:
+        raise UnmatchedRefused("gone")
+    await refuse_other_company(session, kept, company_id)
+    if kept.paid_at is not None and kept.paid_at_set_by is None:
+        raise UnmatchedRefused("paid_time_reported")
+    if paid_on is None:
+        kept.paid_at = kept.paid_at_set_by = None
+        return
+    zone = await company_timezone(session, company_id)
+    if paid_on > datetime.now(timezone.utc).astimezone(zone).date():
+        raise UnmatchedRefused("paid_in_future")
+    kept.paid_at = datetime.combine(paid_on, time(), zone)
+    kept.paid_at_set_by = str(user_id)
 
 
 def _person_refund_id(refund_id: str, application: int) -> str:

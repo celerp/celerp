@@ -4506,7 +4506,7 @@
   "pay.unmatched_refused_currency": "ใบแจ้งหนี้นี้ใช้สกุลเงินต่างจากการชำระเงิน",
   "pay.unmatched_refused_paid": "ใบแจ้งหนี้นี้ชำระแล้ว",
   "pay.unmatched_refused_too_small": "ยอดค้างของใบแจ้งหนี้นี้น้อยกว่าการชำระเงิน",
-  "pay.unmatched_refused_no_paid_time": "Stripe ไม่ได้แจ้งว่าการชำระเงินนี้ทำเมื่อใด จึงลงวันที่ในใบแจ้งหนี้ไม่ได้",
+  "pay.unmatched_refused_no_paid_time": "Stripe ไม่เคยแจ้งว่าการชำระเงินนี้เกิดขึ้นเมื่อใด ดับเบิลคลิกช่องวันที่ชำระเพื่อใส่วันที่ชำระ แล้วจึงบันทึกรายการ",
   "pay.unmatched_refused_refused": "ใบแจ้งหนี้นี้รับการชำระเงินนี้ไม่ได้",
   "pay.unmatched_refund_applied_to": "ใช้กับ",
   "pay.unmatched_refund_undo": "เลิกทำ",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "นำการคืนเงินที่เก็บไว้กับการชำระเงินที่ยังไม่จับคู่ไปใช้กับใบแจ้งหนี้ของบริษัทนี้",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "ยกเลิกการนำการคืนเงินที่เก็บไว้ไปใช้กับใบแจ้งหนี้",
   "field.refund_id": "การคืนเงิน",
-  "field.cycle": "รอบการคืนเงิน"
+  "field.cycle": "รอบการคืนเงิน",
+  "pay.unmatched_refused_paid_time_reported": "Stripe แจ้งแล้วว่าการชำระเงินนี้เกิดขึ้นเมื่อใด จึงเปลี่ยนวันที่ชำระไม่ได้",
+  "pay.unmatched_refused_paid_in_future": "วันที่ชำระต้องไม่เกินวันนี้",
+  "pay.unmatched_paid_on_by_person": "ป้อนเอง",
+  "pay.unmatched_paid_on_needed": "ใส่วันที่ชำระ",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "กำหนดวันที่ชำระของการชำระเงินออนไลน์ที่ยังไม่จับคู่ซึ่ง Stripe ไม่เคยระบุวันที่",
+  "field.paid_on": "วันที่ชำระ"
 }

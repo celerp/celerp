@@ -4575,7 +4575,7 @@
   "pay.unmatched_refused_currency": "This invoice is in another currency than the payment.",
   "pay.unmatched_refused_paid": "This invoice is already paid.",
   "pay.unmatched_refused_too_small": "This invoice owes less than the payment.",
-  "pay.unmatched_refused_no_paid_time": "Stripe never reported when this payment was made, so it cannot be dated on an invoice.",
+  "pay.unmatched_refused_no_paid_time": "Stripe never reported when this payment was made. Double-click its Paid on cell to enter the day it was paid, then record it.",
   "pay.unmatched_refused_refused": "This invoice cannot take this payment.",
   "pay.unmatched_refund_applied_to": "Applied to",
   "pay.unmatched_refund_undo": "Undo",
@@ -9459,5 +9459,11 @@
   "tool.payments_unmatched_refund_apply_payments_unmatched_refunds_apply_post": "Apply a refund kept with the unmatched payments to an invoice of this company.",
   "tool.payments_unmatched_refund_unapply_payments_unmatched_refunds_unapply_post": "Undo applying a kept refund to an invoice.",
   "field.refund_id": "Refund",
-  "field.cycle": "Refund cycle"
+  "field.cycle": "Refund cycle",
+  "pay.unmatched_refused_paid_time_reported": "Stripe reported when this payment was made, so the day it was paid cannot be changed.",
+  "pay.unmatched_refused_paid_in_future": "The day it was paid cannot be after today.",
+  "pay.unmatched_paid_on_by_person": "entered by hand",
+  "pay.unmatched_paid_on_needed": "Enter the day it was paid",
+  "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Set the day an unmatched online payment Stripe never dated was paid.",
+  "field.paid_on": "Paid on"
 }

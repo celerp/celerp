@@ -12355,6 +12355,41 @@ class TestPaymentsSettingsPage:
         assert ("INV-0001" in r.text) is bool(invoices)
 
     @pytest.mark.asyncio
+    async def test_a_payment_stripe_never_dated_opens_its_paid_on_cell_and_marks_a_persons_day(self, ui_client):
+        base = {"amount": 10.0, "currency": "USD", "company_id": "c", "company_name": "Co", "document_id": None,
+                "document_ref": None, "received_on": "2026-09-28"}
+        rows = [{**base, "reference": "pi_undated", "paid_on": None, "action": "set_paid_date",
+                 "paid_on_set_by_person": False},
+                {**base, "reference": "pi_by_hand", "paid_on": "2026-09-20", "action": None,
+                 "paid_on_set_by_person": True},
+                {**base, "reference": "pi_stripe", "paid_on": "2026-09-21", "action": None,
+                 "paid_on_set_by_person": False}]
+        ui_client.cookies.update(_authed(role="admin"))
+        with self._mocks(relay=True, enabled=True, unmatched=rows):
+            r = await ui_client.get("/settings/payments")
+        assert "/settings/payments/unmatched/pi_undated/paid-on/edit" in r.text
+        assert "Enter the day it was paid" in r.text
+        assert "/settings/payments/unmatched/pi_by_hand/paid-on/edit" in r.text and "entered by hand" in r.text
+        assert "/settings/payments/unmatched/pi_stripe/paid-on/edit" not in r.text and "2026-09-21" in r.text
+
+    @pytest.mark.asyncio
+    async def test_saving_a_paid_on_day_sends_it_and_a_refusal_keeps_the_editor_with_the_reason(self, ui_client):
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed(role="admin"))
+        row = {"reference": "pi_u", "amount": 10.0, "currency": "USD", "paid_on": "2026-09-20", "action": None,
+               "paid_on_set_by_person": True}
+        with patch("ui.api_client.set_unmatched_paid_date", new=AsyncMock(return_value={})) as sent, \
+                patch("ui.api_client.get_unmatched_payments", new=AsyncMock(return_value={"items": [row]})):
+            r = await ui_client.patch("/settings/payments/unmatched/pi_u/paid-on", data={"value": "2026-09-20"})
+        sent.assert_awaited_once()
+        assert sent.await_args.args[1:] == ("pi_u", "2026-09-20")
+        assert "2026-09-20" in r.text and "entered by hand" in r.text
+        refused = APIError(409, "The day it was paid cannot be after today.")
+        with patch("ui.api_client.set_unmatched_paid_date", new=AsyncMock(side_effect=refused)):
+            r = await ui_client.patch("/settings/payments/unmatched/pi_u/paid-on", data={"value": "2099-01-01"})
+        assert "cannot be after today" in r.text and 'type="date"' in r.text
+
+    @pytest.mark.asyncio
     async def test_unmatched_payments_hidden_from_a_login_that_may_not_see_them(self, ui_client):
         from ui.api_client import APIError
         ui_client.cookies.update(_authed(role="admin"))
