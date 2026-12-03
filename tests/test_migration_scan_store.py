@@ -350,6 +350,27 @@ async def test_reserved_scan_refuses_another_owner_and_a_token_it_did_not_reserv
     assert store.read_part(token, "Invoices.json", owner=owner) == b"[]"
 
 
+async def test_reserved_scan_part_refused_past_the_cap_by_its_own_chunks(migration_env, monkeypatch):
+    """The cap counts every chunk of the part being written, not only the parts already stored:
+    one part whose chunks together pass it is refused and leaves nothing behind; a part never
+    written reads as none."""
+    from celerp.services import migration_scan_store as store
+
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
+    token = store.reserve(owner)
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", 10)
+    assert store.write_part(token, "a.json", [b"12345", b"12345"], owner=owner) == 10
+    with pytest.raises(store.ScanStoreError) as exc:
+        store.write_part(token, "b.json", [b"1"], owner=owner)
+    assert (exc.value.status_code, exc.value.detail) == (413, t("migration.err_upload_too_large"))
+    with pytest.raises(store.ScanStoreError) as exc:
+        store.write_part(token, "a.json", [b"123456", b"12345"], owner=owner)
+    assert exc.value.status_code == 413
+    assert store.read_part(token, "a.json", owner=owner) == b"1234512345"
+    assert store.read_part(token, "b.json", owner=owner) is None
+    assert sorted(p.name for p in (store._scans_root() / token / store._PARTS).iterdir()) == ["a.json"]
+
+
 async def test_a_scan_belongs_to_the_company_it_was_started_in(migration_env):
     """One login, two companies: a scan recorded in one company, a Xero read finishing or a
     file uploaded, never reads, replaces or deletes the other company's scan, while in one

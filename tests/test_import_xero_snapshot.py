@@ -974,6 +974,14 @@ async def test_xero_snapshot_write_failure_fails_fetch(real_engine, real_client,
     await ends_with("Invoices")
     assert scanned == []
 
+    # A stored page that reads back whole but is not the page that was stored.
+    async def damage_stored_invoices():
+        for path in _snapshot_files(data_dir):
+            path.write_bytes(b'{"params": {}, "InvoiceID": "x"}')
+    relay.on_read[("Reports/TrialBalance", build.YEAR_ENDS[-1].isoformat())] = damage_stored_invoices
+    await ends_with("Invoices")
+    assert scanned == []
+
     # Stored pages the disk cannot give back when the file is assembled.
     def unreadable(token, name, *, owner):
         raise store.ScanStoreError(507, t(store.STORE_FAILED))
