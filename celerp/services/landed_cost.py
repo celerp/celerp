@@ -119,7 +119,7 @@ def landed_received(allocation: dict[int, dict[str, Decimal]], lines: list[dict]
     (``allocation``); the receipt takes of the remainder what its units weigh of all those
     still to come (received_share), so the receipt that brings the last of them takes the
     whole remainder, whatever the receipts before it took under any release. Units whose goods
-take none (received as an expense) use up their share of the units to come. A remainder below
+    take none (received as an expense) use up their share of the units to come. A remainder below
     zero is refused by name (landed.err_clearing_overdrawn) with what the receipt's units weigh."""
     def weight(index: int | None, kind: str, units: Decimal) -> Decimal:
         ordered = to_decimal(lines[index].get("quantity") or 0) if index is not None else Decimal(0)

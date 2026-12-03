@@ -65,3 +65,22 @@ async def test_goods_sent_back_take_the_freight_each_receipt_booked(client, sess
         assert r.status_code == 200, r.text
         assert (await _net(session, cid, "6970"))["6970"] == Decimal(written_off)
     assert (await _net(session, cid, "1130-P"))["1130-P"] == 0
+
+
+async def test_the_last_receipt_takes_the_whole_remainder_and_a_negative_one_is_refused():
+    """landed_received alone: the receipt bringing the last unit of a line takes whatever is
+    left of the charge; a remainder below zero (clearing drawn past the charge) is refused by
+    name. No released company reaches a negative remainder (a bill whose goods are in stock
+    cannot go back to draft, and a finalized bill's freight does not change), so it is
+    exercised here directly."""
+    from fastapi import HTTPException
+
+    from celerp.services.landed_cost import landed_received
+
+    allocation, lines = {0: {"freight": Decimal("0.30")}}, [{"quantity": 3}]
+    last = [(0, Decimal(1), True)]
+    assert landed_received(allocation, lines, {0: Decimal(2)}, last, {"freight": Decimal("0.11")}, "USD") \
+        == [{"freight": Decimal("0.11")}]
+    with pytest.raises(HTTPException) as refused:
+        landed_received(allocation, lines, {0: Decimal(2)}, last, {"freight": Decimal("-0.01")}, "USD")
+    assert refused.value.detail["message_key"] == "landed.err_clearing_overdrawn", refused.value.detail
