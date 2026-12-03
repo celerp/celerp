@@ -1332,6 +1332,12 @@
   "reason": "Runs only inside the migration runner, which schedule_run starts in a task and a session of its own, outside the request that asked for the run: the batch checkpoint deletes the linked files' cleanup tasks. Driven by tests/test_migration_attachment_durability.py::test_a_batch_names_its_company_in_every_run_and_cleanup_write."
  },
  {
+  "site": "celerp/services/migrations.py _close_at_relay_again execute",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "Runs only in startup housekeeping (the lifespan calls housekeeping, which sweeps the cleanup tasks): it deletes the Xero access closes the relay has now confirmed. No request reaches it. Driven by tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does."
+ },
+ {
   "site": "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py _run execute",
   "count": 1,
   "class": "not reached from a route",
