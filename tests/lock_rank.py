@@ -116,6 +116,9 @@ RANKS: dict[str, int] = {
     "row:compliance_credentials": 93,
     # A compliance record is added under its company's lock (celerp/routers/tax_compliance.py).
     "row:compliance_records": 94,
+    # A statutory operation's state is added under its company's lock, after the document
+    # events it records (celerp/compliance/operations.py).
+    "row:statutory_operations": 94.5,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,

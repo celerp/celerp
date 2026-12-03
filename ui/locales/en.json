@@ -9676,6 +9676,7 @@
   "compliance.err_key_unreadable": "The credential key file could not be read",
   "compliance.credential_reenter": "Re-enter this credential",
   "compliance.credential_ready": "Ready to use",
+  "compliance.credential_in_use": "Statutory operation {operation} still uses this credential while it waits for the tax authority's answer. Delete the credential once that answer arrives.",
   "compliance.err_secret_empty": "Add the credential: upload its file or paste it.",
   "compliance.err_secret_too_large": "The credential is larger than 64 KB. Check that you chose the right file.",
   "compliance.err_credential_label": "Give the credential a label of 1 to 100 characters.",

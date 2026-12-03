@@ -1,0 +1,137 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""Statutory operations: each issue, void, return or delivery sent to a tax authority, kept in
+``statutory_operations`` as rows that are only ever added. ``seq`` 1 opens the operation
+``pending`` with its idempotency key and its link in the company's record chain of the
+series; each change of state adds the next ``seq``, and the newest row is the state. A
+``sent`` row commits before every call to the authority, so an operation whose newest row is
+``sent`` is queried, never sent again. Callers hold the company lock and commit."""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+from collections.abc import Callable
+from datetime import timedelta
+from typing import get_args
+
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from celerp.compliance.contracts import StatutoryOperationState
+from celerp.models.compliance import StatutoryOperationRow as Row
+
+# The first link of every record chain.
+GENESIS = "0" * 64
+# Minutes after the first send at which an unanswered operation is queried, then the time
+# after which its outcome is unknown until the authority or an admin settles it.
+RETRY_MINUTES = (1, 5, 30, 120, 360)
+UNKNOWN_AFTER = timedelta(hours=24)
+# States in which the authority's answer is still awaited.
+OPEN_STATES = ("pending", "sent", "outcome_unknown", "cancel_pending")
+RESPONSE_MAX_BYTES = 64 * 1024
+STATES = get_args(StatutoryOperationState)
+
+
+def default_hash_input(record: dict) -> bytes:
+    """The bytes a record is chained by when its module declares no ``record_chain``."""
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), default=str).encode()
+
+
+def _capped(response: str | None) -> str | None:
+    if response is None:
+        return None
+    return response.encode()[:RESPONSE_MAX_BYTES].decode(errors="ignore")
+
+
+async def open_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
+                         number: str, module: str, module_version: str, actor: str | None,
+                         hash_input: bytes | None = None, sign: Callable[[bytes], bytes] | None = None) -> str:
+    """A new ``pending`` operation, its id. Its record hash chains the previous record of
+    (company, ``series``) with ``hash_input`` (the module's ``record_chain`` bytes, else
+    ``default_hash_input``); ``sign`` turns that hash into the stored signature."""
+    earlier = await session.scalar(select(func.count()).select_from(Row).where(
+        Row.company_id == company_id, Row.document_id == document_id, Row.kind == kind, Row.seq == 1))
+    key = hashlib.sha256(f"{company_id}|{document_id}|{kind}|{number}|{earlier}".encode()).hexdigest()
+    prev = await session.scalar(select(Row.record_hash).where(
+        Row.company_id == company_id, Row.series == series, Row.seq == 1).order_by(Row.id.desc()).limit(1)) or GENESIS
+    body = hash_input if hash_input is not None else default_hash_input(
+        {"document_id": document_id, "kind": kind, "series": series, "number": number})
+    record_hash = hashlib.sha256(bytes.fromhex(prev) + body).hexdigest()
+    operation_id = "op_" + secrets.token_hex(16)
+    session.add(Row(company_id=company_id, operation_id=operation_id, seq=1, document_id=document_id, series=series,
+                    number=number, kind=kind, state="pending", idempotency_key=key,
+                    request_digest=hashlib.sha256(body).hexdigest(), prev_hash=prev, record_hash=record_hash,
+                    signature=sign(bytes.fromhex(record_hash)).hex() if sign else None,
+                    module=module, module_version=module_version, actor=actor))
+    await session.flush()
+    return operation_id
+
+
+async def history(session: AsyncSession, operation_id: str) -> list[Row]:
+    """Every row of the operation, oldest first."""
+    return list((await session.execute(
+        select(Row).where(Row.operation_id == operation_id).order_by(Row.seq))).scalars().all())
+
+
+async def append_state(session: AsyncSession, operation_id: str, state: str, *, response: str | None = None,
+                       authority_ref: str | None = None, actor: str | None = None) -> Row:
+    """Add ``state`` as the operation's newest row."""
+    if state not in STATES:
+        raise ValueError(f"Unknown statutory operation state {state!r}")
+    rows = await history(session, operation_id)
+    first = rows[0]
+    row = Row(company_id=first.company_id, operation_id=operation_id, seq=rows[-1].seq + 1,
+              document_id=first.document_id, series=first.series, number=first.number, kind=first.kind, state=state,
+              idempotency_key=first.idempotency_key, response=_capped(response), authority_ref=authority_ref,
+              module=first.module, module_version=first.module_version, actor=actor)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+def newest_rows():
+    """A select of the newest row of every operation (its state)."""
+    latest = select(Row.operation_id, func.max(Row.seq).label("seq")).group_by(Row.operation_id).subquery()
+    return select(Row).join(latest, and_(Row.operation_id == latest.c.operation_id, Row.seq == latest.c.seq))
+
+
+async def newest(session: AsyncSession, operation_id: str) -> Row | None:
+    return await session.scalar(select(Row).where(Row.operation_id == operation_id).order_by(Row.seq.desc()).limit(1))
+
+
+async def state(session: AsyncSession, operation_id: str) -> str | None:
+    """The operation's state (its newest row), None when there is no such operation."""
+    row = await newest(session, operation_id)
+    return row.state if row else None
+
+
+async def for_document(session: AsyncSession, document_id: str) -> list[Row]:
+    """The opening row of each operation on the document, oldest first."""
+    return list((await session.execute(select(Row).where(
+        Row.document_id == document_id, Row.seq == 1).order_by(Row.id))).scalars().all())
+
+
+async def open_operations(session: AsyncSession, company_id, module: str | None = None) -> list[Row]:
+    """The newest row of each of the company's operations still awaiting the authority,
+    of ``module`` when given, oldest first."""
+    q = newest_rows().where(Row.company_id == company_id, Row.state.in_(OPEN_STATES))
+    if module is not None:
+        q = q.where(Row.module == module)
+    return list((await session.execute(q.order_by(Row.id))).scalars().all())
+
+
+async def chain_breaks(session: AsyncSession, company_id) -> list[dict]:
+    """Every record of the company whose previous-record hash is not the record hash before
+    it in its series: ``{"series", "seq", "operation_id"}``, ``seq`` its place in the chain."""
+    rows = (await session.execute(select(Row.series, Row.operation_id, Row.prev_hash, Row.record_hash).where(
+        Row.company_id == company_id, Row.seq == 1).order_by(Row.series, Row.id))).all()
+    breaks, expected, place, series = [], GENESIS, 0, None
+    for row in rows:
+        if row.series != series:
+            expected, place, series = GENESIS, 0, row.series
+        place += 1
+        if row.prev_hash != expected:
+            breaks.append({"series": row.series, "seq": place, "operation_id": row.operation_id})
+        expected = row.record_hash
+    return breaks

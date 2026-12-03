@@ -109,6 +109,7 @@ EXCLUDED_TABLES = {
     "connector_sources": "connector links to outside services",
     "company_peer_grants": "company integration credentials",
     "compliance_credentials": "tax authority credentials, encrypted under this installation's key",
+    "statutory_operations": "what this company sent to the tax authority; a restored copy is a new company that has sent nothing",
     "company_peer_identities": "company integration identity mappings",
     "company_peer_attention": "records a connected company sent that were not applied",
     "company_peer_deliveries": "records sent to or declined from a connected company",

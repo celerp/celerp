@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, records
+from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, operations, records
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -117,7 +117,11 @@ async def delete_credential(handle: str, company_id=Depends(get_current_company_
                             _: None = require_permission("manage_company_settings"),
                             session: AsyncSession = Depends(get_session)) -> dict:
     await _locked(session, company_id)
-    await credentials.end(session, await _row(session, company_id, handle))
+    row = await _row(session, company_id, handle)
+    if waiting := await operations.open_operations(session, company_id, row.module):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.credential_in_use",
+                                                                    operation=waiting[0].operation_id))
+    await credentials.end(session, row)
     await session.commit()
     return {"handle": handle, "deleted": True}
 
