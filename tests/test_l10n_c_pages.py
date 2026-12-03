@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from celerp.services.business_time import business_today
+
 from l10n_b_support import ui, zz_company
 from l10n_c_support import (  # noqa: F401 (fixture)
     FROM, data_dir, first_location, governed, obligation, obliged, put_obligation, record, store_credential,
@@ -273,8 +275,9 @@ async def test_disable_refused_for_governed_company(client, session, zz_modules,
     assert refused.status_code == 409, refused.text
     assert "obligation" in refused.text.lower() and "zzPH" in refused.text
 
-    # Ended yesterday: the turn-off is no longer refused for the obligation.
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    # Ended yesterday in the company's business day (no timezone set: UTC), not the machine's:
+    # the turn-off is no longer refused for the obligation.
+    yesterday = (business_today(None) - timedelta(days=1)).isoformat()
     r = await put_obligation(client, auth, {"obligation": {
         "country": "zzPH", "module": module, "from": "2020-01-01", "to": yesterday}, "branches": []})
     assert r.status_code == 200, r.text
