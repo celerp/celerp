@@ -201,6 +201,16 @@ async def test_a_delivered_refund_number_no_refund_can_have_names_no_refund(stri
     assert (await _unmatched(co))["refunds"] == []
 
 
+async def test_undoing_a_kept_refund_naming_an_invoice_is_refused_naming_it(stripe_company):
+    """Undo takes the refund back from the invoice it was applied to: a body naming an invoice
+    is refused by name, never read as undoing it there."""
+    co = stripe_company
+    r = await co.api.post("/payments/unmatched/refunds/unapply", headers=co.headers,
+                          json={"refund_id": "re_open", "cycle": 1, "entity_id": "doc:stripe:invoice:in_b"})
+    assert r.status_code == 422, r.text
+    assert "entity_id" in r.text
+
+
 async def test_the_largest_kept_refund_cycle_is_looked_up_not_refused_as_input(stripe_company):
     co = stripe_company
     r = await co.api.post("/payments/unmatched/refunds/unapply", headers=co.headers,
@@ -426,6 +436,37 @@ async def test_a_dispute_for_more_than_the_split_payment_received_is_refused_by_
     notes = [n for n in (await co.api.get("/notifications", headers=co.headers)).json()["items"]
              if "dp_split" in n["body"]]
     assert len(notes) == 1 and "more than the payment" in notes[0]["body"]
+
+
+@pytest.mark.parametrize("undo", ["person", "stripe"])
+async def test_a_kept_refund_larger_than_one_part_on_its_invoice_is_given_back_from_each(stripe_company, undo):
+    """Invoice in_b holds its own 200.00 share and the 100.00 balance part a person recorded.
+    A kept 250.00 refund applied to it is given back from both parts (more than either holds,
+    less than the two together), and undone, by the person or by Stripe's reversal, from both."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000, (("in_a", 60000), ("in_b", 20000)))
+    assert await receive_payment(delivery) is True
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_split:balance", "entity_id": "doc:stripe:invoice:in_b"})
+    assert r.status_code == 200, r.text
+    refund = {**_refund(co, "re_open", None), "amount_minor": 25000, "shares": delivery["shares"]}
+    assert await receive_refund(refund) is True
+
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_b")).status_code == 200
+    b = await doc_of(co, "in_b")
+    assert float(b["amount_outstanding"]) == 250.0
+    assert sorted(float(p.get("refunded") or 0) for p in b["payments"]) == [50.0, 200.0]
+
+    if undo == "person":
+        assert (await _apply(co, "re_open", None)).status_code == 200
+    else:
+        assert await receive_refund({**refund, "transition": "reversed",
+                                     "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+    b = await doc_of(co, "in_b")
+    assert float(b["amount_outstanding"]) == 0
+    assert [float(p.get("refunded") or 0) for p in b["payments"]] == [0.0, 0.0]
 
 
 async def test_the_balance_part_recorded_on_an_invoice_posts_a_receipt_not_revenue(stripe_company):

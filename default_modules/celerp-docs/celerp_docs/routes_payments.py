@@ -18,7 +18,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -656,6 +656,8 @@ async def payments_unmatched_paid_date(body: UnmatchedPaidDateBody, company_id=D
 
 
 class UnmatchedRefundBody(BaseModel):
+    # A field it does not take (an invoice named to undo) is refused by name, never ignored.
+    model_config = ConfigDict(extra="forbid")
     refund_id: str
     cycle: Count
 

@@ -1480,11 +1480,47 @@ async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str
     kept.paid_at_set_by = str(user_id)
 
 
-def _person_refund_id(refund_id: str, application: int) -> str:
-    """The refund id a person's *application*-th application of the kept refund
-    *refund_id* is recorded under on an invoice, so undoing it and applying it again
-    (on the same invoice or another) are entries of their own."""
-    return f"{refund_id}:person:{application}"
+def _person_refund_id(refund_id: str, application: int, allocation: str) -> str:
+    """The refund id the part of a person's *application*-th application of the kept
+    refund *refund_id* given back from the payment entry holding *allocation*
+    (``allocation_of``) is recorded under on an invoice, so undoing it and applying it
+    again (on the same invoice or another) are entries of their own, and each part of
+    the payment the invoice holds gives back its own piece."""
+    return f"{refund_id}:person:{application}:{allocation}"
+
+
+async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
+                                transition: str) -> list[tuple[str, int]] | None:
+    """The (allocation, amount) pieces the kept refund gives back from (or, "reversed",
+    takes back from) the parts of its payment the invoice *row* holds: applied, each live
+    part in turn up to what is left of it to give back; reversed, each piece the person's
+    current application recorded. None when the parts cannot give the whole refund back
+    in amounts Stripe can hold, or nothing was recorded to take back."""
+    from celerp.events.engine import find_event_by_idempotency
+    from celerp_docs.routes import _refundable
+    from celerp_docs.routes_payments import stripe_refund_key
+    held = [p for p in (row.state or {}).get("payments", [])
+            if p.get("reference") == kept.reference and p.get("method") == "stripe" and p.get("status") != "deleted"]
+    allocations = list(dict.fromkeys(allocation_of(p) for p in held))
+    if transition == "reversed":
+        pieces = []
+        for allocation in allocations:
+            applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(
+                _person_refund_id(kept.refund_id, kept.applications, allocation), kept.cycle, "applied"))
+            if applied is not None:
+                pieces.append((allocation, to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
+        return pieces or None
+    left, pieces = from_stripe_amount(kept.amount_minor, kept.currency), []
+    for allocation in allocations:
+        part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
+        room = min(left, _refundable(part, kept.currency)) if part is not None and left > 0 else 0
+        if room > 0:
+            try:
+                pieces.append((allocation, to_stripe_amount(room, kept.currency)))
+            except ValueError:
+                return None
+            left -= room
+    return pieces if left == 0 and pieces else None
 
 
 async def _kept_refund(session, company_id: uuid.UUID, refund_id: str, cycle: int) -> UnmatchedRefund:
@@ -1520,8 +1556,9 @@ async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle
 async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, entity_id: str,
                          transition: str, occurred_at: datetime | None) -> None:
     """Give the kept refund's money back on (or, "reversed", take it back from) the
-    invoice *entity_id* under the person's current application, on the books its payment
-    was recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
+    invoice *entity_id* under the person's current application, from each part of its
+    payment the invoice holds in turn (_person_refund_pieces), on the books each part was
+    recorded on; the invoice's history shows each. UnmatchedRefused "missing" or
     "refund_refused" with nothing changed when the invoice is gone or cannot take it."""
     from fastapi import HTTPException
     from celerp.services.company_lock import lock_projections
@@ -1529,13 +1566,20 @@ async def _person_refund(session, company_id: uuid.UUID, kept: UnmatchedRefund, 
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
         raise UnmatchedRefused("missing")
+    pieces = await _person_refund_pieces(session, company_id, row, kept, transition)
+    if pieces is None:
+        log.error("Invoice %s cannot take kept refund %s (%s) from the parts of its payment it holds",
+                  entity_id, kept.refund_id, transition)
+        raise UnmatchedRefused("refund_refused")
     try:
         async with session.begin_nested():
-            await record_stripe_refund(
-                session, company_id, row, refund_id=_person_refund_id(kept.refund_id, kept.applications),
-                cycle=kept.cycle, transition=transition, reference=kept.reference,
-                amount_minor=kept.amount_minor, currency=kept.currency, occurred_at=occurred_at,
-                context=await recorded_payment_books(session, company_id, row, kept.reference))
+            for allocation, amount_minor in pieces:
+                await record_stripe_refund(
+                    session, company_id, row, refund_id=_person_refund_id(kept.refund_id, kept.applications, allocation),
+                    cycle=kept.cycle, transition=transition, reference=kept.reference,
+                    amount_minor=amount_minor, currency=kept.currency, occurred_at=occurred_at,
+                    context=await recorded_payment_books(session, company_id, row, kept.reference, allocation),
+                    allocation=allocation)
     except HTTPException as exc:
         if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
             raise
