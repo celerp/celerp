@@ -298,6 +298,63 @@ async def test_release_check_runs_fixtures_in_a_process(client, session, zz_modu
     assert stopped["held"] is True and stopped["differences"] == [gate.COULD_NOT_COMPARE]
 
 
+def test_fiscal_check_process_answers_per_module_folder(tmp_path):
+    """The fiscal check process leaves out a module with no fixtures, and answers an error for
+    fixtures that are not in the contract's shape and for a fixtures handler that raises."""
+    from celerp.compliance import gate
+
+    bodies = {"zzplain": ("{}", ""),
+              "zzshape": (None, "def fixtures():\n    return 42\n"),
+              "zzraise": (None, "def fixtures():\n    raise ValueError('no fixtures today')\n")}
+    folders = []
+    for name, (slots, code) in bodies.items():
+        slots = slots or '{"tax_compliance": [{"kind": "fiscal_fixtures", "key": "zz", "handler": "%s:fixtures"}]}' % name
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "__init__.py").write_text(
+            f'PLUGIN_MANIFEST = {{"name": "{name}", "version": "0.3.0", "slots": {slots}}}\n{code}')
+        folders.append(folder)
+    assert gate.run_fixtures(folders) == {
+        "zzshape": {"version": "0.3.0", "error": "the fixtures are not in the contract's shape"},
+        "zzraise": {"version": "0.3.0", "error": "ValueError"},
+    }
+
+
+async def test_install_checks_candidate_against_approvals(client, session, monkeypatch, module_dir, data_dir):
+    """An install of a newer version of an approved taxpayer's module stores it as a candidate
+    and keeps one evidence record for that version; checking the same version again adds none;
+    a check that cannot run is kept as could not compare."""
+    from celerp.compliance import gate, records
+    from celerp.modules import importer
+    from celerp.modules.importer import install_from_zip
+
+    module = "celerp_l10n_zzph"
+    shutil.copytree(MODULES / module, module_dir / module, ignore=shutil.ignore_patterns("__pycache__"))
+    for _ in admit(monkeypatch, module):
+        auth = await zz_company(client, session, "zzPH")
+        await governed(client, auth, "zzPH")
+        monkeypatch.setattr(importer, "_validate_name", lambda name, official=False: None)
+        (company_id,) = await records.approvals(session, module)
+
+        async def evidence() -> list:
+            return [(r.module_version, json.loads(r.body)["differences"])
+                    for r in await records.rows(session, company_id, module) if r.kind == "evidence"]
+
+        info = await gate.install(session, install_from_zip, module_zip(version="0.2.0", name=module))
+        assert info["activated"] is False and info["version"] == "0.2.0"
+        assert await evidence() == [("0.2.0", [])]
+        folder = importer.candidates_dir() / module
+        await gate.candidate_evidence(session, module, folder, "0.2.0")
+        assert await evidence() == [("0.2.0", [])]
+
+        def stopped(*args, **kwargs):
+            raise RuntimeError("the fiscal check stopped")
+
+        monkeypatch.setattr(gate, "run_fixtures", stopped)
+        await gate.candidate_evidence(session, module, folder, "0.2.1")
+        assert ("0.2.1", [gate.COULD_NOT_COMPARE]) in await evidence()
+
+
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
     ungoverned issue continues. A fixtures handler that raises is listed as could not compare."""
