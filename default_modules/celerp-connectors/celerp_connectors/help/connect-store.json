@@ -2,11 +2,11 @@
   "id": "connectors.connect-store",
   "title": "Connecting a sales channel or books app",
   "summary": "Bring in orders and products from your store, or send invoices to your accounting software.",
-  "keywords": ["shopify", "woocommerce", "quickbooks", "xero", "connector", "sync", "channel", "celerp connect"],
+  "keywords": ["shopify", "woocommerce", "quickbooks", "xero", "connector", "sync", "channel", "celerp connect", "stripe"],
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "72fc2f9c6146f50f1cfcf0a02d0e4acee848a47c2837652f07ecf1af1caff487",
+  "checked": "9fc140fe71faa2eabb9f640b5679d0e80167816fcbfec80214541065ee1183b0",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",
@@ -21,8 +21,8 @@
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
     {
-      "text": "Once Celerp Connect is active, this page gains a Website tab and an Accounting tab, where you connect a store or books app and choose how often it syncs, and an Online Payments tab, where you connect Stripe so customers can pay your invoices online.",
-      "labels": {},
+      "text": "Once {access} is connected, this page has a {website} tab and an {accounting} tab, where you connect a store or books app and choose how often it syncs. The {payments} tab is where you connect Stripe so customers can pay your invoices online. After that, {stripe_on} on the {accounting} tab brings in the customers, invoices, subscriptions and payouts already in Stripe.",
+      "labels": {"access": "settings_cloud.web_access", "website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments", "stripe_on": "connectors.stripe_turn_on"},
       "image": null,
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
