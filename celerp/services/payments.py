@@ -571,7 +571,7 @@ async def receive_fees(payload: dict) -> bool:
         return False
     home = None
     async with _own_session() as session:
-        home = await recorded_on(session, reference)
+        home = await recorded_on(session, reference) or await recorded_elsewhere(session, reference, _company(origin))
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home if home is not None else (_company(origin), doc_id)
@@ -798,9 +798,11 @@ async def receive_dispute(payload: dict) -> bool:
             return False
     async with _own_session() as session:
         home = await recorded_on(session, reference)
-        if home is not None:
-            await _home_uses_documents(session, home)
-        cid, target_doc = home if home is not None else (_company(origin), doc_id)
+        share = await recorded_elsewhere(session, reference, _company(origin)) if home is None and parts else None
+        for found in (home, share):
+            if found is not None:
+                await _home_uses_documents(session, found)
+        cid, target_doc = home if home is not None else (share[0] if share else _company(origin), doc_id)
         if not await _lock_company_of(session, cid):
             log.warning("Card dispute %s names a company that is not here", dispute_id)
             return True
@@ -926,13 +928,31 @@ def _company(company_id: str) -> uuid.UUID | None:
         return None
 
 
+async def recorded_homes(session, reference: str) -> dict[str, tuple[uuid.UUID, str]]:
+    """The company and invoice a person recorded each part of the payment *reference* on
+    from the unmatched payments (``record_unmatched_payment``), keyed by the part's key:
+    the whole payment, or each share of a payment Stripe split (_share_key)."""
+    rows = (await session.execute(select(UnmatchedPayment.reference, UnmatchedPayment.recorded_company,
+                                         UnmatchedPayment.recorded_document)
+                                  .where((UnmatchedPayment.reference == reference)
+                                         | UnmatchedPayment.reference.startswith(reference + ":", autoescape=True),
+                                         UnmatchedPayment.recorded_company.is_not(None)))).all()
+    return {r.reference: (uuid.UUID(r.recorded_company), r.recorded_document) for r in rows}
+
+
 async def recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
-    """The company and invoice a person recorded the unmatched payment *reference* on
-    (``record_unmatched_payment``), or None."""
-    found = (await session.execute(select(UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document)
-                                   .where(UnmatchedPayment.reference == reference,
-                                          UnmatchedPayment.recorded_company.is_not(None)))).first()
-    return (uuid.UUID(found.recorded_company), found.recorded_document) if found else None
+    """The company and invoice a person recorded the unmatched payment (or share)
+    *reference* on, or None."""
+    return (await recorded_homes(session, reference)).get(reference)
+
+
+async def recorded_elsewhere(session, reference: str, origin: uuid.UUID | None) -> tuple[uuid.UUID, str] | None:
+    """The company and invoice a person of a company other than *origin* recorded a part
+    of the payment *reference* on, the first by its key, or None. A part kept unmatched is
+    recorded in another company only once the company it was made to is gone, so every
+    later delivery about the payment goes to the books holding that part."""
+    homes = await recorded_homes(session, reference)
+    return next((homes[k] for k in sorted(homes) if homes[k][0] != origin), None)
 
 
 async def _lock_company_of(session, company_id) -> bool:
@@ -1249,26 +1269,33 @@ async def _release_split(cid: uuid.UUID | None, reference: str, parts: list[tupl
                          released_at: datetime) -> None:
     """A split payment no longer linked to Stripe: released on each part of it kept
     among the unmatched payments, and on every invoice holding a share of it: the
-    invoice the share was delivered for, or the one a person recorded it on."""
+    invoice the share was delivered for, or the one a person recorded it on, in
+    whichever company they recorded it (recorded_homes), one company per transaction."""
     from sqlalchemy import update
     from celerp_docs.doc_service import stripe_invoice_doc
+    delivered = {_share_key(reference, i): stripe_invoice_doc(i) for i, _ in parts}
+    delivered[_share_key(reference, "balance")] = None
     async with _own_session() as session:
-        held = bool(cid) and await _lock_company_of(session, cid)
-        delivered = {_share_key(reference, i): stripe_invoice_doc(i) for i, _ in parts}
-        delivered[_share_key(reference, "balance")] = None
-        homes = {r.reference: r.recorded_document for r in (await session.execute(
-            update(UnmatchedPayment).where(UnmatchedPayment.reference.in_(sorted(delivered))).values(
-                released_at=func.coalesce(UnmatchedPayment.released_at, released_at)).returning(
-                UnmatchedPayment.reference, UnmatchedPayment.recorded_company,
-                UnmatchedPayment.recorded_document))).all() if r.recorded_company == str(cid)}
-        await _lock_kept_refunds(session, reference)
-        if held:
-            for key, document in sorted(delivered.items()):
-                if key in homes:
-                    await _apply_release(session, cid, homes[key], key, released_at, origin=(str(cid), document))
-                elif document:
-                    await _apply_release(session, cid, document, key, released_at)
-        await session.commit()
+        companies = {c for k, (c, _) in (await recorded_homes(session, reference)).items() if k in delivered}
+    for company in sorted(companies | {cid}, key=str) if cid else sorted(companies, key=str) or [None]:
+        async with _own_session() as session:
+            if company != cid:
+                await _home_uses_documents(session, (company, ""))
+            held = bool(company) and await _lock_company_of(session, company)
+            homes = {r.reference: r.recorded_document for r in (await session.execute(
+                update(UnmatchedPayment).where(UnmatchedPayment.reference.in_(sorted(delivered))).values(
+                    released_at=func.coalesce(UnmatchedPayment.released_at, released_at)).returning(
+                    UnmatchedPayment.reference, UnmatchedPayment.recorded_company,
+                    UnmatchedPayment.recorded_document))).all() if r.recorded_company == str(company)}
+            await _lock_kept_refunds(session, reference)
+            if held:
+                for key, document in sorted(delivered.items()):
+                    if key in homes:
+                        await _apply_release(session, company, homes[key], key, released_at,
+                                             origin=(str(cid), document))
+                    elif document and company == cid:
+                        await _apply_release(session, cid, document, key, released_at)
+            await session.commit()
 
 
 @_on_invoices

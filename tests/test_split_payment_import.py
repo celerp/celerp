@@ -6,6 +6,8 @@ the customer's balance stays among the unmatched payments as money received, the
 posts once, and a refund goes to the invoice its Stripe credit note names."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from migration_support import real_client, real_engine  # noqa: F401
@@ -709,6 +711,79 @@ async def test_a_refund_applied_in_another_company_is_taken_back_there_once(stri
     assert await receive_refund(reversal) is True
     assert await _outstanding(co, other) == 770.0
     assert await _kept_refund_rows(co) == [("applied", None, True), ("reversed", None, True)]
+
+
+async def _share_recorded_elsewhere_after_reset(co, monkeypatch):
+    """The 900.00 split (in_a 600.00 imported, in_c 300.00 kept unmatched); the company is
+    reset and a person of another company records the kept share on its invoice."""
+    from celerp.services.payments import receive_payment
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000, shares=(("in_a", 60000), ("in_c", 30000)))
+    assert await receive_payment(delivery) is True
+    other = await _second_company(co)
+    await _reset(co, monkeypatch)
+    r = await co.api.post("/payments/unmatched/record", headers=other.headers,
+                          json={"reference": "pi_split:in_c", "entity_id": other.invoice})
+    assert r.status_code == 200, r.text
+    return delivery, other
+
+
+async def _other_doc(co, other) -> dict:
+    r = await co.api.get(f"/docs/{other.invoice}", headers=other.headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_a_dispute_after_reset_is_recorded_once_where_a_share_was_recorded(stripe_company, monkeypatch):
+    """The company the payment was made to is gone, and the share it kept is recorded on
+    another company's invoice: Stripe disputing the whole payment records each step once on
+    that invoice, checked against the whole 900.00, however often it is delivered."""
+    from celerp.services.payments import receive_dispute
+    co = stripe_company
+    delivery, other = await _share_recorded_elsewhere_after_reset(co, monkeypatch)
+    step = _dispute(co, "created", amount_minor=90000, received=90000, shares=(("in_a", 60000), ("in_c", 30000)))
+    books = SimpleNamespace(engine=co.engine, cid=other.cid)
+    before = await ledger_count(books, "doc.payment.disputed")
+
+    assert await receive_dispute(step) is True
+    assert await receive_dispute(step) is True
+
+    assert (_dispute_of(await _other_doc(co, other)) or {}).get("state") == "created"
+    assert await ledger_count(books, "doc.payment.disputed") == before + 1
+
+
+async def test_a_fee_after_reset_posts_once_on_the_books_where_a_share_was_recorded(stripe_company, monkeypatch):
+    """The fee of a split payment whose company was reset goes to the books a person of
+    another company recorded its kept share in: posted there once, however often delivered."""
+    from celerp.services.payments import receive_fees
+    from migration_support import count
+    co = stripe_company
+    delivery, other = await _share_recorded_elsewhere_after_reset(co, monkeypatch)
+    fee = {"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a", "reference": "pi_split",
+           "occurred_at": PAID, "fees": {"version": 1, "currency": "usd", "transaction_id": "txn_split",
+                                         "total_minor": 320, "processor_minor": 320, "platform_minor": 0,
+                                         "other_minor": 0}}
+
+    assert await receive_fees(fee) is True
+    assert await receive_fees(fee) is True
+
+    assert await count(co.engine, "projections", "company_id = :c AND entity_id LIKE :e",
+                       c=other.cid, e="je:auto:%:online-fees:%") == 1
+
+
+async def test_a_release_after_reset_reaches_the_share_recorded_in_another_company(stripe_company, monkeypatch):
+    """Stripe disconnected after the company the payment was made to was reset: the share a
+    person of another company recorded is no longer linked to Stripe on that invoice too."""
+    from celerp.services.payments import receive_release
+    co = stripe_company
+    delivery, other = await _share_recorded_elsewhere_after_reset(co, monkeypatch)
+    released = {**delivery, "released_at": "2026-03-07T10:00:00+00:00"}
+
+    assert await receive_release(released) is True
+    assert await receive_release(released) is True
+
+    marks = {p.get("allocation"): p.get("stripe_released_at") for p in (await _other_doc(co, other))["payments"]}
+    assert marks.get("pi_split:in_c"), marks
 
 
 async def test_two_applies_and_stripe_reversing_the_refund_at_once_leave_no_refund(stripe_company):
