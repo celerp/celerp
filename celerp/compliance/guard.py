@@ -55,7 +55,7 @@ def _refuse(key: str, /, reason: str, **params) -> dict:
     return _reasoned(catalog_refusal(key, **params), reason)
 
 
-async def _version_refusal(session: AsyncSession, company_id, module: str, version: str,
+async def version_refusal(session: AsyncSession, company_id, module: str, version: str,
                            found: list) -> dict | None:
     """The running module refused unless it is the approved baseline or a later version
     cleared for this taxpayer."""
@@ -134,7 +134,7 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         if day < date.fromisoformat(permit["from"]) or (permit["to"] and day > date.fromisoformat(permit["to"])):
             return _refuse("compliance.issue_permit", "permit", permit=permit["reference"], date=day)
     found = await records.rows(session, company.id, module)
-    if refused := await _version_refusal(session, company.id, module, version, found):
+    if refused := await version_refusal(session, company.id, module, version, found):
         return refused
     if gate.STARTUP:
         return _refuse("compliance.issue_startup_check", "startup_check", failures=", ".join(gate.STARTUP))

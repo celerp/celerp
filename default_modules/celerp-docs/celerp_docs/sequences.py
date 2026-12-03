@@ -354,6 +354,27 @@ def _counter(settings: dict, counter: str, day: date | None = None,
     return series, on, period, number
 
 
+# An authority range is running out once under a tenth of its numbers, or under this many days, are left.
+RANGE_DAYS_WARNING = 30
+
+
+def ending_ranges(settings: dict, day: date) -> list[dict]:
+    """The authority ranges running out on ``day``, soonest to expire first: under a tenth of
+    their numbers or under RANGE_DAYS_WARNING days left, each ``{series, reference, from, to,
+    expires, left}``, ``left`` the numbers still to give from the series' next one."""
+    found = []
+    for counter, base in (settings.get("sequences") or {}).items():
+        if counter not in _PREFIX_BY_DOC_TYPE or not isinstance(base, dict):
+            continue
+        for key, rng in (base.get("authority_range") or {}).items():
+            _, _, _, number = _counter(settings, counter, day, key.partition("@")[2] or None)
+            left = max(int(rng["to"]) - number + 1, 0)
+            if left * 10 < int(rng["to"]) - int(rng["from"]) + 1 \
+                    or (date.fromisoformat(rng["expires"]) - day).days < RANGE_DAYS_WARNING:
+                found.append({"series": key, **rng, "left": left})
+    return sorted(found, key=lambda r: (r["expires"], r["series"]))
+
+
 def _first_free(settings: dict, counter: str, held: Collection[str], day: date | None = None,
                 branch: str | None = None) -> tuple[str, str, dict]:
     """(the reference the next document of ``counter`` takes, the key of its series, the

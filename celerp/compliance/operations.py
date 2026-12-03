@@ -116,6 +116,11 @@ async def for_document(session: AsyncSession, company_id, document_id: str) -> l
         Row.company_id == company_id, Row.document_id == document_id, Row.seq == 1).order_by(Row.id))).scalars().all())
 
 
+async def any_opened(session: AsyncSession, company_id) -> bool:
+    """Whether the company has ever opened a statutory operation."""
+    return await session.scalar(select(Row.id).where(Row.company_id == company_id).limit(1)) is not None
+
+
 async def open_operations(session: AsyncSession, company_id, module: str | None = None) -> list[Row]:
     """The newest row of each of the company's operations still awaiting the authority,
     of ``module`` when given, oldest first."""

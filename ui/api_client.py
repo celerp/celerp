@@ -1418,6 +1418,12 @@ async def compliance_obligation(token: str) -> dict:
         return _raise(await c.get("/compliance/obligation")).json()
 
 
+async def compliance_checklist(token: str) -> dict:
+    """GET /compliance/checklist: ``{ready, items, rule_changes, ranges}``."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/checklist")).json()
+
+
 async def compliance_obligation_save(token: str, value: dict, digest: str) -> dict:
     """PUT the whole tax compliance key, with the digest of the value it was edited from."""
     async with _api_client(token) as c:

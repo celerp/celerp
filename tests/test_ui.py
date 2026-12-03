@@ -10198,6 +10198,8 @@ _SETTINGS_MOCKS_MODULES = {
     "ui.api_client.get_locations": AsyncMock(return_value={"items": []}),
     "ui.api_client.list_import_batches": AsyncMock(return_value={"batches": []}),
     "ui.api_client.get_modules": AsyncMock(return_value=_MODULES_LIST),
+    # The full page reads the marketplace catalog for update notices: an empty one, never the network.
+    "ui.marketplace_catalog.fetch_catalog": AsyncMock(return_value=([], False)),
 }
 
 

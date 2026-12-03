@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, operations, records, scheduler
+from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, checklist, credentials, obligation, operations, records, scheduler
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -138,6 +138,13 @@ async def get_obligation(company_id=Depends(get_current_company_id),
     company = await session.get(Company, company_id)
     return {obligation.KEY: obligation.value(company.settings), "digest": obligation.digest(company.settings),
             "modules": obligation.modules()}
+
+
+@router.get("/checklist", openapi_extra=_READ, summary="Check what issuing under the tax authority obligation needs: the module, its credential, approval, the start-up fiscal check and branch permits, each open item with its next step; with the module's rule changes still to come and the authority number ranges running out.")
+async def get_checklist(company_id=Depends(get_current_company_id),
+                        _: None = require_permission("manage_module_settings"),
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    return await checklist.checklist(session, await session.get(Company, company_id))
 
 
 @router.put("/obligation", openapi_extra=_SETTINGS, summary="Write the whole tax authority obligation with its branches and permits, sending the digest last read; refused when the settings changed since.")

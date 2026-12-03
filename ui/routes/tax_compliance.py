@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """Settings > Tax compliance: the company's tax authority obligation with its branches and
-permits, each value click-to-edit; and Credentials: the certificates and keys the compliance
+permits, each value click-to-edit, with the checklist of what issuing under it still needs; and Credentials: the certificates and keys the compliance
 module uses with its tax authority, listed by label and fingerprint only, with Add, Replace and
 Delete; and Approval: the compliance module version the tax authority approved, newest record
 first, with the classification, submissions and authorization that let a newer version run. Every
@@ -207,7 +207,36 @@ def _branch_form(locations: list[dict]) -> FT:
         cls="form-stack"), id="branch-add")
 
 
-def _obligation_section(read: dict, locations: list[dict]) -> FT:
+def _checklist_panel(checklist: dict) -> FT:
+    """What issuing under the obligation still needs, in the order it is set up (a list of
+    steps, not newest first), each open item linking to the page that resolves it; then the
+    module's rule changes still to come, soonest first, and the authority ranges running out."""
+    rows = [Tr(Td(t(f"compliance.item_{i['key']}")),
+               Td(Span(t("compliance.checklist_ready"), cls="badge badge--active") if i["ready"]
+                  else Span(t("compliance.checklist_open"), cls="badge badge--danger")),
+               Td(A(i["message"], href=safe_url(i["link"]), cls="auth-link") if not i["ready"] else EMPTY),
+               cls="data-row") for i in checklist["items"]]
+    parts = [H3(t("compliance.checklist_heading")),
+             P(t("compliance.checklist_all_ready") if checklist["ready"] else t("compliance.checklist_open_items"),
+               cls="form-hint"),
+             Div(Table(Thead(Tr(Th(t("th.item")), Th(t("th.status")), Th(t("th.description")))), Tbody(*rows),
+                       cls="data-table"), cls="table-scroll-wrap")]
+    if checklist["rule_changes"]:
+        parts += [H3(t("compliance.rule_changes_heading")), Div(Table(
+            Thead(Tr(Th(t("compliance.th_effective")), Th(t("th.version")), Th(t("th.description")))),
+            Tbody(*[Tr(Td(format_value(c["effective"], "date")), Td(c["version"]), Td(c.get("summary") or EMPTY),
+                       cls="data-row") for c in checklist["rule_changes"]]), cls="data-table"), cls="table-scroll-wrap")]
+    if checklist["ranges"]:
+        parts += [H3(t("compliance.ranges_heading")), Div(Table(
+            Thead(Tr(Th(t("compliance.th_series")), Th(t("compliance.th_reference")), Th(t("th.valid_to")),
+                     Th(t("compliance.th_numbers_left"), cls="cell--number"))),
+            Tbody(*[Tr(Td(r["series"]), Td(r["reference"]), Td(format_value(r["expires"], "date")),
+                       Td(str(r["left"]), cls="cell--number"), cls="data-row") for r in checklist["ranges"]]),
+            cls="data-table"), cls="table-scroll-wrap")]
+    return Div(*parts, id="compliance-checklist")
+
+
+def _obligation_section(read: dict, locations: list[dict], checklist: dict) -> FT:
     value = read["tax_compliance"]
     ob = value.get("obligation")
     if ob is None:
@@ -223,7 +252,8 @@ def _obligation_section(read: dict, locations: list[dict]) -> FT:
         Tr(Td(names.get(b["location_id"], EMPTY)), *[_cell(b["branch_id"], f, _branch_value(b, f)) for f in _BRANCH_FIELDS],
            cls="data-row", id=f"branch-{b['branch_id']}") for b in rows]), cls="data-table") if rows \
         else P(t("compliance.branches_empty"), cls="text-muted")
-    return Div(Div(obligation, cls="table-scroll-wrap"), H3(t("compliance.branches_heading")), _branch_form(locations),
+    return Div(Div(obligation, cls="table-scroll-wrap"), _checklist_panel(checklist),
+               H3(t("compliance.branches_heading")), _branch_form(locations),
                Div(branches, cls="table-scroll-wrap"), id=_OBLIGATION)
 
 
@@ -278,6 +308,11 @@ def _operations_section(rows: list[dict], breaks: list[dict], params: dict) -> F
                **reload)
 
 
+async def _obligation_read(token: str) -> FT:
+    return _obligation_section(await api.compliance_obligation(token), await _locations(token),
+                               await api.compliance_checklist(token))
+
+
 async def _locations(token: str) -> list[dict]:
     rows = await api.get_locations(token)
     return rows.get("items", rows) if isinstance(rows, dict) else rows
@@ -299,7 +334,7 @@ def setup_routes(app):
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
-            content = _obligation_section(await api.compliance_obligation(token), await _locations(token))
+            content = await _obligation_read(token)
         except APIError as e:
             content = _error(e)
         crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), None)])
@@ -312,7 +347,7 @@ def setup_routes(app):
         token = _token(request)
         try:
             await change(token)
-            return _obligation_section(await api.compliance_obligation(token), await _locations(token))
+            return await _obligation_read(token)
         except APIError as e:
             return api.refusal_response(e)
 

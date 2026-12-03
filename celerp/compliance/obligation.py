@@ -169,6 +169,7 @@ async def write(session: AsyncSession, company: Company, raw) -> dict:
     if not isinstance(raw, dict) or set(raw) - {"obligation", "branches"}:
         _refuse("compliance.err_obligation", "tax_compliance")
     if not raw:
+        await _refuse_removal(session, company, {})
         return _store(company, {})
     rows = raw.get("branches") or []
     if not isinstance(rows, list):
@@ -179,8 +180,25 @@ async def write(session: AsyncSession, company: Company, raw) -> dict:
         branch_id = b.get("branch_id") if isinstance(b, dict) else None
         checked.append(await _branch(session, company.id, b, branch_id if branch_id in known else str(uuid.uuid4())))
     _unique(checked)
-    return _store(company, {"obligation": _obligation(raw.get("obligation"), company.settings or {}),
-                            "branches": checked})
+    stored = {"obligation": _obligation(raw.get("obligation"), company.settings or {}), "branches": checked}
+    await _refuse_removal(session, company, stored)
+    return _store(company, stored)
+
+
+async def _refuse_removal(session: AsyncSession, company: Company, stored: dict) -> None:
+    """A branch a document was issued under, and an obligation once an operation was sent
+    under it, are part of the legal record: they are ended on a date, never removed (409)."""
+    from celerp.compliance import operations
+    from celerp.models.projections import Projection
+
+    removed = {b["branch_id"] for b in branches(company.settings)} - {b["branch_id"] for b in stored.get("branches") or []}
+    if removed and await session.scalar(select(Projection.entity_id).where(
+            Projection.company_id == company.id,
+            Projection.state[("legal_facts", "branch", "branch_id")].as_string().in_(removed)).limit(1)):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.err_branch_in_use"))
+    if named(company.settings) is not None and stored.get("obligation") is None \
+            and await operations.any_opened(session, company.id):
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.err_obligation_in_use"))
 
 
 async def add_branch(session: AsyncSession, company: Company, raw) -> dict:
