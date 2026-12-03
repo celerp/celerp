@@ -64,12 +64,12 @@ async def _issued(client, auth, doc_type: str, lines: list[dict], on: str, **fie
     return await finalized(client, auth, await doc(client, auth, doc_type, lines, issue_date=on, **fields))
 
 
-async def _old_invoice(session, auth, on: str, ref: str = "OLD-1") -> str:
+async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str = "EUR") -> str:
     """An issued invoice carried from before tax codes: its 7% tax has no code and no category."""
     doc_id = f"doc:{ref}"
     await _emit_doc(session, auth, doc_id, {
         "doc_type": "invoice", "status": "final", "ref_id": ref, "contact_name": "Buyer", "issue_date": on,
-        "currency": "EUR", "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
+        "currency": currency, "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
         "amount_outstanding": 1070.0,
         "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
                         "taxes": [_old_tax("Old VAT 7%", 7.0, 0)]}]})

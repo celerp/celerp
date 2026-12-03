@@ -15,8 +15,14 @@
       "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": []}
     },
     {
-      "text": "Click {obligation} to name the tax authority obligation, then {branch} for each location or point of sale with the permit the authority gave it. A branch that documents were issued under can't be removed; end its permit on a date instead.",
-      "labels": {"obligation": "compliance.obligation_add", "branch": "compliance.branch_add"},
+      "text": "Click {obligation} to name the tax authority obligation.",
+      "labels": {"obligation": "compliance.obligation_add"},
+      "image": null,
+      "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": []}
+    },
+    {
+      "text": "Click {branch} for each location or point of sale with the permit the authority gave it. A branch that documents were issued under can't be removed; end its permit on a date instead.",
+      "labels": {"branch": "compliance.branch_add"},
       "image": null,
       "capture": {"route": "/settings/tax-compliance", "selector": "main", "actions": []}
     },
