@@ -300,7 +300,8 @@ class StripeRelay:
             return self.cancel_answer
         sub = self.objects.get(sub_id)
         if sub is None:
-            return httpx.Response(404, json={"detail": "object_missing"})
+            return httpx.Response(404, json={"detail": {"code": "object_missing",
+                                                        "message": "Stripe has no such object."}})
         end = self.subscription_period_end.get(sub_id, sub["items"]["data"][0]["current_period_end"])
         if not body.get("preview"):
             # Stripe applies a request key once; the relay reads the outcome afresh. An undo

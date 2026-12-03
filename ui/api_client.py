@@ -2339,6 +2339,12 @@ async def subscription_billing_owner(token: str, entity_id: str, body: dict) -> 
         return _raise(await c.post(f"/subscriptions/{entity_id}/billing-owner", json=body)).json()
 
 
+async def subscription_billing_owner_settle(token: str, entity_id: str, body: dict) -> dict:
+    """Check with Stripe again on a change of who bills still moving, or say who bills it."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/subscriptions/{entity_id}/billing-owner/settle", json=body)).json()
+
+
 async def amend_subscription(token: str, entity_id: str, body: dict) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/subscriptions/{entity_id}/amend", json=body)).json()

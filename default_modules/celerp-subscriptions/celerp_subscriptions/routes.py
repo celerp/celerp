@@ -73,6 +73,10 @@ class BillingOwnerBody(BaseModel):
     binding: str | None = None
 
 
+class SettleOwnerBody(BaseModel):
+    decided: Literal["celerp", "stripe"] | None = None  # who bills it, said by a person; None asks Stripe
+
+
 class AckBody(BaseModel):
     keys: list[str]  # the ``key`` of each row the page marked read showed (GET /summary)
 
@@ -821,6 +825,19 @@ def _build_router() -> APIRouter:
         return await takeover.change_billing_owner(
             session, company_id, entity_id, owner=body.owner, mode=body.mode, request_key=body.request_key,
             dry_run=body.dry_run, binding=body.binding, actor=user)
+
+    @router.post("/{entity_id}/billing-owner/settle", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": "*"}, summary="Settle a change of who bills an agreement still being confirmed with Stripe: ask Stripe again, or, while Stripe refuses to be asked, say who bills it.")
+    async def billing_owner_settle(
+        entity_id: str,
+        body: SettleOwnerBody,
+        company_id: uuid.UUID = Depends(get_current_company_id),
+        _: None = require_permission("edit_documents"),
+        user=Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> dict:
+        """Check with Stripe again, or Stripe bills it / Celerp bills it (takeover.settle_now,
+        which commits)."""
+        return await takeover.settle_now(session, company_id, entity_id, decided=body.decided, actor=user)
 
     @router.post("/{entity_id}/pause", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/subscriptions", "x-celerp-agent-result-permissions": "*"}, summary="Pause billing of a subscription agreement.")
     async def pause_subscription(

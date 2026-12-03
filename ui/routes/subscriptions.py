@@ -1020,12 +1020,12 @@ def _owner_section(entity_id: str, sub: dict) -> FT | str:
     """Who bills an agreement imported from Stripe: Stripe, with Bill from Celerp instead, or
     Stripe until the day Celerp takes over, with Keep billing in Stripe. Each opens the
     preview of the change in #sub-billing-owner; the server refuses a hand back after that day.
-    While a change of who bills is being settled with Stripe, only that, with no button."""
+    While a change of who bills is being settled with Stripe, that (_moving_section)."""
     owned = ownership(sub)
     if owned.owner is None:
         return ""
     if owned.owner == MOVING:
-        return Div(P(t("subscriptions.billing_owner_moving")), Div(id="sub-billing-owner"))
+        return _moving_section(entity_id, owned.move)
     if owned.owner == CELERP:
         said = sentence("subscriptions.billed_by_stripe_until", date=owned.until.isoformat())
         owner, label = "stripe", "subscriptions.btn_keep_billing_in_stripe"
@@ -1037,6 +1037,40 @@ def _owner_section(entity_id: str, sub: dict) -> FT | str:
                             hx_target="#sub-billing-owner", hx_swap="innerHTML"),
             style="display:flex;gap:1rem;align-items:center"),
         Div(id="sub-billing-owner"),
+    )
+
+
+def _moving_section(entity_id: str, move: dict) -> FT:
+    """A change of who bills still being confirmed with Stripe, with Check with Stripe again; once
+    Stripe refused to be asked, that refusal and its way out, and Stripe bills it / Celerp bills
+    it, each opening its confirm (_decide_panel) in #sub-billing-owner."""
+    base = f"/subscriptions/{entity_id}/billing-owner"
+    refused = move.get("refused")
+    said = sentence("subscriptions.billing_owner_refused", reason=t(refused["key"], **refused["params"])) \
+        if refused else t("subscriptions.billing_owner_moving")
+    buttons = [Button(t("subscriptions.btn_check_with_stripe"), type="button", cls="btn btn--secondary btn--sm",
+                      hx_post=f"{base}/settle", hx_target="#sub-billing-owner", hx_swap="innerHTML")]
+    if refused:
+        buttons += [Button(t(f"subscriptions.btn_{owner}_bills_it"), type="button", cls="btn btn--secondary btn--sm",
+                           hx_get=f"{base}/decide?{urlencode({'owner': owner, 'date': move['until']})}",
+                           hx_target="#sub-billing-owner", hx_swap="innerHTML")
+                    for owner in ("stripe", "celerp")]
+    return Div(Div(P(said), *buttons, style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap"),
+               Div(id="sub-billing-owner"))
+
+
+def _decide_panel(entity_id: str, owner: str, day: str) -> FT:
+    """Stripe bills it / Celerp bills it, confirmed: what to check in Stripe first, then Confirm
+    or Back."""
+    return Form(
+        Input(type="hidden", name="decided", value=owner),
+        P(sentence(f"subscriptions.billing_owner_decide_{owner}", date=day)),
+        Div(Button(t("btn.confirm"), type="submit", cls="btn btn--primary btn--sm"),
+            Button(t("btn.back"), type="button", cls="btn btn--ghost btn--sm",
+                   onclick="document.getElementById('sub-billing-owner').replaceChildren()"),
+            cls="form-actions"),
+        hx_post=f"/subscriptions/{entity_id}/billing-owner/settle", hx_target="#sub-billing-owner",
+        hx_swap="innerHTML", cls="settings-card", **FORM_ATTRS,
     )
 
 
@@ -2093,6 +2127,30 @@ def setup_routes(app) -> None:
             return tuple(_owner_preview(await _owner_dry_run(token, entity_id, request.query_params)))
         except APIError as e:
             return _refused(e)
+
+    @app.get("/subscriptions/{entity_id}/billing-owner/decide")
+    async def subscription_owner_decide(request: Request, entity_id: str):
+        if not _token(request):
+            return Response(status_code=401, headers={"HX-Redirect": "/login"})
+        owner = request.query_params.get("owner")
+        if owner not in ("stripe", "celerp"):
+            return Response(status_code=404)
+        return _decide_panel(entity_id, owner, request.query_params.get("date") or EMPTY)
+
+    @app.post("/subscriptions/{entity_id}/billing-owner/settle")
+    async def subscription_owner_settle(request: Request, entity_id: str):
+        token = _token(request)
+        if not token:
+            return Response(status_code=401, headers={"HX-Redirect": "/login"})
+        form = await request.form()
+        try:
+            done = await api.subscription_billing_owner_settle(
+                token, entity_id, {"decided": str(form.get("decided") or "") or None})
+        except APIError as e:
+            return _refused(e)
+        if done["owner"] == "celerp":
+            return _done(f"/subscriptions/{entity_id}", sentence("subscriptions.takeover_done", date=done["stripe_until"]))
+        return _done(f"/subscriptions/{entity_id}", t("subscriptions.hand_back_done"))
 
     @app.post("/subscriptions/{entity_id}/billing-owner")
     async def subscription_owner_confirm(request: Request, entity_id: str):
