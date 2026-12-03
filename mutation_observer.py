@@ -122,6 +122,7 @@ INFRASTRUCTURE: dict[str, str] = {
     "payment_recoveries": "a System Recovery restore of the install, for Celerp Connect: services/payments.py",
     "unmatched_payments": "payments received for no company the install holds: services/payments.py",
     "unmatched_refunds": "refunds received for no company the install holds: services/payments.py",
+    "migration_relay_closes": "a Xero access close the relay did not confirm, kept past its company: services/migration_xero_attachments.py",
 }
 
 # The writes a request may make after judging its authority again without the company

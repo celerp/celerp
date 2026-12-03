@@ -158,6 +158,18 @@ class MigrationCleanupTask(Base):
     )
 
 
+class MigrationRelayClose(Base):
+    """A Xero access at the relay whose close the relay did not confirm, asked again by the
+    startup sweep until it does. It names no company: a snapshot fetch may have none, and the
+    close outlives the fetch and its company."""
+    __tablename__ = "migration_relay_closes"
+
+    cloud_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
 _COMPANYLESS_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NULL"
 _COMPANY_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NOT NULL"
 

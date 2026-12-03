@@ -35,6 +35,7 @@ from decimal import Decimal, InvalidOperation
 import httpx
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.events.engine import find_event_by_idempotency
@@ -46,6 +47,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
     MigrationAttachmentFetch,
     MigrationCleanupTask,
+    MigrationRelayClose,
     MigrationEntityMap,
     MigrationRun,
     MigrationStatus,
@@ -118,15 +120,26 @@ async def _cloud(method: str, path: str, **kw) -> dict:
                             account_needed="migration.xero_att_account_needed", **kw)
 
 
-async def close_at_relay(cloud_id: str | None) -> None:
-    """Close the Xero access at the relay. Best effort: the relay closes it itself when it
-    expires, so a failure here never keeps the owner from stopping or discarding."""
-    if not cloud_id:
-        return
+async def closed_at_relay(cloud_id: str) -> bool:
+    """Ask the relay to close a Xero access; whether it confirmed (2xx), or no longer knows
+    the fetch (404). No answer, no stored account key, or any other answer is not a close."""
     try:
-        await cloud_entitlement.authenticated_request("DELETE", f"/xero-attachments/{cloud_id}")
+        answer = await cloud_entitlement.authenticated_request("DELETE", f"/xero-attachments/{cloud_id}")
     except (httpx.HTTPError, TimeoutError):
-        logger.warning("Closing Xero attachment fetch %s at the relay failed; it expires there", cloud_id)
+        return False
+    return answer is not None and (answer.is_success or answer.status_code == 404)
+
+
+async def close_at_relay(cloud_id: str | None) -> None:
+    """Close the Xero access at the relay. A close the relay did not confirm is kept for the
+    startup sweep to ask again (sweep_cleanup_tasks), so the relay never holds the access longer
+    than it must; it never keeps the owner from stopping or discarding."""
+    if not cloud_id or await closed_at_relay(cloud_id):
+        return
+    logger.warning("Closing Xero attachment fetch %s at the relay failed; it is asked again at startup", cloud_id)
+    async with _maker()() as s:
+        await s.execute(pg_insert(MigrationRelayClose).values(cloud_id=cloud_id).on_conflict_do_nothing())
+        await s.commit()
 
 
 def _require_xero(run: MigrationRun) -> None:

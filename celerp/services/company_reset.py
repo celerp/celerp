@@ -51,6 +51,7 @@ INSTALL_WIDE = {
     "payment_recoveries": "the installation's System Recovery restores, as Celerp Connect must learn of them",
     "unmatched_payments": "online payments received for a company or invoice that no longer exists",
     "unmatched_refunds": "refunds of online payments kept until their payment is on its invoice",
+    "migration_relay_closes": "Xero access closes the relay has not confirmed, which outlive the company",
 }
 
 AI_BATCH_ACTIVE = ("Wait for the assistant to finish its work before resetting this company. "

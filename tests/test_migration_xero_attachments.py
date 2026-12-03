@@ -583,7 +583,7 @@ def test_only_the_relay_classifier_asks_xero_again():
     reads = {fn.name for fn in functions for node in ast.walk(fn)
              if isinstance(node, ast.Attribute) and node.attr == "authenticated_request"
              and isinstance(node.ctx, ast.Load)}
-    assert reads <= {"relay", "close_at_relay"}, reads
+    assert reads <= {"relay", "closed_at_relay"}, reads
 
     later = {"next_attempt_at", "resume_at"}
 
@@ -614,3 +614,52 @@ def test_only_the_relay_classifier_asks_xero_again():
         ("page", "pause"): 1,                                # a stop won: the stop is what shows
         ("attach", "pause"): 2,                              # run lock, or the import is running again
     }), pinned
+
+
+def _timed_out(*_a, **_k):
+    raise httpx.ConnectTimeout("no answer")
+
+
+@pytest.mark.parametrize("answer", [
+    pytest.param(lambda: httpx.Response(500), id="500"),
+    pytest.param(lambda: httpx.Response(503), id="503"),
+    pytest.param(lambda: httpx.Response(401), id="401"),
+    pytest.param(lambda: None, id="no-account-key"),
+    pytest.param(_timed_out, id="timeout"),
+])
+async def test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does(real_engine, monkeypatch, answer):
+    from celerp.models.migration import MigrationRelayClose
+    from celerp.services import cloud_entitlement
+    from celerp.services import migration_xero_attachments as fetching
+    from celerp.services.migrations import sweep_cleanup_tasks
+
+    asked, answers = [], [answer, answer, lambda: httpx.Response(200)]
+
+    async def request(method, path, **_kw):
+        asked.append((method, path))
+        return answers.pop(0)() if answers else httpx.Response(404)
+
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
+    await fetching.close_at_relay("fetch-1")             # never raises: stop and discard go on
+    async with maker(real_engine)() as s:
+        assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == ["fetch-1"]
+        assert await sweep_cleanup_tasks(s) == 1          # still not confirmed: kept
+        assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == ["fetch-1"]
+        assert await sweep_cleanup_tasks(s) == 0          # the relay confirms it now
+        assert (await s.scalars(select(MigrationRelayClose))).all() == []
+    assert asked == [("DELETE", "/xero-attachments/fetch-1")] * 3
+
+
+@pytest.mark.parametrize("status", [200, 204, 404])
+async def test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry(real_engine, monkeypatch, status):
+    from celerp.models.migration import MigrationRelayClose
+    from celerp.services import cloud_entitlement
+    from celerp.services import migration_xero_attachments as fetching
+
+    async def request(method, path, **_kw):
+        return httpx.Response(status)
+
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
+    await fetching.close_at_relay("fetch-1")
+    async with maker(real_engine)() as s:
+        assert (await s.scalars(select(MigrationRelayClose))).all() == []

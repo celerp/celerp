@@ -92,7 +92,7 @@ RANKS: dict[str, int] = {
     # Chart and posting (R3a).
     "row:accounts": 51, "row:bank_accounts": 52, "row:reconciliation_sessions": 53,
     "row:bank_statement_lines": 54, "row:unmatched_payments": 55, "row:reconciliation_rules": 56,
-    "row:unmatched_refunds": 57, "row:payment_closures": 58,
+    "row:unmatched_refunds": 57, "row:payment_closures": 58, "row:migration_relay_closes": 59,
     # Items (R6), then import batches (R7), the items' ledger rows and the outbound queue (R8).
     "row:projections": 60, "row:import_batches": 61, "row:ledger": 62, "row:outbound_queue": 63,
     "row:payment_recoveries": 64,
@@ -1325,10 +1325,12 @@ def _has_company(table: str) -> bool:
 # Tables whose rows belong to no one company: the installation's users, their sign-in state,
 # password resets and badges, a user's own import files and templates, the runtime state, the
 # Xero fetches (a login's snapshot fetch names no company; an attachment fetch names its run),
-# and the payments and refunds the installation holds for whichever company it matches them to.
+# the Xero access closes still owed to the relay, and the payments and refunds the installation
+# holds for whichever company it matches them to.
 # The census judges no take of them under a company's lock.
 INSTALLATION_TABLES = frozenset({
-    "migration_attachment_fetches", "migration_batch_files", "migration_templates", "password_reset_notices", "password_resets",
+    "migration_attachment_fetches", "migration_batch_files", "migration_relay_closes", "migration_templates",
+    "password_reset_notices", "password_resets",
     "payment_closures", "payment_recoveries", "supporter_badges", "system_runtime_state",
     "unmatched_payments", "unmatched_refunds", "user_auth_state", "users"})
 

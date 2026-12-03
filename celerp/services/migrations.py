@@ -77,6 +77,7 @@ from celerp.models.company import Company, User
 from celerp.models.migration import (
     PHASE_ORDER,
     MigrationCleanupTask,
+    MigrationRelayClose,
     MigrationEntityMap,
     MigrationPhase,
     MigrationRun,
@@ -1336,10 +1337,23 @@ async def _clean_run_attachments(run_id: uuid.UUID) -> None:
             await _run_task(s, task_id, runner_holds_lock=True)
 
 
+async def _close_at_relay_again(session: AsyncSession) -> int:
+    """Ask the relay again to close each Xero access whose close it did not confirm.
+    Returns how many are still not confirmed."""
+    from celerp.services.migration_xero_attachments import closed_at_relay  # it imports this module
+    cloud_ids = (await session.scalars(select(MigrationRelayClose.cloud_id))).all()
+    await session.rollback()  # nothing is held while the relay is asked
+    closed = [cloud_id for cloud_id in cloud_ids if await closed_at_relay(cloud_id)]
+    await session.execute(delete(MigrationRelayClose).where(MigrationRelayClose.cloud_id.in_(closed)))
+    await session.commit()
+    return len(cloud_ids) - len(closed)
+
+
 async def sweep_cleanup_tasks(session: AsyncSession) -> int:
-    """Retry every pending cleanup task. Returns how many remain."""
+    """Retry every pending cleanup task and unconfirmed relay close. Returns how many remain."""
     task_ids = (await session.scalars(select(MigrationCleanupTask.id))).all()
-    return sum([not await run_cleanup_task(session, task_id) for task_id in task_ids])
+    left = sum([not await run_cleanup_task(session, task_id) for task_id in task_ids])
+    return left + await _close_at_relay_again(session)
 
 
 def _retention_start(run: MigrationRun) -> datetime:
