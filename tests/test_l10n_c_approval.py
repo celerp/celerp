@@ -278,7 +278,7 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
 
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
-    ungoverned issue continues."""
+    ungoverned issue continues. A fixtures handler that raises is listed as could not compare."""
     from celerp.compliance import gate
 
     import celerp_l10n_zzph.compliance as zzph
@@ -286,6 +286,8 @@ async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, z
     auth = await zz_company(client, session, "zzPH")
     await governed(client, auth, "zzPH")
     plain = await zz_company(client, session, "zzPH")
+    monkeypatch.setattr(zzph, "DIGEST_SALT", None)
+    assert f"celerp_l10n_zzph: {gate.COULD_NOT_COMPARE}" in gate.startup_check()
     monkeypatch.setattr(zzph, "DIGEST_SALT", "changed at start")
     monkeypatch.setattr(gate, "STARTUP", gate.startup_check())
     assert gate.STARTUP

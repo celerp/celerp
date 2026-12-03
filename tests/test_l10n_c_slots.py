@@ -45,6 +45,18 @@ def test_compliance_slots_open_to_non_first_party(zz_modules):
                                       "hash_input"), bytes)
 
 
+def test_entry_handler_that_cannot_be_called_is_skipped():
+    """A tax_compliance entry whose handler names a value that cannot be called is skipped with
+    that reason; a callable one beside it registers."""
+    from celerp.compliance.entries import SLOT
+
+    entry = {"_module": "celerp_l10n_zzqq", "kind": "fiscal_fixtures"}
+    registry = SLOT._build(({**entry, "key": "zzQQ", "handler": "math:pi"},
+                            {**entry, "key": "zzQR", "handler": "math:floor"}), {})
+    assert set(registry.rules["fiscal_fixtures"]) == {"zzQR"}
+    assert [(p["key"], p["reason"]) for p in registry.problems] == [("zzQQ", "Its handler cannot be called.")]
+
+
 def test_module_pack_tag_mismatch_installs_refused(module_dir):
     """[X8] [V10] A module whose pack tags or minimum pack version the applied pack does not
     meet is refused at install with the admission notice; every V10 manifest case is refused

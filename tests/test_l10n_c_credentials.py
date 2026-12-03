@@ -184,8 +184,10 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
 
 async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir):
     """A credential's ciphertext copied onto another row of the same company does not decrypt
-    there: that row reads "Re-enter this credential". Deleting the older one by its handle
+    there: that row reads "Re-enter this credential", and an operation asking for it inside its
+    scope is refused with the same words. Deleting the older one by its handle
     ends that one and leaves the newer."""
+    from celerp.compliance import credentials
     from celerp.models.compliance import ComplianceCredentialRow
 
     auth = await zz_company(client, session, "zzPH")
@@ -197,6 +199,11 @@ async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir
     await session.commit()
     listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
     assert {r["handle"]: r["status"] for r in listed} == {first: None, second: REENTER}
+    await credentials.load(session, auth["company_id"], "celerp_l10n_zzph")
+    with credentials.scope(auth["company_id"], "celerp_l10n_zzph"):
+        assert credentials.credential(first) == SECRET
+        with pytest.raises(credentials.CredentialUnavailable, match=REENTER):
+            credentials.credential(second)
     deleted = ok(await client.delete(f"/compliance/credentials/{first}", headers=auth["headers"]))
     assert deleted["handle"] == first
     listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
