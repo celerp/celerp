@@ -15,10 +15,19 @@
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": []}
     },
     {
-      "text": "Click {new} to create a blank customer. Its detail page opens so you can fill in addresses, people and other fields. {taxes} keeps the customer's tax numbers, each from the date it applies.",
-      "labels": {"new": "contacts.new_customer", "taxes": "contacts.tax_ids_title"},
+      "text": "Click {new} to create a blank customer. Its detail page opens so you can fill in addresses, people and other fields.",
+      "labels": {"new": "contacts.new_customer"},
       "image": null,
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": []}
+    },
+    {
+      "text": "On a customer's page, {taxes} keeps the customer's tax numbers, each from the date it applies.",
+      "labels": {"taxes": "contacts.tax_ids_title"},
+      "image": null,
+      "capture": {"route": "/contacts/customers", "selector": "main", "actions": [
+        {"click": "main table tbody a[href^='/contacts/']"},
+        {"wait": "h3:has(+ #tax-ids-fingerprint)"}
+      ]}
     },
     {
       "text": "You can also ask the assistant to add or update customers, add a note, a person or an address, tag or merge contacts. It shows each change as a card and makes it only when you confirm.",
