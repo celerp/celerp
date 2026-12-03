@@ -4018,6 +4018,8 @@ def setup_routes(app):
             if notes:
                 data["notes"] = notes
             result = await api.receive_po(token, entity_id, data)
+        except ValueError as exc:
+            return _action_error(str(exc))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -4060,6 +4062,8 @@ def setup_routes(app):
                 return _action_error(t("documents.return_nothing_selected"))
             result = await api.return_goods(token, entity_id, {**({"items": items} if items else {"lines": lines}),
                                                                **submitted_operation_key(form)})
+        except ValueError as exc:
+            return _action_error(str(exc))
         except APIError as e:
             if e.status == 401:
                 raise
@@ -7024,33 +7028,39 @@ def _receive_summary(line_counts: dict | None) -> str:
     return " ".join(parts)
 
 
-def _picked_quantity(text) -> float | None:
-    """A quantity typed against a picked line or lot, read by the one money reader, or None
-    unless it is a positive number (the caller refuses the pick)."""
-    try:
-        qty = api.typed_amount(str(text).strip())
-    except ValueError:
+def _picked_quantity(text, label: str) -> float | None:
+    """A quantity typed against a picked line or lot, read by the one money reader: None when it
+    is blank or not above 0 (the caller refuses the pick). Text that reader does not read as a
+    number raises ValueError with the not-a-number refusal naming ``label`` and the text."""
+    raw = str(text).strip()
+    if not raw:
         return None
+    try:
+        qty = api.typed_amount(raw)
+    except ValueError:
+        raise ValueError(t("documents.err_qty_not_number", label=label, qty=raw)) from None
     return qty if qty > 0 else None
 
 
 def _selected_line_quantities(form) -> list[tuple[int, float | None]]:
     """(line index, quantity) for each ``qty_<i>`` a line form submitted, in line order; the
-    quantity is None unless it is a positive number."""
+    quantity is None unless it is a positive number (text that is no number: see _picked_quantity)."""
     out = []
     for key in sorted((k for k in form.keys() if re.fullmatch(r"qty_\d+", k)), key=lambda k: int(k[4:])):
-        out.append((int(key[4:]), _picked_quantity(form.get(key, ""))))
+        idx = int(key[4:])
+        out.append((idx, _picked_quantity(form.get(key, ""), t("acct.field_line", n=idx + 1))))
     return out
 
 
 def _selected_lot_quantities(form) -> list[tuple[int, str, float | None]]:
     """(line index, field name, quantity) for each lot ticked in a line's lot list
     (``lot_<i>_<j>`` naming the lot, ``lot_qty_<i>_<j>`` its quantity), in line and lot order;
-    the quantity is None unless it is a positive number."""
+    the quantity is None unless it is a positive number (text that is no number: see _picked_quantity)."""
     out = []
     keys = (k for k in form.keys() if re.fullmatch(r"lot_\d+_\d+", k))
     for key in sorted(keys, key=lambda k: tuple(int(x) for x in k[4:].split("_"))):
-        out.append((int(key[4:].split("_")[0]), key, _picked_quantity(form.get(f"lot_qty_{key[4:]}", ""))))
+        idx = int(key[4:].split("_")[0])
+        out.append((idx, key, _picked_quantity(form.get(f"lot_qty_{key[4:]}", ""), t("acct.field_line", n=idx + 1))))
     return out
 
 

@@ -54,14 +54,45 @@ async def test_a_typed_quantity_is_read_as_written(door):
     assert await _send(door, "1,250.5") == 1250.5
 
 
-@pytest.mark.parametrize("text", HOSTILE + ["", "0", "-2"])
-def test_a_picked_line_or_lot_quantity_that_is_no_positive_number_is_refused(text):
+@pytest.mark.parametrize("text", HOSTILE + ["NaN", "1,5"])
+def test_a_picked_line_or_lot_quantity_that_is_no_number_is_refused_naming_it(text):
+    """Text money's one reader does not read as a number ("1,5" too: a comma groups thousands,
+    so "1,250" is 1250 and a decimal comma is never read as another number) is refused as no
+    number, naming the line and the text, never as a quantity that is merely not above 0."""
     from ui.routes.documents import _picked_quantity, _selected_line_quantities, _selected_lot_quantities
 
-    assert _picked_quantity(text) is None
+    for read in (lambda: _picked_quantity(text, "Line 1"),
+                 lambda: _selected_line_quantities(FormData([("qty_0", text)])),
+                 lambda: _selected_lot_quantities(FormData([("lot_0_1", "x"), ("lot_qty_0_1", text)]))):
+        with pytest.raises(ValueError) as refused:
+            read()
+        assert str(refused.value) == f"Line 1: {text} isn't a number. Enter the quantity as a number, for example 2 or 1.5."
+
+
+@pytest.mark.parametrize("text", ["", "0", "-2", "-1"])
+def test_a_picked_line_or_lot_quantity_not_above_zero_is_no_pick(text):
+    from ui.routes.documents import _picked_quantity, _selected_line_quantities, _selected_lot_quantities
+
+    assert _picked_quantity(text, "Line 1") is None
     assert _selected_line_quantities(FormData([("qty_0", text)])) == [(0, None)]
     assert _selected_lot_quantities(FormData([("lot_0_1", "x"), ("lot_qty_0_1", text)])) == [(0, "lot_0_1", None)]
-    assert _picked_quantity("1,250") == 1250
+    assert _picked_quantity("1,250", "Line 1") == 1250 and _picked_quantity("1.5", "Line 1") == 1.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text, shown", [("abc", "Line 1: abc isn't a number"), ("1,5", "Line 1: 1,5 isn't a number"),
+                                         ("0", "Enter a quantity above 0 for each selected line")])
+async def test_receive_goods_says_which_line_holds_no_number(text, shown):
+    """The Receive Goods form answers text that is no number with the not-a-number refusal, and
+    sends nothing."""
+    from ui.app import app as ui_app
+    write = AsyncMock(return_value={})
+    with patch("ui.api_client.receive_po", new=write):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await c.post("/docs/doc:1/receive", data={"location_id": "loc:1", "qty_0": text, "line_id_0": "L1"})
+    assert write.await_count == 0
+    assert shown in r.headers.get("HX-Trigger", ""), r.headers
 
 
 @pytest.mark.parametrize("text", HOSTILE)
