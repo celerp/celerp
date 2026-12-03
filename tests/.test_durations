@@ -21452,7 +21452,6 @@
     "tests/test_storage_backend.py::test_stored_path_is_never_served_as_html": 0.01,
     "tests/test_store_order_cost_moved_notice.py::test_a_store_order_shipping_goods_set_aside_for_an_invoice_says_so": 0.57,
     "tests/test_stripe_legacy_payments.py::test_a_page_opened_before_the_upgrade_and_paid_after_is_recorded_once_for_the_company": 0.668,
-    "tests/test_stripe_legacy_payments.py::test_a_payment_from_a_celerp_cloud_not_yet_upgraded_is_recorded_for_the_company": 0.513,
     "tests/test_stripe_legacy_payments.py::test_a_refund_named_for_a_payment_the_company_manages_is_kept_not_posted": 0.552,
     "tests/test_stripe_payment_boundaries_pg.py::test_a_payment_delivered_for_an_item_is_kept_and_leaves_the_item_alone[managed]": 0.408,
     "tests/test_stripe_payment_boundaries_pg.py::test_a_payment_delivered_for_an_item_is_kept_and_leaves_the_item_alone[released-page]": 0.299,
@@ -32930,5 +32929,11 @@
     "tests/test_ui/test_first_sync_preview.py::test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself[uncounted1-sent1]": 0.012537928996607661,
     "tests/test_ui/test_first_sync_preview.py::test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself[uncounted2-sent2]": 0.015477795153856277,
     "tests/test_ui/test_first_sync_preview.py::test_the_page_shows_the_day_notice_and_counts_the_preview_gives_and_decides_nothing_itself[uncounted3-sent3]": 0.013075986178591847,
-    "tests/test_woocommerce_held_number.py::test_import_as_with_a_module_the_order_sync_needs_off_refuses_before_saving_the_choice[celerp-docs]": 0.30673389812000096
+    "tests/test_woocommerce_held_number.py::test_import_as_with_a_module_the_order_sync_needs_off_refuses_before_saving_the_choice[celerp-docs]": 0.30673389812000096,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_and_answered_on_retry": 2.649829243775457,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_stripe_terms_celerp_cannot_schedule_refuse_the_takeover_before_stripe_is_asked": 0.9017482532653958,
+    "default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py::test_terms_stripe_changed_between_the_confirms_read_and_its_write_refuse_and_undo": 1.3141751079820096,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-subscriptions/tests/test_takeover_outcomes.py]": 0.004985850071534514,
+    "tests/test_stripe_legacy_payments.py::test_a_page_payment_with_no_time_it_was_paid_is_kept_unmatched_not_dated_today": 0.4761515560094267,
+    "tests/test_unmatched_record.py::test_one_kept_without_the_time_it_was_paid_is_refused_not_dated_when_it_arrived": 0.5096002677455544
 }
