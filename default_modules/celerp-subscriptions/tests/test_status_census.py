@@ -25,7 +25,7 @@ from agreement_kit import agreement, company_id, contact, freeze_day, schedule, 
 from ui.i18n import sentence  # noqa: E402
 from migration_support import real_client, real_engine  # noqa: E402,F401  (fixtures)
 from stripe_connector_support import agreement_of, stripe_company, stripe_relay  # noqa: E402,F401  (fixtures)
-from test_stripe_subscriptions import _imported, _on_day, subscriptions_running  # noqa: E402,F401
+from test_stripe_subscriptions import _imported, _on_day, _until, subscriptions_running  # noqa: E402,F401
 
 _ROWS = [r for r in status_census.ui_actions() if r.actions]
 _FACT = re.compile(r"\b(?:[A-Z]{2,5}-\d{4}-\d{4}|\d{4}-\d{2}-\d{2})\b")
@@ -301,7 +301,7 @@ async def _billing_owner(stripe_company, monkeypatch, arm):
     r = await co.ui.post(f"/subscriptions/{eid}/billing-owner", data={
         "owner": "celerp", "mode": "manual_due", "binding": binding, "idempotency_key": str(uuid.uuid4())})
     _not_refused(r)
-    assert (await agreement_of(co, "sub_1"))["stripe_until"] == "2026-04-01"
+    assert _until(await agreement_of(co, "sub_1")) == "2026-04-01"
     assert _toast(r)["message"] == sentence("subscriptions.takeover_done", date="2026-04-01"), _toast(r)
 
 

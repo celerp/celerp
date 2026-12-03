@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp has already billed a period that Stripe would bill again. Void that bill and reopen its period, then hand billing back.",
   "subscriptions.err_takeover_made": "Celerp already takes billing over from the end of Stripe's current period.",
+  "subscriptions.err_billing_owner_moving": "A change of who bills this agreement is still being confirmed with Stripe. Celerp settles it on the next Stripe sync, then you can try again.",
+  "subscriptions.billing_owner_moving": "Celerp is confirming a change of who bills this agreement with Stripe. The next Stripe sync settles it.",
   "subscriptions.err_hand_back_closed": "Billing can go back to Stripe only before the day Celerp takes it over.",
   "subscriptions.err_bill_paused": "This subscription is paused, so it can't bill. Resume it to bill the periods that are due.",
   "subscriptions.err_bill_ended": "This subscription has ended: every period in its term is billed or skipped. Nothing more to bill.",

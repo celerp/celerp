@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe ይህን ለውጥ አልተገበረም፣ ስለዚህ ምንም አልተለወጠም። አዲሱን ቅድመ እይታ ይመልከቱ፣ ከዚያ እንደገና ያረጋግጡ።",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ለStripe እንደገና ሊያስከፍለው ለሚችል ጊዜ የክፍያ መጠየቂያ ሰነድ አስቀድሞ አውጥቷል። ያንን ሰነድ ውድቅ ያድርጉ፣ የክፍያ ጊዜውን እንደገና ይክፈቱና ከዚያ የክፍያ ጥያቄን ወደ Stripe ይመልሱ።",
   "subscriptions.err_takeover_made": "Celerp አሁን ያለው የStripe የክፍያ ጊዜ ሲያበቃ የክፍያ ጥያቄን እንዲረከብ አስቀድሞ ተዘጋጅቷል።",
+  "subscriptions.err_billing_owner_moving": "ይህን ስምምነት የሚያስከፍለው አካል ለውጥ ገና ከStripe ጋር እየተረጋገጠ ነው። Celerp በሚቀጥለው የStripe ማመሳሰል ያጠናቅቀዋል፣ ከዚያ እንደገና መሞከር ይችላሉ።",
+  "subscriptions.billing_owner_moving": "Celerp ይህን ስምምነት የሚያስከፍለውን አካል ለውጥ ከStripe ጋር እያረጋገጠ ነው። የሚቀጥለው የStripe ማመሳሰል ያጠናቅቀዋል።",
   "subscriptions.err_hand_back_closed": "የክፍያ ጥያቄን ወደ Stripe መመለስ የሚቻለው Celerp ሂደቱን ከሚረከብበት ቀን በፊት ብቻ ነው።",
   "subscriptions.err_bill_paused": "ይህ ምዝገባ ለጊዜው ቆሟል፣ ስለዚህ ደረሰኝ ማውጣት አይቻልም። የደረሱ የክፍያ ጊዜዎችን ለማስከፈል እንደገና ያስጀምሩት።",
   "subscriptions.err_bill_ended": "ይህ ምዝገባ ተጠናቋል፤ በውሉ ጊዜ ውስጥ ለሁሉም ወቅቶች ደረሰኝ ወጥቷል ወይም ወቅቶቹ ታልፈዋል። ሌላ ደረሰኝ የሚወጣለት ወቅት የለም።",

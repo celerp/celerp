@@ -330,19 +330,31 @@ def test_history_counts_the_periods_waiting_for_review_and_set_aside():
         assert _FIELD_DESCRIBERS[field]({"old": [{}], "new": [{}]}) is None
 
 
-def test_history_names_a_change_of_who_bills_only_when_asked_or_left_as_it_was():
-    """A recorded change of who bills reads as asked (started) or as Stripe left it (unchanged), in
-    every language; any other state, or a change recorded without one, adds no line."""
+def test_history_names_each_step_of_a_change_of_who_bills():
+    """A change of who bills (billing_owner) reads as asked of Stripe while moving, as Stripe left
+    it when the move settles back, and as the day Stripe bills until when it is made, in every
+    language; a record that changes nothing a person sees adds no line."""
     import ui.routes.subscriptions  # noqa: F401  (registers the agreement's History fields)
     from ui.components.activity import _FIELD_DESCRIBERS, _field_name
-    line = _FIELD_DESCRIBERS["billing_owner_change"]
-    assert _field_name("billing_owner_change") == t("subscriptions.billing_change")
-    for state in ("started", "unchanged"):
-        key = f"subscriptions.billing_change_{state}"
-        assert line({"old": None, "new": {"state": state}}) == t(key)
+    line = _FIELD_DESCRIBERS["billing_owner"]
+    assert _field_name("billing_owner") == t("subscriptions.billing_change")
+    take = {"owner": "moving", "to": "celerp", "until": "2026-04-01"}
+    back = {"owner": "moving", "to": "stripe", "until": "2026-04-01"}
+    celerp = {"owner": "celerp", "until": "2026-04-01"}
+    until = t("subscriptions.stripe_bills_until")
+    none = t("activity.none")
+    for change, said in (
+        ({"old": None, "new": take}, t("subscriptions.billing_change_started")),
+        ({"old": celerp, "new": back}, t("subscriptions.billing_change_started")),
+        ({"old": take, "new": {"owner": "stripe"}}, t("subscriptions.billing_change_unchanged")),
+        ({"old": back, "new": celerp}, t("subscriptions.billing_change_unchanged")),
+        ({"old": take, "new": celerp}, f"{until}: {none} → 2026-04-01"),
+        ({"old": back, "new": {"owner": "stripe"}}, f"{until}: 2026-04-01 → {none}"),
+        ({"old": celerp, "new": celerp}, None),
+        ({}, None),
+    ):
+        assert line(change) == said, change
+    for key in ("subscriptions.billing_change_started", "subscriptions.billing_change_unchanged"):
         missing = [p.name for p in sorted((REPO / "ui/locales").glob("*.json"))
                    if not json.loads(p.read_text(encoding="utf-8")).get(key)]
         assert not missing, (key, missing)
-    for change in ({"old": None, "new": {"state": "done"}}, {"old": None, "new": {"state": None}},
-                   {}, {"new": None}, {"new": {}}):
-        assert line(change) is None, change

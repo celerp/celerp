@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
-"""Who bills an agreement after Celerp takes its billing over from Stripe (``stripe_until``),
+"""Who bills an agreement after Celerp takes its billing over from Stripe (the day Stripe bills until),
 on every day: each state Stripe can be in (stopping first, stopping on that day, still billing
 past it before or after it, or having billed past it and stopped) is run through the sync's
 notice and the real hand-back admission. A notice is true on the day it is read, names Keep
@@ -23,7 +23,7 @@ from stripe_connector_support import (  # noqa: E402,F401  (fixtures)
     agreement_of, epoch, reason_text, stripe_company, stripe_relay, subscription, sync,
 )
 from test_stripe_subscriptions import (  # noqa: E402,F401
-    APRIL, _imported, _on_day, _owner, _take_over, subscriptions_running,
+    APRIL, _imported, _on_day, _owner, _take_over, _until, subscriptions_running,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -51,7 +51,7 @@ async def _taken_over(co, monkeypatch) -> tuple[str, str]:
     _on_day(monkeypatch, "2026-03-15")
     ag = await _imported(co)
     assert (await _take_over(co, ag["entity_id"])).status_code == 200
-    assert (await agreement_of(co, "sub_1"))["stripe_until"] == UNTIL
+    assert _until(await agreement_of(co, "sub_1")) == UNTIL
     return ag["entity_id"], ag["ref_id"]
 
 
@@ -137,7 +137,7 @@ async def test_stripe_billing_past_the_day_then_stopping_is_said_once(stripe_com
     assert HAND_BACK not in n and "cancel the subscription" not in n and "end on" not in n, n
     await _check(co, eid, [n])
     ag = await agreement_of(co, "sub_1")
-    assert ag["stripe_ended"] == "2026-04-10" and ag["stripe_until"] == UNTIL
+    assert ag["stripe_ended"] == "2026-04-10" and _until(ag) == UNTIL
     for day in ("2026-04-10", "2026-04-20"):
         _on_day(monkeypatch, day)
         assert await _notices(co, ref) == []

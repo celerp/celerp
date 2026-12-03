@@ -17,7 +17,7 @@ import pytest
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from stripe_connector_support import agreement_of, stripe_company, stripe_relay  # noqa: F401
 from test_stripe_subscriptions import (  # noqa: F401
-    _change_of, _code, _imported, _on_day, _owner, _preview, _reprice, subscriptions_running,
+    _owner_of, _until, _code, _imported, _on_day, _owner, _preview, _reprice, subscriptions_running,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -44,7 +44,7 @@ async def test_stripe_terms_celerp_cannot_schedule_refuse_the_takeover_before_st
     assert r.status_code == 409, r.text
     assert _code(r) == "subscriptions.err_takeover_schedule_differs"
     assert _asked(co) == []
-    assert _change_of(await agreement_of(co, "sub_1")) is None
+    assert _owner_of(await agreement_of(co, "sub_1")) == "stripe"
 
 
 async def test_terms_stripe_changed_between_the_confirms_read_and_its_write_refuse_and_undo(
@@ -72,14 +72,16 @@ async def test_terms_stripe_changed_between_the_confirms_read_and_its_write_refu
     assert _asked(co) == [(True, False), (False, True)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
     ag = await agreement_of(co, "sub_1")
-    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+    assert not _until(ag) and _owner_of(ag) == "stripe"
 
 
-async def test_an_agreement_changed_by_someone_else_while_stripe_wrote_refuses_and_undoes(
-        stripe_company, subscriptions_running, monkeypatch):
-    """Someone else edits the agreement's notes while Stripe applies the confirm's write: Stripe's
-    terms still match, but the agreement is not the one the preview bound, so the confirm refuses
-    (409), undoes its Stripe write, and Stripe keeps billing the agreement."""
+@pytest.mark.parametrize("edit, refused", [({"notes": "edited meanwhile"}, False), ({"shipping": 5.0}, True)])
+async def test_an_agreement_changed_by_someone_else_while_stripe_wrote_is_checked_against_the_approved_preview(
+        stripe_company, subscriptions_running, monkeypatch, edit, refused):
+    """Someone else edits the agreement while Stripe applies the confirm's write: Stripe's terms
+    still match, so the move settles on the preview it approved. An edit that changes the first
+    bill Celerp would send refuses the confirm (409), undoes its Stripe write and leaves Stripe
+    billing; one that does not (its notes) is kept and the takeover is made."""
     from celerp_subscriptions import billing, takeover
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
@@ -91,20 +93,23 @@ async def test_an_agreement_changed_by_someone_else_while_stripe_wrote_refuses_a
         answer = await real(*args, preview=preview, undo=undo, **kwargs)
         if not preview and not undo:
             async with maker(co.engine)() as s:
-                await billing.write_agreement(s, uuid.UUID(co.cid), eid, {"notes": "edited meanwhile"}, None)
+                await billing.write_agreement(s, uuid.UUID(co.cid), eid, edit, None)
                 await s.commit()
         return answer
     monkeypatch.setattr(takeover, "_stripe", stripe)
 
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
 
+    ag = await agreement_of(co, "sub_1")
+    assert all(ag[k] == v for k, v in edit.items())
+    if not refused:
+        assert r.status_code == 200 and _owner_of(ag) == "celerp" and _asked(co) == [(True, False)], r.text
+        return
     assert r.status_code == 409, r.text
     assert _code(r) == "subscriptions.err_takeover_preview_differs"
     assert _asked(co) == [(True, False), (False, True)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
-    ag = await agreement_of(co, "sub_1")
-    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
-    assert ag["notes"] == "edited meanwhile"
+    assert not _until(ag) and _owner_of(ag) == "stripe"
 
 
 async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_and_answered_on_retry(
@@ -118,7 +123,7 @@ async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_an
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
     shown = await _preview(co, eid, owner="celerp", mode="manual_due")
-    real_commit, real_find, real_final = AsyncSession.commit, takeover.find_event_by_idempotency, takeover._write_final
+    real_commit, real_find, real_final = AsyncSession.commit, takeover.find_event_by_idempotency, takeover._write_made
 
     async def lost(self):
         await real_commit(self)
@@ -134,22 +139,22 @@ async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_an
         monkeypatch.setattr(takeover, "find_event_by_idempotency", find_fails)
         return await real_final(*a, **k)
     monkeypatch.setattr(AsyncSession, "commit", lost)
-    monkeypatch.setattr(takeover, "_write_final", final)
+    monkeypatch.setattr(takeover, "_write_made", final)
     key = str(uuid.uuid4())
 
     with pytest.raises(ConnectionResetError):
         await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
-    monkeypatch.setattr(takeover, "_write_final", real_final)
+    monkeypatch.setattr(takeover, "_write_made", real_final)
 
     assert _asked(co) == [(True, False)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
     ag = await agreement_of(co, "sub_1")
-    assert ag["stripe_until"] and _change_of(ag) == "done"
+    assert _until(ag) and _owner_of(ag) == "celerp"
 
     again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
 
     assert again.status_code == 200, again.text
-    assert again.json()["stripe_until"] == ag["stripe_until"] and again.json()["owner"] == "celerp"
+    assert again.json()["stripe_until"] == _until(ag) and again.json()["owner"] == "celerp"
     assert _asked(co) == [(True, False)]
 
 
@@ -179,7 +184,7 @@ async def test_a_takeover_stripe_already_held_whose_commit_was_cut_off_is_answer
     with pytest.raises(asyncio.CancelledError):
         await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
     assert _asked(co) == [(True, False)]
-    assert _change_of(await agreement_of(co, "sub_1")) == "started"
+    assert _owner_of(await agreement_of(co, "sub_1")) == "moving"
 
     again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
 
@@ -188,16 +193,15 @@ async def test_a_takeover_stripe_already_held_whose_commit_was_cut_off_is_answer
     assert _asked(co) == [(True, False)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
     ag = await agreement_of(co, "sub_1")
-    assert ag["stripe_until"] == again.json()["stripe_until"] and _change_of(ag) == "done"
+    assert _until(ag) == again.json()["stripe_until"] and _owner_of(ag) == "celerp"
 
 
-async def test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_made_on_retry(
+async def test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_made_from_stripe(
         stripe_company, subscriptions_running, monkeypatch):
     """Stripe already ends the subscription at the period end; the confirm's write reaches Stripe
-    and its answer is lost, so the confirm fails and nothing is changed here. Stripe holds what was
-    asked, so a retry under the same key is never answered that Stripe did not apply it: the
-    preview it was bound to is out of date (the failed confirm recorded its change of who bills on
-    the agreement), and the new preview confirmed under that key is made."""
+    and its answer is lost. Stripe is read again and holds what the preview approved, so the
+    takeover is made (never answered that Stripe did not apply it), and a retry under the same key
+    answers the same without asking Stripe again."""
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")
     eid = (await _imported(co))["entity_id"]
@@ -215,22 +219,14 @@ async def test_a_takeover_stripe_already_held_whose_write_answer_was_lost_is_mad
     key = str(uuid.uuid4())
 
     r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
-    assert r.status_code == 502, r.text
-    ag = await agreement_of(co, "sub_1")
-    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
-
-    stale = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
-    assert stale.status_code == 409 and _code(stale) == "subscriptions.err_takeover_preview_differs"
-    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
-
+    assert r.status_code == 200, r.text
+    assert r.json()["owner"] == "celerp" and r.json()["stripe_until"]
     again = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"], request_key=key)
-
-    assert again.status_code == 200, again.text
-    assert again.json()["owner"] == "celerp" and again.json()["stripe_until"]
-    assert [undo for _, undo in _asked(co)] == [False, False]
+    assert again.status_code == 200 and again.json() == r.json(), again.text
+    assert [undo for _, undo in _asked(co)] == [False]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is True
     ag = await agreement_of(co, "sub_1")
-    assert ag["stripe_until"] == again.json()["stripe_until"] and _change_of(ag) == "done"
+    assert _until(ag) == r.json()["stripe_until"] and _owner_of(ag) == "celerp"
 
 
 NOT_APPLIED = "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again."
@@ -271,7 +267,7 @@ async def test_a_change_stripe_did_not_apply_is_refused_with_its_own_way_out(
     assert _asked(co) == [(True, False), (False, True)]
     assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
     ag = await agreement_of(co, "sub_1")
-    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+    assert not _until(ag) and _owner_of(ag) == "stripe"
 
 
 async def test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply(
@@ -298,4 +294,4 @@ async def test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply
     done = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
                             data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(again.text)})
     assert done.status_code == 204 and done.headers["HX-Redirect"] == f"/subscriptions/{eid}"
-    assert (await agreement_of(co, "sub_1"))["stripe_until"] == "2026-04-01"
+    assert _until(await agreement_of(co, "sub_1")) == "2026-04-01"

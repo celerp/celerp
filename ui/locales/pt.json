@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "O Stripe não aplicou esta alteração, por isso nada foi alterado. Verifique a nova pré-visualização e confirme novamente.",
   "subscriptions.err_celerp_billed_stripe_period": "O Celerp já faturou um período que o Stripe faturaria novamente. Cancele essa fatura e reabra o período antes de devolver o faturamento ao Stripe.",
   "subscriptions.err_takeover_made": "O Celerp já está configurado para assumir o faturamento ao final do período atual do Stripe.",
+  "subscriptions.err_billing_owner_moving": "Uma mudança de quem fatura este acordo ainda está sendo confirmada com a Stripe. O Celerp a resolve na próxima sincronização com a Stripe; depois você pode tentar novamente.",
+  "subscriptions.billing_owner_moving": "O Celerp está confirmando com a Stripe uma mudança de quem fatura este acordo. A próxima sincronização com a Stripe a resolve.",
   "subscriptions.err_hand_back_closed": "O faturamento só pode voltar ao Stripe antes da data em que o Celerp assumir essa função.",
   "subscriptions.err_bill_paused": "Esta subscrição está suspensa e não pode ser faturada. Retome-a para faturar os períodos vencidos.",
   "subscriptions.err_bill_ended": "Esta subscrição terminou: todos os períodos da sua vigência foram faturados ou ignorados. Não há mais nada a faturar.",

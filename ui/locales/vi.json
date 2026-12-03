@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe chưa áp dụng thay đổi này nên không có gì thay đổi. Hãy kiểm tra bản xem trước mới rồi xác nhận lại.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp đã xuất hóa đơn cho một kỳ mà Stripe sẽ xuất hóa đơn lần nữa. Hãy hủy hóa đơn đó và mở lại kỳ tương ứng, sau đó chuyển việc xuất hóa đơn về Stripe.",
   "subscriptions.err_takeover_made": "Celerp đã được thiết lập để tiếp quản việc xuất hóa đơn khi kỳ Stripe hiện tại kết thúc.",
+  "subscriptions.err_billing_owner_moving": "Việc thay đổi bên lập hóa đơn cho thỏa thuận này vẫn đang được xác nhận với Stripe. Celerp sẽ hoàn tất ở lần đồng bộ Stripe tiếp theo, sau đó bạn có thể thử lại.",
+  "subscriptions.billing_owner_moving": "Celerp đang xác nhận với Stripe việc thay đổi bên lập hóa đơn cho thỏa thuận này. Lần đồng bộ Stripe tiếp theo sẽ hoàn tất việc này.",
   "subscriptions.err_hand_back_closed": "Chỉ có thể chuyển việc xuất hóa đơn về Stripe trước ngày Celerp tiếp quản.",
   "subscriptions.err_bill_paused": "Gói đăng ký này đang tạm dừng nên không thể lập hóa đơn. Hãy tiếp tục để lập hóa đơn cho các kỳ đã đến hạn.",
   "subscriptions.err_bill_ended": "Gói đăng ký này đã kết thúc: tất cả các kỳ trong thời hạn đều đã được lập hóa đơn hoặc bỏ qua. Không còn kỳ nào để lập hóa đơn.",

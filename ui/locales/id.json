@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe tidak menerapkan perubahan ini, jadi tidak ada yang berubah. Periksa pratinjau baru, lalu konfirmasi lagi.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp sudah menagih satu periode yang akan ditagih lagi oleh Stripe. Batalkan faktur tersebut dan buka kembali periodenya, lalu kembalikan penagihan ke Stripe.",
   "subscriptions.err_takeover_made": "Celerp sudah dijadwalkan mengambil alih penagihan setelah periode Stripe saat ini berakhir.",
+  "subscriptions.err_billing_owner_moving": "Perubahan pihak yang menagih perjanjian ini masih dikonfirmasi dengan Stripe. Celerp menyelesaikannya pada sinkronisasi Stripe berikutnya, lalu Anda dapat mencoba lagi.",
+  "subscriptions.billing_owner_moving": "Celerp sedang mengonfirmasi perubahan pihak yang menagih perjanjian ini dengan Stripe. Sinkronisasi Stripe berikutnya menyelesaikannya.",
   "subscriptions.err_hand_back_closed": "Penagihan hanya dapat dikembalikan ke Stripe sebelum tanggal Celerp mulai mengambil alihnya.",
   "subscriptions.err_bill_paused": "Langganan ini dijeda, sehingga tidak dapat ditagihkan. Lanjutkan untuk menagih periode yang sudah jatuh tempo.",
   "subscriptions.err_bill_ended": "Langganan ini telah berakhir: semua periode dalam masa berlakunya sudah ditagihkan atau dilewati. Tidak ada lagi yang perlu ditagihkan.",

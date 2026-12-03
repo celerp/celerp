@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe hat diese Änderung nicht übernommen, daher wurde nichts geändert. Prüfen Sie die neue Vorschau und bestätigen Sie erneut.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp hat bereits einen Zeitraum abgerechnet, den Stripe erneut abrechnen würde. Stornieren Sie die betreffende Rechnung und öffnen Sie den Abrechnungszeitraum erneut, bevor Sie die Abrechnung an Stripe zurückgeben.",
   "subscriptions.err_takeover_made": "Celerp übernimmt die Abrechnung bereits ab dem Ende des aktuellen Stripe-Abrechnungszeitraums.",
+  "subscriptions.err_billing_owner_moving": "Ein Wechsel, wer diese Vereinbarung abrechnet, wird noch mit Stripe bestätigt. Celerp schließt ihn bei der nächsten Stripe-Synchronisierung ab, danach können Sie es erneut versuchen.",
+  "subscriptions.billing_owner_moving": "Celerp bestätigt mit Stripe einen Wechsel, wer diese Vereinbarung abrechnet. Die nächste Stripe-Synchronisierung schließt ihn ab.",
   "subscriptions.err_hand_back_closed": "Die Abrechnung kann nur vor dem Tag der Übernahme durch Celerp an Stripe zurückgegeben werden.",
   "subscriptions.err_bill_paused": "Dieses Abonnement ist pausiert und kann nicht abgerechnet werden. Setzen Sie es fort, um fällige Zeiträume abzurechnen.",
   "subscriptions.err_bill_ended": "Dieses Abonnement ist beendet: Alle Zeiträume seiner Laufzeit wurden abgerechnet oder übersprungen. Es gibt nichts mehr abzurechnen.",

@@ -7177,6 +7177,8 @@
   "subscriptions.err_stripe_change_not_applied": "Stripe はこの変更を適用しなかったため、何も変更されていません。新しいプレビューを確認してから、もう一度確定してください。",
   "subscriptions.err_celerp_billed_stripe_period": "Celerpは、Stripeが再度請求することになる期間について、すでに請求書を発行しています。その請求書を無効にして該当期間を再開してから、請求をStripeに戻してください。",
   "subscriptions.err_takeover_made": "現在のStripe請求期間の終了時からCelerpが請求を引き継ぐよう、すでに設定されています。",
+  "subscriptions.err_billing_owner_moving": "この契約の請求元の変更は、まだ Stripe で確認中です。Celerp は次回の Stripe 同期で確定します。その後、もう一度お試しください。",
+  "subscriptions.billing_owner_moving": "Celerp はこの契約の請求元の変更を Stripe で確認しています。次回の Stripe 同期で確定します。",
   "subscriptions.err_hand_back_closed": "請求をStripeに戻せるのは、Celerpによる請求開始日より前だけです。",
   "subscriptions.err_bill_paused": "このサブスクリプションは一時停止中のため、請求できません。再開して、期限が到来した期間を請求してください。",
   "subscriptions.err_bill_ended": "このサブスクリプションは終了しています。契約期間内のすべての期間が請求済みかスキップ済みで、請求する期間は残っていません。",
