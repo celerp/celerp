@@ -33276,5 +33276,13 @@
     "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[no-account-key]": 0.12443944299593568,
     "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[timeout]": 0.15464005013927817,
     "tests/test_migrations/test_restamp_runs_nothing_twice.py::test_a_revision_missing_any_of_its_changes_is_not_held[e7f4a9b1c2d5-create_table-migration_relay_closes-]": 3.8350347650703043,
-    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/e7f4a9b1c2d5_relay_closes.py]": 0.006375485565513372
+    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/e7f4a9b1c2d5_relay_closes.py]": 0.006375485565513372,
+    "tests/test_import_express.py::test_express_backup_files_differing_only_by_case_refused": 0.04737530485726893,
+    "tests/test_import_qbd.py::test_qbb_small_company_file_packed_tighter_than_the_ratio_unpacks": 0.00834601977840066,
+    "tests/test_import_sage50_ptb.py::test_ptb_files_of_one_name_in_two_folders_refused": 0.0048324717208743095,
+    "tests/test_import_xero_snapshot.py::test_a_read_whose_stored_pages_pass_the_limit_is_refused_once_without_parsing": 0.868543571094051,
+    "tests/test_import_xero_snapshot.py::test_a_snapshot_past_the_limit_is_refused_by_its_size_unparsed": 0.11085556191392243,
+    "tests/test_import_xero_snapshot.py::test_a_xero_read_past_the_snapshot_limit_is_refused_while_reading": 0.35541189508512616,
+    "tests/test_import_xero_snapshot.py::test_assembling_the_snapshot_holds_one_page_at_a_time": 0.4280290880706161,
+    "tests/test_import_xero_snapshot.py::test_the_snapshot_limit_charges_the_read_to_the_import_memory_budget": 0.004531543236225843
 }
