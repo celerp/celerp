@@ -167,8 +167,19 @@ def test_ptb_whose_tables_together_pass_the_held_limit_is_refused_with_no_table_
         _read_ptb(tmp_path, data)
     assert str(refused.value) == t("migration.err_file_too_large")
     assert not [n for n in opened if n.upper().endswith(".DAT")]
-    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    # The read also charges what it builds from the files (tabular.Holding), so it is admitted at
+    # the most it holds, measured on one read, and refused one byte below it.
+    monkeypatch.setattr(tabular, "MAX_HELD", 1 << 62)
+    peaks, hold = [], tabular.Holding.hold
+    monkeypatch.setattr(tabular.Holding, "hold", lambda self, size: (hold(self, size), peaks.append(self.held)))
     assert _read_ptb(tmp_path, data).company_name
+    monkeypatch.setattr(tabular.Holding, "hold", hold)
+    assert max(peaks) >= held
+    monkeypatch.setattr(tabular, "MAX_HELD", max(peaks))
+    assert _read_ptb(tmp_path, data).company_name
+    monkeypatch.setattr(tabular, "MAX_HELD", max(peaks) - 1)
+    with pytest.raises(ScanError):
+        _read_ptb(tmp_path, data)
 
 
 @pytest.mark.asyncio
