@@ -33265,5 +33265,16 @@
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Overpayments]": 0.21204369980841875,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Payments]": 0.2971169201191515,
     "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[Prepayments]": 0.20498498412780464,
-    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[TaxRates]": 0.28365898597985506
+    "tests/test_import_xero_snapshot.py::test_xero_snapshot_record_read_twice_is_one_record[TaxRates]": 0.28365898597985506,
+    "tests/test_auto_stamp.py::test_every_schema_change_in_a_revision_is_read_by_the_walker[e7f4a9b1c2d5_relay_closes]": 0.08714167214930058,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry[200]": 0.40367147186771035,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry[204]": 0.11943161394447088,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry[404]": 0.1004068679176271,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[401]": 0.16284254123456776,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[500]": 0.13563119783066213,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[503]": 0.14312977576628327,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[no-account-key]": 0.12443944299593568,
+    "tests/test_migration_xero_attachments.py::test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does[timeout]": 0.15464005013927817,
+    "tests/test_migrations/test_restamp_runs_nothing_twice.py::test_a_revision_missing_any_of_its_changes_is_not_held[e7f4a9b1c2d5-create_table-migration_relay_closes-]": 3.8350347650703043,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/e7f4a9b1c2d5_relay_closes.py]": 0.006375485565513372
 }
