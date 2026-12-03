@@ -22,7 +22,7 @@ from test_rebuild_keeps_booked_values import _upgraded
 pytestmark = pytest.mark.asyncio
 
 
-async def _receive_the_rest(client, session, company: str, freight: Decimal, first: Decimal) -> None:
+async def _receive_the_rest(client, session, company: str, freight: Decimal, first: Decimal) -> dict:
     """The release's receipt of 1 took ``first`` of ``freight``; the receipt of the other 2
     takes the rest exactly, so 1130-FRT ends at zero and the lots carry all of the freight."""
     old = await _upgraded(session, company)
@@ -32,6 +32,7 @@ async def _receive_the_rest(client, session, company: str, freight: Decimal, fir
                        {"po_line_index": 0, "sku": "PART", "name": "Part", "quantity_received": 2})
     assert r.status_code == 200, r.text
     assert (await _net(session, cid, "1130-FRT"))["1130-FRT"] == 0
+    return old
 
 
 async def test_a_receipt_that_took_less_than_its_share_leaves_nothing_in_clearing(client, session):
@@ -44,3 +45,23 @@ async def test_a_receipt_that_took_more_than_its_share_lets_the_last_one_through
     # The release took 33,333,333,333,333.36 of a freight whose exact third is ...333.35.
     await _receive_the_rest(client, session, "drawn_ahead", Decimal("100000000000000.06"),
                             Decimal("33333333333333.36"))
+
+
+async def test_goods_sent_back_take_the_freight_each_receipt_booked(client, session):
+    """The 2 units this build received sent back one at a time, then the release's 1: each
+    takes its lot's freight as its receipt booked it (half of ...66,666.70 is ...33,333.35,
+    never half of a share worked out again, ...33,333.36), and the last takes the rest, so the
+    lots give back the whole freight and the books hold no stock."""
+    from test_receipt_accounting import _return
+
+    from celerp.models.projections import Projection
+
+    freight = Decimal("100000000000000.06")
+    old = await _receive_the_rest(client, session, "drawn_ahead", freight, Decimal("33333333333333.36"))
+    cid, bill, auth = old["company_id"], old["runs"]["bill"], {"headers": old["headers"]}
+    released, ours = (await session.get(Projection, {"company_id": cid, "entity_id": bill})).state["received_item_ids"]
+    for lot, written_off in ((ours, "33333333333333.35"), (ours, "66666666666666.70"), (released, freight)):
+        r = await _return(client, auth, bill, lot, 1)
+        assert r.status_code == 200, r.text
+        assert (await _net(session, cid, "6970"))["6970"] == Decimal(written_off)
+    assert (await _net(session, cid, "1130-P"))["1130-P"] == 0

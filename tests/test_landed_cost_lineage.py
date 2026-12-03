@@ -174,7 +174,7 @@ _SPREADERS = {
     (_MFG, "_output_shares"): "a production run's cost over its outputs by cost share, then over each output's lots by quantity",
     (_MFG, "reconcile"): "a production run's variance over its outputs",
     (_DOCS, "_received_goods_cost"): "a line's cost over its receipts",
-    (_DOCS, "_received_landed"): "a line's landed cost over its receipts",
+    (_DOCS, "_received_landed"): "a line's landed cost over receipts that booked none of it standing now",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
     (_DOCS, "_freight_since_receipt"): "freight over a receipt's lineage",
     (_DOCS, "share"): "a lot's freight over the units that stay and the units that left it",

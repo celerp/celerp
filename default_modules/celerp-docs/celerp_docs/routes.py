@@ -5784,7 +5784,8 @@ def _received_landed(landed: dict[str, Decimal], line: dict, before: Decimal, qu
     ``landed`` of each kind in all (compute_bill_landed_allocation) and ``before`` of its units
     received ahead of them (summed exactly, sum_quantities). Each receipt takes the line's
     landed cost up to its last unit less what the receipts before it took, so a line's receipts
-    take its whole landed cost exactly."""
+    take its whole landed cost exactly. What a receipt booked and still stands is read as it
+    booked it (_booked_landed); this works out the rest, the receipts a bill had not booked."""
     ordered = to_decimal(line.get("quantity") or 0)
     if ordered <= 0:
         return {}
@@ -6266,8 +6267,10 @@ async def _bill_freight(session: AsyncSession, company_id, doc_id: str, state: d
     it put there (_LotFreight): the one source of a bill's landed cost on its goods, which every
     path that moves it reads (a return to the supplier, a bill finalized after its goods came
     in, and through the lots' pools a bill taken back to draft). Each receipt takes its line's
-    landed cost up to its last unit less what the receipts before it took (_received_landed),
-    as the receipt of a finalized bill does. Empty when the receipts' lots cannot be told."""
+    landed cost as that receipt booked it (_booked_landed); a receipt that booked none of it
+    standing now (goods received before the bill was finalized) takes its line's landed cost up
+    to its last unit less what the receipts before it took (_received_landed), as the receipt
+    of a finalized bill does. Empty when the receipts' lots cannot be told."""
     out: dict[str, _LotFreight] = {}
     received = state.get("received_items") or []
     lots = await _receipt_lots(session, company_id, doc_id, state) if received else None
@@ -6276,6 +6279,7 @@ async def _bill_freight(session: AsyncSession, company_id, doc_id: str, state: d
     if allocation is None:
         allocation = await compute_bill_landed_allocation(session, company_id, state)
     made = await _parcels_made(session, company_id, state)
+    booked = await _booked_landed(session, company_id, doc_id, [into[0] for into in lots if into and into[1]])
     lines = state.get("line_items") or []
     ahead: dict[int, Decimal] = {}  # line index -> its purchase units received so far
     for x, into in zip(received, lots):
@@ -6284,8 +6288,12 @@ async def _bill_freight(session: AsyncSession, company_id, doc_id: str, state: d
         before = ahead.get(index, Decimal(0))
         if index is not None:
             ahead[index] = sum_quantities((before, purchase_units))
-        line_shares = (_received_landed(allocation.get(index, {}), lines[index], before, purchase_units, currency)
-                       if into is not None and index is not None else {})
+        if into is None or index is None:
+            line_shares = {}
+        elif into[1] and into[0] in booked:
+            line_shares = booked[into[0]]
+        else:
+            line_shares = _received_landed(allocation.get(index, {}), lines[index], before, purchase_units, currency)
         if not line_shares:
             continue
         lot_id, new = into
@@ -6307,6 +6315,31 @@ async def _bill_freight(session: AsyncSession, company_id, doc_id: str, state: d
             line_charged[kind] = money_total((line_charged.get(kind, 0.0), amount))
         freight.came += added_units
         freight.lines[index] = (line_charged, line_came + added_units)
+    return out
+
+
+async def _booked_landed(session: AsyncSession, company_id, doc_id: str,
+                        lot_ids: list[str]) -> dict[str, dict[str, float]]:
+    """Lot -> kind -> the landed cost of document ``doc_id`` the receipt that made the lot put
+    on it, as it recorded it, for each of ``lot_ids`` whose receipt's capitalisation
+    (auto_je.landed_cap_id, in the generation standing now: current_entry)
+    is posted. A lot whose receipt's capitalisation was voided (the bill taken back to draft)
+    or that came in before the bill booked any is left out: what it takes is worked out again."""
+    from celerp.services import auto_je
+
+    posted = {row.entity_id for row in await auto_je._posted_landed_caps(session, company_id, doc_id)}
+    prefix = f"{doc_id}::"
+    out: dict[str, dict[str, float]] = {}
+    for entry in await _lots_created(session, company_id, lot_ids):
+        receipt = (entry.idempotency_key or "").rpartition(":line:")[0]
+        if not receipt or await auto_je.current_entry(
+                session, company_id, auto_je.landed_cap_id(doc_id, receipt)) not in posted:
+            continue
+        kinds = out.setdefault(entry.entity_id, {})
+        for pool, amount in ((entry.data or {}).get("landed_costs") or {}).items():
+            if pool.startswith(prefix) and amount:
+                kind = pool.removeprefix(prefix)
+                kinds[kind] = to_stored_float(money_total((kinds.get(kind, 0.0), amount)))
     return out
 
 
@@ -7132,22 +7165,28 @@ async def _parcels_made(session: AsyncSession, company_id, doc: dict) -> dict[st
     """Lot id -> (stock units, cost in the books' currency or None when no line priced them) of
     each lot the document's receipts created, as received: what the document charged for them.
     A bill bought from a consignment charged for what it took over (bought_parcels)."""
-    from celerp.models.ledger import LedgerEntry
-
     if doc.get("source_consignment_id"):
         return await bought_parcels(session, company_id, doc)
-    created = doc.get("received_item_ids") or []
     made: dict[str, tuple[float, float | None]] = {}
-    if created:
-        for entry in (await session.execute(select(LedgerEntry).where(
-                LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(created),
-                LedgerEntry.event_type == "item.created"))).scalars():
-            data = entry.data or {}
-            qty, cost = made.get(entry.entity_id, (0.0, 0.0))
-            made[entry.entity_id] = (to_float(sum_quantities((qty, data.get("quantity")))),
-                                     None if cost is None or data.get("cost_total") is None
-                                     else round_basis(to_decimal(cost) + to_decimal(data["cost_total"])))
+    for entry in await _lots_created(session, company_id, doc.get("received_item_ids") or []):
+        data = entry.data or {}
+        qty, cost = made.get(entry.entity_id, (0.0, 0.0))
+        made[entry.entity_id] = (to_float(sum_quantities((qty, data.get("quantity")))),
+                                 None if cost is None or data.get("cost_total") is None
+                                 else round_basis(to_decimal(cost) + to_decimal(data["cost_total"])))
     return made
+
+
+async def _lots_created(session: AsyncSession, company_id, lot_ids: list[str]) -> list:
+    """The item.created ledger entries of ``lot_ids``: each lot as the receipt that made it
+    recorded it."""
+    from celerp.models.ledger import LedgerEntry
+
+    if not lot_ids:
+        return []
+    return list((await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(lot_ids),
+        LedgerEntry.event_type == "item.created"))).scalars())
 
 
 async def _returnable_quantities(session: AsyncSession, company_id, doc_id: str, doc: dict) -> dict[str, float]:

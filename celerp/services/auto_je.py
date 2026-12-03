@@ -2166,6 +2166,12 @@ def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], 
 _LANDED_ROLES = frozenset(role.value for role in LANDED_ROLE_BY_KIND.values())
 
 
+def landed_cap_id(doc_id: str, receipt: str) -> str:
+    """The id of the entry that capitalised a bill's landed cost on its receipt ``receipt``
+    (the receipt's key)."""
+    return f"je:auto:{doc_id}:landed-cap:{receipt}"
+
+
 async def _posted_landed_caps(session, company_id, doc_id: str) -> list[Projection]:
     """The posted entries that capitalised a bill's landed cost from clearing on its receipts."""
     return [row for row in (await session.execute(_select(Projection).where(
@@ -2302,7 +2308,7 @@ async def create_for_landed_capitalisation(
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{doc_id}:landed-cap:{receive_suffix}", record_id=doc_id,
+        je_id=landed_cap_id(doc_id, receive_suffix), record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, f"landed.cap:{receive_suffix}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"landed.cap:{receive_suffix}", "p"),
         memo=f"Auto JE for {doc_id} landed-cost capitalisation",
