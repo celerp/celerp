@@ -159,3 +159,102 @@ async def test_a_refund_with_no_credit_note_is_kept_for_a_person(stripe_company)
     assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
     assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 0
     assert [r["refund_id"] for r in (await _unmatched(co))["refunds"]] == ["re_open"]
+
+
+async def _apply(co, refund_id: str, entity_id: str | None):
+    if entity_id is None:
+        return await co.api.post("/payments/unmatched/refunds/unapply", headers=co.headers,
+                                 json={"refund_id": refund_id, "cycle": 1})
+    return await co.api.post("/payments/unmatched/refunds/apply", headers=co.headers,
+                             json={"refund_id": refund_id, "cycle": 1, "entity_id": entity_id})
+
+
+async def test_a_kept_refund_tells_the_company_once_with_the_way_to_apply_it(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    notes = [n for n in (await co.api.get("/notifications", headers=co.headers)).json()["items"]
+             if "pi_split" in n["title"] and "Refund" in n["title"]]
+    assert len(notes) == 1 and "Applied to" in notes[0]["body"]
+    assert notes[0]["action_url"] == "/settings/payments"
+
+
+async def test_a_person_applies_a_kept_refund_undoes_it_and_applies_it_elsewhere(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    offered = await co.api.get("/payments/unmatched/refunds/invoices", headers=co.headers,
+                               params={"refund_id": "re_open", "cycle": 1})
+    assert offered.status_code == 200, offered.text
+    assert sorted(i["ref"] for i in offered.json()["items"]) == ["EX-A", "EX-B"]
+
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
+    [kept] = (await _unmatched(co))["refunds"]
+    assert kept["applied_document_id"] == "doc:stripe:invoice:in_a" and kept["applied_document_ref"] == "EX-A"
+
+    assert (await _apply(co, "re_open", None)).status_code == 200
+    a = await doc_of(co, "in_a")
+    assert float(a["amount_outstanding"]) == 0
+    assert [r["applied_document_id"] for r in (await _unmatched(co))["refunds"]] == [None]
+
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_b")).status_code == 200
+    assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 100.0
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+
+    # A later delivery of the payment does not apply the refund a second time.
+    assert await receive_payment(_split(co)) is True
+    assert float((await doc_of(co, "in_b"))["amount_outstanding"]) == 100.0
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+
+
+async def test_a_kept_refund_is_refused_on_an_invoice_not_holding_its_payment(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await turned_on(co)
+    for i, number, amount in (("in_a", "EX-A", 60000), ("in_b", "EX-B", 30000), ("in_c", "EX-C", 10000)):
+        co.relay.add(invoice(i, number=number, status="open", amount=amount))
+    assert (await sync(co)).ok
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    r = await _apply(co, "re_open", "doc:stripe:invoice:in_c")
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "not_held"
+    assert float((await doc_of(co, "in_c"))["amount_outstanding"]) == 100.0
+    assert [r["applied_document_id"] for r in (await _unmatched(co))["refunds"]] == [None]
+
+
+async def test_a_stripe_reversal_of_an_applied_refund_takes_it_back_and_nothing_waits(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+
+    assert await receive_refund({**_refund(co, "re_open", None), "transition": "reversed",
+                                 "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+    assert (await _unmatched(co))["refunds"] == []
+
+
+async def test_a_stripe_reversal_of_a_waiting_refund_cancels_it(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    assert await receive_refund({**_refund(co, "re_open", None), "transition": "reversed"}) is True
+
+    assert (await _unmatched(co))["refunds"] == []
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0

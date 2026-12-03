@@ -70,7 +70,8 @@ AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0",
                  "k6e7f8a9b0c1", "l7f8a9b0c1d2", "m8a9b0c1d2e3", "n9b0c1d2e3f4", "s2t3u4v5w6x7",
                  "p9q0r1s2t3u4", "q0r1s2t3u4v5", "o0c1d2e3f4a5", "r1s2t3u4v5w6",
                  "t3u4v5w6x7y8", "u4v5w6x7y8z9", "v5w6x7y8z9a0", "w6x7b8s9l0n1",
-                 "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "d5e2f8a3b0c4", "e6f3a9b4c1d5"]
+                 "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "d5e2f8a3b0c4", "e6f3a9b4c1d5",
+                 "f7a4b0c5d2e6"]
 
 # The newest revision a database can already carry from the module and payment work
 # that reaches main before this release.

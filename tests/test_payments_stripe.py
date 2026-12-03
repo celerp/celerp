@@ -1123,7 +1123,10 @@ def test_the_unmatched_table_shows_names_and_marks_what_was_deleted():
            "currency": "USD", "company_id": "0b9c2e7a-1111-4c1e-9f00-aaaaaaaaaaaa", "company_name": "Acme Ltd",
            "document_id": "6f1d2c3b-2222-4d2e-8e11-bbbbbbbbbbbb", "document_ref": None}
 
-    html = to_xml(_unmatched({"items": [row], "refunds": [{**row, "transition": "applied", "refunded_on": None}]}))
+    html = to_xml(_unmatched({"items": [row], "refunds": [{**row, "transition": "applied", "refunded_on": None,
+                                                           "refund_id": "re_1", "cycle": 1,
+                                                           "applied_document_id": None,
+                                                           "applied_document_ref": None}]}))
 
     assert row["company_id"] not in html and row["document_id"] not in html
     assert html.count("<td>Acme Ltd</td>") == 2

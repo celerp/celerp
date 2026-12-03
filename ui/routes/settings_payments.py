@@ -185,20 +185,57 @@ def _unmatched_payments(payments: list[dict]) -> FT | str:
     )
 
 
+def _refund_url(refund: dict) -> str:
+    return f"/settings/payments/unmatched-refunds/{quote(refund['refund_id'], safe='')}/{refund['cycle']}"
+
+
+def _refund_key(refund: dict) -> str:
+    return f"{refund['refund_id']}-{refund['cycle']}"
+
+
+def _applied_cell(refund: dict) -> FT:
+    """The invoice a person applied a refund to, "--" while it waits: click-to-edit, to
+    apply it to an invoice of the current company holding its payment, with an undo
+    once applied. A reversal follows its refund, so it has no cell of its own."""
+    if refund["transition"] != "applied":
+        return Td(EMPTY)
+    cell = display_cell(_refund_key(refund), "applied", refund.get("applied_document_ref"), cell_type="select",
+                        edit_url=f"{_refund_url(refund)}/invoice/edit")
+    if not refund.get("applied_document_id"):
+        return cell
+    return cell(Button(t("pay.unmatched_refund_undo"), cls="btn btn--sm btn--outline",
+                       hx_post=f"{_refund_url(refund)}/undo", hx_target="closest tr", hx_swap="outerHTML"))
+
+
+def _refund_editor(refund: dict, invoices: list[dict], value: str = "") -> FT:
+    """The searchable list of the invoices holding the refund's payment: Enter applies
+    it, Esc puts the cell back."""
+    labels = {i["id"]: " - ".join(x for x in (i["ref"], i.get("contact_name")) if x) for i in invoices}
+    return editable_cell(_refund_key(refund), "applied", value, cell_type="select", options=list(labels),
+                         label_map=labels, patch_url=f"{_refund_url(refund)}/invoice", searchable=True,
+                         aria_label=t("pay.unmatched_refund_applied_to"))
+
+
+def _refund_row(r: dict, error: APIError | None = None) -> FT:
+    applied = _applied_cell(r)
+    return Tr(Td(r.get("received_on") or EMPTY), Td(r.get("refunded_on") or EMPTY), Td(r["reference"]),
+              Td(fmt_money(r["amount"], r["currency"]), cls="cell--money"),
+              Td(t(f"pay.refund_{r['transition']}")), *_where(r),
+              applied(P(_refusal(error), cls="cell-error")) if error else applied)
+
+
 def _unmatched_refunds(refunds: list[dict]) -> FT | str:
     if not refunds:
         return ""
     return Div(
         H3(t("pay.unmatched_refunds_head"), cls="section-title"),
         P(t("pay.unmatched_refunds_hint"), cls="form-hint"),
+        P(t("pay.unmatched_refunds_apply_hint"), cls="form-hint"),
         Div(Table(
             Thead(Tr(Th(t("pay.unmatched_received")), Th(t("pay.unmatched_refunded_on")), Th(t("label.reference")),
                      Th(t("label.amount"), cls="cell--number"), Th(t("th.type")), Th(t("th.company")),
-                     Th(t("th.document")))),
-            Tbody(*[Tr(Td(r.get("received_on") or EMPTY), Td(r.get("refunded_on") or EMPTY), Td(r["reference"]),
-                       Td(fmt_money(r["amount"], r["currency"]), cls="cell--money"),
-                       Td(t(f"pay.refund_{r['transition']}")), *_where(r))
-                    for r in refunds]),
+                     Th(t("th.document")), Th(t("pay.unmatched_refund_applied_to")))),
+            Tbody(*[_refund_row(r) for r in refunds]),
             cls="data-table",
         ), cls="table-scroll-wrap"),
         cls="settings-card", style="margin-top:24px;",
@@ -275,7 +312,75 @@ async def _payment_row(token: str, reference: str) -> dict | None:
                  if p["reference"] == reference), None)
 
 
+async def _refund_of(token: str, refund_id: str, cycle: int) -> dict | None:
+    """The kept refund (*refund_id*, *cycle*) as the list shows it, or None once it left."""
+    return next((r for r in (await api.get_unmatched_payments(token)).get("refunds", [])
+                 if r["refund_id"] == refund_id and r["cycle"] == cycle and r["transition"] == "applied"), None)
+
+
 def setup_routes(app):
+    @app.get("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice/edit")
+    async def unmatched_refund_edit(request: Request, refund_id: str, cycle: int):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        refund = {"refund_id": refund_id, "cycle": cycle, "transition": "applied"}
+        try:
+            invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
+        except APIError as e:
+            return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)(P(_refusal(e), cls="cell-error"))
+        return _refund_editor(refund, invoices)
+
+    @app.patch("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice")
+    async def unmatched_refund_apply(request: Request, refund_id: str, cycle: int):
+        """Apply the refund to the chosen invoice; the row shows where, with its undo.
+        Refused, the editor stays open with the reason (GDR 2e)."""
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        refund = {"refund_id": refund_id, "cycle": cycle, "transition": "applied"}
+        entity_id = str((await request.form()).get("value", "")).strip()
+        if entity_id:
+            try:
+                await api.apply_unmatched_refund(token, refund_id, cycle, entity_id)
+            except APIError as e:
+                try:
+                    invoices = (await api.get_unmatched_refund_invoices(token, refund_id, cycle)).get("items", [])
+                except APIError:
+                    invoices = []
+                return _refund_editor(refund, invoices, entity_id)(P(_refusal(e), cls="cell-error"))
+            row = await _refund_of(token, refund_id, cycle)
+            if row is not None:
+                return Response(to_xml(_refund_row(row)),
+                                headers={"HX-Retarget": "closest tr", "HX-Reswap": "outerHTML"})
+            return Response("", headers={"HX-Retarget": "closest tr", "HX-Reswap": "delete"})
+        return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)
+
+    @app.get("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/invoice/display")
+    async def unmatched_refund_display(request: Request, refund_id: str, cycle: int):
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        refund = {"refund_id": refund_id, "cycle": cycle, "transition": "applied"}
+        return _applied_cell(await _refund_of(token, refund_id, cycle) or refund)
+
+    @app.post("/settings/payments/unmatched-refunds/{refund_id}/{cycle}/undo")
+    async def unmatched_refund_undo(request: Request, refund_id: str, cycle: int):
+        """Take the refund back from the invoice it was applied to; the row shows it
+        waiting again. Refused, the row stays as it was with the reason."""
+        token = _token(request)
+        if not token:
+            return P(t("error.session_expired"), cls="cell-error")
+        error = None
+        try:
+            await api.unapply_unmatched_refund(token, refund_id, cycle)
+        except APIError as e:
+            error = e
+        row = await _refund_of(token, refund_id, cycle)
+        if row is None:
+            return Response("")
+        return _refund_row(row, error)
+
     @app.get("/settings/payments/unmatched/{reference}/invoice/edit")
     async def unmatched_invoice_edit(request: Request, reference: str):
         token = _token(request)

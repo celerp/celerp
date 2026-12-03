@@ -518,7 +518,7 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
     else this one, which recording it from here books it on; none when that
     timezone is not usable."""
     payments, refunds = await pay.unmatched_payments(session), await pay.unmatched_refunds(session)
-    names, books_company = await _names_still_here(session, [*payments, *refunds])
+    names, applied, books_company = await _names_still_here(session, [*payments, *refunds])
     here = await session.get(Company, company_id)
 
     def day(row, instant: datetime.datetime | None) -> str | None:
@@ -536,6 +536,7 @@ async def payments_unmatched(company_id=Depends(get_current_company_id),
         "refund_id": r.refund_id, "cycle": r.cycle, "transition": r.transition, "reference": r.reference,
         "amount": float(pay.stripe_amount(r.amount_minor, r.currency)), "currency": r.currency,
         **names(r), "received_on": day(r, r.received_at), "refunded_on": day(r, r.occurred_at),
+        **applied(r),
     } for r in refunds]}
 
 
@@ -552,6 +553,8 @@ UNMATCHED_REFUSALS = {
     "too_small": "pay.unmatched_refused_too_small",
     "no_paid_time": "pay.unmatched_refused_no_paid_time",
     "refused": "pay.unmatched_refused_refused",
+    "not_held": "pay.unmatched_refund_not_held",
+    "refund_refused": "pay.unmatched_refund_refused",
 }
 
 
@@ -605,6 +608,63 @@ async def payments_unmatched_record(body: UnmatchedRecordBody, company_id=Depend
     return {"reference": body.reference, "entity_id": body.entity_id}
 
 
+class UnmatchedRefundBody(BaseModel):
+    refund_id: str
+    cycle: int
+
+
+class UnmatchedRefundApplyBody(UnmatchedRefundBody):
+    entity_id: str
+
+
+@router.get("/payments/unmatched/refunds/invoices", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True}, summary="List the invoices of this company an unmatched refund can be applied to.")
+async def payments_unmatched_refund_invoices(refund_id: str, cycle: int, company_id=Depends(get_current_company_id),
+                                             session: AsyncSession = Depends(get_session)) -> dict:
+    """The invoices of the current company holding the payment the kept refund
+    (*refund_id*, *cycle*) gives money back from, by reference: the ones a person can
+    apply it to (``payments.apply_unmatched_refund``)."""
+    from celerp_docs.routes import holds_online_payment
+    try:
+        kept = await pay.unmatched_refund(session, company_id, refund_id, cycle)
+    except pay.UnmatchedRefused as refused:
+        raise _unmatched_refused(refused.reason) from None
+    rows = (await session.scalars(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string().in_(_PAYABLE_TYPES)))).all()
+    items = [{"id": r.entity_id, "ref": _doc_ref(r.state) or r.entity_id,
+              "contact_name": r.state.get("contact_name"), "currency": kept.currency}
+             for r in rows if holds_online_payment(r.state or {}, kept.reference)]
+    return {"items": sorted(items, key=lambda i: i["ref"])}
+
+
+@router.post("/payments/unmatched/refunds/apply", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/payments"}, summary="Apply an unmatched refund to an invoice of this company holding its payment.")
+async def payments_unmatched_refund_apply(body: UnmatchedRefundApplyBody, company_id=Depends(get_current_company_id),
+                                          session: AsyncSession = Depends(get_session)) -> dict:
+    """Apply the kept refund to an invoice of the current company holding its payment
+    (``payments.apply_unmatched_refund``): 409 with the reason when it cannot be, and
+    nothing changes. Undone with ``/payments/unmatched/refunds/unapply``."""
+    try:
+        await pay.apply_unmatched_refund(session, company_id, body.refund_id, body.cycle, body.entity_id)
+    except pay.UnmatchedRefused as refused:
+        raise _unmatched_refused(refused.reason) from None
+    await session.commit()
+    return {"refund_id": body.refund_id, "cycle": body.cycle, "entity_id": body.entity_id}
+
+
+@router.post("/payments/unmatched/refunds/unapply", dependencies=_UNMATCHED_RECORDERS, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/payments"}, summary="Undo applying an unmatched refund to an invoice.")
+async def payments_unmatched_refund_unapply(body: UnmatchedRefundBody, company_id=Depends(get_current_company_id),
+                                            session: AsyncSession = Depends(get_session)) -> dict:
+    """Take the kept refund back from the invoice a person applied it to
+    (``payments.unapply_unmatched_refund``): it waits with the unmatched refunds again.
+    409 with the reason when it cannot be, and nothing changes."""
+    try:
+        await pay.unapply_unmatched_refund(session, company_id, body.refund_id, body.cycle)
+    except pay.UnmatchedRefused as refused:
+        raise _unmatched_refused(refused.reason) from None
+    await session.commit()
+    return {"refund_id": body.refund_id, "cycle": body.cycle}
+
+
 def _doc_ref(state: dict) -> str | None:
     """The reference a person knows a document by, when it has one."""
     return state.get("ref_id") or state.get("doc_number")
@@ -613,8 +673,9 @@ def _doc_ref(state: dict) -> str | None:
 async def _names_still_here(session: AsyncSession, rows: list):
     """For unmatched *rows*: a function giving each row's company and document ids
     with the company's name and the document's reference, each None once it no
-    longer exists here (the rows outlive both), and one giving the row's Company
-    while it exists."""
+    longer exists here (the rows outlive both), one giving a kept refund's invoice a
+    person applied it to with its reference, and one giving the row's Company while
+    it exists."""
     ids = {}
     for row in rows:
         try:
@@ -627,11 +688,16 @@ async def _names_still_here(session: AsyncSession, rows: list):
             select(Company).where(Company.id.in_(ids.values())))).all()}
         docs = {(d.company_id, d.entity_id): _doc_ref(d.state) or d.entity_id for d in (await session.scalars(
             select(Projection).where(Projection.company_id.in_(ids.values()),
-                                     Projection.entity_id.in_({row.document for row in rows if row.document})))).all()}
+                                     Projection.entity_id.in_({d for row in rows for d in (
+                                         row.document, getattr(row, "applied_document", None)) if d})))).all()}
 
     def names(row) -> dict:
         cid = ids.get(row.former_company)
         company = companies.get(cid)
         return {"company_id": row.former_company, "company_name": company.name if company else None,
                 "document_id": row.document, "document_ref": docs.get((cid, row.document))}
-    return names, lambda row: companies.get(ids.get(row.former_company))
+
+    def applied(row) -> dict:
+        return {"applied_document_id": row.applied_document,
+                "applied_document_ref": docs.get((ids.get(row.former_company), row.applied_document))}
+    return names, applied, lambda row: companies.get(ids.get(row.former_company))

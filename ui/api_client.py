@@ -3599,6 +3599,24 @@ async def record_unmatched_payment(token: str, reference: str, entity_id: str) -
                                    json={"reference": reference, "entity_id": entity_id})).json()
 
 
+async def get_unmatched_refund_invoices(token: str, refund_id: str, cycle: int) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.get("/payments/unmatched/refunds/invoices",
+                                  params={"refund_id": refund_id, "cycle": cycle})).json()
+
+
+async def apply_unmatched_refund(token: str, refund_id: str, cycle: int, entity_id: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/refunds/apply",
+                                   json={"refund_id": refund_id, "cycle": cycle, "entity_id": entity_id})).json()
+
+
+async def unapply_unmatched_refund(token: str, refund_id: str, cycle: int) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.post("/payments/unmatched/refunds/unapply",
+                                   json={"refund_id": refund_id, "cycle": cycle})).json()
+
+
 async def get_payments_enabled(token: str) -> bool:
     """Cached payments flag - cheap per-render gate (no cloud round-trip)."""
     async with _api_client(token) as c:

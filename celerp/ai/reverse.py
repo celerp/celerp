@@ -501,6 +501,8 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # Reconnecting restores the payment link.
     ('POST', '/payments/disconnect'): 'tool:POST /payments/connect',
     ('POST', '/payments/unmatched/record'): 'reason:counter_document',
+    ('POST', '/payments/unmatched/refunds/apply'): 'tool:POST /payments/unmatched/refunds/unapply',
+    ('POST', '/payments/unmatched/refunds/unapply'): 'tool:POST /payments/unmatched/refunds/apply',
     ('POST', '/settings/cloud-accept-tos'): 'tool:POST /settings/cloud-accept-tos',
     ('POST', '/settings/cloud-activate'): 'tool:POST /settings/cloud-activate',
     ('POST', '/settings/cloud-disconnect'): 'tool:POST /settings/cloud-disconnect',
