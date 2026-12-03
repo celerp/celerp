@@ -9711,5 +9711,20 @@
   "compliance.branch_add": "Add branch",
   "compliance.th_pos": "Point of sale",
   "compliance.th_permit": "Permit reference",
-  "compliance.th_permit_scope": "Permit covers"
+  "compliance.th_permit_scope": "Permit covers",
+  "compliance.err_record_kind": "Choose what to record: approval, classification, submission or authorization.",
+  "compliance.err_record_reference": "Enter the tax authority's reference, up to 100 characters.",
+  "compliance.err_record_body": "An approval records the running installation as it is, so it takes no details.",
+  "compliance.err_record_version": "Version {version} is neither the approved version nor the one waiting for approval.",
+  "compliance.err_record_classification": "Choose non-material or reapproved.",
+  "compliance.err_record_no_evidence": "Version {version} has no fiscal check yet, so it cannot be classified as non-material.",
+  "compliance.err_record_unclassified": "Classify version {version} before recording its authorization.",
+  "compliance.err_record_key": "Choose one of the submissions the compliance module lists.",
+  "compliance.err_record_state": "Choose required, filed, approved or not required.",
+  "compliance.err_record_no_obligation": "Set the tax authority obligation first, under Settings > Tax compliance.",
+  "compliance.err_submissions_unreadable": "The compliance module {module} could not list its submissions. Update or reinstall it, then try again.",
+  "compliance.startup_check_failed": "The fiscal check at start found outputs that differ from what the compliance module expects. Update or reinstall the module, then restart Celerp.",
+  "update.reason.fiscal_held": "held by the fiscal check: its tax outputs differ for an approved taxpayer, or could not be compared",
+  "update.fiscal_held_next": "Classify the change under Settings > Tax compliance > Approval for each taxpayer named, or run this version on a separate installation.",
+  "shell.update_held": "Taxpayers: {names}. Outputs that differ: {differences}."
 }

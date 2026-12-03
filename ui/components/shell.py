@@ -1653,7 +1653,13 @@ document.addEventListener('DOMContentLoaded', function() {
       function resultText(r) {
         if (r.ok) return i18n.updateResultOk.replace('{version}', r.to);
         var text = r.outcome === 'rollback_failed' ? i18n.updateResultRollbackFailed : i18n.updateResultFailed;
-        return text.replace('{version}', r.to).replace('{reason}', r.detail || i18n.updateReasons[r.reason]);
+        text = text.replace('{version}', r.to).replace('{reason}', r.detail || i18n.updateReasons[r.reason]);
+        // A release held by the fiscal check names the taxpayers, what differs and what to do.
+        if (r.reason === 'fiscal_held') {
+          text += ' ' + i18n.updateHeld.replace('{names}', (r.taxpayers || []).join(', ') || '--')
+            .replace('{differences}', (r.differences || []).join(', ')) + ' ' + i18n.updateHeldNext;
+        }
+        return text;
       }
 
       function render(s) {
@@ -2300,6 +2306,8 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "updateResultOk": t("shell.update_result_ok", lang),
         "updateResultFailed": t("shell.update_result_failed", lang),
         "updateResultRollbackFailed": t("shell.update_result_rollback_failed", lang),
+        "updateHeld": t("shell.update_held", lang),
+        "updateHeldNext": t("update.fiscal_held_next", lang),
         "updateBlocked": {code: t(f"shell.update_blocked_{code}", lang) for code in CARD_REASONS},
         "updateReasons": {code: t(reason_key(code), lang) for code in REASON_CODES},
         "starOnGithub": t("shell.star_on_github", lang),

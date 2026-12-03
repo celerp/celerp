@@ -62,7 +62,9 @@ ROLLBACK_FAILED = "rollback_failed"  # the database could not be restored; Celer
 # detail goes to the log only, except why the database could not be backed up for
 # a rollback, which last_result["detail"] keeps for the install owner.
 # Why an update did not go ahead; each code is the message ``update.reason.<code>``.
-REASON_CODES = ("backup_failed", "install_failed", "migrate_failed", "verify_failed", "interrupted")
+REASON_CODES = ("backup_failed", "install_failed", "migrate_failed", "verify_failed", "interrupted", "fiscal_held")
+# How long the fiscal check of a staged release may run before the update is held.
+GATE_TIMEOUT_SECONDS = 600
 
 
 def reason_key(code: str) -> str:
@@ -440,6 +442,10 @@ async def auto_update_tick(session, now_utc: datetime, restart: Callable[[], Non
     if not auto_enabled() or not in_install_window(now_utc, await _owner_timezone(session)):
         await asyncio.to_thread(refresh_check)
         return None
+    from celerp.compliance import records
+    if await records.approvals(session):
+        log.info("automatic update skipped: a taxpayer has an approved baseline")
+        return None
     try:
         target = await asyncio.to_thread(request_available, automatic=True)
     except UpdateRefused as exc:
@@ -481,6 +487,12 @@ class Steps:
     def preflight(self) -> None: ...
     def dump(self, path: Path) -> None: ...
     def stage(self, target: str) -> None: ...
+
+    def fiscal_gate(self, target: str) -> dict | None:
+        """The fiscal check of the staged release against every approved taxpayer
+        (``celerp.compliance.gate``): ``{held, taxpayers, differences, reason}``, or None when
+        no taxpayer has an approved baseline."""
+
     def migrate(self, target: str) -> None: ...
     def verify(self, target: str) -> tuple: ...
     def stop_children(self, children: tuple) -> None: ...
@@ -500,12 +512,13 @@ def _result(current: str, target: str, outcome: str, reason: str) -> dict:
             "reason": reason, "at": _now(), "notified": False}
 
 
-def _finish(state: dict, current: str, target: str, outcome: str, reason: str = "", detail: str = "") -> dict:
+def _finish(state: dict, current: str, target: str, outcome: str, reason: str = "", detail: str = "",
+            extra: dict | None = None) -> dict:
     """Record the outcome. A failed rollback keeps the update in progress, so
     every start retries it and nothing serves the half-restored database. A
     refusal with a detail names what to change in the database, so automatic
     updates try the version again."""
-    result = _result(current, target, outcome, reason)
+    result = {**_result(current, target, outcome, reason), **(extra or {})}
     if detail:
         result["detail"] = detail
     if outcome != ROLLBACK_FAILED:
@@ -576,6 +589,22 @@ def run_update(target: str, steps: Steps) -> tuple[dict, tuple]:
         runtime.discard(target)
         return _finish(state, current, target, FAILED, "install_failed"), ()
 
+    # Before the database changes: a release whose regulated outputs differ for an approved
+    # taxpayer, or cannot be compared, is dropped like a failed install; the old one runs on.
+    _mark(state, current, target, "fiscal_check")
+    try:
+        check = steps.fiscal_gate(target)
+    except Exception:
+        log.exception("the fiscal check of %s failed", target)
+        from celerp.compliance.gate import COULD_NOT_COMPARE
+        check = {"held": True, "taxpayers": [], "differences": [COULD_NOT_COMPARE]}
+    if check and check.get("held"):
+        runtime.discard(target)
+        from ui.i18n import t
+        return _finish(state, current, target, FAILED, "fiscal_held", extra={
+            "taxpayers": check["taxpayers"], "differences": check["differences"],
+            "next_step": t("update.fiscal_held_next", "en")}), ()
+
     _mark(state, current, target, "migrate")
     try:
         steps.migrate(target)
@@ -617,7 +646,7 @@ def reconcile(steps: Steps) -> dict | None:
     if installed_version() == target:
         runtime.prune({target})
         return _finish(state, current, target, OK)
-    if step in ("backup", "install"):
+    if step in ("backup", "install", "fiscal_check"):
         runtime.discard(target)
         return _finish(state, current, target, FAILED, "interrupted")
     return _undo(steps, state, current, target, pending.get("reason") or "interrupted")
@@ -789,6 +818,21 @@ def get_json(url: str) -> dict | None:
         return None
 
 
+async def _with_session(db_url: str, work: Callable):
+    """``work(session)`` on a session of its own to ``db_url``, committed when it returns."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(db_url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            answer = await work(session)
+            await session.commit()
+            return answer
+    finally:
+        await engine.dispose()
+
+
 class SupervisorSteps(Steps):
     """Real steps, run by `celerp start` (or `celerp upgrade`) with the API and
     UI stopped. The database, embedded or not, keeps running throughout.
@@ -843,6 +887,12 @@ class SupervisorSteps(Steps):
         _step("-m", "pip", "install", "--target", str(staging), "--no-warn-script-location",
               "--disable-pip-version-check", f"celerp=={target}", env=runtime.base_env())
         os.replace(staging, release)
+
+    def fiscal_gate(self, target: str) -> dict | None:
+        from celerp.compliance.gate import check_release
+
+        return asyncio.run(_with_session(self.db_url, lambda session: check_release(
+            session, self._env_for(runtime.release_dir(target)), GATE_TIMEOUT_SECONDS)))
 
     def migrate(self, target: str) -> None:
         _step("-m", "celerp", "migrate", "--db-url", self.db_url,

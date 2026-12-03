@@ -20,7 +20,7 @@ from celerp import __version__, runtime as _runtime
 _runtime.watch_supervisor_pipe()
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
 from celerp.error_body import error_response
-from celerp.db import create_tables, engine, lifecycle_engine, mask_db_credentials, sqlstate
+from celerp.db import create_tables, engine, get_lifecycle_session_ctx, lifecycle_engine, mask_db_credentials, sqlstate
 from celerp.modules.boundary import LOCK_TIMEOUT, CompanyBusy
 from celerp.openapi_parameters import describe_parameters
 from celerp.services.account_roles import PostingRoleError
@@ -463,7 +463,10 @@ async def _serve(_app: FastAPI, held):
     _loaded_modules = []
     _enabled: set[str] = set()
     if _MODULE_DIR:
+        from celerp.modules.importer import recover_candidates
         from celerp.modules.loader import load_all, register_api_routes
+        # A module swap a stop interrupted is put back before any module is read.
+        recover_candidates()
         from celerp.config import read_config as _read_config
         if not update_verify:
             # Registration's starter records are kept by the starter modules, which are
@@ -525,6 +528,13 @@ async def _serve(_app: FastAPI, held):
         await _verify_runtime_dependencies()
         yield
         return
+
+    # The running compliance modules' fixture outputs are checked at every start, and the
+    # modules an approved baseline names are read for the installer.
+    from celerp.compliance import gate as _gate, records as _records
+    _gate.STARTUP = _gate.startup_check()
+    async with get_lifecycle_session_ctx() as _session:
+        await _records.refresh_pins(_session)
 
     data_current = await _bring_data_current(_app, modules_ready=bool(_enabled))
 

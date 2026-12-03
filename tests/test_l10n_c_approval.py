@@ -56,9 +56,9 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
     shows the S9 message and records no classification."""
     from celerp.compliance import records
 
-    import celerp_l10n_zzph.compliance as zzph
-
     for _ in admit(monkeypatch, "celerp_l10n_zzph"):
+        import celerp_l10n_zzph.compliance as zzph  # importable once admitted
+
         auth = await zz_company(client, session, "zzPH")
         await obliged(client, auth)
         empty = await ui(auth, "GET", "/settings/tax-compliance/approval")
@@ -243,7 +243,10 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         auth = await zz_company(client, session, "zzPH")
         await governed(client, auth, "zzPH")
         name = ok(await client.get("/companies/me", headers=auth["headers"]))["name"]
-        info = install_from_zip(module_zip(version="0.2.0", name="celerp_l10n_zzph"), official=True)
+        # The fixture keeps its importable name, which the Marketplace name rule refuses for
+        # any install; that rule is not what is checked here.
+        monkeypatch.setattr(importer, "_validate_name", lambda name, official=False: None)
+        info = install_from_zip(module_zip(version="0.2.0", name="celerp_l10n_zzph"))
         assert info["activated"] is False
         assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.1.0"
         assert _installed_version(candidates / "celerp_l10n_zzph") == "0.2.0"

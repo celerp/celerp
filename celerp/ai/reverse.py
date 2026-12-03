@@ -42,6 +42,7 @@ REASONS: dict[str, str] = {
     'memory_note': 'A note is removed by clearing the memory; past 50 notes the oldest drop off by themselves.',
     'memory_clear': 'Clearing is permanent, so what the assistant remembered stops shaping later answers; notes and facts can be added again.',
     'filed_return': 'A filed tax return or amendment is a submission to the tax authority and stays on record; a correction is filed as an amendment with its reason.',
+    'compliance_record': 'An approval trail record is the taxpayer\'s audit trail held by the tax authority; it is corrected by a later record, which supersedes it, never erased.',
     'received_file': 'An imported e-invoice is kept as the supplier sent it and changes no business record until it is booked; the bill draft that booking makes is deleted like any draft.',
 }
 
@@ -198,6 +199,7 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('PATCH', '/compliance/branches/{branch_id}'): 'tool:PATCH /compliance/branches/{branch_id}',
     ('DELETE', '/compliance/credentials/{handle}'): 'screen:/settings/tax-compliance/credentials',
     ('PUT', '/compliance/obligation'): 'tool:PUT /compliance/obligation',
+    ('POST', '/compliance/records'): 'reason:compliance_record',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
     ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',

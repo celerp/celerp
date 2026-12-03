@@ -99,6 +99,7 @@ PORTABLE_TABLES: dict[str, str | None] = {
     "accounts": "celerp-accounting", "bank_accounts": "celerp-accounting",
     "reconciliation_sessions": "celerp-accounting", "reconciliation_rules": "celerp-accounting",
     "bank_statement_lines": "celerp-accounting", "label_templates": "celerp-labels",
+    "compliance_records": None,
 }
 
 # Company tables that stay with the installation, and why.

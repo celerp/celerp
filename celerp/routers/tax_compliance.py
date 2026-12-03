@@ -1,9 +1,10 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """Tax compliance: the company's obligation with its branches and permits
-(``celerp.compliance.obligation``), and the credentials its compliance module uses with the tax
+(``celerp.compliance.obligation``), the credentials its compliance module uses with the tax
 authority, stored encrypted and shown by label and fingerprint only
-(``celerp.compliance.credentials``)."""
+(``celerp.compliance.credentials``), and the approval trail of the module version it runs
+(``celerp.compliance.records``)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import credentials, obligation
+from celerp.compliance import credentials, obligation, records
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -26,6 +27,9 @@ _CREDENTIALS_PAGE = "/settings/tax-compliance/credentials"
 _CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _CREDENTIALS_PAGE}
 _HANDLE = "/credentials/{handle}"
 _SETTINGS = {"x-celerp-agent": True, "x-celerp-agent-check": "/settings/tax-compliance"}
+# An approval or authorization is the taxpayer's own statement to the tax authority, so it is
+# recorded by a person on the Approval page, never by the assistant.
+_RECORD = agent_excluded("authority_statement")
 # A credential typed into the chat would sit in its history, so storing one stays off the assistant.
 _SECRET = agent_excluded("secret")
 
@@ -156,3 +160,19 @@ async def change_branch(branch_id: str, body: dict = Body(...), company_id=Depen
     row = await obligation.change_branch(session, await _locked(session, company_id), branch_id, body)
     await session.commit()
     return row
+
+
+@router.get("/records", openapi_extra=_READ, summary="List the company's compliance module approval trail, newest first: approved baselines, fiscal check evidence, classifications, submissions and authorizations.")
+async def list_records(company_id=Depends(get_current_company_id),
+                       _: None = require_permission("manage_company_settings"),
+                       session: AsyncSession = Depends(get_session)) -> list[dict]:
+    return [records.as_json(r) for r in await records.rows(session, company_id)]
+
+
+@router.post("/records", openapi_extra=_RECORD, summary="Record an approved baseline of the running compliance module, or a classification, submission or authorization of a module version; the record completing every taxpayer's authorization activates the version waiting.")
+async def add_record(body: dict = Body(...), company_id=Depends(get_current_company_id),
+                     user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
+                     session: AsyncSession = Depends(get_session)) -> dict:
+    stored = await records.submit(session, await _locked(session, company_id), body, str(user.id))
+    await session.commit()
+    return stored

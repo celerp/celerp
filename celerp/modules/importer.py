@@ -18,10 +18,16 @@ between surfaces:
   - size caps, zip-slip guards, symlink rejection
   - min_celerp_version gate against the running app
   - pack admission (pack_tags, min_pack_version, rule_changes) against the loaded packs
-  - collision refusal (existing module of the same name must be removed first)
+  - collision refusal (an existing module of the same name must be removed first),
+    except a newer version of it, which lands as a candidate
 
-The importer only writes into the module directory; enabling and the restart
-are separate, deliberate steps (see the modules UI).
+A candidate waits in ``data_dir/module_candidates/<name>/``. It replaces the installed copy
+at once unless a taxpayer's approved baseline names the module; then it waits until every
+such taxpayer has authorized it (``celerp.compliance.records``), and the record that
+completes that activates it.
+
+The importer only writes into the module directory and the candidate folder; enabling and the
+restart are separate, deliberate steps (see the modules UI).
 """
 from __future__ import annotations
 
@@ -583,6 +589,9 @@ def _land(staged: Path, manifest: dict, name: str, *, premium: bool, source: str
     # travels into the landing dir with the rest of the package (one atomic
     # replace, no second write into the live module dir).
     write_meta(staged, source=source)
+    installed = _module_dir() / name
+    if installed.exists() and _is_newer(manifest, installed):
+        return _land_candidate(staged, manifest, name)
     target = _target_for(name)
     # Land atomically: copy into a temp dir on the SAME filesystem as the module
     # dir (staged lives under /tmp, often a different device, where shutil.move
@@ -606,11 +615,114 @@ def _land(staged: Path, manifest: dict, name: str, *, premium: bool, source: str
         if isinstance(exc, FileExistsError) or exc.errno == errno.ENOTEMPTY:
             raise ModuleImportError(t("module_import.already_installed", name=name))
         raise ModuleImportError(t("module_import.write_failed", exc=exc))
+    return _info(manifest, name)
+
+
+def _info(manifest: dict, name: str, **extra) -> dict:
     return {
         "name": name,
         "version": str(manifest.get("version", "")),
         "display_name": str(manifest.get("display_name") or manifest.get("label") or name),
+        **extra,
     }
+
+
+# ── candidates: a newer version of an installed module ────────────────────────
+
+def candidates_dir() -> Path:
+    from celerp.config import settings
+
+    return Path(settings.data_dir) / "module_candidates"
+
+
+def _version_of(path: Path) -> str:
+    try:
+        return str(_read_manifest((path / "__init__.py").read_text()).get("version", ""))
+    except (OSError, ModuleImportError):
+        return ""
+
+
+def _is_newer(manifest: dict, installed: Path) -> bool:
+    return _version_tuple(str(manifest.get("version", ""))) > _version_tuple(_version_of(installed))
+
+
+def candidates() -> dict[str, str]:
+    """``{name: version}`` of every stored candidate."""
+    root = candidates_dir()
+    if not root.is_dir():
+        return {}
+    return {p.name: _version_of(p) for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".")}
+
+
+def _land_candidate(staged: Path, manifest: dict, name: str) -> dict:
+    """Store ``staged`` as the candidate of ``name`` (a newer one replaces it, through a
+    temporary folder renamed in), then activate it unless an approval names the module.
+    Runs under _one_install_at_a_time."""
+    from celerp.compliance.records import pinned
+
+    root = candidates_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    landing, old = root / f".{name}.incoming-{uuid.uuid4().hex}", root / f".{name}.old-{uuid.uuid4().hex}"
+    try:
+        shutil.copytree(staged, landing)
+        if (root / name).exists():
+            os.replace(root / name, old)
+        os.replace(landing, root / name)
+    except OSError as exc:
+        raise ModuleImportError(t("module_import.write_failed", exc=f"{root / name}: {exc}"))
+    finally:
+        shutil.rmtree(landing, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+    if pinned(name):
+        return _info(manifest, name, activated=False, restart=False)
+    _activate(name)
+    return _info(manifest, name, activated=True, restart=True)
+
+
+def _activate(name: str) -> None:
+    """Swap the candidate of ``name`` in: the installed copy is renamed to
+    ``.<name>.previous`` first and put back when the candidate cannot follow, so a module is
+    always installed. Runs under _one_install_at_a_time."""
+    installed, candidate = _module_dir() / name, candidates_dir() / name
+    previous = installed.parent / f".{name}.previous"
+    if not candidate.is_dir():
+        raise ModuleImportError(t("module_import.not_installed", name=name))
+    try:
+        if installed.exists():
+            os.replace(installed, previous)
+    except OSError as exc:
+        raise ModuleImportError(t("module_import.write_failed", exc=f"{installed}: {exc}"))
+    try:
+        os.replace(candidate, installed)
+    except OSError as exc:
+        if previous.exists():
+            os.replace(previous, installed)
+        raise ModuleImportError(t("module_import.write_failed", exc=f"{candidate}: {exc}"))
+    shutil.rmtree(previous, ignore_errors=True)
+
+
+def activate_candidate(name: str) -> None:
+    """Install the stored candidate of ``name`` in place of the running copy; it runs from
+    the next restart."""
+    _validate_name_chars(name)
+    with _one_install_at_a_time():
+        _activate(name)
+
+
+def recover_candidates() -> None:
+    """At start: put back a ``.<name>.previous`` copy an interrupted activation left with no
+    installed copy, and drop one whose activation finished."""
+    try:
+        module_dir = _module_dir()
+    except ModuleImportError:
+        return
+    with _one_install_at_a_time():
+        for previous in module_dir.glob(".*.previous"):
+            installed = module_dir / previous.name[1:-len(".previous")]
+            if installed.exists():
+                shutil.rmtree(previous, ignore_errors=True)
+            else:
+                os.replace(previous, installed)
 
 
 # ── zip entrypoint ─────────────────────────────────────────────────────────────
