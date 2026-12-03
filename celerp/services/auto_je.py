@@ -3873,9 +3873,12 @@ class _Shipments:
     belongs to the earlier issue, whose costs the revert voided and whose lines may since
     have changed. A lot the doc still holds out (sent_out_by) keeps its earlier history,
     though: the revert is refused while a lot is out, so such a lot means a guard was
-    bypassed, and it must still reach the line refusal rather than drop out of the books."""
+    bypassed, and it must still reach the line refusal rather than drop out of the books.
+    ``shipped`` lists every lot the doc ever shipped, in any issue, for an invoice no longer
+    standing (_legacy_cogs_truth)."""
 
     out: dict[str, list[Projection]] = field(default_factory=dict)
+    shipped: dict[str, list[Projection]] = field(default_factory=dict)
     back: dict[str, list[tuple[Projection, float]]] = field(default_factory=dict)
     recorded: dict[tuple[str, str], tuple[str | None, int | None]] = field(default_factory=dict)
 
@@ -3920,6 +3923,8 @@ async def _shipments(session, company_id, doc_ids) -> _Shipments:
     lots = await _load_rows(session, company_id, {lot_id for _doc, lot_id in last})
     for (doc_id, lot_id), (event_type, data, earlier) in sorted(last.items()):
         row = lots.get(lot_id)
+        if row is not None:
+            result.shipped.setdefault(doc_id, []).append(row)
         if row is None or (earlier and not sent_out_by(row.state or {}, doc_id)):
             continue
         if event_type == "item.fulfilled":
@@ -4725,9 +4730,10 @@ async def reconcile_doc_cogs(
     account's truth is rounded to the currency, for the whole invoice, and posted
     through create_for_doc_cogs_adjustment.
 
-    An invoice void or back in draft recognizes nothing: once its own entries are
-    reversed, any cost it still carries through moves is settled on a cost-settle entry,
-    which no void or restore touches. An invoice with no recognized allocation on record
+    An invoice void or back in draft recognizes nothing but the cost of placed goods it
+    returned to stock, on the account the placement put them on (_legacy_cogs_truth): once
+    its own entries are reversed, that and any cost it still carries through moves is
+    settled on a cost-settle entry, which no void or restore touches. An invoice with no recognized allocation on record
     posts nothing. Raises Refused when a shipped lot cannot be matched to one of the
     invoice's lines, and CogsShareUnknown when an older invoice's share of goods taken
     back cannot be worked out.
@@ -4751,6 +4757,8 @@ async def reconcile_doc_cogs(
             if legacy is None:
                 return
             truth = legacy
+    else:
+        truth = await _legacy_cogs_truth(session, company_id, doc_id, doc_state, settings, standing=False) or {}
     # Booked lines name the consignor they were posted for; one merged since is owed as
     # the contact that survives it, which is who the truth names.
     survivors = await merge_survivors(session, company_id)
@@ -4805,7 +4813,7 @@ def _inventory_relief(settings: dict, rows) -> dict[str, float]:
 
 
 async def _legacy_cogs_truth(
-    session, company_id, doc_id: str, doc_state: dict, settings: dict,
+    session, company_id, doc_id: str, doc_state: dict, settings: dict, standing: bool = True,
 ) -> dict[str, float] | None:
     """What an invoice issued before invoices kept their allocation recognizes, or None
     when there is nothing to true up: no goods taken back, no take-back booked yet and no
@@ -4827,11 +4835,24 @@ async def _legacy_cogs_truth(
     gives its cost back to the account the placement put it on, which the placement's
     transfer left holding its value. Lots shipped after a fulfilment entry were
     never booked by it and are left as they are.
+
+    Not ``standing`` (void or back in draft), its entries are reversed and every lot is back
+    in stock, so the invoice recognizes nothing except where a placed lot lies: the reversed
+    fulfilment entry gave its cost back to the account it relieved, while the lot sits on
+    the account the placement put it on, so that cost moves across. The entries are read as
+    they stood, one generation of each (restores repost the same lines), and an invoice
+    with no placed lot returns None.
     """
     jes = await _doc_recognition_jes(session, company_id, doc_id)
     shipments = await _shipments(session, company_id, {doc_id})
     out, back = shipments.out.get(doc_id, []), shipments.back.get(doc_id, [])
-    posted = {s: row for s, row in jes.items() if (row.state or {}).get("status") == "posted"}
+    if not standing:
+        # Every lot is back in stock; what it shipped before a revert to draft counts too.
+        back = [(lot, 0.0) for lot in shipments.shipped.get(doc_id, [])]
+    if standing:
+        posted = {s: row for s, row in jes.items() if (row.state or {}).get("status") == "posted"}
+    else:
+        posted = {s: row for s, row in jes.items() if s == _recognition_root(s)}
     roots = {s: _recognition_root(s) or "" for s in posted}
     takebacks = {s for s, r in roots.items() if r.startswith("cogs-adj:") and not r.startswith("cogs-adj:restate-")}
     backfilled = any(r == "cogs-backfill" for r in roots.values())
@@ -4843,6 +4864,8 @@ async def _legacy_cogs_truth(
         return None
     if backfilled and fulfilment:
         raise CogsShareUnknown()
+    if backfilled and not standing:
+        return None
     currency = await company_currency(session, company_id)
 
     def _money(by_account: dict[str, float]) -> dict[str, _Dec]:
@@ -4865,6 +4888,8 @@ async def _legacy_cogs_truth(
     covered = await _lots_booked_at_fulfilment(
         session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
     placed = await placed_automatically(session, company_id, [lot.entity_id for lot in covered])
+    if not placed and not standing:
+        return None
     booked_lots: dict[str, float] = {}
     placed_cost = 0.0
     truth: dict[str, float] = {}

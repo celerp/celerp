@@ -293,3 +293,23 @@ async def test_demo_company_placed_goods_taken_back_keep_each_inventory_account_
     still_sold = (await _state(session, auth, ctx["a"]))["cost_total"]
     assert round(gl.get(COGS, 0.0), 2) == round(float(still_sold), 2), gl
     await _books_match_lots(session, auth, ctx["relieved"], ctx["placed"], "1130-P", "1130-OB")
+
+
+@pytest.mark.parametrize("ending, restore, held, cogs", [
+    ("void", "unvoid", 400.0, 0.0), ("revert-to-draft", "finalize", 0.0, 400.0)])
+async def test_placed_goods_keep_their_account_through_void_and_draft(
+        client, session, ending, restore, held, cogs):
+    """The placed sale above, its goods taken back, is voided or set back to draft: the
+    goods sit in stock on the account the placement recorded, and that account keeps
+    their value, not the one the sale relieved. Restored, the invoice books as before
+    the void (its goods back in stock), or, issued again, recognizes the goods' cost at
+    issue from the account they sit on, as any invoice does."""
+    from test_posting_roles_lot_origin import _books_match_lots
+
+    auth, ctx, _gl = await _play(client, session, [*PLACED_SALE, set_available("a", "b")])
+    await doc_action(ending)(client, session, auth, ctx)
+    books = await _books_match_lots(session, auth, ctx["relieved"], ctx["placed"])
+    assert books == {ctx["relieved"]: 0.0, ctx["placed"]: 400.0}
+    await doc_action(restore)(client, session, auth, ctx)
+    gl = await gl_totals(session, auth["company_id"])
+    assert (gl.get(ctx["relieved"], 0.0), gl.get(ctx["placed"], 0.0), round(gl.get(COGS, 0.0), 2)) == (0.0, held, cogs)
