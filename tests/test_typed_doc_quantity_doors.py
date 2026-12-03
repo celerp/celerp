@@ -54,6 +54,14 @@ async def test_a_typed_quantity_is_read_as_written(door):
     assert await _send(door, "1,250.5") == 1250.5
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["0", "-1"])
+async def test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal(text):
+    """The return API refuses a memo line of 0 or less with the step to take; the screen sends
+    the line on rather than dropping it."""
+    assert await _send("receive return", text) == float(text)
+
+
 @pytest.mark.parametrize("text", HOSTILE + ["NaN", "1,5"])
 def test_a_picked_line_or_lot_quantity_that_is_no_number_is_refused_naming_it(text):
     """Text money's one reader does not read as a number ("1,5" too: a comma groups thousands,

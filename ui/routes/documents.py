@@ -4709,21 +4709,16 @@ def setup_routes(app):
             if m:
                 idx, field = int(m.group(1)), m.group(2)
                 items_raw.setdefault(idx, {})[field] = value
+        # Every line goes on as the memo holds it: the API refuses a quantity of 0 or less, or
+        # no line at all, with the step to take, so the screen never drops one.
         items = []
         for idx in sorted(items_raw):
             row = items_raw[idx]
-            raw = str(row.get("quantity") or "").strip()
-            if not raw:
-                continue
             try:
-                qty = api.typed_amount(raw)
+                qty = api.typed_amount(str(row.get("quantity") or "").strip())
             except ValueError:
                 return _action_error(t("documents.invalid_returned_quantity", id=row.get("sku", "")))
-            if qty <= 0:
-                continue
             items.append({"sku": row.get("sku", ""), "quantity": qty})
-        if not items:
-            return _action_error(t("doc.no_valid_quantities_entered"))
         try:
             await api.receive_return(token, entity_id, items, **submitted_operation_key(form))
         except APIError as e:
