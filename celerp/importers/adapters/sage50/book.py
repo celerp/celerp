@@ -96,7 +96,10 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
             raise ScanError(t("migration.err_export_archive_too_large", name=name))
         try:
             with zipfile.ZipFile(file) as archive:
-                infos = {PurePosixPath(i.filename).name.upper(): i for i in archive.infolist() if not i.is_dir()}
+                infos: dict[str, zipfile.ZipInfo] = {}
+                for i in archive.infolist():  # found by name, letter case and folder aside: never two
+                    if not i.is_dir() and infos.setdefault(PurePosixPath(i.filename).name.upper(), i) is not i:
+                        raise tabular.DuplicateMember(i.filename)
                 if not all(d in infos for d in DICTIONARY):
                     raise ScanError(t("migration.err_ptb_no_dictionary", name=name))
                 reader = tabular.BoundedZip(archive)

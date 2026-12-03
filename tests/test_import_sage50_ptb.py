@@ -63,6 +63,25 @@ def _book(tmp_path, tables=None, **kwargs):
     return _read(tmp_path, build.ptb(tables, **kwargs))
 
 
+def test_ptb_files_of_one_name_in_two_folders_refused(tmp_path):
+    """The reader finds each file by its name, letter case aside, without its folder: a backup
+    holding two files of one such name is refused as a backup it cannot read, never read with
+    one of them dropped."""
+    import io
+
+    from celerp.importers.adapters.base import ScanError
+
+    data = io.BytesIO(build.ptb())
+    with zipfile.ZipFile(data) as archive:
+        first = archive.infolist()[0]
+        copy = (f"Other/{first.filename.rsplit('/', 1)[-1].lower()}", archive.read(first))
+    with zipfile.ZipFile(data, "a") as archive:
+        archive.writestr(*copy)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, data.getvalue())
+    assert str(refused.value) == t("migration.err_ptb_no_dictionary", name="Books.ptb")
+
+
 def _adapter():
     from celerp.importers.adapters.sage50.adapter import Sage50Adapter
 

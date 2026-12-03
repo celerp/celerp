@@ -193,6 +193,16 @@ def test_express_container_refuses_truncated_entry():
     assert _refused(container.walk, damaged) == t("migration.err_express_entry", name="GLACC.DBF")
 
 
+def test_express_backup_files_differing_only_by_case_refused():
+    """Express names its files the DOS way, where letter case does not count: a backup holding
+    two files whose names differ only by case is refused naming the second, never read with one
+    of them dropped."""
+    from celerp.importers.adapters.express import container
+
+    data = build.backup(files={"glacc.dbf": build.members()["GLACC.DBF"]})
+    assert _refused(container.walk, data) == t("migration.err_express_entry", name="glacc.dbf")
+
+
 def test_express_container_files_past_the_held_limit_refused(monkeypatch):
     """Files that each pass the ratio check but together unpack past the held limit are refused,
     naming the file that crosses it."""

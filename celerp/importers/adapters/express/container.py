@@ -31,7 +31,7 @@ def _name(raw: bytes) -> str:
 def walk(data: bytes) -> dict[str, bytes]:
     """Every file of the backup `data`, by name in file order, each unpacked to its declared size.
     Refuses a file that is not a backup, and names the entry that runs past the end of the file,
-    has an unknown method, a name met before, a stream that cannot be unpacked to its size, or a
+    has an unknown method, a name met before (letter case aside, as DOS reads names), a stream that cannot be unpacked to its size, or a
     size past what one upload may unpack to."""
     if len(data) < HEAD or data[:4] != MAGIC:
         raise ScanError(t("migration.err_express_not_backup"))
@@ -39,6 +39,7 @@ def walk(data: bytes) -> dict[str, bytes]:
     if not HEAD <= at <= len(data):
         raise ScanError(t("migration.err_express_not_backup"))
     files: dict[str, bytes] = {}
+    seen: set[str] = set()
     unpacking = Unpacking()
     while at < len(data):
         name = _name(data[at:])
@@ -52,8 +53,9 @@ def walk(data: bytes) -> dict[str, bytes]:
             unpacking.admit(name, size, stored + 2)
         except MemberTooLarge:
             raise ScanError(t("migration.err_express_entry", name=name)) from None
-        if at > len(data) or name in files:
+        if at > len(data) or name.upper() in seen:
             raise ScanError(t("migration.err_express_entry", name=name))
+        seen.add(name.upper())
         if method == STORED:
             if size != stored:
                 raise ScanError(t("migration.err_express_entry", name=name))
