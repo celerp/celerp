@@ -22,7 +22,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
-from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, validate_quantity
+from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, item_net_weight, validate_quantity
 from ui.i18n import t
 
 
@@ -153,12 +153,13 @@ def item_measure_meta(item: dict, unit_map: dict) -> dict:
     Single source for both the doc page's item_meta_map and the line-item picker.
     """
     sell_by = item.get("sell_by")
+    weight, weight_unit = item_net_weight(item, unit_map)
     return {
         "sell_by": sell_by,
         "allow_splitting": splitting_allowed(item),
         "quantity": item.get("quantity"),
-        "weight": item.get("weight"),
-        "weight_unit": item.get("weight_unit"),
+        "weight": weight,
+        "weight_unit": weight_unit,
         # flatten_item lifts attributes.* to the top level, so pieces is here.
         "pieces": item.get("pieces"),
         "qty_is_weight": is_weight_unit(sell_by, unit_map),
@@ -195,10 +196,12 @@ def resolve_line_measures(line: dict, *, unit_map: dict | None = None, item_meta
     weight = line.get("weight")
     if weight is None:
         weight = line_qty if qty_is_weight else (meta.get("weight") if whole_lot else None)
-    weight_unit = line.get("weight_unit") or meta.get("weight_unit") or ""
-    if not weight_unit and qty_is_weight:
-        # A weight-sold item has no separate weight_unit — its unit IS the sell_by.
-        weight_unit = line.get("unit") or line.get("sell_by") or meta.get("sell_by") or ""
+    if qty_is_weight:
+        # A weight-sold line's weight is its quantity, so its unit IS the line's unit.
+        weight_unit = (line.get("unit") or line.get("sell_by") or meta.get("sell_by")
+                       or line.get("weight_unit") or meta.get("weight_unit") or "")
+    else:
+        weight_unit = line.get("weight_unit") or meta.get("weight_unit") or ""
     return pieces, weight, weight_unit, qty_is_pieces, qty_is_weight
 
 

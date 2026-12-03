@@ -120,6 +120,29 @@ def is_weight_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
     return unit_map.get(unit_name, {}).get("unit_type") == "weight"
 
 
+def item_net_weight(item: dict, unit_map: dict[str, dict]) -> tuple:
+    """The (net weight, weight unit) an item holds, raw as stored.
+
+    Sold by a weight unit, the item's quantity IS its net weight in that unit, which is
+    what the item page shows; the stored weight/weight_unit can lag behind it (an older
+    sell-by change, a transform or a sale). Otherwise the stored weight fields are the
+    item's own record."""
+    sell_by = item.get("sell_by")
+    if is_weight_unit(sell_by, unit_map):
+        return item.get("quantity"), sell_by
+    return item.get("weight"), item.get("weight_unit")
+
+
+def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
+    """The weight fields an item sold by a weight unit stores ({} for any other item):
+    its weight unit is the sell_by and its weight the quantity, as item_net_weight reads."""
+    sell_by = item.get("sell_by")
+    if not is_weight_unit(sell_by, unit_map):
+        return {}
+    quantity = item.get("quantity")
+    return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
+
+
 def is_pieces_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
     """Return True if the named unit has unit_type='pieces'."""
     if not unit_name:

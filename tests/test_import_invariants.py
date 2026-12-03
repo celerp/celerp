@@ -1230,7 +1230,9 @@ class TestUnitAndPriceInvariant:
         ], "units-commit")
         by_name = {s["name"]: s for s in await _item_states(session, perm["company_id"])}
         assert (by_name["Loose"]["quantity"], by_name["Loose"]["sell_by"], by_name["Loose"]["weight"], by_name["Loose"]["weight_unit"]) == (1.5, "carat", 1.5, "carat")
-        assert (by_name["Parcel"]["quantity"], by_name["Parcel"]["sell_by"], by_name["Parcel"]["weight"], by_name["Parcel"]["weight_unit"]) == (3.0, "gram", 1.5, "carat")
+        # Sold by a weight unit, the quantity is the net weight (#439): the stated quantity
+        # stands and the weight fields follow it, never a second weight in another unit.
+        assert (by_name["Parcel"]["quantity"], by_name["Parcel"]["sell_by"], by_name["Parcel"]["weight"], by_name["Parcel"]["weight_unit"]) == (3.0, "gram", 3.0, "gram")
 
     @pytest.mark.asyncio
     async def test_carat_weight_is_not_imported_as_grams(self, client, session, perm):

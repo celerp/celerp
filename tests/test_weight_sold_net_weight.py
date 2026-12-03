@@ -1,0 +1,163 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Regression tests for https://github.com/celerp/celerp/issues/439.
+
+An item sold by a weight unit shows its quantity as its net weight in that unit, so the
+weight fields it stores follow: weight = quantity, weight_unit = sell_by. Changing the sell
+unit, changing the quantity, a transform and item creation store exactly that; merge reads
+each item's net weight as the item page shows it, so an item an earlier release left with a
+stale unit still merges; and a one-time startup pass repairs those items.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select, text
+
+from celerp.models.ledger import LedgerEntry
+from celerp.models.projections import Projection
+from test_helpers import merge_items
+
+
+async def _create(client, auth, sku: str, qty: float, sell_by: str, status: str = "available") -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": sku, "name": sku, "quantity": qty, "sell_by": sell_by, "category": "colored_stone",
+        "status": status})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _make_available(client, auth, item_id: str) -> None:
+    r = await client.post("/items/bulk/make-available", headers=auth["headers"], json={"entity_ids": [item_id]})
+    assert r.status_code == 200, r.text
+
+
+async def _patch(client, auth, item_id: str, **changes) -> None:
+    r = await client.patch(f"/items/{item_id}", headers=auth["headers"],
+                           json={"fields_changed": {k: {"new": v} for k, v in changes.items()}})
+    assert r.status_code == 200, r.text
+
+
+async def _state(session, auth, item_id: str) -> dict:
+    session.expire_all()
+    return (await session.get(Projection, (auth["company_id"], item_id))).state
+
+
+async def _weight(session, auth, item_id: str) -> tuple:
+    state = await _state(session, auth, item_id)
+    return state.get("weight"), state.get("weight_unit")
+
+
+async def _merge(client, auth, ids: list[str]):
+    return await merge_items(client, headers=auth["headers"],
+                             json={"source_entity_ids": ids, "target_sku_from": ids[0]})
+
+
+async def test_changing_the_sell_unit_then_the_quantity_stores_the_new_unit(client, auth, session):
+    """Case 1 of the issue: a gram item changed to carat, then given its carat quantity."""
+    item = await _create(client, auth, "STONE-A", 200, "gram", status="draft")
+    assert await _weight(session, auth, item) == (200, "gram")
+    await _patch(client, auth, item, sell_by="carat")
+    assert (await _weight(session, auth, item))[1] == "carat"
+    await _patch(client, auth, item, quantity=1000)
+    assert await _weight(session, auth, item) == (1000, "carat")
+    await _make_available(client, auth, item)
+
+    other = await _create(client, auth, "STONE-B", 50, "carat")
+    r = await _merge(client, auth, [item, other])
+    assert r.status_code == 200, r.text
+    merged = await _state(session, auth, r.json()["id"])
+    assert (merged["quantity"], merged["weight"], merged["weight_unit"]) == (1050, 1050, "carat")
+
+
+async def test_a_quantity_given_with_a_new_sell_unit_stands(client, auth, session):
+    item = await _create(client, auth, "STONE-C", 200, "gram", status="draft")
+    await _patch(client, auth, item, sell_by="carat", quantity=1000)
+    state = await _state(session, auth, item)
+    assert (state["quantity"], state["weight"], state["weight_unit"]) == (1000, 1000, "carat")
+
+
+async def test_creating_a_weight_sold_item_stores_its_sell_unit(client, auth, session):
+    """A category default weight unit never outranks the unit the item is sold by."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": "STONE-D", "name": "STONE-D", "quantity": 12, "sell_by": "carat",
+        "weight": 2.4, "weight_unit": "gram", "category": "colored_stone"})
+    assert r.status_code == 200, r.text
+    assert await _weight(session, auth, r.json()["id"]) == (12, "carat")
+
+
+async def test_transform_to_a_carat_child_stores_carats(client, auth, session):
+    """Case 2 of the issue: the web form sends no child weight unit."""
+    parent = await _create(client, auth, "ROUGH", 200, "gram")
+    r = await client.post(f"/items/{parent}/transform", headers=auth["headers"], json={
+        "child_sku": "CUT", "child_category": "colored_stone", "child_sell_by": "carat",
+        "child_quantity": 1000, "child_weight": 200})
+    assert r.status_code == 200, r.text
+    child = r.json()["child_id"]
+    assert await _weight(session, auth, child) == (1000, "carat")
+
+    other = await _create(client, auth, "CUT-2", 5, "carat")
+    r = await _merge(client, auth, [child, other])
+    assert r.status_code == 200, r.text
+
+
+async def _as_an_earlier_release_left_it(session, auth, item_id: str) -> None:
+    """A carat item an earlier release stored with the gram unit it was made from."""
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], item_id))
+    row.state = {**row.state, "weight": 200, "weight_unit": "gram"}
+    await session.commit()
+
+
+async def test_merge_reads_the_net_weight_each_item_shows(client, auth, session):
+    stale = await _create(client, auth, "OLD", 1000, "carat")
+    await _as_an_earlier_release_left_it(session, auth, stale)
+    fresh = await _create(client, auth, "NEW", 50, "carat")
+    r = await _merge(client, auth, [stale, fresh])
+    assert r.status_code == 200, r.text
+    merged = await _state(session, auth, r.json()["id"])
+    assert (merged["weight"], merged["weight_unit"]) == (1050, "carat")
+
+
+async def _reset_marker(session) -> None:
+    from celerp.migrations._data_reconcile import get_meta
+    from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
+
+    conn = await session.connection()
+    await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY))  # creates the table on a fresh database
+    await session.execute(text("DELETE FROM instance_meta WHERE key = :k"), {"k": WEIGHT_UNIT_REPAIR_KEY})
+    await session.commit()
+
+
+async def _start(session) -> None:
+    from celerp_inventory.weight_unit_repair import weight_unit_repair_hook
+
+    await weight_unit_repair_hook(session=session)
+    await session.commit()
+
+
+async def _repairs(session, auth) -> int:
+    return (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.source == "system",
+        LedgerEntry.event_type == "item.updated"))).scalar_one()
+
+
+async def test_startup_repairs_a_stale_unit_once_and_is_idempotent(client, auth, session):
+    from celerp.migrations._data_reconcile import get_meta
+    from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
+
+    stale = await _create(client, auth, "OLD", 1000, "carat")
+    await _as_an_earlier_release_left_it(session, auth, stale)
+    pieces = await _create(client, auth, "BEADS", 7, "piece")
+    before = await _state(session, auth, pieces)
+
+    await _reset_marker(session)
+    await _start(session)
+    assert await _weight(session, auth, stale) == (1000, "carat")
+    assert await _state(session, auth, pieces) == before
+    assert await _repairs(session, auth) == 1
+    conn = await session.connection()
+    assert await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY)) == "done"
+
+    await _reset_marker(session)
+    await _start(session)
+    assert await _repairs(session, auth) == 1
