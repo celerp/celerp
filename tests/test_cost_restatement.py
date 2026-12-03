@@ -22,9 +22,10 @@ from test_helpers import TZ, invoices_booking_one_lot_twice, merge_items
 from ui.i18n import refusal_text
 
 
-async def _item(client, auth, cost_total: float | None, qty: float = 1, sku: str | None = None) -> str:
+async def _item(client, auth, cost_total: float | None, qty: float = 1, sku: str | None = None,
+                sell_by: str = "piece") -> str:
     data = {"sku": sku or f"CR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": qty,
-            "sell_by": "piece", "status": "available"}
+            "sell_by": sell_by, "status": "available"}
     if cost_total is not None:
         data["cost_total"] = cost_total
     r = await client.post("/items", headers=auth["headers"], json=data)

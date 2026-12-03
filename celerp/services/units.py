@@ -14,7 +14,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 
 from celerp.accounting_roles import catalog_refusal, refusal
-from celerp.services.money import money_number, to_float
+from celerp.services.money import money_number, to_decimal, to_float
 from celerp.services.record_quantities import (
     TEMPLATE_DOC_TYPES, doc_still_moving, run_name, run_still_moving, sent_out_by, template_label,
 )
@@ -146,13 +146,14 @@ def unit_decimals(sell_by: str | None, unit_map: dict[str, dict]) -> int | None:
     return int(unit_map[sell_by].get("decimals") or 0)
 
 
-def sum_quantities(quantities, decimals: int | None) -> float:
+def sum_quantities(quantities, decimals: int | None = None) -> Decimal:
     """Quantities added exactly and rounded to the unit's decimal places (none: as summed), so
-    0.1 and 0.2 carat make 0.3, never the float sum 0.30000000000000004."""
-    quantity = sum((Decimal(str(to_float(qty or 0))) for qty in quantities), Decimal(0))
+    0.1 and 0.2 carat make 0.3, never the float sum 0.30000000000000004. The one sum of
+    quantities that a money share is taken by (money.received_share)."""
+    quantity = sum((to_decimal(qty or 0) for qty in quantities), Decimal(0))
     if decimals is not None:
         quantity = quantity.quantize(Decimal(10) ** -decimals, rounding=ROUND_HALF_UP)
-    return to_float(quantity)
+    return quantity
 
 
 def quantity_step(unit_name: str | None, unit_map: dict[str, dict]) -> float | None:

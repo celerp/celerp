@@ -699,17 +699,36 @@ def allocate_pro_rata(amount: _MoneyInput, weights: list[Decimal], currency: str
     return [n * quant for n in whole]
 
 
-def received_share(amount: _MoneyInput, before: _MoneyInput, after: _MoneyInput, whole: _MoneyInput,
+def received_share(amount: _MoneyInput, before: Decimal | int, after: Decimal | int, whole: Decimal | int,
                    currency: str) -> Decimal:
     """The share of amount that units ``before`` to ``after`` of ``whole`` take.
 
     Each part takes the rounded share of everything up to it less the rounded share of what
     came before it, so the parts of a whole that arrives in pieces always sum to the rounded
-    amount exactly: the last piece takes what rounding left. ``whole`` must be positive.
+    amount exactly: the part that reaches ``whole`` takes exactly what the parts before it left.
+
+    That holds only when the quantities are exact, so they arrive as Decimals (or whole
+    numbers), each read from its stored figure (to_decimal) and added as Decimals
+    (units.sum_quantities), never as a float sum: 0.1 + 0.2 in floating point is
+    0.30000000000000004, past a whole of 0.3, and 0.7 + 0.1 + 0.2 falls short of 1, so the
+    last part would leave a cent behind. A float is refused (TypeError, a caller's mistake), and
+    a part outside 0 <= before <= after <= whole, or a whole that is not positive, is refused by
+    name (money.err_share_outside_whole).
     """
-    total, w = to_decimal(amount), to_decimal(whole)
-    return (round_money(total * to_decimal(after) / w, currency)
-            - round_money(total * to_decimal(before) / w, currency))
+    b, a, w = (_exact_quantity(q) for q in (before, after, whole))
+    if not (0 <= b <= a <= w and w > 0):
+        from celerp.accounting_roles import refused  # imports ui.i18n, which reads prices
+        raise refused(422, "money.err_share_outside_whole", before=figure_text(b), after=figure_text(a),
+                      whole=figure_text(w))
+    total = to_decimal(amount)
+    return round_money(total * a / w, currency) - round_money(total * b / w, currency)
+
+
+def _exact_quantity(q: Decimal | int) -> Decimal:
+    """A quantity received_share can share by: a Decimal or a whole number, never a float."""
+    if isinstance(q, bool) or not isinstance(q, (Decimal, int)):
+        raise TypeError(f"a quantity shared by must be exact (Decimal), not {type(q).__name__} {q!r}")
+    return Decimal(q)
 
 
 def unit_price_from_total(total: _MoneyInput, qty: _MoneyInput, currency: str) -> Decimal:

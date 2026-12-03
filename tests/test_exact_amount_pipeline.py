@@ -103,6 +103,30 @@ async def test_landed_cost_received_capitalises_the_bill_exactly(client, session
 
 
 @pytest.mark.asyncio
+async def test_freight_received_in_fractional_parts_capitalises_the_charge_exactly(client, session, auth):
+    """Owner audit P1 (partition invariance): a bill of 0.3 units with freight of
+    100,000,000,000,000.10 received as 0.1 then 0.2 capitalises exactly that, never .11, and
+    leaves clearing at 0; sending both parts back takes all of it out again."""
+    freight = "100000000000000.10"
+    bill = await _doc(client, auth, "bill", [_goods(10.0, 0.3)], shipping=float(freight))
+    await _finalize(client, auth, bill)
+    sku = (await _state(session, auth, bill))["line_items"][0]["sku"]
+    company = auth["company_id"]
+    for qty in (0.1, 0.2):
+        r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads", "quantity_received": qty})
+        assert r.status_code == 200, r.text
+    lots = (await _state(session, auth, bill))["received_item_ids"]
+    landed = [_d(v) for lot in lots for v in (await _state(session, auth, lot))["landed_costs"].values()]
+    assert sum(landed) == Decimal(freight), landed
+    assert _d(await _account_net(session, company, "1130-FRT")) == 0
+    for lot, qty in zip(lots, (0.1, 0.2)):
+        r = await _return(client, auth, bill, lot, qty, key=str(uuid.uuid4()))
+        assert r.status_code == 200, r.text
+    assert _d(await _account_net(session, company, "1130-P")) == 0
+    assert _d(await _account_net(session, company, "1130-FRT")) == 0
+
+
+@pytest.mark.asyncio
 async def test_a_unit_cost_times_quantity_the_books_cannot_keep_is_refused(client, session, auth):
     """Owner audit P2: a unit cost of 450,000,000,000,000.06 for two units is a basis of
     900,000,000,000,000.12, which no stored float keeps to the cent: refused by name, never

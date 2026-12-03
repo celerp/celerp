@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
 from celerp.services.money import to_decimal
-from celerp.services.units import is_non_stock_line
+from celerp.services.units import is_non_stock_line, sum_quantities
 
 
 def _to_uuid(val) -> _uuid.UUID:
@@ -50,7 +50,7 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
     return out
 
 
-async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[float, Decimal]]:
+async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
     """Per sold lot, how many of its units are back in stock on credit notes now and the cost
     they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
     note still holds (an undone return no longer counts), at the cost_total it was made with."""
@@ -69,14 +69,14 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
     if not notes:
         return {}
-    out: dict[str, tuple[float, Decimal]] = {}
+    out: dict[str, tuple[Decimal, Decimal]] = {}
     for n in (await session.execute(select(Projection).where(
         Projection.company_id == cid, Projection.entity_type == "doc", Projection.entity_id.in_(list(notes)),
     ))).scalars().all():
         for r in (n.state or {}).get("return_received_items") or []:
             if (lot := sold_from.get(r.get("item_id"))) is not None:
-                units, value = out.get(lot, (0.0, Decimal(0)))
-                out[lot] = (units + float(r.get("quantity") or 0), value + cost[r["item_id"]])
+                units, value = out.get(lot, (Decimal(0), Decimal(0)))
+                out[lot] = (sum_quantities((units, r.get("quantity"))), value + cost[r["item_id"]])
     return out
 
 

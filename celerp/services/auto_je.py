@@ -4655,28 +4655,29 @@ async def moved_costs(session, company_id, *, doc_id: str, cycle_tag: str,
     for lot_id, take in taken.items():
         row = rows.get(lot_id)
         on = [c for c in claims if c.lot_id == lot_id]
-        remaining = float((row.state or {}).get("quantity") or 0) - take if row is not None else 0.0
-        over = min(take, sum(c.qty for c in on) - max(remaining, 0.0))
-        moved: list[tuple[UnshippedClaim, float]] = []
+        # Quantities exact (Decimal), so a claim moving whole takes exactly its amount.
+        remaining = to_decimal((row.state or {}).get("quantity") or 0) - to_decimal(take) if row is not None else _Dec(0)
+        over = min(to_decimal(take), sum((to_decimal(c.qty) for c in on), _Dec(0)) - max(remaining, _Dec(0)))
+        moved: list[tuple[UnshippedClaim, _Dec]] = []
         for claim in reversed(on):
-            if over <= 1e-9:
+            if over <= 0:
                 break
-            qty = min(claim.qty, over)
+            qty = min(to_decimal(claim.qty), over)
             over -= qty
             moved.append((claim, qty))
         # What each invoice still holds of the lot once its moving units are gone.
-        left = {c.doc_id: 0.0 for c, _ in moved}
+        left = {c.doc_id: _Dec(0) for c, _ in moved}
         for c in on:
             if c.doc_id in left:
-                left[c.doc_id] += c.qty
+                left[c.doc_id] += to_decimal(c.qty)
         for c, qty in moved:
             left[c.doc_id] -= qty
         for claim, qty in moved:
             moving.setdefault(claim.doc_id, []).append(
-                UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=qty, key=claim.key,
-                               amount=to_stored_float(received_share(claim.amount, 0, qty, claim.qty, currency))
+                UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=to_float(qty), key=claim.key,
+                               amount=to_stored_float(received_share(claim.amount, 0, qty, to_decimal(claim.qty), currency))
                                if claim.qty else 0.0, on_hand=claim.on_hand,
-                               left=max(left[claim.doc_id], 0.0)))
+                               left=to_float(max(left[claim.doc_id], _Dec(0)))))
     return moving
 
 
