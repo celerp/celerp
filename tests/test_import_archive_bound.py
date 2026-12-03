@@ -55,16 +55,25 @@ def _upload(tmp_path, data: bytes, name: str):
     return artifact(path)
 
 
+class HeldTooMuch(Exception):
+    """The refusal of the read's Holding in the boundary tests."""
+
+
+def _bounded(archive: zipfile.ZipFile) -> tabular.BoundedZip:
+    """`archive` read as one read: what it keeps is charged to a Holding of its own."""
+    return tabular.BoundedZip(archive, tabular.Holding(0, HeldTooMuch()))
+
+
 # ── The boundary ──────────────────────────────────────────────────────────────
 
 def test_a_file_past_the_ratio_is_refused_unopened(opened):
     archive = zipfile.ZipFile(io.BytesIO(_zip({"a.bin": b"x", "bomb.bin": PAD})))
-    reader = tabular.BoundedZip(archive)
+    reader = _bounded(archive)
     with pytest.raises(tabular.MemberTooLarge) as refused:
         reader.read_all(archive.infolist())
     assert refused.value.name == "bomb.bin" and opened == []
     with pytest.raises(tabular.MemberTooLarge):
-        tabular.BoundedZip(archive).open("bomb.bin")
+        _bounded(archive).open("bomb.bin")
     assert opened == []
 
 
@@ -74,25 +83,25 @@ def test_a_small_file_is_not_held_to_the_ratio():
     archive = zipfile.ZipFile(io.BytesIO(_zip({"sparse.dat": small})))
     info = archive.getinfo("sparse.dat")
     assert info.file_size > tabular.MAX_RATIO * info.compress_size
-    assert tabular.BoundedZip(archive).read("sparse.dat") == small
+    assert _bounded(archive).read("sparse.dat") == small
 
 
 def test_the_running_held_total_is_refused_before_the_file_that_crosses_it(monkeypatch, opened):
     files = {"a": b"1" * 100, "b": b"2" * 100, "c": b"3" * 100}
     archive = zipfile.ZipFile(io.BytesIO(_zip(files)))
     monkeypatch.setattr(tabular, "MAX_HELD", 250)
-    reader = tabular.BoundedZip(archive)
+    reader = _bounded(archive)
     assert reader.read("a") == files["a"] and reader.read("b") == files["b"]
-    with pytest.raises(tabular.MemberTooLarge) as refused:
+    with pytest.raises(HeldTooMuch):
         reader.read("c")
-    assert refused.value.name == "c" and opened == ["a", "b"]
+    assert opened == ["a", "b"]
 
 
 def test_the_running_streamed_total_is_refused_and_a_file_is_charged_once(monkeypatch, opened):
     files = {"a": b"1" * 100, "b": b"2" * 100}
     archive = zipfile.ZipFile(io.BytesIO(_zip(files)))
     monkeypatch.setattr(tabular, "MAX_UNPACKED", 150)
-    reader = tabular.BoundedZip(archive)
+    reader = _bounded(archive)
     for _ in range(3):  # opened again, as a reader that checks a file's head and then reads it does
         with reader.open("a") as f:
             assert f.read() == files["a"]
@@ -104,9 +113,9 @@ def test_the_running_streamed_total_is_refused_and_a_file_is_charged_once(monkey
 def test_a_file_kept_twice_is_charged_twice(monkeypatch):
     archive = zipfile.ZipFile(io.BytesIO(_zip({"a": b"1" * 100})))
     monkeypatch.setattr(tabular, "MAX_HELD", 150)
-    reader = tabular.BoundedZip(archive)
+    reader = _bounded(archive)
     reader.read_all(["a"])
-    with pytest.raises(tabular.MemberTooLarge):
+    with pytest.raises(HeldTooMuch):
         reader.read(zipfile.ZipInfo("a"))
     assert reader.unpacking.holding.held == 200
 
@@ -114,7 +123,7 @@ def test_a_file_kept_twice_is_charged_twice(monkeypatch):
 def test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing(opened):
     """As zipfile answers, a name the archive does not hold is a KeyError for each way of
     reading, and nothing is charged or opened."""
-    reader = tabular.BoundedZip(zipfile.ZipFile(io.BytesIO(_zip({"a": b"1"}))))
+    reader = _bounded(zipfile.ZipFile(io.BytesIO(_zip({"a": b"1"}))))
     for read in (reader.read, reader.open, lambda member: reader.read_all([member])):
         with pytest.raises(KeyError):
             read("missing.csv")
@@ -125,7 +134,7 @@ def test_held_and_streamed_are_counted_apart(monkeypatch):
     archive = zipfile.ZipFile(io.BytesIO(_zip({"a": b"1" * 100, "b": b"2" * 100})))
     monkeypatch.setattr(tabular, "MAX_HELD", 150)
     monkeypatch.setattr(tabular, "MAX_UNPACKED", 150)
-    reader = tabular.BoundedZip(archive)
+    reader = _bounded(archive)
     reader.read("a")
     with reader.open("b") as f:
         f.read()
@@ -231,7 +240,7 @@ def test_export_zip_whose_files_together_pass_the_held_limit_is_refused_unopened
     monkeypatch.setattr(tabular, "MAX_HELD", sum(i.file_size for i in _infos(data)) - 1)
     with pytest.raises(ScanError) as refused:
         QuickBooksOnlineAdapter().inspect([_upload(tmp_path, data, "export.zip")])
-    assert t("migration.err_export_archive_too_large", name="export.zip") in str(refused.value)
+    assert t("migration.err_file_too_large") in str(refused.value)
     assert opened == []
 
 
@@ -389,3 +398,62 @@ def test_every_archive_adapter_charges_what_it_reads_whatever_the_zip_claims(tmp
     assert unpacked["n"] <= charged["n"]
     if refused:
         assert (outcome, unpacked["n"]) == ("refused", 0)
+
+
+def _one_read_readers(tmp_path):
+    """Each reader that holds an upload, with the files of one upload: the archive adapters, an
+    export set of separate files and an Express backup."""
+    from celerp.importers.adapters.exports import files
+    from celerp.importers.adapters.exports.qbo import LAYOUTS
+    from celerp.importers.adapters.express.adapter import ExpressAdapter
+    from fixtures.express import build as express
+    from fixtures.qbo_export import build as qbo
+
+    from celerp.importers.adapters.odoo.book import read_odoo
+    from celerp.importers.adapters.odoo.dump import Backup
+
+    def odoo(path):
+        with Backup(path) as backup:
+            return read_odoo(backup, None)
+
+    def export_set(*paths):
+        """The set read; a file of it refused as too large refuses the read."""
+        too_large = t("migration.err_file_too_large")
+        if any(s.reason == too_large for s in files.read_set([artifact(p) for p in paths], LAYOUTS)[1]):
+            raise ScanError(too_large)
+
+    readers = {name: ([(file, data)], read) for name, (data, file, read) in _readers().items()}
+    readers["exports"] = (readers["exports"][0], export_set)
+    readers["odoo"] = (readers["odoo"][0], odoo)
+    readers["export files"] = (list(qbo.files().items()), export_set)
+    readers["express backup"] = ([("SIAMPAPER.bak", express.backup())],
+                                 lambda p: ExpressAdapter().read_tables(artifact(p)))
+    return readers
+
+
+@pytest.mark.parametrize("reader", ["exports", "express", "sage50", "odoo", "export files", "express backup"])
+def test_one_read_charges_everything_it_holds_to_one_holding(tmp_path, monkeypatch, reader):
+    """Everything one read of an upload holds (the file's bytes, every file it unpacks and every
+    row it decodes, across all the files of the upload) is charged to the read's one Holding, so
+    the read is refused once the total passes MAX_HELD, never only once one part of it does."""
+    uploads, read = _one_read_readers(tmp_path)[reader]
+    paths = []
+    for name, data in uploads:
+        paths.append(tmp_path / name)
+        paths[-1].write_bytes(data)
+    holdings: list[tabular.Holding] = []
+    init = tabular.Holding.__init__
+
+    def recording(self, held, refusal):
+        init(self, held, refusal)
+        holdings.append(self)
+
+    monkeypatch.setattr(tabular.Holding, "__init__", recording)
+    read(*paths)
+    assert len(holdings) == 1
+    total = holdings[0].held
+    monkeypatch.setattr(tabular, "MAX_HELD", total)
+    read(*paths)
+    monkeypatch.setattr(tabular, "MAX_HELD", total - 1)
+    with pytest.raises((ScanError, SourceRevisionError)):
+        read(*paths)

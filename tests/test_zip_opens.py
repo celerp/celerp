@@ -141,7 +141,7 @@ async def _refusal(way: str, data: bytes, client, monkeypatch, tmp_path) -> str:
 
     reads = {"read_table": lambda: tabular.read_table(data, "items.xlsx"),
              "read_table_at_header": lambda: tabular.read_table_at_header(data, "items.xlsx"),
-             "workbook_lines": lambda: tabular.workbook_lines(data, files.LIMITS),
+             "workbook_lines": lambda: tabular.workbook_lines(data, files.LIMITS, tabular.Holding(len(data), tabular._too_large())),
              "install_from_zip": lambda: install_from_zip(data)}
     if way in reads:
         with pytest.raises((tabular.TabularError, ModuleImportError)) as refused:
@@ -435,7 +435,7 @@ async def test_a_file_packed_with_another_method_or_a_password_is_refused_before
             path = tmp_path / "books.zip"
             path.write_bytes(data)
             try:
-                files._members("books.zip", path)
+                files._members("books.zip", path, tabular.Holding(0, ScanError("too large")))
             except ScanError as exc:
                 return str(exc)
             return None

@@ -1067,6 +1067,26 @@ def test_a_snapshot_that_would_build_more_than_memory_holds_is_refused_unparsed(
         monkeypatch.undo()
 
 
+def test_a_snapshot_is_charged_by_the_bytes_it_is_held_in_before_it_is_parsed(tmp_path, monkeypatch):
+    """The bytes a snapshot is read into are charged to the read's one Holding with what parsing
+    them builds, by the larger of the two measures: a file of one long text, with few values, is
+    refused as too large once its bytes times HELD_PER_BYTE pass MAX_HELD, before it is parsed; one
+    byte of budget more and it is parsed."""
+    from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import xero
+    artifacts = _artifacts(tmp_path, {"kind": xero.KIND, "progress": {}, "pages": {"Invoices": ["x" * 5000]}})
+    raw = artifacts[0].path.read_bytes()
+    assert sum(map(raw.count, xero.VALUE_MARKS)) * xero.HELD_PER_VALUE < len(raw) * xero.HELD_PER_BYTE
+    monkeypatch.setattr(tabular, "MAX_HELD", len(raw) * xero.HELD_PER_BYTE)
+    assert xero._load(artifacts) is not None
+    monkeypatch.setattr(tabular, "MAX_HELD", len(raw) * xero.HELD_PER_BYTE - 1)
+    _no_parse(monkeypatch)
+    with pytest.raises(SourceRevisionError) as refused:
+        xero.read_xero(artifacts)
+    assert str(refused.value) == t("migration.err_file_too_large")
+
+
 async def test_a_read_whose_stored_pages_pass_the_limit_is_refused_once_without_parsing(
         real_engine, real_client, relay, data_dir, books, monkeypatch):
     """Pages stored under a larger limit (a read begun before an upgrade) are refused at the

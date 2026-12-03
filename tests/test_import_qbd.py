@@ -213,6 +213,31 @@ def test_qbd_record_types_named_as_quickbooks_names_them(table, name):
     assert _book_module().record_type(table) == name
 
 
+def test_a_backup_is_charged_with_its_company_file_before_it_is_unpacked(tmp_path, monkeypatch):
+    """Unpacking a backup holds the backup itself: it is charged to the read's one Holding before
+    it is read, and the company file it unpacks to is charged on top of it, so a budget smaller
+    than the backup refuses it before a byte of it is unpacked, and one that holds the backup but
+    not both refuses it before the company file is opened."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.qbd import qbb
+
+    _serve(monkeypatch)
+    unpacked: list[pathlib.Path] = []
+    unpack = qbb.unpack
+    monkeypatch.setattr(qbb, "unpack", lambda backup, out: (unpacked.append(out), unpack(backup, out))[1])
+    monkeypatch.setattr(tabular, "MAX_HELD", len(SYNTHETIC_QBB) - 1)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, QBB, SYNTHETIC_QBB)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert unpacked == []
+    served = _serve(monkeypatch)
+    monkeypatch.setattr(tabular, "MAX_HELD", len(SYNTHETIC_QBB) + len(SYNTHETIC_QBW) - 1)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, QBB, SYNTHETIC_QBB)
+    assert str(refused.value) == t("migration.err_file_too_large")
+    assert len(unpacked) == 1 and served.opened == []
+
+
 def test_qbb_reads_same_book_as_qbw(tmp_path, monkeypatch):
     """A QuickBooks backup is unpacked to its company file, which openqbw reads (leniently, so a
     record it cannot decode is reported, not fatal): the same book as from the company file."""

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -69,13 +70,15 @@ def _text(name: str, data: bytes) -> str:
     raise ScanError(t("migration.err_export_unreadable", name=name))
 
 
-def _lines(name: str, data: bytes) -> list[list[str]]:
+def _lines(name: str, data: bytes, holding: tabular.Holding) -> list[list[str]]:
+    """Every line of one file of the set, charged to the set's `holding` (which holds `data`)."""
     try:
         if data[:2] == b"PK":
-            return tabular.workbook_lines(data, LIMITS)
+            return tabular.workbook_lines(data, LIMITS, holding)
         text = _text(name, data)
+        holding.hold(sys.getsizeof(text))
         first = text.split("\n", 1)[0]
-        return tabular.delimited_lines(text, "\t" if first.count("\t") > first.count(",") else ",", LIMITS)
+        return tabular.delimited_lines(text, "\t" if first.count("\t") > first.count(",") else ",", LIMITS, holding)
     except tabular.TabularError as exc:
         raise ScanError(t("migration.err_export_unreadable_because", name=name, reason=str(exc))) from exc
     except (csv.Error, SyntaxError, *CONVERSION_ERRORS) as exc:
@@ -88,24 +91,30 @@ def _is_workbook(archive: zipfile.ZipFile) -> bool:
     return "[Content_Types].xml" in archive.namelist()
 
 
-def _members(name: str, path: Path) -> list[tuple[str, bytes]]:
+def _whole(name: str, path: Path, holding: tabular.Holding) -> list[tuple[str, bytes]]:
+    """The upload itself as the one file it holds, charged to `holding` before it is read."""
+    holding.hold(path.stat().st_size)
+    return [(name, path.read_bytes())]
+
+
+def _members(name: str, path: Path, holding: tabular.Holding) -> list[tuple[str, bytes]]:
     """The files an upload holds: itself, or each file of a plain zip archive. A zip's directory
     is checked before it is read, and its files are charged to the shared unpack limits
-    (tabular.BoundedZip) before any is read, never the archive whole."""
+    (tabular.BoundedZip, keeping them on `holding`) before any is read, never the archive whole."""
     with open(path, "rb") as file:
         if file.read(2) != b"PK":
-            return [(name, path.read_bytes())]
+            return _whole(name, path, holding)
         if not tabular.zip_directory_fits(file):
             raise ScanError(t("migration.err_export_archive_too_large", name=name))
         try:
             with zipfile.ZipFile(file) as archive:
                 if _is_workbook(archive):
-                    return [(name, path.read_bytes())]
+                    return _whole(name, path, holding)
                 infos = [i for i in archive.infolist() if not i.is_dir()
                          and not i.filename.split("/")[-1].startswith(".") and "__MACOSX" not in i.filename]
                 if len(infos) > MAX_MEMBERS:
                     raise ScanError(t("migration.err_export_archive_too_large", name=name))
-                read = tabular.BoundedZip(archive).read_all(infos)
+                read = tabular.BoundedZip(archive, holding).read_all(infos)
                 return [(f"{name}: {i.filename.split('/')[-1]}", read[i.filename]) for i in infos]
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_export_archive_too_large", name=name)) from exc
@@ -141,20 +150,23 @@ class Stranger:
 
 
 def read_set(artifacts: ArtifactSet, layouts: tuple[Layout, ...]) -> tuple[list[Table], list[Stranger]]:
-    """Every file of the set matched to its layout, and the files no layout matches."""
+    """Every file of the set matched to its layout, and the files no layout matches. Everything
+    the read holds, across every file of the set, is charged to one Holding: once it passes
+    MAX_HELD, the file that crossed it and every later one are refused as too large."""
     tables: list[Table] = []
     strangers: list[Stranger] = []
+    holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
     for artifact in artifacts:
         try:
             if artifact.size_bytes > LIMITS.file_bytes:
                 raise ScanError(t("migration.err_file_too_large"))
-            members = _members(artifact.original_name, artifact.path)
+            members = _members(artifact.original_name, artifact.path, holding)
         except ScanError as exc:
             strangers.append(Stranger(artifact.original_name, str(exc)))
             continue
         for name, data in members:
             try:
-                lines = _lines(name, data)
+                lines = _lines(name, data, holding)
             except ScanError as exc:
                 strangers.append(Stranger(name, str(exc)))
                 continue

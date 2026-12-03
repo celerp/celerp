@@ -107,15 +107,17 @@ def matches(artifact: Artifact) -> bool:
 def read_qbd(artifact: Artifact, currency: str | None) -> QbdBook:
     """The company's books in `currency` ("" until one is chosen: the file names none Celerp can
     rely on), named as its file is: QuickBooks names a company file after the company. A backup
-    is unpacked to its company file first."""
+    is unpacked to its company file first. The read's one Holding is charged the backup before it
+    is unpacked and the company file before openqbw opens it."""
     path = Path(artifact.path)
+    holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
     with tempfile.TemporaryDirectory() as scratch:
         if artifact.original_name.lower().endswith(".qbb"):
+            holding.hold(path.stat().st_size)  # unpack holds the backup whole
             company = Path(scratch) / "Company.QBW"
             qbb.unpack(path, company)
             path = company
         # openqbw holds the company file's decoded pages, about the file's own size, for the read.
-        holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
         holding.hold(path.stat().st_size)
         with _refusing():
             reader = openqbw.open_book(str(path), lenient=True)

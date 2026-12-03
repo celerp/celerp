@@ -288,9 +288,11 @@ def snapshot_bytes(pages_bytes: int, pages: int) -> int:
 
 def _load(artifacts: ArtifactSet) -> dict | None:
     """The snapshot's content, or None when the file is not a Xero snapshot. A file past
-    MAX_SNAPSHOT_BYTES is refused by its size, and one that would build more values than MAX_HELD
-    holds as too large, both before it is parsed. Only the read applies these limits: detection
-    recognises a snapshot by its leading bytes (_is_snapshot)."""
+    MAX_SNAPSHOT_BYTES is refused by its size, and one whose parse would take the read past
+    MAX_HELD is refused as too large, both before it is parsed: the read's Holding starts from the
+    bytes it holds the file in and fits what parsing them builds, by the larger of the two measures
+    above. Only the read applies these limits: detection recognises a snapshot by its leading bytes
+    (_is_snapshot)."""
     artifact = single(artifacts, SNAPSHOT)
     if artifact.size_bytes > MAX_SNAPSHOT_BYTES:
         raise too_large()
@@ -298,8 +300,8 @@ def _load(artifacts: ArtifactSet) -> dict | None:
         raw = artifact.path.read_bytes()
     except OSError:
         return None
-    Holding(0, SourceRevisionError(t("migration.err_file_too_large"))).fits(
-        sum(map(raw.count, VALUE_MARKS)) * HELD_PER_VALUE)
+    Holding(len(raw), SourceRevisionError(t("migration.err_file_too_large"))).fits(
+        max(len(raw) * HELD_PER_BYTE, sum(map(raw.count, VALUE_MARKS)) * HELD_PER_VALUE) - len(raw))
     try:
         data = json.loads(raw, parse_constant=lambda c: None)
     except (ValueError, RecursionError):

@@ -36,6 +36,15 @@ def _qbo() -> tuple[tuple[str, bytes], ...]:
     return tuple(qbo.files().items())
 
 
+def _holding(content: str | bytes):
+    """One read's Holding, charged `content` as a reader charges the text or bytes it holds."""
+    import sys
+
+    from celerp.importers import tabular
+
+    return tabular.Holding(sys.getsizeof(content) if isinstance(content, str) else len(content), tabular._too_large())
+
+
 def _set(tmp_path, files) -> list:
     folder = tmp_path / "upload"
     folder.mkdir(exist_ok=True)
@@ -113,7 +122,7 @@ def test_a_workbook_listing_more_entries_than_the_server_holds_is_refused_before
     tracemalloc.start()
     try:
         with pytest.raises(tabular.TabularError) as refused:
-            tabular.workbook_lines(data, files.LIMITS)
+            tabular.workbook_lines(data, files.LIMITS, _holding(data))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -352,14 +361,14 @@ def test_what_a_delimited_file_holds_is_bounded_whatever_the_shape_of_its_lines(
     held = 24 * 1024 ** 2
     monkeypatch.setattr(tabular, "MAX_HELD", held)
     with pytest.raises(tabular.TabularError):  # loads the catalog outside the measured window
-        tabular.delimited_lines(line * (held // len(line)), ",", files.LIMITS)
+        tabular.delimited_lines(line * (held // len(line)), ",", files.LIMITS, _holding(line * (held // len(line))))
     small = line * (held // len(line) // 40)
-    assert tabular.delimited_lines(small, ",", files.LIMITS)
+    assert tabular.delimited_lines(small, ",", files.LIMITS, _holding(small))
     text = line * (held // len(line))
     tracemalloc.start()
     try:
         with pytest.raises(tabular.TabularError) as refused:
-            tabular.delimited_lines(text, ",", files.LIMITS)
+            tabular.delimited_lines(text, ",", files.LIMITS, _holding(text))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -377,10 +386,10 @@ def test_what_a_workbook_holds_is_bounded_by_what_its_rows_build(monkeypatch):
     out = io.BytesIO()
     book.save(out)
     data = out.getvalue()
-    assert len(tabular.workbook_lines(data, files.LIMITS)) == 4000
+    assert len(tabular.workbook_lines(data, files.LIMITS, _holding(data))) == 4000
     monkeypatch.setattr(tabular, "MAX_HELD", 4 * 1024 ** 2)
     with pytest.raises(tabular.TabularError) as refused:
-        tabular.workbook_lines(data, files.LIMITS)
+        tabular.workbook_lines(data, files.LIMITS, _holding(data))
     assert str(refused.value) == t("import.err_file_too_large")
 
 
@@ -393,12 +402,12 @@ def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row(
     # The refusal's message comes from the language catalog, which other tests clear; one
     # refusal first loads it, so the measured window holds only the reader's own memory.
     with pytest.raises(tabular.TabularError):
-        tabular.delimited_lines("a,b,c\r\n" * 1001, ",", limits)
+        tabular.delimited_lines("a,b,c\r\n" * 1001, ",", limits, _holding("a,b,c\r\n" * 1001))
     text = "a,b,c\r\n" * 400_000
     tracemalloc.start()
     try:
         with pytest.raises(tabular.TabularError):
-            tabular.delimited_lines(text, ",", limits)
+            tabular.delimited_lines(text, ",", limits, _holding(text))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()

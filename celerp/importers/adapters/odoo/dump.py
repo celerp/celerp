@@ -427,7 +427,8 @@ class Backup:
             if not fits:
                 raise SourceRevisionError(t(TOO_LARGE))
             self.archive = zipfile.ZipFile(path)
-            self.files = BoundedZip(self.archive)
+            self.holding = Holding(0, too_large())
+            self.files = BoundedZip(self.archive, self.holding)
         except OSError as exc:
             raise ScanError(t("migration.err_odoo_not_backup")) from exc
         except ZIP_ERRORS as exc:
@@ -467,7 +468,6 @@ class Backup:
             self.archive.close()
             raise SourceRevisionError(t(DAMAGED))
         self.modules = frozenset(modules)
-        self.holding = Holding(0, too_large())
         self.longest = 0
 
     def decodable(self, text: str) -> str:

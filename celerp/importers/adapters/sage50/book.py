@@ -89,8 +89,8 @@ class PtbBook(Book):
 
 def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
     """The dictionary and each table file the reader uses, by table name (the dictionary by its
-    file name). Every file is charged to the shared unpack limits (tabular.BoundedZip) before it
-    is opened, and to `holding` once read."""
+    file name). Every file is charged to the shared unpack limits (tabular.BoundedZip), and kept on
+    `holding`, before it is opened."""
     name = artifact.original_name
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
@@ -113,10 +113,9 @@ def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
                 found = {d: entry(d) for d in DICTIONARY}
                 if not all(found.values()):
                     raise ScanError(t("migration.err_ptb_no_dictionary", name=name))
-                reader = tabular.BoundedZip(archive)
+                reader = tabular.BoundedZip(archive, holding)
                 dictionary = reader.read_all(found.values())
                 out = {d: dictionary[info.filename] for d, info in found.items()}
-                holding.hold(sum(map(len, out.values())))
                 tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"], holding)
                 located = {}
                 for table in TABLES:
@@ -125,7 +124,6 @@ def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
                         raise ScanError(t("migration.err_ptb_page", table=table, page=0))
                     located[table] = info
                 read = reader.read_all(located.values())
-                holding.hold(sum(map(len, read.values())))
                 out.update((table, read[info.filename]) for table, info in located.items())
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_file_too_large")) from exc

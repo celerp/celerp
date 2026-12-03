@@ -13,7 +13,7 @@ import struct
 
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.express import lzw
-from celerp.importers.tabular import MemberTooLarge, Unpacking
+from celerp.importers.tabular import Holding, MemberTooLarge, Unpacking
 from ui.i18n import t
 
 MAGIC = b"111\0"
@@ -28,7 +28,7 @@ def _name(raw: bytes) -> str:
     return raw[:NAME_BYTES].split(b"\0")[0].decode("ascii", "replace")
 
 
-def walk(data: bytes) -> dict[str, bytes]:
+def walk(data: bytes, holding: Holding) -> dict[str, bytes]:
     """Every file of the backup `data`, by name in file order, each unpacked to its declared size.
     Refuses a file that is not a backup; names the entry that runs past the end of the file, has an
     unknown method, a name met before (letter case aside, as DOS reads names) or a stream that cannot
@@ -40,7 +40,7 @@ def walk(data: bytes) -> dict[str, bytes]:
         raise ScanError(t("migration.err_express_not_backup"))
     files: dict[str, bytes] = {}
     seen: set[str] = set()
-    unpacking = Unpacking()
+    unpacking = Unpacking(holding)
     while at < len(data):
         name = _name(data[at:])
         if at + ENTRY_HEAD > len(data):

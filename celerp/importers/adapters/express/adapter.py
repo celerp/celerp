@@ -33,8 +33,9 @@ def _required(names, refusal: str) -> None:
         raise ScanError(t(refusal))
 
 
-def _backup_files(artifact: Artifact) -> dict[str, bytes]:
-    files = {name.upper(): data for name, data in container.walk(artifact.path.read_bytes()).items()}
+def _backup_files(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
+    holding.hold(artifact.path.stat().st_size)
+    files = {name.upper(): data for name, data in container.walk(artifact.path.read_bytes(), holding).items()}
     _required(files, NOT_BACKUP)
     return files
 
@@ -50,16 +51,17 @@ def _folder_names(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     return names
 
 
-def _zip_files(artifact: Artifact) -> dict[str, bytes]:
+def _zip_files(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
     """The tables of a zipped company folder, every other file by name with no content. Every
-    table is charged to the shared unpack limits (tabular.BoundedZip) before any is opened."""
+    table is charged to the shared unpack limits (tabular.BoundedZip, keeping it on `holding`)
+    before any is opened."""
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
             raise ScanError(t("migration.err_file_too_large"))
         try:
             with zipfile.ZipFile(file) as archive:
                 names = _folder_names(archive)
-                read = tabular.BoundedZip(archive).read_all(i for n, i in names.items() if n.endswith(TABLE))
+                read = tabular.BoundedZip(archive, holding).read_all(i for n, i in names.items() if n.endswith(TABLE))
                 return {name: read.get(info.filename, b"") for name, info in names.items()}
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_express_member_too_large", name=exc.name)) from exc
@@ -67,15 +69,12 @@ def _zip_files(artifact: Artifact) -> dict[str, bytes]:
             raise ScanError(t(NOT_FOLDER)) from exc
 
 
-def _files(artifacts: ArtifactSet) -> dict[str, bytes]:
+def _tables(artifacts: ArtifactSet) -> tuple[express.Tables, int]:
+    """The live records of each table by its name, and how many files are not tables. The upload,
+    the files unpacked from it and the records they hold are charged to the read's one Holding."""
+    holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
     artifact = single(artifacts, NOT_BACKUP)
-    return _backup_files(artifact) if _is_backup(artifact) else _zip_files(artifact)
-
-
-def _tables(files: dict[str, bytes]) -> tuple[express.Tables, int]:
-    """The live records of each table by its name, and how many files are not tables. What the
-    records hold is charged with the files to one bound (tabular.Holding)."""
-    holding = tabular.Holding(sum(map(len, files.values())), ScanError(t("migration.err_file_too_large")))
+    files = (_backup_files if _is_backup(artifact) else _zip_files)(artifact, holding)
     tables = {name[:-len(TABLE)]: dbf.read(data, name[:-len(TABLE)], holding)
               for name, data in files.items() if name.endswith(TABLE)}
     return tables, len(files) - len(tables)
@@ -109,11 +108,11 @@ class ExpressAdapter(BookSourceAdapter):
         return True
 
     def read_tables(self, artifact: Artifact) -> express.Tables:
-        return _tables(_files([artifact]))[0]
+        return _tables([artifact])[0]
 
     def read(self, artifacts: ArtifactSet) -> Book:
         """The books, with what the files hold beyond them counted by coverage label."""
-        tables, other_files = _tables(_files(artifacts))
+        tables, other_files = _tables(artifacts)
         book = express.read_express(tables)
         book.skipped.update(express.coverage_counts(tables, book, other_files))
         return book

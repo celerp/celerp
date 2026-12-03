@@ -74,6 +74,14 @@ def _refused(call, *args) -> str:
     return str(refused.value)
 
 
+def _walk(data: bytes) -> dict[str, bytes]:
+    """The files of an Express backup, as one read with its own Holding unpacks them."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.express import container
+
+    return container.walk(data, tabular.Holding(0, ScanError(t("migration.err_file_too_large"))))
+
+
 def _nonzero(balances: dict) -> dict:
     return {k: v for k, v in balances.items() if v}
 
@@ -163,7 +171,7 @@ def test_express_container_walk_synthetic():
     from celerp.importers.adapters.express import container
 
     members = build.members()
-    found = container.walk(build.backup())
+    found = _walk(build.backup())
     assert list(found) == list(members)
     assert found == members
     assert "DB_VER.REF" in build.STORED and found["DB_VER.REF"] == b"1.94"
@@ -175,23 +183,23 @@ def test_express_container_refuses_truncated_entry():
     data = build.backup()
     offsets = dict((n, a) for a, n in build.entries(data))
     last = list(offsets)[-1]
-    assert _refused(container.walk, b"112\0" + data[4:]) == t("migration.err_express_not_backup")
+    assert _refused(_walk, b"112\0" + data[4:]) == t("migration.err_express_not_backup")
     # The last entry's payload runs past the end of the file.
-    assert _refused(container.walk, data[:-3]) == t("migration.err_express_entry", name=last)
+    assert _refused(_walk, data[:-3]) == t("migration.err_express_entry", name=last)
     # The last entry's header runs past the end of the file.
-    assert _refused(container.walk, data[:offsets[last] + 100]) == t("migration.err_express_entry", name=last)
+    assert _refused(_walk, data[:offsets[last] + 100]) == t("migration.err_express_entry", name=last)
     # ... and stops before its sizes.
-    assert _refused(container.walk, data[:offsets[last] + 60]) == t("migration.err_express_entry", name=last)
-    assert _refused(container.walk, build.set_entry(data, "GLACC.DBF", 0x5A, b"Z")) == t(
+    assert _refused(_walk, data[:offsets[last] + 60]) == t("migration.err_express_entry", name=last)
+    assert _refused(_walk, build.set_entry(data, "GLACC.DBF", 0x5A, b"Z")) == t(
         "migration.err_express_method", name="GLACC.DBF", method="Z")
     # An entry whose stream decodes short of its declared size.
     size = len(build.members()["GLACC.DBF"])
     longer = build.set_entry(data, "GLACC.DBF", 0x46, struct.pack("<I", size + 100))
-    assert _refused(container.walk, longer) == t("migration.err_express_entry", name="GLACC.DBF")
+    assert _refused(_walk, longer) == t("migration.err_express_entry", name="GLACC.DBF")
     # A damaged stream: the first code after the magic is past any the table holds.
     at = offsets["GLACC.DBF"] + build.ENTRY_HEAD + 3
     damaged = data[:at] + b"\xff\xff" + data[at + 2:]
-    assert _refused(container.walk, damaged) == t("migration.err_express_entry", name="GLACC.DBF")
+    assert _refused(_walk, damaged) == t("migration.err_express_entry", name="GLACC.DBF")
 
 
 def test_express_backup_files_differing_only_by_case_refused():
@@ -201,7 +209,7 @@ def test_express_backup_files_differing_only_by_case_refused():
     from celerp.importers.adapters.express import container
 
     data = build.backup(files={"glacc.dbf": build.members()["GLACC.DBF"]})
-    assert _refused(container.walk, data) == t("migration.err_express_entry", name="glacc.dbf")
+    assert _refused(_walk, data) == t("migration.err_express_entry", name="glacc.dbf")
 
 
 def test_express_container_files_past_the_held_limit_refused(monkeypatch):
@@ -212,7 +220,7 @@ def test_express_container_files_past_the_held_limit_refused(monkeypatch):
 
     members = build.members()
     monkeypatch.setattr(tabular, "MAX_HELD", sum(map(len, members.values())) - 1)
-    assert _refused(container.walk, build.backup()) == t("migration.err_file_too_large")
+    assert _refused(_walk, build.backup()) == t("migration.err_file_too_large")
 
 
 def test_express_records_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
@@ -329,7 +337,7 @@ def test_express_container_write_walks_back(tmp_path):
     path = tmp_path / "OUT.5"
     container.write(path, build.COMPANY_THAI, members, stamp=build.MTIME)
     data = path.read_bytes()
-    assert container.walk(data) == members
+    assert _walk(data) == members
     assert data[0x12:0x12 + 10] == build.COMPANY_THAI.encode("cp874")[:10]
     found = dict((name, at) for at, name in build.entries(data))
     assert list(found) == list(members)
@@ -506,8 +514,8 @@ def test_express_detects_one_file_only(tmp_path):
 
 
 def test_express_zip_tables_past_the_held_limit_refused(tmp_path, monkeypatch):
-    """Tables that each pass the ratio check but together unpack past the held limit are refused,
-    naming the table that crosses it."""
+    """Tables that each pass the ratio check but together unpack past the held limit are refused as
+    too large by the read's one Holding, before the table that crosses it is unpacked."""
     from celerp.importers import tabular
 
     data = build.folder_zip()
@@ -515,8 +523,7 @@ def test_express_zip_tables_past_the_held_limit_refused(tmp_path, monkeypatch):
         tables = [i for i in z.infolist() if i.filename.upper().endswith(".DBF")]
     held = sum(i.file_size for i in tables)
     monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
-    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_express_member_too_large",
-                                                                   name=tables[-1].filename)
+    assert _refused(_tables, tmp_path, data, "SIAMPAPER.zip") == t("migration.err_file_too_large")
 
 
 def test_express_zip_directory_past_the_budget_refused_unopened(tmp_path, monkeypatch):
