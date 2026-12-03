@@ -65,14 +65,37 @@ def _lines(sub: dict, currency: str) -> list[dict]:
     return lines
 
 
+def _modifiers(sub: dict) -> list[str]:
+    """What Stripe changes in what a period of ``sub`` charges beyond its lines, by name, in
+    MODIFIERS order: a discount or coupon (on the subscription or an item), tax (rates on the
+    subscription or an item, or automatic tax), a trial that is not over before the current
+    period starts, an update waiting for payment, and a subscription schedule."""
+    items = (sub.get("items") or {}).get("data") or []
+    start = min((i.get("current_period_start") for i in items if type(i.get("current_period_start")) is int),
+                default=0)
+    held = {"discount": bool(sub.get("discounts") or sub.get("discount") or any(i.get("discounts") for i in items)),
+            "tax": bool(sub.get("default_tax_rates") or (sub.get("automatic_tax") or {}).get("enabled")
+                        or any(i.get("tax_rates") for i in items)),
+            "trial": type(sub.get("trial_end")) is int and sub["trial_end"] > start,
+            "pending_update": bool(sub.get("pending_update")),
+            "stripe_schedule": bool(sub.get("schedule"))}
+    return [m for m in MODIFIERS if held[m]]
+
+
+# Every commercial modifier Stripe can apply to a subscription (_modifiers). Celerp mirrors none.
+MODIFIERS = ("discount", "tax", "trial", "pending_update", "stripe_schedule")
+
+
 def stripe_terms(sub: dict) -> dict:
     """The terms Celerp bills an imported subscription on, as Stripe holds them: its schedule
-    (the frequency fields), its currency and its lines. StripeListed when they cannot be read."""
+    (the frequency fields), its currency, its lines and the commercial modifiers Stripe applies
+    to them (_modifiers). StripeListed when they cannot be read."""
     from celerp_docs.doc_service import _stripe_currency, _stripe_refusals_listed
 
     with _stripe_refusals_listed():
         code = _stripe_currency(sub, "subscription")
-        return {"schedule": _schedule_terms(sub), "currency": code, "line_items": _lines(sub, code)}
+        return {"schedule": _schedule_terms(sub), "currency": code, "line_items": _lines(sub, code),
+                "modifiers": _modifiers(sub)}
 
 
 def priced(lines) -> list[list[float]]:
@@ -83,10 +106,13 @@ def priced(lines) -> list[list[float]]:
 
 def terms_differ(state: dict, terms: dict) -> str | None:
     """Where the agreement's terms are not Stripe's ``terms`` (stripe_terms): "schedule" (its
-    frequency fields or currency), "lines" (what a line charges), or None when they are the same."""
+    frequency fields or currency), "lines" (what a line charges), the first commercial modifier
+    Stripe applies (MODIFIERS: an agreement holds none), or None when they are the same."""
     if any(state.get(k) != v for k, v in terms["schedule"].items()) or state.get("currency") != terms["currency"]:
         return "schedule"
-    return "lines" if priced(state.get("line_items")) != priced(terms["line_items"]) else None
+    if priced(state.get("line_items")) != priced(terms["line_items"]):
+        return "lines"
+    return next(iter(terms["modifiers"]), None)
 
 
 def _ends(sub: dict, tz, today: date) -> date | None:

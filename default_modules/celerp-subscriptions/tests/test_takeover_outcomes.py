@@ -477,3 +477,83 @@ async def test_a_new_preview_or_confirm_while_a_change_is_moving_is_refused_by_n
 
     r = await _owner(co, eid, binding=binding, request_key=key, **body)
     assert r.status_code == 200 and _owner_of(await agreement_of(co, "sub_1")) == "celerp", r.text
+
+
+async def test_takeover_refuses_a_stripe_period_ending_off_the_agreements_period_start(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe moved the subscription's billing date: its current period ends on April 15 while the
+    agreement's next period starts on May 1. Taking over from May 1 would leave April 15 to 30
+    unbilled, so the preview refuses (409) naming both days, and nothing is asked of Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.subscription_period_end["sub_1"] = epoch("2026-04-15T00:00:00")
+
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_takeover_anchor_differs"
+    assert "2026-04-15" in r.text and "2026-05-01" in r.text
+    assert _asked(co) == []
+    assert _owner_of(await agreement_of(co, "sub_1")) == "stripe"
+
+
+async def test_takeover_from_the_day_stripes_period_ends_shows_and_binds_that_period(
+        stripe_company, subscriptions_running, monkeypatch):
+    """Stripe's period (March 1 to April 1) ends on the day the agreement's next period starts:
+    the preview proceeds and shows Stripe's period it was checked against."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+
+    assert shown["terms"]["period"] == {"start": "2026-03-01", "end": "2026-04-01"}
+    assert shown["first_period"]["start"] == "2026-04-01"
+
+
+@pytest.mark.parametrize(("held", "key"), [
+    ({"discounts": ["di_1"]}, "discount"),
+    ({"discount": {"id": "di_1", "coupon": {"id": "SAVE10"}}}, "discount"),
+    ({"items": "discounts"}, "discount"),
+    ({"default_tax_rates": [{"id": "txr_1"}]}, "tax"),
+    ({"automatic_tax": {"enabled": True}}, "tax"),
+    ({"items": "tax_rates"}, "tax"),
+    ({"trial_end": "2026-04-10T00:00:00"}, "trial"),
+    ({"pending_update": {"expires_at": 1}}, "pending_update"),
+    ({"schedule": "sub_sched_1"}, "stripe_schedule"),
+])
+async def test_takeover_refuses_every_commercial_modifier_stripe_applies(
+        stripe_company, subscriptions_running, monkeypatch, held, key):
+    """Stripe applies something Celerp does not mirror (a coupon, tax, a trial still running, an
+    update waiting for payment, a subscription schedule): Celerp would not charge what Stripe
+    does, so the preview refuses it by name (409) and nothing is asked of Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    sub = co.relay.objects["sub_1"]
+    if "items" in held:
+        sub["items"]["data"][0][held["items"]] = [{"id": "x_1"}]
+    elif "trial_end" in held:
+        sub["trial_end"] = epoch(held["trial_end"])
+    else:
+        sub.update(held)
+
+    r = await _owner(co, eid, dry_run=True, owner="celerp", mode="manual_due")
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == f"subscriptions.err_takeover_{key}"
+    if key == "trial":
+        assert "2026-04-10" in r.text
+    assert _asked(co) == []
+
+
+async def test_takeover_ignores_a_trial_that_ended_before_the_current_period(
+        stripe_company, subscriptions_running, monkeypatch):
+    """A trial that ended when the current period began changes nothing Celerp would bill."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    co.relay.objects["sub_1"]["trial_end"] = epoch("2026-03-01T00:00:00")
+
+    assert (await _preview(co, eid, owner="celerp", mode="manual_due"))["first_period"]["start"] == "2026-04-01"

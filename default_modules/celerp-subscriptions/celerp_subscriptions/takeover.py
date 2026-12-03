@@ -177,27 +177,41 @@ async def hand_back_refusal(session, company_id, state: dict) -> HTTPException |
 
 
 _TERMS_DIFFER = {"schedule": "subscriptions.err_takeover_schedule_differs",
-                 "lines": "subscriptions.err_takeover_terms_differ"}
+                 "lines": "subscriptions.err_takeover_terms_differ",
+                 "discount": "subscriptions.err_takeover_discount",
+                 "tax": "subscriptions.err_takeover_tax",
+                 "trial": "subscriptions.err_takeover_trial",
+                 "pending_update": "subscriptions.err_takeover_pending_update",
+                 "stripe_schedule": "subscriptions.err_takeover_stripe_schedule"}
 
 
-def _stripe_terms(state: dict, held: dict) -> dict:
+def _stripe_terms(state: dict, held: dict, tz) -> dict:
     """The terms Stripe holds for the agreement, read afresh with the relay's answer (its
-    currency and every item), as the preview shows and binds them: refused (409 naming the way
-    out) unless they are the agreement's, so Celerp never takes over billing on terms Stripe no
-    longer charges."""
+    currency, every item, its current period and the commercial modifiers it applies), as the
+    preview shows and binds them: refused (409 naming the difference and the way out) unless
+    Celerp would bill the next period at exactly what Stripe charges, from exactly the day
+    Stripe's period ends, so no day is billed twice or left unbilled."""
     from celerp_docs.doc_service import StripeListed
     from celerp_subscriptions.stripe_link import priced, stripe_terms, terms_differ
 
-    if not isinstance(held.get("items"), list):
+    if not isinstance(held.get("items"), list) or type(held.get("current_period_start")) is not int:
         raise HTTPException(status_code=502, detail=t("error.connector_sync_error", service="Stripe",
-                                                      detail="the answer holds no subscription items"))
+                                                      detail="the answer holds no subscription items or period"))
     try:
-        terms = stripe_terms({"currency": held.get("currency"), "items": {"data": held["items"], "has_more": False}})
+        terms = stripe_terms({**held, "items": {"data": held["items"], "has_more": False}})
     except StripeListed as exc:
         raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER["schedule"])) from exc
     if (differ := terms_differ(state, terms)) is not None:
-        raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER[differ]))
-    return {**terms["schedule"], "currency": terms["currency"], "lines": priced(terms["line_items"])}
+        shown = {"trial_end": _stripe_day(held["trial_end"], tz).isoformat()} if differ == "trial" else {}
+        raise HTTPException(status_code=409, detail=t(_TERMS_DIFFER[differ], **shown))
+    start, end = _stripe_day(held["current_period_start"], tz), _stripe_day(held["current_period_end"], tz)
+    schedule = Schedule.from_state(state)
+    if (celerp_start := schedule.start(billing.first_celerp_period(schedule, end))) != end:
+        raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_anchor_differs",
+                                                      stripe_end=end.isoformat(),
+                                                      celerp_start=celerp_start.isoformat()))
+    return {**terms["schedule"], "currency": terms["currency"], "lines": priced(terms["line_items"]),
+            "period": {"start": start.isoformat(), "end": end.isoformat()}}
 
 
 async def _preview(session, company_id, proj: Projection, owner: str, mode: str | None, stop_date: date | None,
@@ -329,7 +343,7 @@ async def _differs(session, company_id, proj: Projection, move: dict, held: dict
     if _stripe_day(held["current_period_end"], await company_timezone(session, company_id)) != until:
         return HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
     try:
-        terms = _stripe_terms(proj.state, held)
+        terms = _stripe_terms(proj.state, held, await company_timezone(session, company_id))
     except HTTPException as exc:
         return exc
     shown = await _preview(session, company_id, proj, CELERP, move["mode"], until, terms)
@@ -495,7 +509,7 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, generation, replay=False)
         if not cancel:
             stop = billing.ownership(proj.state).until
-        terms = _stripe_terms(proj.state, held) if cancel else None
+        terms = _stripe_terms(proj.state, held, tz) if cancel else None
         shown = await _preview(session, company_id, proj, owner, mode, stop if cancel else None, terms)
         if dry_run:
             return shown
