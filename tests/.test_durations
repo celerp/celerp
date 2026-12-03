@@ -19838,7 +19838,6 @@
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/auth/login-force]": 0.249,
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/auth/login]": 0.302,
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/auth/start-company]": 0.216,
-    "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/company-backups/start-company/read]": 0.253,
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/company-backups/start-company/restore]": 0.296,
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/migrations/start-company/scan]": 0.258,
     "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/migrations/start-company/start]": 0.276,
@@ -32543,7 +32542,6 @@
     "tests/test_weight_sold_boundary.py::test_patch_refuses_a_weight_that_contradicts_the_sell_unit[weight_unit-gram]": 0.1470434507355094,
     "tests/test_weight_sold_net_weight.py::test_an_item_the_repair_cannot_correct_is_named_and_does_not_hold_the_marker": 0.20367598510347307,
     "tests/test_weight_sold_net_weight.py::test_startup_repair_tells_the_company_once": 0.16231200681068003,
-    "tests/test_bulk_upload_limits.py::test_every_ui_page_over_the_one_limit_checks_its_sender_before_the_body": 0.08178709191270173,
     "tests/test_bulk_upload_limits.py::test_the_ui_bulk_attach_page_knows_its_sender_before_it_reads_the_upload[owner-refused]": 0.009253833908587694,
     "tests/test_bulk_upload_limits.py::test_the_ui_bulk_attach_page_knows_its_sender_before_it_reads_the_upload[viewer-viewer]": 0.00711065880022943,
     "tests/test_csv_export_formula_guard.py::test_a_protected_cell_reads_back_as_the_stored_value": 0.9445702161174268,
@@ -32552,5 +32550,8 @@
     "tests/test_legacy_cogs_takeback.py::test_placed_goods_issued_again_can_still_be_voided_or_set_back_to_draft[ending2-0.0-400.0]": 1.4892632910050452,
     "tests/test_weight_sold_net_weight.py::test_a_repair_that_finds_nothing_left_to_correct_sends_no_notice": 0.19673536252230406,
     "tests/test_weight_sold_net_weight.py::test_split_refuses_a_child_weight_that_contradicts_its_quantity": 0.2844096210319549,
-    "tests/test_weight_sold_net_weight.py::test_transform_refuses_a_child_weight_unit_that_contradicts_its_sell_unit": 0.19849081989377737
+    "tests/test_weight_sold_net_weight.py::test_transform_refuses_a_child_weight_unit_that_contradicts_its_sell_unit": 0.19849081989377737,
+    "tests/test_bulk_upload_limits.py::test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_read": 2.1900372749660164,
+    "tests/test_csv_export_formula_guard.py::test_every_stored_value_reads_back_as_it_was_stored": 0.006348094204440713,
+    "tests/test_routers/test_rate_limiting.py::test_concurrent_wrong_passwords_check_only_the_free_five[/company-backups/start-company/sign-in]": 0.30636236583814025
 }
