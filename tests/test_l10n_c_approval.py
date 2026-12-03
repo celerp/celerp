@@ -119,11 +119,15 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
         assert not [x for x in await records.rows(session, auth["company_id"]) if x.kind == "classification"]
 
 
-def test_package_path_of_a_module_that_cannot_be_found():
-    """A module name with no importable package, including one whose parent package is missing
-    (the lookup itself raises), has no folder."""
+def test_package_path_of_a_module():
+    """An importable package's folder is found; a module name with no importable package,
+    including one whose parent package is missing (the lookup itself raises), has no folder."""
+    from pathlib import Path
+
+    import celerp.compliance
     from celerp.compliance import records
 
+    assert records.package_path("celerp.compliance") == Path(celerp.compliance.__file__).parent
     assert records.package_path("celerp_l10n_no_such_module") is None
     assert records.package_path("celerp_l10n_no_such_module.compliance") is None
 
