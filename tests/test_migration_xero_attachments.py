@@ -724,6 +724,9 @@ def _timed_out(*_a, **_k):
     pytest.param(lambda: httpx.Response(500), id="500"),
     pytest.param(lambda: httpx.Response(503), id="503"),
     pytest.param(lambda: httpx.Response(401), id="401"),
+    # The relay answered but could not remove the connection at Xero: the access is still open.
+    pytest.param(lambda: httpx.Response(200, json={"status": "connected"}), id="still-open"),
+    pytest.param(lambda: httpx.Response(204), id="unconfirmed"),
     pytest.param(lambda: None, id="no-account-key"),
     pytest.param(_timed_out, id="timeout"),
 ])
@@ -733,7 +736,7 @@ async def test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does(r
     from celerp.services import migration_xero_attachments as fetching
     from celerp.services.migrations import sweep_cleanup_tasks
 
-    asked, answers = [], [answer, answer, lambda: httpx.Response(200)]
+    asked, answers = [], [answer, answer, lambda: httpx.Response(200, json={"status": "closed"})]
 
     async def request(method, path, **_kw):
         asked.append((method, path))
@@ -750,14 +753,15 @@ async def test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does(r
     assert asked == [("DELETE", "/xero-attachments/fetch-1")] * 3
 
 
-@pytest.mark.parametrize("status", [200, 204, 404])
-async def test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry(real_engine, monkeypatch, status):
+@pytest.mark.parametrize("answer", [httpx.Response(200, json={"status": "closed"}), httpx.Response(404)],
+                         ids=["closed", "unknown"])
+async def test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_retry(real_engine, monkeypatch, answer):
     from celerp.models.migration import MigrationRelayClose
     from celerp.services import cloud_entitlement
     from celerp.services import migration_xero_attachments as fetching
 
     async def request(method, path, **_kw):
-        return httpx.Response(status)
+        return answer
 
     monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
     await fetching.close_at_relay("fetch-1")

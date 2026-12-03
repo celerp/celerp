@@ -122,13 +122,21 @@ async def _cloud(method: str, path: str, **kw) -> dict:
 
 
 async def closed_at_relay(cloud_id: str) -> bool:
-    """Ask the relay to close a Xero access; whether it confirmed (2xx), or no longer knows
-    the fetch (404). No answer, no stored account key, or any other answer is not a close."""
+    """Ask the relay to close a Xero access; whether it confirmed the access closed (a 2xx
+    whose fetch shows "closed"), or no longer knows the fetch (404). No answer, no stored
+    account key, a fetch still shown open, or any other answer is not a close."""
     try:
         answer = await cloud_entitlement.authenticated_request("DELETE", f"/xero-attachments/{cloud_id}")
     except (httpx.HTTPError, TimeoutError):
         return False
-    return answer is not None and (answer.is_success or answer.status_code == 404)
+    if answer is None:
+        return False
+    if answer.status_code == 404:
+        return True
+    try:
+        return answer.is_success and answer.json().get("status") == "closed"
+    except (ValueError, AttributeError):
+        return False
 
 
 async def close_at_relay(cloud_id: str | None) -> None:
