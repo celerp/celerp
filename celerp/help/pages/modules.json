@@ -6,7 +6,7 @@
   "routes": ["/modules"],
   "permission": "manage_company_settings",
   "order": 8,
-  "checked": "f93631b114356c5a23bff3335a5a28ae7153248361b33d8d6c595f5a344bd7da",
+  "checked": "4ee6932c284ab77ac91c6dbd3a12f1c5b3dca565b89d4b2b4e2dcfaa177ede95",
   "steps": [
     {
       "text": "{title} lists the modules this company can use. Turn one on to add its screens to the side menu, or off to hide them; turning a module off keeps its records.",
@@ -17,6 +17,12 @@
     {
       "text": "{market} lists more modules to add. {community} lists modules others have shared and explains how to write your own on the same public API.",
       "labels": {"market": "modules.tab_marketplace", "community": "modules.tab_community"},
+      "image": null,
+      "capture": {"route": "/modules", "selector": "main", "actions": []}
+    },
+    {
+      "text": "When the marketplace lists a newer version of a module, its version column reads Update available with the release notes; nothing installs from the notice. A module that a tax authority obligation names can't be turned off while that obligation is in force or starts later, and the page names the obligation beside the button.",
+      "labels": {},
       "image": null,
       "capture": {"route": "/modules", "selector": "main", "actions": []}
     },

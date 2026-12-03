@@ -6,7 +6,7 @@
   "routes": ["/contacts/customers", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 1,
-  "checked": "aff28b2c00db9790edb0beb4442ef4c8c830812393ce2dee29187720f5dfc717",
+  "checked": "f116191bfb2c701e7998ca5860e9eb2bf64a6a5fc6560448b48d10268aa4740d",
   "steps": [
     {
       "text": "Open {cust} from the sidebar to see the customer list.",
@@ -15,8 +15,8 @@
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": []}
     },
     {
-      "text": "Click {new} to create a blank customer. Its detail page opens so you can fill in addresses, people and other fields.",
-      "labels": {"new": "contacts.new_customer"},
+      "text": "Click {new} to create a blank customer. Its detail page opens so you can fill in addresses, people and other fields. {taxes} keeps the customer's tax numbers, each from the date it applies.",
+      "labels": {"new": "contacts.new_customer", "taxes": "contacts.tax_ids_title"},
       "image": null,
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": []}
     },

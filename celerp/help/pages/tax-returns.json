@@ -1,0 +1,43 @@
+{
+  "id": "core.tax-returns",
+  "title": "Prepare and file tax returns",
+  "summary": "Prepare and file the tax returns your compliance module gives, period by period.",
+  "keywords": ["tax return", "vat return", "gst return", "file return", "tax period", "amend return", "export return"],
+  "routes": ["/reports/tax-returns", "/reports/tax-returns/{rtype}/{period}", "/reports/tax-returns/{rtype}/{period}/export"],
+  "permission": "manage_accounting",
+  "order": 12,
+  "checked": "55ffe84c4fdba54e74ae157a11126ec1b616965f7bd5027722d3415946e6dd26",
+  "steps": [
+    {
+      "text": "Open {reports} and choose {title}. {summary}",
+      "labels": {"reports": "page.reports", "title": "page.tax_returns", "summary": "tax_return.summary"},
+      "image": null,
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": []}
+    },
+    {
+      "text": "Open a period and click {prepare}: the period's issued documents are summed into the return's boxes and the figures are recorded. Click a box to see the lines behind it.",
+      "labels": {"prepare": "tax_return.btn_prepare"},
+      "image": null,
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": []}
+    },
+    {
+      "text": "{unclassified} lists lines that carry tax with no tax code. Tick them, then {classify} them with a code or {exclude} them with a reason. {unmark} undoes either until the return is filed. The documents themselves are not changed.",
+      "labels": {"unclassified": "tax_return.unclassified_title", "classify": "tax_return.btn_classify", "exclude": "tax_return.btn_exclude", "unmark": "tax_return.btn_unmark"},
+      "image": null,
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": []}
+    },
+    {
+      "text": "Once the period has ended, click {file} to record the figures as submitted. The books lock through the period end, and filing cannot be undone. To correct a filed return, click {prepare} after the change, then {amend} with the reason; the filed figures stay on record.",
+      "labels": {"file": "tax_return.btn_file", "prepare": "tax_return.btn_prepare", "amend": "tax_return.btn_amend"},
+      "image": null,
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": []}
+    },
+    {
+      "text": "{export} downloads the return in the file format your compliance module writes for the tax authority.",
+      "labels": {"export": "btn.export"},
+      "image": null,
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": []}
+    }
+  ],
+  "related": ["core.settings-tax-compliance", "core.settings-withholding-corrections"]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "core.settings-withholding-corrections",
+  "title": "Correct withholding on older bills",
+  "summary": "Correct bills from before tax codes that counted withheld tax as less input tax.",
+  "keywords": ["withholding", "withheld tax", "input tax", "bill correction", "tax upgrade"],
+  "routes": ["/settings/taxes/withholding-corrections"],
+  "permission": "manage_accounting",
+  "order": 14,
+  "checked": "f4c5a8a9f2790da0aa3e92861bf286dd742751a4bd180acd21d3cb0a06f6b732",
+  "steps": [
+    {
+      "text": "{title} lists bills from before tax codes that counted withheld tax as less input tax. The dashboard links here while any bills are waiting.",
+      "labels": {"title": "page.withholding_corrections"},
+      "image": null,
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": []}
+    },
+    {
+      "text": "Tick the bills, choose a date in an open period and click {post}. Each correction moves the withheld tax out of input tax into withheld tax payable, and the bill moves to {done}.",
+      "labels": {"post": "tax.corrections_post", "done": "tax.corrections_done"},
+      "image": null,
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": []}
+    },
+    {
+      "text": "To reverse a correction, tick the bill under {done} and click {undo}. The bill goes back on the list.",
+      "labels": {"done": "tax.corrections_done", "undo": "btn.undo"},
+      "image": null,
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": []}
+    }
+  ],
+  "related": ["core.tax-returns"]
+}
