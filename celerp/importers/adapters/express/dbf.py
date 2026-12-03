@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.exports.files import money
+from celerp.importers.tabular import Holding
 from ui.i18n import t
 
 VERSIONS = (0x30, 0x03)
@@ -82,12 +83,12 @@ def _double(number: float, where: str) -> Decimal:
     return money(format(Decimal(repr(number)), "f"), where)
 
 
-def read(data: bytes, table: str) -> list[dict]:
+def read(data: bytes, table: str, holding: Holding) -> list[dict]:
     """The live records of the DBF `data`, each a dict of field name to value: C a string, N a
     Decimal (None when blank), D a date (None when blank or all zero), L True, False or None, B a
     Decimal read from the double's shortest decimal text. Refuses a file whose size its header
     does not account for, a field of another type, and names the record (counted from 1 in the
-    file) and field of a value that cannot be read."""
+    file) and field of a value that cannot be read. Each record read is charged to `holding`."""
     if len(data) < HEAD or data[0] not in VERSIONS:
         raise ScanError(t("migration.err_express_dbf_length", table=table))
     count, header_len, record_len = struct.unpack_from("<IHH", data, 4)
@@ -109,6 +110,7 @@ def read(data: bytes, table: str) -> list[dict]:
             except ValueError as exc:
                 key = "migration.err_express_dbf_date" if kind == "D" else "migration.err_express_dbf_text"
                 raise ScanError(t(key, table=table, record=n + 1, field=name)) from exc
+        holding.charge(row)
         rows.append(row)
     return rows
 

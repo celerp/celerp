@@ -24,6 +24,7 @@ from decimal import Decimal
 
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.sage50 import btrieve
+from celerp.importers.tabular import Holding
 from ui.i18n import t
 
 FILE_DDF, FIELD_DDF = "FILE.DDF", "FIELD.DDF"
@@ -71,15 +72,16 @@ def _name(raw: bytes) -> str:
     return raw.decode("cp1252", errors="replace").rstrip(" \0")
 
 
-def dictionary(file_ddf: bytes, field_ddf: bytes) -> dict[str, Table]:
-    """Table name -> its file and fields, from the two dictionary files."""
+def dictionary(file_ddf: bytes, field_ddf: bytes, holding: Holding) -> dict[str, Table]:
+    """Table name -> its file and fields, from the two dictionary files, their records charged to
+    `holding`."""
     files: dict[int, Table] = {}
-    for raw in btrieve.records(file_ddf, FILE_DDF):
+    for raw in btrieve.records(file_ddf, FILE_DDF, holding):
         if len(raw) < FILE_RECORD.size:
             raise ScanError(t("migration.err_ptb_page", table=FILE_DDF, page=0))
         ident, name, location, _ = FILE_RECORD.unpack_from(raw)
         files[ident] = Table(_name(name), _name(location).replace("\\", "/").split("/")[-1])
-    for raw in btrieve.records(field_ddf, FIELD_DDF):
+    for raw in btrieve.records(field_ddf, FIELD_DDF, holding):
         if len(raw) < FIELD_RECORD.size:
             raise ScanError(t("migration.err_ptb_page", table=FIELD_DDF, page=0))
         _, owner, name, kind, offset, size, dec, _ = FIELD_RECORD.unpack_from(raw)

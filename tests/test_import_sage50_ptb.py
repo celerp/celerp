@@ -63,6 +63,21 @@ def _book(tmp_path, tables=None, **kwargs):
     return _read(tmp_path, build.ptb(tables, **kwargs))
 
 
+def test_ptb_records_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
+    """The files fit the held limit, but the records read from them hold more: the read is charged
+    by what it builds and refused as too large."""
+    import io
+    import zipfile
+
+    from celerp.importers import tabular
+
+    data = build.ptb()
+    monkeypatch.setattr(tabular, "MAX_HELD", sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()) + 1)
+    with pytest.raises(ScanError) as refused:
+        _read(tmp_path, data)
+    assert str(refused.value) == t("migration.err_file_too_large")
+
+
 @pytest.mark.parametrize("used", [0, -1])  # the dictionary's first file, and the last table file
 def test_ptb_files_of_one_name_in_two_folders_refused_by_that_name(tmp_path, used):
     """The reader finds each file it uses by its name, letter case aside, without its folder: a
@@ -264,7 +279,7 @@ def test_ddf_short_dictionary_record_and_field_past_the_record_refused():
     for files, fields, table in ((build.dat(short_file), dictionary["FIELD.DDF"], "FILE.DDF"),
                                  (dictionary["FILE.DDF"], build.dat(short_field), "FIELD.DDF")):
         with pytest.raises(ScanError) as err:
-            ddf.dictionary(files, fields)
+            ddf.dictionary(files, fields, _holding())
         assert str(err.value) == t("migration.err_ptb_page", table=table, page=0)
     table = ddf.Table("Notes", "NOTES.DAT", [ddf.Field("Memo", build.STRING, 4, 8, 0)])
     with pytest.raises(ScanError) as err:
@@ -449,10 +464,16 @@ def test_ptb_beginning_balance_posts_nothing_and_what_pays_it_relieves_the_custo
 
 # ── The Btrieve pages ─────────────────────────────────────────────────────────
 
+def _holding():
+    from celerp.importers import tabular
+
+    return tabular.Holding(0, AssertionError("held past MAX_HELD"))
+
+
 def _records(data: bytes, name: str) -> list[bytes]:
     from celerp.importers.adapters.sage50 import btrieve
 
-    return btrieve.records(data, name)
+    return btrieve.records(data, name, _holding())
 
 
 def test_ptb_owner_key_xor_pages(tmp_path):

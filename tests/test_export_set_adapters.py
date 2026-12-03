@@ -337,6 +337,51 @@ def test_a_cell_longer_than_the_reader_takes_names_its_file_as_unreadable(tmp_pa
     assert strangers[0].reason.startswith("Chart.csv could not be read")
 
 
+@pytest.mark.parametrize("line", ["," * 255 + "\n", "ab," * 40 + "ab\n", "2024-01-31,Sales,INV-0001,1000.00\n"],
+                         ids=["empty cells", "two-letter cells", "ledger lines"])
+def test_what_a_delimited_file_holds_is_bounded_whatever_the_shape_of_its_lines(monkeypatch, line):
+    """The row and cell bounds count filled width; a line of empty or short cells holds many
+    times its bytes. The read is charged by what it builds and refused past MAX_HELD."""
+    import tracemalloc
+
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import files
+
+    held = 24 * 1024 ** 2
+    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    with pytest.raises(tabular.TabularError):  # loads the catalog outside the measured window
+        tabular.delimited_lines(line * (held // len(line)), ",", files.LIMITS)
+    small = line * (held // len(line) // 40)
+    assert tabular.delimited_lines(small, ",", files.LIMITS)
+    text = line * (held // len(line))
+    tracemalloc.start()
+    try:
+        with pytest.raises(tabular.TabularError) as refused:
+            tabular.delimited_lines(text, ",", files.LIMITS)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert str(refused.value) == t("import.err_file_too_large")
+    assert peak <= held * 1.1, f"{peak / 2 ** 20:.1f} MiB peak"
+
+
+def test_what_a_workbook_holds_is_bounded_by_what_its_rows_build(monkeypatch):
+    from celerp.importers import tabular
+    from celerp.importers.adapters.exports import files
+
+    book = openpyxl.Workbook()
+    for _ in range(4000):
+        book.active.append(["ab"] * 60)
+    out = io.BytesIO()
+    book.save(out)
+    data = out.getvalue()
+    assert len(tabular.workbook_lines(data, files.LIMITS)) == 4000
+    monkeypatch.setattr(tabular, "MAX_HELD", 4 * 1024 ** 2)
+    with pytest.raises(tabular.TabularError) as refused:
+        tabular.workbook_lines(data, files.LIMITS)
+    assert str(refused.value) == t("import.err_file_too_large")
+
+
 def test_a_delimited_file_is_refused_at_its_row_bound_without_holding_every_row():
     import tracemalloc
 

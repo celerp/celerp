@@ -22,8 +22,10 @@ file with an owner key has every page but the FCR and PAT pages XORed with key[o
 from __future__ import annotations
 
 import struct
+import sys
 
 from celerp.importers.adapters.base import ScanError
+from celerp.importers.tabular import Holding
 from ui.i18n import t
 
 FCR_PAGES = (0, 1)
@@ -173,7 +175,7 @@ class _File:
             raise self.fault(logical)
         return bytes(out)
 
-    def records(self) -> list[bytes]:
+    def records(self, holding: Holding) -> list[bytes]:
         out: list[bytes] = []
         per_page = (self.size - PAGE_HEAD) // self.physical
         for logical in sorted(n for n, (_, kind) in self.pages.items() if kind == DATA):
@@ -190,6 +192,7 @@ class _File:
                     out.append(self._compressed(v_page, index))
                 else:
                     out.append(slot[PLAIN_SLOT:])
+                holding.hold(sys.getsizeof(out[-1]) + 8)  # the record and its place in the list
                 if len(out) > self.count:
                     raise self.fault(logical)
         if len(out) != self.count:
@@ -197,7 +200,7 @@ class _File:
         return out
 
 
-def records(data: bytes, table: str) -> list[bytes]:
+def records(data: bytes, table: str, holding: Holding) -> list[bytes]:
     """Every record of the Btrieve file `data`, each its logical record length, in page and slot
-    order. `table` names the table in a refusal."""
-    return _File(data, table).records()
+    order, each charged to `holding` as it is read. `table` names the table in a refusal."""
+    return _File(data, table).records(holding)

@@ -86,10 +86,10 @@ class PtbBook(Book):
 
 # ── The zip ──────────────────────────────────────────────────────────────────
 
-def _members(artifact: Artifact) -> dict[str, bytes]:
+def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
     """The dictionary and each table file the reader uses, by table name (the dictionary by its
     file name). Every file is charged to the shared unpack limits (tabular.BoundedZip) before it
-    is opened."""
+    is opened, and to `holding` once read."""
     name = artifact.original_name
     with open(artifact.path, "rb") as file:
         if not tabular.zip_directory_fits(file):
@@ -115,7 +115,8 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
                 reader = tabular.BoundedZip(archive)
                 dictionary = reader.read_all(found.values())
                 out = {d: dictionary[info.filename] for d, info in found.items()}
-                tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"])
+                holding.hold(sum(map(len, out.values())))
+                tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"], holding)
                 located = {}
                 for table in TABLES:
                     info = entry(tables[table].location.upper()) if table in tables else None
@@ -123,6 +124,7 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
                         raise ScanError(t("migration.err_ptb_page", table=table, page=0))
                     located[table] = info
                 read = reader.read_all(located.values())
+                holding.hold(sum(map(len, read.values())))
                 out.update((table, read[info.filename]) for table, info in located.items())
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_file_too_large")) from exc
@@ -138,9 +140,10 @@ def _members(artifact: Artifact) -> dict[str, bytes]:
 # ── The books ────────────────────────────────────────────────────────────────
 
 class _Reader:
-    def __init__(self, members: dict, base: str) -> None:
+    def __init__(self, members: dict, base: str, holding: tabular.Holding) -> None:
         self.dictionary: dict[str, ddf.Table] = members.pop("tables")
         self.members = members
+        self.holding = holding
         self.book = PtbBook(SOURCE_SYSTEM, base=base)
         self.codes: dict[int, str] = {}                  # GLAcntNumber -> AccountID
         self.people: dict[bool, dict[int, str]] = {}      # sales side -> RecordNumber -> contact
@@ -150,10 +153,14 @@ class _Reader:
 
     def rows(self, name: str) -> list[dict]:
         table = self.dictionary[name]
-        records = btrieve.records(self.members[name], name)
+        records = btrieve.records(self.members[name], name, self.holding)
         for f in table.unknown:
             self.book.unread[UNREAD.format(name, f.name, f.type)] = len(records)
-        return [ddf.values(table, raw, n) for n, raw in enumerate(records, start=1)]
+        rows = []
+        for n, raw in enumerate(records, start=1):
+            rows.append(ddf.values(table, raw, n))
+            self.holding.charge(rows[-1])
+        return rows
 
     def read_lists(self) -> None:
         book = self.book
@@ -345,7 +352,8 @@ class _Reader:
 
 def read_ptb(artifact: Artifact, currency: str | None) -> PtbBook:
     """The backup's books in `currency` ("" until one is chosen: the backup names none)."""
-    reader = _Reader(_members(artifact), currency or "")
+    holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
+    reader = _Reader(_members(artifact, holding), currency or "", holding)
     book = reader.book
     reader.read_lists()
     reader.read_balances()

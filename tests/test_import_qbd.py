@@ -91,6 +91,15 @@ def _refusal(tmp_path, monkeypatch, tables: dict) -> str:
     return str(refused.value)
 
 
+
+def test_rows_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
+    """The rows openqbw builds are charged as each table is read, and the read is refused as too
+    large once they hold more than the held limit."""
+    from celerp.importers import tabular
+
+    monkeypatch.setattr(tabular, "MAX_HELD", 1)
+    assert _refusal(tmp_path, monkeypatch, company_rows()) == t("migration.err_file_too_large")
+
 def _coverage(tmp_path, source: pathlib.Path = QBW, data: bytes | None = None) -> dict:
     manifest = _adapter().build_manifest([_copy(tmp_path, source, data)], USD)
     return {r.source_type: r for r in manifest.coverage}

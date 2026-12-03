@@ -23,6 +23,7 @@ from pathlib import Path
 
 import openqbw
 
+from celerp.importers import tabular
 from celerp.importers.adapters.base import Artifact, ScanError
 from celerp.importers.adapters.exports.adapter import DAMAGED
 from celerp.importers.adapters.exports.book import ZERO, Account, Book, Contact, GLJournal, GLLine, Item
@@ -173,6 +174,9 @@ def _superseded(lines: list[tuple[str, dict]]) -> set[tuple[int, int]]:
 class _Reader:
     def __init__(self, reader, company: str, currency: str) -> None:
         self.reader = reader
+        # openqbw builds each table's rows whole, so they are charged as each table is read: the
+        # read is refused before the next table once they hold more than MAX_HELD.
+        self.holding = tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
         with _refusing():
             self.tables, unread = reader.tables, len(reader.unresolved_pages)
         self.book = QbdBook(SOURCE_SYSTEM, company_name=company, base=currency, unread_pages=unread)
@@ -188,6 +192,8 @@ class _Reader:
             warnings.simplefilter("ignore", openqbw.OpenQBWWarning)
             with _refusing():
                 report = self.reader.rows(table)
+        for row in report.items:
+            self.holding.charge(row)
         if report.rejected:
             self.book.rejected[table] = len(report.rejected)
         # QuickBooks deletes only a record nothing posts to, and keeps its row (with no name, and an

@@ -19,6 +19,7 @@ import lzma
 import math
 import posixpath
 import re
+import sys
 import unicodedata
 import zipfile
 import zlib
@@ -140,6 +141,32 @@ class Unpacking:
             over = self.streamed > MAX_UNPACKED
         if over:
             raise MemberTooLarge(name)
+
+
+_SHARED = frozenset(map(id, (None, True, False, "")))  # values Python holds once, however often read
+
+
+class Holding:
+    """What one read of an upload holds in memory, charged by what it builds as it builds it: each
+    row read (a list or tuple of values, or a dict of them) costs its container and each value it
+    holds, and each record of a file read whole its own bytes. Raises `refusal` once the read holds more than MAX_HELD, whatever the shape of the input:
+    a row of many empty or short values holds many times its bytes. Every reader that turns an
+    imported file into rows charges them here, and starts from the bytes it holds the file in."""
+
+    def __init__(self, held: int, refusal: Exception) -> None:
+        self.held = held
+        self.refusal = refusal
+
+    def hold(self, size: int) -> None:
+        """Charges `size` bytes more held."""
+        self.held += size
+        if self.held > MAX_HELD:
+            raise self.refusal
+
+    def charge(self, row: Collection) -> None:
+        """Charges one row read: its container and each value it holds."""
+        values = row.values() if isinstance(row, Mapping) else row
+        self.hold(sys.getsizeof(row) + sum(sys.getsizeof(v) for v in values if id(v) not in _SHARED))
 
 
 class DuplicateMember(zipfile.BadZipFile):
@@ -809,7 +836,16 @@ def _csv_lines(text: str, delimiter: str = ",") -> list[list[str]]:
     """Every line of CSV text as cells, BOM stripped."""
     if text.startswith("\ufeff"):
         text = text[1:]
-    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    lines, holding = [], Holding(sys.getsizeof(text), _too_large())
+    for line in csv.reader(io.StringIO(text), delimiter=delimiter):
+        holding.charge(line)
+        lines.append(line)
+    return lines
+
+
+def _too_large() -> TabularError:
+    """The refusal of a table that would hold more than MAX_HELD once read."""
+    return TabularError(catalog_refusal("import.err_file_too_large"))
 
 
 def _text_lines(text: str) -> Iterator[str]:
@@ -829,8 +865,10 @@ def delimited_lines(text: str, delimiter: str, limits: Limits) -> list[list[str]
         text = text[1:]
     lines: list[list[str]] = []
     width = 0
+    holding = Holding(sys.getsizeof(text), _too_large())
     for line in csv.reader(_text_lines(text), delimiter=delimiter):
         width = max(width, _filled_width(line))
+        holding.charge(line)
         lines.append(line)
         _enforce_bounds(width, len(lines), limits)
     return lines
@@ -996,6 +1034,7 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
         worksheet.reset_dimensions()
         lines: list[list[str]] = []
         width = 0
+        holding = Holding(len(data), _too_large())
         for cells in worksheet.iter_rows():
             values: list[str] = []
             for cell in cells:
@@ -1016,6 +1055,7 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
             # so a ragged row wider than the header counts in full.
             width = max(width, _filled_width(values))
             _enforce_bounds(width, len(lines), bounds)
+            holding.charge(values)
             lines.append(values)
         return lines
     finally:

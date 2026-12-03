@@ -73,8 +73,10 @@ def _files(artifacts: ArtifactSet) -> dict[str, bytes]:
 
 
 def _tables(files: dict[str, bytes]) -> tuple[express.Tables, int]:
-    """The live records of each table by its name, and how many files are not tables."""
-    tables = {name[:-len(TABLE)]: dbf.read(data, name[:-len(TABLE)])
+    """The live records of each table by its name, and how many files are not tables. What the
+    records hold is charged with the files to one bound (tabular.Holding)."""
+    holding = tabular.Holding(sum(map(len, files.values())), ScanError(t("migration.err_file_too_large")))
+    tables = {name[:-len(TABLE)]: dbf.read(data, name[:-len(TABLE)], holding)
               for name, data in files.items() if name.endswith(TABLE)}
     return tables, len(files) - len(tables)
 

@@ -101,9 +101,10 @@ def _dbf(*specs: str, records: list[dict], deleted: set[int] = frozenset(), name
 
 
 def _read_dbf(data: bytes, table: str = "TEST") -> list[dict]:
+    from celerp.importers import tabular
     from celerp.importers.adapters.express import dbf
 
-    return dbf.read(data, table)
+    return dbf.read(data, table, tabular.Holding(0, AssertionError("held past MAX_HELD")))
 
 
 # ── LZW (Unix compress) ───────────────────────────────────────────────────────
@@ -214,6 +215,15 @@ def test_express_container_files_past_the_held_limit_refused(monkeypatch):
     assert _refused(container.walk, build.backup()) == t("migration.err_file_too_large")
 
 
+def test_express_records_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
+    """The files fit the held limit, but the records read from them hold more: the read is charged
+    by what it builds and refused as too large."""
+    from celerp.importers import tabular
+
+    monkeypatch.setattr(tabular, "MAX_HELD", sum(map(len, build.members().values())) + 1)
+    assert _refused(_tables, tmp_path, build.backup()) == t("migration.err_file_too_large")
+
+
 # ── DBF tables ────────────────────────────────────────────────────────────────
 
 def test_dbf_reads_types_cnd_lb_cp874():
@@ -286,7 +296,7 @@ def test_dbf_write_reads_back_and_refuses_what_it_cannot_hold(tmp_path):
     ]
     path = tmp_path / "TEST.DBF"
     dbf.write(path, fields, rows, updated=date(2026, 1, 31))
-    assert dbf.read(path.read_bytes(), "TEST") == rows
+    assert _read_dbf(path.read_bytes()) == rows
 
     bad = {
         "NAME": ("中", "cp874"), "QTY": (Decimal("12345678.90"), "wide"), "DAY": (date(2400, 1, 1), "2399"),
