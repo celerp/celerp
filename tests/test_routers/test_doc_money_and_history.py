@@ -64,44 +64,58 @@ class TestListTotalsRound:
 
 @pytest.mark.asyncio
 async def test_patch_doc_rounds_money_in_ledger_and_projection(client, session):
-    """A discount save sends raw JS floats; the patch endpoint must round them so neither the
-    immutable event record nor the projection carries a float tail."""
+    """A discount save sends the inputs (the discount editor never sends totals); the figures
+    worked out from them carry no float tail in the immutable event record or the projection,
+    and a typed figure finer than the currency is refused by name, never rounded."""
     token = await _register(client)
     eid = (await client.post("/docs", headers=_h(token), json={
         "doc_type": "invoice",
         "contact_id": "contact:1",
-        "line_items": [{"name": "A", "quantity": 1, "unit_price": 5000, "line_total": 5000}],
-        "subtotal": 5000, "tax": 350, "total": 5350,
+        "line_items": [{"name": "A", "quantity": 3, "unit_price": 1666.67, "line_total": 5000.01}],
+        "doc_taxes": [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}],
         "currency": "USD",
     })).json()["id"]
 
-    # Simulate the browser: unrounded tax/total floats and a $500 header discount.
-    fields_changed = {
-        "discount": {"old": 0, "new": 500},
-        "discount_type": {"old": "flat", "new": "flat"},
-        "discount_amount": {"old": 0.0, "new": 500.0},
-        "subtotal": {"old": 5000.0, "new": 5000.0},
-        "tax": {"old": 350.0, "new": 315.00000000000006},
-        "total": {"old": 5350.0, "new": 4815.00000000000006},
-    }
-    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": fields_changed})
-    assert r.status_code == 200
+    tail = {"tax": {"old": 350.0, "new": 315.00000000000006}}
+    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": tail})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
 
-    # Projection: stored values are clean.
+    fields_changed = {"discount": {"old": 0, "new": 500.01}, "discount_type": {"old": "flat", "new": "flat"}}
+    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": fields_changed})
+    assert r.status_code == 200, r.text
+
+    # Projection: 4500.00 after the discount, 7% VAT 315.00, total 4815.00, with no tail.
     doc = (await client.get(f"/docs/{eid}", headers=_h(token))).json()
-    assert doc["tax"] == 315.0, doc
-    assert doc["total"] == 4815.0, doc
+    assert (doc["subtotal"], doc["tax"], doc["total"]) == (5000.01, 315.0, 4815.0), doc
     assert "0000000" not in repr(doc["tax"]) and "0000000" not in repr(doc["total"])
 
     # Event record: the immutable ledger entry is clean too (auditors never see the tail).
     rows = (await session.execute(
         select(LedgerEntry).where(LedgerEntry.entity_id == eid, LedgerEntry.event_type == "doc.updated")
     )).scalars().all()
-    assert rows, "expected a doc.updated ledger entry"
+    assert len(rows) == 1, "the refused edit records nothing"
     fc = rows[-1].data["fields_changed"]
     assert fc["tax"]["new"] == 315.0
     assert fc["total"]["new"] == 4815.0
     assert "0000000" not in repr(fc["tax"]["new"])
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_no_lines_keeps_the_total_typed(client):
+    """A draft created with a total and no lines keeps the total an edit types, never one
+    worked out from lines it does not have; a total finer than its currency is refused."""
+    token = await _register(client)
+    eid = (await client.post("/docs", headers=_h(token), json={
+        "doc_type": "bill", "contact_id": "contact:1", "total": 250, "currency": "USD",
+    })).json()["id"]
+    r = await client.patch(f"/docs/{eid}", headers=_h(token),
+                           json={"fields_changed": {"total": {"old": 250, "new": 300}}})
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
+    r = await client.patch(f"/docs/{eid}", headers=_h(token),
+                           json={"fields_changed": {"total": {"old": 300, "new": 300.005}}})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
 
 
 # ── Issue 2: semantic history for header-discount edits ───────────────────────

@@ -749,13 +749,15 @@ async def test_amount_outstanding_after_patch_line_items(client, session):
     token = await _register(client)
     doc_id = await _create_invoice(client, token, subtotal=100, tax=0, total=100)
 
-    # Patch total upward (simulates adding a line item via the standard fields_changed format)
+    # Patch the line upward: the total is worked out from it.
+    lines = [{"name": "A", "quantity": 1, "unit_price": 300, "line_total": 300}]
     r = await client.patch(
         f"/docs/{doc_id}",
         headers=_h(token),
-        json={"fields_changed": {"total": {"old": 100, "new": 300}, "subtotal": {"old": 100, "new": 300}}},
+        json={"fields_changed": {"line_items": {"new": lines}},
+              "expected_version": await doc_version(client, _h(token), doc_id)},
     )
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
 
     r = await client.get(f"/docs/{doc_id}", headers=_h(token))
     state = r.json()
