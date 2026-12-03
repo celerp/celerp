@@ -1309,14 +1309,14 @@ async def test_merge_sums_weight(client):
     token = await _token(client)
     h = {"Authorization": f"Bearer {token}"}
     ra = await client.post("/items", json={
-        "status": "available", "sku": "WGT-MERGE-A", "name": "Stone A", "quantity": 2, "sell_by": "gram",
+        "status": "available", "sku": "WGT-MERGE-A", "name": "Stone A", "quantity": 2, "sell_by": "piece",
         "weight": 3.0, "weight_unit": "gram",
     }, headers=h)
     assert ra.status_code == 200
     id_a = ra.json()["id"]
 
     rb = await client.post("/items", json={
-        "status": "available", "sku": "WGT-MERGE-B", "name": "Stone B", "quantity": 3, "sell_by": "gram",
+        "status": "available", "sku": "WGT-MERGE-B", "name": "Stone B", "quantity": 3, "sell_by": "piece",
         "weight": 2.0, "weight_unit": "gram",
     }, headers=h)
     assert rb.status_code == 200
@@ -1489,7 +1489,7 @@ async def test_split_mother_weight_computed_server_side(client):
     h = {"Authorization": f"Bearer {token}"}
     r = await client.post("/items", json={
         "status": "available", "sku": "MW-CS-001", "name": "Gem", "quantity": 10.0,
-        "sell_by": "carat", "weight": 50.0,
+        "sell_by": "piece", "weight": 50.0, "weight_unit": "gram",
     }, headers=h)
     assert r.status_code == 200
     parent_id = r.json()["id"]

@@ -6,7 +6,7 @@
 An item sold by a weight unit shows its quantity as its net weight, in its sell unit
 (units.item_net_weight). An earlier release could leave the stored weight unit behind when
 the sell unit changed or a transform made the item, so the item showed carats while it
-stored grams. Every writer now stores what the item shows (units.net_weight_fields); this
+stored grams. Every write now stores what the item shows (engine._seal_net_weight); this
 pass gives each item an earlier release left behind the same fields, as an item.updated in
 its history. Nothing the item page shows changes, so no notice is sent.
 

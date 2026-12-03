@@ -550,19 +550,24 @@ async def test_quantity_derivation(session):
 
 @pytest.mark.asyncio
 async def test_weight_unit_canonicalized(session):
-    """weight_unit is canonicalized case-insensitively; an absent column leaves it None."""
+    """weight_unit is canonicalized case-insensitively; an absent column leaves it None. Sold
+    by a weight unit, the row's weight unit is its sell unit (#439): one that agrees in any case
+    is accepted, another unit is refused naming the column."""
     company_id, _, _ = await _seed(session, locations=[{"name": "Main"}])
     build = await build_import_records(
         session, company_id,
         [
-            {"name": "A", "sell_by": "carat", "quantity": "1", "weight": "100", "weight_unit": "Gram"},
-            {"name": "B", "sell_by": "carat", "quantity": "1", "weight": "100"},
+            {"name": "A", "sell_by": "piece", "quantity": "1", "weight": "100", "weight_unit": "Gram"},
+            {"name": "B", "sell_by": "piece", "quantity": "1", "weight": "100"},
+            {"name": "C", "sell_by": "carat", "quantity": "2", "weight": "2", "weight_unit": "CARAT"},
+            {"name": "D", "sell_by": "carat", "quantity": "1", "weight": "100", "weight_unit": "Gram"},
         ],
         upsert=False,
     )
-    assert build.errors == []
+    assert [(e["row"], e["field"], e["code"]) for e in build.errors] == [(4, "weight_unit", "weight_is_quantity")]
     assert build.records[0]["data"]["weight_unit"] == "gram"
     assert build.records[1]["data"].get("weight_unit") is None
+    assert build.records[2]["data"]["weight_unit"] == "carat"
 
 
 # ---------------------------------------------------------------------------

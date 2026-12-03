@@ -473,6 +473,35 @@ def _record_consignor_payable(kwargs: dict, previous_state: dict | None) -> None
 _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated", "item.inventory_on_books.recorded"})
 
 
+_NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+
+
+async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -> None:
+    """An item sold by a weight unit stores that unit as its weight unit and its quantity as
+    its weight (units.net_weight_fields), whatever its writer passes: a create or edit that
+    leaves it otherwise (a copied mother or template, a category default, a changed sell unit)
+    is written with the sell unit, and the projection keeps the weight with the quantity on
+    every later change (projections._follow_net_weight). Recorded in the event, so a replay
+    stores what the write stored."""
+    if kwargs["event_type"] not in _NET_WEIGHT_WRITES:
+        return
+    from celerp.services.units import build_unit_map, get_company_units, net_weight_fields
+
+    before = previous_state or {}
+    after = ProjectionEngine._apply(before, kwargs["event_type"], kwargs["data"])
+    unit_map = build_unit_map(await get_company_units(session, kwargs["company_id"]))
+    fill = {k: v for k, v in net_weight_fields(after, unit_map).items() if after.get(k) != v}
+    if not fill:
+        return
+    data = dict(kwargs["data"])
+    if kwargs["event_type"] == "item.updated":
+        data["fields_changed"] = {**data["fields_changed"],
+                                  **{k: {"old": before.get(k), "new": v} for k, v in fill.items()}}
+    else:
+        data.update(fill)
+    kwargs["data"] = data
+
+
 def _guard_on_books(kwargs: dict) -> None:
     """Whether retired stock stays on the books follows from the action that retired it
     (projections._keep_on_books); nothing may enter it, an import or a field edit least
@@ -1041,6 +1070,7 @@ async def emit_event(
 
         await held_fund_ledger(session, kwargs["company_id"])
         _guard_on_books(kwargs)
+        await _seal_net_weight(session, kwargs, previous_item_state)
         await _record_lot_account(session, kwargs, previous_item_state)
         _record_consignor_payable(kwargs, previous_item_state)
 

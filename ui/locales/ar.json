@@ -9325,5 +9325,7 @@
   "enum.scopes.journals": "قيود اليومية",
   "enum.scopes.products": "المنتجات",
   "ai.card_name_unavailable": "الاسم غير متاح",
-  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}."
+  "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
+  "inventory.err_weight_is_quantity": "يُباع هذا الصنف بوحدة {unit}، لذا فإن وزنه هو كميته بوحدة {unit}. اضبط {field} على {expected} أو اتركه فارغًا.",
+  "quantity.too_large": "{qty} كبير جدًا بالنسبة إلى كمية. أدخل رقمًا أصغر."
 }

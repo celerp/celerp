@@ -74,7 +74,7 @@ from celerp.services.units import (
     get_company_units,
     is_pieces_unit,
     is_weight_unit,
-    net_weight_fields,
+    net_weight_refusal,
     validate_line_quantity,
     validate_quantity,
 )
@@ -3597,7 +3597,9 @@ async def build_import_records(
             continue
 
         if target is None:
-            data.update(net_weight_fields(data, unit_map))
+            if conflict := net_weight_refusal(data, data, unit_map):
+                errors.append({"row": i + 1, "field": conflict[0], "code": "weight_is_quantity", **conflict[1]})
+                continue
             idem = f"row:{i + 1}"
             data["idempotency_key"] = idem
             records.append({
@@ -3642,8 +3644,9 @@ async def build_import_records(
                     patch[key] = value
         if "default_sell_qty" in row:
             patch["default_sell_qty"] = sell_qty
-        patch.update({key: value for key, value in net_weight_fields({**current, **patch}, unit_map).items()
-                      if current.get(key) != value})
+        if conflict := net_weight_refusal(patch, {**current, **patch}, unit_map):
+            errors.append({"row": i + 1, "field": conflict[0], "code": "weight_is_quantity", **conflict[1]})
+            continue
         if loc_name:
             patch["location_id"] = location_id
         if attrs:

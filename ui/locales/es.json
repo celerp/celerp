@@ -9325,5 +9325,7 @@
   "enum.scopes.journals": "Asientos",
   "enum.scopes.products": "Productos",
   "ai.card_name_unavailable": "Nombre no disponible",
-  "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}."
+  "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}.",
+  "inventory.err_weight_is_quantity": "Este artículo se vende por {unit}, así que su peso es su cantidad en {unit}. Ponga {field} en {expected} o déjelo vacío.",
+  "quantity.too_large": "{qty} es demasiado grande para una cantidad. Introduzca un número menor."
 }

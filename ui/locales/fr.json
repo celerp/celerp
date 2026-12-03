@@ -9325,5 +9325,7 @@
   "enum.scopes.journals": "Écritures comptables",
   "enum.scopes.products": "Produits",
   "ai.card_name_unavailable": "Nom non disponible",
-  "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}."
+  "error.fix_ask_roles": "Votre rôle ne permet pas de faire cette étape sur la page {place}. Demandez à une personne ayant l'un de ces rôles : {roles}.",
+  "inventory.err_weight_is_quantity": "Cet article est vendu au {unit}, son poids est donc sa quantité en {unit}. Indiquez {expected} pour {field}, ou laissez-le vide.",
+  "quantity.too_large": "{qty} est trop grand pour une quantité. Saisissez un nombre plus petit."
 }

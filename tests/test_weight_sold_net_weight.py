@@ -77,12 +77,17 @@ async def test_a_quantity_given_with_a_new_sell_unit_stands(client, auth, sessio
 
 
 async def test_creating_a_weight_sold_item_stores_its_sell_unit(client, auth, session):
-    """A category default weight unit never outranks the unit the item is sold by."""
+    """A category default weight unit never outranks the unit the item is sold by, and a
+    typed weight in another unit is refused naming the field, never dropped."""
     r = await client.post("/items", headers=auth["headers"], json={
-        "sku": "STONE-D", "name": "STONE-D", "quantity": 12, "sell_by": "carat",
-        "weight": 2.4, "weight_unit": "gram", "category": "colored_stone"})
+        "sku": "STONE-D", "name": "STONE-D", "quantity": 12, "sell_by": "carat", "category": "colored_stone"})
     assert r.status_code == 200, r.text
     assert await _weight(session, auth, r.json()["id"]) == (12, "carat")
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": "STONE-E", "name": "STONE-E", "quantity": 12, "sell_by": "carat",
+        "weight": 2.4, "weight_unit": "gram", "category": "colored_stone"})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["params"]["field"] == "Net Weight Unit"
 
 
 async def test_transform_to_a_carat_child_stores_carats(client, auth, session):

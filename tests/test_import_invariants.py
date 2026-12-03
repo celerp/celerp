@@ -1226,12 +1226,12 @@ class TestUnitAndPriceInvariant:
     async def test_committed_quantity_and_units_mean_what_the_source_meant(self, client, session, perm):
         await _import_clean(client, perm["admin_h"], [
             {"name": "Loose", "sell_by": "carat", "weight": "1.5", "weight_unit": "carat"},
-            {"name": "Parcel", "sell_by": "gram", "quantity": "3", "weight": "1.5", "weight_unit": "carat"},
+            {"name": "Parcel", "sell_by": "gram", "quantity": "3"},
         ], "units-commit")
         by_name = {s["name"]: s for s in await _item_states(session, perm["company_id"])}
         assert (by_name["Loose"]["quantity"], by_name["Loose"]["sell_by"], by_name["Loose"]["weight"], by_name["Loose"]["weight_unit"]) == (1.5, "carat", 1.5, "carat")
-        # Sold by a weight unit, the quantity is the net weight (#439): the stated quantity
-        # stands and the weight fields follow it, never a second weight in another unit.
+        # Sold by a weight unit, the quantity is the net weight (#439): the weight fields follow
+        # it (a row giving a second weight in another unit is refused, test_weight_sold_boundary).
         assert (by_name["Parcel"]["quantity"], by_name["Parcel"]["sell_by"], by_name["Parcel"]["weight"], by_name["Parcel"]["weight_unit"]) == (3.0, "gram", 3.0, "gram")
 
     @pytest.mark.asyncio

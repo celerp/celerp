@@ -9325,5 +9325,7 @@
   "enum.scopes.journals": "ጆርናሎች",
   "enum.scopes.products": "ምርቶች",
   "ai.card_name_unavailable": "ስሙ አይገኝም",
-  "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።"
+  "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
+  "inventory.err_weight_is_quantity": "ይህ ዕቃ የሚሸጠው በ{unit} ነው፣ ስለዚህ ክብደቱ በ{unit} ያለው ብዛቱ ነው። {field}ን {expected} ያድርጉት ወይም ባዶ ይተዉት።",
+  "quantity.too_large": "{qty} ለብዛት በጣም ትልቅ ነው። ያነሰ ቁጥር ያስገቡ።"
 }

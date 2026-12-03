@@ -107,7 +107,7 @@ from celerp.services.pricing import (
 )
 from ui.components.table import display_unit
 from ui.i18n import category_label, field_label, item_status_label, price_list_label, t
-from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_fields, settings_units, LANDED_COST_KINDS
+from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import round_basis, round_money, round_rate, to_decimal, to_stored_float
@@ -2318,6 +2318,18 @@ def _field_name(key: str, price_lists: list[dict] = ()) -> str:
     return key
 
 
+def _check_amount(key: str, value, *, required: bool = False) -> None:
+    """An amount field (quantity, weight, pieces, gross weight) is a finite number of zero or
+    more; refused naming the field otherwise. ``required``: it cannot be cleared either."""
+    if value is None and not required:
+        return
+    number = coerce_price(value)
+    if number is None:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_price_not_number", field=_field_name(key)))
+    if number < 0:
+        raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(key)))
+
+
 def _validate_sku(sku: str | None) -> None:
     """Friendly-422 wrapper over the canonical event-boundary rule (celerp.events.schemas), so an
     interactive route surfaces a clear message instead of the raw write-time rejection."""
@@ -2496,19 +2508,22 @@ async def post_item(payload: ItemCreate, company_id=Depends(get_current_company_
     # weight/pieces/gross_weight are otherwise unvalidated. Creation is not gated by
     # edit_inventory_amounts (a create defines the item, not a hand-edit); value only.
     for _amt in AMOUNT_ITEM_KEYS & set(data):
-        _amt_val = data.get(_amt)
-        if _amt_val is not None and float(_amt_val) < 0:
-            raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(_amt)))
+        _check_amount(_amt, data.get(_amt))
+    _conflict = net_weight_refusal(data, data, unit_map, _field_name)
+    if _conflict:
+        raise HTTPException(status_code=422, detail=_conflict[1])
     cost_refusal = negative_cost_error(lot_label(data, entity_id), *(data.get(k) for k in GOODS_COST_KEYS))
     if cost_refusal:
         raise HTTPException(status_code=422, detail=cost_refusal)
     if (sell_qty := validate_default_sell_qty(data.pop("default_sell_qty", None), payload.sell_by, unit_map)) is not None:
         data["default_sell_qty"] = sell_qty
 
+    # A category's default weight unit is for items it does not sell by weight: a weight-sold
+    # item's weight unit is its sell unit (given by the event writer).
     for field in ("purchase_unit", "weight_unit"):
-        if data.get(field) is None and field in category_defaults:
+        if data.get(field) is None and field in category_defaults \
+                and not (field == "weight_unit" and is_weight_unit(data.get("sell_by"), unit_map)):
             data[field] = category_defaults[field]
-    data.update(net_weight_fields(data, unit_map))
 
     # Created as a draft: authorable (amounts and costs editable by anyone with
     # edit_inventory) until Make Available commits it into stock.
@@ -2728,9 +2743,12 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         else:
             check_sell_qty_fits_unit(current.get("default_sell_qty"), sell_by, unit_map)
 
-    # Validate quantity change against current sell_by unit.
-    # Also sync derived weight/pieces field: if sell_by is a weight unit,
-    # weight tracks quantity directly; if sell_by is a pieces unit, pieces tracks it.
+    # Amount fields are numbers of zero or more; a quantity is never cleared.
+    for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
+        _check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), required=_amt == "quantity")
+
+    # Validate quantity change against current sell_by unit. If sell_by is a pieces unit,
+    # pieces tracks it (the event writer keeps a weight-sold item's weight with it).
     if "quantity" in changed_keys:
         new_qty_raw = (payload.fields_changed["quantity"] or {}).get("new")
         if new_qty_raw is not None:
@@ -2744,16 +2762,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 if current_sell_by and current_sell_by in unit_map:
                     validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"])
                     new_qty = float(new_qty_raw)
-                    if is_weight_unit(current_sell_by, unit_map):
-                        payload.fields_changed["weight"] = {
-                            "old": row.state.get("weight"),
-                            "new": new_qty,
-                        }
-                        payload.fields_changed["weight_unit"] = {
-                            "old": row.state.get("weight_unit"),
-                            "new": current_sell_by,
-                        }
-                    elif is_pieces_unit(current_sell_by, unit_map):
+                    if is_pieces_unit(current_sell_by, unit_map):
                         old_pieces = (row.state.get("attributes") or {}).get("pieces")
                         payload.fields_changed["pieces"] = {
                             "old": old_pieces,
@@ -2796,12 +2805,6 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         if new_kind is not None and new_kind not in LANDED_COST_KINDS:
             raise HTTPException(status_code=422, detail=_landed_cost_kind_refused())
 
-    # Amount fields are non-negative.
-    for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
-        _amt_new = (payload.fields_changed[_amt] or {}).get("new")
-        if _amt_new is not None and float(_amt_new) < 0:
-            raise HTTPException(status_code=422, detail=catalog_refusal("inventory.err_amount_negative", field=_field_name(_amt)))
-
     # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
     # quantity always means "how many sell_by units" — so switching piece→carat should set
     # quantity = stored weight (the existing carat value), not carry over the piece count.
@@ -2818,13 +2821,19 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 if is_weight_unit(new_sell_by, _sync_unit_map):
                     new_qty = _sync_row.state.get("weight")   # may be None — quantity is unknown until user sets it
                     payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
-                    # The stored weight now reads in the new sell unit, as the item page shows it.
-                    payload.fields_changed["weight_unit"] = {
-                        "old": _sync_row.state.get("weight_unit"), "new": new_sell_by}
                 elif is_pieces_unit(new_sell_by, _sync_unit_map):
                     raw_pieces = (_sync_row.state.get("attributes") or {}).get("pieces")
                     new_qty = int(raw_pieces) if raw_pieces is not None else None
                     payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
+
+    # A weight or weight unit typed against a weight-sold item is refused, naming it: the
+    # item stores its sell unit and quantity there (units.net_weight_refusal).
+    if changed_keys & {"weight", "weight_unit", "quantity", "sell_by"}:
+        _given = {k: (payload.fields_changed[k] or {}).get("new") for k in ("weight", "weight_unit") if k in changed_keys}
+        _after = {**_proj.state, **{k: (c or {}).get("new") for k, c in payload.fields_changed.items()}}
+        _conflict = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)), _field_name)
+        if _conflict:
+            raise HTTPException(status_code=422, detail=_conflict[1])
 
     if "sku" in changed_keys:
         from celerp_inventory.services import stamp_catalog_family_members
@@ -4090,10 +4099,9 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         child_data["weight_unit"] = payload.child_weight_unit
     if payload.child_pieces is not None:
         child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}
-    # Sold by a weight unit, the child's quantity IS its net weight in that unit, never a unit
-    # inherited from the mother. The submitted child weight still measures the yield against
-    # the mother in the transform record below.
-    child_data.update(net_weight_fields(child_data, _transform_unit_map))
+    # Sold by a weight unit, the child stores its quantity as its net weight in that unit (the
+    # event writer), never a unit inherited from the mother. The submitted child weight still
+    # measures the yield against the mother in the transform record below.
     # A Default Sell Qty the child's unit cannot hold is not carried over (never rounded):
     # the child scans its unit's default, and the result says which setting was left behind.
     notices = []

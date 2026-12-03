@@ -9325,5 +9325,7 @@
   "enum.scopes.journals": "Lançamentos contábeis",
   "enum.scopes.products": "Produtos",
   "ai.card_name_unavailable": "Nome não disponível",
-  "error.fix_ask_roles": "Sua função não pode realizar esta etapa na página {place}. Peça a alguém com uma destas funções: {roles}."
+  "error.fix_ask_roles": "Sua função não pode realizar esta etapa na página {place}. Peça a alguém com uma destas funções: {roles}.",
+  "inventory.err_weight_is_quantity": "Este item é vendido por {unit}, então o peso dele é a quantidade em {unit}. Defina {field} como {expected} ou deixe em branco.",
+  "quantity.too_large": "{qty} é grande demais para uma quantidade. Digite um número menor."
 }

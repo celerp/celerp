@@ -9,7 +9,7 @@ Single source of truth imported by both celerp-inventory and celerp-docs.
 from __future__ import annotations
 
 import math
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import HTTPException
 
@@ -143,6 +143,32 @@ def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
     return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
 
 
+def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str) -> tuple[str, dict] | None:
+    """The first weight field a user gives (``given``) that contradicts what an item sold by
+    a weight unit stores (net_weight_fields of ``item``, the state after the write), as
+    (field, refusal); None when every given weight field agrees. ``label`` names a field for
+    the message. The event writer stores the sell unit whatever a writer passes; this tells a
+    user who typed a different value instead of dropping it."""
+    fields = net_weight_fields(item, unit_map)
+    for key in ("weight_unit", "weight"):
+        value = given.get(key)
+        if key not in fields or value in (None, ""):
+            continue
+        expected = fields[key]
+        if key == "weight_unit":
+            agrees = str(value).strip() == expected
+        else:
+            try:
+                agrees = round(float(value), 10) == round(float(expected), 10)
+            except (TypeError, ValueError, OverflowError):
+                agrees = False
+        if not agrees:
+            shown = expected if key == "weight_unit" else plain_number(float(expected))
+            return key, catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
+                                        unit=item.get("sell_by"), expected=shown)
+    return None
+
+
 def is_pieces_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
     """Return True if the named unit has unit_type='pieces'."""
     if not unit_name:
@@ -189,7 +215,11 @@ def validate_quantity(qty: float, decimals: int, *, label: str | None = None) ->
 
     label: the item or line the quantity is for, named in the message when given.
     """
-    if exceeds_precision(qty, decimals):
+    try:
+        finer = exceeds_precision(qty, decimals)
+    except InvalidOperation:  # more digits than a quantity holds at these decimals (or not finite)
+        raise HTTPException(status_code=422, detail=catalog_refusal("quantity.too_large", qty=f"{qty:g}"))
+    if finer:
         rule = f"{qty:g} is more precise than this unit allows (at most {decimals} decimal places)."
         detail = (refusal("quantity.precision", f"{label}: {rule}", label=label, qty=f"{qty:g}", decimals=decimals)
                   if label else
