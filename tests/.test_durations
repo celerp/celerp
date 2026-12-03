@@ -36346,5 +36346,15 @@
     "tests/test_rebuild_keeps_booked_values.py::test_a_restore_keeps_the_value_the_release_booked[older-rules-backup]": 1.4903279240243137,
     "tests/test_rebuild_keeps_booked_values.py::test_a_restore_keeps_the_value_the_release_booked[upgraded-backup]": 1.347090716008097,
     "tests/test_rebuild_keeps_booked_values.py::test_an_upgrade_and_every_rebuild_keep_the_value_the_release_booked": 4.334607234923169,
-    "tests/test_rebuild_keeps_booked_values.py::test_stock_moving_after_the_upgrade_books_from_the_kept_value": 7.5379261712078005
+    "tests/test_rebuild_keeps_booked_values.py::test_stock_moving_after_the_upgrade_books_from_the_kept_value": 7.5379261712078005,
+    "tests/test_bill_standing_generation.py::test_a_bill_receives_off_its_entry_after_the_clearing_default_changes": 1.4628366341348737,
+    "tests/test_bill_standing_generation.py::test_a_bill_voided_and_restored_receives_off_its_restored_entry": 0.7995631929952651,
+    "tests/test_bill_standing_generation.py::test_a_bill_whose_fund_changed_receives_off_the_copy": 1.0114828650839627,
+    "tests/test_credit_and_return_bounds.py::test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sold": 0.9951468200888485,
+    "tests/test_projection_semantics_pinned.py::test_released_fixed_asset_and_manufacturing_records_replay_as_the_release_stored_them": 0.018220444209873676,
+    "tests/test_rebuild_keeps_booked_values.py::test_an_open_run_from_the_release_settles_at_what_its_issue_booked": 7.820292409043759,
+    "tests/test_released_landed_receipt.py::test_a_receipt_that_took_less_than_its_share_leaves_nothing_in_clearing": 6.519120477838442,
+    "tests/test_released_landed_receipt.py::test_a_receipt_that_took_more_than_its_share_lets_the_last_one_through": 6.035391127690673,
+    "tests/test_released_landed_receipt.py::test_goods_sent_back_take_the_freight_each_receipt_booked": 8.25727854622528,
+    "tests/test_released_landed_receipt.py::test_the_last_receipt_takes_the_whole_remainder_and_a_negative_one_is_refused": 0.010677271988242865
 }
