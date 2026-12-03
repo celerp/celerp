@@ -95,8 +95,11 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     detail = _detail(resp)
     if resp.status_code == 401:
         raise StripeRefused(status_code=409, detail=t("error.relay_signed_out"))
-    if resp.status_code == 404 and not _object_missing(resp):
-        raise StripeRefused(status_code=409, detail=t("connectors.fail_not_connected", service="Stripe"))
+    if resp.status_code == 404:
+        # Stripe has no such subscription in the connected account (reconnected as another
+        # account, or access to it lost): lasting until the account that holds it is connected.
+        raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_subscription_missing")
+                            if _object_missing(resp) else t("connectors.fail_not_connected", service="Stripe"))
     if resp.status_code == 402:
         raise StripeRefused(status_code=402, detail=t("connectors.connect_lapsed", service="Stripe"))
     if resp.status_code == 409 and detail.get("code") in _PAUSED_CODES:

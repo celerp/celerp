@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "Esta suscripción sigue una programación de suscripción en Stripe, que puede cambiar su precio o sus fechas más adelante. Libere la programación en Stripe y vuelva a abrir la vista previa, o siga facturándola en Stripe.",
   "subscriptions.err_stripe_subscription_ended": "Esta suscripción de Stripe ya ha finalizado; no hay ninguna facturación que asumir.",
   "subscriptions.err_stripe_period_ends_differ": "Los conceptos de esta suscripción de Stripe se renuevan en fechas distintas. Unifique las fechas de renovación en Stripe y vuelva a intentarlo.",
+  "subscriptions.err_stripe_subscription_missing": "La cuenta de Stripe conectada no tiene esta suscripción. Si está en otra cuenta de Stripe, conecte esa cuenta en Configuración > Pagos; si no, revise la suscripción en Stripe e indique en este acuerdo quién la factura.",
   "subscriptions.err_stripe_paused": "Los cambios de facturación en Stripe están en pausa hasta que Celerp Connect confirme una restauración de System Recovery. Vuelva a intentarlo después.",
   "subscriptions.err_stripe_change_not_applied": "Stripe no aplicó este cambio, así que no se modificó nada. Revise la nueva vista previa y vuelva a confirmar.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp ya ha facturado un período que Stripe volvería a facturar. Anule esa factura y vuelva a abrir el período antes de devolver la facturación a Stripe.",

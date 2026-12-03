@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "Cet abonnement suit un calendrier d'abonnement dans Stripe, qui peut modifier son prix ou ses dates plus tard. Libérez le calendrier dans Stripe et rouvrez l'aperçu, ou continuez à le facturer dans Stripe.",
   "subscriptions.err_stripe_subscription_ended": "Cet abonnement Stripe est déjà terminé ; il n'y a plus de facturation à reprendre.",
   "subscriptions.err_stripe_period_ends_differ": "Les éléments de cet abonnement Stripe se renouvellent à des dates différentes. Alignez leurs dates de renouvellement dans Stripe, puis réessayez.",
+  "subscriptions.err_stripe_subscription_missing": "Le compte Stripe connecté n'a pas cet abonnement. S'il se trouve dans un autre compte Stripe, connectez ce compte dans Paramètres > Paiements ; sinon, vérifiez l'abonnement dans Stripe et indiquez sur ce contrat qui le facture.",
   "subscriptions.err_stripe_paused": "Les changements de facturation dans Stripe sont suspendus jusqu'à ce que Celerp Connect confirme une restauration System Recovery. Réessayez ensuite.",
   "subscriptions.err_stripe_change_not_applied": "Stripe n'a pas appliqué cette modification, donc rien n'a changé. Vérifiez le nouvel aperçu, puis confirmez à nouveau.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp a déjà facturé une période que Stripe facturerait à nouveau. Annulez cette facture et rouvrez sa période, puis redonnez la facturation à Stripe.",

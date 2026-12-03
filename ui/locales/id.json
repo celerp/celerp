@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "Langganan ini mengikuti jadwal langganan di Stripe, yang bisa mengubah harga atau tanggalnya nanti. Lepaskan jadwal di Stripe lalu buka pratinjau lagi, atau tetap tagih di Stripe.",
   "subscriptions.err_stripe_subscription_ended": "Langganan Stripe ini sudah berakhir; tidak ada penagihan yang perlu diambil alih.",
   "subscriptions.err_stripe_period_ends_differ": "Item dalam langganan Stripe ini diperpanjang pada tanggal berbeda. Samakan tanggal perpanjangannya di Stripe, lalu coba lagi.",
+  "subscriptions.err_stripe_subscription_missing": "Akun Stripe yang terhubung tidak memiliki langganan ini. Jika ada di akun Stripe lain, hubungkan akun itu di Pengaturan > Pembayaran; jika tidak, periksa langganan di Stripe lalu tentukan di perjanjian ini siapa yang menagihnya.",
   "subscriptions.err_stripe_paused": "Perubahan penagihan di Stripe dijeda sampai Celerp Connect mengonfirmasi pemulihan System Recovery. Coba lagi setelah itu.",
   "subscriptions.err_stripe_change_not_applied": "Stripe tidak menerapkan perubahan ini, jadi tidak ada yang berubah. Periksa pratinjau baru, lalu konfirmasi lagi.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp sudah menagih satu periode yang akan ditagih lagi oleh Stripe. Batalkan faktur tersebut dan buka kembali periodenya, lalu kembalikan penagihan ke Stripe.",

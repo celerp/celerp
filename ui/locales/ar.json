@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "يتبع هذا الاشتراك جدول اشتراك في Stripe قد يغير سعره أو تواريخه لاحقًا. حرر الجدول في Stripe وافتح المعاينة مرة أخرى، أو استمر في فوترته في Stripe.",
   "subscriptions.err_stripe_subscription_ended": "انتهى اشتراك Stripe هذا بالفعل، فلا توجد فوترة لتوليها.",
   "subscriptions.err_stripe_period_ends_differ": "تتجدد بنود اشتراك Stripe هذا في تواريخ مختلفة. وحّد تواريخ تجديدها في Stripe ثم حاول مرة أخرى.",
+  "subscriptions.err_stripe_subscription_missing": "لا يوجد هذا الاشتراك في حساب Stripe المتصل. إذا كان في حساب Stripe آخر، فاربط ذلك الحساب من الإعدادات > المدفوعات؛ وإلا فتحقق من الاشتراك في Stripe وحدّد في هذه الاتفاقية من يتولى الفوترة.",
   "subscriptions.err_stripe_paused": "تغييرات الفوترة في Stripe متوقفة مؤقتًا حتى يؤكد Celerp Connect عملية استعادة عبر System Recovery. حاول مرة أخرى بعد ذلك.",
   "subscriptions.err_stripe_change_not_applied": "لم يطبّق Stripe هذا التغيير، لذا لم يتغير شيء. راجع المعاينة الجديدة، ثم أكّد مرة أخرى.",
   "subscriptions.err_celerp_billed_stripe_period": "أصدر Celerp بالفعل فاتورة عن فترة سيعيد Stripe إصدار فاتورة عنها. ألغِ تلك الفاتورة وأعد فتح فترتها، ثم أعد مسؤولية الفوترة إلى Stripe.",

@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "This subscription follows a subscription schedule in Stripe, which can change its price or dates later. Release the schedule in Stripe and open the preview again, or keep billing it in Stripe.",
   "subscriptions.err_stripe_subscription_ended": "This Stripe subscription has already ended; there is nothing to take over.",
   "subscriptions.err_stripe_period_ends_differ": "The items of this Stripe subscription renew on different dates. Align them in Stripe, then try again.",
+  "subscriptions.err_stripe_subscription_missing": "Stripe has no such subscription in the connected account. If it is in another Stripe account, connect that account in Settings > Payments; otherwise check the subscription in Stripe and say who bills it on this agreement.",
   "subscriptions.err_stripe_paused": "Billing changes in Stripe are paused until Celerp Connect confirms a System Recovery restore. Try again once it has.",
   "subscriptions.err_stripe_change_not_applied": "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp has already billed a period that Stripe would bill again. Void that bill and reopen its period, then hand billing back.",

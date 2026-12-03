@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "このサブスクリプションは Stripe のサブスクリプションスケジュールに従っており、後で価格や日付が変わる可能性があります。Stripe でスケジュールを解除してプレビューを開き直すか、Stripe で請求を続けてください。",
   "subscriptions.err_stripe_subscription_ended": "このStripeサブスクリプションはすでに終了しているため、引き継ぐ請求はありません。",
   "subscriptions.err_stripe_period_ends_differ": "このStripeサブスクリプションの明細項目は更新日が異なります。Stripeで更新日をそろえてから、もう一度お試しください。",
+  "subscriptions.err_stripe_subscription_missing": "接続中の Stripe アカウントにこのサブスクリプションはありません。別の Stripe アカウントにある場合は、設定 > 支払い でそのアカウントを接続してください。そうでなければ、Stripe でサブスクリプションを確認し、この契約でどちらが請求するかを指定してください。",
   "subscriptions.err_stripe_paused": "Celerp Connect が System Recovery による復元を確認するまで、Stripe での請求の変更は一時停止されています。確認後にもう一度お試しください。",
   "subscriptions.err_stripe_change_not_applied": "Stripe はこの変更を適用しなかったため、何も変更されていません。新しいプレビューを確認してから、もう一度確定してください。",
   "subscriptions.err_celerp_billed_stripe_period": "Celerpは、Stripeが再度請求することになる期間について、すでに請求書を発行しています。その請求書を無効にして該当期間を再開してから、請求をStripeに戻してください。",

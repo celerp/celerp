@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "Esta assinatura segue um cronograma de assinatura no Stripe, que pode mudar o preço ou as datas depois. Libere o cronograma no Stripe e abra a prévia novamente, ou continue cobrando no Stripe.",
   "subscriptions.err_stripe_subscription_ended": "Esta assinatura do Stripe já terminou; não há faturamento a assumir.",
   "subscriptions.err_stripe_period_ends_differ": "Os itens desta assinatura do Stripe são renovados em datas diferentes. Alinhe as datas de renovação no Stripe e tente novamente.",
+  "subscriptions.err_stripe_subscription_missing": "A conta Stripe conectada não tem esta assinatura. Se ela estiver em outra conta Stripe, conecte essa conta em Configurações > Pagamentos; caso contrário, verifique a assinatura no Stripe e indique neste contrato quem a cobra.",
   "subscriptions.err_stripe_paused": "As alterações de cobrança no Stripe estão pausadas até que o Celerp Connect confirme uma restauração do System Recovery. Tente novamente depois.",
   "subscriptions.err_stripe_change_not_applied": "O Stripe não aplicou esta alteração, por isso nada foi alterado. Verifique a nova pré-visualização e confirme novamente.",
   "subscriptions.err_celerp_billed_stripe_period": "O Celerp já faturou um período que o Stripe faturaria novamente. Cancele essa fatura e reabra o período antes de devolver o faturamento ao Stripe.",

@@ -590,6 +590,9 @@ LASTING = {
     "connectors.fail_not_connected": httpx.Response(404, json={
         "detail": "No Stripe account is connected. Connect Stripe first."}),
     "error.relay_signed_out": httpx.Response(401, json={"detail": "Not signed in"}),
+    # Stripe reconnected as another account, or access to it lost: Stripe has no such subscription.
+    "subscriptions.err_stripe_subscription_missing": httpx.Response(404, json={"detail": {
+        "code": "object_missing", "message": "Stripe has no such object."}}),
 }
 
 

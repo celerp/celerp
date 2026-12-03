@@ -7184,6 +7184,7 @@
   "subscriptions.err_takeover_stripe_schedule": "Dieses Abonnement folgt in Stripe einem Abonnementplan, der Preis oder Termine später ändern kann. Lösen Sie den Plan in Stripe und öffnen Sie die Vorschau erneut, oder rechnen Sie weiter in Stripe ab.",
   "subscriptions.err_stripe_subscription_ended": "Dieses Stripe-Abonnement ist bereits beendet; es gibt keine Abrechnung mehr zu übernehmen.",
   "subscriptions.err_stripe_period_ends_differ": "Die Positionen dieses Stripe-Abonnements verlängern sich an unterschiedlichen Tagen. Gleichen Sie die Verlängerungsdaten in Stripe an und versuchen Sie es erneut.",
+  "subscriptions.err_stripe_subscription_missing": "Im verbundenen Stripe-Konto gibt es dieses Abonnement nicht. Liegt es in einem anderen Stripe-Konto, verbinden Sie dieses unter Einstellungen > Zahlungen; prüfen Sie sonst das Abonnement in Stripe und legen Sie in dieser Vereinbarung fest, wer es abrechnet.",
   "subscriptions.err_stripe_paused": "Abrechnungsänderungen in Stripe sind pausiert, bis Celerp Connect eine Wiederherstellung über System Recovery bestätigt. Versuchen Sie es danach erneut.",
   "subscriptions.err_stripe_change_not_applied": "Stripe hat diese Änderung nicht übernommen, daher wurde nichts geändert. Prüfen Sie die neue Vorschau und bestätigen Sie erneut.",
   "subscriptions.err_celerp_billed_stripe_period": "Celerp hat bereits einen Zeitraum abgerechnet, den Stripe erneut abrechnen würde. Stornieren Sie die betreffende Rechnung und öffnen Sie den Abrechnungszeitraum erneut, bevor Sie die Abrechnung an Stripe zurückgeben.",
