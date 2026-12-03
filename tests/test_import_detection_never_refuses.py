@@ -15,6 +15,7 @@ import zipfile
 
 import pytest
 
+from celerp.importers import tabular
 from celerp.importers.adapters import registry
 from celerp.importers.adapters.base import Artifact
 
@@ -46,7 +47,7 @@ def low_limits(monkeypatch):
     from celerp.importers.adapters.odoo import dump
 
     monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", 1024)
-    monkeypatch.setattr(xero, "MAX_HELD", 1024)
+    monkeypatch.setattr(tabular, "MAX_HELD", 1024)
     monkeypatch.setattr(dump, "MAX_MANIFEST", 64)
 
 

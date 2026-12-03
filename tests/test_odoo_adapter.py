@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from celerp.importers import tabular
 from celerp.importers.adapters.base import COMPANY_QUESTION, MigrationDecisions, ScanError, SourceRevisionError
 from celerp.importers.adapters.odoo import attachments
 from celerp.importers.adapters.odoo.adapter import OTHER_COMPANY, OTHER_COMPANY_NOTE
@@ -240,12 +241,12 @@ def test_a_catalog_in_eight_languages_is_charged_only_the_names_it_keeps(tmp_pat
     for n in (0, 2_000):
         with dump.Backup(_shaped(tmp_path / f"catalog-{n}.zip", monkeypatch, "catalog", n)) as backup:
             odoo = book.read_odoo(backup)
-            charged[n] = backup.held
+            charged[n] = backup.holding.held
     per_product = (charged[2_000] - charged[0]) / 2_000
     kept = odoo.book.items["P0001999"]
     assert (kept.name, kept.description) == ("Part 1999 en_US", _SALES_TEXT + "1999 en_US")
     assert per_product >= sys.getsizeof(kept.name) + sys.getsizeof(kept.description)
-    assert dump.MAX_HELD // per_product >= 84_000, f"{per_product:.0f} B a product"
+    assert tabular.MAX_HELD // per_product >= 84_000, f"{per_product:.0f} B a product"
 
 
 # JSON a few bytes a value long that decodes into objects many times its size (the numbers vary, so
@@ -332,7 +333,7 @@ def test_json_that_would_decode_past_the_budget_is_refused_before_it_is_decoded(
     tables = build.tables(17)
     _damage(tables, table, column, _SWOLLEN_JSON["numbers"])
     (tmp_path / "swollen.zip").write_bytes(build.backup(17, tables))
-    monkeypatch.setattr(dump, "MAX_HELD", 48 * MI)
+    monkeypatch.setattr(tabular, "MAX_HELD", 48 * MI)
     tracemalloc.start()
     try:
         with dump.Backup(tmp_path / "swollen.zip") as backup, pytest.raises(ScanError) as refused:
@@ -944,7 +945,6 @@ def test_a_backup_with_a_large_filestore_is_read(tmp_path):
 
 
 def test_a_dump_larger_than_the_budget_is_refused_and_one_within_it_is_read(tmp_path, monkeypatch):
-    from celerp.importers import tabular
 
     data = _backup(17)
     sizes = {i.filename: i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()}
@@ -999,13 +999,12 @@ def test_rows_needing_more_memory_than_the_budget_are_refused_with_what_is_held_
     memory: what the rows read take is counted, and the backup is refused once it passes
     MAX_HELD, holding about that much and never what the file unpacks to. In miniature: a
     budget of 4 MiB and 64 MiB of names."""
-    from celerp.importers import tabular
     from celerp.importers.adapters.odoo import dump
 
     data = _amplified(64, MI)
     info = zipfile.ZipFile(io.BytesIO(data)).getinfo("dump.sql")
     assert 50 < info.file_size / info.compress_size < tabular.MAX_RATIO
-    monkeypatch.setattr(dump, "MAX_HELD", 4 * MI)
+    monkeypatch.setattr(tabular, "MAX_HELD", 4 * MI)
     assert _adapter().build_manifest(_file(tmp_path, _backup(17)), FULL).bundle.documents
     tracemalloc.start()
     try:
@@ -1037,7 +1036,7 @@ def test_the_budget_counts_text_as_python_holds_it(tmp_path, monkeypatch, first)
     or emoji they hold 15 or 30 MiB and are refused, never held past the budget."""
     from celerp.importers.adapters.odoo import book, dump
 
-    monkeypatch.setattr(dump, "MAX_HELD", 10 * MI)
+    monkeypatch.setattr(tabular, "MAX_HELD", 10 * MI)
     rng = random.Random(7)
     path = tmp_path / "named.zip"
     path.write_bytes(_named(["".join(chr(first + rng.randrange(26)) for _ in range(MI // 4)) for _ in range(30)]))
@@ -1054,7 +1053,7 @@ def test_the_budget_counts_text_as_python_holds_it(tmp_path, monkeypatch, first)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert peak < 1.5 * dump.MAX_HELD, f"held {peak / MI:.0f} MiB"
+    assert peak < 1.5 * tabular.MAX_HELD, f"held {peak / MI:.0f} MiB"
 
 
 def test_a_large_book_kept_in_thai_reads_with_room_to_spare(tmp_path, monkeypatch):
@@ -1084,7 +1083,7 @@ def test_a_large_book_kept_in_thai_reads_with_room_to_spare(tmp_path, monkeypatc
         row.update(id=500000 + i, name=json.dumps({"en_US": f"ข้าวหอมมะลิ ถุง 5 กิโลกรัม รุ่น {i}"}, ensure_ascii=False),
                    description_sale=json.dumps({"en_US": f"ข้าวหอมมะลิคุณภาพดี สำหรับขาย รุ่น {i}"}, ensure_ascii=False))
         rows.append([row[c] for c in columns])
-    monkeypatch.setattr(dump, "MAX_HELD", dump.MAX_HELD * 85 // 100 // 50)
+    monkeypatch.setattr(tabular, "MAX_HELD", tabular.MAX_HELD * 85 // 100 // 50)
     path = tmp_path / "thai.zip"
     path.write_bytes(build.backup(17, tables))
     with dump.Backup(path) as backup:
@@ -1359,12 +1358,12 @@ def test_a_book_the_budget_just_admits_reads_within_two_and_a_half_times_it(tmp_
     path = _shaped(tmp_path / f"{shape}.zip", monkeypatch, shape, SIZES.get(shape, 30_000))
     with dump.Backup(path) as backup:
         book.read_odoo(backup)
-        charged = backup.held
-    monkeypatch.setattr(dump, "MAX_HELD", charged - 1)
+        charged = backup.holding.held
+    monkeypatch.setattr(tabular, "MAX_HELD", charged - 1)
     with dump.Backup(path) as backup, pytest.raises(ScanError) as refused:
         book.read_odoo(backup)
     assert str(refused.value) == t("migration.err_odoo_backup_too_large", "en")
-    monkeypatch.setattr(dump, "MAX_HELD", charged)
+    monkeypatch.setattr(tabular, "MAX_HELD", charged)
     tracemalloc.start()
     try:
         assert _read_whole(path).bundle.journals
@@ -1435,8 +1434,8 @@ def test_any_text_the_reader_keeps_repeated_across_many_records_reads_within_two
     try:
         with dump.Backup(path) as backup:
             book.read_odoo(backup)
-            charged = backup.held
-        monkeypatch.setattr(dump, "MAX_HELD", charged)
+            charged = backup.holding.held
+        monkeypatch.setattr(tabular, "MAX_HELD", charged)
         tracemalloc.start()
         try:
             _read_whole(path)
@@ -1519,8 +1518,8 @@ def test_attachments_sharing_one_file_kept_in_the_database_read_within_two_and_a
     path.write_bytes(build.backup(17, tables))
     with dump.Backup(path) as backup:
         book.read_odoo(backup)
-        charged = backup.held
-    monkeypatch.setattr(dump, "MAX_HELD", charged)
+        charged = backup.holding.held
+    monkeypatch.setattr(tabular, "MAX_HELD", charged)
     tracemalloc.start()
     try:
         with dump.Backup(path) as backup:
@@ -1566,7 +1565,7 @@ async def test_a_long_value_copied_into_every_record_is_refused_before_the_copie
     from celerp.importers.adapters.odoo import dump
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(dump, "MAX_HELD", dump.MAX_HELD // 16)
+    monkeypatch.setattr(tabular, "MAX_HELD", tabular.MAX_HELD // 16)
     monkeypatch.setattr(sys.modules[__name__], "LONG", 1_000_000)
     data = _shaped(tmp_path / "code.zip", monkeypatch, "long_code_revaluations", 400).read_bytes()
     assert len(data) < 700_000
@@ -1581,10 +1580,10 @@ async def test_a_long_value_copied_into_every_record_is_refused_before_the_copie
         tracemalloc.stop()
     assert r.status_code == 422, r.text
     assert in_language("th", r.json()["detail"]) == t("migration.err_odoo_backup_too_large", "th")
-    assert peak < 2.5 * dump.MAX_HELD
+    assert peak < 2.5 * tabular.MAX_HELD
     if measured:
         print(f"peak RSS {_peak_rss() / 2**20:.0f} MiB, {(_peak_rss() - before) / 2**20:.0f} MiB above the start")
-        assert _peak_rss() - before < 2.5 * dump.MAX_HELD
+        assert _peak_rss() - before < 2.5 * tabular.MAX_HELD
 
 
 @pytest.mark.asyncio
@@ -1597,7 +1596,7 @@ async def test_a_stock_valuation_spread_far_past_its_upload_is_refused_before_it
     from celerp.importers.adapters.odoo import dump
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(dump, "MAX_HELD", dump.MAX_HELD // 16)
+    monkeypatch.setattr(tabular, "MAX_HELD", tabular.MAX_HELD // 16)
     data = _shaped(tmp_path / "fan.zip", monkeypatch, "fan", 1_500).read_bytes()
     assert len(data) < 100_000
     tracemalloc.start()
@@ -1608,7 +1607,7 @@ async def test_a_stock_valuation_spread_far_past_its_upload_is_refused_before_it
         tracemalloc.stop()
     assert r.status_code == 422, r.text
     assert in_language("th", r.json()["detail"]) == t("migration.err_odoo_backup_too_large", "th")
-    assert peak < 2.5 * dump.MAX_HELD
+    assert peak < 2.5 * tabular.MAX_HELD
 
 
 # Per family, the shape whose read could grow faster than its rows, at the smaller of two sizes

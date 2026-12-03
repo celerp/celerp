@@ -450,7 +450,7 @@ class _Reader:
         for keys, percent in spread.items():
             if not isinstance(percent, Decimal):
                 raise TypeError("an analytic share that is not a number")
-            self.backup.hold(KEY_ID_BYTES * (keys.count(",") + 1))
+            self.backup.holding.hold(KEY_ID_BYTES * (keys.count(",") + 1))
             ids = keys.split(",")
             if len(set(ids)) < len(ids):
                 raise ValueError("an analytic key naming an account twice")  # Odoo writes each once
@@ -603,7 +603,7 @@ class _Reader:
 
         carried = [(r, kind) for r in sorted(rows, key=lambda r: (int(r.get("sequence") or 0), int(r["id"])))
                    if (kind := self._line_kind(r)) is not None and r["account_id"] in self.accounts]
-        self.backup.hold(DOCUMENT_BYTES + DOCUMENT_LINE_BYTES * len(carried))
+        self.backup.holding.hold(DOCUMENT_BYTES + DOCUMENT_LINE_BYTES * len(carried))
         lines: list[DocLine] = []
         for r, kind in carried:
             net = amount(r)
@@ -741,7 +741,7 @@ class _Reader:
         on = steps.month_end(book.journals[0].date)
         last = steps.month_end(book.journals[-1].date)
         while on <= last:
-            self.backup.hold(MONTH_ACCOUNT_BYTES * len(book.accounts))
+            self.backup.holding.hold(MONTH_ACCOUNT_BYTES * len(book.accounts))
             # Each month end's balances are checked under every account's code and label again.
             for code, account in book.accounts.items():
                 self.backup.hold_text(code)
@@ -793,7 +793,7 @@ class _Reader:
                                             *(() if location == internal[0] else ("@", names[location])))
                 if key not in book.holdings:
                     # Its inventory count is labelled with the item's name, the lot and the location.
-                    self.backup.hold(HOLDING_BYTES)
+                    self.backup.holding.hold(HOLDING_BYTES)
                     self.backup.hold_text(book.items[code].name)
                     book.holdings[key] = StockHolding(key, code, names[location], lots[lot] if lot else None)
                 found = holding_of[code, location, lot] = book.holdings[key].key
@@ -821,7 +821,7 @@ class _Reader:
 
         def add(record: str, key: str, source_type: str, ref: str, on: date, target: str, quantity: Decimal,
                 value: Decimal | None) -> None:
-            self.backup.hold(STOCK_MOVE_BYTES)
+            self.backup.holding.hold(STOCK_MOVE_BYTES)
             held[target][0] += quantity
             held[target][1] += value or ZERO
             if held[target][0] > 0:

@@ -29,9 +29,9 @@ from typing import IO
 
 from celerp.importers.adapters.base import ScanError, SourceRevisionError
 from celerp.importers.tabular import (
-    MAX_HELD,
     ZIP_ERRORS,
     BoundedZip,
+    Holding,
     MemberTooLarge,
     ZipMemberRefused,
     zip_directory_fits,
@@ -467,29 +467,18 @@ class Backup:
             self.archive.close()
             raise SourceRevisionError(t(DAMAGED))
         self.modules = frozenset(modules)
-        self.held = self.longest = 0
-
-    def hold(self, size: int) -> None:
-        """Counts `size` bytes more held from this backup, and refuses it past MAX_HELD."""
-        self.held += size
-        if self.held > MAX_HELD:
-            raise too_large()
-
-    def fits(self, size: int) -> None:
-        """Refuses the backup when `size` bytes more, held only for a moment, would take what it
-        holds past MAX_HELD."""
-        if self.held + size > MAX_HELD:
-            raise too_large()
+        self.holding = Holding(0, too_large())
+        self.longest = 0
 
     def decodable(self, text: str) -> str:
         """`text`, JSON, once decoding it (json_size) fits the budget (fits)."""
-        self.fits(json_size(text))
+        self.holding.fits(json_size(text))
         return text
 
     def hold_text(self, *parts: str, sep: str = "") -> None:
         """Counts a string built per record from values the backup holds, `parts` joined by `sep`,
         before it is built, so building it never takes more than the budget allows."""
-        self.hold(TEXT_COPIES * text_size(parts, sep))
+        self.holding.hold(TEXT_COPIES * text_size(parts, sep))
 
     def held_text(self, *parts: str, sep: str = "") -> str:
         """`parts` joined by `sep`, a string built per record from values the backup holds,
@@ -544,7 +533,7 @@ class Backup:
             rows: list[Row] | None = None
             for line in iter(partial(lines.readline, MAX_LINE + 1), ""):
                 if (size := sys.getsizeof(line)) > self.longest:
-                    self.hold(LINE_COPIES * (size - self.longest))
+                    self.holding.hold(LINE_COPIES * (size - self.longest))
                     self.longest = size
                 if len(line) > MAX_LINE and not line.endswith("\n"):
                     if rows is None:
@@ -581,7 +570,7 @@ class Backup:
                                 fields[n] = name
                         if keep is not None and not keep(shape(fields)):
                             continue
-                        self.hold(row_bytes + sum(map(sys.getsizeof, {f for f in fields if f is not None and f not in seen})))
+                        self.holding.hold(row_bytes + sum(map(sys.getsizeof, {f for f in fields if f is not None and f not in seen})))
                         rows.append(shape(map(seen.setdefault, fields, fields)))
                     continue
                 if declaring is not None:

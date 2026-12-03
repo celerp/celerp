@@ -36,7 +36,7 @@ from celerp.importers.adapters.exports.book import (
     NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
 from celerp.importers.adapters.exports.files import LIMITS, money
-from celerp.importers.tabular import MAX_HELD
+from celerp.importers.tabular import MAX_HELD, Holding
 from celerp.services.money import round_money
 from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
@@ -294,8 +294,8 @@ def _load(artifacts: ArtifactSet) -> dict | None:
         raw = artifact.path.read_bytes()
     except OSError:
         return None
-    if sum(map(raw.count, VALUE_MARKS)) * HELD_PER_VALUE > MAX_HELD:
-        raise SourceRevisionError(t("migration.err_file_too_large"))
+    Holding(0, SourceRevisionError(t("migration.err_file_too_large"))).fits(
+        sum(map(raw.count, VALUE_MARKS)) * HELD_PER_VALUE)
     try:
         data = json.loads(raw, parse_constant=lambda c: None)
     except (ValueError, RecursionError):

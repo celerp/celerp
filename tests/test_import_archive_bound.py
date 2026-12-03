@@ -108,7 +108,7 @@ def test_a_file_kept_twice_is_charged_twice(monkeypatch):
     reader.read_all(["a"])
     with pytest.raises(tabular.MemberTooLarge):
         reader.read(zipfile.ZipInfo("a"))
-    assert reader.unpacking.held == 200
+    assert reader.unpacking.holding.held == 200
 
 
 def test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing(opened):
@@ -118,7 +118,7 @@ def test_a_name_the_zip_does_not_hold_is_a_key_error_and_charges_nothing(opened)
     for read in (reader.read, reader.open, lambda member: reader.read_all([member])):
         with pytest.raises(KeyError):
             read("missing.csv")
-    assert (reader.unpacking.held, reader.unpacking.streamed, reader.streamed, opened) == (0, 0, set(), [])
+    assert (reader.unpacking.holding.held, reader.unpacking.streamed, reader.streamed, opened) == (0, 0, set(), [])
 
 
 def test_held_and_streamed_are_counted_apart(monkeypatch):
@@ -129,7 +129,7 @@ def test_held_and_streamed_are_counted_apart(monkeypatch):
     reader.read("a")
     with reader.open("b") as f:
         f.read()
-    assert (reader.unpacking.held, reader.unpacking.streamed) == (100, 100)
+    assert (reader.unpacking.holding.held, reader.unpacking.streamed) == (100, 100)
 
 
 # ── Sage 50 .ptb ──────────────────────────────────────────────────────────────

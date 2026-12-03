@@ -123,10 +123,12 @@ class MemberTooLarge(Exception):
 
 class Unpacking:
     """What one upload has unpacked so far. Every archive reader charges each file here by its
-    declared size before a byte of it is unpacked; the unpacking never goes past that size."""
+    declared size before a byte of it is unpacked; the unpacking never goes past that size. What
+    is kept in memory is charged to `holding` (Holding), the read's one memory budget."""
 
     def __init__(self) -> None:
-        self.held = self.streamed = 0
+        self.holding = Holding(0, MemberTooLarge(""))
+        self.streamed = 0
 
     def admit(self, name: str, size: int, packed: int, *, held: bool = True) -> None:
         """Charges `size` bytes unpacked from `packed`, kept in memory when `held`, else streamed.
@@ -134,12 +136,13 @@ class Unpacking:
         if size > member_limit(packed):
             raise MemberTooLarge(name)
         if held:
-            self.held += size
-            over = self.held > MAX_HELD
-        else:
-            self.streamed += size
-            over = self.streamed > MAX_UNPACKED
-        if over:
+            try:
+                self.holding.hold(size)
+            except MemberTooLarge:
+                raise MemberTooLarge(name) from None
+            return
+        self.streamed += size
+        if self.streamed > MAX_UNPACKED:
             raise MemberTooLarge(name)
 
 
@@ -147,11 +150,12 @@ _SHARED = frozenset(map(id, (None, True, False, "")))  # values Python holds onc
 
 
 class Holding:
-    """What one read of an upload holds in memory, charged by what it builds as it builds it: each
-    row read (a list or tuple of values, or a dict of them) costs its container and each value it
-    holds, and each record of a file read whole its own bytes. Raises `refusal` once the read holds more than MAX_HELD, whatever the shape of the input:
-    a row of many empty or short values holds many times its bytes. Every reader that turns an
-    imported file into rows charges them here, and starts from the bytes it holds the file in."""
+    """What one read of an upload holds in memory: the one budget every reader that decodes an
+    upload charges, before each allocation it can size (hold for what it keeps, fits for what it
+    holds only for a moment) and row by row as it builds rows (charge: a list or tuple of values,
+    or a dict of them, costs its container and each value it holds). Raises `refusal` once the read
+    holds more than MAX_HELD, whatever the shape of the input: a row of many empty or short values
+    holds many times its bytes. A reader starts from the bytes it holds the file in."""
 
     def __init__(self, held: int, refusal: Exception) -> None:
         self.held = held
@@ -161,6 +165,12 @@ class Holding:
         """Charges `size` bytes more held."""
         self.held += size
         if self.held > MAX_HELD:
+            raise self.refusal
+
+    def fits(self, size: int) -> None:
+        """Raises `refusal` when `size` bytes more, held only for a moment, would take the read
+        past MAX_HELD; charges nothing."""
+        if self.held + size > MAX_HELD:
             raise self.refusal
 
     def charge(self, row: Collection) -> None:

@@ -159,6 +159,32 @@ def test_manager_decoder_resource_limits(tmp_path):
         adapter().build_manifest([art], FULL)
 
 
+def test_manager_read_charges_what_it_decodes_to_the_shared_budget(monkeypatch):
+    """Every object the read decodes is charged to the read's Holding as it is decoded: the file
+    is read when what it decodes to fits MAX_HELD and refused as too large one byte below it,
+    however small each object is."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.manager_io import book as manager_book
+
+    charged = []
+
+    class Spy(tabular.Holding):
+        def hold(self, size: int) -> None:
+            super().hold(size)
+            charged.append(self.held)
+
+    monkeypatch.setattr(manager_book, "Holding", Spy)
+    adapter().inspect([artifact(BASIC)])
+    held = max(charged)
+    assert held > 0
+    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    adapter().inspect([artifact(BASIC)])
+    monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
+    with pytest.raises(ScanError) as refused:
+        adapter().inspect([artifact(BASIC)])
+    assert str(refused.value) == t("migration.err_file_too_large")
+
+
 def test_every_attachment_type_the_manager_adapter_accepts_is_stored_by_celerp():
     """RED before the change: XLSX and CSV pass the Manager screen, then every attempt to
     store them fails, so the migration can never finish."""

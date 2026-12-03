@@ -418,6 +418,28 @@ def test_qbb_memory_bounded_by_file_size(damage):
     assert peak <= len(data) + BOOKKEEPING
 
 
+def test_qbb_unpack_holds_the_backup_and_one_piece(tmp_path):
+    """Unpacking a backup holds the backup, its allocation tables (a 128th of it in 512-byte
+    sectors) and one inflated piece: the packed company file is never copied whole beside it,
+    whatever its size."""
+    import os
+    import tracemalloc
+
+    from celerp.importers.adapters.qbd import qbb
+
+    data = backup(os.urandom(6 << 20))  # packs no smaller, so the packed stream is the backup's size
+    source, out = tmp_path / "Company.QBB", tmp_path / "Company.QBW"
+    source.write_bytes(data)
+    qbb.unpack(source, out)  # warm-up outside the measured window
+    tracemalloc.start()
+    try:
+        qbb.unpack(source, out)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak <= len(data) + len(data) // 32 + qbb.CHUNK + BOOKKEEPING
+
+
 @pytest.mark.parametrize("ratio_bound", [True, False], ids=["past-ratio", "past-disk-cap"])
 def test_qbb_unpack_past_limit_refused_naming_it(tmp_path, monkeypatch, ratio_bound):
     """A company file that unpacks past the lower of the shared member_limit of its packed size and the disk

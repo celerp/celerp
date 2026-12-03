@@ -19,6 +19,7 @@ import struct
 import sys
 import zlib
 from array import array
+from collections.abc import Iterator
 from pathlib import Path
 
 from celerp.importers.adapters.base import ScanError
@@ -98,21 +99,30 @@ class _Compound:
     def _mini_sector(self, n: int) -> bytes:
         return self._mini[n * 64:(n + 1) * 64]
 
-    def _chain(self, part: str, start: int, size: int | None = None, mini: bool = False) -> bytearray:
-        """The chain of `part` from `start`, cut to `size` when given. A chain that
-        leaves its table, meets a sector already read, or is shorter than `size` is damage."""
+    def _pieces(self, part: str, start: int, size: int | None = None, mini: bool = False) -> Iterator[bytes]:
+        """The sectors of `part`'s chain from `start`, in order, the last cut to `size` when given,
+        each claimed as it is reached. A chain that leaves its table, meets a sector already read,
+        or is shorter than `size` is damage."""
         table, owner, read = ((self._minifat, self._mini_owner, self._mini_sector) if mini
                               else (self._fat, self._owner, self._sector))
-        out, n = bytearray(), start
-        while n < MARKER and (size is None or len(out) < size):
+        n, length = start, 0
+        while n < MARKER and (size is None or length < size):
             if n >= len(table):
                 raise _damaged()
-            out += self._claim(n, part, owner, read)
+            piece = self._claim(n, part, owner, read)
+            if size is not None and length + len(piece) > size:
+                piece = piece[:size - length]
+            length += len(piece)
+            yield piece
             n = table[n]
-        if size is not None:
-            if size > len(out):
-                raise _damaged()
-            del out[size:]
+        if size is not None and size > length:
+            raise _damaged()
+
+    def _chain(self, part: str, start: int, size: int | None = None, mini: bool = False) -> bytearray:
+        """The chain of `part` from `start` (_pieces), whole."""
+        out = bytearray()
+        for piece in self._pieces(part, start, size, mini):
+            out += piece
         return out
 
     def _directory(self, raw: bytes) -> dict[str | None, tuple[int, int]]:
@@ -129,13 +139,22 @@ class _Compound:
                 out.setdefault(raw[at:at + length - 2].decode("utf-16-le", "replace"), (start, size))
         return out
 
-    def read(self, name: str) -> bytearray:
+    def stream(self, name: str) -> tuple[int, Iterator[bytes]]:
+        """The size of the stream `name` and its sectors in order (_pieces), read as they are
+        taken, so the stream is never held whole beside the file."""
         if name not in self._entries:
             raise _damaged()
         start, size = self._entries[name]
         if size > len(self._data):
             raise _damaged()
-        return self._chain(f"stream {name}", start, size, mini=size < self._cutoff)
+        return size, self._pieces(f"stream {name}", start, size, mini=size < self._cutoff)
+
+    def read(self, name: str) -> bytearray:
+        """The stream `name`, whole."""
+        out = bytearray()
+        for piece in self.stream(name)[1]:
+            out += piece
+        return out
 
 
 def unpack(backup: Path, out: Path) -> None:
@@ -146,20 +165,26 @@ def unpack(backup: Path, out: Path) -> None:
     box = _Compound(backup.read_bytes())
     if ZLIB not in box.read(HEADER):
         raise ScanError(t("migration.qbd_restore_backup"))
-    packed = box.read(COMPANY)
-    inflate, limit, written = zlib.decompressobj(), min(member_limit(len(packed)), MAX_UNPACKED), 0
+    # The packed company file is inflated sector by sector as its chain is walked, CHUNK bytes out
+    # at a time, so the read holds the backup, its tables and one piece: never a second copy.
+    packed, pieces = box.stream(COMPANY)
+    inflate, limit, written = zlib.decompressobj(), min(member_limit(packed), MAX_UNPACKED), 0
     try:
         with out.open("wb") as f:
-            pending = packed
-            while not inflate.eof:
-                chunk = inflate.decompress(pending, CHUNK)
-                if not chunk and not pending:
-                    break
-                pending = inflate.unconsumed_tail
+            def put(chunk: bytes) -> bytes:
+                nonlocal written
                 written += len(chunk)
                 if written > limit:
                     raise ScanError(t("migration.err_ptb_member_too_large", name=out.name, limit=limit))
                 f.write(chunk)
+                return chunk
+
+            for pending in pieces:
+                while pending:
+                    put(inflate.decompress(pending, CHUNK))
+                    pending = inflate.unconsumed_tail
+            while not inflate.eof and put(inflate.decompress(b"", CHUNK)):
+                pass
     except zlib.error:
         raise _damaged() from None
     if not inflate.eof or inflate.unused_data or not written:
