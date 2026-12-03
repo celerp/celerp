@@ -39,6 +39,7 @@ from celerp.models.projections import (
 from celerp.inventory_codes import MAX_SCAN_CODE_LEN, PHYSICAL_CODE_RESOLVE_EXCLUDED_STATUSES
 from celerp_docs.consignment_buy import bought_parcels, bought_receipt_lots, buy_consignment
 from celerp_docs.doc_money import (DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL_FIELDS, document_money, document_terms,
+                                   refuse_finer_document_money,
                                    drawn_line_money, fixed_discount, list_totals_differ, memo_draws, memo_fixed_amounts, memo_tax_rate_money,
                                    money_from_lines, refuse_malformed_taxes, refuse_unset_line_tax, released_header_money,
                                    unrated_tax)
@@ -2213,10 +2214,12 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
     # Default issue_date to the company's today so date filters and sorting work correctly on new docs
     data.setdefault("issue_date", business_date_of(None, company.settings.get("timezone")))
 
+    created_currency = data.get("currency", "USD")
+    refuse_finer_document_money(data, created_currency, data.get("discount_type"))
     # Compute the money from the lines and header inputs when no total is given, by the same rule
     # every later edit applies (header discount before tax, shipping in the total).
     if not payload.total and payload.line_items:
-        data.update(money_from_lines(data, data.get("currency", "USD")))
+        data.update(money_from_lines(data, created_currency))
     auto_je.refuse_misplaced_tax(settings, payload.doc_type, data, data.get("line_items") or [])
 
     if contact is not None:
@@ -2526,18 +2529,21 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
         await _validate_document_line_quantities(new_line_items, session, company_id)
 
 
-    # Money fields are stored at currency precision. The client computes subtotal/tax/total as
-    # raw JS floats and legacy values may already carry IEEE-754 tails, so round both old and new
-    # here - the single chokepoint for every doc edit - so the ledger and history never record
-    # values like "346.50000000000006".
-    # Stored values round at the stored currency, incoming ones at the currency this patch leaves.
+    # A draft's figures are worked out below (document_money) and a finalized document refuses
+    # them (assert_finalized_edit), so an incoming total is never the client's. A stored total
+    # may carry an IEEE-754 tail from an older version: its "old" side rounds at the stored
+    # currency, so history never records values like "346.50000000000006".
     _old_currency = row.state.get("currency")
     _new_currency = (fields_changed.get("currency") or {}).get("new") or _old_currency
-    if is_draft and DOC_MONEY_INPUTS & fields_changed.keys():
+    if is_draft and (DOC_MONEY_INPUTS | set(DOC_TOTAL_FIELDS)) & fields_changed.keys():
         # The document's money is computed here from its lines and header inputs, never taken
         # from the client: every line tax, document tax, discount and total follows the one rule
-        # in document_money, so the stored figures always reconcile (shipping included).
+        # in document_money, so the stored figures always reconcile (shipping included). A typed
+        # amount finer than the currency is refused by name first, never rounded into another
+        # figure; an edit naming only computed figures stores the ones worked out, not its own.
         merged = {**row.state, **{k: (v or {}).get("new") for k, v in fields_changed.items()}}
+        refuse_finer_document_money({k: (v or {}).get("new") for k, v in fields_changed.items()},
+                                    _new_currency, merged.get("discount_type"))
         money_lines = [dict(li) if isinstance(li, dict) else li for li in (merged.get("line_items") or [])]
         money = document_money(merged, money_lines, _new_currency, keep_unrated_tax=True, stored=row.state)
         if "line_items" in fields_changed or money_lines != (row.state.get("line_items") or []):
@@ -2545,8 +2551,8 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
         for field, value in money.items():
             fields_changed[field] = {"new": value}
     def _round_field(field: str, value, *, incoming: bool = False):
-        if field in DOC_TOTAL_FIELDS and value is not None:
-            return to_stored_float(round_money(value, _new_currency if incoming else _old_currency))
+        if field in DOC_TOTAL_FIELDS and value is not None and not incoming:
+            return to_stored_float(round_money(value, _old_currency))
         if field == "conversion_rate" and incoming:
             # The inline rate field posts a form value, so an edit arrives as a
             # string: normalised here to the same number create stores, at the

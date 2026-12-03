@@ -343,14 +343,14 @@ async def test_freight_on_merged_lot_not_inflated_by_later_receipt(client, sessi
 @pytest.mark.parametrize("currency, rate", [("JPY", 0.0067), ("EUR", 36.123457)])
 @_ORDERS
 async def test_fx_full_return_end_state(client, session, auth, from_order, currency, rate):
+    ship = 10.0 if currency == "JPY" else 9.99  # yen has no minor unit: a typed 9.99 is refused
     doc, [a, b] = await _received(client, session, auth, [_goods(13.37, 7), _goods(4.99, 11)], from_order=from_order,
-                                  discount=3.0, discount_type="percentage", shipping=9.99,
+                                  discount=3.0, discount_type="percentage", shipping=ship,
                                   currency=currency, conversion_rate=rate, **_VAT)
     await _inv(client, session, auth, doc, rate=rate, step="recv")
     for lot, q in ((a, 2), (b, 5), (a, 5), (b, 6)):
         assert (await _return(client, auth, doc, lot, q)).status_code == 200
     st = await _state(session, auth, doc)
-    ship = 10.0 if currency == "JPY" else 9.99  # yen has no minor unit
     assert (st["status"], st["amount_outstanding"]) == ("returned", ship)
     books = await _b(session, auth, "1130-P", "1130-FRT", "1150", "2110", "6970")
     assert books == {"1130-P": 0.0, "1130-FRT": 0.0, "1150": 0.0, "2110": round(-ship * rate, 2),

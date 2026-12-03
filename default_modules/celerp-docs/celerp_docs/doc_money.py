@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, money_total, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import line_tax_unset, tax_entries, tax_text, unreadable_tax
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
@@ -350,6 +350,17 @@ LIST_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax_amount", "total")
 # What a document's money is worked out from, and the figures worked out (document_money).
 DOC_MONEY_INPUTS = frozenset({"line_items", "discount", "discount_type", "shipping", "doc_taxes", "tax_rate", "currency"})
 DOC_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax", "total")
+
+
+def refuse_finer_document_money(values: dict, currency: str, discount_type: str | None) -> None:
+    """Refuse by name (money_value) a typed document amount in ``values`` that is finer than
+    ``currency``'s minor unit or larger than the books hold: shipping, a flat discount and the
+    figures of DOC_TOTAL_FIELDS, never rounded into another figure. A percentage discount is a
+    rate, not money."""
+    for field in ("shipping", "discount", *DOC_TOTAL_FIELDS):
+        if values.get(field) in (None, "") or (field == "discount" and discount_type == "percentage"):
+            continue
+        money_value(values[field], currency, zero_ok=True)
 # What a conversion (a quotation to an invoice or memo, a consignment bought) keeps of its source beyond
 # a copy's parties and lines (record_copy.conversion_of): every key document_money reads of it (the money
 # inputs and a tax amount with no rate, which stands when there is no rate to recompute it from). The term

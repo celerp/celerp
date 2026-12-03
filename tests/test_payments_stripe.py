@@ -227,9 +227,13 @@ async def test_a_stripe_amount_the_books_cannot_hold_is_kept_among_the_unmatched
 
 
 @pytest.mark.asyncio
-async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, payments_on, monkeypatch):
-    """A balance of 1,000.50 CLP: Stripe charges CLP in whole pesos, so the payment page
-    is refused with a reason rather than charging a rounded amount."""
+async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, session, payments_on, monkeypatch):
+    """A balance of 1,000.50 CLP, as an older release could store it (a peso amount finer than
+    the peso is refused on every write now): Stripe charges CLP in whole pesos, so the payment
+    page is refused with a reason rather than charging a rounded amount."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
     opened = []
 
     async def _mk(**kw):
@@ -241,11 +245,14 @@ async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(c
                                headers=_h(tok))).status_code == 200
     r = await client.post("/docs", json={
         "doc_type": "invoice", "contact_name": "Buyer",
-        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000.5}],
-        "subtotal": 1000.5, "tax": 0.0, "total": 1000.5, "currency": "CLP",
+        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000}], "currency": "CLP",
     }, headers=_h(tok))
     eid = r.json()["id"]
     assert (await client.post(f"/docs/{eid}/finalize", headers=_h(tok))).status_code == 200
+    row = await session.get(Projection, (_company_id(tok), eid))
+    row.state = {**row.state, "subtotal": 1000.5, "total": 1000.5, "amount_outstanding": 1000.5}
+    flag_modified(row, "state")
+    await session.commit()
     token = (await client.post(f"/docs/{eid}/share", headers=_h(tok))).json()["token"]
 
     r = await client.get(f"/pay/{token}", follow_redirects=False)

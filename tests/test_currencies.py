@@ -104,8 +104,7 @@ async def test_a_company_keeps_its_books_in_birr_and_posts_an_invoice_in_it(clie
     assert r.status_code == 200, r.text
     r = await client.post("/docs", headers=h, json={
         "doc_type": "invoice", "contact_id": "contact:1", "currency": "ETB",
-        "line_items": [{"name": "Paper", "quantity": 3, "unit_price": 411.525, "line_total": 1234.575}],
-        "subtotal": 1234.575, "tax": 0.0, "total": 1234.575})
+        "line_items": [{"name": "Paper", "quantity": 3, "unit_price": 411.525}]})
     assert r.status_code == 200, r.text
     doc_id = r.json()["id"]
     r = await client.post(f"/docs/{doc_id}/finalize", headers=h)
@@ -114,7 +113,7 @@ async def test_a_company_keeps_its_books_in_birr_and_posts_an_invoice_in_it(clie
         LedgerEntry.entity_id.like(f"je:auto:{doc_id}:fin%"),
         LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
     receivable = [e for row in rows for e in row.data["entries"] if e.get("debit")]
-    # Kept at the birr's two places: 1,234.575 is 1,234.58.
+    # The total worked out from the line is kept at the birr's two places: 3 x 411.525 is 1,234.58.
     assert [round(float(e["debit"]), 3) for e in receivable] == [1234.58]
 
 
