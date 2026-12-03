@@ -887,6 +887,31 @@ async def test_a_reset_removes_a_finished_xero_read_and_asks_the_relay_to_close_
         assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == [cloud_id]
 
 
+async def test_a_close_the_relay_did_not_answer_is_sent_once_it_answers_without_a_restart(
+        real_engine, real_client, relay, data_dir, monkeypatch):
+    """The relay was down when a finished read closed its access; the running app's own
+    rounds close it at the relay once the relay answers again."""
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine, "close@example.com")
+    fetch_id = await _confirmed(real_client, relay, headers)
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
+    relay.close_fails = True
+    assert (await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc)))["status"] == "done"
+    assert relay.fetches[cloud_id]["status"] != "closed"
+    relay.close_fails = False
+    rounds = 0
+
+    async def sleep(_s):
+        nonlocal rounds
+        rounds += 1
+        if rounds > 2:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await fetching.fetch_loop()
+    assert relay.fetches[cloud_id]["status"] == "closed"
+
+
 async def test_a_read_started_as_its_company_is_reset_closes_its_xero_access(real_engine, real_client, relay, data_dir):
     """A start that reaches the database after its company was reset keeps nothing: the
     sign-in it opened at the relay is closed and the start is refused."""

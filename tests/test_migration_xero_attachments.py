@@ -10,6 +10,7 @@ with its route contract."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -425,6 +426,28 @@ async def test_files_stop_with_why_once_the_import_has_ended(real_engine, real_c
     assert await _doc_files(real_engine, run, bill) == []
 
 
+async def test_discarding_an_import_closes_its_open_xero_access_at_the_relay(real_engine, real_client, relay,
+                                                                              monkeypatch, tmp_path):
+    """Discarding an import whose files are still being fetched removes the fetch and the
+    running app closes its Xero access at the relay."""
+    from celerp.services import migration_xero_attachments as fetching
+    run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
+    cloud_id = next(iter(relay.fetches))
+    discarded = await real_client.post(f"/migrations/{run.id}/discard", headers=headers)
+    assert discarded.status_code == 200, discarded.text
+    rounds = 0
+
+    async def sleep(_s):
+        nonlocal rounds
+        rounds += 1
+        if rounds > 1:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await fetching.fetch_loop()
+    assert relay.fetches[cloud_id]["status"] == "closed"
+
+
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
     from celerp.models.migration import MigrationRun
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)
@@ -731,26 +754,40 @@ def _timed_out(*_a, **_k):
     pytest.param(_timed_out, id="timeout"),
 ])
 async def test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does(real_engine, monkeypatch, answer):
-    from celerp.models.migration import MigrationRelayClose
+    """Whatever kept the relay from confirming a close, the running app's loop asks again each
+    round and the access is closed at the relay once it answers; the startup sweep asks too."""
     from celerp.services import cloud_entitlement
     from celerp.services import migration_xero_attachments as fetching
     from celerp.services.migrations import sweep_cleanup_tasks
 
-    asked, answers = [], [answer, answer, lambda: httpx.Response(200, json={"status": "closed"})]
+    held = {"fetch-1": "connected"}
+    asked, answers = [], [answer, answer, answer, lambda: httpx.Response(200, json={"status": "closed"})]
 
     async def request(method, path, **_kw):
         asked.append((method, path))
-        return answers.pop(0)() if answers else httpx.Response(404)
+        response = answers.pop(0)() if answers else httpx.Response(404)
+        if response is not None and response.status_code == 200 and response.json().get("status") == "closed":
+            held["fetch-1"] = "closed"
+        return response
+
+    rounds = 0
+
+    async def sleep(_s):
+        nonlocal rounds
+        rounds += 1
+        if rounds > 4:
+            raise asyncio.CancelledError
 
     monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
+    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
     await fetching.close_at_relay("fetch-1")             # never raises: stop and discard go on
     async with maker(real_engine)() as s:
-        assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == ["fetch-1"]
-        assert await sweep_cleanup_tasks(s) == 1          # still not confirmed: kept
-        assert (await s.scalars(select(MigrationRelayClose.cloud_id))).all() == ["fetch-1"]
-        assert await sweep_cleanup_tasks(s) == 0          # the relay confirms it now
-        assert (await s.scalars(select(MigrationRelayClose))).all() == []
-    assert asked == [("DELETE", "/xero-attachments/fetch-1")] * 3
+        assert await sweep_cleanup_tasks(s) == 1          # the startup sweep asks too
+    assert held == {"fetch-1": "connected"}
+    with pytest.raises(asyncio.CancelledError):
+        await fetching.fetch_loop()                       # the running app, no restart
+    assert held == {"fetch-1": "closed"}
+    assert asked == [("DELETE", "/xero-attachments/fetch-1")] * 4  # never asked once closed
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(200, json={"status": "closed"}), httpx.Response(404)],

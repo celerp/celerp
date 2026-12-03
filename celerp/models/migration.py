@@ -159,8 +159,8 @@ class MigrationCleanupTask(Base):
 
 
 class MigrationRelayClose(Base):
-    """A Xero access at the relay whose close the relay did not confirm, asked again by the
-    startup sweep until it does. It names no company: a snapshot fetch may have none, and the
+    """A Xero access at the relay whose close the relay did not confirm, asked again every
+    fetch loop round and at startup until it does. It names no company: a snapshot fetch may have none, and the
     close outlives the fetch and its company."""
     __tablename__ = "migration_relay_closes"
 

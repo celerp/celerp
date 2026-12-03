@@ -63,7 +63,7 @@ from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import hold_company, lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
 from celerp.services.money import round_money
-from celerp.services.migrations import _try_xact_lock
+from celerp.services.migrations import _close_at_relay_again, _try_xact_lock
 from ui.i18n import refusal_text, t
 
 logger = logging.getLogger(__name__)
@@ -140,18 +140,18 @@ async def closed_at_relay(cloud_id: str) -> bool:
 
 
 async def close_at_relay(cloud_id: str | None) -> None:
-    """Close the Xero access at the relay. A close the relay did not confirm is kept for the
-    startup sweep to ask again (sweep_cleanup_tasks), so the relay never holds the access longer
-    than it must; it never keeps the owner from stopping or discarding."""
+    """Close the Xero access at the relay. A close the relay did not confirm is kept and asked
+    again every fetch loop round and at startup (sweep_cleanup_tasks), so the relay never holds
+    the access longer than it must; it never keeps the owner from stopping or discarding."""
     if not cloud_id or await closed_at_relay(cloud_id):
         return
-    logger.warning("Closing Xero attachment fetch %s at the relay failed; it is asked again at startup", cloud_id)
+    logger.warning("Closing Xero attachment fetch %s at the relay failed; it is asked again next round", cloud_id)
     await owe_closes([cloud_id])
 
 
 async def owe_closes(cloud_ids: Iterable[str | None]) -> None:
-    """Record each relay fetch whose close is still owed, for the sweep to ask the relay until
-    it confirms (sweep_cleanup_tasks). Written and committed on its own connection, so it
+    """Record each relay fetch whose close is still owed, for the fetch loop and the startup
+    sweep to ask the relay until it confirms. Written and committed on its own connection, so it
     stands whatever the caller's transaction does and takes no lock the caller holds."""
     owed = sorted({cloud_id for cloud_id in cloud_ids if cloud_id})
     if owed:
@@ -1034,7 +1034,8 @@ async def due_fetches(session: AsyncSession, now: datetime) -> list[uuid.UUID]:
 
 
 async def fetch_loop() -> None:
-    """Advance every live fetch once a minute. One failing fetch never stops the others."""
+    """Advance every live fetch once a minute, then ask the relay again to close each access
+    whose close it has not confirmed. One failing fetch never stops the others."""
     while True:
         await asyncio.sleep(LOOP_S)
         try:
@@ -1045,6 +1046,8 @@ async def fetch_loop() -> None:
                     await advance(fetch_id)
                 except Exception:
                     logger.exception("Xero fetch %s round could not run; tried again next round", fetch_id)
+            async with _maker()() as s:
+                await _close_at_relay_again(s)
         except asyncio.CancelledError:
             raise
         except Exception:
