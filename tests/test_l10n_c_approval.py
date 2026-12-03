@@ -288,8 +288,13 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         for kind in ("cas_notification", "pti_amendment", "eis_retesting"):
             ok(await record(client, auth, "submission", module_version="0.2.0",
                             body={"key": kind, "state": "not_required"}))
-        assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
+        # A submission whose newest state is required again holds the authorized version back.
+        ok(await record(client, auth, "submission", module_version="0.2.0",
+                        body={"key": "cas_notification", "state": "required"}))
         ok(await record(client, auth, "authorization", module_version="0.2.0", reference="AUTH-7"))
+        assert importer.candidates() == {"celerp_l10n_zzph": "0.2.0"}
+        ok(await record(client, auth, "submission", module_version="0.2.0",
+                        body={"key": "cas_notification", "state": "approved"}))
         assert _installed_version(module_dir / "celerp_l10n_zzph") == "0.2.0"
         assert importer.candidates() == {}
 
