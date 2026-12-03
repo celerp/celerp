@@ -6,7 +6,7 @@
   "routes": ["/settings/company-handoff", "/settings/company-handoffs", "/settings/saved-copies"],
   "permission": "manage_company_settings",
   "order": 9,
-  "checked": "ef84eebf46260a0381b7d9b67a405efb5da1e8e896eecd70b364bbada3ea77f5",
+  "checked": "71c2f2b316f627d3473e48717a353b1feb660343755d81e44ad19dbccc3e4614",
   "steps": [
     {
       "text": "On {title}, enter the {firm} and the {to} and send. Celerp encrypts the copy on your computer before it leaves.",
