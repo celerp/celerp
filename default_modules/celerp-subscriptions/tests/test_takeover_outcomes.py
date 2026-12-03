@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Bill from Celerp when the confirm's own world moves under it: Stripe now bills the agreement on
 terms Celerp cannot schedule, Stripe's terms change between the confirm's read and its write, or
-the final commit lands while both its answer and the look-up of it are lost. Each case states what Stripe was asked (the relay stand-in's writes), what
+the final commit lands while both its answer and the look-up of it are lost, or Stripe does not
+apply the confirm's change. Each case states what Stripe was asked (the relay stand-in's writes), what
 Stripe holds, the agreement's owner and the recorded change of who bills."""
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
+import httpx
 import pytest
 
 from migration_support import real_client, real_engine  # noqa: F401
@@ -116,3 +119,71 @@ async def test_a_landed_commit_whose_answer_and_look_up_are_both_lost_is_kept_an
     assert again.status_code == 200, again.text
     assert again.json()["stripe_until"] == ag["stripe_until"] and again.json()["owner"] == "celerp"
     assert _asked(co) == [(True, False)]
+
+
+NOT_APPLIED = "Stripe did not apply this change, so nothing was changed. Check the new preview, then confirm it again."
+
+
+def _write_not_applied_once(co, monkeypatch) -> None:
+    """The relay answers the confirm's first write that Stripe does not hold the change (502
+    change_not_applied); every later request reaches the relay stand-in as it is."""
+    real = co.relay._cancel
+
+    def cancel(request, sub_id):
+        body = json.loads(request.content)
+        if not body["preview"] and not body["undo"]:
+            monkeypatch.setattr(co.relay, "_cancel", real)
+            co.relay.cancels.append({"sub_id": sub_id, **body})
+            return httpx.Response(502, json={"detail": {
+                "code": "change_not_applied",
+                "message": "Stripe does not hold the change. Try again with a new request."}})
+        return real(request, sub_id)
+    monkeypatch.setattr(co.relay, "_cancel", cancel)
+
+
+async def test_a_change_stripe_did_not_apply_is_refused_with_its_own_way_out(
+        stripe_company, subscriptions_running, monkeypatch):
+    """The relay says Stripe does not hold the confirm's change: the confirm answers 409 naming it
+    (never the generic 502), takes its Stripe write back, and the agreement stays billed by
+    Stripe."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    _write_not_applied_once(co, monkeypatch)
+
+    r = await _owner(co, eid, owner="celerp", mode="manual_due", binding=shown["binding"])
+
+    assert r.status_code == 409, r.text
+    assert _code(r) == "subscriptions.err_stripe_change_not_applied"
+    assert _asked(co) == [(True, False), (False, True)]
+    assert co.relay.objects["sub_1"]["cancel_at_period_end"] is False
+    ag = await agreement_of(co, "sub_1")
+    assert not ag.get("stripe_until") and _change_of(ag) == "unchanged"
+
+
+async def test_the_page_offers_a_new_preview_after_a_change_stripe_did_not_apply(
+        stripe_company, subscriptions_running, monkeypatch):
+    """From the page, a change Stripe did not apply answers with its sentence and the new preview to
+    confirm again, and confirming that preview under a new request key takes the agreement over."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+
+    def binding_of(html: str) -> str:
+        return re.search(r'name="binding" value="([^"]+)"', html).group(1)
+
+    panel = await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=celerp")
+    form = {"owner": "celerp", "mode": "manual_due"}
+    _write_not_applied_once(co, monkeypatch)
+
+    again = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
+                             data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(panel.text)})
+
+    assert again.status_code == 200, again.text
+    assert json.loads(again.headers["HX-Trigger"])["celerpToast"]["message"] == NOT_APPLIED
+    assert 'id="sub-billing-owner"' in again.text and "1 Apr 2026" in again.text
+    done = await co.ui.post(f"/subscriptions/{eid}/billing-owner",
+                            data={**form, "idempotency_key": str(uuid.uuid4()), "binding": binding_of(again.text)})
+    assert done.status_code == 204 and done.headers["HX-Redirect"] == f"/subscriptions/{eid}"
+    assert (await agreement_of(co, "sub_1"))["stripe_until"] == "2026-04-01"
