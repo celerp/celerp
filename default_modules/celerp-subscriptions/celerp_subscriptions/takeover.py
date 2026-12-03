@@ -205,15 +205,23 @@ def _stripe_day(end: int, tz) -> date:
     return date.fromisoformat(day(end, tz, "period end"))
 
 
-def _final_change(owner: str, mode: str | None, stop: date | None, marker: dict) -> tuple[dict, tuple, dict]:
-    """The agreement's change once Stripe holds the new owner: the fields, the fields dropped and
-    the answer, with the change of who bills marked done in the same event."""
+async def _write_final(session, company_id, entity_id: str, owner: str, mode: str | None, stop: date | None,
+                       marker: dict, actor_id) -> dict:
+    """Write the agreement's change once Stripe holds the new owner, under the confirm's key, with
+    the change of who bills marked done in the same event, and return the answer."""
     result = {"owner": owner, "stripe_until": stop.isoformat() if stop else None,
               "generation_mode": mode if owner == "celerp" else "manual_due"}
-    done = {"billing_owner_change": {**marker, "state": "done"}}
+    done = {**marker, "state": "done"}
     if owner == "celerp":
-        return {"stripe_until": result["stripe_until"], "generation_mode": mode, **done}, (), result
-    return {"generation_mode": "manual_due", **done}, ("stripe_until",), result
+        await billing.write_agreement(session, company_id, entity_id,
+                                      {"stripe_until": result["stripe_until"], "generation_mode": mode,
+                                       "billing_owner_change": done},
+                                      actor_id, key=marker["key"], metadata={"result": result})
+    else:
+        await billing.write_agreement(session, company_id, entity_id,
+                                      {"generation_mode": "manual_due", "billing_owner_change": done},
+                                      actor_id, drop=("stripe_until",), key=marker["key"], metadata={"result": result})
+    return result
 
 
 async def _mark(session, company_id, entity_id: str, marker: dict, state: str, actor_id) -> None:
@@ -247,10 +255,8 @@ async def _reconciled(session, company_id, entity_id: str, actor, actor_id) -> N
         await _mark(session, company_id, entity_id, marker, "unchanged", actor_id)
         return
     stop = _stripe_day(held["current_period_end"], tz) if marker["cancel"] else None
-    changes, drop, result = _final_change(marker["owner"], marker["mode"], stop, marker)
     await locked_company(session, company_id)
-    await billing.write_agreement(session, company_id, entity_id, changes, actor_id, drop=drop,
-                                  key=marker["key"], metadata={"result": result})
+    await _write_final(session, company_id, entity_id, marker["owner"], marker["mode"], stop, marker, actor_id)
     await session.commit()
 
 
@@ -303,7 +309,6 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         await session.commit()
         if actor in session:
             await session.refresh(actor)
-        changes, drop, result = _final_change(owner, mode, stop, marker)
         try:
             # Inside the undo: Stripe may have applied a write whose answer is refused or lost.
             ended = day((await _stripe(company_id, sub_id, cancel=cancel, request_key=request_key, preview=False))["current_period_end"])
@@ -312,17 +317,17 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
             proj, _ = await _admitted(session, company_id, entity_id, owner, mode, key, actor, replay=False)
             if (await _preview(session, company_id, proj, owner, mode, stop))["binding"] != binding:
                 raise HTTPException(status_code=409, detail=t("subscriptions.err_takeover_preview_differs"))
-            await billing.write_agreement(session, company_id, entity_id, changes, actor_id, drop=drop,
-                                          key=key, metadata={"result": result})
+            result = await _write_final(session, company_id, entity_id, owner, mode, stop, marker, actor_id)
             await session.commit()
         except Exception:
             # The company lock freed first; nothing read here may fail ahead of the undo.
             await session.rollback()
             # A commit whose answer was lost may have landed: then the change stands, not undone.
             # Failing to tell leaves the change asked, for the next turn to settle from Stripe.
-            if await find_event_by_idempotency(session, company_id, key) is not None:
+            if (landed := await find_event_by_idempotency(session, company_id, key)) is not None:
+                landed = landed.metadata_["result"]
                 await session.rollback()
-                return result
+                return landed
             # Back to what Stripe held at the preview; nothing to undo when the write changed nothing.
             undone = True
             if marker["held_cancel"] != cancel:
