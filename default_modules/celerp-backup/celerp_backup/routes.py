@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
@@ -32,7 +33,7 @@ from celerp.db import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.config import settings
-from celerp.services.attachments import uploaded_form
+from celerp.services.attachments import form_fields, upload_body, uploaded_form
 from celerp.services.auth import require_install_owner
 from celerp.services.backup import BackupResult
 from ui.i18n import t
@@ -281,7 +282,7 @@ async def export_cloud(backup_id: str) -> FileResponse:
     return _archive_download(path, backup_id)
 
 
-@router.post("/import", openapi_extra=agent_excluded("company"))
+@router.post("/import", openapi_extra={**upload_body(), **agent_excluded("company")})
 async def import_backup(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -323,8 +324,11 @@ async def continue_import(
 public_router = APIRouter()
 
 
+class SetupCodeForm(BaseModel):
+    setup_code: str | None = None
 
-@public_router.post("/import-bootstrap", openapi_extra=agent_excluded("session"))
+
+@public_router.post("/import-bootstrap", openapi_extra={**upload_body(SetupCodeForm), **agent_excluded("session")})
 async def import_backup_bootstrap(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -343,8 +347,7 @@ async def import_backup_bootstrap(
         )
 
     async with uploaded_form(request) as form:
-        setup_code = form.get("setup_code")
-        setup_code_configured = bootstrap.verify_setup_code(setup_code if isinstance(setup_code, str) else None)
+        setup_code_configured = bootstrap.verify_setup_code(form_fields(form, SetupCodeForm).setup_code)
         tmp_path = await _spool_upload(form["file"])
     try:
         try:

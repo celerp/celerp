@@ -38,9 +38,10 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, Literal, Protocol
+from typing import AsyncIterator, Literal, Protocol, TypeVar
 
 from fastapi import HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -135,9 +136,10 @@ def check_file_size(size: int) -> None:
 async def uploaded_form(request, field: str = "file"):
     """The request's form, read only now, with an uploaded file in *field*; closed on exit.
 
-    A route the body cap leaves uncapped (celerp.middleware.body_limit) takes the Request
-    instead of an UploadFile parameter and enters this after its caller checks, because
-    FastAPI reads a file parameter's whole body before any dependency runs."""
+    A route the body cap lifts or raises (celerp.middleware.body_limit) takes the Request
+    instead of File/Form parameters and enters this after its caller checks, because
+    FastAPI reads a form parameter's whole body before any dependency runs; upload_body
+    documents its form and form_fields checks its text parts."""
     from fastapi import HTTPException
     from starlette.datastructures import UploadFile
 
@@ -148,6 +150,34 @@ async def uploaded_form(request, field: str = "file"):
         yield form
     finally:
         await form.close()
+
+
+def upload_body(fields: type[BaseModel] | None = None, field: str = "file") -> dict:
+    """The OpenAPI request body (``openapi_extra``) of a route that reads its form with
+    uploaded_form: the file part *field* plus the text parts *fields* names, as FastAPI
+    documents a File/Form route, so API clients and the assistant still see the upload."""
+    schema = fields.model_json_schema() if fields is not None else {"type": "object"}
+    schema = {**schema, "properties": {field: {"type": "string", "format": "binary"}, **schema.get("properties", {})},
+              "required": [field, *schema.get("required", [])]}
+    return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
+
+
+_Fields = TypeVar("_Fields", bound=BaseModel)
+
+
+def form_fields(form, fields: type[_Fields]) -> _Fields:
+    """The text parts of an uploaded_form form checked as *fields*, an empty part taken as
+    absent like a FastAPI Form parameter; a part that fails answers 422 as FastAPI would."""
+    from fastapi.exceptions import RequestValidationError
+    from pydantic import ValidationError
+
+    values = {name: value for name, value in form.items()
+              if name in fields.model_fields and isinstance(value, str) and value}
+    try:
+        return fields.model_validate(values)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]) from None
 
 # Longest side of the JPEG list thumbnail derived from every image upload.
 _THUMB_MAX_SIDE = 160

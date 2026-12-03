@@ -101,6 +101,12 @@ def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
     return default
 
 
+def over_the_one_limit(path: str, default: int = MAX_BODY_BYTES) -> bool:
+    """Whether *path* takes a body larger than *default*: no cap, or a raised one."""
+    limit = body_limit(path, default)
+    return limit is None or limit > default
+
+
 class MaxBodySizeMiddleware:
     """Pure ASGI middleware - rejects request bodies larger than the limit.
 
@@ -137,7 +143,7 @@ class MaxBodySizeMiddleware:
             except ValueError:
                 await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
-        if self.sender is not None and (limit is None or limit > self.max_body_size_bytes):
+        if self.sender is not None and over_the_one_limit(scope.get("path", ""), self.max_body_size_bytes):
             if (refused := await self.sender(Request(scope, receive))) is not None:
                 await refused(scope, receive, send)
                 return
@@ -379,10 +385,10 @@ class OlderStockMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # An uncapped upload (body_limit) is streamed to its route, never held here: its
+        # An upload over the one body limit is streamed to its route, never held here: its
         # route reads the body only after its caller checks, and none of them runs again.
         if (scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS
-                or body_limit(scope.get("path", "")) is None):
+                or over_the_one_limit(scope.get("path", ""))):
             await self.app(scope, receive, send)
             return
         body, more = [], True

@@ -48,6 +48,7 @@ from celerp.services.attachments import (
     remove_attachment,
     resolve_preview_image_id,
     storing,
+    upload_body,
     uploaded_form,
 )
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
@@ -194,7 +195,7 @@ async def set_preview_image(
     return {"preview_image_id": att_id}
 
 
-@router.post("/attachments/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
+@router.post("/attachments/bulk", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_legacy(
     request: Request,
     override_hero: bool = Query(False),
@@ -235,7 +236,7 @@ def _detect_tag_and_label(stem: str) -> tuple[str, str | None, bool]:
     return "product_images", None, True  # bare SKU → hero candidate
 
 
-@router.post("/files/bulk", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
+@router.post("/files/bulk", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach files to many items at once from a ZIP archive whose file names match item SKUs.")
 async def bulk_attach_files(
     request: Request,
     override_hero: bool = Query(False, description="If true, override existing hero image for matched items"),

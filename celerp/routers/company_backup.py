@@ -20,7 +20,7 @@ import logging
 import secrets
 import uuid
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -40,7 +40,7 @@ from celerp.services import bootstrap
 from celerp.services import company_backup as cb
 from celerp.services import company_backup_files as files
 from celerp.services import company_handoff_sender as sender
-from celerp.services.attachments import uploaded_form
+from celerp.services.attachments import form_fields, upload_body, uploaded_form
 from celerp.services.auth import AuthContext, request_caller
 from ui.i18n import t
 from celerp.agent_markers import agent_excluded
@@ -218,23 +218,15 @@ def _open(stage: Path, plan: cb.RestorePlan, mode: str) -> dict:
     return {"open_now": {"company_name": intent.get("company_name") or ""}}
 
 
-def _form_text(form, name: str) -> str | None:
-    value = form.get(name)
-    return value if isinstance(value, str) and value else None
-
-
 async def _read(request: Request, owner: str, session: AsyncSession, mode: str | None = _BOOTSTRAP,
                 user_id=None, current_company_id=None) -> dict:
     """Stage the request's uploaded backup privately and return its preview with the upload
     token. The form is read only here, after the route checked its caller (uploaded_form);
     ``mode=None`` takes the restore mode the form names."""
     async with uploaded_form(request) as form:
-        if mode is None:
-            mode = _form_text(form, "mode") or "settings"
-            if mode not in get_args(RestoreMode):
-                raise HTTPException(status_code=422, detail=t("error.invalid_value"))
-        return await _stage_read(form["file"], owner, session, mode, user_id, current_company_id,
-                                 _form_text(form, "handoff_copy_id"), _form_text(form, "handoff_proof"))
+        fields = form_fields(form, ReadForm if mode is not None else OwnerReadForm)
+        return await _stage_read(form["file"], owner, session, mode or fields.mode, user_id, current_company_id,
+                                 fields.handoff_copy_id, fields.handoff_proof)
 
 
 async def _stage_read(file, owner: str, session: AsyncSession, mode: str, user_id, current_company_id,
@@ -341,6 +333,16 @@ def _restored(result: cb.RestoreResult, tokens: dict, **extra) -> JSONResponse:
 RestoreMode = Literal["settings", "new_company"]
 
 
+# The text parts of a backup upload form, beside its file.
+class ReadForm(BaseModel):
+    handoff_copy_id: str | None = None
+    handoff_proof: str | None = None
+
+
+class OwnerReadForm(ReadForm):
+    mode: RestoreMode = "settings"
+
+
 class UploadIn(BaseModel):
     upload_token: str
 
@@ -365,11 +367,10 @@ class RestoreIn(UploadIn):
     company_name: str | None = None
 
 
-@router.post("/read", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": "*", "x-celerp-agent-check": "/settings/restore-backup"}, summary="Read an uploaded company backup and show what it holds, without restoring anything.")
+@router.post("/read", openapi_extra={**upload_body(OwnerReadForm), "x-celerp-agent": True, "x-celerp-agent-result-permissions": "*", "x-celerp-agent-check": "/settings/restore-backup"}, summary="Read an uploaded company backup and show what it holds, without restoring anything.")
 async def read_backup(request: Request, ctx: AuthContext = Depends(user_owner),
                       session: AsyncSession = Depends(get_session)):
-    """The form carries the backup as ``file``, the restore ``mode`` (settings or
-    new_company) and, for a sent copy, ``handoff_copy_id`` and ``handoff_proof``."""
+    """The form carries the backup as ``file`` with the parts OwnerReadForm names."""
     try:
         return await _read(request, str(ctx.user.id), session, None, ctx.user.id, ctx.company_id)
     except cb.BackupError as exc:
@@ -558,7 +559,7 @@ async def _first_run(session: AsyncSession, x_setup_code: str | None) -> None:
     bootstrap.verify_setup_code(x_setup_code)
 
 
-@router.post("/bootstrap/read", openapi_extra=agent_excluded("session"))
+@router.post("/bootstrap/read", openapi_extra={**upload_body(ReadForm), **agent_excluded("session")})
 @limiter.limit("5/minute")
 async def bootstrap_read(request: Request, session: AsyncSession = Depends(get_session),
                          x_setup_code: str | None = Header(None)):
@@ -672,7 +673,7 @@ async def start_company_signed_in(session: AsyncSession = Depends(get_session),
     return Response(status_code=204)
 
 
-@router.post("/start-company/read", openapi_extra=agent_excluded("no_company"))
+@router.post("/start-company/read", openapi_extra={**upload_body(ReadForm), **agent_excluded("no_company")})
 @limiter.limit("5/minute")
 async def start_company_read(request: Request, session: AsyncSession = Depends(get_session),
                              x_upload_ticket: str | None = Header(None)):

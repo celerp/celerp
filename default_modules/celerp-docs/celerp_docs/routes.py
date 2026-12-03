@@ -17,7 +17,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator, model_serializer, model_validator
@@ -77,7 +77,7 @@ from celerp.services.document_lines import (
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
-from celerp.services.attachments import attach_file, storing
+from celerp.services.attachments import attach_file, form_fields, storing, upload_body, uploaded_form
 from celerp.services.csv_export import csv_stream, resolve_export_cols
 from celerp.services.currencies import CURRENCY_CODES, require_currency_code
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_role, get_current_user
@@ -13844,28 +13844,39 @@ def _get_doc_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
-@router.post("/{entity_id}/files", name="doc_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
+# The text parts of a document or list file upload, beside its file.
+class DocFileForm(BaseModel):
+    source_file_id: str | None = Field(default=None, min_length=1, max_length=255)
+    sha256_hex: str | None = Field(default=None, min_length=64, max_length=64)
+    document_tag: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=4096)
+
+
+@lists_router.post("/{entity_id}/files", name="list_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a list, with its tag and description.")
+@router.post("/{entity_id}/files", name="doc_files", openapi_extra={**upload_body(DocFileForm), "x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Attach a file to a document, with its tag and description.")
 async def upload_doc_file(
     entity_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
     session: AsyncSession = Depends(get_session),
     auth: AuthContext = Depends(get_auth_context),
-    source_file_id: str | None = Form(default=None, min_length=1, max_length=255),
-    sha256_hex: str | None = Form(default=None, min_length=64, max_length=64),
-    document_tag: str | None = Form(default=None, max_length=128),
-    description: str | None = Form(default=None, max_length=4096),
 ) -> dict:
     """Attach a file to a document or a list, with its tag and description. A connected
     company's key names the document and the file by its own ids, with the file's checksum
     (peer_import.receive_file); a signed-in user may not send those ids."""
+    async with uploaded_form(request) as form:
+        return await _attach_doc_file(form["file"], form_fields(form, DocFileForm), entity_id, company_id,
+                                      user, entity_type, session, auth)
+
+
+async def _attach_doc_file(file, fields: DocFileForm, entity_id: str, company_id: str, user, entity_type: str,
+                           session: AsyncSession, auth: AuthContext) -> dict:
     if (peer := await receive_file(auth, session, entity_id, file, entity_type,
-                                   source_file_id=source_file_id, sha256_hex=sha256_hex,
-                                   document_tag=document_tag, description=description)) is not None:
+                                   source_file_id=fields.source_file_id, sha256_hex=fields.sha256_hex,
+                                   document_tag=fields.document_tag, description=fields.description)) is not None:
         return peer
     await _get_file_owner(session, company_id, entity_id, entity_type)
     async with storing(session, company_id) as store:
@@ -13877,7 +13888,7 @@ async def upload_doc_file(
         # lost access, leaves no file behind.
         row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
         entry = await attach_file(session, company_id, row.entity_type, entity_id, meta, user.id,
-                                  document_tag=document_tag, description=description)
+                                  document_tag=fields.document_tag, description=fields.description)
     return {"event_id": entry.id, **meta}
 
 
