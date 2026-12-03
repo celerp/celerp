@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "Faktur ini dalam mata uang yang berbeda dari pembayaran.",
   "pay.unmatched_refused_paid": "Faktur ini sudah dibayar.",
   "pay.unmatched_refused_too_small": "Sisa tagihan faktur ini lebih kecil dari pembayaran.",
+  "pay.unmatched_refused_no_paid_time": "Stripe tidak pernah melaporkan kapan pembayaran ini dilakukan, jadi pembayaran ini tidak dapat diberi tanggal pada faktur.",
   "pay.unmatched_refused_refused": "Faktur ini tidak dapat menerima pembayaran ini.",
   "documents.return_to_unmatched": "Lepas pembayaran ini dari faktur dan kembalikan ke pembayaran yang belum dicocokkan",
   "documents.err_already_submitted": "Ini sudah dikirim dengan detail berbeda, mungkin dari tab lain. Pilih Coba lagi.",

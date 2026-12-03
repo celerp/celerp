@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "Hóa đơn này dùng loại tiền khác với khoản thanh toán.",
   "pay.unmatched_refused_paid": "Hóa đơn này đã được thanh toán.",
   "pay.unmatched_refused_too_small": "Số còn nợ của hóa đơn này nhỏ hơn khoản thanh toán.",
+  "pay.unmatched_refused_no_paid_time": "Stripe chưa từng báo khoản thanh toán này được thực hiện khi nào, nên không thể ghi ngày cho nó trên hóa đơn.",
   "pay.unmatched_refused_refused": "Hóa đơn này không thể nhận khoản thanh toán này.",
   "documents.return_to_unmatched": "Gỡ khoản thanh toán này khỏi hóa đơn và đưa lại vào thanh toán chưa khớp",
   "documents.err_already_submitted": "Nội dung này đã được gửi với thông tin khác, có thể từ một thẻ khác. Hãy chọn Thử lại.",

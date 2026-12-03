@@ -162,8 +162,9 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     exactly as it first did. Without usable books or *paid_at* it is refused (422),
     never recorded on today's settings. A payment taken on a page opened before
     pages carried their books is the company's to manage: it is recorded on the
-    books the invoice is paid on now, dated when Stripe reported it paid, or now
-    when that was not reported.
+    books the invoice is paid on now, dated when Stripe reported it paid. Either
+    kind without *paid_at* is refused (422): the day a payment counts from is never
+    invented.
 
     The same charge (Stripe payment_intent) recorded again is a quiet None. A charge
     the invoice cannot take whole (it is already paid, or owes less than the charge)
@@ -180,7 +181,6 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
             context = await payment_books(session, company_id, doc_state)
         except Refused as exc:
             raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
-        paid_at = paid_at or datetime.datetime.now(datetime.timezone.utc)
     account, timezone, base, rate = await _checked_books(session, company_id, context)
     if paid_at is None:
         raise HTTPException(status_code=422, detail=refusal(
@@ -550,6 +550,7 @@ UNMATCHED_REFUSALS = {
     "currency": "pay.unmatched_refused_currency",
     "paid": "pay.unmatched_refused_paid",
     "too_small": "pay.unmatched_refused_too_small",
+    "no_paid_time": "pay.unmatched_refused_no_paid_time",
     "refused": "pay.unmatched_refused_refused",
 }
 

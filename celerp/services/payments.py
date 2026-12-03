@@ -978,7 +978,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     in the caller's transaction; every later delivery of it, its refunds and its
     release goes to this invoice. Raises UnmatchedRefused, with nothing recorded,
     when the payment is no longer on the list, belongs to another company that still
-    exists, or the invoice cannot take it whole. Recording it on the same invoice
+    exists, carries no time Stripe reported it paid (the day it counts from is never
+    the day it arrived), or the invoice cannot take it whole. Recording it on the same invoice
     twice changes nothing. Deleting the payment from the invoice puts it back
     (``return_unmatched``)."""
     from fastapi import HTTPException
@@ -995,6 +996,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
             return
         raise UnmatchedRefused("gone")
     await refuse_other_company(session, kept, company_id)
+    if kept.paid_at is None:
+        raise UnmatchedRefused("no_paid_time")
     await _lock_kept_refunds(session, reference)
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
@@ -1006,7 +1009,7 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
         books = await payment_books(session, company_id, state)
         await record_stripe_payment(session, company_id, entity_id, state, reference=reference,
                                     amount_minor=kept.amount_minor, currency=kept.currency,
-                                    paid_at=kept.paid_at or kept.received_at, context=books, managed=True,
+                                    paid_at=kept.paid_at, context=books, managed=True,
                                     idempotency_key=f"{reference}:{uuid.uuid4().hex}")
     except (ValueError, HTTPException) as exc:
         if isinstance(exc, HTTPException) and (exc.status_code >= 500 or isinstance(exc, ModuleRefused)):

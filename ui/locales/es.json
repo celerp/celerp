@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "Esta factura está en otra moneda que el pago.",
   "pay.unmatched_refused_paid": "Esta factura ya está pagada.",
   "pay.unmatched_refused_too_small": "Esta factura debe menos que el pago.",
+  "pay.unmatched_refused_no_paid_time": "Stripe nunca informó cuándo se hizo este pago, así que no se puede fechar en una factura.",
   "pay.unmatched_refused_refused": "Esta factura no puede recibir este pago.",
   "documents.return_to_unmatched": "Quitar este pago de la factura y devolverlo a los pagos sin asignar",
   "documents.err_already_submitted": "Esto ya se envió con otros datos, quizá desde otra pestaña. Seleccione Reintentar.",

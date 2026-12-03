@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "ይህ ደረሰኝ ከክፍያው በተለየ ምንዛሪ ነው።",
   "pay.unmatched_refused_paid": "ይህ ደረሰኝ አስቀድሞ ተከፍሏል።",
   "pay.unmatched_refused_too_small": "የዚህ ደረሰኝ ቀሪ ዕዳ ከክፍያው ያነሰ ነው።",
+  "pay.unmatched_refused_no_paid_time": "Stripe ይህ ክፍያ መቼ እንደተፈጸመ ስላላሳወቀ በደረሰኝ ላይ ቀን ሊሰጠው አይችልም።",
   "pay.unmatched_refused_refused": "ይህ ደረሰኝ ይህን ክፍያ መቀበል አይችልም።",
   "documents.return_to_unmatched": "ይህን ክፍያ ከደረሰኙ አውጥተው ወደ አልተዛመዱ ክፍያዎች ይመልሱ",
   "documents.err_already_submitted": "ይህ ቀደም ሲል በተለየ ዝርዝር ተልኳል፤ ምናልባት ከሌላ ትር። እንደገና ሞክር ይምረጡ።",

@@ -4575,6 +4575,7 @@
   "pay.unmatched_refused_currency": "This invoice is in another currency than the payment.",
   "pay.unmatched_refused_paid": "This invoice is already paid.",
   "pay.unmatched_refused_too_small": "This invoice owes less than the payment.",
+  "pay.unmatched_refused_no_paid_time": "Stripe never reported when this payment was made, so it cannot be dated on an invoice.",
   "pay.unmatched_refused_refused": "This invoice cannot take this payment.",
   "documents.return_to_unmatched": "Take this payment off the invoice and put it back with the unmatched payments",
   "documents.err_already_submitted": "This was already submitted with different details, possibly from another tab. Select Try again.",

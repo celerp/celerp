@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "Esta fatura está numa moeda diferente da do pagamento.",
   "pay.unmatched_refused_paid": "Esta fatura já está paga.",
   "pay.unmatched_refused_too_small": "Esta fatura deve menos do que o pagamento.",
+  "pay.unmatched_refused_no_paid_time": "A Stripe nunca informou quando este pagamento foi feito, por isso ele não pode ser datado numa fatura.",
   "pay.unmatched_refused_refused": "Esta fatura não pode receber este pagamento.",
   "documents.return_to_unmatched": "Retirar este pagamento da fatura e devolvê-lo aos pagamentos não associados",
   "documents.err_already_submitted": "Isto já foi enviado com outros dados, talvez de outra aba. Selecione Tentar novamente.",

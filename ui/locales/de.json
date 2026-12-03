@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "Diese Rechnung ist in einer anderen Währung als die Zahlung.",
   "pay.unmatched_refused_paid": "Diese Rechnung ist bereits bezahlt.",
   "pay.unmatched_refused_too_small": "Auf dieser Rechnung ist weniger offen als die Zahlung.",
+  "pay.unmatched_refused_no_paid_time": "Stripe hat nie gemeldet, wann diese Zahlung erfolgte, daher kann sie auf keiner Rechnung datiert werden.",
   "pay.unmatched_refused_refused": "Diese Rechnung kann diese Zahlung nicht aufnehmen.",
   "documents.return_to_unmatched": "Diese Zahlung von der Rechnung nehmen und zurück zu den nicht zugeordneten Zahlungen legen",
   "documents.err_already_submitted": "Dies wurde bereits mit anderen Angaben gesendet, möglicherweise aus einem anderen Tab. Wählen Sie „Erneut versuchen“.",

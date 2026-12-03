@@ -4506,6 +4506,7 @@
   "pay.unmatched_refused_currency": "この請求書は支払いと通貨が異なります。",
   "pay.unmatched_refused_paid": "この請求書は支払い済みです。",
   "pay.unmatched_refused_too_small": "この請求書の未払額は支払額より少ないです。",
+  "pay.unmatched_refused_no_paid_time": "Stripe からこの支払いの日時が報告されていないため、請求書に日付を付けられません。",
   "pay.unmatched_refused_refused": "この請求書はこの支払いを受けられません。",
   "documents.return_to_unmatched": "この支払いを請求書から外し、未照合の支払いに戻す",
   "documents.err_already_submitted": "これは別の内容ですでに送信されています。別のタブから送信された可能性があります。「再試行」を選んでください。",

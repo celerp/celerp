@@ -176,6 +176,27 @@ async def test_an_invoice_that_cannot_take_it_is_refused_with_the_reason_and_the
 
 
 @pytest.mark.asyncio
+async def test_one_kept_without_the_time_it_was_paid_is_refused_not_dated_when_it_arrived(
+        client, session, payments_on):
+    """The day a payment counts from is when Stripe reported it paid; when that was never
+    reported, recording it is refused with the reason, never dated the day it arrived."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    assert await receive_payment({"company_id": _company_id(tok), "entity_id": "doc:deleted",
+                                  "reference": "pi_lost", "amount_minor": 107000, "currency": "usd",
+                                  "context": BOOKS, "managed": True}) is True
+    before = await _doc_state(client, tok, eid)
+
+    r = await _record(client, tok, eid)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == _refused("no_paid_time")
+    assert await _listed(client, tok) == ["pi_lost"]
+    assert (await _doc_state(client, tok, eid)).get("payments") == before.get("payments")
+
+
+@pytest.mark.asyncio
 async def test_a_role_without_record_payments_is_refused(client, session, payments_on):
     from sqlalchemy import update
     from celerp.models.accounting import UserCompany
