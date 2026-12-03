@@ -143,7 +143,8 @@ async def _download(client: httpx.AsyncClient, request_id: uuid.UUID, file: dict
     return plain
 
 
-async def _chunks(path: Path) -> AsyncIterator[bytes]:
+async def file_chunks(path: Path) -> AsyncIterator[bytes]:
+    """The file at `path`, read a megabyte at a time so it is never held whole."""
     with path.open("rb") as fh:
         while chunk := fh.read(1024 * 1024):
             yield chunk
@@ -179,7 +180,7 @@ async def add_files(request_id: uuid.UUID, *, owner: store.ScanOwner):
         async def parts():
             yield store.UploadPart("source", None, _text_part(str(row.get("source") or "")))
             for f, path in plain:
-                yield store.UploadPart("files", str(f.get("name") or "file"), _chunks(path))
+                yield store.UploadPart("files", str(f.get("name") or "file"), file_chunks(path))
 
         return await store.create_scan(parts(), owner=owner)
 

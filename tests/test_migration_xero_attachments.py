@@ -610,7 +610,7 @@ def test_only_the_relay_classifier_asks_xero_again():
         ("relay", "later"): 2, ("relay", "pause"): 1,        # a Xero limit: wait until it resets
         ("retry_later", "later"): 1, ("retry_later", "pause"): 1,  # bounded by RETRY_LIMIT, then refused
         ("fail", "pause"): 1,                                # the fetch has ended with its reason
-        ("store", "pause"): 1, ("assemble_snapshot", "pause"): 1,  # the run lock, held one transaction
+        ("store", "pause"): 1,                               # the run lock, held one transaction
         ("page", "pause"): 1,                                # a stop won: the stop is what shows
         ("attach", "pause"): 2,                              # run lock, or the import is running again
     }), pinned

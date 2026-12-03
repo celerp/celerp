@@ -17,7 +17,7 @@ from fastapi import HTTPException
 
 from celerp.services import migration_scan_store as store
 from celerp.services.company_handoff_sender import cloud_json
-from celerp.services.migration_export_requests import required_email, required_text
+from celerp.services.migration_export_requests import file_chunks, required_email, required_text
 from ui.i18n import t
 
 ACCOUNT_NEEDED = "migration.move_account_needed"
@@ -49,9 +49,8 @@ async def send(*, operation_id: uuid.UUID, firm_name: str, client_name: str, rep
         for artifact in artifacts:
             if artifact.original_name in held:
                 continue
-            data = await asyncio.to_thread(artifact.path.read_bytes)
             await _cloud("POST", f"/move-requests/{request_id}/files", params={"name": artifact.original_name},
-                         content=data, total_s=UPLOAD_S, expected=201)
+                         content=lambda path=artifact.path: file_chunks(path), total_s=UPLOAD_S, expected=201)
     return await _cloud("POST", f"/move-requests/{request_id}/submit")
 
 

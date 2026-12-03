@@ -28,6 +28,7 @@ class FakeRelay:
         self.rows: dict[str, dict] = {}
         self.created: list[dict] = []
         self.uploads: list[tuple[str, str, bytes]] = []
+        self.held_bodies = 0  # file bodies handed over whole in memory instead of as a stream
         self.submits: list[str] = []
         self.fail_upload: str = ""
         self.refuse: httpx.Response | None = None
@@ -57,6 +58,10 @@ class FakeRelay:
             if params["name"] == self.fail_upload:
                 self.fail_upload = ""
                 return httpx.Response(502, json={"detail": "Bad gateway"})
+            if callable(content):  # a fresh stream for each connection attempt, read as httpx would
+                content = b"".join([chunk async for chunk in content()])
+            else:
+                self.held_bodies += 1
             self.uploads.append((row["id"], params["name"], content))
             row["files"].insert(0, {"id": uuid.uuid4().hex, "name": params["name"], "size": len(content),
                                     "received_at": "2026-10-17T08:30:00+00:00"})
@@ -120,6 +125,8 @@ async def test_a_firm_sends_the_scanned_file_to_the_team(real_engine, real_clien
     assert relay.created == [{k: body[k] for k in ("operation_id", "firm_name", "client_name", "reply_to")}
                              | {"source": "quickbooks_online"}]
     assert [(name, data) for _, name, data in relay.uploads] == [(QBO_FILE, zipped(_qbo()))]
+    # The file is streamed from disk, never held in memory whole.
+    assert relay.held_bodies == 0
     assert relay.submits == [request_id]
 
     # A retry of the same send uploads nothing again.

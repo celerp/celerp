@@ -305,14 +305,16 @@ def test_the_key_is_kept_privately_and_swept_of_partial_writes(tmp_path, monkeyp
 
 def test_the_upload_limit_the_cloud_request_links_mirror():
     """MAX_AGGREGATE_BYTES is authoritative; the cloud's export and move request links mirror it
-    as their largest file, each request source's own file limit as that source's, and the
-    encrypted format's overhead, and pin the same numbers on their side."""
+    as their largest file, the file limit of each source read from an uploaded file as that
+    source's, and the encrypted format's overhead, and pin the same numbers on their side.
+    A fetched source (Xero) is read from no uploaded file, so it has no limit to mirror."""
     from celerp.importers.adapters import registry
     from celerp.services.company_handoff_crypto import OVERHEAD
-    from celerp.services.migration_scan_store import MAX_AGGREGATE_BYTES
+    from celerp.services.migration_scan_store import MAX_AGGREGATE_BYTES, is_fetched
     assert MAX_AGGREGATE_BYTES == 2 * 1024 ** 3 and OVERHEAD == 40
-    limits = {a.key: max(s.max_bytes for s in a.artifact_specs) for a in registry.list_adapters()}
-    assert limits == {"manager_io": 2 * 1024 ** 3, "odoo": 2 * 1024 ** 3, "xero": 512 * 1024 ** 2,
+    limits = {a.key: max(s.max_bytes for s in a.artifact_specs) for a in registry.list_adapters()
+              if not is_fetched(a.key)}
+    assert limits == {"manager_io": 2 * 1024 ** 3, "odoo": 2 * 1024 ** 3,
                       "quickbooks_online": 512 * 1024 ** 2, "qbd": 512 * 1024 ** 2,
                       "sage50": 512 * 1024 ** 2, "express": 512 * 1024 ** 2}
     assert max(limits.values()) <= MAX_AGGREGATE_BYTES

@@ -9,7 +9,7 @@ import binascii
 import hashlib
 import os
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from pathlib import Path
 
 import httpx
@@ -49,11 +49,12 @@ def _upload_url(value: object, copy_id: uuid.UUID) -> str:
 
 
 async def cloud_json(method: str, path: str, *, payload: dict | None = None, params: dict | None = None,
-                     content: bytes | None = None, total_s: float = 35, expected: int = 200,
+                     content: bytes | Callable[[], AsyncIterable[bytes]] | None = None, total_s: float = 35, expected: int = 200,
                      unconfirmed: str, account_needed: str, refused_means_account: bool = False) -> dict:
     """One call to the cloud as this installation's account, answered with its JSON object.
-    ``content`` sends a file's bytes as the body instead of ``payload``, with ``total_s``
-    long enough for its size.
+    ``content`` sends a file as the body instead of ``payload``: its bytes, or a factory of
+    a fresh stream of them for each connection attempt, with ``total_s`` long enough for
+    its size.
     No account, or a refusal the caller knows means an unverified one, raises
     HandoffAccountNeeded with ``account_needed``; a refusal the cloud explains keeps its
     words and status; anything else is ``unconfirmed``. Both are catalog keys."""
