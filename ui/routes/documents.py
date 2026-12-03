@@ -2415,7 +2415,6 @@ def setup_routes(app):
         _invoice_layout = doc.get("doc_type") in _INVOICE_LAYOUT_DOC_TYPES
         if not _invoice_layout and not _needs_ident:
             return
-        import asyncio as _aio
         from celerp.services.line_measures import resolve_line_measures
         from celerp.services.shipping import (
             SHIPPING_LIST_TYPE, backfill_item_customs, issued_item, line_gross_weight)
@@ -2425,20 +2424,24 @@ def setup_routes(app):
         except Exception:
             _umap = {}
 
-        async def _enrich(li: dict) -> None:
-            eid = li.get("entity_id") or li.get("item_id")
-            if not eid:
-                return
-            item = issued_item(li, doc)
+        # An issued document reads each item as it was at Issue; every other line's item comes
+        # from ONE bulk read (deduplicated, batched within the server cap), never a request per
+        # line: a large list printed one GET per line at once and starved other requests.
+        _lines = [li for li in doc.get("line_items", []) if li.get("entity_id") or li.get("item_id")]
+        _issued = {id(li): issued_item(li, doc) for li in _lines}
+        _live_ids = [li.get("entity_id") or li.get("item_id") for li in _lines if _issued[id(li)] is None]
+        try:
+            _live = await api.get_items_metadata(token, _live_ids)
+        except Exception:
+            _live = {}
+        for li in _lines:
+            item = _issued[id(li)] or _live.get(li.get("entity_id") or li.get("item_id"))
             if item is None:
-                try:
-                    item = await api.get_item(token, eid)
-                except Exception:
-                    return
+                continue
             if _needs_ident:
                 identifier_backfill(li, item)
             if not _invoice_layout:
-                return
+                continue
             meta = item_measure_meta(item, _umap)
             li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
             if _is_shipping:
@@ -2446,7 +2449,6 @@ def setup_routes(app):
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
                 li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
                     li, item, bool(meta.get("qty_is_weight")))
-        await _aio.gather(*(_enrich(li) for li in doc.get("line_items", [])))
 
     async def _print_import_url(token: str, entity_id: str) -> str | None:
         """Import link for the printout footer. The API gives one only while the
