@@ -32558,5 +32558,10 @@
     "tests/test_company_reset_restore.py::test_a_ticket_that_ran_out_after_the_preview_still_restores": 1.7438737340271473,
     "tests/test_mutation_census_read_routes.py::test_a_read_safe_function_writing_company_data_is_found": 0.006763665936887264,
     "tests/test_mutation_census_read_routes.py::test_every_read_safe_function_writes_only_infrastructure_tables": 23.71131346304901,
-    "tests/test_unit_precision_race_pg.py::test_an_item_write_seals_its_weight_by_the_units_committed_before_its_lock": 0.37591217388398945
+    "tests/test_unit_precision_race_pg.py::test_an_item_write_seals_its_weight_by_the_units_committed_before_its_lock": 0.37591217388398945,
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[empty-sub]": 0.789,
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[list-snonce]": 0.738,
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[no-snonce]": 0.718,
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[no-sub]": 1.284,
+    "tests/test_company_reset_restore.py::test_a_signed_upload_ticket_without_its_login_or_session_is_refused[number-snonce]": 0.773
 }
