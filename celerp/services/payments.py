@@ -859,7 +859,7 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
         .where(UnmatchedPayment.reference.in_(sorted(keys)), UnmatchedPayment.recorded_company == str(cid))
         .order_by(UnmatchedPayment.reference).with_for_update())).all()}
     delivered = [(doc_id, reference)] if doc_id else []
-    places = delivered + [(stripe_invoice_doc(i), reference) for i, _ in parts] + [
+    places = delivered + [(stripe_invoice_doc(i), _share_key(reference, i)) for i, _ in parts] + [
         (recorded[i], _share_key(reference, i)) for i, _ in parts if i in recorded]
     places.sort(key=lambda p: 0 if p[0] == doc_id else 1)  # stable: Stripe's order after the delivered one
     rows = await lock_projections(session, cid, sorted({d for d, _ in places}))
@@ -867,7 +867,7 @@ async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference:
         row = rows.get(document)
         if row is None or row.entity_type != "doc":
             continue
-        payment = next((p for p in (row.state or {}).get("payments", []) if p.get("reference") == ref
+        payment = next((p for p in (row.state or {}).get("payments", []) if allocation_of(p) == ref
                         and p.get("method") == "stripe" and p.get("status") == "active"), None)
         if payment is not None:
             return document, row, payment
