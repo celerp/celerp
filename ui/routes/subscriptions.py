@@ -240,6 +240,16 @@ def _amendments_change(c: dict) -> str | None:
                      for a in c.get("new") or [] if isinstance(a, dict) and a not in old) or None
 
 
+_BILLING_CHANGE_STATES = {"started": "subscriptions.billing_change_started",
+                          "unchanged": "subscriptions.billing_change_unchanged"}
+
+
+def _billing_change_line(change: dict) -> str | None:
+    """The history line of a recorded change of who bills: asked, or Stripe left as it was."""
+    key = _BILLING_CHANGE_STATES.get((change.get("new") or {}).get("state"))
+    return t(key) if key else None
+
+
 register_fields({
     **{f: (_FIELD_TEXT[f][0], _term_change(f)) for f in _FIELD_TEXT},
     "amendments": ("subscriptions.quantities_heading", _amendments_change),
@@ -257,10 +267,7 @@ register_fields({
                      lambda c: change_text(t("subscriptions.stripe_billed_until"), c.get("old"), c.get("new"))),
     # A change of who bills, recorded before Stripe is asked: asked, or Stripe left as it was. Its
     # outcome when Stripe applied it is the stripe_until line written in the same event.
-    "billing_owner_change": ("subscriptions.billing_change", lambda c: (
-        t(text) if (text := {"started": "subscriptions.billing_change_started",
-                             "unchanged": "subscriptions.billing_change_unchanged"}.get(
-            (c.get("new") or {}).get("state"))) else None)),
+    "billing_owner_change": ("subscriptions.billing_change", _billing_change_line),
     "resume_restarts": None,
     "released_bills": None,
 })

@@ -73,6 +73,7 @@ def _branches(node: ast.expr, constants: dict[str, list[ast.expr]] | None = None
     return [node]
 
 
+@functools.cache
 def _constants(tree: ast.Module) -> dict[str, list[ast.expr]]:
     """A module's string constants by name, and its dicts of strings as ``name[]``."""
     found = {}
@@ -179,6 +180,17 @@ def _makers(trees) -> dict[str, dict[str, int]]:
     return makers
 
 
+def _visible_constants(tree: ast.Module, trees: dict) -> dict[str, list[ast.expr]]:
+    """The string constants a module reads by name: its own, and those it imports by name from
+    another production module, so a key defined once and imported is read where it is used."""
+    found = {}
+    for node in _imports(tree):
+        if node.module in trees and not node.level:
+            theirs = _constants(trees[node.module][1])
+            found |= {a.asname or a.name: theirs[a.name] for a in node.names if a.name in theirs}
+    return found | _constants(tree)
+
+
 @functools.cache
 def _refusal_calls() -> tuple:
     """Every refusal call site in production code, as (file:line, key_or_prefix, kind): a
@@ -188,7 +200,7 @@ def _refusal_calls() -> tuple:
     calls = []
     for module, (path, tree) in trees.items():
         seen = _visible(module, tree, makers)
-        constants = _constants(tree)
+        constants = _visible_constants(tree, trees)
         modules = {a.asname or a.name: f"{n.module}.{a.name}" for n in _imports(tree)
                    if n.module and not n.level for a in n.names}
         wrapped = {id(n) for f in tree.body if isinstance(f, (ast.FunctionDef, ast.ClassDef))
