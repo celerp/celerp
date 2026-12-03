@@ -6680,6 +6680,7 @@
   "connectors.stripe_field_credit_note_date": "tanggal nota kredit",
   "connectors.stripe_lines_in_part": "Stripe hanya menyediakan sebagian baris faktur",
   "connectors.stripe_list_in_part": "Stripe hanya menyediakan sebagian daftar ini",
+  "connectors.stripe_split_payment": "Pembayaran Stripe-nya juga membayar faktur lain atau saldo pelanggan. Catat pembayarannya di Celerp.",
   "connectors.stripe_line_quantity": "Stripe tidak menyediakan kuantitas yang valid untuk satu baris",
   "connectors.stripe_total_mismatch": "Tidak sesuai dengan total Stripe",
   "connectors.stripe_no_currency": "{doc_type} tidak memiliki mata uang di Stripe",

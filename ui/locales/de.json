@@ -6680,6 +6680,7 @@
   "connectors.stripe_field_credit_note_date": "Datum der Gutschrift",
   "connectors.stripe_lines_in_part": "Stripe liefert die Rechnungspositionen nur teilweise",
   "connectors.stripe_list_in_part": "Stripe liefert diese Liste nur teilweise",
+  "connectors.stripe_split_payment": "Die Stripe-Zahlung deckt auch andere Rechnungen oder das Guthaben des Kunden ab. Erfassen Sie die Zahlung in Celerp.",
   "connectors.stripe_line_quantity": "Stripe liefert für eine Position keine verwendbare Menge",
   "connectors.stripe_total_mismatch": "Stimmt nicht mit dem Stripe-Gesamtbetrag überein",
   "connectors.stripe_no_currency": "Für {doc_type} ist in Stripe keine Währung hinterlegt",

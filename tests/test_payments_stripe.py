@@ -11,6 +11,7 @@ The "payments enabled" gate is the gateway feature flag delivered on the handsha
 from __future__ import annotations
 
 import datetime
+import uuid
 
 import pytest
 from httpx import AsyncClient
@@ -776,6 +777,51 @@ async def test_stale_repeated_delivery_is_noop(client, session, payments_on):
     doc = await _doc_state(client, tok, eid)
     assert len([p for p in doc["payments"] if p.get("reference") == "pi_dup"]) == 1
     assert await _pay_je_entities(session, cid, eid) == [f"je:auto:{eid}:pay:0"]
+
+
+async def _assert_conserved(session, cid, received: dict[str, tuple[int, str]]) -> None:
+    """Every online payment the company holds is one payment, counted once: what its invoices
+    hold of it plus what is kept unmatched equals what was received, exactly, in its currency."""
+    from decimal import Decimal
+    from sqlalchemy import select
+    from celerp.models.payment_closure import UnmatchedPayment
+    from celerp.models.projections import Projection
+    from celerp.services.payments import from_stripe_amount, unmatched_amount
+    session.expire_all()
+    held = {reference: Decimal(0) for reference in received}
+    docs = (await session.scalars(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(cid)), Projection.entity_id.like("doc:%")))).all()
+    for doc in docs:
+        for payment in (doc.state or {}).get("payments") or []:
+            if payment.get("reference") in held:
+                held[payment["reference"]] += Decimal(str(payment["amount"]))
+    for kept in (await session.scalars(select(UnmatchedPayment).where(
+            UnmatchedPayment.reference.in_(list(received)),
+            UnmatchedPayment.recorded_company.is_(None)))).all():
+        held[kept.reference] += unmatched_amount(kept)
+    assert held == {reference: from_stripe_amount(minor, currency)
+                    for reference, (minor, currency) in received.items()}
+
+
+@pytest.mark.asyncio
+async def test_every_online_payment_is_held_once_whole(client, session, payments_on):
+    """One payment the invoice takes is held on it; one more than an invoice owes is held whole
+    among the unmatched, never split between them; delivering either again counts nothing twice."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    cid = _company_id(tok)
+    first, _ = await _payable_invoice(client, tok)
+    second, _ = await _payable_invoice(client, tok)
+    received = {"pi_whole": (107000, "usd"), "pi_over": (150000, "usd")}
+    deliveries = [{"company_id": cid, "entity_id": eid, "reference": ref, "amount_minor": received[ref][0],
+                   "currency": received[ref][1], "paid_at": PAID.isoformat(), "context": dict(BOOKS),
+                   "managed": True} for eid, ref in ((first, "pi_whole"), (second, "pi_over"))]
+    for delivery in deliveries + deliveries:
+        assert await receive_payment(delivery) is True
+        await _assert_conserved(session, cid, {delivery["reference"]: received[delivery["reference"]]})
+    await _assert_conserved(session, cid, received)
+    assert (await _doc_state(client, tok, first))["status"] == "paid"
+    assert not (await _doc_state(client, tok, second)).get("payments")
 
 
 # ── customer-facing surfaces gate on the flag ────────────────────────────────

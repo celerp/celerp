@@ -1437,6 +1437,7 @@ _ADOPT_REFUSALS = {
     "adopted_elsewhere": {"code": "adopted_elsewhere", "message": "adopted elsewhere"},
     "adopted_for_another_destination": {"code": "adopted_for_another_destination", "message": "elsewhere here"},
     "payment_not_admitted": {"code": "payment_not_admitted", "message": "Online payment is closed for this company"},
+    "split_payment": {"code": "split_payment", "message": "applied to more than this invoice"},
     "worded": {"code": "invoice_held", "message": "The relay says why"},
     "unworded": {"code": "invoice_held"},
 }

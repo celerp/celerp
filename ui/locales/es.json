@@ -6680,6 +6680,7 @@
   "connectors.stripe_field_credit_note_date": "fecha de la nota de crédito",
   "connectors.stripe_lines_in_part": "Stripe solo proporciona parte de las líneas de la factura",
   "connectors.stripe_list_in_part": "Stripe solo proporciona parte de esta lista",
+  "connectors.stripe_split_payment": "Su pago de Stripe también cubre otras facturas o el saldo del cliente. Registre el pago en Celerp.",
   "connectors.stripe_line_quantity": "Stripe no proporciona una cantidad válida para una de las líneas",
   "connectors.stripe_total_mismatch": "No coincide con el total de Stripe",
   "connectors.stripe_no_currency": "{doc_type} no tiene moneda especificada en Stripe",

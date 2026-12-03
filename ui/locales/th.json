@@ -6680,6 +6680,7 @@
   "connectors.stripe_field_credit_note_date": "วันที่ออกใบลดหนี้",
   "connectors.stripe_lines_in_part": "Stripe ให้ข้อมูลรายการในใบแจ้งหนี้มาเพียงบางส่วน",
   "connectors.stripe_list_in_part": "Stripe ให้ข้อมูลรายการนี้มาเพียงบางส่วน",
+  "connectors.stripe_split_payment": "การชำระเงิน Stripe ของใบแจ้งหนี้นี้ยังชำระใบแจ้งหนี้อื่นหรือยอดคงเหลือของลูกค้าด้วย โปรดบันทึกการชำระเงินใน Celerp",
   "connectors.stripe_line_quantity": "Stripe ไม่ให้จำนวนที่ใช้ได้สำหรับรายการหนึ่ง",
   "connectors.stripe_total_mismatch": "ไม่ตรงกับยอดรวมของ Stripe",
   "connectors.stripe_no_currency": "{doc_type} ไม่มีข้อมูลสกุลเงินใน Stripe",
