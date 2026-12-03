@@ -36332,5 +36332,19 @@
     "tests/test_routers/test_doc_money_and_history.py::test_choosing_a_contact_in_another_currency_keeps_a_lines_less_drafts_total": 0.4548757222946733,
     "tests/test_supplier_return_after_customer_return.py::test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash": 0.0033650079276412725,
     "tests/test_supplier_return_after_customer_return.py::test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns": 1.93,
-    "tests/test_supplier_return_after_customer_return.py::test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns": 0.77
+    "tests/test_supplier_return_after_customer_return.py::test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns": 0.77,
+    "tests/test_exact_amount_pipeline.py::test_freight_received_in_fractional_parts_capitalises_the_charge_exactly": 1.5273286709561944,
+    "tests/test_money_partition_oracle.py::test_goods_a_bill_added_to_a_lot_go_back_in_parts_and_the_lot_keeps_its_own[JPY]": 7.273630861891434,
+    "tests/test_money_partition_oracle.py::test_goods_a_bill_added_to_a_lot_go_back_in_parts_and_the_lot_keeps_its_own[KWD]": 7.3662684028968215,
+    "tests/test_money_partition_oracle.py::test_goods_a_bill_added_to_a_lot_go_back_in_parts_and_the_lot_keeps_its_own[USD]": 8.617148058256134,
+    "tests/test_money_partition_oracle.py::test_goods_a_bill_added_to_a_lot_go_back_in_parts_and_the_lot_keeps_its_own[VND]": 6.8337032531853765,
+    "tests/test_money_partition_oracle.py::test_receipts_undone_and_made_again_in_parts_empty_the_clearing_account_and_no_more[JPY]": 6.367551180301234,
+    "tests/test_money_partition_oracle.py::test_receipts_undone_and_made_again_in_parts_empty_the_clearing_account_and_no_more[KWD]": 7.0884715733118355,
+    "tests/test_money_partition_oracle.py::test_receipts_undone_and_made_again_in_parts_empty_the_clearing_account_and_no_more[USD]": 6.635544935008511,
+    "tests/test_money_partition_oracle.py::test_receipts_undone_and_made_again_in_parts_empty_the_clearing_account_and_no_more[VND]": 7.44994022580795,
+    "tests/test_projection_semantics_pinned.py::test_records_built_differently_need_a_projection_semantics_bump": 0.027497617062181234,
+    "tests/test_rebuild_keeps_booked_values.py::test_a_restore_keeps_the_value_the_release_booked[older-rules-backup]": 1.4903279240243137,
+    "tests/test_rebuild_keeps_booked_values.py::test_a_restore_keeps_the_value_the_release_booked[upgraded-backup]": 1.347090716008097,
+    "tests/test_rebuild_keeps_booked_values.py::test_an_upgrade_and_every_rebuild_keep_the_value_the_release_booked": 4.334607234923169,
+    "tests/test_rebuild_keeps_booked_values.py::test_stock_moving_after_the_upgrade_books_from_the_kept_value": 7.5379261712078005
 }
