@@ -254,6 +254,9 @@
     "query:mode": "How the backup would be restored, which decides the preview returned.",
     "query:upload_token": "Token returned when the backup file was uploaded, used to read back the staged file."
   },
+  "GET /company-backups/start-company/sign-in": {
+    "header:x-upload-ticket": "Upload ticket returned by POST /company-backups/start-company/sign-in for a login that has no company yet."
+  },
   "GET /company-peers/verify": {
     "header:authorization": "Authorization credential supplied for verification of the company access grant.",
     "query:source_company_id": "Identifier of the source company whose access grant is being verified."
@@ -970,6 +973,9 @@
   },
   "POST /company-backups/kept/{kept_id}/replace": {
     "path:kept_id": "Identifier of the retained company backup to restore in place of the current company."
+  },
+  "POST /company-backups/start-company/read": {
+    "header:x-upload-ticket": "Upload ticket returned by POST /company-backups/start-company/sign-in for a login that has no company yet."
   },
   "POST /company-peers/grants/{grant_id}/renew": {
     "path:grant_id": "Identifier of the company-to-company access grant to renew."
