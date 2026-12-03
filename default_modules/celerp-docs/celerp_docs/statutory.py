@@ -32,9 +32,9 @@ def _actor(actor) -> uuid.UUID | None:
     return uuid.UUID(str(actor)) if actor else None
 
 
-async def _record(session: AsyncSession, row: Projection, facts: dict | None, actor, *, issue: dict | None = None,
-                  void_number: str | None = None, message: str | None = None) -> None:
-    await emit_event(session, company_id=row.company_id, entity_id=row.entity_id, entity_type="doc",
+async def _record(session: AsyncSession, company_id, entity_id: str, facts: dict | None, actor, *,
+                  issue: dict | None = None, void_number: str | None = None, message: str | None = None) -> None:
+    await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="doc",
                      event_type="doc.statutory", actor_id=_actor(actor), location_id=None, source="statutory",
                      idempotency_key=str(uuid.uuid4()), metadata_={},
                      data={"legal_facts": facts, "issue": issue, "void_number": void_number, "message": message})
@@ -73,8 +73,7 @@ async def open_issue(session: AsyncSession, company: Company, entity_id: str, fa
             raise HTTPException(status_code=409, detail=catalog_refusal(
                 "compliance.issue_record_chain", module=module)) from None
     if "invoice" in entries.keys_of(module, "authority_transport"):
-        row = await session.get(Projection, {"company_id": company.id, "entity_id": entity_id})
-        await _record(session, row, {**facts, "issuing": operation, "operation": operation}, actor,
+        await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,
                       issue={k: v for k, v in finalize_data.items() if k != "legal_facts"})
         return operation
     await operations.append_state(session, operation, "accepted", actor=str(actor) if actor else None)
@@ -108,26 +107,27 @@ async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
     if first is None or first.kind != "invoice":
         return None
     newest = await operations.newest(session, operation_id)
-    row = await session.get(Projection, {"company_id": first.company_id, "entity_id": first.document_id})
+    company_id, entity_id, actor, number = first.company_id, first.document_id, first.actor, first.number
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     facts = dict((row.state.get("legal_facts") if row is not None else None) or {})
     if facts.get("operation") != operation_id:
         return None
     if newest.state == "rejected" and facts.get("issuing"):
-        await _record(session, row, None, first.actor, void_number=first.number, message=newest.response)
+        await _record(session, company_id, entity_id, None, actor, void_number=number, message=newest.response)
     elif newest.state == "outcome_unknown" and facts.get("issuing") and not facts.get("outcome_unknown"):
-        await _record(session, row, {**facts, "outcome_unknown": True}, first.actor)
+        await _record(session, company_id, entity_id, {**facts, "outcome_unknown": True}, actor)
     elif newest.state == "accepted" and not row.state.get("finalized"):
         if facts.get("issuing"):
             facts = {k: v for k, v in facts.items() if k not in ("issuing", "outcome_unknown")}
             facts["authority"] = json.loads(newest.authority_ref or "{}")
-            await _record(session, row, facts, first.actor)
+            await _record(session, company_id, entity_id, facts, actor)
         try:
             async with session.begin_nested():
                 return await post_accepted(session, operation_id)
         except HTTPException as exc:
             from ui.i18n import refusal_text  # noqa: PLC0415
-            await _record(session, row, {**facts, "posting_refused": refusal_text(exc.detail) or str(exc.detail)},
-                          first.actor)
+            await _record(session, company_id, entity_id,
+                          {**facts, "posting_refused": refusal_text(exc.detail) or str(exc.detail)}, actor)
     return None
 
 

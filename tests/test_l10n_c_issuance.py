@@ -20,6 +20,7 @@ from sqlalchemy import func, select, text
 from l10n_b_support import patch_contact, ui, zz_company
 from l10n_c_support import FROM, data_dir, first_location, governed  # noqa: F401 (fixture)
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
+from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
 from tax_money_support import code, codes, contact, doc, get, line, ok, patch_doc, pay, post
 
 ISSUED = "Issued under a tax authority obligation"
@@ -308,7 +309,7 @@ async def test_issued_governed_document_refuses_changes(client, session, zz_modu
     assert (await pay(client, auth, doc_id, 10.0)).status_code == 200
     sent = await post(client, auth, f"/docs/{doc_id}/send", {"sent_via": "manual", "idempotency_key": key()})
     assert sent.status_code == 200, sent.text
-    note = await post(client, auth, f"/docs/{doc_id}/notes", {"text": "Called the buyer", "idempotency_key": key()})
+    note = await post(client, auth, f"/docs/{doc_id}/notes", {"note": "Called the buyer", "idempotency_key": key()})
     assert note.status_code == 200, note.text
 
     imported = await client.post("/docs/import", headers=auth["headers"], json={
@@ -660,11 +661,15 @@ async def test_record_chain_hash_and_sign(client, session, zz_modules, data_dir)
         r = await post(client, auth, f"/docs/{doc_id}/finalize")
         assert r.status_code == 200 and "issuing" not in r.json(), r.text
         assert (await get(client, auth, doc_id))["status"] != "draft"
-    a, b = (await _ops(session, first))[0], (await _ops(session, second))[0]
-    assert b.prev_hash == a.record_hash and a.record_hash != b.record_hash
-    for row in (a, b):
-        assert len(row.record_hash) == 64
-        assert row.signature == hmac.new(b"es-signing-key", bytes.fromhex(row.record_hash), hashlib.sha256).hexdigest()
+    chain = []
+    for doc_id in (first, second):
+        row = (await _ops(session, doc_id))[0]
+        chain.append((row.prev_hash, row.record_hash, row.signature))
+    (_, a_hash, _), (b_prev, b_hash, _) = chain
+    assert b_prev == a_hash and a_hash != b_hash
+    for _prev, record_hash, signature in chain:
+        assert len(record_hash) == 64
+        assert signature == hmac.new(b"es-signing-key", bytes.fromhex(record_hash), hashlib.sha256).hexdigest()
 
 
 @pytest.mark.parametrize("handler", ["RaisingChain", "RaisingSign", "TextHash"])
@@ -755,10 +760,10 @@ async def test_issue_fault_injection(client, session, zz_modules, data_dir, monk
     assert {o.operation_id for o in await _ops(session, tail)} == {op}
 
 
-async def _stock_item(client, auth) -> str:
+async def _stock_item(client, auth, loc: str) -> str:
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"GV-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece",
-        "status": "available", "cost_total": 40.0})
+        "status": "available", "cost_total": 40.0, "location_id": loc})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -767,14 +772,20 @@ async def test_stock_rechecked_before_lots_are_booked(client, session, zz_module
     """[BC5] Stock taken by another invoice between T1 and T2 is found again before lots are
     booked: the second invoice is not posted and shows a step the user can act on (BC6)."""
     auth, g, loc = await _setup(client, session)
-    item = await _stock_item(client, auth)
+    item = await _stock_item(client, auth, loc)
     lines = [{"item_id": item, "description": "Lot", "quantity": 1, "unit_price": 100.0}]
-    a = await _draft(client, auth, loc, lines)
+    a = await _issued(client, auth, loc, lines)
+    assert await _entries(session, auth, a) == 1
     b = await _draft(client, auth, loc, [dict(lines[0])])
-    op_a, op_b = await _issue(client, auth, a), await _issue(client, auth, b)
+    op_b = await _issue(client, auth, b)
+    _authority.SCRIPT["send"] = "timeout"
     await _run()
-    assert await _op_state(session, op_a) == "accepted" and await _op_state(session, op_b) == "accepted"
-    assert (await get(client, auth, a))["status"] != "draft" and await _entries(session, auth, a) == 1
+    assert await _op_state(session, op_b) == "sent"
+    r = await client.post(f"/docs/{a}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [item]})
+    assert r.status_code == 200, r.text
+    _authority.SCRIPT.clear()
+    await _run(2)
+    assert await _op_state(session, op_b) == "accepted"
     held = await get(client, auth, b)
     assert held["status"] == "draft" and held["legal_facts"]["posting_refused"]
     assert await _entries(session, auth, b) == 0
@@ -784,13 +795,24 @@ async def test_stock_rechecked_before_lots_are_booked(client, session, zz_module
 
 # -- A gap-free series ---------------------------------------------------------------------------------
 
+async def test_governed_issues_at_once_pg(real_client, real_engine, zz_modules, data_dir, _authority):
+    """[S6] Two issues in one series at once, each request on its own connection, take
+    consecutive numbers and open one operation each."""
+    async with maker(real_engine)() as s:
+        auth, g, loc = await _setup(real_client, s)
+    x, y = await _draft(real_client, auth, loc), await _draft(real_client, auth, loc)
+    ops = await asyncio.gather(_issue(real_client, auth, x), _issue(real_client, auth, y))
+    numbers = [(await get(real_client, auth, d))["legal_facts"]["number"] for d in (x, y)]
+    assert sorted(_seq(n) for n in numbers) == [1, 2] and len(set(ops)) == 2
+
+
 async def test_governed_series_gap_free(client, session, zz_modules, data_dir, _authority):
-    """[S6] Two issues at once take consecutive numbers; a second finalize while sending opens
-    no operation; a number held by another document refuses naming it; a governed credit note
+    """[S6] Two issues take consecutive numbers (at once: test_governed_issues_at_once_pg); a
+    second finalize while sending opens no operation; a number held by another document refuses naming it; a governed credit note
     draft holds a draft number and draws its own at issue, a deleted draft leaving no gap."""
     auth, g, loc = await _setup(client, session)
     x, y = await _draft(client, auth, loc), await _draft(client, auth, loc)
-    ops = await asyncio.gather(_issue(client, auth, x), _issue(client, auth, y))
+    ops = [await _issue(client, auth, x), await _issue(client, auth, y)]
     nx, ny = [(await get(client, auth, d))["legal_facts"]["number"] for d in (x, y)]
     assert sorted([_seq(nx), _seq(ny)]) == [1, 2]
     again = await post(client, auth, f"/docs/{x}/finalize")

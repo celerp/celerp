@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import KeyedRefusal, catalog_refusal
+from celerp.accounting_roles import KeyedRefusal, catalog_refusal, refusal_fix
 from celerp.compliance import credentials, entries, gate, obligation, records
 from celerp.localization import applied_pack
 from celerp.localization.identity import printed_identity
@@ -159,7 +159,9 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         try:
             check()
         except HTTPException as e:
-            return _reasoned(e.detail, reason)
+            # A posting refusal with no page of its own is fixed on the document.
+            fix = e.detail.get("fix") or refusal_fix("compliance.issue_snapshot", {"doc_id": entity_id})
+            return _reasoned({**e.detail, "fix": fix}, reason)
     if branch_numbered and branch_id is None:
         name = await session.scalar(select(Location.name).where(
             Location.company_id == company.id, Location.id == state.get("from_location_id"))) or ""

@@ -2549,6 +2549,7 @@ async def write_doc_patch(session: AsyncSession, company_id, role: str, settings
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     if (done := await _find_patch_replay(session, company_id, idem_key, "doc.updated", entity_id, digest)) is not None:
         return done
+    refuse_issued_change(row.state, "doc.updated")
     # Replacing line_items rewrites the whole array, so a writer that read an older copy would drop
     # every line change saved since. Every line writer must name the version it read, as for lists;
     # internal writers pass the version of the row they built the lines from.
