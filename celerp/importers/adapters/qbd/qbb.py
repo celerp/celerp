@@ -22,7 +22,7 @@ from array import array
 from pathlib import Path
 
 from celerp.importers.adapters.base import ScanError
-from celerp.importers.tabular import MAX_RATIO, MAX_UNPACKED
+from celerp.importers.tabular import MAX_UNPACKED, member_limit
 from ui.i18n import t
 
 SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
@@ -141,13 +141,13 @@ class _Compound:
 def unpack(backup: Path, out: Path) -> None:
     """Write the company file inside the QuickBooks backup `backup` to `out`. Refuses a file that
     is not a compound file, a damaged one, one packed other than by zlib (with how to get a file
-    Celerp reads), and, naming the limit, a company file that unpacks past MAX_RATIO times its
-    packed size or past MAX_UNPACKED."""
+    Celerp reads), and, naming the limit, a company file that unpacks past the shared member_limit of
+    its packed size or past MAX_UNPACKED."""
     box = _Compound(backup.read_bytes())
     if ZLIB not in box.read(HEADER):
         raise ScanError(t("migration.qbd_restore_backup"))
     packed = box.read(COMPANY)
-    inflate, limit, written = zlib.decompressobj(), min(MAX_RATIO * len(packed), MAX_UNPACKED), 0
+    inflate, limit, written = zlib.decompressobj(), min(member_limit(len(packed)), MAX_UNPACKED), 0
     try:
         with out.open("wb") as f:
             pending = packed

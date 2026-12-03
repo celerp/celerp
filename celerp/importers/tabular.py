@@ -103,6 +103,12 @@ def read_zip_member(archive: zipfile.ZipFile, member: str | zipfile.ZipInfo) -> 
         return file.read()
 
 
+def member_limit(packed: int) -> int:
+    """The most one file packed into `packed` bytes may unpack to: MAX_RATIO times its packed
+    size, and never less than RATIO_FLOOR. Every reader of a packed file holds it to this."""
+    return max(MAX_RATIO * packed, RATIO_FLOOR)
+
+
 class MemberTooLarge(Exception):
     """A file of an uploaded archive that unpacks past MAX_RATIO times its packed size (above
     RATIO_FLOOR), or takes
@@ -123,8 +129,8 @@ class Unpacking:
 
     def admit(self, name: str, size: int, packed: int, *, held: bool = True) -> None:
         """Charges `size` bytes unpacked from `packed`, kept in memory when `held`, else streamed.
-        Raises MemberTooLarge past MAX_RATIO (above RATIO_FLOOR) or the running bound."""
-        if size > max(MAX_RATIO * packed, RATIO_FLOOR):
+        Raises MemberTooLarge past member_limit or the running bound."""
+        if size > member_limit(packed):
             raise MemberTooLarge(name)
         if held:
             self.held += size

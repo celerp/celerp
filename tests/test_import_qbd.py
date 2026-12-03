@@ -26,6 +26,7 @@ import openqbw
 import pytest
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError, SourceRevisionError
+from celerp.importers import tabular
 from celerp.importers.schema import CIFMode, CoverageClass
 from fixtures.manager_io.support import artifact
 from fixtures.qbd.support import END, FREE, PAGE, SECTOR, SUPERBLOCK, ZLIB, RowsBook, backup, company_file, company_rows
@@ -410,14 +411,15 @@ def test_qbb_memory_bounded_by_file_size(damage):
 
 @pytest.mark.parametrize("ratio_bound", [True, False], ids=["past-ratio", "past-disk-cap"])
 def test_qbb_unpack_past_limit_refused_naming_it(tmp_path, monkeypatch, ratio_bound):
-    """A company file that unpacks past the lower of MAX_RATIO times its packed size and the disk
+    """A company file that unpacks past the lower of the shared member_limit of its packed size and the disk
     cap every packed-file reader shares is refused naming that limit; one exactly at it unpacks."""
     from celerp.importers.adapters.qbd import qbb
 
     size = len(SYNTHETIC_QBW)
     if ratio_bound:
         packed = len(qbb._Compound(SYNTHETIC_QBB).read(qbb.COMPANY))
-        monkeypatch.setattr(qbb, "MAX_RATIO", ratio := (size - 1) // packed)
+        monkeypatch.setattr(tabular, "RATIO_FLOOR", 0)
+        monkeypatch.setattr(tabular, "MAX_RATIO", ratio := (size - 1) // packed)
         limit = ratio * packed
     else:
         monkeypatch.setattr(qbb, "MAX_UNPACKED", size)
@@ -426,6 +428,17 @@ def test_qbb_unpack_past_limit_refused_naming_it(tmp_path, monkeypatch, ratio_bo
     with pytest.raises(ScanError) as refused:
         _unpack(tmp_path)
     assert str(refused.value) == t("migration.err_ptb_member_too_large", name="Company.QBW", limit=limit)
+
+
+def test_qbb_small_company_file_packed_tighter_than_the_ratio_unpacks(tmp_path):
+    """The backup's company file is held to the bound every archive reader shares: a file under
+    RATIO_FLOOR unpacks however tightly it was packed (mostly empty pages pack far past
+    MAX_RATIO); above the floor the ratio still refuses it."""
+    company = company_file(3) + bytes(PAGE * 240)
+    data = backup(company)
+    assert len(company) < tabular.RATIO_FLOOR
+    assert len(company) > tabular.MAX_RATIO * len(zlib.compress(company, 6))
+    assert _unpack(tmp_path, data) == company
 
 
 # ── What openqbw could not read ──────────────────────────────────────────────
