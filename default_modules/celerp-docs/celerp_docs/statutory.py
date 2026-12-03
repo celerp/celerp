@@ -29,6 +29,9 @@ from celerp.services.company_lock import locked_company
 # module has no cancellation call, or an admin recorded the authority's acceptance.
 VOID_DONE = ("cancelled", "voided", "accepted")
 
+# The delivery states shown on the document once the authority answers, or does not in time.
+DELIVERY_SHOWN = ("accepted", "rejected", "outcome_unknown")
+
 # The ``sent_via`` of a Send through the e-invoice network (an access point, PA or ASP).
 EINVOICE = "einvoice"
 
@@ -106,7 +109,7 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
     caller voids the document with it. A cancellation already sent, or cancelled and not yet
     in the books, is returned as it is."""
     company = await locked_company(session, company_id)
-    voids = [o for o in await operations.for_document(session, entity_id) if o.kind == "void"]
+    voids = [o for o in await operations.for_document(session, company_id, entity_id) if o.kind == "void"]
     if voids:
         newest = await operations.newest(session, voids[-1].operation_id)
         if newest.state in operations.OPEN_STATES:
@@ -128,15 +131,19 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
 async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts: dict, actor) -> str | None:
     """Open a ``delivery`` operation for an issued governed document sent through the e-invoice
     network (``EINVOICE``), under the company lock, when its module has a ``delivery``
-    transport; its id, or None without one. The scheduler sends it."""
+    transport; its id, or None without one. The scheduler sends it; the document's legal facts
+    keep the delivery and where it stands."""
     module = facts["module"]
     if "delivery" not in entries.keys_of(module, "authority_transport"):
         return None
     await locked_company(session, company_id)
-    return await operations.open_operation(
+    operation_id = await operations.open_operation(
         session, company_id, document_id=entity_id, kind="delivery", series=f"delivery:{module}",
         number=facts["number"], module=module, module_version=facts["module_version"],
         actor=str(actor) if actor else None)
+    await _record(session, company_id, entity_id,
+                  {**facts, "delivery": {"operation": operation_id, "state": "pending"}}, actor)
+    return operation_id
 
 
 async def post_accepted(session: AsyncSession, operation_id: str, actor=None) -> dict:
@@ -177,6 +184,7 @@ async def _apply_void(session: AsyncSession, first: Row, newest: Row, facts: dic
     if newest.state == "rejected":
         await _record(session, company_id, entity_id, {**settled, "cancel_refused": newest.response or ""}, actor)
         return None
+    settled["cancelled"] = first.operation_id
     await _record(session, company_id, entity_id, settled, actor)
     try:
         async with session.begin_nested():
@@ -192,9 +200,20 @@ async def _apply_void(session: AsyncSession, first: Row, newest: Row, facts: dic
     return None
 
 
+async def _apply_delivery(session: AsyncSession, first: Row, newest: Row, facts: dict) -> None:
+    """A delivery operation's answer onto its document: the state and the authority's message
+    kept with the delivery, while it is the document's newest one."""
+    delivery = facts.get("delivery") or {}
+    if delivery.get("operation") != first.operation_id or newest.state not in DELIVERY_SHOWN:
+        return
+    answer = {"operation": first.operation_id, "state": newest.state, "message": newest.response or ""}
+    if delivery != answer:
+        await _record(session, first.company_id, first.document_id, {**facts, "delivery": answer}, first.actor)
+
+
 async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
     first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
-    if first is None or first.kind not in ("invoice", "void"):
+    if first is None or first.kind not in ("invoice", "void", "delivery"):
         return None
     newest = await operations.newest(session, operation_id)
     company_id, entity_id, actor, number = first.company_id, first.document_id, first.actor, first.number
@@ -202,6 +221,8 @@ async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
     facts = dict((row.state.get("legal_facts") if row is not None else None) or {})
     if first.kind == "void":
         return await _apply_void(session, first, newest, facts)
+    if first.kind == "delivery":
+        return await _apply_delivery(session, first, newest, facts)
     if facts.get("operation") != operation_id:
         return None
     if newest.state == "rejected" and facts.get("issuing"):
@@ -227,7 +248,7 @@ async def apply_outcome(operation_id: str, session: AsyncSession | None = None, 
     """The ``statutory_outcome`` hook: the operation's newest state written onto its document
     (rejected: legal facts cleared, number void, message kept; no answer yet: marked; accepted:
     authority ids kept, then posted; a void cancelled: the document voided, its cancellation
-    refused: kept issued with the message). Idempotent. Without ``session`` it takes its own, locks
+    refused: kept issued with the message; a delivery: its state and message kept). Idempotent. Without ``session`` it takes its own, locks
     the company and commits."""
     if session is not None:
         return await _apply(session, operation_id)
@@ -255,10 +276,12 @@ def badge(doc: dict):
         text, cls = t("compliance.issue_sending"), "badge badge--amber"
     elif facts.get("cancelling"):
         text, cls = t("compliance.doc_cancelling"), "badge badge--amber"
-    elif facts.get("void_refused"):
+    elif facts.get("void_refused") and doc.get("status") != "void":
         text, cls = t("compliance.doc_void_refused", detail=facts["void_refused"]), "badge badge--amber"
     elif facts.get("cancel_refused") is not None and doc.get("status") != "void":
         text, cls = t("compliance.doc_cancel_refused", message=facts["cancel_refused"]), "badge badge--amber"
+    elif facts.get("cancelled") and doc.get("status") == "void":
+        text, cls = t("compliance.doc_cancelled"), "badge badge--active"
     elif facts.get("posting_refused"):
         text, cls = t("compliance.doc_not_posted", detail=facts["posting_refused"]), "badge badge--amber"
     elif facts.get("authority"):
@@ -269,3 +292,21 @@ def badge(doc: dict):
     else:
         return None
     return Span(text, cls=cls)
+
+
+def delivery_badge(doc: dict):
+    """The doc_detail_badges slot: where the document's e-invoice network delivery stands."""
+    from fasthtml.common import Span
+    from ui.i18n import t
+
+    delivery = (doc.get("legal_facts") or {}).get("delivery")
+    if not delivery:
+        return None
+    state = delivery["state"]
+    if state == "accepted":
+        return Span(t("compliance.delivery_accepted"), cls="badge badge--active")
+    if state == "rejected":
+        return Span(t("compliance.delivery_refused", message=delivery["message"]), cls="badge badge--amber")
+    if state == "outcome_unknown":
+        return Span(t("compliance.op_no_answer"), cls="badge badge--amber")
+    return Span(t("compliance.issue_sending"), cls="badge badge--amber")

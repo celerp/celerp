@@ -62,7 +62,8 @@ def _type_period(entity: str) -> tuple[str, str]:
 @dataclass(frozen=True)
 class Return:
     """One return of a company: its type and period, the module's dates and boxes, the
-    company's settings and what is stored for it (an empty dict before any event)."""
+    company's settings, what is stored for it (an empty dict before any event) and where its
+    newest filing stands with the tax authority (None when none was sent)."""
     type: str
     period: str
     start: str
@@ -71,6 +72,7 @@ class Return:
     settings: dict
     stored: dict
     currency: str
+    authority: dict | None
 
     @property
     def entity_id(self) -> str:
@@ -100,18 +102,31 @@ async def _stored(session, company_id, entity: str) -> dict:
     return dict(row.state) if row is not None and row.entity_type == ENTITY else {}
 
 
+async def _authority(session, company_id, entity: str) -> dict | None:
+    """The newest ``return`` operation of the return at its state: the authority's message and
+    ids, or None when no filing was sent."""
+    opened = [o for o in await operations.for_document(session, company_id, entity) if o.kind == "return"]
+    if not opened:
+        return None
+    row = await operations.newest(session, opened[-1].operation_id)
+    return {"operation": row.operation_id, "state": row.state, "message": row.response or "",
+            "ids": json.loads(row.authority_ref or "{}")}
+
+
 async def resolve(session, company, rtype: str, period: str, *, live: bool = True) -> Return:
     """The return of ``rtype`` for ``period``. With ``live`` its module must be in use (409
     naming the stored module otherwise); without, a stored return reads with no module."""
     settings = dict(company.settings or {})
     stored = await _stored(session, company.id, entity_id(rtype, period))
+    authority = await _authority(session, company.id, entity_id(rtype, period))
     currency = str(settings.get("currency") or "USD").upper()
     if not SLOT.is_available("return_mapping", rtype, settings):
         if not stored:
             refuse(422, "err_type", type=rtype)
         if live:
             refuse(409, "err_module_off", module=stored.get("module_name") or stored.get("module") or rtype)
-        return Return(rtype, period, stored.get("start", ""), stored.get("end", ""), [], settings, stored, currency)
+        return Return(rtype, period, stored.get("start", ""), stored.get("end", ""), [], settings, stored, currency,
+                      authority)
     row = next((p for p in periods(settings, rtype, business_today(settings.get("timezone")))
                 if p["period"] == period), None)
     if row is None:
@@ -119,7 +134,7 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
     boxes = ask("return_mapping", rtype, settings, "boxes", rtype)
     if boxes is NOT_CHECKED or boxes is None:
         _module_failed(rtype)
-    return Return(rtype, period, row["start"], row["end"], boxes, settings, stored, currency)
+    return Return(rtype, period, row["start"], row["end"], boxes, settings, stored, currency, authority)
 
 
 async def _docs(session, company_id) -> list[tuple[str, dict]]:
@@ -236,7 +251,8 @@ def _view(ret: Return, figures: dict | None, today) -> dict:
     stored = ret.stored
     base = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end,
             "status": stored.get("status"), "filed": stored.get("filed"),
-            "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name")}
+            "amendments": stored.get("amendments") or [], "module_name": stored.get("module_name"),
+            "authority": ret.authority}
     if figures is None:
         boxes = (stored.get("amendments") or [stored.get("filed") or stored])[-1].get("boxes") or []
         return {**base, "fileable": False, "digest": stored.get("digest"), "boxes": boxes, "unclassified": [],

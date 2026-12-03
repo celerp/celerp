@@ -110,10 +110,10 @@ async def state(session: AsyncSession, operation_id: str) -> str | None:
     return row.state if row else None
 
 
-async def for_document(session: AsyncSession, document_id: str) -> list[Row]:
-    """The opening row of each operation on the document, oldest first."""
+async def for_document(session: AsyncSession, company_id, document_id: str) -> list[Row]:
+    """The opening row of each operation on the company's document, oldest first."""
     return list((await session.execute(select(Row).where(
-        Row.document_id == document_id, Row.seq == 1).order_by(Row.id))).scalars().all())
+        Row.company_id == company_id, Row.document_id == document_id, Row.seq == 1).order_by(Row.id))).scalars().all())
 
 
 async def open_operations(session: AsyncSession, company_id, module: str | None = None) -> list[Row]:

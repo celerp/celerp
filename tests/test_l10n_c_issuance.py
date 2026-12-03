@@ -101,9 +101,13 @@ async def _op_state(session, op_id: str) -> str:
 
 
 async def _ops(session, doc_id: str) -> list:
+    from sqlalchemy import select
+
     from celerp.compliance import operations
+    from celerp.models.projections import Projection
     session.expire_all()
-    return await operations.for_document(session, doc_id)
+    company_id = await session.scalar(select(Projection.company_id).where(Projection.entity_id == doc_id))
+    return await operations.for_document(session, company_id, doc_id)
 
 
 async def _lock(client, auth, day: str | None):

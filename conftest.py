@@ -572,7 +572,7 @@ def _ensure_slots() -> None:
         # Keyed by module as well as target: accounting and reports both offer
         # /reports, and collapsing them here would hide which one the nav kept.
         def _key(c: dict) -> tuple:
-            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler"))
+            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler") or c.get("render"))
 
         if _key(contrib) not in {_key(c) for c in registered}:
             register(slot, contrib)

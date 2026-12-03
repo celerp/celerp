@@ -35,7 +35,8 @@ PLUGIN_MANIFEST = {
         ],
         "background_loop": {"handler": "celerp_docs.periodic:loop"},
         "statutory_outcome": [{"handler": "celerp_docs.statutory:apply_outcome"}],
-        "doc_detail_badges": [{"render": "celerp_docs.statutory:badge"}],
+        "doc_detail_badges": [{"render": "celerp_docs.statutory:badge"},
+                              {"render": "celerp_docs.statutory:delivery_badge"}],
         "projection_handler": [
             {"prefix": "doc.", "handler": "celerp_docs.doc_projections:apply_documents_event", "permission": "view_documents"},
             {"prefix": "list.", "handler": "celerp_docs.doc_projections:apply_documents_event", "permission": "view_documents"},

@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from celerp.models.projections import Projection
+
 from l10n_b_support import ui, zz_company
 from l10n_c_support import data_dir, governed, obliged, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import admit, zz_modules  # noqa: F401 (fixture)
@@ -224,7 +226,8 @@ async def test_credential_only_inside_transport(client, session, monkeypatch, da
         handle = (await governed(client, es, "zzES", secret=b"es-signing-key"))["handle"]
         doc_id = await doc(client, es, "invoice", [line(100.0)])
         await finalized(client, es, doc_id)
-        rows = await operations.for_document(session, doc_id)
+        company_id = await session.scalar(select(Projection.company_id).where(Projection.entity_id == doc_id))
+        rows = await operations.for_document(session, company_id, doc_id)
         first = rows[0]
         assert first.signature == hmac.new(b"es-signing-key", bytes.fromhex(first.record_hash), hashlib.sha256).hexdigest()
         assert first.module == "celerp_l10n_zzes" and handle

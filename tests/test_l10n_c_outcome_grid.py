@@ -13,7 +13,7 @@ import pytest
 from l10n_b_support import ui
 from l10n_c_support import data_dir  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from tax_money_support import get, ok, post
+from tax_money_support import get, ok, pay, post
 from test_l10n_c_issuance import _authority, _draft, _issue, _issued, _lock, _now, _op_state, _run, _setup  # noqa: F401
 
 KINDS = ("invoice", "void", "return", "delivery")
@@ -127,7 +127,11 @@ async def test_outcome_grid_cell(client, session, zz_modules, data_dir, _authori
                                {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex})
             assert r.status_code == 200, r.text
             op = r.json()["cancelling" if kind == "void" else "delivery"]
-        if answer == "tail_refusal":
+        if (kind, answer) == ("void", "tail_refusal"):
+            # Nothing stops a payment while the cancellation is out; once paid, the books
+            # refuse the void the authority's cancellation asks for.
+            ok(await pay(client, auth, doc_id, 1.0))
+        elif answer == "tail_refusal":
             await _lock(client, auth, "2026-10-31")
         _authority.SCRIPT.update({method: scripted, "query": "timeout"})
         await _drive(answer, t0)

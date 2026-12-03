@@ -218,6 +218,21 @@ def _reconciliation(ret: dict, cur: str) -> FT:
         {1, 2}))
 
 
+def _authority(ret: dict) -> FT | str:
+    """Where the return's newest filing stands with the tax authority, when one was sent."""
+    authority = ret.get("authority")
+    if not authority:
+        return ""
+    state = authority["state"]
+    if state == "accepted":
+        return P(t("compliance.doc_accepted", ids=", ".join(authority["ids"].values())), cls="badge badge--active")
+    if state == "rejected":
+        return P(t("compliance.return_rejected", message=authority["message"]), cls="badge badge--amber")
+    if state == "outcome_unknown":
+        return P(t("compliance.op_no_answer"), cls="badge badge--amber")
+    return P(t("compliance.issue_sending"), cls="badge badge--amber")
+
+
 def _amendments(ret: dict, cur: str) -> FT:
     if not ret.get("amendments"):
         return Div()
@@ -231,6 +246,7 @@ def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = N
         Div(error, cls="error-banner") if error else "",
         P(_status(ret.get("status")), " ", ret["start"], " -- ", ret["end"], cls="text-muted"),
         P(_next_line(ret), cls="hint"),
+        _authority(ret),
         _actions(ret),
         _boxes(ret, cur, box),
         _unclassified(ret, cur, codes),
