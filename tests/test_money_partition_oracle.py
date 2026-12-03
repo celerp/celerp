@@ -48,9 +48,9 @@ async def _net(session, company_id, *accounts: str) -> dict[str, Decimal]:
     for p in rows:
         if p.state.get("status") == "posted":
             for e in p.state.get("entries", []):
-                if e.get("account") in out:
-                    out[e["account"]] += _d(e.get("debit")) - _d(e.get("credit"))
-    return out
+                if e.get("account") in out or not accounts:
+                    out[e["account"]] = out.get(e["account"], Decimal(0)) + _d(e.get("debit")) - _d(e.get("credit"))
+    return out if accounts else {code: net for code, net in out.items() if net}
 
 
 _CURRENCIES = pytest.mark.parametrize("currency", sorted(_WHOLE))
@@ -135,6 +135,39 @@ async def test_goods_sent_back_to_the_supplier_in_parts_take_out_exactly_what_ca
             r = await _return(client, auth, bill, lot, n, key=str(uuid.uuid4()))
             assert r.status_code == 200, (parts, r.text)
         assert await _net(session, auth["company_id"], "1130-P", "1130-FRT") == start, (currency, parts)
+
+
+# Unit prices whose tax comes to just over half a cent at the company's rate, so a share of
+# tax rounded per part would credit more than the bill booked by the thirteenth unit.
+@pytest.mark.parametrize("currency, rate, price", [("JPY", "0.0067", "37"), ("VND", "0.000039", "6400"),
+                                                    ("KWD", "3.254", "0.077")])
+@pytest.mark.asyncio
+async def test_a_foreign_bill_sent_back_in_parts_takes_its_tax_and_payable_off_exactly(client, session, currency, rate, price):
+    """A bill in another currency, taxed, sent back in parts: every account the bill moved
+    (payable, input tax, stock, freight, any exchange difference) ends where it started, but
+    for its shipping, which the bill still owes and which went to stock shrinkage with the
+    goods it was landed on."""
+    auth = await _auth_company(session, "USD")
+    freight, price = _d(_WHOLE[currency]), _d(price)
+    vat = [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}]
+    for parts in [*_partitions(f"foreign-{currency}"), (1,) * 13]:
+        qty = sum(parts)
+        start = await _net(session, auth["company_id"])
+        bill = await _doc(client, auth, "bill", [_goods(float(price), qty)], shipping=float(freight),
+                          currency=currency, conversion_rate=float(rate), doc_taxes=vat)
+        await _finalize(client, auth, bill)
+        sku = (await _state(session, auth, bill))["line_items"][0]["sku"]
+        r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Beads",
+                                                "quantity_received": qty})
+        assert r.status_code == 200, r.text
+        [lot] = (await _state(session, auth, bill))["received_item_ids"]
+        for n in parts:
+            r = await _return(client, auth, bill, lot, n, key=str(uuid.uuid4()))
+            assert r.status_code == 200, (currency, parts, r.text)
+        shipped = (freight * _d(rate)).quantize(Decimal("0.01"))
+        end = await _net(session, auth["company_id"])
+        moved = {code: end.get(code, Decimal(0)) - start.get(code, Decimal(0)) for code in {*start, *end}}
+        assert {code: net for code, net in moved.items() if net} == {"2110": -shipped, "6970": shipped}, (currency, parts)
 
 
 @_CURRENCIES

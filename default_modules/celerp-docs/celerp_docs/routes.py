@@ -7212,14 +7212,22 @@ class _BillCharges:
     lines: dict[int, tuple[Decimal, Decimal, Decimal]]  # stock line -> (amount, discount, tax)
     lot_line: dict[str, int]  # lot -> the one stock line its goods came in on
 
-    def tax_rate(self, lot: str, line: int | None = None) -> Decimal:
-        """The tax the bill charged per unit of what it charged after its discount, which is
-        what the goods cost, for goods from ``lot``: the line named, else the lot's line, or all
-        stock lines' together for a lot more than one line fed."""
+    def tax_line(self, lot: str, line: int | None = None) -> int | None:
+        """The stock line whose tax goods from ``lot`` carry: the line named, else the lot's
+        line; None for all stock lines together, for a lot more than one line fed."""
         line = line if line is not None else self.lot_line.get(lot)
-        picked = [self.lines[line]] if line in self.lines else list(self.lines.values())
+        return line if line in self.lines else None
+
+    def tax_share(self, line: int | None, before, billed, currency: str) -> Decimal:
+        """The tax the bill charged on goods of ``line`` (tax_line) it charged ``billed`` for,
+        after goods of that line it charged ``before`` for came back: its share of the line's
+        tax per what the line charged after its discount (received_share), so the returns of a
+        line in parts take exactly the tax of the whole."""
+        picked = [self.lines[line]] if line is not None else list(self.lines.values())
         net = money_total(a - d for a, d, _ in picked)
-        return money_total(t for _, _, t in picked) / net if net > 0 else Decimal(0)
+        if net <= 0:
+            return Decimal(0)
+        return received_share(money_total(t for _, _, t in picked), before, money_total((before, billed)), net, currency)
 
     def settles(self, state: dict, rate, currency: str) -> tuple[Decimal, dict] | None:
         """Once every stock line came in whole and all of it went back: what the bill charged
@@ -7902,7 +7910,13 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
     # A lot whose cost was corrected while on hand goes back through the accounts the
     # corrections were booked to, in step with how much of the correction has gone back.
     restated_back: dict[str, tuple[Decimal, Decimal]] = {}
+    # What the bill charged for the goods of each stock line already back (_BillCharges.tax_line),
+    # which the tax of the next goods of that line counts on from.
+    tax_before: dict[int | None, Decimal] = {}
     for x in row.state.get("returned_items") or []:
+        if charging and "billed_returned" in x:
+            line = charging.tax_line(x.get("received_lot_id") or x["item_id"], x.get("source_line_index"))
+            tax_before[line] = money_total((tax_before.get(line, Decimal(0)), x["billed_returned"]))
         if "value_returned" in x:
             done = restated_back.get(x["item_id"], (Decimal(0), Decimal(0)))
             restated_back[x["item_id"]] = (done[0] + to_decimal(x["value_returned"]),
@@ -8026,7 +8040,11 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             if restated or back:
                 returned[-1].update({"value_returned": to_stored_float(restated), "gain_returned": to_stored_float(back)})
             if charging:
-                tax = money_total((tax, to_decimal(billed_lot) * charging.tax_rate(root, line_index)))
+                line = charging.tax_line(root, line_index)
+                charged = round_money(billed_lot, currency)
+                tax = money_total((tax, charging.tax_share(line, tax_before.get(line, Decimal(0)), charged, currency)))
+                tax_before[line] = money_total((tax_before.get(line, Decimal(0)), charged))
+                returned[-1]["billed_returned"] = to_stored_float(charged)
             if root in added:
                 # What the document charged for the units it takes back, so its next return
                 # out of the lot is charged at its price too, whatever the lot carried.
