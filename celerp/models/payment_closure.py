@@ -118,3 +118,12 @@ class UnmatchedRefund(Base):
     # counts the times it was applied, so applying it again after an undo is a new entry.
     applied_document: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     applications: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0", default=0)
+    # When Stripe's reversal and the refund it reverses (same refund and cycle) had both
+    # arrived for a refund that names no invoice: the cycle is over, both rows are kept
+    # closed so a delivery of either again changes nothing. None while it waits.
+    closed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+
+
+# The kept refunds still in their cycle: every reader that applies, lists or counts a kept
+# refund reads only these.
+REFUND_OPEN = UnmatchedRefund.closed_at.is_(None)

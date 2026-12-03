@@ -1034,8 +1034,8 @@
   "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
  },
  {
-  "site": "celerp/services/payments.py receive_payment execute",
-  "count": 1,
+  "site": "celerp/services/payments.py _allocate execute",
+  "count": 2,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },

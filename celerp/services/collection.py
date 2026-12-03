@@ -294,7 +294,7 @@ async def kept_unresolved(session, reference: str) -> bool:
     """Whether the online payment ``reference`` is still among the unmatched payments and not
     refunded in full: money taken that no invoice shows yet."""
     from sqlalchemy import case, func, select
-    from celerp.models.payment_closure import UnmatchedPayment, UnmatchedRefund
+    from celerp.models.payment_closure import REFUND_OPEN, UnmatchedPayment, UnmatchedRefund
     amount = await session.scalar(select(UnmatchedPayment.amount_minor).where(
         UnmatchedPayment.reference == reference, UnmatchedPayment.recorded_company.is_(None)))
     if amount is None:
@@ -302,7 +302,7 @@ async def kept_unresolved(session, reference: str) -> bool:
     refunded = await session.scalar(select(func.coalesce(func.sum(case(
         (UnmatchedRefund.transition == "reversed", -UnmatchedRefund.amount_minor),
         else_=UnmatchedRefund.amount_minor)), 0)).where(
-        UnmatchedRefund.reference == reference, UnmatchedRefund.applied_document.is_(None)))
+        UnmatchedRefund.reference == reference, UnmatchedRefund.applied_document.is_(None), REFUND_OPEN))
     return refunded < amount
 
 

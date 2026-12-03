@@ -18,9 +18,9 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
-from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
+from celerp.models.payment_closure import REFUND_OPEN, PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund
 from celerp.modules.boundary import ModuleRefused, judge_writes, needs_modules, require_company_uses
 from celerp.services.money import round_money, to_decimal
 from ui.i18n import t
@@ -1008,7 +1008,7 @@ async def _apply_refund(session, cid, entity_id: str, refund: dict, key: str, *,
         return False
     await session.execute(delete(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"],
-        UnmatchedRefund.transition == refund["transition"]))
+        UnmatchedRefund.transition == refund["transition"], REFUND_OPEN))
     return True
 
 
@@ -1030,7 +1030,7 @@ async def _apply_parked_refunds(session, cid, entity_id: str, key: str, *,
     query = select(UnmatchedRefund).where(UnmatchedRefund.reference == receipt_of(key),
                                           UnmatchedRefund.former_company == former_company,
                                           UnmatchedRefund.document == document,
-                                          UnmatchedRefund.applied_document.is_(None))
+                                          UnmatchedRefund.applied_document.is_(None), REFUND_OPEN)
     parked = (await session.scalars(query.order_by(
         UnmatchedRefund.occurred_at.asc().nulls_last(), UnmatchedRefund.refund_id, UnmatchedRefund.cycle,
         UnmatchedRefund.transition))).all()
@@ -1091,7 +1091,7 @@ async def receive_refund(payload: dict) -> bool:
                     .with_for_update(key_share=True))).all()):
                 raise _Moved(reference)  # recorded on an invoice meanwhile
             await _lock_kept_refunds(session, reference)
-            if held and not entity_id and "shares" in payload and await _follow_person_refund(session, cid, refund):
+            if held and not entity_id and "shares" in payload and await _follow_kept_refund(session, cid, refund):
                 await session.commit()
                 return True
             if held and entity_id and await _apply_refund(session, cid, entity_id, refund, key):
@@ -1109,27 +1109,44 @@ async def receive_refund(payload: dict) -> bool:
     return True
 
 
-async def _follow_person_refund(session, cid: uuid.UUID, refund: dict) -> bool:
-    """Follow a reversal Stripe reports of a split payment's refund that waits with the
-    unmatched refunds: taken back from the invoice a person applied it to, or, not
-    applied yet, the two cancel out; either way neither waits any longer. False, nothing
-    changed, for any other change or when the invoice can no longer take it back (the
-    reversal then waits with the refund)."""
-    if refund["transition"] != "reversed":
-        return False
-    kept = await session.scalar(select(UnmatchedRefund).where(
-        UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"],
-        UnmatchedRefund.transition == "applied"))
-    if kept is None:
-        return False
-    if kept.applied_document is not None:
+async def _follow_kept_refund(session, cid: uuid.UUID, refund: dict) -> bool:
+    """Follow a change Stripe reports to a split payment's refund that names no invoice
+    against the rows kept for the same refund and cycle, locked: one refund cycle, kept
+    and never deleted. True when nothing more waits for it: delivered before (kept,
+    applied by a person or closed), or its reversal and the refund met, which closes both
+    (a refund a person applied is taken back from that invoice first). False, nothing
+    changed, when it must be kept: the refund arriving first (a person applies it), the
+    reversal arriving before its refund, or an invoice that can no longer take the
+    refund back (the reversal then waits beside it and is followed when delivered again)."""
+    from sqlalchemy.dialects.postgresql import insert
+    cycle = (UnmatchedRefund.refund_id == refund["refund_id"], UnmatchedRefund.cycle == refund["cycle"])
+    rows = {r.transition: r for r in (await session.scalars(select(UnmatchedRefund).where(*cycle).order_by(
+        UnmatchedRefund.transition).with_for_update())).all()}
+    applied, reversal = rows.get("applied"), rows.get("reversed")
+    if refund["transition"] == "applied":
+        if applied is not None:
+            return True
+        if reversal is None:
+            return False
+        await session.execute(insert(UnmatchedRefund).values(
+            **refund, former_company=reversal.former_company, document=reversal.document))
+    else:
+        if reversal is not None and reversal.closed_at is not None:
+            return True
+        if applied is None:
+            return False
         try:
-            await _person_refund(session, cid, kept, kept.applied_document, "reversed",
-                                 refund["occurred_at"] or datetime.now(timezone.utc))
+            async with session.begin_nested():
+                # The reversal is kept before the invoice is locked, the order every payment writer takes.
+                await session.execute(insert(UnmatchedRefund).values(
+                    **refund, former_company=applied.former_company, document=applied.document).on_conflict_do_nothing())
+                if applied.applied_document is not None:
+                    await _person_refund(session, cid, applied, applied.applied_document,
+                                         "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
         except UnmatchedRefused:
             return False
-    await session.delete(kept)
-    await session.flush()
+    await session.execute(update(UnmatchedRefund).where(*cycle).values(
+        closed_at=datetime.now(timezone.utc), applied_document=None).execution_options(synchronize_session="fetch"))
     return True
 
 
@@ -1247,7 +1264,7 @@ async def unmatched_refunds(session) -> list[UnmatchedRefund]:
     """Every refund of an online payment kept until its payment is on its invoice,
     newest first."""
     return list((await session.scalars(
-        select(UnmatchedRefund).order_by(UnmatchedRefund.received_at.desc()))).all())
+        select(UnmatchedRefund).where(REFUND_OPEN).order_by(UnmatchedRefund.received_at.desc()))).all())
 
 
 async def unmatched_payments(session) -> list[UnmatchedPayment]:
@@ -1368,7 +1385,7 @@ async def unmatched_refund(session, company_id: uuid.UUID, refund_id: str, cycle
     from celerp.models.company import Company
     kept = await session.scalar(select(UnmatchedRefund).where(
         UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.cycle == cycle,
-        UnmatchedRefund.transition == "applied"))
+        UnmatchedRefund.transition == "applied", REFUND_OPEN))
     if kept is None:
         raise UnmatchedRefused("gone")
     owner = _company(kept.former_company)

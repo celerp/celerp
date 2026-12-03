@@ -266,6 +266,60 @@ async def test_a_stripe_reversal_of_a_waiting_refund_cancels_it(stripe_company):
     assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
 
 
+def _reversal(co, refund_id: str = "re_open") -> dict:
+    return {**_refund(co, refund_id, None), "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}
+
+
+@pytest.mark.parametrize("applied_first", [True, False])
+async def test_a_refund_stripe_reversed_stays_reversed_when_its_refund_comes_again(stripe_company, applied_first):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    if applied_first:
+        assert (await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code == 200
+    assert await receive_refund(_reversal(co)) is True
+
+    # Cloud delivers the refund again after its reversal (an acknowledgement was lost).
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    assert (await _unmatched(co))["refunds"] == []
+    assert await receive_refund(_reversal(co)) is True
+
+    assert (await _unmatched(co))["refunds"] == []
+    r = await _apply(co, "re_open", "doc:stripe:invoice:in_a")
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "gone"
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+
+
+async def test_a_reversal_that_arrives_before_its_refund_cancels_it_when_it_comes(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+
+    assert await receive_refund(_reversal(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    assert (await _unmatched(co))["refunds"] == []
+    notes = [n for n in (await co.api.get("/notifications", headers=co.headers)).json()["items"]
+             if "pi_split" in n["title"] and "Refund" in n["title"]]
+    assert notes == []
+    assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0, 0]
+
+
+async def test_applying_a_kept_refund_again_after_an_undo_is_a_new_entry_every_time(stripe_company):
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+    for target, outstanding in (("in_a", [100, 0]), (None, [0, 0]), ("in_a", [100, 0]), (None, [0, 0]),
+                                ("in_b", [0, 100])):
+        assert (await _apply(co, "re_open", target and f"doc:stripe:invoice:{target}")).status_code == 200
+        assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == outstanding
+
+
 def _dispute(co, state: str, *, outcome: str | None = None, amount_minor: int = 100000,
              received: int = 100000, shares=(("in_a", 60000), ("in_b", 30000))) -> dict:
     """A step of dispute dp_split of pi_split as the relay delivers it: Stripe disputes the
