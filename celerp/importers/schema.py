@@ -621,6 +621,14 @@ class ReconciliationExpectation(BaseModel):
 class ReconciliationExpectations(BaseModel):
     """Source-side expectations computed directly from the source, independent of CIF conversion."""
     expectations: list[ReconciliationExpectation] = Field(default_factory=list)
+    # What the source holds that could not be read, by the name it goes by (a record name or the
+    # message key naming it) -> how many, None when it cannot be counted. The history moved is
+    # incomplete whenever this holds anything, however the balances compare.
+    unread: dict[str, int | None] = Field(default_factory=dict)
+
+
+# The check each unread part of a source fails in the verification report.
+HISTORY_CHECK = "history_complete"
 
 
 # ── Migration bundle and manifest ──────────────────────────────────────────────

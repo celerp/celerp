@@ -36,7 +36,7 @@ from starlette.responses import RedirectResponse, Response
 
 from celerp.accounting_roles import account_label
 from celerp.importers.adapters.base import COMPANY_QUESTION
-from celerp.importers.schema import shown_count
+from celerp.importers.schema import HISTORY_CHECK, shown_count
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
@@ -1744,6 +1744,8 @@ def _check_subject(row: dict) -> str:
     check, key = row.get("check", ""), row.get("key") or ""
     if row.get("label"):
         return row["label"]
+    if check == HISTORY_CHECK:
+        return t(key)
     if check == "document_status":
         doc_type, _, status = key.partition(":")
         state = _DOC_STATUS_KEYS.get(status)
@@ -1844,6 +1846,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
                      P(str(e.detail), cls="form-hint"), back_link(f"/migrations/{run_id}"))
     rows = recon.get("rows") or []
     failures = any(row.get("result") == "fail" for row in rows)
+    incomplete = _history_incomplete(rows)
     lock_date = run.get("lock_date")
     source = run.get("source_system") or ""
     if failures:
@@ -1877,6 +1880,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         Div(
             H3(t("migration.differences_title")),
             P(t("migration.differences_hint"), cls="form-hint"),
+            P(t("migration.history_incomplete_hint")) if incomplete else "",
             P(t("migration.differences_fix_later")),
             P(t("migration.differences_fix_source", source=source)),
             Form(Button(t("migration.check_again"), type="submit", cls="btn btn--secondary"),
@@ -1887,7 +1891,7 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         Form(_posting_accounts(roles, chosen or {}),
              Label(
                  Input(type="checkbox", name="reviewed_differences", value="true"),
-                 t("migration.review_differences"),
+                 t("migration.review_incomplete_history" if incomplete else "migration.review_differences"),
                  cls="form-label mt-md",
              ) if failures else "",
              Button(t("migration.finish"), type="submit", cls="btn btn--primary btn--full mt-md"),
@@ -1897,6 +1901,11 @@ async def _verify_page(request: Request, run_id: str, error: str | None = None,
         A(t("migration.discard"), href=f"/migrations/{run_id}/discard", cls="btn btn--outline btn--danger mt-lg"),
         back_link(f"/migrations/{run_id}"),
     )
+
+
+def _history_incomplete(rows: list[dict] | None) -> bool:
+    """Whether part of the source could not be read, so the history moved is incomplete."""
+    return any(row.get("check") == HISTORY_CHECK for row in rows or [])
 
 
 async def _complete_page(request: Request, run: dict):
@@ -1930,6 +1939,7 @@ async def _complete_page(request: Request, run: dict):
             Tbody(*[Tr(Td(_check_label(row)), Td(_figure(row, "celerp"), cls="cell--number"))
                     for row in totals]),
         ) if totals else "",
+        P(t("migration.history_incomplete_done"), cls="form-hint") if _history_incomplete(recon.get("rows")) else "",
         _xero_attachments_slot(run),
         await _saved_answers(run),
         pack,

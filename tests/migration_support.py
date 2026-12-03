@@ -178,7 +178,7 @@ class FakeAdapter:
                 measure=extra["measure"], key=extra.get("key", ""), expected=Decimal(extra["expected"]),
                 tolerance=CIFTolerance(kind="exact"),
             ))
-        return ReconciliationExpectations(expectations=rows)
+        return ReconciliationExpectations(expectations=rows, unread=spec.get("unread", {}))
 
     def read_attachment(self, artifacts, decisions, key: str) -> bytes:
         raise ScanError("The fake source carries no attachments.")

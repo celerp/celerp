@@ -588,6 +588,19 @@ def test_qbd_undecoded_pages_in_coverage(tmp_path, monkeypatch):
     assert note.note == t("migration.qbd_unread_pages_note")
 
 
+def test_qbd_undecoded_pages_leave_the_history_incomplete_however_balances_tie(tmp_path, monkeypatch):
+    """Two offsetting transactions on an undecoded page leave every closing balance right, so
+    tying balances cannot show the history complete: the source's expectations name the unread
+    pages, and the verification fails them until the history is accepted as incomplete."""
+    _serve(monkeypatch, unresolved=[7, 9])
+    expectations = _adapter().source_expectations([_copy(tmp_path, QBW, SYNTHETIC_QBW)], USD)
+    assert expectations.unread == {"migration.qbd_unread_pages_label": 2}
+    assert "every account's balance matches" not in t("migration.qbd_unread_pages_note")
+    assert "incomplete" in t("migration.qbd_unread_pages_note")
+    _serve(monkeypatch)
+    assert _adapter().source_expectations([_copy(tmp_path, QBW, SYNTHETIC_QBW)], USD).unread == {}
+
+
 def _with_inventory(target_id: int, ending: str) -> dict:
     """The invented company with an inventory asset and cost of goods sold, and the stock an
     invoice line sold (the line `target_id` names) moved between them at 200.00. The invoice's

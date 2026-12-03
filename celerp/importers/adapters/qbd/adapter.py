@@ -42,7 +42,7 @@ class QbdAdapter(ChosenCurrencyAdapter):
                                          note=t("migration.qbd_unstated_note", accounts=", ".join(book.unstated)),
                                          coverage_class=CoverageClass.UNSUPPORTED_FINANCIAL_BLOCKER))
         if book.unread_pages:
-            rows.append(CIFCoverageEntry(source_type=t("migration.qbd_unread_pages_label"), count=book.unread_pages,
+            rows.append(CIFCoverageEntry(source_type=t(qbd.UNREAD_PAGES), count=book.unread_pages,
                                          note=t("migration.qbd_unread_pages_note"),
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS))
         return sorted(super()._coverage(ledger) + rows, key=lambda r: r.source_type)

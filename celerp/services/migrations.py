@@ -52,6 +52,7 @@ from celerp.db import sqlstate
 from celerp.events.engine import find_event_by_idempotency, write_period_lock
 from celerp.importers.adapters.registry import get_adapter
 from celerp.importers.schema import (
+    HISTORY_CHECK,
     MIGRATION_CIF_VERSION,
     CIFBankTransfer,
     CIFImportManifest,
@@ -981,13 +982,28 @@ def _measured(row: dict) -> bool:
         return False
 
 
+def _unread_row(name: str, count: int | None) -> dict:
+    """The failed check for one part of the source that could not be read."""
+    counted = "" if count is None else f" ({count})"
+    return {"check": HISTORY_CHECK, "key": name, "currency": None, "label": "", "credit_normal": False,
+            "source": None, "celerp": None, "difference": None, "result": "fail",
+            "rule": f"Not read from the source{counted}: the history moved is incomplete, "
+                    "and balances that match do not show it complete"}
+
+
+def _reviewable(row: dict) -> bool:
+    """A failed check that may be accepted on review: a measured mismatch, or history the
+    source could not give, accepted as incomplete."""
+    return row.get("check") == HISTORY_CHECK or _measured(row)
+
+
 def reviewable_differences(report: dict) -> bool:
-    """Only measured mismatches may be accepted after explicit review.
+    """Only measured mismatches and incomplete history may be accepted after explicit review.
 
     Missing measurements or corrupt rows cannot be waived by a checkbox.
     """
     failures = [row for row in report.get("rows", []) if row.get("result") == "fail"]
-    return bool(failures) and len(failures) == report.get("blockers") and all(map(_measured, failures))
+    return bool(failures) and len(failures) == report.get("blockers") and all(map(_reviewable, failures))
 
 
 async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
@@ -1001,6 +1017,7 @@ async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
         for m in await sink.reconcile(context, expectations):
             measured[(str(m.measure), m.key, m.currency)] = m.actual
     rows = [_row(e, measured.get((str(e.measure), e.key, e.currency))) for e in expectations.expectations]
+    rows += [_unread_row(name, count) for name, count in sorted(expectations.unread.items())]
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "rows": rows,
             "blockers": sum(1 for r in rows if r["result"] == "fail")}
 
@@ -1063,7 +1080,7 @@ async def _reconcile_run(maker, run_id: uuid.UUID, state: dict, expected: list[t
             "phase": _P.RECONCILIATION.value, "batch_cursor": 0, "error_class": "Mismatch",
             "message_key": "migration.err_unmeasured",
             "params": {"n": report["blockers"] - sum(1 for row in report.get("rows", [])
-                                                     if row.get("result") == "fail" and _measured(row))},
+                                                     if row.get("result") == "fail" and _reviewable(row))},
         }
         await _set_status(s, run, _S.READY_TO_FINALIZE if ready else _S.FAILED)
         await s.commit()

@@ -75,6 +75,9 @@ def record_type(table: str) -> str:
     return RECORD_TYPES.get(stem) or stem.replace("_", " ").capitalize()
 
 
+UNREAD_PAGES = "migration.qbd_unread_pages_label"
+
+
 @dataclass
 class QbdBook(Book):
     # table -> records openqbw could not read from it
@@ -83,6 +86,11 @@ class QbdBook(Book):
     unread_pages: int = 0
     # labels of carried accounts whose balance the file does not state: never read as zero
     unstated: list[str] = field(default_factory=list)
+
+    def unread_history(self) -> dict[str, int | None]:
+        """The row pages that did not decode, as well as what the base class names."""
+        pages = {UNREAD_PAGES: self.unread_pages} if self.unread_pages else {}
+        return super().unread_history() | pages
 
 
 def matches(artifact: Artifact) -> bool:

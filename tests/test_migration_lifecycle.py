@@ -689,6 +689,39 @@ async def test_reviewed_differences_can_finish_but_unreviewed_cannot(real_engine
 
 
 @pytest.mark.asyncio
+async def test_unread_history_fails_verification_and_finishes_only_when_accepted(real_engine, migration_env):
+    """Every figure ties, yet part of the source was not read: the report fails a history check
+    for it, finishing needs the explicit review, and the pack records it as incomplete."""
+    from celerp.models.company import User
+    from celerp.services import migrations
+    from celerp.services.migrations import MigrationError
+    from migration_support import posting_choices_from
+    from celerp.services.posting_readiness import readiness
+
+    run_id, company_id, _ = await staged_run(
+        real_engine, spec=fake_spec(unread={"migration.qbd_unread_pages_label": 2}), email="unread@example.com")
+    await migrations.run_migration(run_id)
+    run = await load_run(real_engine, run_id)
+    assert run.status == "ready_to_finalize", run.error_summary
+    history = [r for r in run.reconciliation["rows"] if r["check"] == "history_complete"]
+    assert [(r["key"], r["result"]) for r in history] == [("migration.qbd_unread_pages_label", "fail")]
+    assert run.reconciliation["blockers"] == 1 and migrations.reviewable_differences(run.reconciliation)
+    assert all(r["result"] == "pass" for r in run.reconciliation["rows"] if r["check"] != "history_complete")
+
+    with pytest.raises(MigrationError) as denied:
+        await _finalize(real_engine, run_id)
+    assert denied.value.detail == t("migration.err_review_differences", "en")
+    async with maker(real_engine)() as s:
+        choices = posting_choices_from(await readiness(s, company_id) or [])
+        run = await creator_run(s, run_id)
+        await migrations.finalize(s, run, choices, reviewed_by=await s.get(User, run.created_by_user_id))
+    finished = await load_run(real_engine, run_id)
+    assert finished.status == "completed" and finished.reconciliation["reviewed_differences"]
+    pack = migrations.reconciliation_pack_csv(finished)
+    assert "history_complete,migration.qbd_unread_pages_label" in pack and "history moved is incomplete" in pack
+
+
+@pytest.mark.asyncio
 async def test_unmeasured_difference_cannot_be_reviewed_away(real_engine, migration_env):
     from celerp.services import migrations
 

@@ -1228,6 +1228,24 @@ async def test_verify_page_names_records_and_formats_figures(ui, router, fake_ap
     assert _AP_KEY not in _visible(r)
 
 
+@pytest.mark.asyncio
+async def test_unread_history_is_named_on_verify_and_complete_pages(ui, router, fake_api):
+    """A run whose source was not read in full says the history is incomplete where it is
+    checked, asks for that to be accepted, and says it again once finished."""
+    _owner(ui)
+    run_id = fake_api.add_run("ready_to_finalize")
+    fake_api.recon[run_id]["rows"].append(
+        {"check": "history_complete", "key": "migration.qbd_unread_pages_label", "currency": None, "label": "",
+         "credit_normal": False, "source": None, "celerp": None, "difference": None, "rule": "", "result": "fail"})
+    fake_api.recon[run_id]["blockers"] = 1
+    page = _visible(await ui.get(f"/migrations/{run_id}/verify"))
+    assert f'{t("migration.check.history_complete")}: {t("migration.qbd_unread_pages_label")}' in page
+    assert t("migration.history_incomplete_hint") in page
+    assert t("migration.review_incomplete_history") in page
+    fake_api.runs[run_id]["status"] = "completed"
+    assert t("migration.history_incomplete_done") in _visible(await ui.get(f"/migrations/{run_id}/complete"))
+
+
 def _posting_row(role: str, label: str, *, required: bool = True, current: str | None = None,
                  current_name: str | None = None, preselect: str | None = None, candidates: tuple = (),
                  proposal: dict | None = None, generated: tuple = ()) -> dict:

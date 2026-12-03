@@ -232,6 +232,10 @@ class Book:
     def is_foreign(self, currency: str | None) -> bool:
         return bool(currency) and currency != self.base
 
+    def unread_history(self) -> dict[str, int | None]:
+        """What the source would not let be read, by name -> how many (None: not counted)."""
+        return dict.fromkeys(self.unreadable)
+
     def stock_item(self, key: str) -> str:
         """The code of the item whose stock `key` is: a holding's item, else the item itself."""
         holding = self.holdings.get(key)

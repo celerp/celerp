@@ -1051,13 +1051,14 @@ def test_a_snapshot_that_would_build_more_than_memory_holds_is_refused_unparsed(
     once the values it would build pass MAX_HELD, before it is parsed; one value fewer is parsed.
     Detection still recognises it by its leading bytes: only the read applies the limit."""
     from celerp.importers.adapters.base import SourceRevisionError
+    from celerp.importers import tabular
     from celerp.importers.adapters.exports import xero
     for item in ({}, [[]]):
         artifacts = _artifacts(tmp_path, {"kind": xero.KIND, "progress": {}, "pages": {"Invoices": [item] * 50}})
         values = sum(map(artifacts[0].path.read_bytes().count, xero.VALUE_MARKS))
-        monkeypatch.setattr(xero, "MAX_HELD", values * xero.HELD_PER_VALUE)
+        monkeypatch.setattr(tabular, "MAX_HELD", values * xero.HELD_PER_VALUE)
         assert xero.matches(artifacts)
-        monkeypatch.setattr(xero, "MAX_HELD", values * xero.HELD_PER_VALUE - 1)
+        monkeypatch.setattr(tabular, "MAX_HELD", values * xero.HELD_PER_VALUE - 1)
         _no_parse(monkeypatch)
         assert xero.matches(artifacts)
         with pytest.raises(SourceRevisionError) as refused:

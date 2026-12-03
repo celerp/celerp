@@ -113,4 +113,4 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     # Each document on its own, so a wrong open amount on one cannot hide in the totals.
     for doc in owed:
         add(M.DOCUMENT_RESIDUAL, doc.key, doc.currency, doc.amount_due, doc.number)
-    return ReconciliationExpectations(expectations=rows)
+    return ReconciliationExpectations(expectations=rows, unread=book.unread_history())
