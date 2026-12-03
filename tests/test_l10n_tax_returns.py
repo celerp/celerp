@@ -182,6 +182,19 @@ async def test_return_boxes_sum_snapshots_and_drilldown(client, session, zz_modu
     assert page.status_code == 200 and "Vatable sales" in page.text and "36.00" in page.text
 
 
+async def test_return_box_adds_two_taxes_of_one_line(client, session, zz_modules):
+    """Two taxes on one line that land in the same box add their tax; the line's base counts once."""
+    auth = await zz_company(client, session, "zzPH", "USD")
+    sales = await codes(client, auth, [code("VAT 12", 12, "sales", report_tags=["ph_output_vat"]),
+                                       code("Levy 2", 2, "sales", report_tags=["ph_output_vat"])])
+    inv = await _issued(client, auth, "invoice", [line(100.0, sales["VAT 12"]["id"], sales["Levy 2"]["id"])], day())
+
+    per = period("zzPH")
+    assert _box(await _prepare(client, auth, "2550Q", per), "31A") == (100.0, 14.0)
+    drill = await _return(client, auth, "2550Q", per, box="31A")
+    assert [(r["doc_id"], r["line_index"], r["base"], r["tax"]) for r in drill["lines"]] == [(inv["id"], 0, 100.0, 14.0)]
+
+
 async def test_return_prepare_records_once(client, session, zz_modules):
     auth, c = await _ph(client, session)
     per = period("zzPH")
