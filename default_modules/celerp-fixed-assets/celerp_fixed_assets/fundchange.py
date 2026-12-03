@@ -112,7 +112,7 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
     fund instead, so it is not read here."""
     from celerp.services.auto_je import live_entries
     from celerp.services.company_lock import lock_projections
-    from celerp.services.journal_accounts import fund_name, funds_by_id
+    from celerp.services.journal_accounts import fund_name, funds_by_id, open_fund_change
     from celerp.services.module_journals import move_journal_funds
 
     found = {f["source"]: f for f in await sources.lines(session, company_id)}
@@ -136,6 +136,9 @@ async def dependents(session, company_id, user_id, doc_id: str, relabel) -> None
     rows = await lock_projections(session, company_id, bought) if bought else {}
     journals = await sources._posted_journals(session, company_id, prefix=_PREFIX)
     classes = {c["id"]: c for c in await setup.classes(session, company_id, include_archived=True)}
+    action = open_fund_change(session)
+    for c in classes.values():  # an asset's cost and its accumulated depreciation are one holding
+        action.hold_as_one((c.get("asset_account"), c.get("accumulated_depreciation_account")))
     # A class account move posts one line per fund for every asset of the class; its operation
     # names the assets it carried.
     fixes = [op.get("effects") or {} for _, op in await _entities(session, company_id, "fa_op")

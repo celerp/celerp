@@ -701,6 +701,16 @@ class FundChangeAction:
         self.dates: list[str] = []
         self.voided: list[str] = []
         self.authorized_by: str | None = None
+        self.holdings: dict[str, str] = {}
+
+    def hold_as_one(self, codes) -> None:
+        """Judge *codes* as one holding: an asset's cost account with its contra (accumulated
+        depreciation), so a contra's credit counts against the cost it reduces, never alone."""
+        codes = {c for c in codes if c}
+        joined = {self.holdings.get(c, c) for c in codes}  # classes sharing a contra are one holding
+        group = codes | {c for c, key in self.holdings.items() if key in joined}
+        for code in group:
+            self.holdings[code] = min(group)
 
     def record(self, entity_id: str, event_type: str, state: Mapping) -> None:
         """Count one journal event: a created entry's lines, a voided entry's reversed."""
@@ -767,8 +777,9 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
     purpose, the actor then recorded as ``authorized_by``; and each sender's holdings (assets
     less liabilities over every account it holds, not only those the action touches), and its
     balance on every asset account the action lowers for it, stay at zero or above at the
-    latest date in the action and today. A line backing a standing release never moves at all
-    (check_backing_cancel refuses the void)."""
+    latest date in the action and today; accounts the action holds as one (an asset's cost and its
+    contra, FundChangeAction.hold_as_one) are judged on their net. A line backing a standing
+    release never moves at all (check_backing_cancel refuses the void)."""
     from celerp.services.business_time import company_today
     from celerp.services.money import round_money, to_decimal
     from celerp.services.permissions import missing_permission_refusal, read_authority, role_has_permission
@@ -815,9 +826,15 @@ async def judge_fund_change(session: AsyncSession, action: FundChangeAction) -> 
                           and (accounts.get(code) or {}).get("account_type") in held_types), Decimal(0))
             holdings = sum((v for code, v in balances.items()
                             if (accounts.get(code) or {}).get("account_type") in held_types), Decimal(0))
-            checks = [(holdings, given)] + [
-                (balances.get(code, Decimal(0)), -v) for (f, code), v in sorted(delta.items(), key=lambda kv: kv[0][1])
-                if f == fund_id and v < 0 and (accounts.get(code) or {}).get("account_type") == "asset"]
+            held_as: dict[str, tuple[Decimal, Decimal]] = {}
+            for code in {code for (f, code) in delta if f == fund_id} | balances.keys():
+                if (accounts.get(code) or {}).get("account_type") == "asset":
+                    key = action.holdings.get(code, code)
+                    balance, moved = held_as.get(key, (Decimal(0), Decimal(0)))
+                    held_as[key] = (money_total((balance, balances.get(code, Decimal(0)))),
+                                    money_total((moved, delta.get((fund_id, code), Decimal(0)))))
+            checks = [(holdings, given)] + [(balance, -moved) for _, (balance, moved) in sorted(held_as.items())
+                                            if moved < 0]
             for after, taken in checks:
                 if round_money(after, currency) < 0:
                     raise RestrictedFundMovement(

@@ -266,14 +266,19 @@ def _legs(run: dict, account: str, side: str) -> list[tuple[str | None, D]]:
     return sorted(legs.values(), key=lambda leg: (str(leg[0]), leg[1]))
 
 
-async def test_repeated_change_fund_moves_each_asset_s_own_expense_leg(fa):
+@pytest.mark.parametrize("restricted", [False, True], ids=["unrestricted", "restricted"])
+async def test_repeated_change_fund_moves_each_asset_s_own_expense_leg(fa, restricted):
     """Three assets on R charging 100, 200 and 300 share the January run. The first moves to U,
     the second moves to U and back to R, then the first moves back: each change moves the
     expense leg of the asset it moves, never another asset's leg, so every expense leg stays a
-    debit an asset's depreciation made and mirrors a credit leg."""
+    debit an asset's depreciation made and mirrors a credit leg. With R restricted, a
+    depreciated asset moves back into it: what R holds rises by the asset's book value, its
+    accumulated depreciation is no taking."""
     await fa.ok(await fa.patch("/settings", {"first_managed_period": "2026-01-01"}))
-    funds = await _funds(fa, restricted=False)  # two funds the board may move an asset between
+    funds = await _funds(fa, restricted=restricted)
     R, U = funds["R"], funds["U"]
+    if restricted:
+        await _bought(fa, "1111", 1000, R, "Outreach gift received")  # what R holds beside its assets
     bills = [await _bill_asset_on(fa, R, name, amount)
              for name, amount in (("Outreach bike", 6000), ("Outreach car", 12000), ("Outreach van", 18000))]
     assets = [(await fa.register((await fa.line(name))["source"], key=f"reg-{n}"))["assets"][0]["id"]
@@ -295,6 +300,28 @@ async def test_repeated_change_fund_moves_each_asset_s_own_expense_leg(fa):
         for asset in assets:
             line = await _run_line(fa, asset, "2026-01")
             assert line.get("fund_id") == (await fa.state(asset))["fund_id"]
+
+
+async def test_moving_a_depreciated_asset_into_a_restricted_fund_that_holds_too_little_is_refused(fa):
+    """R holds a gift of 100 and an asset whose 300 of depreciation leaves it below zero once the
+    car's 200 comes back with it: the change is refused by name and nothing moves."""
+    await fa.ok(await fa.patch("/settings", {"first_managed_period": "2026-01-01"}))
+    funds = await _funds(fa)
+    R, U = funds["R"], funds["U"]
+    await _bought(fa, "1111", 100, R, "Outreach gift received")
+    await _bill_asset_on(fa, R, "Outreach van", 18000)
+    car_bill = await _bill_asset_on(fa, U, "Outreach car", 12000)
+    for n, name in enumerate(("Outreach van", "Outreach car")):
+        await fa.register((await fa.line(name))["source"], key=f"reg-{n}")
+    await fa.operate("/runs", {"month": "2026-01"}, key="run-jan")
+    before = await _fa_standing(fa)
+
+    r = await _change_bill(fa, car_bill, R)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "posting.fund.change_exceeds_balance"
+    assert detail["params"]["fund"] == "Outreach gift"
+    assert await _fa_standing(fa) == before
 
 
 async def test_change_fund_refused_when_asset_lines_would_split(fa):
