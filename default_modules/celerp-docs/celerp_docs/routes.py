@@ -13121,7 +13121,7 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     def of_sku(sku: str) -> list[str]:
         sku = (sku or "").strip()
         return sorted((lot for lot, flat in lots.items() if str(flat.get("sku") or "").strip() == sku),
-                      key=lambda lot: lots[lot].get("created_at") or "", reverse=True)
+                      key=lambda lot: (lots[lot].get("created_at") or "", lot), reverse=True)
 
     def take_units(candidates: list[str], qty) -> list[tuple[str, Decimal]]:
         out, qty = [], to_decimal(qty)
@@ -13225,7 +13225,7 @@ async def receive_return(
     )).scalars().all()
     item_by_id: dict[str, dict] = {}
     for r in item_rows:
-        flat = flatten_item(r.state, r.entity_id)
+        flat = flatten_item(r.state, r.entity_id, created_at=r.created_at)  # _returned_parts: most recent first
         item_by_id[r.entity_id] = flat
         if str(flat.get("status") or "").lower() == "sold" and flat.get("sku") in all_skus:
             sold[r.entity_id] = flat

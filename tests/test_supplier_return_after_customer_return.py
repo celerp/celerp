@@ -204,3 +204,48 @@ async def test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash():
     charging = _BillCharges(lines={0: (Decimal("10.00"), Decimal("10.00"), Decimal("1.00"))}, lot_line={},
                             booked={0: Decimal(0)}, rate=Decimal(1))
     assert charging.tax_share(0, Decimal(0), Decimal(0), "USD") == Decimal(0)
+
+
+async def _as_the_release_wrote_returns(session, auth, doc: str) -> None:
+    """Strip what v2.10.0 never wrote on a supplier return (billed_returned) from every return
+    the document holds, on its row and on the entries that recorded them."""
+    from sqlalchemy import select, update
+
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+
+    def strip(data: dict) -> dict:
+        return {**data, "returned_items": [{k: v for k, v in x.items() if k != "billed_returned"}
+                                           for x in data["returned_items"]]}
+
+    row = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id == doc))).scalar_one()
+    await session.execute(update(Projection).where(
+        Projection.company_id == row.company_id, Projection.entity_id == doc).values(state=strip(row.state)))
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == doc))).scalars().all():
+        if "returned_items" in (e.data or {}):
+            await session.execute(update(LedgerEntry).where(LedgerEntry.id == e.id).values(data=strip(e.data)))
+    await session.commit()
+
+
+@pytest.mark.parametrize("on_release", [1, 2])
+async def test_supplier_returns_started_on_the_release_charge_the_full_return_tax(client, session, auth, on_release):
+    """Line 0 (3 units, 1.00 tax): v2.10.0 sent ``on_release`` units back one by one, recording
+    no billed amount; the head sends the rest back one by one. The returns take the line's tax in
+    parts that sum to its whole 1.00, each within a cent of its share, and the bill settles."""
+    bill, lots = await _two_lines(client, session, auth, "bill", qty=3)
+    credits = [0.0]
+    for n in range(3):
+        if n == on_release:
+            await _as_the_release_wrote_returns(session, auth, bill)
+        r = await _return(client, auth, bill, lots[0], 1)
+        assert r.status_code == 200, r.text
+        session.expire_all()
+        credits.append(float((await _state(session, auth, bill))["returned_credit"]))
+    taxes = [round(b - a - 5.0, 2) for a, b in zip(credits, credits[1:])]
+    assert all(abs(t - 1 / 3) <= 0.01 for t in taxes), taxes
+    assert credits[-1] == 16.0, credits
+    assert float((await _state(session, auth, bill))["amount_outstanding"]) == 15.0
+    await _owed_on_ap(session, auth, bill)
+    await _settled(client, session, auth)

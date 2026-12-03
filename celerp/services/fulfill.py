@@ -72,10 +72,13 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     items = Projection.company_id == cid, Projection.entity_type == "item"
     skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
         *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
-    pool = {r.entity_id: r.state or {} for r in (await session.execute(select(Projection).where(*items, or_(
+    rows = (await session.execute(select(Projection).where(*items, or_(
         Projection.entity_id.in_(lot_ids),
         (Projection.state["status"].as_string() == "sold") & Projection.state["sku"].as_string().in_(skus),
-    )))).scalars().all()}
+    )))).scalars().all()
+    pool = {r.entity_id: r.state or {} for r in rows}
+    # The lot's age: its row's creation time, as receive_return's _returned_parts orders lots.
+    made_at = {r.entity_id: r.created_at.isoformat() if r.created_at else "" for r in rows}
     made = (await session.execute(select(LedgerEntry).where(
         LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
         LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(list(pool)),
@@ -103,7 +106,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
             out[lot] = (sent[lot], value)
             sku = str(pool[lot].get("sku") or "").strip()
             for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku),
-                                key=lambda o: (pool[o].get("created_at") or "", o), reverse=True):
+                                key=lambda o: (made_at[o], o), reverse=True):
                 had, worth = out.get(other, (Decimal(0), Decimal(0)))
                 got = min(excess, sent[other] - had)
                 if got > 0:
@@ -141,7 +144,8 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
 
     Goods a customer sent back on a credit note raised on the document were taken back too:
     each returned lot still received comes off the line of the sold lot it was valued from,
-    or, when it names none, off the document's lines of its SKU from the last."""
+    and what that line did not send, or all of it when it names none, off the document's
+    other lines of its SKU from the last."""
     from celerp.services import auto_je
     from sqlalchemy import select
 
@@ -225,8 +229,11 @@ async def outstanding_physical_lines(session: AsyncSession, company_id, docs: li
                 sent[idx] += take
                 qty -= take
         for sold, sku, qty in returned.get(d.entity_id, []):
-            lines = [line_of[sold]] if line_of.get(sold) in sent else [
-                idx for idx in reversed(physical) if str(line_items[idx].get("sku") or "").strip() == sku]
+            # Units past what the named lot's line sent (a release valued a whole return from
+            # one lot) come off the SKU's other lines from the last, as an unnamed return does.
+            of_sku = [idx for idx in reversed(physical) if str(line_items[idx].get("sku") or "").strip() == sku]
+            named = line_of.get(sold)
+            lines = [named, *(idx for idx in of_sku if idx != named)] if named in sent else of_sku
             for idx in lines:
                 take = min(qty, sent[idx])
                 sent[idx] -= take

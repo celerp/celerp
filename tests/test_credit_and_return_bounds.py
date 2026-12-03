@@ -380,29 +380,50 @@ async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(cl
 
 
 async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
-    """A release valued a whole return of 2 from one of the 2 sold lots, at that lot's unit cost
-    of 10 (cost_price, no cost_total). That lot reads both units back at the 20 they came back
-    at, and neither lot takes a 3rd unit back, named or on its invoice: the units past what that
-    lot sold count against the SKU's other sold lot, at its share of what its sale relieved."""
+    """A release valued a whole return of 2 from one of 3 sold lots, at that lot's unit cost of
+    10 (cost_price, no cost_total). That lot reads both units back at the 20 they came back at,
+    and the unit past what it sold counts against the most recent other sold lot alone, at its
+    share of what its sale relieved: neither takes another unit back, named or on its invoice,
+    and the oldest lot still has its unit to take back."""
     from celerp.services.fulfill import returned_from
     sku = f"RLG-{uuid.uuid4().hex[:4]}"
     lots, invoices = [], []
-    for cost in (30.0, 10.0):
+    for cost in (40.0, 30.0, 10.0):
         lots.append(await _lot(client, auth, sku, 1, cost))
         invoices.append(await _invoice(client, auth, [(lots[-1], sku, 1)]))
         await _ship(client, auth, invoices[-1], lots[-1])
     r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 2}]), sku, 2)
     assert r.status_code == 200, r.text
-    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], lots[1], 10.0)
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], lots[2], 10.0)
     session.expire_all()
     back = await returned_from(session, uuid.UUID(str(auth["company_id"])), lots)
-    assert back == {lots[1]: (Decimal(1), Decimal(20)), lots[0]: (Decimal(1), Decimal(30))}, back
-    for lot, invoice in zip(lots, invoices):
+    assert back == {lots[2]: (Decimal(1), Decimal(20)), lots[1]: (Decimal(1), Decimal(30))}, back
+    for lot, invoice in zip(lots[1:], invoices[1:]):
         for note, key in ((None, "documents.err_return_over_sold"), (invoice, "documents.err_sku_quantity_cannot_come_back_credit")):
             r = await _return(client, auth, await _cn(client, auth, note, [{"sku": sku, "qty": 1}]), sku, 1, lot)
             params = await _refused(session, r, key)
             assert params["max"] == "0", params
 
+
+
+async def test_a_linked_return_a_release_valued_from_one_lot_reopens_each_line_it_took_back(client, session, auth):
+    """An invoice shipped one lot on each of two lines of a SKU; a release took both units back
+    on a credit note on that invoice, valued from the first lot alone. Each line reads its unit
+    back (nothing shipped, one to send again), as the head reads a return naming each lot."""
+    from celerp.models.projections import Projection
+    from celerp.services.fulfill import outstanding_physical_lines
+    sku = f"RLL-{uuid.uuid4().hex[:4]}"
+    lots = [await _lot(client, auth, sku, 1, cost) for cost in (30.0, 10.0)]
+    inv = await _invoice(client, auth, [(lot, sku, 1) for lot in lots])
+    for lot in lots:
+        await _ship(client, auth, inv, lot)
+    r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 2}]), sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], lots[0])
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": inv})
+    lines = (await outstanding_physical_lines(session, auth["company_id"], [row]))[inv]
+    assert [(ln.index, ln.fulfilled, ln.outstanding) for ln in lines] == [(0, 0.0, 1.0), (1, 0.0, 1.0)], lines
 
 # Credit note lines that name no lot
 
