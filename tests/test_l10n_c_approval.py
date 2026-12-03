@@ -276,6 +276,28 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         assert importer.candidates() == {}
 
 
+async def test_release_check_runs_fixtures_in_a_process(client, session, zz_modules, data_dir):
+    """The update's fiscal check runs the release's fixture modules as a separate process. With
+    no approved taxpayer it answers nothing; with one, unchanged fixtures pass, and a process that
+    fails or does not end in time holds the update as could not compare."""
+    import os
+    from pathlib import Path
+
+    from celerp.compliance import gate
+
+    env = {**os.environ, "MODULE_DIR": str(Path(__file__).parent / "fixtures" / "l10n" / "modules")}
+    assert await gate.check_release(session, env, 120) is None
+    with pytest.raises(RuntimeError, match="the fiscal check stopped with code 1"):
+        gate.run_fixtures(None, {**env, "PYTHONHOME": str(data_dir)})  # the interpreter cannot start
+
+    auth = await zz_company(client, session, "zzPH")
+    await governed(client, auth, "zzPH")
+    passed = await gate.check_release(session, env, 120)
+    assert passed["held"] is False and passed["differences"] == []
+    stopped = await gate.check_release(session, env, 0.001)
+    assert stopped["held"] is True and stopped["differences"] == [gate.COULD_NOT_COMPARE]
+
+
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
     ungoverned issue continues. A fixtures handler that raises is listed as could not compare."""
