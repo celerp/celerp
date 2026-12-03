@@ -686,7 +686,11 @@ def dispute_amount(amount_minor: int, currency: str) -> str:
 @_on_invoices
 async def receive_dispute(payload: dict) -> bool:
     """Record a step of a customer's card dispute on the online payment it disputes
-    (``record_stripe_dispute``), on the invoice holding the payment. True once recorded,
+    (``record_stripe_dispute``), on the invoice holding the payment. Stripe disputes a
+    payment it split over invoices whole: the step goes to the invoice holding the share
+    the payment was delivered for, or the first invoice holding a share when that one is
+    kept unmatched (_split_dispute_holder), checked against the whole amount the payment
+    received; no invoice's balance changes. True once recorded,
     or when it can never be: its company is gone (nobody to tell), or its invoice is gone,
     does not hold the payment, or names another currency or more than the payment (the
     company is told of each step, and nothing is written). False for a delivery without its
@@ -713,6 +717,12 @@ async def receive_dispute(payload: dict) -> bool:
             or not isinstance(currency, str) or len(currency) != 3 or not currency.isascii() or not currency.isalpha()
             or (payload.get("occurred_at") is not None and occurred_at is None)):
         return False
+    parts = None
+    if "shares" in payload:
+        received = payload.get("amount_received")
+        parts = _split_parts(payload.get("shares"), received) if _counted(received) else None
+        if parts is None:
+            return False
     async with _own_session() as session:
         home = await recorded_on(session, reference)
         if home is not None:
@@ -721,23 +731,39 @@ async def receive_dispute(payload: dict) -> bool:
         if not await _lock_company_of(session, cid):
             log.warning("Card dispute %s names a company that is not here", dispute_id)
             return True
-        row = (await session.execute(select(Projection).where(
-            Projection.company_id == cid, Projection.entity_id == target_doc,
-            Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
+        if parts is not None and home is None:
+            held = await _split_dispute_holder(session, cid, doc_id, reference, parts)
+            if held is None:
+                # No invoice holds a share: told when a share its invoice refused is kept
+                # unmatched, otherwise its shares are not here yet.
+                if await session.scalar(select(UnmatchedPayment.reference).where(
+                        UnmatchedPayment.reference.in_([_share_key(reference, i) for i, _ in parts]),
+                        UnmatchedPayment.recorded_company.is_(None)).limit(1)) is None:
+                    return False
+                row, payment, parked = None, None, True
+            else:
+                target_doc, row, payment = held
+                parked = False
+            limit = stripe_amount(payload["amount_received"], currency)
+        else:
+            row = (await session.execute(select(Projection).where(
+                Projection.company_id == cid, Projection.entity_id == target_doc,
+                Projection.entity_type == "doc").with_for_update())).scalar_one_or_none()
+            entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
+                       if p.get("reference") == reference and p.get("method") == "stripe"]
+            payment = next((p for p in entries if p.get("status") == "active"), None)
+            # No invoice named (adopted without one) reads like an invoice not holding it yet.
+            named_unheld = (row is not None or not target_doc) and not entries
+            parked = named_unheld and await session.scalar(
+                select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference)) is not None
+            if named_unheld and not parked:
+                return False  # its payment is not here yet
+            limit = to_decimal(payment.get("amount") or 0) if payment is not None else None
         state_of = (row.state or {}) if row is not None else {}
-        entries = [p for p in state_of.get("payments", [])
-                   if p.get("reference") == reference and p.get("method") == "stripe"]
-        payment = next((p for p in entries if p.get("status") == "active"), None)
-        # No invoice named (adopted without one) reads like an invoice not holding it yet.
-        named_unheld = (row is not None or not target_doc) and not entries
-        parked = named_unheld and await session.scalar(
-            select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference)) is not None
-        if named_unheld and not parked:
-            return False  # its payment is not here yet
         problem = ("unmatched" if parked else "document" if row is None else "payment" if payment is None
                    else "currency" if currency.upper() != str(payment.get("currency") or state_of.get("currency")
                                                              or "").upper()
-                   else "amount" if stripe_amount(amount_minor, currency) > to_decimal(payment.get("amount") or 0)
+                   else "amount" if stripe_amount(amount_minor, currency) > limit
                    else None)
         if problem is None:
             try:
@@ -770,6 +796,38 @@ async def receive_dispute(payload: dict) -> bool:
                   "body": "notice.payment_dispute_not_recorded.body", "params": keyed})
         await session.commit()
     return True
+
+
+async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
+                                parts: list[tuple[str, int]]) -> tuple[str, "Projection", dict] | None:
+    """The invoice a dispute of the split payment *reference* is recorded on, locked, with
+    the share it holds: the invoice the payment was delivered for (*doc_id*) first, then
+    each invoice in Stripe's allocation order, whether it holds its share as delivered
+    (under the payment's reference) or as a person recorded it from the unmatched
+    payments (under the share's key, on the invoice they chose). None when no invoice
+    holds an active share. Locks the share keys' unmatched payments, then the documents,
+    in every payment writer's order."""
+    from celerp.services.company_lock import lock_projections
+    from celerp_docs.doc_service import stripe_invoice_doc
+    keys = {_share_key(reference, i): i for i, _ in parts}
+    recorded = {keys[r.reference]: r.recorded_document for r in (await session.execute(
+        select(UnmatchedPayment.reference, UnmatchedPayment.recorded_document)
+        .where(UnmatchedPayment.reference.in_(sorted(keys)), UnmatchedPayment.recorded_company == str(cid))
+        .order_by(UnmatchedPayment.reference).with_for_update())).all()}
+    delivered = [(doc_id, reference)] if doc_id else []
+    places = delivered + [(stripe_invoice_doc(i), reference) for i, _ in parts] + [
+        (recorded[i], _share_key(reference, i)) for i, _ in parts if i in recorded]
+    places.sort(key=lambda p: 0 if p[0] == doc_id else 1)  # stable: Stripe's order after the delivered one
+    rows = await lock_projections(session, cid, sorted({d for d, _ in places}))
+    for document, ref in places:
+        row = rows.get(document)
+        if row is None or row.entity_type != "doc":
+            continue
+        payment = next((p for p in (row.state or {}).get("payments", []) if p.get("reference") == ref
+                        and p.get("method") == "stripe" and p.get("status") == "active"), None)
+        if payment is not None:
+            return document, row, payment
+    return None
 
 
 class _Moved(Exception):

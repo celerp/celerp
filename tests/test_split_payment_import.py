@@ -258,3 +258,102 @@ async def test_a_stripe_reversal_of_a_waiting_refund_cancels_it(stripe_company):
 
     assert (await _unmatched(co))["refunds"] == []
     assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+
+
+def _dispute(co, state: str, *, outcome: str | None = None, amount_minor: int = 100000,
+             received: int = 100000, shares=(("in_a", 60000), ("in_b", 30000))) -> dict:
+    """A step of dispute dp_split of pi_split as the relay delivers it: Stripe disputes the
+    whole payment, so it carries the amount received and Stripe's allocation."""
+    return {"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a", "reference": "pi_split",
+            "dispute_id": "dp_split", "state": state, "outcome": outcome, "amount_minor": amount_minor,
+            "currency": "usd", "occurred_at": "2026-03-10T10:00:00+00:00", "context": BOOKS,
+            "amount_received": received, "shares": [{"invoice": i, "amount_minor": a} for i, a in shares]}
+
+
+async def _journal(co, doc: str, kind: str) -> list[dict]:
+    """The posted automatic journal entries of *kind* of the invoice *doc*, each as its lines."""
+    from sqlalchemy import text
+    from migration_support import maker
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(text("SELECT state FROM projections WHERE company_id = :c AND entity_id LIKE :j"),
+                                {"c": co.cid, "j": f"je:auto:{doc}:{kind}%"})).scalars().all()
+    return [je["entries"] for je in rows if je.get("status") == "posted"]
+
+
+def _dispute_of(doc: dict) -> dict | None:
+    return next((p["disputes"]["dp_split"] for p in doc.get("payments") or []
+                 if (p.get("disputes") or {}).get("dp_split")), None)
+
+
+@pytest.mark.parametrize("outcome", ["won", "lost"])
+async def test_a_dispute_of_a_split_payment_is_recorded_once_on_the_delivered_share(stripe_company, outcome):
+    """Stripe disputes the whole payment: each step is recorded once on the invoice holding the
+    delivered share, checked against the whole amount received (more than that share), moving
+    money only between the deposit account and Disputed payments; no invoice's balance changes."""
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    steps = [("created", None), ("funds_withdrawn", None)]
+    steps += [("funds_reinstated", None)] if outcome == "won" else []
+    steps += [("closed", outcome)]
+    for _ in range(2):  # delivered again: nothing new
+        for state, decided in steps:
+            assert await receive_dispute(_dispute(co, state, outcome=decided)) is True
+
+    a, b = await doc_of(co, "in_a"), await doc_of(co, "in_b")
+    assert (_dispute_of(a)["state"], _dispute_of(a)["outcome"]) == ("closed", outcome)
+    assert _dispute_of(b) is None
+    assert float(a["amount_outstanding"]) == 0 and float(b["amount_outstanding"]) == 0
+    assert await ledger_count(co, "doc.payment.disputed") == len(steps)
+    posted = await _journal(co, "doc:stripe:invoice:in_a", "dispute")
+    assert len(posted) == 2  # withdrawn, then reinstated or lost
+    assert all(sum(float(line.get("debit") or 0) for line in je) == 1000.0 for je in posted)
+
+
+async def test_a_dispute_goes_to_the_first_invoice_holding_a_share_when_the_delivered_one_is_kept(stripe_company):
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    shares = (("in_a", 70000), ("in_b", 30000))  # in_a refuses its share: kept unmatched
+    assert await receive_payment(_split(co, 100000, shares)) is True
+    assert await receive_dispute(_dispute(co, "created", shares=shares)) is True
+    assert _dispute_of(await doc_of(co, "in_a")) is None
+    assert _dispute_of(await doc_of(co, "in_b"))["state"] == "created"
+
+
+async def test_a_dispute_for_more_than_the_split_payment_received_is_refused_by_name(stripe_company):
+    from celerp.services.payments import receive_dispute, receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_dispute(_dispute(co, "created", amount_minor=100001)) is True
+    assert _dispute_of(await doc_of(co, "in_a")) is None
+    assert await ledger_count(co, "doc.payment.disputed") == 0
+    notes = [n for n in (await co.api.get("/notifications", headers=co.headers)).json()["items"]
+             if "dp_split" in n["body"]]
+    assert len(notes) == 1 and "more than the payment" in notes[0]["body"]
+
+
+async def test_the_balance_part_recorded_on_an_invoice_posts_a_receipt_not_revenue(stripe_company):
+    """What Stripe left on the customer's balance is money received: recorded on an invoice it
+    posts the same receipt as a delivered share (deposit account against the receivable),
+    never a credit note or a revenue line."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_b", 20000)))) is True
+    share = await _journal(co, "doc:stripe:invoice:in_b", "pay:")
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_split:balance", "entity_id": "doc:stripe:invoice:in_b"})
+    assert r.status_code == 200, r.text
+    b = await doc_of(co, "in_b")
+    assert _held(b) == [200.0] and _held(b, "pi_split:balance") == [100.0]
+    assert float(b["amount_outstanding"]) == 0
+    receipts = await _journal(co, "doc:stripe:invoice:in_b", "pay:")
+    assert len(share) == 1 and len(receipts) == 2
+
+    def accounts(je):
+        return {(line["account"], bool(line.get("debit"))) for line in je}
+    assert {frozenset(accounts(je)) for je in receipts} == {frozenset(accounts(share[0]))}
+    assert await ledger_count(co, "doc.credit_note.created") == 0
