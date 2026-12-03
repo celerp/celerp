@@ -1275,7 +1275,7 @@ def test_a_snapshot_past_the_limit_is_refused_by_its_size_unparsed(tmp_path, boo
     for read in (xero.matches, xero.read_xero):
         with pytest.raises(SourceRevisionError) as refused:
             read(artifacts)
-        assert str(refused.value) == t("migration.err_xero_snapshot_too_large", limit=f"{(size - 1) / 10 ** 6:g}")
+        assert str(refused.value) == t("migration.err_xero_snapshot_too_large", limit=f"{(size - 1) / 10 ** 6:.3g}")
 
 
 def test_the_snapshot_limit_charges_the_read_to_the_import_memory_budget():

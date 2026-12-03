@@ -252,7 +252,7 @@ class _Row:
 
 def too_large() -> SourceRevisionError:
     """The refusal of a snapshot past MAX_SNAPSHOT_BYTES."""
-    return SourceRevisionError(t(TOO_LARGE, limit=f"{MAX_SNAPSHOT_BYTES / 10 ** 6:g}"))
+    return SourceRevisionError(t(TOO_LARGE, limit=f"{MAX_SNAPSHOT_BYTES / 10 ** 6:.3g}"))
 
 
 def _load(artifacts: ArtifactSet) -> dict | None:

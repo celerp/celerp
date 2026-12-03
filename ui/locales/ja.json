@@ -4222,6 +4222,7 @@
   "migration.err_odoo_backup_damaged": "このバックアップファイルは読み取れません。ファイルが破損しているか、アップロードまたはコピー中に途中で切れたか、Celerpで開けない形式に再圧縮されています。何もインポートされていません。Odooのデータベース管理画面で新しいバックアップを作成し、ZIPファイルを変更せずにそのままアップロードしてください。",
   "migration.err_odoo_backup_encrypted": "このバックアップはパスワードで保護されているため、Celerpでは開けません。データは一切インポートされていません。Odooのデータベース管理画面でパスワードなしのバックアップを新たに作成し、ZIPファイルを変更せずにアップロードしてください。",
   "migration.err_odoo_backup_too_large": "このバックアップは大きすぎてインポートできません。データの読み込みに必要なメモリが、サーバーで1回のインポートに割り当てられる上限を超えています。何もインポートされていません。大容量のバックアップについては、GitHub IssuesまたはDiscussionsでご相談ください。",
+  "migration.err_xero_snapshot_too_large": "この Xero 組織は大きすぎるためインポートできません。レコードの合計が {limit} MB を超えており、このサーバーが 1 回のインポートに割り当てられる量を上回っています。何もインポートされていません。大規模な組織についてのサポートは、GitHub Issues または Discussions でお問い合わせください。",
   "migration.err_odoo_record_too_large": "このバックアップには{limit}百万文字を超えるレコードがあり、Celerpが1件のレコードから読み取れる上限を超えています。何もインポートされていません。",
   "migration.err_attachment_not_found": "この添付ファイルはアップロードされたファイルに含まれていません。",
   "migration.err_odoo_company_missing": "このバックアップには {company} の帳簿がありません。一覧の会社から選択してください。",

@@ -4222,6 +4222,7 @@
   "migration.err_odoo_backup_damaged": "Không thể đọc tệp sao lưu này: tệp bị hỏng, bị cắt ngắn khi tải lên hoặc sao chép, hoặc được nén lại theo cách Celerp không thể mở. Không có dữ liệu nào được nhập. Hãy tạo bản sao lưu mới trong trình quản lý cơ sở dữ liệu của Odoo rồi tải nguyên tệp ZIP lên, không chỉnh sửa.",
   "migration.err_odoo_backup_encrypted": "Bản sao lưu này được bảo vệ bằng mật khẩu nên Celerp không thể mở. Không có dữ liệu nào được nhập. Hãy tạo bản sao lưu mới không đặt mật khẩu trong trình quản lý cơ sở dữ liệu của Odoo, rồi tải nguyên tệp ZIP lên.",
   "migration.err_odoo_backup_too_large": "Bản sao lưu này quá lớn để nhập: các bản ghi cần nhiều bộ nhớ hơn mức máy chủ có thể cấp cho một lần nhập. Không có dữ liệu nào được nhập. Để được trợ giúp về bản sao lưu lớn, hãy hỏi trên GitHub Issues hoặc Discussions.",
+  "migration.err_xero_snapshot_too_large": "Tổ chức Xero này quá lớn để nhập: dữ liệu của tổ chức vượt quá {limit} MB, nhiều hơn mức máy chủ này có thể cấp cho một lần nhập. Không có dữ liệu nào được nhập. Để được hỗ trợ với các tổ chức lớn, hãy hỏi trên GitHub Issues hoặc Discussions.",
   "migration.err_odoo_record_too_large": "Một bản ghi trong bản sao lưu này chứa hơn {limit} triệu ký tự, vượt quá giới hạn Celerp có thể đọc từ một bản ghi. Không có dữ liệu nào được nhập.",
   "migration.err_attachment_not_found": "Tệp đính kèm này không có trong tệp đã tải lên.",
   "migration.err_odoo_company_missing": "Bản sao lưu này không có sổ sách của {company}. Hãy chọn một trong các công ty được liệt kê.",

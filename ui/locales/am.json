@@ -4222,6 +4222,7 @@
   "migration.err_odoo_backup_damaged": "ይህ የምትኬ ፋይል ሊነበብ አይችልም፤ ተበላሽቷል፣ በመስቀል ወይም በመቅዳት ጊዜ ተቋርጧል፣ ወይም Celerp ሊከፍተው በማይችል መንገድ እንደገና ተጨምቋል። ምንም ነገር አልገባም። በOdoo የዳታቤዝ አስተዳዳሪ አዲስ ምትኬ ፈጥረው የZIP ፋይሉን ሳይቀይሩ ይስቀሉት።",
   "migration.err_odoo_backup_encrypted": "ይህ ምትኬ በይለፍ ቃል የተጠበቀ ስለሆነ Celerp ሊከፍተው አይችልም። ምንም መረጃ አልገባም። በOdoo የዳታቤዝ አስተዳዳሪ ያለ ይለፍ ቃል አዲስ ምትኬ ፈጥረው የZIP ፋይሉን ሳይቀይሩ ይስቀሉት።",
   "migration.err_odoo_backup_too_large": "ይህ ምትኬ ለማስመጣት በጣም ትልቅ ነው፤ መዝገቦቹ ለአንድ የማስመጣት ሂደት ይህ አገልጋይ ሊሰጥ ከሚችለው በላይ ማህደረ ትውስታ ይፈልጋሉ። ምንም መረጃ አልገባም። ለትልልቅ ምትኬዎች እርዳታ በGitHub Issues ወይም Discussions ይጠይቁ።",
+  "migration.err_xero_snapshot_too_large": "ይህ የXero ድርጅት ለማስገባት በጣም ትልቅ ነው፦ መዝገቦቹ ከ{limit} MB በላይ ናቸው፣ ይህ አገልጋይ ለአንድ ማስገባት ከሚሰጠው በላይ። ምንም አልገባም። ስለ ትላልቅ ድርጅቶች እገዛ ለማግኘት በGitHub Issues ወይም Discussions ይጠይቁ።",
   "migration.err_odoo_record_too_large": "በዚህ ምትኬ ውስጥ አንድ መዝገብ ከ{limit} ሚሊዮን በላይ ቁምፊዎችን ይዟል፤ ይህም Celerp ከአንድ መዝገብ ሊያነበው ከሚችለው ይበልጣል። ምንም መረጃ አልገባም።",
   "migration.err_attachment_not_found": "ይህ አባሪ በተሰቀለው ፋይል ውስጥ የለም።",
   "migration.err_odoo_company_missing": "ይህ ምትኬ ለ{company} ምንም መዝገብ የለውም። ከተዘረዘሩት ኩባንያዎች አንዱን ይምረጡ።",
