@@ -6682,7 +6682,6 @@
   "connectors.stripe_field_credit_note_date": "የክሬዲት ማስታወሻ ቀን",
   "connectors.stripe_lines_in_part": "Stripe የክፍያ መጠየቂያውን ዝርዝር መስመሮች በከፊል ብቻ ያቀርባል",
   "connectors.stripe_list_in_part": "Stripe ይህን ዝርዝር በከፊል ብቻ ያቀርባል",
-  "connectors.stripe_split_payment": "የዚህ ደረሰኝ የStripe ክፍያ ሌሎች ደረሰኞችን ወይም የደንበኛውን ቀሪ ሂሳብ ጭምር ይከፍላል። ክፍያውን በCelerp ውስጥ ይመዝግቡ።",
   "connectors.stripe_line_quantity": "Stripe ለአንድ ዝርዝር መስመር ተገቢ የሆነ ብዛት አያቀርብም",
   "connectors.stripe_total_mismatch": "ከStripe ጠቅላላ መጠን ጋር አይዛመድም",
   "connectors.stripe_no_currency": "{doc_type} በStripe ውስጥ የምንዛሬ መረጃ የለውም",

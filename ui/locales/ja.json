@@ -6682,7 +6682,6 @@
   "connectors.stripe_field_credit_note_date": "クレジットメモの日付",
   "connectors.stripe_lines_in_part": "Stripeから請求書の明細行の一部しか取得できません",
   "connectors.stripe_list_in_part": "Stripeからこの一覧の一部しか取得できません",
-  "connectors.stripe_split_payment": "この請求書の Stripe 支払いは、他の請求書または顧客の残高にも充当されています。Celerp で支払いを記録してください。",
   "connectors.stripe_line_quantity": "Stripeから明細行の有効な数量を取得できません",
   "connectors.stripe_total_mismatch": "Stripeの合計金額と一致しません",
   "connectors.stripe_no_currency": "Stripeの{doc_type}に通貨が設定されていません",

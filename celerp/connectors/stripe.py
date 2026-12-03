@@ -153,15 +153,12 @@ def balance_move_skipped(move: dict[str, Any]) -> bool:
 # The relay's refusals to adopt a payment that a person must act on, in plain words; any other
 # refusal reads as the relay's own message. celerp_payment: Celerp recorded it already.
 # adopted_for_another_destination: this installation imported it for another company or
-# document; it stays there and moves only by allocating it in the books. split_payment: Stripe
-# applies one of the invoice's payments to more than that invoice, and Celerp records a payment
-# whole on one destination, so a person records it.
+# document; it stays there and moves only by allocating it in the books.
 # Relay refusals a person reads, by code, each worded in their language: a payment record
 # (adopt) or a Stripe subscription change (celerp_subscriptions.takeover) refused.
 RELAY_REFUSED = {"adopted_elsewhere": "connectors.stripe_adopted_elsewhere",
                  "adopted_for_another_destination": "connectors.stripe_adopted_for_another_destination",
-                 "payment_not_admitted": "connectors.stripe_not_admitted",
-                 "split_payment": "connectors.stripe_split_payment"}
+                 "payment_not_admitted": "connectors.stripe_not_admitted"}
 # Refusals of a payment that pays no invoice which hold for good: another installation or
 # another destination has it, or it pays a Stripe invoice. No Celerp action clears one, so the
 # listing says so and offers the reconciled mark (it carries a signature); a marked payment is
