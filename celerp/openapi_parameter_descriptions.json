@@ -1789,5 +1789,63 @@
   },
   "POST /settings/taxes/withholding-corrections/{doc_id}/undo": {
     "path:doc_id": "Identifier of the bill whose withholding correction is posted or undone."
+  },
+  "DELETE /compliance/credentials/{handle}": {
+    "path:handle": "Handle of the stored tax authority credential, as the credentials list gives it."
+  },
+  "POST /compliance/credentials/{handle}/replace": {
+    "path:handle": "Handle of the stored tax authority credential, as the credentials list gives it."
+  },
+  "GET /compliance/operations": {
+    "query:state": "Show only operations at this state: pending, sent, accepted, rejected, outcome_unknown, cancel_pending, cancelled or voided.",
+    "query:from": "Show only operations opened on or after this day, as YYYY-MM-DD.",
+    "query:to": "Show only operations opened on or before this day, as YYYY-MM-DD."
+  },
+  "PATCH /compliance/branches/{branch_id}": {
+    "path:branch_id": "Identifier of the branch or point of sale."
+  },
+  "POST /compliance/operations/{operation_id}/outcome": {
+    "path:operation_id": "Identifier of the statutory operation sent to the tax authority."
+  },
+  "GET /tax-returns": {
+    "query:period": "Show only returns for this period, as the compliance module names it.",
+    "query:status": "Show only returns at this status: prepared, filed or amended.",
+    "query:type": "Show only returns of this type, one of the types the company's compliance module gives."
+  },
+  "GET /tax-returns/{rtype}/periods": {
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "GET /tax-returns/{rtype}/{period}": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it.",
+    "query:box": "Box of the tax return whose lines to show; omit it for the whole return."
+  },
+  "GET /tax-returns/{rtype}/{period}/export": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/amend": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/file": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/lines/classify": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/lines/exclude": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/lines/unmark": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
+  },
+  "POST /tax-returns/{rtype}/{period}/prepare": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
   }
 }
