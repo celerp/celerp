@@ -11,6 +11,7 @@ invoice from before cost snapshots holds."""
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -329,11 +330,61 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
     await assert_settled(client, session, auth)
 
 
-async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
-    """A release valued a whole return of 2 from one of the 2 sold lots. Neither lot then takes
-    a 3rd unit back, named or on its invoice: the units past what that lot sold count against
-    the SKU's other sold lot."""
+async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str | None = None, unit_cost=None) -> None:
+    """Rewrite returned ``lots`` as v2.10.0 created them: valued from ``valued_from`` (else as
+    recorded), a unit ``cost_price`` (``unit_cost``, else the head's cost_total over the
+    quantity) and no cost_total, on the creation entry and the lot."""
     from sqlalchemy import update
+
+    from celerp.models.projections import Projection
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_(lots)))).scalars().all()
+    assert len(made) == len(lots), made
+    rewrites = []
+    for m in made:
+        data = dict(m.data)
+        price = unit_cost if unit_cost is not None else data.pop("cost_total") / data["quantity"]
+        data.pop("cost_total", None)
+        rewrites.append((m, {**data, "cost_price": price}))
+    for m, data in rewrites:  # every lot before any ledger entry: the lock order every writer keeps
+        row = (await session.execute(select(Projection).where(
+            Projection.company_id == auth["company_id"], Projection.entity_id == m.entity_id))).scalar_one()
+        state = {k: v for k, v in row.state.items() if k != "cost_total"}
+        await session.execute(update(Projection).where(
+            Projection.company_id == row.company_id, Projection.entity_id == row.entity_id,
+        ).values(state={**state, "cost_price": data["cost_price"]}))
+    for m, data in rewrites:
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == m.id).values(
+            data=data, metadata_={**(m.metadata_ or {}), **({VALUED_FROM_KEY: valued_from} if valued_from else {})}))
+    await session.commit()
+
+
+async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(client, session, auth):
+    """10 units shipped at 150.3; v2.10.0 took 3 back at 45.09 (a unit cost_price, no
+    cost_total). The head takes the other 7 back at the 105.21 the sale has left to relieve,
+    so 150.3 comes back in all, and an 11th unit is refused."""
+    sku = f"RMV-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 10, 150.3)
+    inv = await _invoice(client, auth, [(lot, sku, 10)])
+    await _ship(client, auth, inv, lot)
+    cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 10}])
+    r = await _return(client, auth, cn, sku, 3)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], unit_cost=150.3 / 10)
+    r = await _return(client, auth, cn, sku, 7)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "105.21", r.text
+    params = await _refused(session, await _return(client, auth, cn, sku, 1), "documents.err_sku_quantity_cannot_come_back_credit")
+    assert params["max"] == "0", params
+
+
+async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
+    """A release valued a whole return of 2 from one of the 2 sold lots, at that lot's unit cost
+    of 10 (cost_price, no cost_total). That lot reads both units back at the 20 they came back
+    at, and neither lot takes a 3rd unit back, named or on its invoice: the units past what that
+    lot sold count against the SKU's other sold lot, at its share of what its sale relieved."""
+    from celerp.services.fulfill import returned_from
     sku = f"RLG-{uuid.uuid4().hex[:4]}"
     lots, invoices = [], []
     for cost in (30.0, 10.0):
@@ -342,13 +393,10 @@ async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back
         await _ship(client, auth, invoices[-1], lots[-1])
     r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 2}]), sku, 2)
     assert r.status_code == 200, r.text
-    made = (await session.execute(select(LedgerEntry).where(
-        LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == "item.created",
-        LedgerEntry.entity_id.in_([b["item_id"] for b in r.json()["received_items"]])))).scalars().all()
-    for m in made:  # as the release recorded it: both units valued from the one lot
-        await session.execute(update(LedgerEntry).where(LedgerEntry.id == m.id).values(
-            metadata_={**(m.metadata_ or {}), VALUED_FROM_KEY: lots[1]}))
-    await session.commit()
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], lots[1], 10.0)
+    session.expire_all()
+    back = await returned_from(session, uuid.UUID(str(auth["company_id"])), lots)
+    assert back == {lots[1]: (Decimal(1), Decimal(20)), lots[0]: (Decimal(1), Decimal(30))}, back
     for lot, invoice in zip(lots, invoices):
         for note, key in ((None, "documents.err_return_over_sold"), (invoice, "documents.err_sku_quantity_cannot_come_back_credit")):
             r = await _return(client, auth, await _cn(client, auth, note, [{"sku": sku, "qty": 1}]), sku, 1, lot)

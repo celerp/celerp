@@ -53,7 +53,9 @@ async def returned_lots(session: AsyncSession, cid, doc_ids: list[str]) -> dict[
 async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
     """Per sold lot, how many of its units are back in stock on credit notes now and the cost
     they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
-    note still holds (an undone return no longer counts), at the cost_total it was made with.
+    note still holds (an undone return no longer counts), at the value it was made with
+    (auto_je.lot_cost_of_sale: its cost_total, or the unit cost_price times the quantity an
+    older release recorded instead).
 
     No lot has more back than it went out with: units a return recorded past that (a release
     valued a whole return from one lot) count against the other sold lots of its SKU, most
@@ -79,7 +81,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
         LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().in_(list(pool)),
     ))).scalars().all()
     sold_from = {e.entity_id: e.metadata_[VALUED_FROM_KEY] for e in made}
-    cost = {e.entity_id: to_decimal((e.data or {}).get("cost_total") or 0) for e in made}
+    cost = {e.entity_id: auto_je.lot_cost_of_sale(e.data or {}) for e in made}
     notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
     if not notes:
         return {}
