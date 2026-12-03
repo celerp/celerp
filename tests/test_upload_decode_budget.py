@@ -4,10 +4,10 @@ read holds with MAX_HELD. A new reader that decodes outside it fails here until 
 named in EXEMPT with why it holds nothing the budget must count."""
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-IMPORTERS = ROOT / "celerp" / "importers"
+from shipped_sources import CORE_ROOT, REPO
+
+IMPORTERS = REPO / CORE_ROOT / "importers"
 DECODES = re.compile(r"json\.loads?\(|csv\.(reader|DictReader)\(|load_workbook\(|btrieve\.records\(|dbf\.read\(|"
                      r"\bdecode\(|zlib\.decompress|decompressobj\(|ET\.(parse|fromstring)|iterparse\(|"
                      r"openqbw\.open_book\(|reader\.rows\(|pickle\.loads")
