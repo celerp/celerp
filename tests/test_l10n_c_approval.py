@@ -51,7 +51,8 @@ class GateSteps(FakeSteps):
 
 async def test_approval_records(client, session, monkeypatch, data_dir):
     """[S9] [V7] [X16] Register approved baseline writes an approval row equal to the running
-    install's build, module, version and digests; other kinds append, newest first; a later
+    install's build, module, version and digests and pins that module at once; other kinds
+    append, newest first; a later
     approval supersedes; each V7 case is refused naming its key; a raising submission_kinds
     shows the S9 message and records no classification."""
     from celerp.compliance import records
@@ -65,7 +66,9 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
         assert empty.status_code == 200 and "No module version has been checked yet" in empty.text
         assert ok(await client.get("/compliance/records", headers=auth["headers"])) == []
 
+        records._PINNED.discard("celerp_l10n_zzph")
         first = ok(await record(client, auth, "approval", reference="AUTH-1"))
+        assert records.pinned("celerp_l10n_zzph")
         running = await records.baseline(session, auth["company_id"])
         assert first["body"] == running
         assert running["module"] == "celerp_l10n_zzph" and running["module_version"] == "0.1.0"
