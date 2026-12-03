@@ -277,6 +277,13 @@ async def test_transports_return_and_delivery(client, session, zz_modules, data_
     transport opens a delivery operation; both are sent through the scheduler."""
     import celerp_l10n_zzes.compliance as zzes
 
+    # The invoice is issued (and accepted through its own run) first, so the run below sends
+    # only the return and the delivery.
+    ph = await zz_company(client, session, "zzPH")
+    await governed(client, ph, "zzPH")
+    loc = await first_location(client, ph)
+    doc_id = await _issued(client, ph, loc)
+
     es = await zz_company(client, session, "zzES")
     await governed(client, es, "zzES")
     per = "2026-3T"
@@ -285,16 +292,17 @@ async def test_transports_return_and_delivery(client, session, zz_modules, data_
     returned = filed["operation_id"]
     assert await _op_state(session, returned) == "pending"
 
-    ph = await zz_company(client, session, "zzPH")
-    await governed(client, ph, "zzPH")
-    loc = await first_location(client, ph)
-    doc_id = await _issued(client, ph, loc)
-    r = await post(client, ph, f"/docs/{doc_id}/send", {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex})
+    emailed = ok(await post(client, ph, f"/docs/{doc_id}/send", {"sent_via": "email", "idempotency_key": uuid.uuid4().hex}))
+    assert "delivery" not in emailed
+    body = {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex}
+    r = await post(client, ph, f"/docs/{doc_id}/send", body)
     assert r.status_code == 200, r.text
     delivered = r.json()["delivery"]
     assert await _op_state(session, delivered) == "pending"
+    # The same Send again answers the same delivery and opens no second one.
+    assert ok(await post(client, ph, f"/docs/{doc_id}/send", body)) == r.json()
 
-    assert await _run() >= 2
+    assert await _run() == 2
     assert await _op_state(session, returned) == "accepted"
     assert await _op_state(session, delivered) == "accepted"
     assert ("send", delivered) in [c[:2] for c in _authority.CALLS], _authority.CALLS

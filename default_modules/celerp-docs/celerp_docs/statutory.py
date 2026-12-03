@@ -29,6 +29,9 @@ from celerp.services.company_lock import locked_company
 # module has no cancellation call, or an admin recorded the authority's acceptance.
 VOID_DONE = ("cancelled", "voided", "accepted")
 
+# The ``sent_via`` of a Send through the e-invoice network (an access point, PA or ASP).
+EINVOICE = "einvoice"
+
 
 class _ChainRefused(Exception):
     pass
@@ -120,6 +123,20 @@ async def open_void(session: AsyncSession, company_id, entity_id: str, facts: di
         return operation, True
     await operations.append_state(session, operation, "voided", actor=by)
     return operation, False
+
+
+async def open_delivery(session: AsyncSession, company_id, entity_id: str, facts: dict, actor) -> str | None:
+    """Open a ``delivery`` operation for an issued governed document sent through the e-invoice
+    network (``EINVOICE``), under the company lock, when its module has a ``delivery``
+    transport; its id, or None without one. The scheduler sends it."""
+    module = facts["module"]
+    if "delivery" not in entries.keys_of(module, "authority_transport"):
+        return None
+    await locked_company(session, company_id)
+    return await operations.open_operation(
+        session, company_id, document_id=entity_id, kind="delivery", series=f"delivery:{module}",
+        number=facts["number"], module=module, module_version=facts["module_version"],
+        actor=str(actor) if actor else None)
 
 
 async def post_accepted(session: AsyncSession, operation_id: str, actor=None) -> dict:

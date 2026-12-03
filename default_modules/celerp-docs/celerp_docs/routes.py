@@ -2789,7 +2789,7 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
     refuse_issued_change(row.state, "doc.sent")
     key, digest = _operation("send", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.sent",
-                                   entity_id=entity_id, digest=digest)) is not None:
+                                   entity_id=entity_id, digest=digest, with_event_id=True)) is not None:
         return row, None, done
     if row.state.get("status") == "void":
         raise HTTPException(status_code=409, detail=t("documents.err_send_void"))
@@ -2803,10 +2803,17 @@ async def mark_doc_sent(session: AsyncSession, company_id, entity_id: str, user,
         raise HTTPException(status_code=409, detail=t("documents.err_send_type"))
     if row.state.get("status") == "draft":  # sending a draft issues it
         refuse_unset_line_tax(row.state["line_items"])
+    result = {}
+    facts = row.state.get("legal_facts") or {}
+    if facts.get("operation") and not facts.get("issuing"):
+        from celerp_docs.statutory import EINVOICE, open_delivery  # noqa: PLC0415 (statutory imports routes)
+        if payload.sent_via == EINVOICE and (
+                delivery := await open_delivery(session, company_id, entity_id, facts, user.id)):
+            result["delivery"] = delivery
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc", event_type="doc.sent",
         data=payload.model_dump(exclude_none=True), actor_id=user.id, location_id=None, source=source,
-        idempotency_key=key, metadata_={"request": digest},
+        idempotency_key=key, metadata_={"request": digest, **({"result": result} if result else {})},
     )
 
     return row, entry, None
@@ -2867,7 +2874,7 @@ async def send_doc(entity_id: str, payload: DocSendBody, company_id: str = Depen
             payable=row.state.get("doc_type") in ("invoice", "proforma"), **email,
         )
 
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **(entry.metadata_ or {}).get("result", {})}
 
 
 async def _refuse_unsellable_lots(session, company_id, entity_id: str, state: dict) -> None:

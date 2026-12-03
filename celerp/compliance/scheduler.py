@@ -54,8 +54,19 @@ def _step(rows: list[Row], now: datetime) -> str | None:
     return None
 
 
+def _subject(kind: str, row: Projection | None) -> dict:
+    """What an operation carries to the authority: a filed return's type, period and filed
+    figures; a document's frozen legal facts with its number and type."""
+    if row is None:
+        return {}
+    state = row.state
+    if kind == "return":
+        return {**(state.get("filed") or {}), "type": state.get("type"), "period": state.get("period")}
+    return {**(state.get("legal_facts") or {}), "ref_id": state.get("ref_id"), "doc_type": state.get("doc_type")}
+
+
 def _operation(first: Row, document: dict) -> dict:
-    """What a transport receives: the operation and the document's frozen legal facts."""
+    """What a transport receives: the operation and what it carries (``_subject``)."""
     return {"operation_id": first.operation_id, "idempotency_key": first.idempotency_key, "kind": first.kind,
             "number": first.number, "series": first.series, "company_id": str(first.company_id),
             "document": document}
@@ -113,10 +124,8 @@ async def _attempt(operation_id: str, now: datetime) -> int:
         if handle is None:
             await session.rollback()
             return 0
-        doc = await session.get(Projection, {"company_id": company_id, "entity_id": first.document_id})
-        document = ({**(doc.state.get("legal_facts") or {}), "ref_id": doc.state.get("ref_id"),
-                     "doc_type": doc.state.get("doc_type")} if doc is not None else {})
-        operation, settings = _operation(first, document), dict(company.settings or {})
+        subject = await session.get(Projection, {"company_id": company_id, "entity_id": first.document_id})
+        operation, settings = _operation(first, _subject(kind, subject)), dict(company.settings or {})
         try:
             sent_seq = (await operations.append_state(session, operation_id, "sent", at=now)).seq
             await session.commit()

@@ -26,7 +26,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
-from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, module_name, module_version
+from celerp.compliance import operations
+from celerp.compliance.entries import NOT_CHECKED, SLOT, ask, keys_of, module_name, module_version
 from celerp.events.engine import emit_event, write_period_lock
 from celerp.models.projections import Projection
 from celerp.services.account_roles import line_roles
@@ -303,7 +304,9 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
 
 
 async def file(session, company, user_id, rtype: str, period: str, digest: str) -> dict:
-    """Record the filed figures; the lock date moves to the period end when that is later."""
+    """Record the filed figures; the lock date moves to the period end when that is later. When
+    the return's module has a ``return`` transport the filing opens a ``return`` operation the
+    scheduler sends; its id is answered as ``operation_id`` (None without one)."""
     ret = await resolve(session, company, rtype, period)
     today = business_today(ret.settings.get("timezone"))
     if ret.end >= today.isoformat():
@@ -317,14 +320,19 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str) 
             str(u["ref_id"] or u["doc_id"]) for u in figures["unclassified"])))
     _current(ret, figures, digest)
     module = _module(rtype)
+    version = module_version(module["module"]) if module["module"] else ""
     await _record(session, company, user_id, ret, "filed", {
-        "boxes": _figures(figures), "digest": digest, **module,
-        "module_version": module_version(module["module"]) if module["module"] else ""})
+        "boxes": _figures(figures), "digest": digest, **module, "module_version": version})
+    operation_id = None
+    if module["module"] and "return" in keys_of(module["module"], "authority_transport"):
+        operation_id = await operations.open_operation(
+            session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{rtype}", number=period,
+            module=module["module"], module_version=version, actor=str(user_id) if user_id else None)
     lock = (company.settings or {}).get("lock_date")
     if not lock or ret.end > lock:
         write_period_lock(company, ret.end, user_id)
     await session.commit()
-    return _view(await resolve(session, company, rtype, period), figures, today)
+    return {**_view(await resolve(session, company, rtype, period), figures, today), "operation_id": operation_id}
 
 
 def _reason(reason: str | None) -> str:
