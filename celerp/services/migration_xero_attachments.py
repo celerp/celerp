@@ -720,7 +720,8 @@ class _Fetch:
                 continue
             reads = int(self.progress.get(resource, 0)) + 1
             held = await self.store(_part_name(resource, reads), [dump_json({"params": params, "body": body}).encode()])
-            if held > xero.MAX_SNAPSHOT_BYTES:  # the snapshot could not be imported: no more of the daily limit goes
+            pages = sum(int(self.progress.get(r, 0)) for r in SNAPSHOT_RESOURCES if r != resource) + reads
+            if xero.snapshot_bytes(held, pages) > xero.MAX_SNAPSHOT_BYTES:  # could not be imported: no more of the daily limit goes
                 await self.fail(str(xero.too_large()))
             value = self._next(resource, value, body)
             self.progress[resource] = reads

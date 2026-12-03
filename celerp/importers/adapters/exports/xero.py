@@ -54,12 +54,28 @@ TOTAL = "migration.err_xero_snapshot_total"
 BALANCES = "migration.err_xero_snapshot_balances"
 CONTACT_BALANCE = "migration.err_xero_snapshot_contact_balance"
 TOO_LARGE = "migration.err_xero_snapshot_too_large"
-# What reading a snapshot holds is charged to MAX_HELD as Python holds it: the parsed document and
-# the book built from it take about nine bytes for each byte of the file (measured on the fixture
-# snapshot with its invoices repeated, 10 to 85 MB). So the snapshot's limit, the per-file limit
-# its file declares and the fetch stops at, keeps the whole read within MAX_HELD.
+# What reading a snapshot holds is charged to MAX_HELD as Python holds it, by the larger of two
+# measures taken before it is parsed:
+# - its bytes: the parsed document and the book built from it take about nine bytes for each byte
+#   of a snapshot as Xero's records make it (measured on the fixture snapshot with its invoices
+#   repeated, 10 to 102 MB), and no more than nine for any text however it is spelled (the file,
+#   its decoded text and the strings parsed from it, four bytes a character at most). So the
+#   snapshot's limit, the per-file limit its file declares and the fetch stops at, is MAX_HELD
+#   over HELD_PER_BYTE;
+# - the values it builds: each object, list, member and item, counted by the characters that open
+#   or separate them (`{`, `[`, `,`, `:`, also counted inside strings, which only charges more),
+#   holds at most HELD_PER_VALUE bytes with the file and its text (measured at 40 to 70 on files
+#   made of nothing but empty objects, nested lists, short strings, numbers or one-member objects).
+#   A snapshot as Xero's records make it has one per 11 bytes, so only a file made by hand reaches
+#   MAX_HELD this way before it reaches the byte limit.
 HELD_PER_BYTE = 10
+HELD_PER_VALUE = 80
+VALUE_MARKS = (b"{", b"[", b",", b":")
 MAX_SNAPSHOT_BYTES = min(LIMITS.file_bytes, MAX_HELD // HELD_PER_BYTE)
+# What the snapshot file adds to the pages it is written from (snapshot_bytes): its head (the
+# organisation, the time, each resource's page count and the parts Xero refused) and each
+# resource's name, and ", " between two pages.
+FRAME_BYTES, PAGE_SEPARATOR_BYTES = 4096, 2
 # What a snapshot holds, in the order the fetch reads it: the trial balance dates come from the
 # records before it. The fetch (services/migration_xero_attachments.py) reads these and no others.
 SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
@@ -255,15 +271,28 @@ def too_large() -> SourceRevisionError:
     return SourceRevisionError(t(TOO_LARGE, limit=f"{MAX_SNAPSHOT_BYTES / 10 ** 6:.3g}"))
 
 
+def snapshot_bytes(pages_bytes: int, pages: int) -> int:
+    """The most the snapshot file written from `pages` stored pages of `pages_bytes` bytes in all
+    comes to: the measure the fetch stops at is the one the reader refuses by."""
+    return pages_bytes + pages * PAGE_SEPARATOR_BYTES + FRAME_BYTES
+
+
 def _load(artifacts: ArtifactSet) -> dict | None:
     """The snapshot's content, or None when the file is not a Xero snapshot. A file past
-    MAX_SNAPSHOT_BYTES is refused by its size, before it is parsed."""
+    MAX_SNAPSHOT_BYTES is refused by its size, and one that would build more values than MAX_HELD
+    holds as too large, both before it is parsed."""
     artifact = single(artifacts, SNAPSHOT)
     if artifact.size_bytes > MAX_SNAPSHOT_BYTES:
         raise too_large()
     try:
-        data = json.loads(artifact.path.read_bytes(), parse_constant=lambda c: None)
-    except (ValueError, OSError, RecursionError):
+        raw = artifact.path.read_bytes()
+    except OSError:
+        return None
+    if sum(map(raw.count, VALUE_MARKS)) * HELD_PER_VALUE > MAX_HELD:
+        raise SourceRevisionError(t("migration.err_file_too_large"))
+    try:
+        data = json.loads(raw, parse_constant=lambda c: None)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("kind") != KIND or not isinstance(data.get("pages"), dict) \
             or not isinstance(data.get("progress"), dict):
