@@ -313,3 +313,19 @@ async def test_placed_goods_keep_their_account_through_void_and_draft(
     await doc_action(restore)(client, session, auth, ctx)
     gl = await gl_totals(session, auth["company_id"])
     assert (gl.get(ctx["relieved"], 0.0), gl.get(ctx["placed"], 0.0), round(gl.get(COGS, 0.0), 2)) == (0.0, held, cogs)
+
+
+@pytest.mark.parametrize("ending, held, cogs", [
+    (("void",), 400.0, 0.0), (("revert-to-draft",), 400.0, 0.0), (("void", "unvoid"), 0.0, 400.0)])
+async def test_placed_goods_issued_again_can_still_be_voided_or_set_back_to_draft(
+        client, session, ending, held, cogs):
+    """The placed sale above, its goods taken back, set back to draft and issued again,
+    recognizes the goods' cost at issue. Voided or set back to draft once more, the goods
+    sit in stock on the account the placement recorded, holding their value; restored
+    after the void, it recognizes their cost at issue again. The account the first sale
+    relieved stays at nothing throughout."""
+    auth, ctx, _gl = await _play(client, session, [*PLACED_SALE, set_available("a", "b")])
+    for step in ("revert-to-draft", "finalize", *ending):
+        await doc_action(step)(client, session, auth, ctx)
+    gl = await gl_totals(session, auth["company_id"])
+    assert (gl.get(ctx["relieved"], 0.0), gl.get(ctx["placed"], 0.0), round(gl.get(COGS, 0.0), 2)) == (0.0, held, cogs)

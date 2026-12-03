@@ -4752,6 +4752,11 @@ async def reconcile_doc_cogs(
         books = await _read_books(session, company_id, [doc_id])
         if doc_id in books.recognized:
             truth = await _recognized_total(session, company_id, doc_id, doc_state, books)
+            # Issued again after its entries were reversed, it still owes what that reversal
+            # settled for the goods placed on another account.
+            for code, amount in (await _legacy_cogs_truth(
+                    session, company_id, doc_id, doc_state, settings, standing=False) or {}).items():
+                truth[code] = truth.get(code, 0.0) + amount
         else:
             legacy = await _legacy_cogs_truth(session, company_id, doc_id, doc_state, settings)
             if legacy is None:
@@ -4841,26 +4846,35 @@ async def _legacy_cogs_truth(
     fulfilment entry gave its cost back to the account it relieved, while the lot sits on
     the account the placement put it on, so that cost moves across. The entries are read as
     they stood, one generation of each (restores repost the same lines), and an invoice
-    with no placed lot returns None.
+    with no placed lot returns None. An invoice issued again since kept its allocation from
+    then on: those entries give each lot's cost back to the account it is recorded on, so
+    only what was booked before them is read.
     """
     jes = await _doc_recognition_jes(session, company_id, doc_id)
-    shipments = await _shipments(session, company_id, {doc_id})
-    out, back = shipments.out.get(doc_id, []), shipments.back.get(doc_id, [])
-    if not standing:
-        # Every lot is back in stock; what it shipped before a revert to draft counts too.
-        back = [(lot, 0.0) for lot in shipments.shipped.get(doc_id, [])]
     if standing:
         posted = {s: row for s, row in jes.items() if (row.state or {}).get("status") == "posted"}
     else:
         posted = {s: row for s, row in jes.items() if s == _recognition_root(s)}
+    # Issued again since, the invoice kept its allocation: that finalize and every entry after
+    # it recognize through the allocation, and reversing them gives each lot's cost back to the
+    # account it is recorded on, so only the entries booked before it are read here.
+    created = await _created_metadata(session, company_id, [row.entity_id for row in posted.values()])
+    allocated_at = min((seq for seq, meta in created.values() if meta.get("cogs_allocations")), default=None)
+    if allocated_at is not None:
+        posted = {s: row for s, row in posted.items() if created[row.entity_id][0] < allocated_at}
     roots = {s: _recognition_root(s) or "" for s in posted}
-    takebacks = {s for s, r in roots.items() if r.startswith("cogs-adj:") and not r.startswith("cogs-adj:restate-")}
     backfilled = any(r == "cogs-backfill" for r in roots.values())
     fulfilment = [s for s, r in roots.items() if _FULFILLMENT_COGS.fullmatch(r)]
+    if not backfilled and not fulfilment:
+        return None
+    takebacks = {s for s, r in roots.items() if r.startswith("cogs-adj:") and not r.startswith("cogs-adj:restate-")}
+    shipments = await _shipments(session, company_id, {doc_id})
+    out, back = shipments.out.get(doc_id, []), shipments.back.get(doc_id, [])
+    if not standing:
+        # Every lot is back in stock; what it shipped before a revert to draft counts too.
+        out, back = [], [(lot, 0.0) for lot in shipments.shipped.get(doc_id, [])]
     credited = (await credited_quantities(session, company_id, [doc_id])).get(doc_id, {})
     if not back and not takebacks and not credited:
-        return None
-    if not backfilled and not fulfilment:
         return None
     if backfilled and fulfilment:
         raise CogsShareUnknown()
