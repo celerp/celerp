@@ -52,7 +52,7 @@ class GateSteps(FakeSteps):
 async def test_approval_records(client, session, monkeypatch, data_dir):
     """[S9] [V7] [X16] Register approved baseline writes an approval row equal to the running
     install's build, module, version and digests and pins that module at once; other kinds
-    append, newest first; a later
+    append, newest first, read back only under their own module; a later
     approval supersedes; each V7 case is refused naming its key; a raising submission_kinds
     shows the S9 message and records no classification."""
     from celerp.compliance import records
@@ -82,6 +82,8 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
         ok(await record(client, auth, "approval", reference="AUTH-2"))
         rows = ok(await client.get("/compliance/records", headers=auth["headers"]))
         assert [r["kind"] for r in rows] == ["approval", "submission", "approval"]
+        assert len(await records.rows(session, auth["company_id"], "celerp_l10n_zzph")) == 3
+        assert await records.rows(session, auth["company_id"], "celerp_l10n_zzet") == []
         assert (await records.approved(session, auth["company_id"]))["reference"] == "AUTH-2"
         page = await ui(auth, "GET", "/settings/tax-compliance/approval")
         assert page.text.index("AUTH-2") < page.text.index("AUTH-1")
