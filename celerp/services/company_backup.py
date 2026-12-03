@@ -1782,7 +1782,8 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
     produces exactly the records the backup holds. The replay itself is undone, so the
     restored records keep their own times and versions. A backup whose records were built
     by older projection rules (``rebuild``) keeps the replay instead, as an upgraded
-    database does (run_upgrade_guard)."""
+    database does (run_upgrade_guard), each record keeping the amounts its journal was
+    booked from (ProjectionEngine.rebuild keep_booked)."""
     from celerp.projections.engine import ProjectionEngine
     restored = await _projection_states(session, company_id)
     # Taken outside the savepoint, so the replay's rollback keeps the lock.

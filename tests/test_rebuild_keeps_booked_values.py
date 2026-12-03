@@ -9,12 +9,15 @@ build's arithmetic makes the same lot 300,000,000,000,000.30; the amount the led
 stays the one authority, through the upgrade, any later rebuild and the stock moving on."""
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 import pre366
+from migration_support import real_client, real_engine  # noqa: F401
 from celerp.models.projections import Projection
 from stock_books import assert_books_carry_stock
 from test_helpers import sell_item
@@ -55,17 +58,62 @@ async def test_an_upgrade_and_every_rebuild_keep_the_value_the_release_booked(cl
 
 
 async def test_stock_moving_after_the_upgrade_books_from_the_kept_value(client, session):
-    old = await _upgraded(session)
-    await sell_item(client, old["headers"], old["items"]["BIG"])
-    await assert_books_carry_stock(session, old["company_id"])
+    """BIG sold, then 1 back from the customer: each step books from the kept value and a
+    rebuild after them gives the same records."""
     from celerp.projections.engine import ProjectionEngine
     from celerp.services.company_lock import lock_company
+    from test_consignment_in_sale import _customer_return
 
-    before = (await session.get(Projection, {"company_id": old["company_id"], "entity_id": old["items"]["BIG"]})).state
-    await lock_company(session, old["company_id"])
-    await ProjectionEngine.rebuild(session, old["company_id"])
+    old = await _upgraded(session)
+    cid, big = old["company_id"], old["items"]["BIG"]
+    invoice = await sell_item(client, old["headers"], big)
+    await assert_books_carry_stock(session, cid)
+    back = await _customer_return(client, session, {"headers": old["headers"], "company_id": cid}, invoice, big, 1)
+    await assert_books_carry_stock(session, cid)
+
+    async def states() -> dict:
+        session.expire_all()
+        return {e: (await session.get(Projection, {"company_id": cid, "entity_id": e})).state for e in {big, back}}
+
+    before = await states()
+    await lock_company(session, cid)
+    await ProjectionEngine.rebuild(session, cid)
     await session.commit()
-    session.expire_all()
-    after = (await session.get(Projection, {"company_id": old["company_id"], "entity_id": old["items"]["BIG"]})).state
-    assert after == before
-    await assert_books_carry_stock(session, old["company_id"])
+    assert await states() == before
+    await assert_books_carry_stock(session, cid)
+
+
+
+@pytest.mark.parametrize("upgraded_first", [False, True], ids=["older-rules-backup", "upgraded-backup"])
+async def test_a_restore_keeps_the_value_the_release_booked(real_engine, real_client, tmp_path, monkeypatch,
+                                                           upgraded_first):
+    """A backup of the released company restores at the booked value: one an installation
+    still on the older rules made (its records rebuilt on restore, as an upgrade rebuilds
+    them), and one made after the upgrade (checked strictly against a replay)."""
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+    from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
+    from company_backup_support import download, member, restore, token
+    from migration_support import maker
+    from test_company_backup import _r_created, _r_env, _r_source
+    from test_company_backup_integrity import _rules_of
+
+    _r_env(tmp_path, monkeypatch)
+    user, _, tok = await _r_source(real_engine)
+    async with maker(real_engine)() as s:
+        old = await pre366.load(s, "booked", fixture=FIXTURE)
+        if upgraded_first:  # as run_upgrade_guard rebuilds on the first start of this release
+            await lock_company(s, old["company_id"])
+            await ProjectionEngine.rebuild(s, old["company_id"], keep_booked=True)
+            await s.commit()
+    await member(real_engine, user, old["company_id"], "owner")
+    data = await download(real_client, await token(real_engine, user, old["company_id"]))
+    if not upgraded_first:
+        data = _rules_of(data, PROJECTION_SEMANTICS - 1)
+    new = _r_created(await restore(real_client, tok, data, mode="new_company"))["company_id"]
+    async with maker(real_engine)() as s:
+        sku = {row.state.get("sku"): row for row in (await s.execute(
+            select(Projection).where(Projection.company_id == uuid.UUID(new),
+                                     Projection.entity_type == "item"))).scalars()}
+        assert Decimal(repr(sku["BIG"].state["cost_total"])) == BOOKED
+        await assert_books_carry_stock(s, uuid.UUID(new))

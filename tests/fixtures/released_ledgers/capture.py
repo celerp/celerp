@@ -5,7 +5,8 @@ of accounts and its settings, exactly as stored.
 Run from the release's own checkout, with this file and ``../pre366/capture.py`` (whose
 company and dump helpers it uses) in that checkout's ``tests/fixtures``:
 ``FIXTURE_OUT=<this repo>/tests/fixtures/released_ledgers/<version>.json pytest -p no:cacheprovider
-tests/fixtures/released_ledgers/capture.py``. Demo data only.
+tests/fixtures/released_ledgers/capture.py``. Demo data only. The fixture is written before
+the test ends, so a teardown check of that release flagging the borrowed helpers leaves it whole.
 
 Company ``booked``: lot ``BIG`` (3 at a unit cost of 100,000,000,000,000.10, whose value the
 release worked out and booked with its own arithmetic) and lot ``SMALL`` (3 at 10.10), both
