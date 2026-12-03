@@ -243,9 +243,20 @@ async def locked_company(session: AsyncSession, company_id) -> Company | None:
     Document numbering keeps its counters in the settings and follows the same rule.
     """
     await lock_company(session, company_id)
+    return await held_company(session, company_id)
+
+
+async def held_company(session: AsyncSession, company_id) -> Company | None:
+    """The company as the previous lock holder committed it, for a caller whose transaction
+    already holds its lock (holds_company_lock): the event engine, which observes the lock and
+    never takes it. A copy the session loaded before the lock is read again. None when the
+    company is gone (lock_company found no row to lock)."""
     company = await session.get(Company, company_id, populate_existing=True)
-    if company is not None:
-        note(session, "loaded", company.id)
+    if company is None:
+        return None
+    if not holds_company_lock(session, company_id):
+        raise RuntimeError(f"company {company_id} is read as locked without its lock")
+    note(session, "loaded", company.id)
     return company
 
 

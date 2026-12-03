@@ -93,7 +93,7 @@ async def get_company_units(session, company_id) -> list[dict]:
         company = await session.get(Company, company_id)
     else:
         company = await locked_company(session, company_id)
-    return _units_of(company)
+    return units_of(company)
 
 
 async def read_company_units(session, company_id) -> list[dict]:
@@ -101,10 +101,11 @@ async def read_company_units(session, company_id) -> list[dict]:
     validates with get_company_units instead."""
     from celerp.models.company import Company
 
-    return _units_of(await session.get(Company, company_id))
+    return units_of(await session.get(Company, company_id))
 
 
-def _units_of(company) -> list[dict]:
+def units_of(company) -> list[dict]:
+    """The units of a loaded company row (DEFAULT_UNITS when it has none, or no row)."""
     return settings_units(company.settings if company else None)
 
 

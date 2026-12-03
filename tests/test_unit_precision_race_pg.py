@@ -309,8 +309,33 @@ async def test_an_item_created_after_its_unit_changed_just_before_its_lock_sees_
     await _assert_unit_serial(http, factory, auth, a, state, change, a_first=False)
 
 
+async def test_an_item_write_seals_its_weight_by_the_units_committed_before_its_lock(factory, auth):
+    """The event engine reads which units weigh under the lock the write already holds, as the
+    last holder committed them, never from a copy of the company loaded before that lock."""
+    from celerp.events.engine import _seal_net_weight
+    from celerp.models.company import Company
+    from celerp.services.company_lock import lock_company, locked_company
+    from celerp.services.units import settings_units
+
+    cid = auth["company_id"]
+    async with factory() as a, factory() as b:
+        # A copy loaded before the lock, carat still a weight unit; kept referenced, as the
+        # session's identity map holds it only weakly.
+        loaded = await a.get(Company, cid)
+        company = await locked_company(b, cid)
+        company.settings = {**(company.settings or {}), "units": _carat_as_pieces(settings_units(company.settings))}
+        await b.commit()
+        await lock_company(a, cid)
+        kwargs = {"event_type": "item.created", "company_id": cid, "entity_id": "item:sealed",
+                  "data": {"sku": "S-1", "name": "Parcel", "sell_by": "carat", "quantity": 5}}
+        await _seal_net_weight(a, kwargs, None)
+        await a.rollback()
+    assert loaded is not None and "weight_unit" not in kwargs["data"]
+
+
 # Only reads that validate nothing may use the unlocked units read; every writer goes through
-# get_company_units (inventory) or _get_unit_map (documents), both read under the company lock.
+# get_company_units (inventory) or _get_unit_map (documents), both read under the company lock,
+# or, in the event engine under the lock its write already holds, company_lock.held_company.
 # A document page and a refusal's advice only read the Revert to Draft rule (revert_check).
 _DISPLAY_READERS = {
     "celerp/services/auto_je.py": {"_cogs_line_unknown_key"},

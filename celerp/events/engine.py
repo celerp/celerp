@@ -482,15 +482,17 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     leaves it otherwise (a copied mother or template, a category default, a changed sell unit)
     is written with the sell unit, and the projection keeps the weight with the quantity on
     every later change (projections._follow_net_weight). Recorded in the event, so a replay
-    stores what the write stored. Only which units weigh is read, under the company lock
-    emit_event already holds, so the engine takes no lock of its own."""
+    stores what the write stored. The units are read under the company lock emit_event
+    already holds, as its last holder committed them (company_lock.held_company), so the
+    engine takes no lock of its own."""
     if kwargs["event_type"] not in _NET_WEIGHT_WRITES:
         return
-    from celerp.services.units import build_unit_map, net_weight_fields, read_company_units
+    from celerp.services.company_lock import held_company
+    from celerp.services.units import build_unit_map, net_weight_fields, units_of
 
     before = previous_state or {}
     after = ProjectionEngine._apply(before, kwargs["event_type"], kwargs["data"])
-    unit_map = build_unit_map(await read_company_units(session, kwargs["company_id"]))
+    unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
     fill = {k: v for k, v in net_weight_fields(after, unit_map).items() if after.get(k) != v}
     if not fill:
         return
