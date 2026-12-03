@@ -32486,5 +32486,19 @@
     "tests/test_tax_import_invariants.py::test_a_rate_that_is_not_finite_is_refused_per_row[inf-/companies/me/taxes/import/batch]": 0.12154929799726233,
     "tests/test_tax_import_invariants.py::test_a_rate_that_is_not_finite_is_refused_per_row[nan-/companies/me/purchasing-taxes/import/batch]": 0.11823321599513292,
     "tests/test_tax_import_invariants.py::test_a_rate_that_is_not_finite_is_refused_per_row[nan-/companies/me/taxes/import/batch]": 0.12443503603572026,
-    "tests/test_tax_import_invariants.py::test_every_tax_list_writer_takes_its_taxes_through_the_shared_checks": 0.042784047953318805
+    "tests/test_tax_import_invariants.py::test_every_tax_list_writer_takes_its_taxes_through_the_shared_checks": 0.042784047953318805,
+    "tests/test_legacy_cogs_takeback.py::test_demo_company_placed_goods_taken_back_keep_each_inventory_account_whole": 2.2154789038468152,
+    "tests/test_legacy_cogs_takeback.py::test_goods_placed_on_another_account_since_their_sale_can_be_taken_back[taken_back0-0.0]": 0.6446269291918725,
+    "tests/test_legacy_cogs_takeback.py::test_goods_placed_on_another_account_since_their_sale_can_be_taken_back[taken_back1-300.0]": 0.6517812518868595,
+    "tests/test_legacy_cogs_takeback.py::test_placed_goods_whose_cost_no_longer_matches_the_sale_are_still_refused": 0.701450303196907,
+    "tests/test_list_items_csv.py::test_list_csv_export_reads_the_list_and_exports_its_lines": 0.005656007910147309,
+    "tests/test_list_items_csv.py::test_list_csv_import_appends_through_the_list": 0.005568629363551736,
+    "tests/test_list_print_title.py::test_large_list_print_reads_its_items_in_one_bulk_call_not_one_per_line": 0.06768627697601914,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[default_modules/celerp-inventory/celerp_inventory/weight_unit_repair.py]": 0.0034153698943555355,
+    "tests/test_weight_sold_net_weight.py::test_a_quantity_given_with_a_new_sell_unit_stands": 0.164872471941635,
+    "tests/test_weight_sold_net_weight.py::test_changing_the_sell_unit_then_the_quantity_stores_the_new_unit": 0.36727679008617997,
+    "tests/test_weight_sold_net_weight.py::test_creating_a_weight_sold_item_stores_its_sell_unit": 0.07660588691942394,
+    "tests/test_weight_sold_net_weight.py::test_merge_reads_the_net_weight_each_item_shows": 0.2761195241473615,
+    "tests/test_weight_sold_net_weight.py::test_startup_repairs_a_stale_unit_once_and_is_idempotent": 0.20654808008112013,
+    "tests/test_weight_sold_net_weight.py::test_transform_to_a_carat_child_stores_carats": 0.327642816118896
 }
