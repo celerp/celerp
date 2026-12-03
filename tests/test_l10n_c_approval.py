@@ -93,6 +93,8 @@ async def test_approval_records(client, session, monkeypatch, data_dir):
             ({"kind": "approval"}, "reference"),
             ({"kind": "approval", "reference": "AUTH-3", "body": {"module_version": "9.9.9"}}, "body"),
             ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "minor"}}, "classification"),
+            ({"kind": "classification", "module_version": "0.1.0"}, "classification"),
+            ({"kind": "submission", "module_version": "0.1.0", "body": ["cas_notification"]}, "key"),
             ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "reapproved"}}, "reference"),
             ({"kind": "classification", "module_version": "0.1.0", "body": {"classification": "non_material"}}, "module_version"),
             ({"kind": "submission", "module_version": "0.1.0", "body": {"key": "cas_notification", "state": "done"}}, "state"),
