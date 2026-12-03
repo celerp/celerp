@@ -270,6 +270,34 @@ async def test_a_day_a_person_set_is_undone_by_clearing_it_and_never_set_after_t
 
 
 @pytest.mark.asyncio
+async def test_a_day_inside_the_opening_balances_is_refused_as_already_held_by_them(client, session, payments_on):
+    # The opening balances already hold what was paid on or before their date, as the Stripe
+    # balance and payouts count it: recording the payment on such a day would count it twice.
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-10"})).status_code == 200
+
+    r = await _set_paid_on(client, tok, "2026-07-10")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+    assert (await _set_paid_on(client, tok, "2026-07-11")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_day_the_opening_balances_came_to_hold_later_is_refused_when_recording(client, session, payments_on):
+    tok = await _register(client)
+    eid, _ = await _undated(client, tok)
+    assert (await _set_paid_on(client, tok, "2026-07-10")).status_code == 200
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-10"})).status_code == 200
+
+    r = await _record(client, tok, eid)
+
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+    assert not (await _doc_state(client, tok, eid)).get("payments")
+
+
+@pytest.mark.asyncio
 async def test_a_time_stripe_reports_replaces_a_persons_day_and_cannot_be_changed(client, session, payments_on):
     from celerp.services.payments import receive_payment
     tok = await _register(client)

@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "Zahlungstag eingeben",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Den Zahlungstag einer nicht zugeordneten Online-Zahlung festlegen, die Stripe nie datiert hat.",
   "field.paid_on": "Bezahlt am",
-  "error.document_paid_through_stripe": "Dieses Dokument enthält eine über Stripe erhaltene Zahlung, die nur eine Erstattung in Stripe entfernt. Erstatten Sie sie in Stripe und stornieren Sie zuerst alle anderen Zahlungen."
+  "error.document_paid_through_stripe": "Dieses Dokument enthält eine über Stripe erhaltene Zahlung, die nur eine Erstattung in Stripe entfernt. Erstatten Sie sie in Stripe und stornieren Sie zuerst alle anderen Zahlungen.",
+  "pay.unmatched_refused_paid_in_opening": "Eine Zahlung am oder vor dem Datum des Anfangssaldos ist bereits in den Anfangssalden enthalten und wird daher nicht erneut erfasst."
 }

@@ -579,6 +579,7 @@ UNMATCHED_REFUSALS = {
     "no_paid_time": "pay.unmatched_refused_no_paid_time",
     "paid_time_reported": "pay.unmatched_refused_paid_time_reported",
     "paid_in_future": "pay.unmatched_refused_paid_in_future",
+    "paid_in_opening": "pay.unmatched_refused_paid_in_opening",
     "refused": "pay.unmatched_refused_refused",
     "not_held": "pay.unmatched_refund_not_held",
     "refund_refused": "pay.unmatched_refund_refused",

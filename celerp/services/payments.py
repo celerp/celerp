@@ -1402,6 +1402,15 @@ async def refuse_other_company(session, payment: UnmatchedPayment, company_id: u
         raise UnmatchedRefused("other_company")
 
 
+async def _refuse_in_opening(session, company_id: uuid.UUID, paid_at: datetime) -> None:
+    """UnmatchedRefused("paid_in_opening") when *paid_at* is on or before the company's
+    opening balance date: the opening balances hold it already, as they hold Stripe's
+    balance (first_sync.settled_from), so recording it would count it twice."""
+    from celerp.connectors.first_sync import settled_from
+    if (cut := await settled_from(session, company_id, None)) is not None and paid_at < cut:
+        raise UnmatchedRefused("paid_in_opening")
+
+
 async def record_unmatched_payment(session, company_id: uuid.UUID, reference: str, entity_id: str) -> None:
     """Record the unmatched payment *reference* on the invoice *entity_id* of the
     company *company_id*, the way a delivery records it on its own invoice
@@ -1412,7 +1421,8 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     when the payment is no longer on the list, belongs to another company that still
     exists, carries no time it was paid (the day it counts from is never the day it
     arrived; a person sets it first, ``set_unmatched_paid_date``), or the invoice
-    cannot take it whole. Recording it on the same invoice
+    cannot take it whole, or was paid on or before the opening balance date
+    (``_refuse_in_opening``). Recording it on the same invoice
     twice changes nothing. Deleting the payment from the invoice puts it back
     (``return_unmatched``)."""
     from fastapi import HTTPException
@@ -1431,6 +1441,7 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     await refuse_other_company(session, kept, company_id)
     if kept.paid_at is None:
         raise UnmatchedRefused("no_paid_time")
+    await _refuse_in_opening(session, company_id, kept.paid_at)
     await _lock_kept_refunds(session, reference)
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
@@ -1468,7 +1479,7 @@ async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str
     replaces it (_allocate). Raises UnmatchedRefused, with nothing changed, when the
     payment is no longer on the list, belongs to another company that still exists,
     carries a time Stripe reported ("paid_time_reported"), or *paid_on* is after today
-    there ("paid_in_future")."""
+    there ("paid_in_future") or on or before the opening balance date ("paid_in_opening")."""
     from celerp.services.business_time import company_timezone
     if not await _lock_company_of(session, company_id):
         raise UnmatchedRefused("gone")
@@ -1485,8 +1496,9 @@ async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str
     zone = await company_timezone(session, company_id)
     if paid_on > datetime.now(timezone.utc).astimezone(zone).date():
         raise UnmatchedRefused("paid_in_future")
-    kept.paid_at = datetime.combine(paid_on, time(), zone)
-    kept.paid_at_set_by = str(user_id)
+    paid_at = datetime.combine(paid_on, time(), zone)
+    await _refuse_in_opening(session, company_id, paid_at)
+    kept.paid_at, kept.paid_at_set_by = paid_at, str(user_id)
 
 
 def _person_refund_id(refund_id: str, application: int, allocation: str) -> str:

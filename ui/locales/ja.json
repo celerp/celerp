@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "支払日を入力",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Stripe が日付を報告していない未照合のオンライン支払いの支払日を設定します。",
   "field.paid_on": "支払日",
-  "error.document_paid_through_stripe": "このドキュメントにはStripeで受け取った支払いがあり、Stripeでの返金でしか取り消せません。Stripeで返金し、他の支払いを先に無効にしてください。"
+  "error.document_paid_through_stripe": "このドキュメントにはStripeで受け取った支払いがあり、Stripeでの返金でしか取り消せません。Stripeで返金し、他の支払いを先に無効にしてください。",
+  "pay.unmatched_refused_paid_in_opening": "期首残高日以前に支払われた支払いはすでに期首残高に含まれているため、再度記録されません。"
 }

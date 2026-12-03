@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "Nhập ngày thanh toán",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Đặt ngày thanh toán cho một khoản thanh toán trực tuyến chưa khớp mà Stripe chưa bao giờ ghi ngày.",
   "field.paid_on": "Ngày thanh toán",
-  "error.document_paid_through_stripe": "Chứng từ này có một khoản thanh toán nhận qua Stripe, và chỉ hoàn tiền trong Stripe mới gỡ được. Hãy hoàn tiền trong Stripe và hủy các khoản thanh toán khác trước."
+  "error.document_paid_through_stripe": "Chứng từ này có một khoản thanh toán nhận qua Stripe, và chỉ hoàn tiền trong Stripe mới gỡ được. Hãy hoàn tiền trong Stripe và hủy các khoản thanh toán khác trước.",
+  "pay.unmatched_refused_paid_in_opening": "Khoản thanh toán thực hiện vào hoặc trước ngày số dư đầu kỳ đã nằm trong số dư đầu kỳ, nên không được ghi lại lần nữa."
 }

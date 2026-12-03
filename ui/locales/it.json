@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "Inserisci il giorno del pagamento",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Impostare il giorno di pagamento di un pagamento online non abbinato che Stripe non ha mai datato.",
   "field.paid_on": "Pagato il",
-  "error.document_paid_through_stripe": "Questo documento contiene un pagamento ricevuto tramite Stripe, che solo un rimborso in Stripe può togliere. Rimborsalo in Stripe e annulla prima gli altri pagamenti."
+  "error.document_paid_through_stripe": "Questo documento contiene un pagamento ricevuto tramite Stripe, che solo un rimborso in Stripe può togliere. Rimborsalo in Stripe e annulla prima gli altri pagamenti.",
+  "pay.unmatched_refused_paid_in_opening": "Un pagamento effettuato alla data dei saldi di apertura o prima è già nei saldi di apertura, quindi non viene registrato di nuovo."
 }

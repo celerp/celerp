@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "Saisir le jour du paiement",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Définir le jour de paiement d'un paiement en ligne non rapproché que Stripe n'a jamais daté.",
   "field.paid_on": "Payé le",
-  "error.document_paid_through_stripe": "Ce document contient un paiement reçu via Stripe, que seul un remboursement dans Stripe peut retirer. Remboursez-le dans Stripe et annulez d'abord les autres paiements."
+  "error.document_paid_through_stripe": "Ce document contient un paiement reçu via Stripe, que seul un remboursement dans Stripe peut retirer. Remboursez-le dans Stripe et annulez d'abord les autres paiements.",
+  "pay.unmatched_refused_paid_in_opening": "Un paiement effectué à la date d'ouverture ou avant figure déjà dans les soldes d'ouverture ; il n'est donc pas enregistré une seconde fois."
 }

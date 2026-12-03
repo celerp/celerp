@@ -9476,5 +9476,6 @@
   "pay.unmatched_paid_on_needed": "Masukkan tanggal pembayaran",
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Atur tanggal pembayaran untuk pembayaran online yang belum dicocokkan dan tidak pernah diberi tanggal oleh Stripe.",
   "field.paid_on": "Dibayar pada",
-  "error.document_paid_through_stripe": "Dokumen ini memuat pembayaran yang diterima melalui Stripe, dan hanya pengembalian dana di Stripe yang dapat menghapusnya. Kembalikan dananya di Stripe dan batalkan pembayaran lainnya terlebih dahulu."
+  "error.document_paid_through_stripe": "Dokumen ini memuat pembayaran yang diterima melalui Stripe, dan hanya pengembalian dana di Stripe yang dapat menghapusnya. Kembalikan dananya di Stripe dan batalkan pembayaran lainnya terlebih dahulu.",
+  "pay.unmatched_refused_paid_in_opening": "Pembayaran yang dilakukan pada atau sebelum tanggal saldo awal sudah termasuk dalam saldo awal, jadi tidak dicatat lagi."
 }
