@@ -4253,6 +4253,7 @@
   "migration.err_export_dates_mixed": "The export writes dates both day first and month first. Export every file with the same date format.",
   "migration.err_export_account_type": "Account {account} has the type \"{type}\", which Celerp does not know.",
   "migration.err_export_account_missing": "The ledger posts to accounts the chart of accounts does not list: {accounts}. Export the chart of accounts again with archived accounts included.",
+  "migration.err_export_balance_unstated": "Celerp could not check the books: the trial balance at {date} leaves out {accounts}, which the ledger holds a balance in, so a missing balance cannot be told from a zero one. Take the books again with a trial balance at that date that lists every account.",
   "migration.err_export_precision": "{where}: {value} carries more decimal places than {currency} keeps ({places}). Check that these books are kept in {currency}.",
   "migration.err_export_currency": "{where}: {currency} is a currency code Celerp does not recognize yet, so these books cannot be imported. If the file was changed after it was exported, export it again. If not, ask on GitHub Issues (https://github.com/celerp/celerp/issues) for the code to be added.",
   "migration.err_xero_currency": "{where}: {currency} is a currency code Celerp does not recognize yet, so these books cannot be imported. Ask on GitHub Issues (https://github.com/celerp/celerp/issues) for the code to be added.",

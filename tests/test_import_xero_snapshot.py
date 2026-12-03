@@ -58,6 +58,7 @@ class FakeSnapshotRelay:
         self.status_for: dict[str, int] = {}
         self.on_read: dict[tuple[str, str], object] = {}            # (resource, cursor) -> async hook, once
         self.body_for: dict[str, object] = {}                       # resource -> body rewrite
+        self.year_end = (12, 31)                                    # the organisation's, for its trial balances
         self.no_account = False
         self.down = False
         self.close_fails = False
@@ -111,7 +112,7 @@ class FakeSnapshotRelay:
         if hook is not None:
             await hook()
         self.reads.append((resource, read))
-        body = build.serve(resource, read, self.books, self.held)
+        body = build.serve(resource, read, self.books, self.held, self.year_end)
         rewrite = self.body_for.get(resource)
         return httpx.Response(200, json=rewrite(body) if rewrite else body)
 
@@ -757,6 +758,7 @@ async def test_xero_trial_balances_are_read_at_the_xero_year_end_else_the_compan
             body["Organisations"][0].pop("FinancialYearEndMonth", None)
         return body
     relay.body_for["Organisation"] = year_end
+    relay.year_end = (6, 30) if xero_end or start else (12, 31)
     fetch_id = await _confirmed(real_client, relay, headers)
     view = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
     assert view["status"] == "done" and view["pages"].get("Reports/TrialBalance"), view
@@ -1212,6 +1214,64 @@ def test_fully_explained_snapshot_needs_no_adjustment(tmp_path):
     assert _adjustments(book) == {}
     for on in build.YEAR_ENDS:
         assert _rebuilt(book, on) == {c: v for c, v in books.balances(on).items() if v}
+
+
+UNSTATED = "migration.err_export_balance_unstated"
+
+
+def _tb_pages(payload: dict) -> list[dict]:
+    return [page["body"]["Reports"][0] for page in payload["pages"]["Reports/TrialBalance"]]
+
+
+def test_an_empty_trial_balance_is_refused_never_read_as_zero_balances(tmp_path, books):
+    """A trial balance Xero gave with no rows, under books that hold cash and expenses, is missing
+    evidence: the read is refused naming the day and the accounts, never adjusted to zero."""
+    from celerp.importers.adapters.exports import steps
+    payload = build.snapshot(books)
+    for report in _tb_pages(payload):
+        report["Rows"] = []
+    refused = _refused(tmp_path, payload)
+    first = min(build.YEAR_ENDS)
+    carried = sorted(c for c, v in books.balances(first).items() if v)
+    assert carried and refused.startswith(t(UNSTATED, date=steps.show(first), accounts="\x00").split("\x00")[0])
+    for code in carried:
+        assert f"{code} " in refused
+
+
+def test_a_trial_balance_without_an_account_the_ledger_carries_is_refused_by_name(tmp_path, books):
+    """A trial balance that leaves out one account the rebuilt ledger holds a balance in is
+    refused naming that account; Xero leaving out an account with no balance stays a zero."""
+    payload = build.snapshot(books)
+    report = _tb_pages(payload)[-1]
+    rows = report["Rows"][1]["Rows"]
+    dropped = rows.pop(0)
+    label = dropped["Cells"][0]["Value"]
+    code = label[label.rindex("(") + 1:-1]
+    refused = _refused(tmp_path, payload)
+    assert f"{code} " in refused and refused.startswith(t(UNSTATED, date="\x00", accounts="").split("\x00")[0])
+
+
+def test_the_ledger_is_built_only_from_trial_balances_that_state_every_carried_account(tmp_path, books):
+    """build_ledger, the seam every exports reader passes, refuses a book whose trial balance
+    does not state an account its journals carry a balance in, and fills every other account
+    as a stated zero; reconcile never reads an unstated balance as an expectation."""
+    from celerp.importers.adapters.base import ScanError
+    from celerp.importers.adapters.exports.ledger import build_ledger
+    from celerp.importers.adapters.exports.reconcile import expectations_from
+    from celerp.importers.adapters.exports.xero import read_xero
+    from celerp.importers.adapters.exports.adapter import FULL
+    from celerp.importers.schema import ReconciliationMeasure as M
+    book = read_xero(_artifacts(tmp_path, build.snapshot(books)))
+    last = max(book.trial_balances)
+    assert set(book.trial_balances[last]) >= set(book.accounts)
+    code = next(c for c, v in _rebuilt(book, last).items() if v)
+    del book.trial_balances[last][code]
+    with pytest.raises(ScanError) as refused:
+        build_ledger(book, FULL)
+    assert f"{code} " in str(refused.value)
+    book.trial_balances.clear()
+    expected = expectations_from(book, build_ledger(book, FULL)).expectations
+    assert {e.expected for e in expected if e.measure == M.TRIAL_BALANCE} == {None}
 
 
 def test_fx_revaluation_adjusts_exact_lines(tmp_path):
@@ -2283,6 +2343,29 @@ def test_xero_credit_note_allocation_to_a_document_not_read_or_past_its_used_cre
     assert message == t(xero.FIELD, resource="CreditNotes", index=index, field="RemainingCredit")
 
 
+def _restate_trial_balances(payload: dict, since: date, moved: dict[str, Decimal]) -> None:
+    """Moves each trial balance Xero gave on or after *since* by *moved* (account code to debit
+    positive amount), as Xero's own report shows records a test adds or changes."""
+    for page in payload["pages"]["Reports/TrialBalance"]:
+        if date.fromisoformat(page["params"]["date"]) < since:
+            continue
+        rows = page["body"]["Reports"][0]["Rows"][1]["Rows"]
+        for code, amount in moved.items():
+            row = next((r for r in rows if r["Cells"][0]["Value"].endswith(f"({code})")), None)
+            if row is None:
+                name = next(n for c, n, _, _ in build.CHART if c == code)
+                row = {"RowType": "Row", "Cells": [{"Value": f"{name} ({code})", "Attributes": [
+                    {"Value": build.xero_id("account", code), "Id": "account"}]}] + [{"Value": ""} for _ in range(4)]}
+                rows.append(row)
+            cells = row["Cells"]
+            balance = sum((Decimal(cells[i]["Value"] or "0") * sign for i, sign in ((3, 1), (4, -1))), Decimal(0))
+            balance += amount
+            for i in (1, 3):
+                cells[i]["Value"] = f"{max(balance, Decimal(0)):.2f}" if balance > 0 else ""
+            for i in (2, 4):
+                cells[i]["Value"] = f"{-balance:.2f}" if balance < 0 else ""
+
+
 def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_allocations(tmp_path, books):
     """A credit note Xero refunded in two payments and allocated nowhere: both refunds count, to
     the cent, toward the credit Xero says was used. The same note with no Allocations field at
@@ -2305,6 +2388,9 @@ def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_alloca
             for invoice in page["body"]["Invoices"]:
                 if invoice["InvoiceID"] == paid:
                     invoice.update(AmountDue=invoice["AmountDue"] + note["Total"], Status="AUTHORISED")
+        # Xero's trial balance shows the bill open again and the refunds received in the bank.
+        refunded_on = datetime.fromtimestamp(int(note["Date"][6:16]), timezone.utc).date()
+        _restate_trial_balances(payload, refunded_on, {"800": -total, payments[0]["Account"]["Code"]: total})
         if drop_allocations:
             note.pop("Allocations")
         else:

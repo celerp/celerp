@@ -754,25 +754,15 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
 def _adjust(book: Book) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
-    the journal does."""
-    running: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    journals = sorted(book.journals, key=lambda j: j.date)
-    done = 0
-    for on in sorted(book.trial_balances):
-        for j in journals[done:]:
-            if j.date > on:
-                break
-            done += 1
-            for ln in j.lines:
-                running[ln.account] += ln.amount
-        stated = book.trial_balances[on]
-        lines = [GLLine(code, stated.get(code, ZERO) - running[code], None, ADJUSTMENT)
-                 for code in sorted(set(stated) | set(running)) if stated.get(code, ZERO) != running[code]]
+    the journal does. A trial balance that leaves out an account the ledger carries a balance
+    in is refused (steps.held_trial_balances), never read as a zero to adjust to."""
+    for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
+        lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
+                 for code in sorted(stated) if stated[code] != running[code]]
         if not lines:
             continue
         if sum((ln.amount for ln in lines), ZERO):
-            raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=sorted(book.trial_balances).index(on) + 1,
-                              field="Rows"))
+            raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
         for ln in lines:
             running[ln.account] += ln.amount
         _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, lines, reference=ADJUSTMENT)

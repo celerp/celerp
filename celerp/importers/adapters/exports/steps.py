@@ -95,6 +95,47 @@ def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]
                 earlier[code] += value
 
 
+def stated_balances(book: Book, on: date, running: dict[str, Decimal]) -> dict[str, Decimal | None]:
+    """The trial balance at *on* over every account of the book. A source's trial balance
+    leaves out an account with no balance, so an account it does not state is zero only where
+    the ledger, as *running* holds it at that day, holds none there either. An account the
+    ledger carries a balance in that the trial balance does not state is missing evidence,
+    never a zero: the read is refused naming the accounts and the day."""
+    stated = book.trial_balances[on]
+    unstated = sorted(code for code, value in running.items() if value and code not in stated)
+    if unstated:
+        raise ScanError(t("migration.err_export_balance_unstated", date=show(on), accounts=", ".join(
+            f"{code} {book.accounts[code].name}".strip() if code in book.accounts else code for code in unstated)))
+    complete: dict[str, Decimal | None] = {code: ZERO for code in book.accounts}
+    complete.update(stated)
+    book.trial_balances[on] = complete
+    return complete
+
+
+def held_trial_balances(book: Book):
+    """Each trial balance date in order, with its balances over every account of the book
+    (stated_balances) and the ledger's running balances up to that day. A caller may add to the
+    running balances (an adjustment it posts), and later days are checked against them."""
+    running: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    journals = sorted(book.journals, key=lambda j: j.date)
+    done = 0
+    for on in sorted(book.trial_balances):
+        for j in journals[done:]:
+            if j.date > on:
+                break
+            done += 1
+            for ln in j.lines:
+                running[ln.account] += ln.amount
+        yield on, stated_balances(book, on, running), running
+
+
+def check_trial_balances(book: Book) -> None:
+    """Every trial balance the book holds states every account the ledger carries a balance in
+    at its day, and states the rest as zero (held_trial_balances)."""
+    for _ in held_trial_balances(book):
+        pass
+
+
 def refuse_stale_aged(book: Book, label: str, as_at: date) -> None:
     """An aged report must state the balances as at the last ledger date or later."""
     last = book.journals[-1].date if book.journals else None

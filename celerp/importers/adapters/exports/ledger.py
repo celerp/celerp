@@ -34,6 +34,7 @@ from datetime import date
 from decimal import Decimal
 
 from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     MONEY_CONTROLS, NOTE_TARGETS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
@@ -428,7 +429,9 @@ def _link_notes(book: Book) -> None:
 
 
 def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
-    """The postings and imported records for one migration."""
+    """The postings and imported records for one migration, from trial balances that state
+    every account the ledger carries a balance in (steps.check_trial_balances)."""
+    steps.check_trial_balances(book)
     cutover = _check_cutover(book, decisions.cutover_date) if decisions.mode == CIFMode.CUTOVER else None
     for doc in book.documents.values():
         doc.journal, doc.rate, doc.applications = None, None, {}

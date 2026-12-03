@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "Bản xuất ghi ngày theo cả hai kiểu ngày trước và tháng trước (both). Hãy xuất mọi tệp với cùng định dạng ngày.",
   "migration.err_export_account_type": "Tài khoản {account} có loại \"{type}\" mà Celerp không biết.",
   "migration.err_export_account_missing": "Sổ cái ghi vào các tài khoản không có trong hệ thống tài khoản: {accounts}. Hãy xuất lại hệ thống tài khoản kèm các tài khoản đã lưu trữ (archived).",
+  "migration.err_export_balance_unstated": "Celerp không thể kiểm tra sổ sách: bảng cân đối thử tại {date} bỏ sót {accounts}, trong khi sổ cái có số dư ở đó, nên không thể phân biệt số dư bị thiếu với số dư bằng không. Hãy lấy lại sổ sách với bảng cân đối thử tại ngày đó liệt kê mọi tài khoản.",
   "migration.err_export_precision": "{where}: {value} có nhiều chữ số thập phân hơn mức {currency} cho phép ({places}). Hãy kiểm tra sổ sách có được ghi bằng {currency} hay không.",
   "migration.err_export_currency": "{where}: {currency} là mã tiền tệ Celerp chưa nhận diện được, nên không thể nhập sổ sách này. Nếu tệp đã bị sửa sau khi xuất, hãy xuất lại. Nếu không, hãy đề nghị thêm mã này trên GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_xero_currency": "{where}: {currency} là mã tiền tệ Celerp chưa nhận diện được, nên không thể nhập sổ sách này. Hãy đề nghị thêm mã này trên GitHub Issues (https://github.com/celerp/celerp/issues).",

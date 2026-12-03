@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "Ekspor menulis tanggal dengan hari dan bulan lebih dulu (both). Ekspor semua file dengan format tanggal yang sama.",
   "migration.err_export_account_type": "Akun {account} memiliki tipe \"{type}\" yang tidak dikenal Celerp.",
   "migration.err_export_account_missing": "Buku besar memakai akun yang tidak ada di bagan akun: {accounts}. Ekspor ulang bagan akun termasuk akun yang diarsipkan (archived).",
+  "migration.err_export_balance_unstated": "Celerp tidak dapat memeriksa pembukuan: neraca saldo per {date} tidak mencantumkan {accounts}, padahal buku besar memiliki saldo di sana, sehingga saldo yang hilang tidak dapat dibedakan dari saldo nol. Ambil pembukuan lagi dengan neraca saldo per tanggal itu yang mencantumkan setiap akun.",
   "migration.err_export_precision": "{where}: {value} memiliki lebih banyak angka di belakang koma daripada yang didukung {currency} ({places}). Pastikan pembukuan ini menggunakan {currency}.",
   "migration.err_export_currency": "{where}: {currency} adalah kode mata uang yang belum dikenali Celerp, jadi pembukuan ini tidak dapat diimpor. Jika file diubah setelah diekspor, ekspor lagi. Jika tidak, minta kode itu ditambahkan di GitHub Issues (https://github.com/celerp/celerp/issues).",
   "migration.err_xero_currency": "{where}: {currency} adalah kode mata uang yang belum dikenali Celerp, jadi pembukuan ini tidak dapat diimpor. Minta kode itu ditambahkan di GitHub Issues (https://github.com/celerp/celerp/issues).",

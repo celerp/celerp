@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "La exportación escribe fechas con el día y con el mes primero (both). Exporte todos los archivos con el mismo formato de fecha.",
   "migration.err_export_account_type": "La cuenta {account} tiene el tipo \"{type}\", que Celerp no conoce.",
   "migration.err_export_account_missing": "El libro mayor registra en cuentas que el plan de cuentas no incluye: {accounts}. Exporte de nuevo el plan incluyendo las cuentas archivadas (archived).",
+  "migration.err_export_balance_unstated": "Celerp no pudo comprobar los libros: el balance de comprobación al {date} omite {accounts}, en las que el libro mayor tiene saldo, así que no se puede distinguir un saldo que falta de uno en cero. Vuelva a tomar los libros con un balance de comprobación a esa fecha que incluya todas las cuentas.",
   "migration.err_export_precision": "{where}: {value} tiene más decimales de los admitidos por {currency} ({places}). Compruebe que estos libros se llevan en {currency}.",
   "migration.err_export_currency": "{where}: {currency} es un código de moneda que Celerp aún no reconoce, así que estos libros no se pueden importar. Si el archivo cambió después de exportarlo, expórtelo de nuevo. Si no, pida en GitHub Issues (https://github.com/celerp/celerp/issues) que se añada el código.",
   "migration.err_xero_currency": "{where}: {currency} es un código de moneda que Celerp aún no reconoce, así que estos libros no se pueden importar. Pida en GitHub Issues (https://github.com/celerp/celerp/issues) que se añada el código.",

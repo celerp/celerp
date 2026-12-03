@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "ไฟล์ส่งออกเขียนวันที่ทั้งแบบวันก่อนและเดือนก่อน (both) ส่งออกทุกไฟล์ด้วยรูปแบบวันที่เดียวกัน",
   "migration.err_export_account_type": "บัญชี {account} มีประเภท \"{type}\" ที่ Celerp ไม่รู้จัก",
   "migration.err_export_account_missing": "บัญชีแยกประเภทบันทึกลงบัญชีที่ไม่มีในผังบัญชี: {accounts} ส่งออกผังบัญชีใหม่โดยรวมบัญชีที่เก็บถาวร (archived)",
+  "migration.err_export_balance_unstated": "Celerp ตรวจสอบบัญชีไม่ได้: งบทดลอง ณ {date} ไม่มี {accounts} ซึ่งบัญชีแยกประเภทมียอดคงเหลืออยู่ จึงแยกยอดที่ขาดหายออกจากยอดศูนย์ไม่ได้ โปรดนำบัญชีเข้ามาใหม่พร้อมงบทดลอง ณ วันที่นั้นที่แสดงทุกบัญชี",
   "migration.err_export_precision": "{where}: ค่า {value} มีทศนิยมมากกว่าที่สกุลเงิน {currency} รองรับ ({places} ตำแหน่ง) โปรดตรวจสอบว่าบัญชีนี้ใช้สกุลเงิน {currency}",
   "migration.err_export_currency": "{where}: {currency} เป็นรหัสสกุลเงินที่ Celerp ยังไม่รู้จัก จึงนำเข้าสมุดบัญชีนี้ไม่ได้ หากไฟล์ถูกแก้ไขหลังส่งออก ให้ส่งออกใหม่ หากไม่ใช่ ขอให้เพิ่มรหัสนี้ได้ที่ GitHub Issues (https://github.com/celerp/celerp/issues)",
   "migration.err_xero_currency": "{where}: {currency} เป็นรหัสสกุลเงินที่ Celerp ยังไม่รู้จัก จึงนำเข้าสมุดบัญชีนี้ไม่ได้ ขอให้เพิ่มรหัสนี้ได้ที่ GitHub Issues (https://github.com/celerp/celerp/issues)",

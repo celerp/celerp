@@ -59,7 +59,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     end = book.trial_balances[max(book.trial_balances)] if book.trial_balances else {}
     add(M.DEBITS_EQUAL_CREDITS, "", base, _total(end.values()))
     for code, account in sorted(book.accounts.items()):
-        balance = end.get(code, ZERO)
+        balance = end.get(code)
         credit = account.account_type in CREDIT_TYPES
         add(M.TRIAL_BALANCE, code, base, balance, account.label, credit)
         if account.control in CONTROL_MEASURES:
@@ -70,7 +70,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         if ledger.cutover is not None and on < ledger.cutover:
             continue
         for code, account in sorted(book.accounts.items()):
-            add(M.TRIAL_BALANCE_AT, f"{code}@{on.isoformat()}", base, balances.get(code, ZERO),
+            add(M.TRIAL_BALANCE_AT, f"{code}@{on.isoformat()}", base, balances.get(code),
                 f"{account.label}, {on.isoformat()}", account.account_type in CREDIT_TYPES)
 
     for side, measure, role in (("receivable", M.AR_BY_CUSTOMER, "customer"),
@@ -105,8 +105,8 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1
         if doc.status == "posted":
             owed.append(doc)
-    ar = _total(end.get(code, ZERO) for code in book.control("receivable"))
-    ap = _total(end.get(code, ZERO) for code in book.control("payable"))
+    ar = _total(end.get(code) for code in book.control("receivable"))
+    ap = _total(end.get(code) for code in book.control("payable"))
     add(M.AR_DOCUMENT_RESIDUAL, "", base, None if ar is None else ar - open_side[True])
     add(M.AP_DOCUMENT_RESIDUAL, "", base, None if ap is None else ap + open_side[False])
     for (doc_type, currency), count in sorted(counts.items()):

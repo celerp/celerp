@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "ወጪው ቀኖችን በቀን ቀድሞም በወር ቀድሞም ይጽፋል (both)። ሁሉንም ፋይሎች በአንድ የቀን ቅርጸት ወጪ ያድርጉ።",
   "migration.err_export_account_type": "መለያ {account} Celerp የማያውቀው \"{type}\" ዓይነት አለው።",
   "migration.err_export_account_missing": "መዝገቡ በሂሳብ ሰንጠረዡ ውስጥ በሌሉ መለያዎች ላይ ይመዘግባል: {accounts}። የተቀመጡ (archived) መለያዎችን ጨምሮ ሰንጠረዡን እንደገና ወጪ ያድርጉ።",
+  "migration.err_export_balance_unstated": "Celerp መዝገቦቹን ማረጋገጥ አልቻለም፦ በ{date} ያለው የሙከራ ሚዛን {accounts}ን አይዘረዝርም፣ ዋናው መዝገብ ግን በእነሱ ላይ ቀሪ ሂሳብ ይዟል፤ ስለዚህ የጎደለ ቀሪ ሂሳብን ከዜሮ መለየት አይቻልም። በዚያ ቀን ያለ እና ሁሉንም ሂሳቦች የሚዘረዝር የሙከራ ሚዛን ይዘው መዝገቦቹን እንደገና ያምጡ።",
   "migration.err_export_precision": "{where}፦ {value} ለ{currency} ከተፈቀዱት ({places}) የበለጠ የአስርዮሽ ቦታዎች አሉት። ሂሳቡ በ{currency} መያዙን ያረጋግጡ።",
   "migration.err_export_currency": "{where}፦ {currency} Celerp እስካሁን የማያውቀው የምንዛሬ ኮድ ስለሆነ እነዚህ መዝገቦች ሊገቡ አይችሉም። ፋይሉ ከተላከ በኋላ ተቀይሮ ከሆነ እንደገና ይላኩት። ካልሆነ ኮዱ እንዲጨመር በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",
   "migration.err_xero_currency": "{where}፦ {currency} Celerp እስካሁን የማያውቀው የምንዛሬ ኮድ ስለሆነ እነዚህ መዝገቦች ሊገቡ አይችሉም። ኮዱ እንዲጨመር በGitHub Issues (https://github.com/celerp/celerp/issues) ይጠይቁ።",

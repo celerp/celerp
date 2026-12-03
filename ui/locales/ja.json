@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "エクスポートに日が先の日付と月が先の日付が混在しています (both)。すべてのファイルを同じ日付形式でエクスポートしてください。",
   "migration.err_export_account_type": "勘定 {account} の種類「{type}」は Celerp で扱えません。",
   "migration.err_export_account_missing": "元帳に勘定科目表にない勘定があります: {accounts}。アーカイブ済み (archived) の勘定を含めて勘定科目表を再エクスポートしてください。",
+  "migration.err_export_balance_unstated": "Celerp は帳簿を確認できませんでした: {date} 時点の試算表に {accounts} が含まれていませんが、元帳ではこれらに残高があるため、欠けている残高とゼロの残高を区別できません。その日付の試算表にすべての勘定科目を含めて、帳簿をもう一度取り込んでください。",
   "migration.err_export_precision": "{where}: {value} の小数桁数は {currency} で扱える桁数（{places} 桁）を超えています。帳簿の記帳通貨が {currency} であることを確認してください。",
   "migration.err_export_currency": "{where}: {currency} は Celerp がまだ認識しない通貨コードのため、この帳簿はインポートできません。 エクスポート後にファイルが変更された場合は、もう一度エクスポートしてください。そうでない場合は、コードの追加を GitHub の Issues (https://github.com/celerp/celerp/issues) でご依頼ください。",
   "migration.err_xero_currency": "{where}: {currency} は Celerp がまだ認識しない通貨コードのため、この帳簿はインポートできません。 コードの追加を GitHub の Issues (https://github.com/celerp/celerp/issues) でご依頼ください。",

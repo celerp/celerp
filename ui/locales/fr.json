@@ -4184,6 +4184,7 @@
   "migration.err_export_dates_mixed": "L'export écrit des dates avec le jour et avec le mois en premier (both). Exportez tous les fichiers avec le même format de date.",
   "migration.err_export_account_type": "Le compte {account} a le type « {type} », inconnu de Celerp.",
   "migration.err_export_account_missing": "Le grand livre utilise des comptes absents du plan comptable : {accounts}. Exportez à nouveau le plan en incluant les comptes archivés (archived).",
+  "migration.err_export_balance_unstated": "Celerp n'a pas pu vérifier les comptes : la balance au {date} omet {accounts}, où le grand livre porte un solde, donc un solde manquant ne peut pas être distingué d'un solde nul. Reprenez les comptes avec une balance à cette date qui liste tous les comptes.",
   "migration.err_export_precision": "{where} : {value} possède plus de décimales que n'en accepte {currency} ({places}). Vérifiez que la comptabilité est bien tenue en {currency}.",
   "migration.err_export_currency": "{where} : {currency} est un code de devise que Celerp ne reconnaît pas encore : ces livres ne peuvent donc pas être importés. Si le fichier a été modifié après son export, exportez-le à nouveau. Sinon, demandez sur GitHub Issues (https://github.com/celerp/celerp/issues) que le code soit ajouté.",
   "migration.err_xero_currency": "{where} : {currency} est un code de devise que Celerp ne reconnaît pas encore : ces livres ne peuvent donc pas être importés. Demandez sur GitHub Issues (https://github.com/celerp/celerp/issues) que le code soit ajouté.",

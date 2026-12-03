@@ -632,10 +632,11 @@ def _credits(books: Books, name: str) -> list[dict]:
     return out
 
 
-def trial_balance(books: Books, on: date) -> dict[str, Decimal]:
-    """Xero's trial balance at `on`, by account code, debit positive: profit and loss year
-    to date, retained earnings carrying every earlier year's profit; zero rows left out."""
-    prior = books.balances(date(on.year, 1, 1) - timedelta(days=1))
+def trial_balance(books: Books, on: date, year_end: tuple[int, int] = (12, 31)) -> dict[str, Decimal]:
+    """Xero's trial balance at `on`, by account code, debit positive: profit and loss for the
+    financial year ending on `year_end` (month, day) so far, retained earnings carrying every
+    earlier year's profit; zero rows left out."""
+    prior = books.balances(date(on.year - ((on.month, on.day) <= year_end), *year_end))
     earlier_profit = sum((prior[c] for c in PROFIT_AND_LOSS), ZERO)
     now = books.balances(on)
     out = {}
@@ -646,12 +647,12 @@ def trial_balance(books: Books, on: date) -> dict[str, Decimal]:
     return out
 
 
-def _report(books: Books, on: date) -> dict:
+def _report(books: Books, on: date, year_end: tuple[int, int] = (12, 31)) -> dict:
     def cell(value: Decimal) -> dict:
         return {"Value": f"{value:.2f}" if value else ""}
     rows = []
     names = {c: n for c, n, _, _ in CHART}
-    for code, balance in trial_balance(books, on).items():
+    for code, balance in trial_balance(books, on, year_end).items():
         debit, credit = max(balance, ZERO), max(-balance, ZERO)
         rows.append({"RowType": "Row", "Cells": [
             {"Value": f"{names[code]} ({code})", "Attributes": [{"Value": xero_id("account", code), "Id": "account"}]},
@@ -675,13 +676,14 @@ def records(books: Books | None = None) -> dict[str, list[dict]]:
             "Prepayments": _credits(books, "Prepayment")}
 
 
-def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None) -> dict:
+def serve(resource: str, params: dict, books: Books | None = None, held: dict | None = None,
+          year_end: tuple[int, int] = (12, 31)) -> dict:
     """The body of one read, as Xero gives it: `page` (from 1) on the paged lists, `date`
-    on the trial balance. `held` is
+    on the trial balance, its year to date ending on the organisation's `year_end`. `held` is
     `records(books)`, passed in to save rebuilding it on every read."""
     books = books or simulate()
     if resource == "Reports/TrialBalance":
-        return _report(books, date.fromisoformat(params["date"]))
+        return _report(books, date.fromisoformat(params["date"]), year_end)
     held = held or records(books)
     rows = held[resource]
     if resource in PAGED:
