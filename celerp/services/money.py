@@ -427,6 +427,9 @@ def round_rate(v: _MoneyInput, currency: str) -> Decimal:
 # from rather than one that rounds to what they were shown.
 # ---------------------------------------------------------------------------
 EXCHANGE_RATE_DP: int = 12
+# A stored rate is written out in at most this many digits (places included), so a rate times
+# any amount the books take stays a figure every reader rounds and shows (1e300 x 1e15 would not).
+_RATE_DIGITS = 4 * _SHOWN
 
 
 def round_exchange_rate(v: _MoneyInput) -> Decimal:
@@ -467,10 +470,9 @@ def checked_exchange_rate(v: _MoneyInput) -> Decimal:
         raise ValueError(f"must be a number, not {v!r}") from exc
     if not rate.is_finite() or rate <= 0:
         raise ValueError(f"must be greater than zero, not {v}")
-    try:
-        stored = round_exchange_rate(rate)
-    except ArithmeticError as exc:  # finite, but past the digits rounding writes out (1e300)
-        raise ValueError(f"must be a number rounding can write out, not {v}") from exc
+    if rate.adjusted() + 1 + EXCHANGE_RATE_DP > _RATE_DIGITS:
+        raise ValueError(f"must be a number rounding can write out, not {v}")
+    stored = round_exchange_rate(rate)
     if stored <= 0:
         raise ValueError(
             f"must be greater than zero at {EXCHANGE_RATE_DP} decimal places, not {v}"
