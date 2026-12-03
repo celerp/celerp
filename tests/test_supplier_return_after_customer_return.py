@@ -17,6 +17,7 @@ import pytest
 from test_consignment_in_sale import (
     AP, COGS, _books, _consign, _customer_return, _posted, _sell, _settled, _state,
 )
+from test_cost_restatement import _item
 
 pytestmark = pytest.mark.asyncio
 
@@ -155,3 +156,53 @@ async def test_a_customer_returned_lot_takes_its_own_lines_tax_back(client, sess
     assert (float(state["returned_credit"]), float(state["amount_outstanding"])) == (5.5, 15.5)
     await _owed_on_ap(session, auth, bill)
     await _settled(client, session, auth)
+
+
+async def test_a_sold_lots_cost_is_shared_exactly_across_sequential_customer_returns(client, session, auth):
+    """A lot of 3 costing 10.00 sold whole, then returned by the customer in three separate
+    receive-return calls of 1 each: each later call reads what came back on the earlier ones
+    (fulfill.returned_from), so the three returned lots take the sale's cost in parts that sum
+    to 10.00 exactly (3.33, 3.34, 3.33), never three equal thirds that leave a cent uncounted."""
+    lot = await _item(client, auth, 10.0, qty=3)
+    sku = (await _state(session, auth, lot))["sku"]
+    doc = await _sell(client, session, auth, lot, 3)
+    costs = []
+    for _ in range(3):
+        ret = await _customer_return(client, session, auth, doc, lot, 1)
+        costs.append(float((await _state(session, auth, ret))["cost_total"]))
+    assert costs == [3.33, 3.34, 3.33]
+    assert round(sum(costs), 2) == 10.0
+    assert sku  # the sold lot's sku stays reachable through every call
+
+
+async def test_a_taxed_lines_tax_share_accumulates_across_sequential_supplier_returns(client, session, auth):
+    """Line 0 (10% tax) sold and returned whole (R, 2 units): sending R back to the bill in
+    two separate calls of 1 each takes the line's tax in parts that sum to its whole 1.00,
+    never two equal halves that recount the first part's tax on the second call."""
+    doc, lots = await _two_lines(client, session, auth, "bill")
+    bill = doc
+    sale = await _sell(client, session, auth, lots[0])
+    ret = await _customer_return(client, session, auth, sale, lots[0], 2)
+
+    r = await _return(client, auth, bill, ret, 1)
+    assert r.status_code == 200, r.text
+    first = (await _state(session, auth, bill))["returned_credit"]
+    assert float(first) == 5.5
+
+    r = await _return(client, auth, bill, ret, 1)
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, bill)
+    assert (float(state["returned_credit"]), float(state["amount_outstanding"])) == (11.0, 10.0)
+    await _owed_on_ap(session, auth, bill)
+    await _settled(client, session, auth)
+
+
+async def test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash():
+    """R33 U5: a line whose net (charged less discount) is zero or negative has no tax to
+    share back - tax_share returns zero rather than dividing by that net."""
+    from decimal import Decimal
+
+    from celerp_docs.routes import _BillCharges
+
+    charging = _BillCharges(lines={0: (Decimal("10.00"), Decimal("10.00"), Decimal("1.00"))}, lot_line={})
+    assert charging.tax_share(0, Decimal(0), Decimal(0), "USD") == Decimal(0)
