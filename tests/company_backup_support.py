@@ -99,6 +99,17 @@ async def read(client, tok: str, data: bytes, name: str = "books.celerp-company"
                              headers=auth(tok))
 
 
+async def start_company_read(client, data: bytes, email: str, password: str, name: str = "harbor.celerp-company",
+                             **form):
+    """Sign a login with no company in, then upload a backup with the ticket it was given;
+    a refused sign-in is returned as it is."""
+    r = await client.post("/company-backups/start-company/sign-in", json={"email": email, "password": password})
+    if r.status_code != 200:
+        return r
+    return await client.post("/company-backups/start-company/read", files={"file": (name, data)}, data=form or None,
+                             headers={"X-Upload-Ticket": r.json()["upload_ticket"]})
+
+
 def confirm(preview, mode: str = "settings") -> dict:
     """The restore request confirming a preview response as shown."""
     body = preview.json()

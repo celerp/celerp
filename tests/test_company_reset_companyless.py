@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 from celerp.services.company_backup import OTHER_RESTORE_RUNNING
 
-from company_backup_support import company, download, member, owner, token
+from company_backup_support import company, download, member, owner, start_company_read, token
 from migration_support import OWNER_EMAIL, OWNER_PASSWORD, auth, count, migration_env, real_client, real_engine  # noqa: F401
 from test_company_reset import _local_files
 from test_company_reset_migration import _ready_scan, _start as _move_in
@@ -28,7 +28,6 @@ pytestmark = pytest.mark.asyncio
 
 NAME = "Harbor Goods Ltd"
 START = "/auth/start-company"
-READ = "/company-backups/start-company/read"
 RESTORE = "/company-backups/start-company/restore"
 HAS_COMPANY = t("auth.has_company", "en")
 OTHER_RESTORE_RUNNING = t(OTHER_RESTORE_RUNNING, "en")
@@ -94,8 +93,7 @@ async def _companyless_owner_with_backups(client, engine, backups: int) -> tuple
 
 
 async def _preview(client, data: bytes) -> dict:
-    r = await client.post(READ, files={"file": ("harbor.celerp-company", data)},
-                          data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    r = await start_company_read(client, data, OWNER_EMAIL, OWNER_PASSWORD)
     assert r.status_code == 200, r.text
     body = r.json()
     return {"email": OWNER_EMAIL, "password": OWNER_PASSWORD, "upload_token": body["upload_token"],

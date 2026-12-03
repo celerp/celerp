@@ -317,7 +317,7 @@ async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_re
     from celerp.middleware import MAX_BODY_BYTES
     from test_helpers import authed_cookies
     from ui.app import app as ui_app
-    from ui.routes.company_backup import UPLOAD_COOKIE
+    from ui.routes.company_backup import TICKET_COOKIE, UPLOAD_COOKIE
     await client.post("/auth/register", json={"company_name": "SetUpCo", "email": "s@test.example",
                                               "name": "Owner", "password": "pwvalid1"})
 
@@ -328,7 +328,7 @@ async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_re
 
     made_up = authed_cookies("owner")["celerp_token"]
     callers = {api_app: ({}, {"authorization": f"Bearer {made_up}", "x-upload-ticket": made_up}),
-               ui_app: ({}, {"cookie": f"celerp_token={made_up}; {UPLOAD_COOKIE}={made_up}"})}
+               ui_app: ({}, {"cookie": f"celerp_token={made_up}; {UPLOAD_COOKIE}={made_up}; {TICKET_COOKIE}={made_up}"})}
     read = []
     with patch("ui.api_client._local_client", _bridged):
         for app, headers in callers.items():

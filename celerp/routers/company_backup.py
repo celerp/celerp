@@ -10,7 +10,9 @@ deactivated, its owner reactivates it instead of restoring a copy. A fresh
 installation with no user yet restores one through the bootstrap routes, which create
 the first owner, are gated by the setup code where one is configured, and close once
 any user exists. A login left with no company, after its last company was reset,
-restores one through the start-company routes with its email and password.
+restores one through the start-company routes: it signs in with its email and password
+for a short-lived upload ticket, uploads with the ticket, and gives its password again to
+restore.
 """
 
 from __future__ import annotations

@@ -16,7 +16,8 @@ Restoring is one wizard on three entry points:
 - Fresh installation (`/setup/restore-backup`): no user exists yet; the restore creates
   the first owner.
 - Start company (`/setup/start-company/restore-backup`): a login left with no company,
-  after its last company was reset, restores one with its email and password.
+  after its last company was reset, signs in on the page first, then restores one,
+  giving its password again at the restore step.
 
 Steps: upload, preview (nothing written yet), restore, then the restored company. The
 preview names the new company, editable, and says what the backup brings and what stays
@@ -52,6 +53,7 @@ from starlette.responses import JSONResponse, RedirectResponse
 
 import ui.api_client as api
 import ui.handoff_opening as opening
+from celerp.credentials import UPLOAD_TICKET_SECONDS
 from ui.api_client import APIError
 from ui.components.files import fmt_size
 from ui.components.shell import flash, secret_input, sign_in_fields
@@ -100,6 +102,7 @@ USERS_AND_ROLES = "/settings/general?tab=users"
 
 UPLOAD_COOKIE = "celerp_company_backup_upload"
 UPLOAD_TTL_SECONDS = 24 * 3600
+TICKET_COOKIE = "celerp_company_backup_ticket"
 OPENING_COOKIE = "celerp_handoff_opening"
 OUTCOME_COOKIE = "celerp_company_backup_outcome"
 OUTCOME_TTL_SECONDS = 300
@@ -159,13 +162,48 @@ async def _download(request: Request):
 # ---------------------------------------------------------------------------
 
 async def _gate(request: Request, mode: WizardMode):
-    """A login with no company has no session: the API checks its email and password at
-    every step instead."""
-    return None if mode is START_COMPANY else await gate(request, mode)
+    """A login with no company has no session: it signs in on this page first, and the
+    upload ticket the API returns stands in for the session until the restore signs it in."""
+    if mode is not START_COMPANY:
+        return await gate(request, mode)
+    ticket = request.cookies.get(TICKET_COOKIE)
+    if not ticket:
+        return _html(await _sign_in_page(request, mode))
+    try:
+        await api.company_backup_start_signed_in(ticket)
+    except APIError as e:
+        return _html(await _sign_in_page(request, mode, _message(e), _status(e)))
+    return None
 
 
 def _sign_in(form) -> tuple[str, str]:
     return str(form.get("email", "")).strip(), str(form.get("password", ""))
+
+
+async def _sign_in_page(request: Request, mode: WizardMode, error: str | None = None, status_code: int = 200,
+                        email: str = ""):
+    return wizard_page(
+        request,
+        auth_header(t(_TITLE), t("auth.sign_in_to_continue")),
+        flash(error) if error else "",
+        Form(*sign_in_fields(email, autofocus=True),
+             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
+             method="post", action=safe_url(f"{mode.base}/sign-in"), cls="auth-form"),
+        back_link(mode.back),
+        status_code=status_code,
+        title=_TITLE,
+    )
+
+
+async def _start_sign_in(request: Request, mode: WizardMode):
+    email, password = _sign_in(await request.form())
+    try:
+        ticket = (await api.company_backup_start_sign_in(email, password))["upload_ticket"]
+    except APIError as e:
+        return await _sign_in_page(request, mode, _message(e), _status(e), email=email)
+    resp = RedirectResponse(mode.base, status_code=303)
+    _set_cookie(resp, mode, request, TICKET_COOKIE, ticket, UPLOAD_TICKET_SECONDS)
+    return resp
 
 
 def _start_company_fields(mode: WizardMode, values: dict) -> list:
@@ -175,9 +213,14 @@ def _start_company_fields(mode: WizardMode, values: dict) -> list:
     return [P(t("company_backup.confirm_with_password"), cls="form-hint"), *sign_in_fields(values.get("email", ""))]
 
 
+def _set_cookie(resp, mode: WizardMode, request: Request, name: str, value: str, max_age: int) -> None:
+    """A cookie this wizard sets for its own pages only."""
+    resp.set_cookie(name, value, max_age=max_age, path=mode.base, httponly=True, samesite="strict",
+                    secure=session_cookie_secure(request), domain=cookie_domain(request))
+
+
 def _set_upload_cookie(resp, token: str, mode: WizardMode, request: Request) -> None:
-    resp.set_cookie(UPLOAD_COOKIE, token, max_age=UPLOAD_TTL_SECONDS, path=mode.base, httponly=True,
-                    samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
+    _set_cookie(resp, mode, request, UPLOAD_COOKIE, token, UPLOAD_TTL_SECONDS)
 
 
 def _clear_upload_cookie(resp, mode: WizardMode, request: Request) -> None:
@@ -190,8 +233,7 @@ def _set_outcome_cookie(resp, mode: WizardMode, request: Request, done: dict) ->
     value = ":".join(str(v) for v in (done.get("outcome") or "", _count(done.get("team_members")),
                                       len(done.get("connectors_to_reconnect") or []),
                                       done.get("role_permissions") or "", done.get("kept_backup_id") or ""))
-    resp.set_cookie(OUTCOME_COOKIE, value, max_age=OUTCOME_TTL_SECONDS, path=mode.base, httponly=True,
-                    samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
+    _set_cookie(resp, mode, request, OUTCOME_COOKIE, value, OUTCOME_TTL_SECONDS)
 
 
 def _outcome(request: Request) -> dict:
@@ -204,7 +246,7 @@ def _outcome(request: Request) -> dict:
 
 
 async def _upload_page(request: Request, mode: WizardMode, error: str | None = None, status_code: int = 200,
-                       email: str = "", link: str = ""):
+                       link: str = ""):
     return wizard_page(
         request,
         auth_header(t(_TITLE), t("company_backup.upload_subtitle")),
@@ -221,7 +263,6 @@ async def _upload_page(request: Request, mode: WizardMode, error: str | None = N
                 secret_input("handoff_link", link, get_lang(request)),
                 cls="form-group",
             ),
-            *(sign_in_fields(email) if mode is START_COMPANY else []),
             setup_code_field() if await setup_code_required(mode) else "",
             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/read"), enctype="multipart/form-data", cls="auth-form",
@@ -511,18 +552,17 @@ async def _read(request: Request, mode: WizardMode):
     if (denied := await _gate(request, mode)) is not None:
         return denied
     form = await request.form()
-    email, password = _sign_in(form)
     upload = form.get("file")
     link = str(form.get("handoff_link", "")).strip()
     has_file = bool(getattr(upload, "filename", ""))
     if has_file == bool(link):
-        return await _upload_page(request, mode, t("company_backup.choose_file_or_link"), email=email)
+        return await _upload_page(request, mode, t("company_backup.choose_file_or_link"))
 
     token, setup_code = api_token(request, mode), _setup_code(form)
 
     async def stage(filename, content, handoff=None):
         if mode is START_COMPANY:
-            return await api.company_backup_start_read(email, password, filename, content,
+            return await api.company_backup_start_read(request.cookies[TICKET_COOKIE], filename, content,
                                                        **({"handoff": handoff} if handoff else {}))
         return await api.company_backup_read(token, filename, content, setup_code=setup_code,
                                              mode=_mode_key(mode), **({"handoff": handoff} if handoff else {}))
@@ -531,8 +571,7 @@ async def _read(request: Request, mode: WizardMode):
         try:
             validated = parse_handoff_link(link)
         except ValueError:
-            return await _upload_page(request, mode, t("company_backup.handoff_unavailable"), email=email,
-                                      link=link)
+            return await _upload_page(request, mode, t("company_backup.handoff_unavailable"), link=link)
         unavailable = t("company_backup.handoff_unavailable")
 
         async def work(job: opening.Opening) -> dict:
@@ -549,19 +588,19 @@ async def _read(request: Request, mode: WizardMode):
                 raise opening.OpeningFailed(unavailable) from None
             except APIError as e:
                 raise opening.OpeningFailed(_file_error("", e)) from None
-            return {"summary": summary, "email": email}
+            return {"summary": summary}
 
         resp = RedirectResponse(f"{mode.base}/opening", status_code=303)
-        resp.set_cookie(OPENING_COOKIE, opening.start(mode.key, link, work, unavailable), max_age=opening.KEEP_SECONDS,
-                        path=mode.base, httponly=True, samesite="strict", secure=session_cookie_secure(request),
-                        domain=cookie_domain(request))
+        _set_cookie(resp, mode, request, OPENING_COOKIE, opening.start(mode.key, link, work, unavailable),
+                    opening.KEEP_SECONDS)
         return resp
     try:
         summary = await stage(upload.filename, upload.file)
     except APIError as e:
         return await _upload_page(request, mode, _file_error(upload.filename, e),
-                                  status_code=_status(e), email=email)
-    return _with_cookie(await _preview_page(request, mode, _preview_of(summary), values={"email": email}), mode,
+                                  status_code=_status(e))
+    return _with_cookie(await _preview_page(request, mode, _preview_of(summary),
+                                            values={"email": summary.get("email", "")}), mode,
                         request, summary["upload_token"])
 
 
@@ -665,7 +704,7 @@ async def _opened(request: Request, mode: WizardMode):
     else:
         result = job.summary
         resp = _with_cookie(await _preview_page(request, mode, _preview_of(result["summary"]),
-                                                values={"email": result["email"]}),
+                                                values={"email": result["summary"].get("email", "")}),
                             mode, request, result["summary"]["upload_token"])
     _clear_opening_cookie(resp, mode, request)
     return resp
@@ -957,6 +996,7 @@ async def _signed_in(request: Request, mode: WizardMode, done: dict):
     resp = await finish_sign_in(request, done["access_token"], done["refresh_token"], f"{mode.base}/done", 303)
     _set_outcome_cookie(resp, mode, request, done)
     _clear_upload_cookie(resp, mode, request)
+    resp.delete_cookie(TICKET_COOKIE, path=mode.base, domain=cookie_domain(request))
     return resp
 
 
@@ -1502,6 +1542,7 @@ def company_backup_routes(app) -> None:
                                         ("post", "/restore", _restore), ("get", "/done", _done)):
             getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "company_backup"))
         upload_sender(f"{mode.base}/read", bind(_gate, mode, "company_backup"))
+    app.post(f"{START_COMPANY.base}/sign-in")(bind(_start_sign_in, START_COMPANY, "company_backup"))
     for mode in (SETTINGS, NEW_COMPANY, BOOTSTRAP):
         for method, suffix, handler in (("get", "/staged", _staged), ("post", "/staged", _open_staged),
                                         ("post", "/prepare", _prepare),

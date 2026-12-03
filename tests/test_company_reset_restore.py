@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from celerp.services.company_backup import RESTORE_RUNNING
 
-from company_backup_support import company, download, owner, snapshot, token
+from company_backup_support import company, download, owner, snapshot, start_company_read, token
 from migration_support import OWNER_EMAIL, OWNER_PASSWORD, auth, count, real_client, real_engine  # noqa: F401
 from test_company_backup_ui import (  # noqa: F401
     NOTHING_WRITTEN,
@@ -28,10 +28,10 @@ from test_company_backup_ui import (  # noqa: F401
 )
 from test_company_reset import SOLO_EMAIL, SOLO_PASSWORD, _local_files
 from ui.i18n import refusal_text, t
+from ui.routes.company_backup import TICKET_COOKIE
 
 pytestmark = pytest.mark.asyncio
 
-READ = "/company-backups/start-company/read"
 RESTORE = "/company-backups/start-company/restore"
 START = "/setup/start-company"
 BASE = "/setup/start-company/restore-backup"
@@ -53,14 +53,20 @@ async def _reset_last_company(client, engine):
 
 
 async def _read(client, data: bytes, email: str = OWNER_EMAIL, password: str = OWNER_PASSWORD):
-    return await client.post(READ, files={"file": ("harbor.celerp-company", data)},
-                             data={"email": email, "password": password})
+    return await start_company_read(client, data, email, password)
 
 
 def _confirm(preview, email: str = OWNER_EMAIL, password: str = OWNER_PASSWORD) -> dict:
     body = preview.json()
     return {"email": email, "password": password, "upload_token": body["upload_token"],
             "plan_fingerprint": body["plan_fingerprint"]}
+
+
+async def _sign_in(ui) -> None:
+    """Sign the login with no company in on the restore page, as the browser keeps its ticket."""
+    r = await ui.post(f"{BASE}/sign-in", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    assert r.status_code == 303 and r.headers["location"] == BASE, r.text
+    ui.cookies.set(TICKET_COOKIE, _cookie(r, TICKET_COOKIE), path=BASE)
 
 
 async def _companies(engine) -> list[tuple[str, str]]:
@@ -168,10 +174,12 @@ async def test_start_company_page_offers_restoring_a_backup(ui, real_client, rea
     assert _link(page, BASE, "Open a company copy")
     r = await ui.get(BASE)
     assert r.status_code == 200, r.text
-    for field in ('name="email"', 'name="password"', 'type="file"'):
-        assert field in r.text, field
+    assert 'name="email"' in r.text and 'name="password"' in r.text and 'type="file"' not in r.text
+    await _sign_in(ui)
+    r = await ui.get(BASE)
+    assert 'type="file"' in r.text and 'name="password"' not in r.text
 
-    r = await _upload_and_preview(ui, BASE, data, email=OWNER_EMAIL, password=OWNER_PASSWORD)
+    r = await _upload_and_preview(ui, BASE, data)
     preview = _page(r)
     assert NAME in preview and NOTHING_WRITTEN in preview
     assert 'name="password"' in preview and OWNER_PASSWORD not in preview
@@ -190,11 +198,13 @@ async def test_start_company_restore_shows_errors_on_the_page(ui, real_client, r
     _, data = await _reset_last_company(real_client, real_engine)
     ui.cookies.clear()
 
-    r = await ui.post(f"{BASE}/read", files={"file": ("harbor.celerp-company", data, "application/octet-stream")},
-                      data={"email": OWNER_EMAIL, "password": "wrong-password"})
+    r = await ui.post(f"{BASE}/sign-in", data={"email": OWNER_EMAIL, "password": "wrong-password"})
     assert r.status_code == 401 and t("auth.invalid_credentials", "en") in _page(r)
+    r = await ui.post(f"{BASE}/read", files={"file": ("harbor.celerp-company", data, "application/octet-stream")})
+    assert r.status_code == 200 and 'action="/setup/start-company/restore-backup/sign-in"' in r.text
 
-    r = await _upload_and_preview(ui, BASE, data, email=OWNER_EMAIL, password=OWNER_PASSWORD)
+    await _sign_in(ui)
+    r = await _upload_and_preview(ui, BASE, data)
     r = await ui.post(f"{BASE}/restore", data={**_hidden(_page(r)), "email": OWNER_EMAIL,
                                                 "password": "wrong-password"})
     assert r.status_code == 200 and t("auth.invalid_credentials", "en") in _page(r)
