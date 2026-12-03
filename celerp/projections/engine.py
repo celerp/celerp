@@ -24,7 +24,7 @@ from celerp.models.projections import Projection, strip_numbers
 
 from celerp.projections.handlers.system import apply_system_event
 from celerp.projections.retired import RETIRED
-from celerp.services.money import live_write
+from celerp.services.money import books_currency, live_write
 
 log = logging.getLogger(__name__)
 
@@ -228,10 +228,14 @@ class ProjectionEngine:
         found: that ID holds no record of the event's kind. Replay (rebuild) keeps applying
         such rows from older ledgers unchanged, so a rebuild still reproduces the history
         it was given. A new event's projection is a live write (live_write): a lot value it
-        forms is checked as computed, which a rebuild of stored history is not."""
+        forms is checked as computed, against the minor unit of the company's books, which a
+        rebuild of stored history is not."""
+        from celerp.models.company import Company
+
         projection = await ProjectionEngine._locked_projection(session, entry)
         ProjectionEngine._refuse_other_kind(entry, projection)
-        with live_write():
+        company = await session.get(Company, entry.company_id)
+        with live_write(books_currency(company.settings or {} if company else {})):
             return await ProjectionEngine._write(session, entry, projection)
 
     @staticmethod

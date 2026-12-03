@@ -13,7 +13,7 @@ import pytest
 
 from test_bill_money_to_the_cent import _goods
 from test_cost_restatement import _item, _state
-from test_money_stock_and_contact_invariants import _account_net
+from test_money_stock_and_contact_invariants import _account_net, _auth_company
 from test_receipt_accounting import _doc, _finalize, _receive, _return
 
 _FREIGHT = "450000000000000.06"
@@ -41,7 +41,7 @@ def test_a_formed_lot_value_is_judged_live_and_kept_on_replay():
 
     formed = Decimal("450000000000000.06") * 2
     assert round_basis(formed, refuse="live") == float(formed)  # replay keeps history as it was
-    with live_write(), pytest.raises(Exception) as refused:
+    with live_write("USD"), pytest.raises(Exception) as refused:
         round_basis(formed, refuse="live")
     assert _UNSTORABLE in str(refused.value.detail)
 
@@ -93,9 +93,31 @@ async def test_a_quantity_cut_keeps_an_exact_share_or_is_refused(client, session
         assert r.status_code == 200, r.text
         assert (await _state(session, auth, lot))["cost_total"] == pytest.approx(cost, abs=1e-9)
     assert (await _state(session, auth, lot))["cost_total"] == 100.0
-    big = await _item(client, auth, 12345678901234.57, qty=3)
-    _refused(await client.post(f"/items/{big}/adjust", headers=auth["headers"], json={"new_qty": 1}))
-    assert (await _state(session, auth, big))["cost_total"] == 12345678901234.57
+    big = await _item(client, auth, 67785345100250.21, qty=3)
+    _refused(await client.post(f"/items/{big}/adjust", headers=auth["headers"], json={"new_qty": 2}))
+    assert (await _state(session, auth, big))["cost_total"] == 67785345100250.21
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("currency, value, qty, cut, refused", [
+    ("VND", "190000004000", 7, 3, False), ("USD", "190000004000", 7, 3, False),
+    ("KWD", "7118713689132.607", 3, 2, True)])
+async def test_a_cut_is_judged_by_the_minor_unit_of_the_books_currency(client, session, currency, value, qty, cut, refused):
+    """R32 L1: a lot's value is kept in the books' currency, so a share is storable when the
+    float keeps that currency's minor unit. A VND company cutting a lot of 190,000,004,000 from 7
+    units to 3 keeps its share to the dong (a USD one to the cent), though a float does not keep
+    it to a fourth decimal place; a KWD share the float does not keep to the fils is refused by
+    name and the lot is left as it was."""
+    auth = await _auth_company(session, currency)
+    lot = await _item(client, auth, float(value), qty=qty)
+    r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": cut})
+    state = await _state(session, auth, lot)
+    if refused:
+        _refused(r)
+        assert (state["quantity"], _d(state["cost_total"])) == (qty, Decimal(value))
+    else:
+        assert r.status_code == 200, r.text
+        assert (state["quantity"], _d(state["cost_total"])) == (cut, _d(float(Decimal(value) * cut / qty)))
 
 
 @pytest.mark.asyncio

@@ -45,18 +45,18 @@ _MoneyInput = Union[float, str, int, Decimal, None]
 BASIS_DP: int = 10
 
 
-# Whether the projection being applied is a live write (live_write) rather than a replay of
-# stored history: round_basis(refuse="live") refuses on the first and keeps on the second.
-_LIVE_WRITE: ContextVar[bool] = ContextVar("live_write", default=False)
+# The books' currency of the company whose new event is being projected (live_write), None on a
+# replay of stored history: round_basis(refuse="live") refuses on the first and keeps on the second.
+_LIVE_WRITE: ContextVar[str | None] = ContextVar("live_write", default=None)
 
 
 @contextmanager
-def live_write() -> Iterator[None]:
-    """The scope of a new event's projection (ProjectionEngine.apply_event): every lot value
-    the projection forms in it (round_basis with refuse="live") is checked exactly as computed,
-    before it becomes the stored float. Replay (rebuild, restore) runs outside it and keeps the
-    history it was given."""
-    token = _LIVE_WRITE.set(True)
+def live_write(books: str) -> Iterator[None]:
+    """The scope of a new event's projection (ProjectionEngine.apply_event) for a company keeping
+    its books in ``books``: every lot value the projection forms in it (round_basis with
+    refuse="live") is checked exactly as computed, before it becomes the stored float. Replay
+    (rebuild, restore) runs outside it and keeps the history it was given."""
+    token = _LIVE_WRITE.set(books)
     try:
         yield
     finally:
@@ -73,6 +73,10 @@ def round_basis(v: _MoneyInput, *, refuse: bool | str = True) -> float:
     The check judges ``v`` exactly as computed (a unit cost times a quantity, a share of a
     lot's cost), never a figure already converted.
 
+    A lot's value is kept in the books' currency, so the float must keep that currency's minor
+    unit: the company's whose event is projected (live_write), else the company the request acts
+    in (REQUEST_COMPANY_SETTINGS); with neither known, the finest minor unit of any currency.
+
     ``refuse="live"`` is a lot value a projection forms from other figures (a goods basis from
     a unit cost, the share of a cost that units keep): checked on a live write (live_write),
     kept as it comes on a replay of stored history. ``refuse=False`` rounds without the check,
@@ -82,11 +86,22 @@ def round_basis(v: _MoneyInput, *, refuse: bool | str = True) -> float:
     d = round_places(v, BASIS_DP)
     stored = float(d)
     if refuse == "live":
-        refuse = _LIVE_WRITE.get()
+        refuse = _LIVE_WRITE.get() is not None
     if refuse and d.is_finite() and (back := to_decimal(stored)) != d and any(
-            round_places(back, p) != round_places(d, p) for p in _MINOR_UNITS):
+            round_places(back, p) != round_places(d, p) for p in _stored_places()):
         raise unstorable_refusal(d.normalize(), "field.cost_total")
     return stored
+
+
+def _stored_places() -> tuple[int, ...]:
+    """The places a stored lot value must keep (round_basis): the minor unit of the books' currency
+    of the company being written, or every currency's when no company is known."""
+    from celerp.accounting_roles import REQUEST_COMPANY_SETTINGS  # imports fastapi
+
+    books = _LIVE_WRITE.get()
+    if books is None and (settings := REQUEST_COMPANY_SETTINGS.get()) is not None:
+        books = books_currency(settings)
+    return _MINOR_UNITS if books is None else (currency_dp(books),)
 
 
 # Every amount is stored as a JSON float. A float keeps any decimal of up to MONEY_DIGITS significant
