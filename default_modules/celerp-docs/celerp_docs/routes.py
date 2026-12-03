@@ -13106,13 +13106,14 @@ def _returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, 
     return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
-def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back, refusal: str,
-                    ) -> list[tuple[ReturnReceivedItem, dict, Decimal]]:
+def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back,
+                    ) -> tuple[list[tuple[ReturnReceivedItem, dict, Decimal]], dict | None]:
     """Split a customer return over the sold ``lots`` it may come back from ({lot id: flat
     lot}): the lot the item names when it is one of them, else the lots of its SKU, most
     recent first. Each takes at most what it went out with less what is back already
-    (``back``: fulfill.returned_from over ``lots``, on any credit note); a return beyond
-    that is refused with the numbers under the ``refusal`` key. Quantities are exact (Decimal), so
+    (``back``: fulfill.returned_from over ``lots``, on any credit note). Returns the parts,
+    and for the first item beyond that its numbers (no parts then), which the caller
+    refuses under its own key. Quantities are exact (Decimal), so
     the parts' share of the lot's cost (_returned_cost) telescopes to the whole."""
     sent = {lot: to_decimal(flat.get("quantity") or 0) for lot, flat in lots.items()}
     left = {lot: units - back.get(lot, (Decimal(0), Decimal(0)))[0] for lot, units in sent.items()}
@@ -13138,10 +13139,10 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
         room_qty = sum((left[lot] for lot in candidates), Decimal(0))
         if to_decimal(it.quantity) > room_qty:
             went_qty = sum((sent[lot] for lot in candidates), Decimal(0))
-            raise HTTPException(status_code=422, detail=(
-                t(refusal, sku=it.sku, quantity=plain_number(it.quantity), went=plain_number(went_qty), value=plain_number(went_qty - room_qty), max=plain_number(max(room_qty, Decimal(0))))))
+            return [], {"sku": it.sku, "quantity": plain_number(it.quantity), "went": plain_number(went_qty),
+                        "value": plain_number(went_qty - room_qty), "max": plain_number(max(room_qty, Decimal(0)))}
         parts += [(it, lots[lot], got) for lot, got in take_units(candidates, it.quantity)]
-    return parts
+    return parts, None
 
 
 @router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Receive goods a customer returned on a credit memo back into stock.")
@@ -13235,7 +13236,9 @@ async def receive_return(
     if invoice_found:
         shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, original_doc_id)}
         back = await returned_from(session, company_id, sorted(shipped))
-        parts = _returned_parts(payload.items, shipped, back, "documents.err_sku_quantity_cannot_come_back_credit")
+        parts, over = _returned_parts(payload.items, shipped, back)
+        if over:
+            raise HTTPException(status_code=422, detail=t("documents.err_sku_quantity_cannot_come_back_credit", **over))
     else:
         # No invoice to read what shipped from: the goods come back from the sold lots, and
         # an item with no sold lot to come back from has no known origin.
@@ -13244,7 +13247,9 @@ async def receive_return(
             if it.item_id not in sold and (it.sku or "").strip() not in sold_skus:
                 raise HTTPException(status_code=422, detail=t("documents.err_return_origin_unknown", sku=it.sku))
         back = await returned_from(session, company_id, sorted(sold))
-        parts = _returned_parts(payload.items, sold, back, "documents.err_return_over_sold")
+        parts, over = _returned_parts(payload.items, sold, back)
+        if over:
+            raise HTTPException(status_code=422, detail=t("documents.err_return_over_sold", **over))
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
