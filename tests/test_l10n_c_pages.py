@@ -195,6 +195,11 @@ async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, m
     assert page.text.index("Sooner rules") < page.text.index("Later rules") and "Rules in force" not in page.text
     assert "ATP-LOW" in page.text and "ATP-SOON" in page.text
 
+    # While Documents, which numbers from those ranges, is not running, none is listed.
+    from celerp.compliance import checklist
+    monkeypatch.setattr(checklist, "is_running", lambda name: name != "celerp-docs")
+    assert ok(await client.get("/compliance/checklist", headers=auth["headers"]))["ranges"] == []
+
 
 def _entry(module: dict, version: str, notes: str) -> dict:
     return {"id": module["name"], "name": module.get("label") or module["name"], "description": "Module",

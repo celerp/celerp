@@ -175,6 +175,26 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
         key_path().chmod(0o600)
         key_path().unlink()
     assert handle
+    # Reading with the key file gone creates none: the stored credential asks to be re-entered.
+    listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
+    assert [row["status"] for row in listed if row["handle"] == handle] == [REENTER]
+    assert not key_path().exists()
+
+
+async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir):
+    """A credential's ciphertext copied onto another row of the same company does not decrypt
+    there: that row reads "Re-enter this credential"."""
+    from celerp.models.compliance import ComplianceCredentialRow
+
+    auth = await zz_company(client, session, "zzPH")
+    first = ok(await store_credential(client, auth, "celerp_l10n_zzph", SECRET))["handle"]
+    second = ok(await store_credential(client, auth, "celerp_l10n_zzph", b"authority-secret-2"))["handle"]
+    rows = {r.handle: r for r in (await session.execute(select(ComplianceCredentialRow).where(
+        ComplianceCredentialRow.handle.in_([first, second])))).scalars()}
+    rows[second].ciphertext, rows[second].nonce = rows[first].ciphertext, rows[first].nonce
+    await session.commit()
+    listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
+    assert {r["handle"]: r["status"] for r in listed} == {first: None, second: REENTER}
 
 
 async def test_credential_only_inside_transport(client, session, monkeypatch, data_dir):
