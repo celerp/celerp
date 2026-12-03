@@ -1,5 +1,2606 @@
 {
  "companies": {
+  "assets": {
+   "accounts": [
+    {
+     "account_type": "asset",
+     "code": "1000",
+     "name": "Assets",
+     "parent_code": null
+    },
+    {
+     "account_type": "asset",
+     "code": "1100",
+     "name": "Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1110",
+     "name": "Cash and Cash Equivalents",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1120",
+     "name": "Accounts Receivable",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130",
+     "name": "Inventory",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-P",
+     "name": "Inventory - Purchased",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-OB",
+     "name": "Inventory - Opening Balance",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-FRT",
+     "name": "Inventory - Freight Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-INS",
+     "name": "Inventory - Insurance Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-DTY",
+     "name": "Inventory - Import Duty Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-IVT",
+     "name": "Inventory - Non-Recoverable Import VAT Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-WIP",
+     "name": "Inventory - Work in Progress",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1140",
+     "name": "Prepaid Expenses",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1150",
+     "name": "VAT Receivable (Input VAT)",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1170",
+     "name": "Disputed Payments",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1200",
+     "name": "Non-Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1210",
+     "name": "Property, Plant and Equipment",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1220",
+     "name": "Accumulated Depreciation",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1230",
+     "name": "Intangible Assets",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1240",
+     "name": "Assets Under Construction",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "liability",
+     "code": "2000",
+     "name": "Liabilities",
+     "parent_code": null
+    },
+    {
+     "account_type": "liability",
+     "code": "2100",
+     "name": "Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2110",
+     "name": "Accounts Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2115",
+     "name": "Consignor Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2120",
+     "name": "VAT Payable (Output VAT)",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2130",
+     "name": "Withholding Tax Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2140",
+     "name": "Accrued Expenses",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2150",
+     "name": "Social Security Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2160",
+     "name": "Deferred Revenue",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2200",
+     "name": "Non-Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2210",
+     "name": "Long-term Loans",
+     "parent_code": "2200"
+    },
+    {
+     "account_type": "equity",
+     "code": "3000",
+     "name": "Equity",
+     "parent_code": null
+    },
+    {
+     "account_type": "equity",
+     "code": "3100",
+     "name": "Registered Capital",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3200",
+     "name": "Retained Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3300",
+     "name": "Current Year Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3400",
+     "name": "Revaluation Surplus",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4000",
+     "name": "Revenue",
+     "parent_code": null
+    },
+    {
+     "account_type": "revenue",
+     "code": "4100",
+     "name": "Sales Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4200",
+     "name": "Service Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4300",
+     "name": "Other Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4400",
+     "name": "Interest Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5000",
+     "name": "Cost of Goods Sold",
+     "parent_code": null
+    },
+    {
+     "account_type": "cogs",
+     "code": "5100",
+     "name": "Cost of Goods Sold",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5200",
+     "name": "Direct Labor",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5300",
+     "name": "Manufacturing Overhead",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6000",
+     "name": "Operating Expenses",
+     "parent_code": null
+    },
+    {
+     "account_type": "expense",
+     "code": "6100",
+     "name": "Salaries and Wages",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6200",
+     "name": "Rent",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6300",
+     "name": "Utilities",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6400",
+     "name": "Depreciation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6410",
+     "name": "Impairment of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6500",
+     "name": "Professional Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6600",
+     "name": "Marketing and Advertising",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6700",
+     "name": "Insurance",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6800",
+     "name": "Office Supplies",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6900",
+     "name": "Travel and Transportation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6940",
+     "name": "Online Payment Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6945",
+     "name": "Payment Dispute Losses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6950",
+     "name": "Miscellaneous Expenses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6960",
+     "name": "Foreign Exchange Difference",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6970",
+     "name": "Inventory Shrinkage & Write-offs",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6980",
+     "name": "Gain or Loss on Disposal of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1111",
+     "name": "Default Bank Account (Checking)",
+     "parent_code": "1110"
+    }
+   ],
+   "company": {
+    "name": "Demo Co",
+    "settings": {
+     "default_price_list": "Retail",
+     "fiscal_year_start": "01-01",
+     "fixed_assets": {
+      "convention": "full_month",
+      "first_managed_period": "2025-06-01",
+      "run_mode": "prepare",
+      "started": true,
+      "threshold": null
+     },
+     "inventory_origin_schema": 1,
+     "payment_terms": [
+      {
+       "days": 0,
+       "description": "Full payment before delivery",
+       "name": "Pay in Advance"
+      },
+      {
+       "days": 0,
+       "description": "Payment on receipt of goods",
+       "name": "Cash on Delivery"
+      },
+      {
+       "days": 0,
+       "description": "50% deposit upfront, balance on delivery",
+       "name": "Deposit (50%)"
+      },
+      {
+       "days": 7,
+       "description": "Due within 7 days",
+       "name": "Net 7"
+      },
+      {
+       "days": 15,
+       "description": "Due within 15 days",
+       "name": "Net 15"
+      },
+      {
+       "days": 30,
+       "description": "Due within 30 days",
+       "name": "Net 30"
+      },
+      {
+       "days": 60,
+       "description": "Due within 60 days",
+       "name": "Net 60"
+      },
+      {
+       "days": 90,
+       "description": "Due within 90 days",
+       "name": "Net 90"
+      }
+     ],
+     "posting_role_scopes": {
+      "accumulated_depreciation": [
+       "1220"
+      ],
+      "asset_disposal_clearing": [
+       "1160"
+      ],
+      "assets_under_construction": [
+       "1240"
+      ],
+      "cash_and_equivalents": [
+       "1110"
+      ],
+      "cogs": [
+       "5100"
+      ],
+      "consignor_payable": [
+       "2115"
+      ],
+      "default_deposit": [
+       "1111"
+      ],
+      "deferred_revenue": [
+       "2160"
+      ],
+      "depreciation_expense": [
+       "6400"
+      ],
+      "disposal_gain": [
+       "6980"
+      ],
+      "disposal_loss": [
+       "6980"
+      ],
+      "disputed_payments": [
+       "1170"
+      ],
+      "fixed_assets": [
+       "1210"
+      ],
+      "fx_gain": [
+       "6960"
+      ],
+      "fx_loss": [
+       "6960"
+      ],
+      "general_expense": [
+       "6950"
+      ],
+      "impairment_loss": [
+       "6410"
+      ],
+      "intangible_assets": [
+       "1230"
+      ],
+      "inventory": [
+       "1130"
+      ],
+      "inventory_opening": [
+       "1130-OB"
+      ],
+      "inventory_purchased": [
+       "1130-P"
+      ],
+      "landed_duty": [
+       "1130-DTY"
+      ],
+      "landed_freight": [
+       "1130-FRT"
+      ],
+      "landed_import_vat": [
+       "1130-IVT"
+      ],
+      "landed_insurance": [
+       "1130-INS"
+      ],
+      "online_payment_fees": [
+       "6940"
+      ],
+      "payable": [
+       "2110"
+      ],
+      "payment_dispute_losses": [
+       "6945"
+      ],
+      "receivable": [
+       "1120"
+      ],
+      "retained_earnings": [
+       "3200"
+      ],
+      "revaluation_surplus": [
+       "3400"
+      ],
+      "sales_revenue": [
+       "4100"
+      ],
+      "stock_gain": [
+       "4300"
+      ],
+      "stock_shrinkage": [
+       "6970"
+      ],
+      "tax_input": [
+       "1150"
+      ],
+      "tax_output": [
+       "2120"
+      ],
+      "work_in_progress": [
+       "1130-WIP"
+      ]
+     },
+     "posting_roles": {
+      "accumulated_depreciation": "1220",
+      "asset_disposal_clearing": "1160",
+      "assets_under_construction": "1240",
+      "cash_and_equivalents": "1110",
+      "cogs": "5100",
+      "consignor_payable": "2115",
+      "default_deposit": "1111",
+      "deferred_revenue": "2160",
+      "depreciation_expense": "6400",
+      "disposal_gain": "6980",
+      "disposal_loss": "6980",
+      "disputed_payments": "1170",
+      "fixed_assets": "1210",
+      "fx_gain": "6960",
+      "fx_loss": "6960",
+      "general_expense": "6950",
+      "impairment_loss": "6410",
+      "intangible_assets": "1230",
+      "inventory": "1130",
+      "inventory_opening": "1130-OB",
+      "inventory_purchased": "1130-P",
+      "landed_duty": "1130-DTY",
+      "landed_freight": "1130-FRT",
+      "landed_import_vat": "1130-IVT",
+      "landed_insurance": "1130-INS",
+      "online_payment_fees": "6940",
+      "payable": "2110",
+      "payment_dispute_losses": "6945",
+      "receivable": "1120",
+      "retained_earnings": "3200",
+      "revaluation_surplus": "3400",
+      "sales_revenue": "4100",
+      "stock_gain": "4300",
+      "stock_shrinkage": "6970",
+      "tax_input": "1150",
+      "tax_output": "2120",
+      "work_in_progress": "1130-WIP"
+     },
+     "posting_roles_schema": 5,
+     "price_lists": [
+      {
+       "description": "Standard retail price",
+       "name": "Retail"
+      },
+      {
+       "description": "Wholesale / trade price",
+       "name": "Wholesale"
+      },
+      {
+       "description": "Cost / landed price",
+       "name": "Cost"
+      }
+     ],
+     "self_contact_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
+     "sequences": {
+      "bill": {
+       "day": 3,
+       "month": 12,
+       "next": 5,
+       "pattern": "{PREFIX}-{YY}{MM}-{####}",
+       "prefix": "BILL",
+       "year": 2026
+      }
+     },
+     "terms_conditions": [
+      {
+       "default_for": [
+        "invoice",
+        "receipt",
+        "credit_note"
+       ],
+       "doc_types": [
+        "invoice",
+        "receipt",
+        "credit_note"
+       ],
+       "name": "Standard Sales Terms",
+       "text": "Goods remain property of the seller until paid in full."
+      },
+      {
+       "default_for": [
+        "memo"
+       ],
+       "doc_types": [
+        "memo"
+       ],
+       "name": "Standard Consignment Out Terms",
+       "text": "Consigned goods remain property of the consignor until sold or returned."
+      },
+      {
+       "default_for": [
+        "purchase_order",
+        "bill",
+        "debit_note"
+       ],
+       "doc_types": [
+        "purchase_order",
+        "bill",
+        "debit_note"
+       ],
+       "name": "Standard Purchase Terms",
+       "text": "Goods must conform to agreed specifications."
+      },
+      {
+       "default_for": [
+        "consignment_in"
+       ],
+       "doc_types": [
+        "consignment_in"
+       ],
+       "name": "Standard Consignment In Terms",
+       "text": "Consigned goods remain property of the consignor. Unsold goods may be returned per agreed schedule."
+      }
+     ]
+    }
+   },
+   "company_id": "17347236-44cc-4a03-aa88-5d8b7ec719cb",
+   "items": {
+    "VAN": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+   },
+   "ledger": [
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 24000.0,
+      "contact_name": "Lift Equipment Co",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "issue_date": "2025-06-20",
+      "line_items": [
+       {
+        "line_id": "9b33ef72-6411-4dc0-a051-e78d73e17d9a",
+        "name": "Forklift",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 24000.0
+       }
+      ],
+      "ref_id": "BILL-2612-0001",
+      "subtotal": 24000.0,
+      "tax": 0.0,
+      "total": 24000.0
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "fa:demo:forklift",
+     "metadata": null,
+     "source": "demo",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "skip_receiving": true
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "546224db-37c7-4fb2-8e01-dbd2be6238b3",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 24000.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 24000.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "ts": "2025-06-20"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2025-06-20"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 32000.0,
+      "contact_name": "City Motors",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "issue_date": "2026-10-05",
+      "line_items": [
+       {
+        "line_id": "89678920-0a34-4c6b-a080-0d22f8432119",
+        "name": "Delivery van",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 32000.0
+       }
+      ],
+      "ref_id": "BILL-2612-0002",
+      "subtotal": 32000.0,
+      "tax": 0.0,
+      "total": 32000.0
+     },
+     "entity_id": "doc:BILL-2612-0002",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "fa:demo:van",
+     "metadata": null,
+     "source": "demo",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "skip_receiving": true
+     },
+     "entity_id": "doc:BILL-2612-0002",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "edd3b78c-c6f3-4160-8db6-1cd621fdc9e6",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 32000.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 32000.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0002 converted to bill",
+      "record_id": "doc:BILL-2612-0002",
+      "ts": "2026-10-05"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0002:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0002:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0002",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-10-05"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0002:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0002:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0002",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 4350.0,
+      "contact_name": "Office IT Supplies",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "issue_date": "2026-11-12",
+      "line_items": [
+       {
+        "line_id": "5aa432ea-3014-4988-a785-64bd300e5aa9",
+        "name": "Laptop",
+        "quantity": 3,
+        "receive_as": "asset",
+        "unit_price": 1450.0
+       }
+      ],
+      "ref_id": "BILL-2612-0003",
+      "subtotal": 4350.0,
+      "tax": 0.0,
+      "total": 4350.0
+     },
+     "entity_id": "doc:BILL-2612-0003",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "fa:demo:laptops",
+     "metadata": null,
+     "source": "demo",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "skip_receiving": true
+     },
+     "entity_id": "doc:BILL-2612-0003",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "d989bea2-f735-4f61-ab74-d72ccdb4b746",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 4350.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 4350.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0003 converted to bill",
+      "record_id": "doc:BILL-2612-0003",
+      "ts": "2026-11-12"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0003:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0003:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0003",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-11-12"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0003:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0003:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0003",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 18500.0,
+      "contact_name": "Shopfit Builders",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "issue_date": "2026-12-01",
+      "line_items": [
+       {
+        "account_code": "1240",
+        "line_id": "e5a9e4c5-39c5-4858-b83a-a06e10903409",
+        "name": "Office fit-out",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 18500.0
+       }
+      ],
+      "ref_id": "BILL-2612-0004",
+      "subtotal": 18500.0,
+      "tax": 0.0,
+      "total": 18500.0
+     },
+     "entity_id": "doc:BILL-2612-0004",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "fa:demo:fitout",
+     "metadata": null,
+     "source": "demo",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "skip_receiving": true
+     },
+     "entity_id": "doc:BILL-2612-0004",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "aa413999-d808-4762-9f0d-7e929b0f0b65",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1240",
+        "account_roles": [
+         "assets_under_construction"
+        ],
+        "credit": 0.0,
+        "debit": 18500.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 18500.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0004 converted to bill",
+      "record_id": "doc:BILL-2612-0004",
+      "ts": "2026-12-01"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0004:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0004:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0004",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-01"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0004:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0004:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0004",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "opening-stock:sample-stock:a1260cbbf4df9b53:c",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "opening-stock:sample-stock:a1260cbbf4df9b53:p",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "company_name": "Demo Co",
+      "contact_type": "both",
+      "email": "fa-20b5f12e@test.example",
+      "is_self": true,
+      "name": "Owner"
+     },
+     "entity_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
+     "entity_type": "contact",
+     "event_type": "crm.contact.created",
+     "idempotency_key": "reg:contact:self:17347236-44cc-4a03-aa88-5d8b7ec719cb",
+     "metadata": {},
+     "source": "registration",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": false,
+     "data": {
+      "entries": [
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock removed",
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "opening-stock-removed:sample-stock:a1260cbbf4df9b53:c",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock-removed"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": false,
+     "data": {
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "opening-stock-removed:sample-stock:a1260cbbf4df9b53:p",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock-removed"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "allow_splitting": true,
+      "attributes": {},
+      "barcode": "2000010000013",
+      "category": "General",
+      "cost_price": 9.99,
+      "description": "This is a demo item. Your first CSV import removes it unless you have edited or used it.",
+      "location_id": "a921a5ca-4e5d-4861-b7fb-a385e76b66f2",
+      "name": "[DEMO] Sample Item",
+      "quantity": 10,
+      "retail_price": 19.99,
+      "sell_by": "piece",
+      "sku": "DEMO-001",
+      "status": "available",
+      "wholesale_price": 14.99
+     },
+     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "demo:item:17347236-44cc-4a03-aa88-5d8b7ec719cb:DEMO-001",
+     "metadata": null,
+     "source": "demo",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "inventory_account_code": "1130-OB"
+     },
+     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "entity_type": "item",
+     "event_type": "item.inventory_account.recorded",
+     "idempotency_key": "lot-account:item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "metadata": {
+      "recorded_by": "opening stock"
+     },
+     "source": "system",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "opening-stock:sample-stock:fc0ff6b528c49218:c",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-03"
+     },
+     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "opening-stock:sample-stock:fc0ff6b528c49218:p",
+     "metadata": {
+      "operation": "sample-stock",
+      "trigger": "item.opening-stock"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": null,
+      "measurement_policy": "cost",
+      "method": "none",
+      "name": "Land",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 0
+     },
+     "entity_id": "fa:class:52b5dcf9-5265-468e-8441-9143c7b86844",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:0",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 480,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Buildings",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 1
+     },
+     "entity_id": "fa:class:e965e335-7802-4699-83e8-fbc9ef7cd242",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:1",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 120,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Plant and machinery",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 2
+     },
+     "entity_id": "fa:class:1341a574-9443-4e29-aadd-5bf4dd786973",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:2",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 60,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Vehicles",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 3
+     },
+     "entity_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:3",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 84,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Furniture and fittings",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 4
+     },
+     "entity_id": "fa:class:a6bcd6d7-0404-4afd-87df-33fe2027c46f",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:4",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 36,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Computer equipment",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 5
+     },
+     "entity_id": "fa:class:589c7943-0701-4d7e-9544-347dd1bbcce6",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:5",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1230",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "intangible",
+      "life_months": 36,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Software",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 6
+     },
+     "entity_id": "fa:class:ac83da5e-9e93-467a-8cc4-9da49af56dfd",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:6",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1230",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "intangible",
+      "life_months": 60,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Other intangibles",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 7
+     },
+     "entity_id": "fa:class:15e44682-e837-4c77-ae70-3b9cbd52245a",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:7",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1240",
+      "construction": true,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": null,
+      "measurement_policy": "cost",
+      "method": "none",
+      "name": "Assets under construction",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 8
+     },
+     "entity_id": "fa:class:f714d145-f7f2-4de3-a5af-8e4fefe1e4c5",
+     "entity_type": "fa_class",
+     "event_type": "fa.class.created",
+     "idempotency_key": "fa:class:starter:8",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "available_date": "2026-10-05",
+      "class_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+      "description": null,
+      "fund_id": null,
+      "make": null,
+      "model": null,
+      "name": "Delivery van",
+      "notes": null,
+      "number": "FA-0001",
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "policy": {
+       "convention": "full_month",
+       "life_months": 60,
+       "method": "straight_line",
+       "params": {},
+       "residual_percent": "0"
+      },
+      "serial": null,
+      "sources": [
+       {
+        "amount": "32000.00",
+        "ref": "BILL-2612-0002",
+        "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+       }
+      ],
+      "status": "active"
+     },
+     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "entity_type": "fa_asset",
+     "event_type": "fa.asset.created",
+     "idempotency_key": "0955905f-06cd-4be8-ac7e-82d5c653bc8c",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "amounts": {
+       "cost": "32000.00"
+      },
+      "asset_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+      "contributions": [
+       {
+        "amount": "32000.00",
+        "journal_id": "je:auto:doc:BILL-2612-0002:bill",
+        "line_index": 0
+       }
+      ],
+      "effective_date": "2026-10-05",
+      "kind": "posted",
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "operation": "registration",
+      "posting_date": "2026-10-05",
+      "provenance": "source",
+      "quantity": 1
+     },
+     "entity_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+     "entity_type": "fa_movement",
+     "event_type": "fa.movement.recorded",
+     "idempotency_key": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1:rec",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "amounts": {
+       "cost": "32000.00"
+      },
+      "movement_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+      "quantity": 1
+     },
+     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "entity_type": "fa_asset",
+     "event_type": "fa.asset.moved",
+     "idempotency_key": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1:mv",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "account": "1210",
+      "allocation": "separate",
+      "amount": "32000.0",
+      "asset_ids": [
+       "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+      ],
+      "date": "2026-10-05",
+      "description": "Delivery van",
+      "generation": 0,
+      "journal_id": "je:auto:doc:BILL-2612-0002:bill",
+      "kind": "acquisition",
+      "line_index": 0,
+      "numbers": [
+       "FA-0001"
+      ],
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+     },
+     "entity_id": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+     "entity_type": "fa_src",
+     "event_type": "fa.src.claimed",
+     "idempotency_key": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119:claim:0",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "effects": {
+       "assets": [
+        "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+       ],
+       "claims": [
+        "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+       ],
+       "journals": [],
+       "maint": [],
+       "movements": [
+        "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1"
+       ]
+      },
+      "intent_hash": "6e5502e1e0993f7a7abc9e0d63c649b989bbfc3120b1b88407142afe54a01a9e",
+      "result": {
+       "assets": [
+        {
+         "id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+         "number": "FA-0001"
+        }
+       ],
+       "journals": []
+      },
+      "type": "registration"
+     },
+     "entity_id": "fa:op:agent:748d8735530048af931c59b9a6566dfc",
+     "entity_type": "fa_op",
+     "event_type": "fa.op.recorded",
+     "idempotency_key": "fa:op:agent:748d8735530048af931c59b9a6566dfc",
+     "metadata": null,
+     "source": "fixed_assets",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    }
+   ],
+   "projections": [
+    {
+     "created_at": "2026-12-03T14:12:05.536903+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0004:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1240",
+        "account_roles": [
+         "assets_under_construction"
+        ],
+        "credit": 0.0,
+        "debit": 18500.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 18500.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0004 converted to bill",
+      "record_id": "doc:BILL-2612-0004",
+      "status": "posted",
+      "ts": "2026-12-01"
+     },
+     "updated_at": "2026-12-03T14:12:05.544111+00:00",
+     "version": 170
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.586953+00:00",
+     "entity_id": "je:auto:opening-stock:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:12:05.593178+00:00",
+     "version": 174
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.596992+00:00",
+     "entity_id": "contact:4ab2bdb7-01f6-44c8-a4d1-5b6eb6ede40d",
+     "entity_type": "contact",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "company_name": "Demo Co",
+      "contact_type": "both",
+      "email": "fa-20b5f12e@test.example",
+      "entity_type": "contact",
+      "is_self": true,
+      "name": "Owner"
+     },
+     "updated_at": "2026-12-03T14:12:05.596992+00:00",
+     "version": 175
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.858806+00:00",
+     "entity_id": "je:auto:opening-stock-removed:sample-stock:a1260cbbf4df9b53",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock removed",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:12:05.866462+00:00",
+     "version": 177
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.905661+00:00",
+     "entity_id": "item:demo-a871b47f-61dc-442e-ad31-5d0cd8cab0d1",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "barcode": "2000010000013",
+      "category": "General",
+      "cost_base": 99.9,
+      "cost_landed": 0.0,
+      "cost_total": 99.9,
+      "description": "This is a demo item. Your first CSV import removes it unless you have edited or used it.",
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "location_id": "a921a5ca-4e5d-4861-b7fb-a385e76b66f2",
+      "name": "[DEMO] Sample Item",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 10,
+      "retail_price": 19.99,
+      "sell_by": "piece",
+      "sku": "DEMO-001",
+      "status": "available",
+      "wholesale_price": 14.99
+     },
+     "updated_at": "2026-12-03T14:12:05.919480+00:00",
+     "version": 179
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.932178+00:00",
+     "entity_id": "je:auto:opening-stock:sample-stock:fc0ff6b528c49218",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 99.9
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 99.9,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock brought in",
+      "status": "posted",
+      "ts": "2026-12-03"
+     },
+     "updated_at": "2026-12-03T14:12:05.938231+00:00",
+     "version": 181
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.157609+00:00",
+     "entity_id": "fa:class:52b5dcf9-5265-468e-8441-9143c7b86844",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": null,
+      "measurement_policy": "cost",
+      "method": "none",
+      "name": "Land",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 0
+     },
+     "updated_at": "2026-12-03T14:12:07.157609+00:00",
+     "version": 182
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.163704+00:00",
+     "entity_id": "fa:class:e965e335-7802-4699-83e8-fbc9ef7cd242",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 480,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Buildings",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 1
+     },
+     "updated_at": "2026-12-03T14:12:07.163704+00:00",
+     "version": 183
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.332943+00:00",
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 24000.0,
+      "amount_paid": 0.0,
+      "contact_name": "Lift Equipment Co",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2025-06-20",
+      "line_items": [
+       {
+        "line_id": "9b33ef72-6411-4dc0-a051-e78d73e17d9a",
+        "name": "Forklift",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 24000.0
+       }
+      ],
+      "linked": [],
+      "ref_id": "BILL-2612-0001",
+      "status": "awaiting_payment",
+      "subtotal": 24000.0,
+      "tax": 0.0,
+      "total": 24000.0
+     },
+     "updated_at": "2026-12-03T14:12:05.349019+00:00",
+     "version": 156
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.385357+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 24000.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 24000.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "status": "posted",
+      "ts": "2025-06-20"
+     },
+     "updated_at": "2026-12-03T14:12:05.393952+00:00",
+     "version": 158
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.411758+00:00",
+     "entity_id": "doc:BILL-2612-0002",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 32000.0,
+      "amount_paid": 0.0,
+      "contact_name": "City Motors",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2026-10-05",
+      "line_items": [
+       {
+        "line_id": "89678920-0a34-4c6b-a080-0d22f8432119",
+        "name": "Delivery van",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 32000.0
+       }
+      ],
+      "linked": [],
+      "ref_id": "BILL-2612-0002",
+      "status": "awaiting_payment",
+      "subtotal": 32000.0,
+      "tax": 0.0,
+      "total": 32000.0
+     },
+     "updated_at": "2026-12-03T14:12:05.422777+00:00",
+     "version": 160
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.448402+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0002:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 32000.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 32000.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0002 converted to bill",
+      "record_id": "doc:BILL-2612-0002",
+      "status": "posted",
+      "ts": "2026-10-05"
+     },
+     "updated_at": "2026-12-03T14:12:05.455426+00:00",
+     "version": 162
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.466535+00:00",
+     "entity_id": "doc:BILL-2612-0003",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 4350.0,
+      "amount_paid": 0.0,
+      "contact_name": "Office IT Supplies",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2026-11-12",
+      "line_items": [
+       {
+        "line_id": "5aa432ea-3014-4988-a785-64bd300e5aa9",
+        "name": "Laptop",
+        "quantity": 3,
+        "receive_as": "asset",
+        "unit_price": 1450.0
+       }
+      ],
+      "linked": [],
+      "ref_id": "BILL-2612-0003",
+      "status": "awaiting_payment",
+      "subtotal": 4350.0,
+      "tax": 0.0,
+      "total": 4350.0
+     },
+     "updated_at": "2026-12-03T14:12:05.475434+00:00",
+     "version": 164
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.493692+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0003:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1210",
+        "account_roles": [
+         "fixed_assets"
+        ],
+        "credit": 0.0,
+        "debit": 4350.0
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 4350.0,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0003 converted to bill",
+      "record_id": "doc:BILL-2612-0003",
+      "status": "posted",
+      "ts": "2026-11-12"
+     },
+     "updated_at": "2026-12-03T14:12:05.499446+00:00",
+     "version": 166
+    },
+    {
+     "created_at": "2026-12-03T14:12:05.510392+00:00",
+     "entity_id": "doc:BILL-2612-0004",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 18500.0,
+      "amount_paid": 0.0,
+      "contact_name": "Shopfit Builders",
+      "currency": "USD",
+      "discount_amount": 0.0,
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2026-12-01",
+      "line_items": [
+       {
+        "account_code": "1240",
+        "line_id": "e5a9e4c5-39c5-4858-b83a-a06e10903409",
+        "name": "Office fit-out",
+        "quantity": 1,
+        "receive_as": "asset",
+        "unit_price": 18500.0
+       }
+      ],
+      "linked": [],
+      "ref_id": "BILL-2612-0004",
+      "status": "awaiting_payment",
+      "subtotal": 18500.0,
+      "tax": 0.0,
+      "total": 18500.0
+     },
+     "updated_at": "2026-12-03T14:12:05.520213+00:00",
+     "version": 168
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.171908+00:00",
+     "entity_id": "fa:class:1341a574-9443-4e29-aadd-5bf4dd786973",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 120,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Plant and machinery",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 2
+     },
+     "updated_at": "2026-12-03T14:12:07.171908+00:00",
+     "version": 184
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.178657+00:00",
+     "entity_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 60,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Vehicles",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 3
+     },
+     "updated_at": "2026-12-03T14:12:07.178657+00:00",
+     "version": 185
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.185284+00:00",
+     "entity_id": "fa:class:a6bcd6d7-0404-4afd-87df-33fe2027c46f",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 84,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Furniture and fittings",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 4
+     },
+     "updated_at": "2026-12-03T14:12:07.185284+00:00",
+     "version": 186
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.190894+00:00",
+     "entity_id": "fa:class:589c7943-0701-4d7e-9544-347dd1bbcce6",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1210",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": 36,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Computer equipment",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 5
+     },
+     "updated_at": "2026-12-03T14:12:07.190894+00:00",
+     "version": 187
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.197358+00:00",
+     "entity_id": "fa:class:ac83da5e-9e93-467a-8cc4-9da49af56dfd",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1230",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "intangible",
+      "life_months": 36,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Software",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 6
+     },
+     "updated_at": "2026-12-03T14:12:07.197358+00:00",
+     "version": 188
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.203980+00:00",
+     "entity_id": "fa:class:15e44682-e837-4c77-ae70-3b9cbd52245a",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1230",
+      "construction": false,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "intangible",
+      "life_months": 60,
+      "measurement_policy": "cost",
+      "method": "straight_line",
+      "name": "Other intangibles",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 7
+     },
+     "updated_at": "2026-12-03T14:12:07.203980+00:00",
+     "version": 189
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.210998+00:00",
+     "entity_id": "fa:class:f714d145-f7f2-4de3-a5af-8e4fefe1e4c5",
+     "entity_type": "fa_class",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation_account": "1220",
+      "active_market": null,
+      "archived": false,
+      "asset_account": "1240",
+      "construction": true,
+      "convention": null,
+      "depreciation_account": "6400",
+      "kind": "tangible",
+      "life_months": null,
+      "measurement_policy": "cost",
+      "method": "none",
+      "name": "Assets under construction",
+      "params": {},
+      "residual_percent": "0",
+      "seq": 8
+     },
+     "updated_at": "2026-12-03T14:12:07.210998+00:00",
+     "version": 190
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.983501+00:00",
+     "entity_id": "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1",
+     "entity_type": "fa_movement",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amounts": {
+       "cost": "32000.00"
+      },
+      "asset_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+      "contributions": [
+       {
+        "amount": "32000.00",
+        "journal_id": "je:auto:doc:BILL-2612-0002:bill",
+        "line_index": 0
+       }
+      ],
+      "effective_date": "2026-10-05",
+      "kind": "posted",
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "operation": "registration",
+      "posting_date": "2026-10-05",
+      "provenance": "source",
+      "quantity": 1
+     },
+     "updated_at": "2026-12-03T14:12:07.983501+00:00",
+     "version": 196
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.977814+00:00",
+     "entity_id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+     "entity_type": "fa_asset",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "accumulated_depreciation": "0",
+      "accumulated_impairment": "0",
+      "available_date": "2026-10-05",
+      "class_id": "fa:class:5f076d88-b9b9-407a-8df8-70616fddfb4b",
+      "cost": "32000.00",
+      "description": null,
+      "fund_id": null,
+      "make": null,
+      "model": null,
+      "movement_count": 1,
+      "name": "Delivery van",
+      "notes": null,
+      "number": "FA-0001",
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "policy": {
+       "convention": "full_month",
+       "life_months": 60,
+       "method": "straight_line",
+       "params": {},
+       "residual_percent": "0"
+      },
+      "quantity": 1,
+      "revaluation_surplus": "0",
+      "serial": null,
+      "sources": [
+       {
+        "amount": "32000.00",
+        "ref": "BILL-2612-0002",
+        "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+       }
+      ],
+      "status": "active",
+      "version": 1
+     },
+     "updated_at": "2026-12-03T14:12:07.987741+00:00",
+     "version": 197
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.991652+00:00",
+     "entity_id": "fa:src:doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+     "entity_type": "fa_src",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "account": "1210",
+      "allocation": "separate",
+      "amount": "32000.0",
+      "asset_ids": [
+       "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+      ],
+      "date": "2026-10-05",
+      "description": "Delivery van",
+      "generation": 0,
+      "journal_id": "je:auto:doc:BILL-2612-0002:bill",
+      "kind": "acquisition",
+      "line_index": 0,
+      "numbers": [
+       "FA-0001"
+      ],
+      "op_key": "agent:748d8735530048af931c59b9a6566dfc",
+      "source": "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119",
+      "status": "claimed"
+     },
+     "updated_at": "2026-12-03T14:12:07.991652+00:00",
+     "version": 198
+    },
+    {
+     "created_at": "2026-12-03T14:12:07.996017+00:00",
+     "entity_id": "fa:op:agent:748d8735530048af931c59b9a6566dfc",
+     "entity_type": "fa_op",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "effects": {
+       "assets": [
+        "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453"
+       ],
+       "claims": [
+        "doc:BILL-2612-0002:89678920-0a34-4c6b-a080-0d22f8432119"
+       ],
+       "journals": [],
+       "maint": [],
+       "movements": [
+        "fa:mv:7b9c0420-fd22-4a76-8dca-5be992d56453:1"
+       ]
+      },
+      "intent_hash": "6e5502e1e0993f7a7abc9e0d63c649b989bbfc3120b1b88407142afe54a01a9e",
+      "result": {
+       "assets": [
+        {
+         "id": "fa:asset:7b9c0420-fd22-4a76-8dca-5be992d56453",
+         "number": "FA-0001"
+        }
+       ],
+       "journals": []
+      },
+      "type": "registration"
+     },
+     "updated_at": "2026-12-03T14:12:07.996017+00:00",
+     "version": 199
+    }
+   ],
+   "runs": {},
+   "user_id": "c9f65b93-9dfc-499d-b4da-082abdc755eb"
+  },
   "booked": {
    "accounts": [
     {
@@ -548,10 +3149,10 @@
      "timezone": "Pacific/Kiritimati"
     }
    },
-   "company_id": "f3642f33-f457-444a-afbb-8ec00220b73b",
+   "company_id": "ec380311-7b89-4c26-8f43-b48978271cb3",
    "items": {
-    "BIG": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
-    "SMALL": "item:9b7f411f-ee7b-401d-b800-5af634915700"
+    "BIG": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
+    "SMALL": "item:4d8e9611-fd17-469a-8670-4419ca8beb48"
    },
    "ledger": [
     {
@@ -567,13 +3168,13 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61",
+     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
@@ -581,42 +3182,42 @@
       "new_price": 100000000000000.1,
       "price_type": "cost_price"
      },
-     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "entity_type": "item",
      "event_type": "item.pricing.set",
-     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61:price:cost_price",
+     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516:price:cost_price",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T11:28:24.148839+00:00"
+      "ts": "2026-12-03T14:12:08.054004+00:00"
      },
-     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "9248a5c4-a87d-48d5-97dd-a26d913c7d61:make-available",
+     "idempotency_key": "c965e518-350d-4ce2-ba1a-396aaa103516:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "idempotency_key": "lot-account:item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
@@ -642,30 +3243,30 @@
       "memo": "Opening stock made available",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "draft-stock:3:c",
+     "idempotency_key": "draft-stock:202:c",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "draft-stock:3:p",
+     "idempotency_key": "draft-stock:202:p",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
@@ -680,13 +3281,13 @@
       "status": "draft",
       "tax_codes": []
      },
-     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
      "entity_type": "item",
      "event_type": "item.created",
-     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc",
+     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
@@ -694,42 +3295,42 @@
       "new_price": 10.1,
       "price_type": "cost_price"
      },
-     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
      "entity_type": "item",
      "event_type": "item.pricing.set",
-     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc:price:cost_price",
+     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef:price:cost_price",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "new_status": "available",
-      "ts": "2026-12-03T11:28:24.201829+00:00"
+      "ts": "2026-12-03T14:12:08.118270+00:00"
      },
-     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
      "entity_type": "item",
      "event_type": "item.status.set",
-     "idempotency_key": "7a11e8c9-dbbc-484a-b590-a153d28832fc:make-available",
+     "idempotency_key": "e51b9ec5-980d-4040-9e06-8f8344cf6eef:make-available",
      "metadata": {},
      "source": "api",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "inventory_account_code": "1130-OB"
      },
-     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
      "entity_type": "item",
      "event_type": "item.inventory_account.recorded",
-     "idempotency_key": "lot-account:item:9b7f411f-ee7b-401d-b800-5af634915700",
+     "idempotency_key": "lot-account:item:4d8e9611-fd17-469a-8670-4419ca8beb48",
      "metadata": {
       "recorded_by": "made available"
      },
      "source": "system",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
@@ -755,36 +3356,36 @@
       "memo": "Opening stock made available",
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.created",
-     "idempotency_key": "draft-stock:9:c",
+     "idempotency_key": "draft-stock:208:c",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     },
     {
      "actor": true,
      "data": {
       "ts": "2026-12-04"
      },
-     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
      "entity_type": "journal_entry",
      "event_type": "acc.journal_entry.posted",
-     "idempotency_key": "draft-stock:9:p",
+     "idempotency_key": "draft-stock:208:p",
      "metadata": {
       "trigger": "item.made-available"
      },
      "source": "auto_je",
-     "ts": "2026-12-03T11:28:23.761357+00:00"
+     "ts": "2026-12-03T14:12:05.139587+00:00"
     }
    ],
    "projections": [
     {
-     "created_at": "2026-12-03T11:28:24.134278+00:00",
-     "entity_id": "item:e83b1e51-fd45-46fd-987e-eb29eb14b23d",
+     "created_at": "2026-12-03T14:12:08.044857+00:00",
+     "entity_id": "item:2093fda8-ce99-4168-92ea-06326b0cc35c",
      "entity_type": "item",
      "expires_at": null,
      "is_available": null,
@@ -810,43 +3411,12 @@
       "status": "available",
       "tax_codes": []
      },
-     "updated_at": "2026-12-03T11:28:24.160975+00:00",
-     "version": 4
+     "updated_at": "2026-12-03T14:12:08.066481+00:00",
+     "version": 203
     },
     {
-     "created_at": "2026-12-03T11:28:24.194839+00:00",
-     "entity_id": "item:9b7f411f-ee7b-401d-b800-5af634915700",
-     "entity_type": "item",
-     "expires_at": null,
-     "is_available": null,
-     "is_expired": null,
-     "is_in_production": null,
-     "is_on_marketplace": null,
-     "is_on_memo": null,
-     "is_sync_to_shopify": null,
-     "state": {
-      "allow_splitting": true,
-      "attributes": {},
-      "cost_base": 30.3,
-      "cost_landed": 0.0,
-      "cost_total": 30.3,
-      "inventory_account_code": "1130-OB",
-      "inventory_type": "stocked",
-      "name": "SMALL",
-      "purchase_conversion_factor": 1,
-      "purchase_unit": "piece",
-      "quantity": 3.0,
-      "sell_by": "piece",
-      "sku": "SMALL",
-      "status": "available",
-      "tax_codes": []
-     },
-     "updated_at": "2026-12-03T11:28:24.211680+00:00",
-     "version": 10
-    },
-    {
-     "created_at": "2026-12-03T11:28:24.172163+00:00",
-     "entity_id": "je:auto:item:e83b1e51-fd45-46fd-987e-eb29eb14b23d:made-available:3",
+     "created_at": "2026-12-03T14:12:08.079881+00:00",
+     "entity_id": "je:auto:item:2093fda8-ce99-4168-92ea-06326b0cc35c:made-available:202",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -879,12 +3449,43 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T11:28:24.176828+00:00",
-     "version": 6
+     "updated_at": "2026-12-03T14:12:08.085948+00:00",
+     "version": 205
     },
     {
-     "created_at": "2026-12-03T11:28:24.221351+00:00",
-     "entity_id": "je:auto:item:9b7f411f-ee7b-401d-b800-5af634915700:made-available:9",
+     "created_at": "2026-12-03T14:12:08.106423+00:00",
+     "entity_id": "item:4d8e9611-fd17-469a-8670-4419ca8beb48",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "cost_base": 30.3,
+      "cost_landed": 0.0,
+      "cost_total": 30.3,
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "name": "SMALL",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 3.0,
+      "sell_by": "piece",
+      "sku": "SMALL",
+      "status": "available",
+      "tax_codes": []
+     },
+     "updated_at": "2026-12-03T14:12:08.131361+00:00",
+     "version": 209
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.145021+00:00",
+     "entity_id": "je:auto:item:4d8e9611-fd17-469a-8670-4419ca8beb48:made-available:208",
      "entity_type": "journal_entry",
      "expires_at": null,
      "is_available": null,
@@ -917,12 +3518,2016 @@
       "status": "posted",
       "ts": "2026-12-04"
      },
-     "updated_at": "2026-12-03T11:28:24.225797+00:00",
-     "version": 12
+     "updated_at": "2026-12-03T14:12:08.151147+00:00",
+     "version": 211
     }
    ],
    "runs": {},
-   "user_id": "b750be5b-4877-4699-a6fa-a3900db7e18f"
+   "user_id": "b6ab90ff-9db3-4b2a-bea5-ed7e626c2c4b"
+  },
+  "open_run": {
+   "accounts": [
+    {
+     "account_type": "asset",
+     "code": "1000",
+     "name": "Assets",
+     "parent_code": null
+    },
+    {
+     "account_type": "asset",
+     "code": "1100",
+     "name": "Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1110",
+     "name": "Cash and Cash Equivalents",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1120",
+     "name": "Accounts Receivable",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130",
+     "name": "Inventory",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-P",
+     "name": "Inventory - Purchased",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-OB",
+     "name": "Inventory - Opening Balance",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-FRT",
+     "name": "Inventory - Freight Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-INS",
+     "name": "Inventory - Insurance Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-DTY",
+     "name": "Inventory - Import Duty Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-IVT",
+     "name": "Inventory - Non-Recoverable Import VAT Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-WIP",
+     "name": "Inventory - Work in Progress",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1140",
+     "name": "Prepaid Expenses",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1150",
+     "name": "VAT Receivable (Input VAT)",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1170",
+     "name": "Disputed Payments",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1200",
+     "name": "Non-Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1210",
+     "name": "Property, Plant and Equipment",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1220",
+     "name": "Accumulated Depreciation",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1230",
+     "name": "Intangible Assets",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1240",
+     "name": "Assets Under Construction",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "liability",
+     "code": "2000",
+     "name": "Liabilities",
+     "parent_code": null
+    },
+    {
+     "account_type": "liability",
+     "code": "2100",
+     "name": "Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2110",
+     "name": "Accounts Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2115",
+     "name": "Consignor Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2120",
+     "name": "VAT Payable (Output VAT)",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2130",
+     "name": "Withholding Tax Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2140",
+     "name": "Accrued Expenses",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2150",
+     "name": "Social Security Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2160",
+     "name": "Deferred Revenue",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2200",
+     "name": "Non-Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2210",
+     "name": "Long-term Loans",
+     "parent_code": "2200"
+    },
+    {
+     "account_type": "equity",
+     "code": "3000",
+     "name": "Equity",
+     "parent_code": null
+    },
+    {
+     "account_type": "equity",
+     "code": "3100",
+     "name": "Registered Capital",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3200",
+     "name": "Retained Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3300",
+     "name": "Current Year Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3400",
+     "name": "Revaluation Surplus",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4000",
+     "name": "Revenue",
+     "parent_code": null
+    },
+    {
+     "account_type": "revenue",
+     "code": "4100",
+     "name": "Sales Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4200",
+     "name": "Service Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4300",
+     "name": "Other Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4400",
+     "name": "Interest Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5000",
+     "name": "Cost of Goods Sold",
+     "parent_code": null
+    },
+    {
+     "account_type": "cogs",
+     "code": "5100",
+     "name": "Cost of Goods Sold",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5200",
+     "name": "Direct Labor",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5300",
+     "name": "Manufacturing Overhead",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6000",
+     "name": "Operating Expenses",
+     "parent_code": null
+    },
+    {
+     "account_type": "expense",
+     "code": "6100",
+     "name": "Salaries and Wages",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6200",
+     "name": "Rent",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6300",
+     "name": "Utilities",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6400",
+     "name": "Depreciation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6410",
+     "name": "Impairment of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6500",
+     "name": "Professional Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6600",
+     "name": "Marketing and Advertising",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6700",
+     "name": "Insurance",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6800",
+     "name": "Office Supplies",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6900",
+     "name": "Travel and Transportation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6940",
+     "name": "Online Payment Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6945",
+     "name": "Payment Dispute Losses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6950",
+     "name": "Miscellaneous Expenses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6960",
+     "name": "Foreign Exchange Difference",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6970",
+     "name": "Inventory Shrinkage & Write-offs",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6980",
+     "name": "Gain or Loss on Disposal of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1111",
+     "name": "Default Bank Account (Checking)",
+     "parent_code": "1110"
+    }
+   ],
+   "company": {
+    "name": "CostCo",
+    "settings": {
+     "currency": "USD",
+     "inventory_origin_schema": 1,
+     "posting_role_scopes": {
+      "accumulated_depreciation": [
+       "1220"
+      ],
+      "asset_disposal_clearing": [
+       "1160"
+      ],
+      "assets_under_construction": [
+       "1240"
+      ],
+      "cash_and_equivalents": [
+       "1110"
+      ],
+      "cogs": [
+       "5100"
+      ],
+      "consignor_payable": [
+       "2115"
+      ],
+      "default_deposit": [
+       "1111"
+      ],
+      "deferred_revenue": [
+       "2160"
+      ],
+      "depreciation_expense": [
+       "6400"
+      ],
+      "disposal_gain": [
+       "6980"
+      ],
+      "disposal_loss": [
+       "6980"
+      ],
+      "disputed_payments": [
+       "1170"
+      ],
+      "fixed_assets": [
+       "1210"
+      ],
+      "fx_gain": [
+       "6960"
+      ],
+      "fx_loss": [
+       "6960"
+      ],
+      "general_expense": [
+       "6950"
+      ],
+      "impairment_loss": [
+       "6410"
+      ],
+      "intangible_assets": [
+       "1230"
+      ],
+      "inventory": [
+       "1130"
+      ],
+      "inventory_opening": [
+       "1130-OB"
+      ],
+      "inventory_purchased": [
+       "1130-P"
+      ],
+      "landed_duty": [
+       "1130-DTY"
+      ],
+      "landed_freight": [
+       "1130-FRT"
+      ],
+      "landed_import_vat": [
+       "1130-IVT"
+      ],
+      "landed_insurance": [
+       "1130-INS"
+      ],
+      "online_payment_fees": [
+       "6940"
+      ],
+      "payable": [
+       "2110"
+      ],
+      "payment_dispute_losses": [
+       "6945"
+      ],
+      "receivable": [
+       "1120"
+      ],
+      "retained_earnings": [
+       "3200"
+      ],
+      "revaluation_surplus": [
+       "3400"
+      ],
+      "sales_revenue": [
+       "4100"
+      ],
+      "stock_gain": [
+       "4300"
+      ],
+      "stock_shrinkage": [
+       "6970"
+      ],
+      "tax_input": [
+       "1150"
+      ],
+      "tax_output": [
+       "2120"
+      ],
+      "work_in_progress": [
+       "1130-WIP"
+      ]
+     },
+     "posting_roles": {
+      "accumulated_depreciation": "1220",
+      "asset_disposal_clearing": "1160",
+      "assets_under_construction": "1240",
+      "cash_and_equivalents": "1110",
+      "cogs": "5100",
+      "consignor_payable": "2115",
+      "default_deposit": "1111",
+      "deferred_revenue": "2160",
+      "depreciation_expense": "6400",
+      "disposal_gain": "6980",
+      "disposal_loss": "6980",
+      "disputed_payments": "1170",
+      "fixed_assets": "1210",
+      "fx_gain": "6960",
+      "fx_loss": "6960",
+      "general_expense": "6950",
+      "impairment_loss": "6410",
+      "intangible_assets": "1230",
+      "inventory": "1130",
+      "inventory_opening": "1130-OB",
+      "inventory_purchased": "1130-P",
+      "landed_duty": "1130-DTY",
+      "landed_freight": "1130-FRT",
+      "landed_import_vat": "1130-IVT",
+      "landed_insurance": "1130-INS",
+      "online_payment_fees": "6940",
+      "payable": "2110",
+      "payment_dispute_losses": "6945",
+      "receivable": "1120",
+      "retained_earnings": "3200",
+      "revaluation_surplus": "3400",
+      "sales_revenue": "4100",
+      "stock_gain": "4300",
+      "stock_shrinkage": "6970",
+      "tax_input": "1150",
+      "tax_output": "2120",
+      "work_in_progress": "1130-WIP"
+     },
+     "posting_roles_schema": 5,
+     "timezone": "Pacific/Kiritimati"
+    }
+   },
+   "company_id": "571053c6-8f98-4628-a6d5-c905cc1a71d4",
+   "items": {
+    "BIG": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+    "MADE": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f"
+   },
+   "ledger": [
+    {
+     "actor": true,
+     "data": {
+      "allow_splitting": true,
+      "attributes": {},
+      "inventory_type": "stocked",
+      "name": "BIG",
+      "quantity": 1.0,
+      "sell_by": "kg",
+      "sku": "BIG",
+      "status": "draft",
+      "tax_codes": []
+     },
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_price": 100000000000000.1,
+      "price_type": "cost_price"
+     },
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "event_type": "item.pricing.set",
+     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0:price:cost_price",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_status": "available",
+      "ts": "2026-12-03T14:12:08.401019+00:00"
+     },
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "event_type": "item.status.set",
+     "idempotency_key": "0453eb8c-4a64-4fde-a005-e5b89a4106c0:make-available",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "inventory_account_code": "1130-OB"
+     },
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "event_type": "item.inventory_account.recorded",
+     "idempotency_key": "lot-account:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "metadata": {
+      "recorded_by": "made available"
+     },
+     "source": "system",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.1
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 100000000000000.1,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "draft-stock:222:c",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "draft-stock:222:p",
+     "metadata": {
+      "trigger": "item.made-available"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "allow_splitting": true,
+      "attributes": {},
+      "inventory_type": "stocked",
+      "name": "MADE",
+      "quantity": 0.0,
+      "sell_by": "piece",
+      "sku": "MADE",
+      "status": "draft",
+      "tax_codes": []
+     },
+     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "2645894c-a284-43f7-b038-580b9a3c9210",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "new_status": "available",
+      "ts": "2026-12-03T14:12:08.480014+00:00"
+     },
+     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_type": "item",
+     "event_type": "item.status.set",
+     "idempotency_key": "2645894c-a284-43f7-b038-580b9a3c9210:make-available",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "inventory_account_code": "1130-OB"
+     },
+     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_type": "item",
+     "event_type": "item.inventory_account.recorded",
+     "idempotency_key": "lot-account:item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "metadata": {
+      "recorded_by": "made available"
+     },
+     "source": "system",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "description": "open",
+      "expected_outputs": [
+       {
+        "category": null,
+        "name": "MADE",
+        "quantity": 1.0,
+        "sku": "MADE"
+       }
+      ],
+      "inputs": [
+       {
+        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "quantity": 0.333
+       }
+      ],
+      "order_type": "assembly",
+      "output_item_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f"
+     },
+     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "entity_type": "mfg_order",
+     "event_type": "mfg.order.created",
+     "idempotency_key": "mfg:created:6b56e8fabf8446229ee0e531f6fc5d35",
+     "metadata": {
+      "request": "f8392e692c03faad701caaa14d96c3d4"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "quantity_consumed": 0.333
+     },
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "event_type": "item.consumed",
+     "idempotency_key": "mfg:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "metadata": {
+      "manufacturing_order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 33300000000000.04,
+        "debit": 0.0
+       },
+       {
+        "account": "1130-WIP",
+        "account_roles": [
+         "work_in_progress"
+        ],
+        "credit": 0.0,
+        "debit": 33300000000000.04
+       }
+      ],
+      "memo": "Components issued to production run WO-27198733",
+      "record_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:mfg.issue:6511b413990844cf9f46b0e415be5587:c",
+     "metadata": {
+      "order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "trigger": "mfg.order.issue"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:mfg.issue:6511b413990844cf9f46b0e415be5587:p",
+     "metadata": {
+      "order_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "trigger": "mfg.order.issue"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "issued_by": "d7fac5cd-ddbb-4542-b4f7-a010f07fd4eb",
+      "items": [
+       {
+        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "quantity": 0.333,
+        "value": "33300000000000.04"
+       }
+      ],
+      "request": "39bc6b8e69472751b4606d2db9003713",
+      "ts": "2026-12-04",
+      "value": "33300000000000.04",
+      "wip_account_code": "1130-WIP"
+     },
+     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "entity_type": "mfg_order",
+     "event_type": "mfg.order.issued",
+     "idempotency_key": "mfg:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    }
+   ],
+   "projections": [
+    {
+     "created_at": "2026-12-03T14:12:08.475859+00:00",
+     "entity_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "name": "MADE",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "piece",
+      "quantity": 0.0,
+      "sell_by": "piece",
+      "sku": "MADE",
+      "status": "available",
+      "tax_codes": []
+     },
+     "updated_at": "2026-12-03T14:12:08.494883+00:00",
+     "version": 228
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.392155+00:00",
+     "entity_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "allow_splitting": true,
+      "attributes": {},
+      "cost_base": 66700000000000.06,
+      "cost_landed": 0.0,
+      "cost_total": 66700000000000.06,
+      "inventory_account_code": "1130-OB",
+      "inventory_type": "stocked",
+      "name": "BIG",
+      "purchase_conversion_factor": 1,
+      "purchase_unit": "kg",
+      "quantity": 0.667,
+      "sell_by": "kg",
+      "sku": "BIG",
+      "status": "available",
+      "tax_codes": []
+     },
+     "updated_at": "2026-12-03T14:12:08.553736+00:00",
+     "version": 230
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.575557+00:00",
+     "entity_id": "je:auto:mfg:27198733-d4a5-49da-aaa9-46383c40fe32:issue:6511b413990844cf9f46b0e415be5587",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 33300000000000.04,
+        "debit": 0.0
+       },
+       {
+        "account": "1130-WIP",
+        "account_roles": [
+         "work_in_progress"
+        ],
+        "credit": 0.0,
+        "debit": 33300000000000.04
+       }
+      ],
+      "memo": "Components issued to production run WO-27198733",
+      "record_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:12:08.581197+00:00",
+     "version": 232
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.520341+00:00",
+     "entity_id": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32",
+     "entity_type": "mfg_order",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": true,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "actual_outputs": [],
+      "description": "open",
+      "entity_type": "mfg_order",
+      "expected_outputs": [
+       {
+        "category": null,
+        "name": "MADE",
+        "quantity": 1.0,
+        "sku": "MADE"
+       }
+      ],
+      "inputs": [
+       {
+        "issued_qty": 0.333,
+        "issued_value": "33300000000000.04",
+        "item_id": "item:76bd636e-fb4d-492d-a5d1-c244f6acdeda",
+        "quantity": 0.333
+       }
+      ],
+      "is_in_production": true,
+      "order_type": "assembly",
+      "output_item_id": "item:5f44bb99-a5e5-486b-a03a-9505dba8f42f",
+      "received_lots": [],
+      "received_qty": 0.0,
+      "status": "in_progress",
+      "wip_account_code": "1130-WIP",
+      "wip_issued": "33300000000000.04"
+     },
+     "updated_at": "2026-12-03T14:12:08.585221+00:00",
+     "version": 233
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.425497+00:00",
+     "entity_id": "je:auto:item:76bd636e-fb4d-492d-a5d1-c244f6acdeda:made-available:222",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-OB",
+        "account_roles": [
+         "inventory_opening"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.1
+       },
+       {
+        "account": "3200",
+        "account_roles": [
+         "retained_earnings"
+        ],
+        "credit": 100000000000000.1,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Opening stock made available",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:12:08.431201+00:00",
+     "version": 225
+    }
+   ],
+   "runs": {
+    "open": "mfg:27198733-d4a5-49da-aaa9-46383c40fe32"
+   },
+   "user_id": "d7fac5cd-ddbb-4542-b4f7-a010f07fd4eb"
+  },
+  "part_received": {
+   "accounts": [
+    {
+     "account_type": "asset",
+     "code": "1000",
+     "name": "Assets",
+     "parent_code": null
+    },
+    {
+     "account_type": "asset",
+     "code": "1100",
+     "name": "Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1110",
+     "name": "Cash and Cash Equivalents",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1120",
+     "name": "Accounts Receivable",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130",
+     "name": "Inventory",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-P",
+     "name": "Inventory - Purchased",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-OB",
+     "name": "Inventory - Opening Balance",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-FRT",
+     "name": "Inventory - Freight Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-INS",
+     "name": "Inventory - Insurance Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-DTY",
+     "name": "Inventory - Import Duty Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-IVT",
+     "name": "Inventory - Non-Recoverable Import VAT Clearing",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1130-WIP",
+     "name": "Inventory - Work in Progress",
+     "parent_code": "1130"
+    },
+    {
+     "account_type": "asset",
+     "code": "1140",
+     "name": "Prepaid Expenses",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1150",
+     "name": "VAT Receivable (Input VAT)",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1160",
+     "name": "Asset Sale Clearing",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1170",
+     "name": "Disputed Payments",
+     "parent_code": "1100"
+    },
+    {
+     "account_type": "asset",
+     "code": "1200",
+     "name": "Non-Current Assets",
+     "parent_code": "1000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1210",
+     "name": "Property, Plant and Equipment",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1220",
+     "name": "Accumulated Depreciation",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1230",
+     "name": "Intangible Assets",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "asset",
+     "code": "1240",
+     "name": "Assets Under Construction",
+     "parent_code": "1200"
+    },
+    {
+     "account_type": "liability",
+     "code": "2000",
+     "name": "Liabilities",
+     "parent_code": null
+    },
+    {
+     "account_type": "liability",
+     "code": "2100",
+     "name": "Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2110",
+     "name": "Accounts Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2115",
+     "name": "Consignor Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2120",
+     "name": "VAT Payable (Output VAT)",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2130",
+     "name": "Withholding Tax Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2140",
+     "name": "Accrued Expenses",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2150",
+     "name": "Social Security Payable",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2160",
+     "name": "Deferred Revenue",
+     "parent_code": "2100"
+    },
+    {
+     "account_type": "liability",
+     "code": "2200",
+     "name": "Non-Current Liabilities",
+     "parent_code": "2000"
+    },
+    {
+     "account_type": "liability",
+     "code": "2210",
+     "name": "Long-term Loans",
+     "parent_code": "2200"
+    },
+    {
+     "account_type": "equity",
+     "code": "3000",
+     "name": "Equity",
+     "parent_code": null
+    },
+    {
+     "account_type": "equity",
+     "code": "3100",
+     "name": "Registered Capital",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3200",
+     "name": "Retained Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3300",
+     "name": "Current Year Earnings",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "equity",
+     "code": "3400",
+     "name": "Revaluation Surplus",
+     "parent_code": "3000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4000",
+     "name": "Revenue",
+     "parent_code": null
+    },
+    {
+     "account_type": "revenue",
+     "code": "4100",
+     "name": "Sales Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4200",
+     "name": "Service Revenue",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4300",
+     "name": "Other Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "revenue",
+     "code": "4400",
+     "name": "Interest Income",
+     "parent_code": "4000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5000",
+     "name": "Cost of Goods Sold",
+     "parent_code": null
+    },
+    {
+     "account_type": "cogs",
+     "code": "5100",
+     "name": "Cost of Goods Sold",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5200",
+     "name": "Direct Labor",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "cogs",
+     "code": "5300",
+     "name": "Manufacturing Overhead",
+     "parent_code": "5000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6000",
+     "name": "Operating Expenses",
+     "parent_code": null
+    },
+    {
+     "account_type": "expense",
+     "code": "6100",
+     "name": "Salaries and Wages",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6200",
+     "name": "Rent",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6300",
+     "name": "Utilities",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6400",
+     "name": "Depreciation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6410",
+     "name": "Impairment of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6500",
+     "name": "Professional Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6600",
+     "name": "Marketing and Advertising",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6700",
+     "name": "Insurance",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6800",
+     "name": "Office Supplies",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6900",
+     "name": "Travel and Transportation",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6940",
+     "name": "Online Payment Fees",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6945",
+     "name": "Payment Dispute Losses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6950",
+     "name": "Miscellaneous Expenses",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6960",
+     "name": "Foreign Exchange Difference",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6970",
+     "name": "Inventory Shrinkage & Write-offs",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "expense",
+     "code": "6980",
+     "name": "Gain or Loss on Disposal of Assets",
+     "parent_code": "6000"
+    },
+    {
+     "account_type": "asset",
+     "code": "1111",
+     "name": "Default Bank Account (Checking)",
+     "parent_code": "1110"
+    }
+   ],
+   "company": {
+    "name": "CostCo",
+    "settings": {
+     "currency": "USD",
+     "inventory_origin_schema": 1,
+     "posting_role_scopes": {
+      "accumulated_depreciation": [
+       "1220"
+      ],
+      "asset_disposal_clearing": [
+       "1160"
+      ],
+      "assets_under_construction": [
+       "1240"
+      ],
+      "cash_and_equivalents": [
+       "1110"
+      ],
+      "cogs": [
+       "5100"
+      ],
+      "consignor_payable": [
+       "2115"
+      ],
+      "default_deposit": [
+       "1111"
+      ],
+      "deferred_revenue": [
+       "2160"
+      ],
+      "depreciation_expense": [
+       "6400"
+      ],
+      "disposal_gain": [
+       "6980"
+      ],
+      "disposal_loss": [
+       "6980"
+      ],
+      "disputed_payments": [
+       "1170"
+      ],
+      "fixed_assets": [
+       "1210"
+      ],
+      "fx_gain": [
+       "6960"
+      ],
+      "fx_loss": [
+       "6960"
+      ],
+      "general_expense": [
+       "6950"
+      ],
+      "impairment_loss": [
+       "6410"
+      ],
+      "intangible_assets": [
+       "1230"
+      ],
+      "inventory": [
+       "1130"
+      ],
+      "inventory_opening": [
+       "1130-OB"
+      ],
+      "inventory_purchased": [
+       "1130-P"
+      ],
+      "landed_duty": [
+       "1130-DTY"
+      ],
+      "landed_freight": [
+       "1130-FRT"
+      ],
+      "landed_import_vat": [
+       "1130-IVT"
+      ],
+      "landed_insurance": [
+       "1130-INS"
+      ],
+      "online_payment_fees": [
+       "6940"
+      ],
+      "payable": [
+       "2110"
+      ],
+      "payment_dispute_losses": [
+       "6945"
+      ],
+      "receivable": [
+       "1120"
+      ],
+      "retained_earnings": [
+       "3200"
+      ],
+      "revaluation_surplus": [
+       "3400"
+      ],
+      "sales_revenue": [
+       "4100"
+      ],
+      "stock_gain": [
+       "4300"
+      ],
+      "stock_shrinkage": [
+       "6970"
+      ],
+      "tax_input": [
+       "1150"
+      ],
+      "tax_output": [
+       "2120"
+      ],
+      "work_in_progress": [
+       "1130-WIP"
+      ]
+     },
+     "posting_roles": {
+      "accumulated_depreciation": "1220",
+      "asset_disposal_clearing": "1160",
+      "assets_under_construction": "1240",
+      "cash_and_equivalents": "1110",
+      "cogs": "5100",
+      "consignor_payable": "2115",
+      "default_deposit": "1111",
+      "deferred_revenue": "2160",
+      "depreciation_expense": "6400",
+      "disposal_gain": "6980",
+      "disposal_loss": "6980",
+      "disputed_payments": "1170",
+      "fixed_assets": "1210",
+      "fx_gain": "6960",
+      "fx_loss": "6960",
+      "general_expense": "6950",
+      "impairment_loss": "6410",
+      "intangible_assets": "1230",
+      "inventory": "1130",
+      "inventory_opening": "1130-OB",
+      "inventory_purchased": "1130-P",
+      "landed_duty": "1130-DTY",
+      "landed_freight": "1130-FRT",
+      "landed_import_vat": "1130-IVT",
+      "landed_insurance": "1130-INS",
+      "online_payment_fees": "6940",
+      "payable": "2110",
+      "payment_dispute_losses": "6945",
+      "receivable": "1120",
+      "retained_earnings": "3200",
+      "revaluation_surplus": "3400",
+      "sales_revenue": "4100",
+      "stock_gain": "4300",
+      "stock_shrinkage": "6970",
+      "tax_input": "1150",
+      "tax_output": "2120",
+      "work_in_progress": "1130-WIP"
+     },
+     "posting_roles_schema": 5,
+     "sequences": {
+      "bill": {
+       "day": 4,
+       "month": 12,
+       "next": 2,
+       "pattern": "{PREFIX}-{YY}{MM}-{####}",
+       "prefix": "BILL",
+       "year": 2026
+      }
+     },
+     "timezone": "Pacific/Kiritimati"
+    }
+   },
+   "company_id": "35c9d6eb-926c-4b15-abe2-be06ac5e70eb",
+   "items": {},
+   "ledger": [
+    {
+     "actor": true,
+     "data": {
+      "amount_outstanding": 100000000000030.1,
+      "amount_paid": 0.0,
+      "contact_id": "supplier:1",
+      "currency": "USD",
+      "discount": 0,
+      "discount_amount": 0.0,
+      "doc_taxes": [],
+      "doc_type": "bill",
+      "issue_date": "2026-12-04",
+      "line_items": [
+       {
+        "line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed",
+        "line_total": 30.0,
+        "name": "Part",
+        "quantity": 3.0,
+        "sku": "PART",
+        "taxes": [],
+        "unit_price": 10.0
+       }
+      ],
+      "ref_id": "BILL-2612-0001",
+      "shipping": 100000000000000.1,
+      "status": "draft",
+      "subtotal": 30.0,
+      "tax": 0.0,
+      "terms_template": "Standard Purchase Terms",
+      "terms_text": "Goods must conform to agreed specifications.",
+      "total": 100000000000030.1
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.created",
+     "idempotency_key": "16cbfbfe-d4e7-471a-9fff-db29f225060a",
+     "metadata": {
+      "request": "0db27601e57c166e69481f4d4a6ad7cee70516214236e09d567a6cb6954f9999"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {},
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.finalized",
+     "idempotency_key": "34c3c53d-09d1-44a9-a464-1ddc26007c9a",
+     "metadata": {},
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 30.0
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.1
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 100000000000030.1,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0001:po.converted_to_bill:0:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.converted_to_bill"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "barcode": "000001",
+      "cost_total": 10.0,
+      "inventory_account_code": "1130-P",
+      "landed_costs": {
+       "doc:BILL-2612-0001::freight": 33333333333333.36
+      },
+      "location_id": "",
+      "name": "Part",
+      "quantity": 1.0,
+      "sku": "PART"
+     },
+     "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
+     "entity_type": "item",
+     "event_type": "item.created",
+     "idempotency_key": "fd200211-00ea-4866-a526-e638cb89324e:line:0",
+     "metadata": {
+      "source_doc": "doc:BILL-2612-0001"
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "created_item_ids": [
+       "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76"
+      ],
+      "location_id": "",
+      "notes": null,
+      "received_by": "ac7fa9aa-68d8-4ef7-bc14-f05bc62d8654",
+      "received_items": [
+       {
+        "condition": "good",
+        "name": "Part",
+        "po_line_index": 0,
+        "quantity_received": 1.0,
+        "receive_as": "stock",
+        "sku": "PART",
+        "source_line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed"
+       }
+      ]
+     },
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "event_type": "doc.received",
+     "idempotency_key": "fd200211-00ea-4866-a526-e638cb89324e",
+     "metadata": {
+      "request": "a37dd6908e491b7e99eba45eaf517ea26ded335312c37b9329d06b8e8c3b585b",
+      "result": {
+       "line_counts": {
+        "asset": 0,
+        "expense": 0,
+        "stock": 1
+       }
+      }
+     },
+     "source": "api",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 33333333333333.36
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 33333333333333.36,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 landed-cost capitalisation",
+      "record_id": "doc:BILL-2612-0001",
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.created",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:fd200211-00ea-4866-a526-e638cb89324e:c",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.landed_capitalised"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    },
+    {
+     "actor": true,
+     "data": {
+      "ts": "2026-12-04"
+     },
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "entity_type": "journal_entry",
+     "event_type": "acc.journal_entry.posted",
+     "idempotency_key": "je:doc:BILL-2612-0001:landed.cap:fd200211-00ea-4866-a526-e638cb89324e:p",
+     "metadata": {
+      "doc_id": "doc:BILL-2612-0001",
+      "trigger": "doc.landed_capitalised"
+     },
+     "source": "auto_je",
+     "ts": "2026-12-03T14:12:05.139587+00:00"
+    }
+   ],
+   "projections": [
+    {
+     "created_at": "2026-12-03T14:12:08.278870+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:bill",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 30.0
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 0.0,
+        "debit": 100000000000000.1
+       },
+       {
+        "account": "2110",
+        "account_roles": [
+         "payable"
+        ],
+        "credit": 100000000000030.1,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 converted to bill",
+      "record_id": "doc:BILL-2612-0001",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:12:08.284902+00:00",
+     "version": 215
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.327933+00:00",
+     "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
+     "entity_type": "item",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "barcode": "000001",
+      "cost_base": 10.0,
+      "cost_landed": 33333333333333.36,
+      "cost_total": 33333333333343.36,
+      "inventory_account_code": "1130-P",
+      "inventory_type": "stocked",
+      "landed_costs": {
+       "doc:BILL-2612-0001::freight": 33333333333333.36
+      },
+      "location_id": "",
+      "name": "Part",
+      "purchase_conversion_factor": 1,
+      "quantity": 1.0,
+      "sku": "PART",
+      "status": "available"
+     },
+     "updated_at": "2026-12-03T14:12:08.327933+00:00",
+     "version": 216
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.227226+00:00",
+     "entity_id": "doc:BILL-2612-0001",
+     "entity_type": "doc",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "amount_outstanding": 100000000000030.1,
+      "amount_paid": 0.0,
+      "contact_id": "supplier:1",
+      "currency": "USD",
+      "discount": 0,
+      "discount_amount": 0.0,
+      "doc_taxes": [],
+      "doc_type": "bill",
+      "entity_type": "doc",
+      "files": [],
+      "finalized": true,
+      "issue_date": "2026-12-04",
+      "line_items": [
+       {
+        "entity_id": "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76",
+        "line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed",
+        "line_total": 30.0,
+        "name": "Part",
+        "quantity": 3.0,
+        "quantity_received": 1.0,
+        "sku": "PART",
+        "taxes": [],
+        "unit_price": 10.0
+       }
+      ],
+      "linked": [],
+      "pre_receipt_status": "final",
+      "received_item_ids": [
+       "item:3bc600ce-8213-5aab-9d7d-062fa1e90c76"
+      ],
+      "received_items": [
+       {
+        "condition": "good",
+        "name": "Part",
+        "po_line_index": 0,
+        "quantity_received": 1.0,
+        "receive_as": "stock",
+        "sku": "PART",
+        "source_line_id": "b96d63dc-609d-4052-b5c7-641742f9ceed"
+       }
+      ],
+      "ref_id": "BILL-2612-0001",
+      "shipping": 100000000000000.1,
+      "status": "partially_received",
+      "subtotal": 30.0,
+      "tax": 0.0,
+      "terms_template": "Standard Purchase Terms",
+      "terms_text": "Goods must conform to agreed specifications.",
+      "total": 100000000000030.1
+     },
+     "updated_at": "2026-12-03T14:12:08.333930+00:00",
+     "version": 217
+    },
+    {
+     "created_at": "2026-12-03T14:12:08.344746+00:00",
+     "entity_id": "je:auto:doc:BILL-2612-0001:landed-cap:fd200211-00ea-4866-a526-e638cb89324e",
+     "entity_type": "journal_entry",
+     "expires_at": null,
+     "is_available": null,
+     "is_expired": null,
+     "is_in_production": null,
+     "is_on_marketplace": null,
+     "is_on_memo": null,
+     "is_sync_to_shopify": null,
+     "state": {
+      "entity_type": "journal_entry",
+      "entries": [
+       {
+        "account": "1130-P",
+        "account_roles": [
+         "inventory_purchased"
+        ],
+        "credit": 0.0,
+        "debit": 33333333333333.36
+       },
+       {
+        "account": "1130-FRT",
+        "account_roles": [
+         "landed_freight"
+        ],
+        "credit": 33333333333333.36,
+        "debit": 0.0
+       }
+      ],
+      "memo": "Auto JE for doc:BILL-2612-0001 landed-cost capitalisation",
+      "record_id": "doc:BILL-2612-0001",
+      "status": "posted",
+      "ts": "2026-12-04"
+     },
+     "updated_at": "2026-12-03T14:12:08.351702+00:00",
+     "version": 219
+    }
+   ],
+   "runs": {
+    "bill": "doc:BILL-2612-0001"
+   },
+   "user_id": "ac7fa9aa-68d8-4ef7-bc14-f05bc62d8654"
   }
  }
 }

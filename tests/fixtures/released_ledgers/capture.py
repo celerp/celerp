@@ -10,10 +10,20 @@ the test ends, so a teardown check of that release flagging the borrowed helpers
 
 Company ``booked``: lot ``BIG`` (3 at a unit cost of 100,000,000,000,000.10, whose value the
 release worked out and booked with its own arithmetic) and lot ``SMALL`` (3 at 10.10), both
-in stock and booked as that release booked stock on hand."""
+in stock and booked as that release booked stock on hand.
+
+Company ``part_received``: a bill for 3 units at 10.00 with freight of 100,000,000,000,000.10,
+finalized, 1 unit received (the freight that receipt capitalised is the release's own figure).
+
+Company ``open_run``: lot ``BIG`` (1 kg at 100,000,000,000,000.10) of which 0.333 kg is issued to a
+manufacturing run left open, nothing received.
+
+Company ``assets``: the fixed-assets demo company, started, its delivery van registered as an
+asset (its fa. records)."""
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,10 +32,23 @@ _spec = importlib.util.spec_from_file_location("pre366_capture", Path(__file__).
 _pre366 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_pre366)
 
+# The fixed-assets module's own test fixtures: its slot contributions registered and its sample
+# asset bills seeded on sign-up, as its tests run the demo company.
+_FA_TESTS = Path(__file__).resolve().parents[3] / "default_modules" / "celerp-fixed-assets" / "tests"
+sys.path.insert(0, str(_FA_TESTS))
+_spec = importlib.util.spec_from_file_location("fa_conftest", _FA_TESTS / "conftest.py")
+_fa_conftest = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_fa_conftest)
+_module_slots = _fa_conftest._module_slots
+core_sample_records_only = _fa_conftest.core_sample_records_only
+import fa_fixtures  # noqa: E402
+
 pytestmark = pytest.mark.asyncio
 
 
 async def test_capture(client, session):
+    # The demo company signs up first: sign-up is refused once any company exists.
+    assets = await _assets(client, session)
     auth = await _pre366._company(session)
     items = {}
     for sku, unit in (("BIG", 100000000000000.10), ("SMALL", 10.10)):
@@ -34,5 +57,52 @@ async def test_capture(client, session):
         assert r.status_code == 200, r.text
         items[sku] = r.json()["id"]
     await _pre366._balance_sheet(client, auth)
-    out = {"companies": {"booked": await _pre366._dump(session, auth, items, {})}}
-    Path(os.environ["FIXTURE_OUT"]).write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+    out = {"booked": await _pre366._dump(session, auth, items, {})}
+    out["part_received"] = await _part_received(client, session)
+    out["open_run"] = await _open_run(client, session)
+    out["assets"] = assets
+    Path(os.environ["FIXTURE_OUT"]).write_text(json.dumps({"companies": out}, indent=1, sort_keys=True) + "\n")
+
+
+async def _ok(r) -> dict:
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _part_received(client, session) -> dict:
+    auth = await _pre366._company(session)
+    h = auth["headers"]
+    bill = (await _ok(await client.post("/docs", headers=h, json={
+        "doc_type": "bill", "contact_id": "supplier:1", "shipping": 100000000000000.10,
+        "line_items": [{"sku": "PART", "name": "Part", "quantity": 3, "unit_price": 10.0}]})))["id"]
+    await _ok(await client.post(f"/docs/{bill}/finalize", headers=h))
+    await _ok(await client.post(f"/docs/{bill}/receive", headers=h, json={"location_id": "", "received_items": [
+        {"receive_as": "stock", "po_line_index": 0, "sku": "PART", "name": "Part", "quantity_received": 1}]}))
+    return await _pre366._dump(session, auth, {}, {"bill": bill})
+
+
+async def _open_run(client, session) -> dict:
+    auth = await _pre366._company(session)
+    h = auth["headers"]
+    big = (await _ok(await client.post("/items", headers=h, json={
+        "sku": "BIG", "name": "BIG", "quantity": 1, "cost_price": 100000000000000.10, "sell_by": "kg",
+        "status": "available"})))["id"]
+    await _pre366._balance_sheet(client, auth)
+    made = (await _ok(await client.post("/items", headers=h, json={
+        "sku": "MADE", "name": "MADE", "quantity": 0, "sell_by": "piece", "status": "available"})))["id"]
+    run = (await _ok(await client.post("/manufacturing", headers=h, json={
+        "description": "open", "inputs": [{"item_id": big, "quantity": 0.333}], "output_item_id": made})))["id"]
+    await _ok(await client.post(f"/manufacturing/{run}/issue", headers=h, json={}))
+    return await _pre366._dump(session, auth, {"BIG": big, "MADE": made}, {"open": run})
+
+
+async def _assets(client, session) -> dict:
+    from celerp.models.accounting import UserCompany
+    from sqlalchemy import select
+
+    fa = await fa_fixtures.start_demo(client, session)
+    van = await fa.line("Delivery van")
+    asset = (await fa.register(van["source"], key="reg"))["assets"][0]["id"]
+    user = (await session.execute(select(UserCompany.user_id).where(
+        UserCompany.company_id == fa.auth["company_id"]))).scalars().first()
+    return await _pre366._dump(session, {**fa.auth, "user_id": user}, {"VAN": asset}, {}, located=True)

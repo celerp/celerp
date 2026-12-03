@@ -31,7 +31,9 @@ async def _company(session):
     return {"headers": {"Authorization": f"Bearer {token}"}, "company_id": cid, "user_id": uid}
 
 
-async def _dump(session, auth, items, runs):
+async def _dump(session, auth, items, runs, located: bool = False):
+    """``located``: the company's records may sit at a location (a demo company); the loader
+    stores every record without one, as only these tests' companies are captured."""
     cid = auth["company_id"]
     session.expire_all()
     company = await session.get(Company, cid)
@@ -40,7 +42,7 @@ async def _dump(session, auth, items, runs):
     projs = (await session.execute(select(Projection).where(Projection.company_id == cid))).scalars().all()
     accts = (await session.execute(select(Account).where(Account.company_id == cid))).scalars().all()
     for p in projs:
-        assert p.location_id is None, p.entity_id
+        assert located or p.location_id is None, p.entity_id
 
     def ts(v):
         return v.isoformat() if v is not None else None
