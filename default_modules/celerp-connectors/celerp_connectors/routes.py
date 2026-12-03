@@ -977,10 +977,11 @@ async def import_order_under_next_number(
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_company
 
-    require_on(await company_settings(company_id), "celerp-docs")
+    connector = connectors.get("woocommerce")
+    # Refused before the choice is saved, by the modules the import it runs declares.
+    require_on(await company_settings(company_id), *connector.sync_orders.needs_modules)
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    connector = connectors.get("woocommerce")
     await _ready_config(session, company_id, connector)
     await lock_company(session, uuid.UUID(str(company_id)))
 
