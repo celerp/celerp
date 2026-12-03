@@ -231,6 +231,30 @@ async def test_upsert_weight_without_sell_by_reads_the_item_unit(session):
 
 
 @pytest.mark.asyncio
+async def test_upsert_weight_without_a_unit_reads_the_weight_sold_item_unit(session):
+    """An upsert row with only a weight, no unit, quantity or sell_by, updates a weight-sold
+    item in its own weight unit; a new item has no unit of its own, so the same row for it is
+    refused and nothing is written."""
+    company_id, user_id, _ = await _seed(session, locations=[{"name": "Main"}])
+    sku = f"WT-{uuid.uuid4().hex[:6]}"
+    seed = [{"name": "Ruby", "sku": sku, "sell_by": "carat", "quantity": "4"}]
+    await import_items(session, company_id, user_id, "admin", {}, seed, upsert=False, filename=None, idempotency_key=None)
+    for _ in range(2):
+        r = await import_items(session, company_id, user_id, "admin", {}, [{"name": "Ruby", "sku": sku, "weight": "3"}],
+                               upsert=True, filename=None, idempotency_key=None)
+        assert r.errors == []
+        [item] = await _item_projections(session, company_id)
+        assert (float(item.state["quantity"]), float(item.state["weight"]), item.state["weight_unit"]) == (
+            3.0, 3.0, "carat")
+    new = [{"name": "Opal", "sku": f"WT-{uuid.uuid4().hex[:6]}", "sell_by": "carat", "weight": "3"}]
+    with pytest.raises(svc.ImportRejected) as refused:
+        await import_items(session, company_id, user_id, "admin", {}, new, upsert=True, filename=None,
+                           idempotency_key=None)
+    assert [e["code"] for e in refused.value.errors] == ["weight_unit_unknown"]
+    assert len(await _item_projections(session, company_id)) == 1
+
+
+@pytest.mark.asyncio
 async def test_resubmitting_rows_without_a_sku_changes_nothing(session):
     company_id, user_id, _ = await _seed(session, locations=[{"name": "Main"}])
     rows = [{"name": "No Code", "sell_by": "piece", "pieces": "3"}]

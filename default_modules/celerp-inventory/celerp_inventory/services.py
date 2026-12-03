@@ -3472,7 +3472,12 @@ async def build_import_records(
             })
             continue
         # An upsert row with no sell_by is read in the item's own sell unit.
-        item_sell_by = sell_by or str(((target.state or {}) if target is not None else {}).get("sell_by") or "")
+        own = (target.state or {}) if target is not None else {}
+        item_sell_by = sell_by or str(own.get("sell_by") or "")
+        # A weight-sold item's weight is in its own weight unit when the row gives none.
+        if own.get("weight_unit") and own.get("weight_unit") == item_sell_by \
+                and _has_value(row, "weight") and not _has_value(row, "weight_unit"):
+            row = {**row, "weight_unit": item_sell_by}
         qty, qty_error = _derive_import_qty(row, item_sell_by, unit_map, unit_canonical)
         if qty_error:
             errors.append({"row": i + 1, **qty_error})
