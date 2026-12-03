@@ -220,12 +220,24 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     return entry
 
 
-async def recorded_payment_books(session, company_id, row: Projection, reference: str) -> dict | None:
-    """The books the online payment *reference* was recorded on, on the document
-    *row*, as a payment page carries them (``payment_books``): the books a refund of
-    it gives the money back on. None when the payment is not on the document."""
-    payment = next((p for p in row.state.get("payments", [])
-                    if p.get("reference") == reference and p.get("status") == "active"), None)
+def _online_payment(state: dict, reference: str, allocation: str | None, *, live: bool = True) -> dict | None:
+    """The payment entry on a document holding the online payment *reference*: the one
+    holding its *allocation* (``allocation_of``: the whole payment, or one share of a
+    split payment) when named, else the first holding any part of it; active or, with
+    *live* off, any not deleted. None when the document holds none."""
+    from celerp.services.payments import allocation_of
+    return next((p for p in state.get("payments", [])
+                 if p.get("reference") == reference and allocation in (None, allocation_of(p))
+                 and (p.get("status") == "active" if live else p.get("status") != "deleted")), None)
+
+
+async def recorded_payment_books(session, company_id, row: Projection, reference: str,
+                                 allocation: str | None = None) -> dict | None:
+    """The books the online payment *reference* (the entry holding its *allocation*
+    when named, ``_online_payment``) was recorded on, on the document *row*, as a
+    payment page carries them (``payment_books``): the books a refund of it gives the
+    money back on. None when the payment is not on the document."""
+    payment = _online_payment(row.state, reference, allocation)
     if payment is None:
         return None
     company = await session.get(Company, company_id)
@@ -265,10 +277,11 @@ def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:
 
 async def record_stripe_refund(session, company_id, row: Projection, *, refund_id: str, cycle: int,
                                transition: str, reference: str, amount_minor: int, currency: str,
-                               occurred_at: datetime.datetime | None, context):
+                               occurred_at: datetime.datetime | None, context, allocation: str | None = None):
     """Apply a change Stripe reported to a refund of the online payment *reference* on
-    the locked document *row*. Only ``payments.receive_refund`` and the drain of
-    parked refunds call it; the caller commits.
+    the locked document *row*, to the payment entry holding its *allocation* (a share
+    of a split payment; the whole payment when None). Only ``payments.receive_refund``
+    and the drain of parked refunds call it; the caller commits.
 
     "applied" gives the money back from the payment (``apply_payment_refund``) on
     *context*, the books the payment was recorded on, dated their business day at
@@ -298,8 +311,7 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
             "pay.err_refund_currency_mismatch",
             f"Refund currency {currency.upper()} does not match document currency {doc_currency}.",
             refund_currency=currency.upper(), doc_currency=doc_currency))
-    payment = next((p for p in row.state.get("payments", [])
-                    if p.get("reference") == reference and p.get("status") == "active"), None)
+    payment = _online_payment(row.state, reference, allocation)
     if payment is None or payment.get("method") != "stripe":
         raise HTTPException(status_code=409, detail=refusal(
             "pay.err_refund_not_on_document", "The refunded payment is not on this document."))
@@ -338,18 +350,19 @@ async def record_stripe_refund(session, company_id, row: Projection, *, refund_i
 
 
 async def record_stripe_release(session, company_id, row: Projection, *, reference: str,
-                                released_at: datetime.datetime) -> bool:
-    """Record on the document *row* that the online payment *reference* is no
-    longer linked to Stripe: Stripe was disconnected, so it is refunded or voided
-    here from now on, for good. Only ``payments.receive_release`` and the
-    payment intake call it; the caller commits. The owner is told, once. False when
-    the payment is not on the document; recording it again is a quiet True."""
+                                released_at: datetime.datetime, allocation: str | None = None) -> bool:
+    """Record on the document *row* that the payment entry holding the *allocation*
+    of the online payment *reference* (a share of a split payment; the whole payment
+    when None) is no longer linked to Stripe: Stripe was disconnected, so it is
+    refunded or voided here from now on, for good. Each share is released on its own
+    entry, once. Only ``payments.receive_release`` and the payment intake call it;
+    the caller commits. The owner is told, once. False when the payment is not on the
+    document; recording it again is a quiet True."""
     from celerp.events.engine import emit_event
     from celerp.notifications import service as notif_service
-    payment = next((p for p in row.state.get("payments", [])
-                    if p.get("reference") == reference and p.get("method") == "stripe"
-                    and p.get("status") != "deleted"), None)
-    if payment is None:
+    allocation = allocation or reference
+    payment = _online_payment(row.state, reference, allocation, live=False)
+    if payment is None or payment.get("method") != "stripe":
         return False
     if payment.get("stripe_released_at"):
         return True
@@ -358,7 +371,7 @@ async def record_stripe_release(session, company_id, row: Projection, *, referen
         event_type="doc.payment.stripe_released",
         data={"payment_index": payment["index"], "reference": reference, "released_at": released_at.isoformat()},
         actor_id=await _company_owner_id(session, company_id), location_id=None, source="stripe",
-        idempotency_key=f"stripe-release:{reference}")
+        idempotency_key=f"stripe-release:{allocation}")
     if not getattr(entry, "was_deduped", False):
         ref = _doc_ref(row.state) or row.entity_id
         await notif_service.create(

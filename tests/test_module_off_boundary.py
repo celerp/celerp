@@ -934,9 +934,9 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/services/document_lines.py", "_memo_takes_by_line"):
         "reads what invoices took from a memo, and imports Documents only for a memo, which only "
         "Documents writes",
-    ("celerp/services/payments.py", "_apply_refund"): _PAYMENT_STEP,
-    ("celerp/services/payments.py", "_apply_release"): _PAYMENT_STEP,
-    ("celerp/services/payments.py", "record_unmatched_payment"): _PAYMENT_STEP,
+    **{("celerp/services/payments.py", name): _PAYMENT_STEP for name in (
+        "_apply_refund", "_apply_release", "record_unmatched_payment", "_receive_split",
+        "_split_dispute_holder", "_release_split", "_person_refund", "apply_unmatched_refund")},
     ("celerp/services/peer_documents.py", "receive_document"): _PEER,
     ("celerp/services/peer_documents.py", "_choose_funds"): _PEER,
     ("celerp/services/peer_lines.py", "outside_waiting"):

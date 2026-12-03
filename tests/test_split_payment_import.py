@@ -363,3 +363,90 @@ async def test_the_balance_part_recorded_on_an_invoice_posts_a_receipt_not_reven
         return {(line["account"], bool(line.get("debit"))) for line in je}
     assert {frozenset(accounts(je)) for je in receipts} == {frozenset(accounts(share[0]))}
     assert await ledger_count(co, "doc.credit_note.created") == 0
+
+
+# ── Later deliveries find the share where it is held ─────────────────────────
+async def _recorded_share_on_a_sharing_invoice(co) -> None:
+    """pi_split (1300.00) over in_a 700.00 (in_a owes 600.00 and refuses it), in_b 300.00
+    and in_c 300.00 (in_c owes 1400.00); a person records in_a's share on in_c, which then
+    holds two shares of the same payment."""
+    from celerp.services.payments import receive_payment
+    await turned_on(co)
+    for i, number, amount in (("in_a", "EX-A", 60000), ("in_b", "EX-B", 30000), ("in_c", "EX-C", 140000)):
+        co.relay.add(invoice(i, number=number, status="open", amount=amount))
+    assert (await sync(co)).ok
+    assert await receive_payment(_split(co, 130000, _SHARES)) is True
+    assert [p["reference"] for p in (await _unmatched(co))["items"]] == ["pi_split:in_a"]
+
+
+_SHARES = (("in_a", 70000), ("in_b", 30000), ("in_c", 30000))
+
+
+async def _record_share_on_c(co) -> None:
+    r = await co.api.post("/payments/unmatched/record", headers=co.headers,
+                          json={"reference": "pi_split:in_a", "entity_id": "doc:stripe:invoice:in_c"})
+    assert r.status_code == 200, r.text
+
+
+def _share_refund(co, refund_id: str, invoice_id: str, amount_minor: int) -> dict:
+    return {**_refund(co, refund_id, invoice_id), "amount_minor": amount_minor,
+            "shares": [{"invoice": i, "amount_minor": a} for i, a in _SHARES]}
+
+
+def _refunded(doc: dict) -> dict[str, float]:
+    """What each share of pi_split on *doc* had given back, by its part (allocation_of)."""
+    from celerp.services.payments import allocation_of
+    return {allocation_of(p): float(p.get("refunded") or 0) for p in doc.get("payments") or []
+            if p.get("reference") == "pi_split" and p.get("status") != "deleted"}
+
+
+async def test_a_refund_of_a_share_a_person_recorded_elsewhere_goes_to_that_share(stripe_company):
+    """Stripe's credit note names in_a, whose share a person recorded on in_c beside in_c's own
+    share: the refund comes off the share it names, on in_c, never off in_c's own share and
+    never left waiting on in_a."""
+    from celerp.services.payments import receive_refund
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+
+    assert await receive_refund(_share_refund(co, "re_a", "in_a", 40000)) is True
+    assert await receive_refund(_share_refund(co, "re_c", "in_c", 10000)) is True
+
+    c = await doc_of(co, "in_c")
+    assert _refunded(c) == {"pi_split:in_a": 400.0, "pi_split:in_c": 100.0}
+    assert float(c["amount_outstanding"]) == 400 + 100 + 400  # 1400 - 300 - 700 + refunds
+    assert (await _unmatched(co))["refunds"] == []
+
+
+async def test_a_refund_kept_before_its_share_was_recorded_follows_the_share(stripe_company):
+    """The refund arrives while in_a's share is still unmatched: it waits, then applies to the
+    share once a person records it on in_c."""
+    from celerp.services.payments import receive_refund
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    assert await receive_refund(_share_refund(co, "re_a", "in_a", 40000)) is True
+    assert [k["refund_id"] for k in (await _unmatched(co))["refunds"]] == ["re_a"]
+
+    await _record_share_on_c(co)
+
+    assert _refunded(await doc_of(co, "in_c")) == {"pi_split:in_a": 400.0, "pi_split:in_c": 0.0}
+    assert (await _unmatched(co))["refunds"] == []
+
+
+async def test_a_release_marks_every_share_wherever_it_is_held(stripe_company):
+    """Stripe disconnected: each share of the split payment is no longer linked to it, on the
+    invoice it was delivered for and on the one a person recorded it on, not only the first."""
+    from celerp.services.payments import receive_release
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    released = {**_split(co, 130000, _SHARES), "released_at": "2026-03-07T10:00:00+00:00"}
+
+    assert await receive_release(released) is True
+
+    marks = {}
+    for i in ("in_b", "in_c"):
+        for p in (await doc_of(co, i))["payments"]:
+            marks[p.get("allocation")] = p.get("stripe_released_at")
+    assert set(marks) == {"pi_split:in_a", "pi_split:in_b", "pi_split:in_c"}
+    assert all(marks.values()), marks
