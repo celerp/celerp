@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from shipped_sources import APP_ROOTS, REPO, shipped_sources
+
 UNIT = re.compile(r"unit_cost|cost_price|unit_price|per_unit|unit_landed|landed_unit|unit_value|_unit\b", re.I)
 QTY = re.compile(r"qty|quantity|units|received|take|taken|pieces|\b[nq]\b", re.I)
 ABS = re.compile(r"cost|value|amount|total|basis|landed|freight|share|charge", re.I)
@@ -131,18 +132,11 @@ def round_trips(src: str) -> list[tuple[int, str]]:
 
 
 def _product_files() -> list[Path]:
-    files = []
-    for top in ("celerp", "default_modules", "ui", "scripts"):
-        for path in (ROOT / top).rglob("*.py"):
-            rel = path.relative_to(ROOT).as_posix()
-            if "/tests/" in rel or path.name.startswith("test_") or "/migrations/versions/" in rel:
-                continue
-            files.append(path)
-    return files
+    return [path for rel, path in shipped_sources((*APP_ROOTS, "scripts")) if "/migrations/versions/" not in rel]
 
 
 def test_no_stored_amount_is_rebuilt_from_a_per_unit_figure():
-    hits = [f"{p.relative_to(ROOT)}:{line} {name}" for p in _product_files()
+    hits = [f"{p.relative_to(REPO)}:{line} {name}" for p in _product_files()
             for line, name in round_trips(p.read_text(encoding="utf-8"))]
     assert not hits, "amounts rebuilt from a per-unit figure outside the money primitives:\n" + "\n".join(hits)
 
