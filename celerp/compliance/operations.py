@@ -12,10 +12,11 @@ import hashlib
 import json
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import get_args
 
 from sqlalchemy import and_, func, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.compliance.contracts import StatutoryOperationState
@@ -122,6 +123,27 @@ async def open_operations(session: AsyncSession, company_id, module: str | None 
     if module is not None:
         q = q.where(Row.module == module)
     return list((await session.execute(q.order_by(Row.id))).scalars().all())
+
+
+async def listing(session: AsyncSession, company_id, *, state: str | None = None, start: date | None = None,
+                  end: date | None = None) -> list[dict]:
+    """The company's operations, newest first, each at its state: ``state`` filters it, ``start``
+    and ``end`` the day it opened (UTC, both included)."""
+    opened = aliased(Row)
+    q = newest_rows().add_columns(opened.created_at).join(
+        opened, and_(opened.operation_id == Row.operation_id, opened.seq == 1)).where(Row.company_id == company_id)
+    if state:
+        q = q.where(Row.state == state)
+    if start:
+        q = q.where(opened.created_at >= datetime.combine(start, time.min, timezone.utc))
+    if end:
+        q = q.where(opened.created_at < datetime.combine(end + timedelta(days=1), time.min, timezone.utc))
+    return [{"operation_id": row.operation_id, "document_id": row.document_id, "kind": row.kind,
+             "series": row.series, "number": row.number, "state": row.state, "message": row.response,
+             "authority_ref": json.loads(row.authority_ref) if row.authority_ref else None,
+             "module": row.module, "module_version": row.module_version,
+             "opened_at": opened_at.isoformat(), "updated_at": row.created_at.isoformat()}
+            for row, opened_at in (await session.execute(q.order_by(opened.id.desc()))).all()]
 
 
 async def chain_breaks(session: AsyncSession, company_id) -> list[dict]:

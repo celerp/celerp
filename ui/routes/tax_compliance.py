@@ -8,6 +8,8 @@ first, with the classification, submissions and authorization that let a newer v
 row and refusal comes from the API (celerp/routers/tax_compliance.py)."""
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -15,12 +17,14 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.encode import safe_url
-from ui.components.list_page import list_page_header
+from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
 from ui.components.shell import base_shell, no_access_banner, page_title
 from ui.components.table import (
-    EMPTY, breadcrumbs, display_cell, editable_cell, empty_state_cta, format_value, searchable_select,
+    EMPTY, breadcrumbs, display_cell, display_enum, editable_cell, empty_state_cta, format_value,
+    searchable_select,
 )
-from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH
+from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, OPERATIONS_PATH, SETTINGS_PATH
+from celerp.compliance.operations import STATES
 from ui.config import get_token as _token
 from ui.i18n import t
 
@@ -223,6 +227,57 @@ def _obligation_section(read: dict, locations: list[dict]) -> FT:
                Div(branches, cls="table-scroll-wrap"), id=_OBLIGATION)
 
 
+_OPERATIONS = "operations-list"
+# The event a recorded outcome sends so the operations list reloads with its own filters.
+OUTCOME_RECORDED = "compliance-outcome-recorded"
+OPERATION_FILTERS = ("state", "from", "to")
+
+
+def _operation_filters(params: dict) -> FT:
+    any_ = [("", t("activity.filter_any"))]
+    dates = [filter_field(t(label), Input(type="date", name=name, value=params.get(name) or "",
+                                          cls="form-input form-input--sm", onchange="this.form.submit()"),
+                          field_id=f"operations-{name}") for name, label in (("from", "filter.from"), ("to", "filter.to"))]
+    return filter_panel(OPERATIONS_PATH, select_field(
+        "state", t("th.status"), any_ + [(s, display_enum(s, "statutory_operation")) for s in STATES],
+        params.get("state") or ""), *dates, reset_href=OPERATIONS_PATH)
+
+
+def _outcome_form(op: dict) -> FT:
+    """Record the authority's answer for an operation whose answer never came (admin)."""
+    states = [(s, display_enum(s, "statutory_operation")) for s in ("accepted", "rejected")]
+    return Details(Summary(t("compliance.outcome_record"), cls="btn btn--secondary btn--sm"), Form(
+        select_field("state", t("th.status"), states, "accepted", on_change=""),
+        Label(t("compliance.th_reference"), Input(type="text", name="reference", required=True, maxlength="100",
+                                                  cls="form-input")),
+        Button(t("btn.save"), type="submit", cls="btn btn--primary btn--sm"),
+        hx_post=safe_url(f"{OPERATIONS_PATH}/{op['operation_id']}/outcome"), hx_swap="none", cls="form-stack"))
+
+
+def _operations_section(rows: list[dict], breaks: list[dict], params: dict) -> FT:
+    """The operations newest first with their chain check; an operation with no answer
+    offers Record authority outcome. The section reloads itself, filters kept, once one is recorded."""
+    query = urlencode({k: v for k, v in params.items() if v})
+    reload = {"hx_get": safe_url(f"{OPERATIONS_PATH}?{query}" if query else OPERATIONS_PATH),
+              "hx_trigger": f"{OUTCOME_RECORDED} from:body", "hx_select": f"#{_OPERATIONS}", "hx_swap": "outerHTML"}
+    chain = (P(t("compliance.chain_broken", records=", ".join(f"{b['series']} #{b['seq']}" for b in breaks)),
+               cls="error-banner") if breaks else P(t("compliance.chain_intact"), cls="muted"))
+    if not rows:
+        return Div(_operation_filters(params), chain, empty_state_cta(t("compliance.operations_empty"),
+                                                                      hint=t("compliance.operations_summary")),
+                   id=_OPERATIONS, **reload)
+    head = Tr(*[Th(t(k)) for k in ("th.date", "th.document", "compliance.th_operation", "th.status",
+                                   "compliance.th_answer", "")])
+    body = [Tr(Td(format_value(r["opened_at"], "date")),
+               Td(A(r["number"], href=safe_url(f"/docs/{r['document_id']}")) if r["kind"] != "return" else r["number"]),
+               Td(display_enum(r["kind"], "statutory_kind")), Td(display_enum(r["state"], "statutory_operation")),
+               Td(r.get("message") or ", ".join((r.get("authority_ref") or {}).values()) or EMPTY),
+               Td(_outcome_form(r) if r["state"] == "outcome_unknown" else ""), cls="data-row") for r in rows]
+    return Div(_operation_filters(params), chain,
+               Div(Table(Thead(head), Tbody(*body), cls="data-table"), cls="table-scroll-wrap"), id=_OPERATIONS,
+               **reload)
+
+
 async def _locations(token: str) -> list[dict]:
     rows = await api.get_locations(token)
     return rows.get("items", rows) if isinstance(rows, dict) else rows
@@ -420,3 +475,32 @@ def setup_routes(app):
             return await _approval_content(token)
         except APIError as e:
             return api.refusal_response(e)
+
+    @app.get(OPERATIONS_PATH)
+    async def compliance_operations_page(request: Request):
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        params = {k: request.query_params.get(k) or "" for k in OPERATION_FILTERS}
+        try:
+            content = _operations_section(await api.compliance_operations(token, params),
+                                          await api.compliance_chain(token), params)
+        except APIError as e:
+            content = _error(e)
+        crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
+                              (t("page.tax_compliance_operations"), None)])
+        return await base_shell(crumbs, list_page_header(t("page.tax_compliance_operations"),
+                                                         summary=t("compliance.operations_summary")),
+                                content, title=page_title("page.tax_compliance_operations"),
+                                nav_active="settings", request=request)
+
+    @app.post(OPERATIONS_PATH + "/{operation_id}/outcome")
+    async def compliance_outcome_record(request: Request, operation_id: str):
+        form = await request.form()
+        token = _token(request)
+        try:
+            await api.compliance_outcome(token, operation_id, {"state": form.get("state") or "",
+                                                               "reference": form.get("reference") or ""})
+        except APIError as e:
+            return api.refusal_response(e)
+        return Response(status_code=204, headers={"HX-Trigger": OUTCOME_RECORDED})

@@ -3318,7 +3318,12 @@ async def finalize_doc(
 
 async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, user,
                         session: AsyncSession, *, commit: bool = True,
-                        role: str | None = None, settings: dict | None = None) -> dict:
+                        role: str | None = None, settings: dict | None = None,
+                        statutory_operation_id: str | None = None) -> dict:
+    """Void a finalized document. An issued governed document goes through a statutory void
+    operation first (celerp_docs.statutory.open_void): while the tax authority is asked to
+    cancel it the answer is ``{"cancelling": operation_id}`` and the document stays issued;
+    the authority's cancellation voids it here with ``statutory_operation_id``."""
     from celerp.services import auto_je
 
     preview = await _get_doc(session, company_id, entity_id)
@@ -3398,8 +3403,19 @@ async def void_document(entity_id: str, payload: DocVoidBody, company_id: str, u
             raise HTTPException(status_code=403, detail=t("acct.not_authorized"))
         assert_role_permission(settings, role, "fulfill_documents")
         await _undo_supplier_return(session, company_id, user.id, entity_id, row.state)
+    facts = row.state.get("legal_facts") or {}
+    if statutory_operation_id is None and facts.get("operation") and not facts.get("issuing"):
+        from celerp_docs.statutory import open_void  # noqa: PLC0415 (statutory imports routes)
+        statutory_operation_id, cancelling = await open_void(session, company_id, entity_id, facts,
+                                                             payload.reason, user.id)
+        if cancelling:
+            if commit:
+                await session.commit()
+            return {"cancelling": statutory_operation_id}
     event_data = payload.model_dump(exclude_none=True)
     event_data["pre_void_status"] = current_status
+    if statutory_operation_id is not None:
+        event_data["statutory_operation_id"] = statutory_operation_id
     # Reverse the recognition JEs before the doc goes void, symmetric with unvoid's
     # batch restore: leaving them posted would double-count once unvoid re-posts.
     # Voiding first also surfaces a locked-period refusal before anything else

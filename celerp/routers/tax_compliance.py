@@ -4,15 +4,19 @@
 (``celerp.compliance.obligation``), the credentials its compliance module uses with the tax
 authority, stored encrypted and shown by label and fingerprint only
 (``celerp.compliance.credentials``), and the approval trail of the module version it runs
-(``celerp.compliance.records``)."""
+(``celerp.compliance.records``), and the statutory operations sent to the tax authority with
+an outcome an admin records when the authority's answer never came
+(``celerp.compliance.operations``)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
+from datetime import date
+
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
-from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, operations, records
+from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, credentials, obligation, operations, records, scheduler
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -29,6 +33,7 @@ _SETTINGS = {"x-celerp-agent": True, "x-celerp-agent-check": SETTINGS_PATH}
 # An approval or authorization is the taxpayer's own statement to the tax authority, so it is
 # recorded by a person on the Approval page, never by the assistant.
 _RECORD = agent_excluded("authority_statement")
+OUTCOME_REFERENCE_MAX = 100
 # A credential typed into the chat would sit in its history, so storing one stays off the assistant.
 _SECRET = agent_excluded("secret")
 
@@ -186,3 +191,52 @@ async def add_record(body: dict = Body(...), company_id=Depends(get_current_comp
     stored = await records.submit(session, await _locked(session, company_id), body, str(user.id))
     await session.commit()
     return stored
+
+
+def _day(value: str | None, field: str) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        _invalid(catalog_refusal("compliance.err_operation_date", field=field))
+
+
+@router.get("/operations", openapi_extra=_READ, summary="List the company's statutory operations sent to the tax authority, newest first, each at its state; filter by state and by the day it opened.")
+async def list_operations(state: str | None = None, start: str | None = Query(None, alias="from"),
+                          end: str | None = Query(None, alias="to"), company_id=Depends(get_current_company_id),
+                          _: None = require_permission("manage_module_settings"),
+                          session: AsyncSession = Depends(get_session)) -> list[dict]:
+    if state and state not in operations.STATES:
+        _invalid(catalog_refusal("compliance.err_operation_state", field="state"))
+    return await operations.listing(session, company_id, state=state, start=_day(start, "from"), end=_day(end, "to"))
+
+
+@router.get("/operations/chain", openapi_extra=_READ, summary="Check the company's record chain of statutory operations: every record whose link to the record before it in its series is broken.")
+async def operations_chain(company_id=Depends(get_current_company_id),
+                           _: None = require_permission("manage_module_settings"),
+                           session: AsyncSession = Depends(get_session)) -> list[dict]:
+    return await operations.chain_breaks(session, company_id)
+
+
+@router.post("/operations/{operation_id}/outcome", openapi_extra=_RECORD, summary="Record the tax authority's answer, accepted or rejected with its reference, for an operation whose answer never came.")
+async def record_outcome(operation_id: str, body: dict = Body(...), company_id=Depends(get_current_company_id),
+                         user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
+                         session: AsyncSession = Depends(get_session)) -> dict:
+    await _locked(session, company_id)
+    newest = await operations.newest(session, operation_id)
+    if newest is None or newest.company_id != company_id:
+        raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_operation_not_found"))
+    if newest.state != "outcome_unknown":
+        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.outcome_not_unknown"))
+    state, reference = body.get("state"), str(body.get("reference") or "").strip()
+    if state not in ("accepted", "rejected"):
+        _invalid(catalog_refusal("compliance.err_outcome_state", field="state"))
+    if not reference or len(reference) > OUTCOME_REFERENCE_MAX:
+        _invalid(catalog_refusal("compliance.err_outcome_reference", field="reference"))
+    if await scheduler.record_outcome(session, operation_id, company_id, state, authority_ids={"reference": reference},
+                                      message=reference if state == "rejected" else None, actor=user.id):
+        await session.rollback()
+        raise HTTPException(status_code=503, detail=catalog_refusal("compliance.outcome_failed"))
+    await session.commit()
+    return {"operation_id": operation_id, "state": state}

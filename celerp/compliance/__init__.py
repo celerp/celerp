@@ -7,3 +7,4 @@
 SETTINGS_PATH = "/settings/tax-compliance"
 CREDENTIALS_PATH = SETTINGS_PATH + "/credentials"
 APPROVAL_PATH = SETTINGS_PATH + "/approval"
+OPERATIONS_PATH = SETTINGS_PATH + "/operations"

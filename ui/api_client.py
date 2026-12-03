@@ -1450,6 +1450,24 @@ async def compliance_record_add(token: str, body: dict) -> dict:
         return _raise(await c.post("/compliance/records", json=body)).json()
 
 
+async def compliance_operations(token: str, params: dict) -> list[dict]:
+    """GET /compliance/operations: the statutory operations, newest first, filtered by state, from and to."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/operations", params={k: v for k, v in params.items() if v})).json()
+
+
+async def compliance_chain(token: str) -> list[dict]:
+    """GET /compliance/operations/chain: the records whose link to the record before them is broken."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/compliance/operations/chain")).json()
+
+
+async def compliance_outcome(token: str, operation_id: str, body: dict) -> dict:
+    """POST /compliance/operations/{operation_id}/outcome: the authority's answer recorded by an admin."""
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/compliance/operations/{operation_id}/outcome", json=body)).json()
+
+
 def _tax_return_path(rtype: str, period: str, action: str = "") -> str:
     return f"/tax-returns/{_segment(rtype)}/{_segment(period)}" + (f"/{action}" if action else "")
 

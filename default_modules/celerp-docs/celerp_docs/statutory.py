@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -22,6 +23,11 @@ from celerp.models.company import Company
 from celerp.models.compliance import StatutoryOperationRow as Row
 from celerp.models.projections import Projection
 from celerp.services.company_lock import locked_company
+
+
+# The states in which a void operation's cancellation is done: the authority cancelled it, the
+# module has no cancellation call, or an admin recorded the authority's acceptance.
+VOID_DONE = ("cancelled", "voided", "accepted")
 
 
 class _ChainRefused(Exception):
@@ -40,14 +46,13 @@ async def _record(session: AsyncSession, company_id, entity_id: str, facts: dict
                      data={"legal_facts": facts, "issue": issue, "void_number": void_number, "message": message})
 
 
-async def open_issue(session: AsyncSession, company: Company, entity_id: str, facts: dict, finalize_data: dict,
-                     series: str, actor) -> str | None:
-    """Open the issue's operation, chained (and signed through the credential) by the module's
-    ``record_chain`` when it has one. With an ``invoice`` transport the document holds its legal
-    facts as ``issuing`` and the operation id is returned; without one the operation is accepted
-    at once, ``finalize_data`` carries it and None is returned."""
+async def _open_chained(session: AsyncSession, company: Company, entity_id: str, kind: str, series: str,
+                        facts: dict, actor) -> str:
+    """Open an operation of ``kind`` on the document, chained (and signed through the
+    credential) by the module's ``record_chain`` when it has one; a chain the module cannot
+    produce refuses it."""
     module, settings = facts["module"], company.settings or {}
-    record = {"document_id": entity_id, "kind": "invoice", "series": series, "number": facts["number"],
+    record = {"document_id": entity_id, "kind": kind, "series": series, "number": facts["number"],
               "legal_facts": facts}
     chain = entries.keys_of(module, "record_chain")
     handle = await credentials.readable_handle(session, company.id, module)
@@ -65,20 +70,56 @@ async def open_issue(session: AsyncSession, company: Company, entity_id: str, fa
         try:
             if chain and not isinstance(hash_input, bytes):
                 raise _ChainRefused
-            operation = await operations.open_operation(
-                session, company.id, document_id=entity_id, kind="invoice", series=series, number=facts["number"],
+            return await operations.open_operation(
+                session, company.id, document_id=entity_id, kind=kind, series=series, number=facts["number"],
                 module=module, module_version=facts["module_version"], actor=str(actor) if actor else None,
                 hash_input=hash_input, sign=sign)
         except _ChainRefused:
             raise HTTPException(status_code=409, detail=catalog_refusal(
                 "compliance.issue_record_chain", module=module)) from None
-    if "invoice" in entries.keys_of(module, "authority_transport"):
+
+
+async def open_issue(session: AsyncSession, company: Company, entity_id: str, facts: dict, finalize_data: dict,
+                     series: str, actor) -> str | None:
+    """Open the issue's operation. With an ``invoice`` transport the document holds its legal
+    facts as ``issuing`` and the operation id is returned; without one the operation is accepted
+    at once, ``finalize_data`` carries it and None is returned."""
+    operation = await _open_chained(session, company, entity_id, "invoice", series, facts, actor)
+    if "invoice" in entries.keys_of(facts["module"], "authority_transport"):
         await _record(session, company.id, entity_id, {**facts, "issuing": operation, "operation": operation}, actor,
                       issue={k: v for k, v in finalize_data.items() if k != "legal_facts"})
         return operation
     await operations.append_state(session, operation, "accepted", actor=str(actor) if actor else None)
     finalize_data["legal_facts"] = {**facts, "operation": operation}
     return None
+
+
+async def open_void(session: AsyncSession, company_id, entity_id: str, facts: dict, reason: str | None,
+                    actor) -> tuple[str, bool]:
+    """Open the void of an issued governed document under the company lock, in the series of
+    its issue: ``(operation_id, cancelling)``. When the module's ``void`` transport has a
+    ``cancel`` call the operation waits as ``cancel_pending`` and the document stays issued
+    until the authority cancels it; otherwise the operation is ``voided`` at once and the
+    caller voids the document with it. A cancellation already sent, or cancelled and not yet
+    in the books, is returned as it is."""
+    company = await locked_company(session, company_id)
+    voids = [o for o in await operations.for_document(session, entity_id) if o.kind == "void"]
+    if voids:
+        newest = await operations.newest(session, voids[-1].operation_id)
+        if newest.state in operations.OPEN_STATES:
+            raise HTTPException(status_code=409, detail=catalog_refusal("compliance.void_cancel_pending"))
+        if newest.state in VOID_DONE:
+            return newest.operation_id, False
+    issue = await session.scalar(select(Row).where(Row.operation_id == facts["operation"], Row.seq == 1))
+    operation = await _open_chained(session, company, entity_id, "void", issue.series, facts, actor)
+    by = str(actor) if actor else None
+    if entries.handles("authority_transport", "void", "cancel"):
+        await operations.append_state(session, operation, "cancel_pending", actor=by)
+        await _record(session, company_id, entity_id, {**facts, "cancelling": operation, "cancel_reason": reason,
+                                                       "cancel_refused": None}, actor)
+        return operation, True
+    await operations.append_state(session, operation, "voided", actor=by)
+    return operation, False
 
 
 async def post_accepted(session: AsyncSession, operation_id: str, actor=None) -> dict:
@@ -102,14 +143,48 @@ async def post_accepted(session: AsyncSession, operation_id: str, actor=None) ->
             {**(state.get("statutory_issue") or {}), "legal_facts": facts}, "doc.finalized")
 
 
+async def _apply_void(session: AsyncSession, first: Row, newest: Row, facts: dict) -> dict | None:
+    """A void operation's answer onto its document: cancelled, the document is voided with the
+    operation; refused, it stays issued showing the authority's message; no answer, marked."""
+    import celerp_docs.routes as doc_routes  # noqa: PLC0415 (routes imports this module)
+
+    company_id, entity_id, actor = first.company_id, first.document_id, first.actor
+    if facts.get("cancelling") != first.operation_id:
+        return None
+    if newest.state == "outcome_unknown" and not facts.get("outcome_unknown"):
+        await _record(session, company_id, entity_id, {**facts, "outcome_unknown": True}, actor)
+        return None
+    if newest.state not in (*VOID_DONE, "rejected"):
+        return None
+    settled = {k: v for k, v in facts.items() if k not in ("cancelling", "cancel_reason", "outcome_unknown")}
+    if newest.state == "rejected":
+        await _record(session, company_id, entity_id, {**settled, "cancel_refused": newest.response or ""}, actor)
+        return None
+    await _record(session, company_id, entity_id, settled, actor)
+    try:
+        async with session.begin_nested():
+            return await doc_routes.void_document(
+                entity_id, doc_routes.DocVoidBody(reason=facts.get("cancel_reason"),
+                                                  idempotency_key=f"void-{first.operation_id}"),
+                company_id, SimpleNamespace(id=_actor(actor)), session, commit=False,
+                statutory_operation_id=first.operation_id)
+    except HTTPException as exc:
+        from ui.i18n import refusal_text  # noqa: PLC0415
+        await _record(session, company_id, entity_id,
+                      {**settled, "void_refused": refusal_text(exc.detail) or str(exc.detail)}, actor)
+    return None
+
+
 async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
     first = await session.scalar(select(Row).where(Row.operation_id == operation_id, Row.seq == 1))
-    if first is None or first.kind != "invoice":
+    if first is None or first.kind not in ("invoice", "void"):
         return None
     newest = await operations.newest(session, operation_id)
     company_id, entity_id, actor, number = first.company_id, first.document_id, first.actor, first.number
     row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     facts = dict((row.state.get("legal_facts") if row is not None else None) or {})
+    if first.kind == "void":
+        return await _apply_void(session, first, newest, facts)
     if facts.get("operation") != operation_id:
         return None
     if newest.state == "rejected" and facts.get("issuing"):
@@ -134,7 +209,8 @@ async def _apply(session: AsyncSession, operation_id: str) -> dict | None:
 async def apply_outcome(operation_id: str, session: AsyncSession | None = None, **_) -> dict | None:
     """The ``statutory_outcome`` hook: the operation's newest state written onto its document
     (rejected: legal facts cleared, number void, message kept; no answer yet: marked; accepted:
-    authority ids kept, then posted). Idempotent. Without ``session`` it takes its own, locks
+    authority ids kept, then posted; a void cancelled: the document voided, its cancellation
+    refused: kept issued with the message). Idempotent. Without ``session`` it takes its own, locks
     the company and commits."""
     if session is not None:
         return await _apply(session, operation_id)
@@ -160,6 +236,12 @@ def badge(doc: dict):
         text, cls = t("compliance.doc_no_answer"), "badge badge--amber"
     elif facts.get("issuing"):
         text, cls = t("compliance.issue_sending"), "badge badge--amber"
+    elif facts.get("cancelling"):
+        text, cls = t("compliance.doc_cancelling"), "badge badge--amber"
+    elif facts.get("void_refused"):
+        text, cls = t("compliance.doc_void_refused", detail=facts["void_refused"]), "badge badge--amber"
+    elif facts.get("cancel_refused") is not None and doc.get("status") != "void":
+        text, cls = t("compliance.doc_cancel_refused", message=facts["cancel_refused"]), "badge badge--amber"
     elif facts.get("posting_refused"):
         text, cls = t("compliance.doc_not_posted", detail=facts["posting_refused"]), "badge badge--amber"
     elif facts.get("authority"):

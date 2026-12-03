@@ -32,17 +32,26 @@ _CHECK_INTERVAL_SECONDS = 30
 _running = False
 
 
+# The newest states an operation is due in: sent first, a cancellation asked for, or awaiting its answer.
+_DUE = ("pending", "cancel_pending", "sent")
+
+
 def _step(rows: list[Row], now: datetime) -> str | None:
-    """``send``, ``query``, ``unknown`` or None (nothing due at ``now``) for an operation's rows."""
+    """``send``, ``cancel``, ``query``, ``unknown`` or None (nothing due at ``now``) for an
+    operation's rows."""
     if rows[-1].state == "pending":
         return "send"
+    if rows[-1].state == "cancel_pending":
+        return "cancel"
     if rows[-1].state != "sent":
         return None
     sent = [r for r in rows if r.state == "sent"]
     first = sent[0].created_at
+    if now >= first + operations.UNKNOWN_AFTER:
+        return "unknown"
     if len(sent) <= len(operations.RETRY_MINUTES):
         return "query" if now >= first + timedelta(minutes=operations.RETRY_MINUTES[len(sent) - 1]) else None
-    return "unknown" if now >= first + operations.UNKNOWN_AFTER else None
+    return None
 
 
 def _operation(first: Row, document: dict) -> dict:
@@ -52,22 +61,31 @@ def _operation(first: Row, document: dict) -> dict:
             "document": document}
 
 
-async def _settle(operation_id: str, company_id, actor, sent_seq: int, state: str, answer: dict | None,
+async def record_outcome(session, operation_id: str, company_id, state: str, *, authority_ids: dict | None = None,
+                         message: str | None = None, actor=None, at: datetime | None = None) -> list:
+    """Add the authority's answer ``state`` as the operation's newest row under the caller's
+    company lock and run the ``statutory_outcome`` hooks; their failures (the caller rolls
+    back on any)."""
+    await operations.append_state(
+        session, operation_id, state, at=at, response=message or None, actor=str(actor) if actor else None,
+        authority_ref=json.dumps(authority_ids, sort_keys=True) if authority_ids is not None else None)
+    return await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
+                                company_id=company_id, actor_id=actor)
+
+
+async def _settle(operation_id: str, company_id, sent_seq: int, state: str, answer: dict | None,
                   now: datetime) -> None:
     """Record ``state`` under the company lock when the operation still stands at the ``sent``
-    row ``sent_seq``, then run the outcome hooks."""
+    row ``sent_seq``."""
     async with get_session_ctx() as session:
         await locked_company(session, company_id)
         newest = await operations.newest(session, operation_id)
         if newest.seq != sent_seq:
             await session.rollback()
             return
-        await operations.append_state(
-            session, operation_id, state, at=now, response=(answer or {}).get("message") or None,
-            authority_ref=json.dumps(answer["authority_ids"], sort_keys=True) if answer else None)
-        failures = await fire_lifecycle("statutory_outcome", session=session, operation_id=operation_id,
-                                        company_id=company_id, actor_id=actor)
-        if failures:
+        answer = answer or {}
+        if await record_outcome(session, operation_id, company_id, state, authority_ids=answer.get("authority_ids"),
+                                message=answer.get("message"), at=now):
             await session.rollback()
             return
         await session.commit()
@@ -80,7 +98,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
                                      .with_for_update(skip_locked=True))
         if first is None:
             return 0
-        company_id, module, kind, actor = first.company_id, first.module, first.kind, first.actor
+        company_id, module, kind = first.company_id, first.module, first.kind
         rows = await operations.history(session, operation_id)
         step, sent_seq = _step(rows, now), rows[-1].seq
         if step is None:
@@ -88,7 +106,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
             return 0
         if step == "unknown":
             await session.rollback()
-            await _settle(operation_id, company_id, actor, sent_seq, "outcome_unknown", None, now)
+            await _settle(operation_id, company_id, sent_seq, "outcome_unknown", None, now)
             return 0
         company = await session.get(Company, company_id)
         handle = await credentials.readable_handle(session, company_id, module)
@@ -114,7 +132,7 @@ async def _attempt(operation_id: str, now: datetime) -> int:
         except TimeoutError:
             answer = None
     if isinstance(answer, dict):
-        await _settle(operation_id, company_id, actor, sent_seq, answer["state"], answer, now)
+        await _settle(operation_id, company_id, sent_seq, answer["state"], answer, now)
     return 1
 
 
@@ -129,7 +147,7 @@ async def send_due(now: datetime) -> int:
     try:
         async with get_session_ctx() as session:
             due = list((await session.execute(operations.newest_rows().where(
-                Row.state.in_(("pending", "sent"))).order_by(Row.id))).scalars().all())
+                Row.state.in_(_DUE)).order_by(Row.id))).scalars().all())
             ids = [row.operation_id for row in due]
             await session.rollback()
         calls = 0

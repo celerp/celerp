@@ -43,6 +43,11 @@ def keys_of(module: str, kind: str) -> list[str]:
     return sorted(k for (found, k), (owner, _name) in SLOT.registry().modules.items() if found == kind and owner == module)
 
 
+def handles(kind: str, key: str, method: str) -> bool:
+    """Whether the handler registered for (kind, key) has ``method``."""
+    return callable(getattr(SLOT.get(kind, key), method, None))
+
+
 def module_version(module: str) -> str:
     """The loaded version of ``module``, or an empty string."""
     return str(manifest_of(module).get("version", ""))

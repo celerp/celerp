@@ -590,7 +590,11 @@ async def test_governed_void_with_cancel(client, session, zz_modules, data_dir, 
     assert voided["status"] == "void" and voided["ref_id"] == number
     [event] = await _events(session, auth, doc_id, "doc.voided")
     assert event.data["statutory_operation_id"] == op
-    assert await _entries(session, auth, doc_id) >= 2
+    from celerp.models.projections import Projection
+    session.expire_all()
+    entries = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{doc_id}:%")))).scalars().all()
+    assert entries and {e.state.get("status") for e in entries} == {"void"}, [e.state for e in entries]
     unvoid = await post(client, auth, f"/docs/{doc_id}/unvoid", {"idempotency_key": uuid.uuid4().hex})
     assert unvoid.status_code == 409 and ISSUED in unvoid.text
 

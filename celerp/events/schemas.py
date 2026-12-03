@@ -711,6 +711,8 @@ class DocVoided(BaseModel):
     reason: str | None = None
     pre_void_status: str | None = None
     pre_void_fulfillment: str | None = None
+    # The statutory operation a governed document's void went through (tax authority).
+    statutory_operation_id: str | None = None
 
 
 class FundChanged(BaseModel):
