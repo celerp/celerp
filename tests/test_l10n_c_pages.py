@@ -129,6 +129,17 @@ async def test_obligation_and_branch_permits(client, session, zz_modules, data_d
     assert dated.status_code == 200, dated.text
 
 
+async def test_clearing_unused_obligation_stores_nothing(client, session, zz_modules, data_dir):
+    """An obligation with nothing issued under it is removed by writing ``{}``: the key reads
+    back empty, as for a company that never had one, not as an obligation of ``None``."""
+    auth = await zz_company(client, session, "zzPH")
+    await obliged(client, auth)
+    cleared = await put_obligation(client, auth, {})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["tax_compliance"] == {}
+    assert (await obligation(client, auth))["tax_compliance"] == {}
+
+
 async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] The checklist reads Ready only when module, credential, approval, fixtures and
     permits pass, else it names each open item with its link; pending rule changes are listed
