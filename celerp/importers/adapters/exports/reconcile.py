@@ -27,8 +27,6 @@ from celerp.importers.schema import (
 from celerp.services.money import round_money
 
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
-# Document types Celerp carries as a journal on the document they apply to, not as documents.
-JOURNAL_DOCUMENTS = frozenset({"debit_note"})
 # Sign of a document's amount due in the open balance of its side.
 OPEN_SIGN = {"invoice": 1, "credit_note": -1, "bill": 1, "debit_note": -1}
 
@@ -98,8 +96,6 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         doc = book.documents[key]
         if doc.status == "posted":
             open_side[doc.sales] += OPEN_SIGN[doc.doc_type] * round_money(doc.amount_due * (doc.rate or 1), base)
-        if doc.doc_type in JOURNAL_DOCUMENTS:
-            continue
         counts[(doc.doc_type, doc.currency)] += 1
         totals[(doc.doc_type, doc.currency)] += doc.total
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1

@@ -31,9 +31,10 @@ from ui.i18n import t
 
 # Record types an attachment can belong to: the ones that become Celerp contacts,
 # documents and items, the entities Celerp attaches files to.
-TARGET_TYPES = frozenset({"SalesInvoice", "PurchaseInvoice", "CreditNote", "Customer", "Supplier", "InventoryItem"})
+TARGET_TYPES = frozenset({"SalesInvoice", "PurchaseInvoice", "CreditNote", "DebitNote", "Customer", "Supplier",
+                          "InventoryItem"})
 # Carried record types that become ledger entries, which hold no files.
-NOT_ATTACHABLE = frozenset({"DebitNote", "Receipt", "Payment", "InterAccountTransfer", "JournalEntry"})
+NOT_ATTACHABLE = frozenset({"Receipt", "Payment", "InterAccountTransfer", "JournalEntry"})
 REJECTED = "Attachment (rejected)"
 NOT_MOVED = "Attachment (record cannot hold files)"
 

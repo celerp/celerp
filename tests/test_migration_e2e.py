@@ -253,7 +253,7 @@ async def test_source_financial_effect_has_exactly_one_representation(
         assert ((m.source_type, "mapped_with_loss") in coverage
                 or (f"{m.source_type} (journal fallback)", "mapped_with_loss") in coverage), m.source_type
     if fixture == "basic" and decisions["mode"] == "full_history":
-        assert {m.source_type for m in fallbacks} == {"DebitNote", "Receipt"}
+        assert {m.source_type for m in fallbacks} == {"Receipt"}
 
 
 async def test_manager_full_history_reconciles_synthetic_fixture(real_engine, monkeypatch, tmp_path, caplog, outbound):
@@ -435,7 +435,7 @@ async def test_manager_on_account_money_reaches_the_customer_statement(real_engi
 
 
 async def test_manager_attachments_land_on_contacts_documents_and_items(real_engine, monkeypatch, tmp_path):
-    """Files on an invoice, a customer and an item are stored on those records; files on
+    """Files on an invoice, a debit note, a customer and an item are stored on those records; files on
     records Celerp cannot attach to are reported and the financial migration still completes."""
     from fixtures.manager_io import specs
     from fixtures.manager_io.support import ref
@@ -448,12 +448,13 @@ async def test_manager_attachments_land_on_contacts_documents_and_items(real_eng
     maps = {(m.source_type, m.source_external_id): m for m in await _maps(real_engine, run)}
     for label, target, entity_type, file_name in (("ATT1", "INV1", "doc", "receipt-scan.png"),
                                                   ("ACON", "CA", "contact", "acon.png"),
-                                                  ("AITEM", "WID", "item", "aitem.png")):
+                                                  ("AITEM", "WID", "item", "aitem.png"),
+                                                  ("ADN", "DN1", "doc", "adn.png")):
         owner = next(m for (_, key), m in maps.items() if key == ref(target) and m.target_entity_type == entity_type)
         files = (await _projections(real_engine, run, entity_type))[owner.target_entity_id]["files"]
         assert [f["id"] for f in files if f["filename"] == file_name] == [
             maps[("Attachment", ref(label))].target_entity_id]
-    for label in ("AREC", "AFALL", "ATRF", "AJE", "ADN"):
+    for label in ("AREC", "AFALL", "ATRF", "AJE"):
         assert ("Attachment", ref(label)) not in maps
 
 

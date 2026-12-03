@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from decimal import Decimal
 
-from celerp.importers.adapters.manager_io.book import AP, AR, INBOUND, JOURNAL_DOCUMENTS, STOCK_RECORDS, Book, Movement
+from celerp.importers.adapters.manager_io.book import AP, AR, INBOUND, STOCK_RECORDS, Book, Movement
 from celerp.importers.adapters.manager_io.ledger import Ledger
 from celerp.importers.schema import (
     CIFTolerance,
@@ -163,8 +163,6 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     records = [(book.documents[k], ledger.states[k].status) for k in ledger.documents]
     records += [(book.orders[k], book.orders[k].order_status) for k in ledger.orders]
     for doc, status in records:
-        if doc.source_type in JOURNAL_DOCUMENTS:
-            continue
         group = (doc.doc_type, book.currency_code(doc.currency))
         counts[group] += 1
         totals[group] += doc.total

@@ -386,11 +386,6 @@ class DocumentType(StrEnum):
     DEBIT_NOTE = "debit_note"
 
 
-# How every adapter reports a debit note: the docs sink has no debit note document.
-DEBIT_NOTE_NOTE = ("Posted as a journal on the bill it notes and applied to that bill; Celerp has no debit note "
-                   "document.")
-
-
 class CIFLineTax(BaseModel):
     """One tax on a document line, posting `amount` to `tax_account_external_id`."""
     tax_code_external_id: str | None = None
@@ -645,6 +640,14 @@ class CIFImportBundle(BaseModel):
     journals: list[CIFJournalEntry] = Field(default_factory=list)
     inventory_adjustments: list[CIFInventoryAdjustment] = Field(default_factory=list)
     attachments: list[CIFAttachment] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def notes_after_what_they_apply_to(self) -> "CIFImportBundle":
+        """A note applies to documents that are already written and posted, whatever their dates
+        and however the documents fall into batches: every document that applies to others is
+        written after every one that does not (a stable order otherwise)."""
+        self.documents = sorted(self.documents, key=lambda d: bool(d.metadata.get("applications")))
+        return self
 
     def source_records(self) -> list[CIFSourceRecord]:
         """Every entity in the bundle, in import dependency order."""

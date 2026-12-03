@@ -2443,3 +2443,45 @@ async def test_xero_read_that_breaks_unexpectedly_ends_with_its_reason(real_engi
     asked = len(relay.calls)
     await _advance(fetch_id, now + timedelta(days=1))
     assert len(relay.calls) == asked
+
+
+def _split_note(payload: dict, kind: str, target: str) -> dict[str, Decimal]:
+    """Splits the last note of *kind* Xero allocated: part to the document it settled, which stays
+    open by the rest, a little to an open document of the same contact, and some left as credit.
+    Returns what each document number and the note still owe."""
+    invoices = [i for page in payload["pages"]["Invoices"] for i in page["body"]["Invoices"]]
+    note = [n for n in _notes(payload) if n["Type"] == kind and n["Allocations"]][-1]
+    [first] = [i for i in invoices if i["InvoiceID"] == note["Allocations"][0]["Invoice"]["InvoiceID"]]
+    second = next(i for i in invoices if i["Type"] == target and i["Status"] == "AUTHORISED" and i["AmountDue"] > 5
+                  and i["Contact"]["ContactID"] == note["Contact"]["ContactID"]
+                  and i["CurrencyCode"] == note["CurrencyCode"])
+    total = Decimal(str(note["Total"]))
+    note["Allocations"] = [_allocation(first, total - 8), {**_allocation(second, 5), "Date": second["Date"]}]
+    note.update(RemainingCredit=3.0, Status="AUTHORISED")
+    first.update(AmountDue=float(Decimal(str(first["AmountDue"])) + 8), Status="AUTHORISED")
+    second.update(AmountDue=float(Decimal(str(second["AmountDue"])) - 5))
+    return {first["InvoiceNumber"]: Decimal(str(first["AmountDue"])),
+            second["InvoiceNumber"]: Decimal(str(second["AmountDue"])), note["CreditNoteNumber"]: Decimal(3)}
+
+
+async def test_xero_credit_notes_applied_in_part_and_across_documents_import_as_applied(
+        real_engine, monkeypatch, tmp_path, books):
+    """A supplier credit note Xero applied in part to one bill and in part to another, with credit
+    left over, imports as a supplier credit note applied to both bills: each bill still owes what
+    Xero says it owes and the note keeps its remaining credit, never re-booked as a bare journal
+    that leaves the bills open. A customer credit note split the same way imports the same way."""
+    from celerp.models.projections import Projection
+    from test_migration_e2e import _passing, migrate_set
+    payload = build.snapshot(books)
+    owed = {**_split_note(payload, "ACCPAYCREDIT", "ACCPAY"), **_split_note(payload, "ACCRECCREDIT", "ACCREC")}
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", json.dumps(payload).encode())],
+                                      {"mode": "full_history"}, monkeypatch, tmp_path, fetched=True)
+    assert rejected == []
+    _passing(run)
+    async with maker(real_engine)() as s:
+        docs = [p.state for p in (await s.execute(select(Projection).where(
+            Projection.company_id == run.company_id, Projection.entity_type == "doc"))).scalars()]
+    held = {d.get("doc_number"): (d.get("doc_type"), Decimal(str(d.get("amount_outstanding") or 0)))
+            for d in docs if d.get("doc_number") in owed}
+    assert {k: v for k, (_, v) in held.items()} == owed
+    assert sorted(t for t, _ in held.values()) == ["bill", "bill", "credit_note", "debit_note", "invoice", "invoice"]

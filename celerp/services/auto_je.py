@@ -1997,12 +1997,12 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
 
 
 # JE id suffix of an imported document's own entry.
-_IMPORTED_DOC_SUFFIX = {"invoice": "fin", "credit_note": "fin", "bill": "bill", "debit_note": "dn"}
+_IMPORTED_DOC_SUFFIX = {"invoice": "fin", "credit_note": "fin", "bill": "bill", "debit_note": "fin"}
 
 
 async def create_for_imported_document(
     session, *, company_id, user_id, doc_id: str, doc_type: str, contact_id: str | None,
-    party_account: str, entries: list[dict], ts: str | None, suffix: str | None = None,
+    party_account: str, entries: list[dict], ts: str | None,
     cogs_allocations: dict | None = None,
 ) -> None:
     """Post the entry an imported document carries in its source books.
@@ -2011,22 +2011,20 @@ async def create_for_imported_document(
     already in base currency; `party_account`, the customer or supplier control account
     the source kept the document's balance on, takes the balancing line, named for the
     contact. The entry takes the id and keys of the
-    document's normal recognition entry (`:fin` for the sales side, `:bill` for the
-    purchase side), so a document can carry exactly one of the two. No cost of sales
+    document's normal recognition entry (`:fin` for an invoice or a note, `:bill` for a
+    bill), so a document can carry exactly one of the two. No cost of sales
     is computed: the source's own postings are the whole effect, and
     `cogs_allocations`, the per-line snapshot of the cost of sales those postings
     book, lets later deliveries, returns and cost corrections true it up as on an
-    invoice finalized in Celerp. A debit note has
-    no Celerp document: it posts on the bill it notes, `doc_id`, under its own
-    `suffix`.
+    invoice finalized in Celerp.
     """
-    suffix = suffix or _IMPORTED_DOC_SUFFIX[doc_type]
+    suffix = _IMPORTED_DOC_SUFFIX[doc_type]
     gap = sum(to_decimal(e.get("debit")) for e in entries) - sum(to_decimal(e.get("credit")) for e in entries)
     party = {"account": party_account, "debit": to_stored_float(max(-gap, _Dec(0))),
              "credit": to_stored_float(max(gap, _Dec(0)))}
     if contact_id:
         party["contact"] = contact_id
-    je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}.get(suffix, f"imported.{suffix}")
+    je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}[suffix]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,

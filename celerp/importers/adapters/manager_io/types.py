@@ -17,7 +17,7 @@ observing the format; no vendor source is reproduced here.
 
 from __future__ import annotations
 
-from celerp.importers.schema import DEBIT_NOTE_NOTE, CoverageClass
+from celerp.importers.schema import CoverageClass
 
 _M = CoverageClass.MAPPED
 _L = CoverageClass.MAPPED_WITH_LOSS
@@ -38,6 +38,7 @@ _ROWS: tuple[tuple[str, str, CoverageClass], ...] = (
     ("BaseCurrency", "39dde4fc-7af8-44cc-8572-3b1ff4cfb918", _M),
     ("BusinessDetails", "38cf4712-6e95-4ce1-b53a-bff03edad273", _M),
     ("CreditNote", "245e5943-0092-409d-96ae-e2ee10eac75b", _M),
+    ("DebitNote", "274fc6d0-2eac-43d0-8286-79c856e644aa", _M),
     ("Customer", "ec37c11e-2b67-49c6-8a58-6eccb7dd75ee", _M),
     ("ForeignCurrency", "6116531b-cb3d-4f85-b239-745972943a6b", _M),
     ("InterAccountTransfer", "dea4f923-c498-4504-b3ef-30be3c33175e", _M),
@@ -126,7 +127,6 @@ _ROWS: tuple[tuple[str, str, CoverageClass], ...] = (
     ("PurchaseQuote", "38d606f7-6358-4ace-9d1d-f6c0b9ea9d68", _L),
     ("SalesOrder", "2dac5598-128d-4954-b2e4-21515047b3a7", _L),
     ("BalanceSheetGroup", "c03d1921-7a45-4eda-8742-a2d9082dcf4f", _L),
-    ("DebitNote", "274fc6d0-2eac-43d0-8286-79c856e644aa", _L),
     ("Equity", "9275ff4c-4cff-41d0-b7b5-f31c783f03d8", _L),
     ("Liabilities", "ed5a19f6-12c5-45cc-b4b7-4e79f7ef50bc", _L),
     ("ProfitAndLossStatementGroup", "5770616c-0e01-46ca-a172-f7042275da6c", _L),
@@ -521,7 +521,6 @@ NOTES: dict[str, str] = {
                    "to an invoice like any quotation."),
     "PurchaseQuote": ("Imported as a draft purchase order: Celerp has no purchase quote. It keeps its lines and "
                       "can be sent as an order."),
-    "DebitNote": DEBIT_NOTE_NOTE,
     "BalanceSheetGroup": "Sets the account type of the accounts in the group; the group itself is not carried.",
     "ProfitAndLossStatementGroup": "Sets the account type of the accounts in the group; the group itself is not carried.",
     "Assets": "Sets the account type of the accounts in the group; the group itself is not carried.",
