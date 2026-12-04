@@ -13176,7 +13176,7 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     return parts
 
 
-@router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["set_inventory_prices", "view_inventory_costs"]}, summary="Receive goods a customer returned on a credit memo back into stock.")
+@router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["fulfill_documents", "set_inventory_prices", "view_inventory_costs"]}, summary="Receive goods a customer returned on a credit memo back into stock.")
 async def receive_return(
     entity_id: str,
     payload: ReceiveReturnPayload,

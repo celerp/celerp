@@ -3511,15 +3511,18 @@ async def _cogs_entries(session, company_id, by_account: dict[str, float], *, ex
 
 
 async def lots_by_account(session, company_id, amounts: Mapping) -> dict[str, _Dec]:
-    """{lot entity id: amount} summed exactly onto the account each lot is costed against
-    (sold_lot_key)."""
+    """{lot entity id: amount} onto the account each lot is costed against (sold_lot_key),
+    each lot's amount rounded to the currency before it is added, as an account carries
+    every lot (lot_origin.booked_value): a total of raw values rounded once would move a
+    different amount than the lots hold."""
+    currency = await company_currency(session, company_id)
     out: dict[str, _Dec] = {}
     for lot_id, amount in amounts.items():
         if not amount:
             continue
         row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
         code = await sold_lot_key(session, company_id, lot_id, (row.state or {}) if row is not None else {})
-        out[code] = money_total((out.get(code, _Dec(0)), to_decimal(amount)))
+        out[code] = money_total((out.get(code, _Dec(0)), round_money(amount, currency)))
     return out
 
 

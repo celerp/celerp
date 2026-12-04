@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from decimal import Decimal
 
 import pytest
 from fastapi import FastAPI
@@ -130,3 +131,36 @@ async def test_the_receive_box_names_excess_units_without_a_value_it_was_not_giv
            "return_excess": [{"sku": "A", "units": "2"}]}
     html = to_xml(documents._render_receive_return_section(doc))
     assert "2 of A came back beyond what was sold" in html and "above the cost" not in html
+
+
+async def test_multiple_sub_cent_returned_parcels_reconcile_inventory_and_gl_exactly(client, session, auth):
+    """Owner test: two parcels no sale sent out, each worth 0.005, carry 0.01 each on their
+    account (booked_value); the journal moves 0.02 onto it and off stock gains, never the
+    rounded sum 0.01 of the raw values. The books still equal the lots after a rebuild, and
+    the shared per-account aggregation (lots_by_account) rounds each lot before it sums."""
+    from celerp.services import auto_je
+    from celerp.services.lot_origin import booked_value
+    from celerp.models.projections import Projection
+    from stock_books import assert_settled
+    from test_list_carried_totals import _rebuild
+    from test_lot_value_boundary import GAIN, _role
+    from test_money_stock_and_contact_invariants import _account_net
+
+    sku = f"RVS-{uuid.uuid4().hex[:4]}"
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 1, "unit_cost": 0.005}, {"sku": sku, "quantity": 1, "unit_cost": 0.005}],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    lots = [x["item_id"] for x in r.json()["received_items"]]
+    assert len(lots) == 2
+    session.expire_all()
+    rows = [await session.get(Projection, (auth["company_id"], lot)) for lot in lots]
+    assert [booked_value(row, "USD") for row in rows] == [Decimal("0.01")] * 2
+    gain = await _role(session, auth, GAIN)
+    assert await _account_net(session, auth["company_id"], gain) == -0.02
+    await assert_settled(client, session, auth)
+    await _rebuild(session, auth["company_id"])
+    await assert_settled(client, session, auth)
+    by_account = await auto_je.lots_by_account(session, auth["company_id"], {lot: Decimal("0.005") for lot in lots})
+    assert list(by_account.values()) == [Decimal("0.02")], by_account
