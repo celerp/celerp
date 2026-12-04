@@ -6917,14 +6917,14 @@ class TestAttachmentRoutes:
 
     @pytest.mark.asyncio
     async def test_upload_attachment_unauthenticated(self, ui_client):
-        """POST without auth redirects to /login."""
+        """POST without auth answers the files section's sign-in notice, not a page redirect."""
         import io
         r = await ui_client.post(
             "/items/gc:123/files",
             files={"file": ("photo.jpg", io.BytesIO(b"data"), "image/jpeg")},
         )
-        assert r.status_code == 302
-        assert "/login" in r.headers.get("location", "")
+        assert r.status_code == 401
+        assert t("error.session_expired") in r.text and "/login?reason=expired" in r.text
 
     @pytest.mark.asyncio
     async def test_upload_attachment_api_error_shown(self, ui_client):
