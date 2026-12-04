@@ -2278,3 +2278,29 @@ def test_a_row_of_a_table_held_exclusive_waits_on_nothing(mode, violates):
     recorder.acquire(1, _lock("tbl:projections", mode), 0.0)
     recorder.acquire(1, _lock("row:projections", "write", key="item"), 0.0)
     assert (("order", "row:projections") in _kinds(recorder)) is violates
+
+
+# ── Every reader of a pending leaf take reads it as the recorder writes it ────
+
+@pytest.mark.parametrize("end, counted", [
+    ("open", True),        # still pending when the block ends: not yet a leaf
+    ("commit", False),     # its transaction ended waiting on nothing: a leaf
+    ("boundary", True),    # no longer followed: spoiled, as every pending leaf is
+    ("waiting", True),     # a lock that can wait was taken after it: spoiled
+])
+def test_every_reader_of_a_pending_leaf_take_reads_the_shape_the_recorder_writes(
+        recorder, monkeypatch, end, counted):
+    """A take outside its company's lock is held as a pending leaf, then read when its
+    transaction ends, when a lock that can wait spoils it, at a test boundary, and by
+    ungated_takes while it is still open. Each reader reads what the take wrote."""
+    monkeypatch.setattr(lock_rank, "RECORDER", recorder)
+    with lock_rank.ungated_takes(("row:projections",), "") as found:
+        _projection(recorder, 2, "other")
+        _projection(recorder, 2, "other")   # a retake adds its site to the same pending leaf
+        if end == "commit":
+            recorder.statement(2, "COMMIT", (), 0.0)
+        elif end == "boundary":
+            recorder.clear_transactions()
+        elif end == "waiting":
+            recorder.statement(1, _LOCK_COMPANY, ("c2",), 0.0)
+    assert bool(found) is counted

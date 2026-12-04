@@ -42,6 +42,7 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from pathlib import Path
 
 # CI runs this file as a script (python tests/lock_rank.py ...), which puts tests/ on the path, not the
@@ -242,6 +243,14 @@ _FLOW_IDS = itertools.count(1)
 _BLOCKS: contextvars.ContextVar[tuple[int, ...]] = contextvars.ContextVar("lock_rank_blocks", default=())
 
 
+class Leaf(NamedTuple):
+    """One pending R4 leaf take (Recorder.leaves): read by field, never unpacked by position."""
+    info: dict
+    take: str
+    sites: set[str]
+    table: str
+
+
 @dataclass
 class Recorder:
     held: dict[int, list[Lock]] = field(default_factory=lambda: defaultdict(list))
@@ -286,7 +295,7 @@ class Recorder:
     # retook it) after which no lock that can wait has been taken (on any connection). Its
     # transaction never waits holding that row, so at its end the take is proof-neutral; one
     # still open when the graph is read counts as ungated.
-    leaves: dict[int, list[tuple[dict, str, set[str], str]]] = field(default_factory=lambda: defaultdict(list))
+    leaves: dict[int, list[Leaf]] = field(default_factory=lambda: defaultdict(list))
     # Per transaction: the strengths it holds of each class, whatever the key (``taken`` by class).
     taken_classes: dict[int, dict[str, set[str]]] = field(default_factory=lambda: defaultdict(dict))
     # Per transaction: the thread its statements run on. A test boundary forgets only the
@@ -372,8 +381,8 @@ class Recorder:
     def _end(self, key) -> None:
         for state in (*self._transaction_state(), self.savepoints, self.flow_sessions, self.threads):
             state.pop(key, None)
-        for info, _, sites, _table in self.leaves.pop(key, ()):
-            info.setdefault("leaf_sites", set()).update(sites)
+        for leaf in self.leaves.pop(key, ()):
+            leaf.info.setdefault("leaf_sites", set()).update(leaf.sites)
 
     def clear_transactions(self) -> None:
         """A test boundary: the calling thread's transactions are no longer followed. Another
@@ -426,12 +435,12 @@ class Recorder:
         spoils every pending leaf regardless of connection, renewal or not."""
         for key in list(self.leaves) if keys is None else [k for k in keys if k in self.leaves]:
             kept = []
-            for info, take, sites, table in self.leaves.pop(key):
-                if own is not None and key not in own and _declared_renewal(table, sites):
-                    kept.append((info, take, sites, table))
+            for leaf in self.leaves.pop(key):
+                if own is not None and key not in own and _declared_renewal(leaf.table, leaf.sites):
+                    kept.append(leaf)
                     continue
-                _ungated(info, take)
-                info.setdefault("counted_sites", set()).update(sites)
+                _ungated(leaf.info, leaf.take)
+                leaf.info.setdefault("counted_sites", set()).update(leaf.sites)
             if kept:
                 self.leaves[key] = kept
 
@@ -620,11 +629,11 @@ class Recorder:
         take, site = f"{_strength(lock)}|{company}", f"{lock.site} [{_strength(lock)}|{company}]"
         info.setdefault("ungated_sites", set()).add(site)
         if not retake:
-            self.leaves[conn_key].append((info, take, {site}, table))
+            self.leaves[conn_key].append(Leaf(info, take, {site}, table))
             return
         for leaf in self.leaves.get(conn_key, ()):
-            if leaf[0] is info:
-                leaf[2].add(site)
+            if leaf.info is info:
+                leaf.sites.add(site)
 
     def _table_held_exclusively(self, conn_key: int, table: str) -> bool:
         """R4t: whether this transaction holds ``table`` EXCLUSIVE or stronger (a migration's
@@ -948,7 +957,7 @@ def ungated_takes(classes=None, *paths: str):
         yield found
     finally:
         # A take whose transaction is still open when the block ends is not yet a leaf.
-        open_sites = {s for leaves in recorder.leaves.values() for _, _, sites in leaves for s in sites}
+        open_sites = {s for leaves in recorder.leaves.values() for leaf in leaves for s in leaf.sites}
         for c, info in recorder.classes.items():
             if classes is not None and c not in classes:
                 continue
