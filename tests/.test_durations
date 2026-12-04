@@ -33396,5 +33396,21 @@
     "tests/test_import_archive_bound.py::test_one_read_charges_everything_it_holds_to_one_holding[sage50]": 3.0616608168929815,
     "tests/test_import_qbd.py::test_a_backup_is_charged_with_its_company_file_before_it_is_unpacked": 0.007532918825745583,
     "tests/test_import_xero_snapshot.py::test_a_snapshot_is_charged_by_the_bytes_it_is_held_in_before_it_is_parsed": 0.006001713685691357,
-    "tests/test_import_xero_snapshot.py::test_an_account_xeros_trial_balance_leaves_out_is_a_named_difference_left_for_review": 0.7301474129781127
+    "tests/test_import_xero_snapshot.py::test_an_account_xeros_trial_balance_leaves_out_is_a_named_difference_left_for_review": 0.7301474129781127,
+    "tests/test_auto_stamp.py::test_every_schema_change_in_a_revision_is_read_by_the_walker[f8a5b2c6d3e7_fetch_owner_keys]": 0.2700543631799519,
+    "tests/test_import_xero_snapshot.py::test_a_close_the_relay_did_not_answer_is_sent_once_it_answers_without_a_restart": 1.4974506311118603,
+    "tests/test_import_xero_snapshot.py::test_a_company_with_an_open_xero_read_is_not_reset_until_the_read_is_stopped[confirming]": 1.0060718222521245,
+    "tests/test_import_xero_snapshot.py::test_a_company_with_an_open_xero_read_is_not_reset_until_the_read_is_stopped[fetching]": 0.897426872048527,
+    "tests/test_import_xero_snapshot.py::test_a_company_with_an_open_xero_read_is_not_reset_until_the_read_is_stopped[signing_in]": 0.8091412521898746,
+    "tests/test_import_xero_snapshot.py::test_a_read_started_as_its_company_is_reset_closes_its_xero_access": 0.4892263528890908,
+    "tests/test_import_xero_snapshot.py::test_a_relay_404_on_a_books_read_says_why[relay no longer knows the read-migration.xero_snapshot_not_granted]": 0.6582684409804642,
+    "tests/test_import_xero_snapshot.py::test_a_relay_404_on_a_books_read_says_why[relay older than the app-migration.xero_snapshot_relay_behind]": 0.4803465569857508,
+    "tests/test_import_xero_snapshot.py::test_a_reset_removes_a_finished_xero_read_and_asks_the_relay_to_close_it": 1.3517304172273725,
+    "tests/test_migration_lifecycle.py::test_a_first_run_discard_removes_the_login_and_closes_its_xero_access[kept]": 0.5850027252454311,
+    "tests/test_migration_lifecycle.py::test_a_first_run_discard_removes_the_login_and_closes_its_xero_access[removed]": 0.5513866008259356,
+    "tests/test_migration_xero_attachments.py::test_discarding_an_import_closes_its_open_xero_access_at_the_relay": 89.73254405101761,
+    "tests/test_migrations/test_attachment_fetch_job.py::test_a_read_goes_with_its_company_and_login_and_one_whose_company_is_gone_owes_its_close": 0.12515600491315126,
+    "tests/test_migrations/test_backfills_run_once.py::test_every_data_backfill_runs_once_per_database[release_at_f8a5b2c6d3e7_tracked]": 3.154037579661235,
+    "tests/test_migrations/test_backfills_run_once.py::test_every_data_backfill_runs_once_per_database[release_at_f8a5b2c6d3e7_untracked]": 2.700684912269935,
+    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/f8a5b2c6d3e7_fetch_owner_keys.py]": 0.006699895951896906
 }
