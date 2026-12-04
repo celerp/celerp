@@ -426,3 +426,39 @@ async def test_item_tax_codes_line_default(client):
     taxes = {line["sku"]: line["taxes"] for line in lines}
     assert [(t["code_id"], t["rate"]) for t in taxes[skus["a"]]] == [(reduced["id"], 5.0)]
     assert [(t["code_id"], t["rate"]) for t in taxes[skus["b"]]] == [(vat["id"], 7.0)]
+
+
+# ── I-1 versions: base_fraction is the share of the amount the rate applies to ───
+
+async def test_base_fraction_reduces_the_taxed_base():
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    from celerp_docs.taxes import compute_tax_amounts
+
+    half = LineTaxSnapshot(code="Half", rate=10.0, base_fraction=0.5)
+    [tax] = compute_tax_amounts([half], 100.0)
+    assert (tax.amount, tax.base) == (5.0, 50.0)
+    # A price holding the tax: 105.00 is a net of 100.00 plus 10% of half of it.
+    [tax] = compute_tax_amounts([half], 105.0, inclusive=True)
+    assert (tax.amount, tax.base) == (5.0, 50.0)
+    # The money plan's PPN: 12% on 11/12 of the amount is 11% of it.
+    [tax] = compute_tax_amounts([LineTaxSnapshot(code="PPN", rate=12.0, base_fraction=11 / 12)], 1000.0, "IDR")
+    assert tax.amount == 110.0
+    # A compound tax takes its share of the amount plus the taxes before it.
+    first, second = compute_tax_amounts([LineTaxSnapshot(code="A", rate=10.0, order=0),
+                                         LineTaxSnapshot(code="B", rate=10.0, order=1, is_compound=True,
+                                                         base_fraction=0.5)], 100.0)
+    assert (first.amount, second.base, second.amount) == (10.0, 55.0, 5.5)
+
+
+async def test_base_fraction_drives_the_invoice_and_its_posting(client):
+    h = await _register(client)
+    [half] = await _saved(client, h, [{**_code("Half 10", 10.0, output_account="2120"),
+                                       "versions": [{"rate": 10.0, "base_fraction": 0.5}]}])
+    draft = await _draft_invoice(client, h, half["id"])
+    [snap] = draft["line_items"][0]["taxes"]
+    assert (snap["base_fraction"], snap["base"], snap["amount"]) == (0.5, 50.0, 5.0)
+    assert (draft["tax"], draft["total"]) == (5.0, 105.0)
+    assert (await client.post(f"/docs/{draft['id']}/finalize", headers=h)).status_code == 200
+    r = await client.get("/accounting/trial-balance", headers=h)
+    assert r.status_code == 200 and r.json()["balanced"], r.text
+    assert {line["code"]: line["net"] for line in r.json()["lines"]}["2120"] == -5.0

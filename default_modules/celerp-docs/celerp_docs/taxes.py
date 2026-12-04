@@ -17,8 +17,9 @@ def compute_tax_amounts(
     inclusive: bool = False,
 ) -> list[LineTaxSnapshot]:
     """Compute each tax's amount in ``order``: round(rate% of its base, currency_dp), its base
-    being *base* plus, for an ``is_compound`` tax, the amounts before it. Each result records the
-    base it applied to and *inclusive*.
+    being its ``base_fraction`` share (all of it when None) of *base* plus, for an
+    ``is_compound`` tax, the amounts before it. Each result records the base it applied to,
+    rounded, and *inclusive*.
 
     With *inclusive*, *base* is a price that already holds these taxes: the net is *base* over
     one plus the taxes' combined fraction, rounded, each tax is computed on that net as above, and
@@ -36,9 +37,10 @@ def compute_tax_amounts(
     running = Decimal(0)
     last_charged = None
     for item in ordered:
-        tax_base = base_d + running if item.is_compound else base_d
+        tax_base = (base_d + running if item.is_compound else base_d) * _share(item)
         amount = round_money(tax_base * to_decimal(item.rate) / 100, currency)
-        result.append(item.model_copy(update={"amount": to_stored_float(amount), "base": to_stored_float(tax_base),
+        result.append(item.model_copy(update={"amount": to_stored_float(amount),
+                                              "base": to_stored_float(round_money(tax_base, currency)),
                                               "inclusive": inclusive}))
         if charged(item):
             running += amount
@@ -55,5 +57,10 @@ def _combined_fraction(ordered: list[LineTaxSnapshot]) -> Decimal:
     running = Decimal(0)
     for item in ordered:
         if charged(item):
-            running += (1 + running if item.is_compound else Decimal(1)) * to_decimal(item.rate) / 100
+            running += (1 + running if item.is_compound else Decimal(1)) * _share(item) * to_decimal(item.rate) / 100
     return running
+
+
+def _share(item: LineTaxSnapshot) -> Decimal:
+    """The part of its base a tax's rate applies to: its ``base_fraction``, all of it when None."""
+    return Decimal(1) if item.base_fraction is None else to_decimal(item.base_fraction)

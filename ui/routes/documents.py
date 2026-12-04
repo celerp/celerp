@@ -8745,8 +8745,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # Taxes no configured tax matches show as they are, named, never as Custom.
                 current_label = " + ".join(_held_tax_label(tx) for tx in held)
                 selected_val = "|stored"
+                taxed_rate = sum(float(tx.get("rate") or 0) * (1 if tx.get("base_fraction") is None
+                                                                else float(tx["base_fraction"])) for tx in stored)
                 stored_option = Option(current_label, value=selected_val, selected=True,
-                                       data_rate=str(current_rate))
+                                       data_rate=str(current_rate),
+                                       data_taxed_rate=str(taxed_rate if stored else current_rate))
             elif current_rate != 0:
                 selected_val = "|custom"
                 is_custom = True
@@ -10024,6 +10027,15 @@ function _celerpTaxRate(row) {
     if (sel.value === '|stored') return parseFloat(sel.selectedOptions[0].dataset.rate || 0);
     return parseFloat(sel.value.split('|')[1]) || 0;  // "--" (|unset) charges nothing
 }
+function _celerpTaxedRate(row) {
+    // The rate a line's tax charges on its whole amount: a tax code's rate on its share of the
+    // amount (base_fraction), the stored taxes' own figure, else the rate itself.
+    const opt = row.querySelector('[data-name="tax_select"]')?.selectedOptions[0];
+    if (opt?.value === '|stored') return parseFloat(opt.dataset.taxedRate || 0);
+    const rate = _celerpTaxRate(row);
+    const tax = opt?.dataset.tax ? JSON.parse(opt.dataset.tax) : null;
+    return tax && tax.base_fraction != null ? rate * tax.base_fraction : rate;
+}
 function _celerpTaxCode(row) {
     const sel = row.querySelector('[data-name="tax_select"]');
     if (!sel || sel.value === '|custom' || sel.value === '|0' || sel.value === '|stored') return '';
@@ -10158,7 +10170,8 @@ function celerpUpdateTotals() {
                 : (customLabel || 'Custom') + ' (' + rate + '%)';
             if (!taxByCode[key]) taxByCode[key] = {label, amount: 0, isCustom: !code, rate};
             // Prices that include tax hold it: the tax is the part of the line total it makes up.
-            taxByCode[key].amount += _incl ? lineTot - lineTot / (1 + rate / 100) : lineTot * rate / 100;
+            const taxed = _celerpTaxedRate(row);
+            taxByCode[key].amount += _incl ? lineTot - lineTot / (1 + taxed / 100) : lineTot * taxed / 100;
         }
     });
     // Gross subtotal + discount breakdown (only when line discounts exist)
