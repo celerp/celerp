@@ -118,6 +118,17 @@ async def test_field_schema_contacts_documents(client, session, zz_modules):
     assert (await contact_state(client, et, et_contact))["attributes"]["et_staff"] == "many"
 
 
+async def test_field_schema_of_a_company_that_is_gone(session):
+    """With no company the item schema is the default one and contacts and documents have no
+    pack fields."""
+    from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA, get_effective_field_schema
+
+    gone = uuid.uuid4()
+    assert await get_effective_field_schema(session, gone) == DEFAULT_ITEM_SCHEMA
+    assert await get_effective_field_schema(session, gone, entity="contact") == []
+    assert await get_effective_field_schema(session, gone, entity="document") == []
+
+
 async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
     auth = await zz_company(client, session)
     cid = await contact(client, auth, "Buyer PH", "customer")
