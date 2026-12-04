@@ -463,3 +463,12 @@ def test_document_allowance_counts_in_its_own_rate_not_the_last_lines():
     model = ubl_io.read(ubl(lines=((1, "100.00", "A", 21), (1, "50.00", "B", 10)), allowance="5.00"))
     assert {(a.rate, a.amount) for a in model.allowances} == {(Decimal(21), Decimal("5.00"))}
     check(model)
+
+
+def test_ubl_reader_refuses_a_cii_file():
+    from celerp.exchange import cii
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import Unreadable
+
+    with pytest.raises(Unreadable, match="not a UBL Invoice or CreditNote"):
+        ubl_io.read(cii.write(ubl_io.read(ubl())))
