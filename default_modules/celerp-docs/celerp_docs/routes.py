@@ -1940,8 +1940,9 @@ async def _memo_fixed_taken(session: AsyncSession, company_id, entity_id: str, s
             if t["invoice_id"] == entity_id]
 
 
-@router.get("/{entity_id}", summary="Read one document in full, with its contact, lines, totals, dates, status and payments.", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True})
-async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
+@router.get("/{entity_id}", summary="Read one document in full, with its contact, lines, totals, dates, status and payments.", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": ["view_inventory_costs"]})
+async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), role: str = Depends(get_current_role),
+                  settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id)
     doc = shown_state(row.state) | {"id": row.entity_id, "version": row.version}
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
@@ -2027,7 +2028,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                                              else "partial_returned")
                 lines[i] = line
             doc["line_items"] = lines
-    return doc
+    return _return_costs_shown(doc, role, settings)
 
 
 @router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
@@ -13175,12 +13176,14 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     return parts
 
 
-@router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Receive goods a customer returned on a credit memo back into stock.")
+@router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["set_inventory_prices", "view_inventory_costs"]}, summary="Receive goods a customer returned on a credit memo back into stock.")
 async def receive_return(
     entity_id: str,
     payload: ReceiveReturnPayload,
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("fulfill_documents"),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -13193,15 +13196,20 @@ async def receive_return(
     - Case 2: No original_doc_id -> the goods come back from the SKU's sold lots the same
       way, each no more than it sold less what came back already on any credit note.
     Creates new inventory items (status=available) and a reversing COGS JE.
+
+    Goods valued here are open to whoever fulfills documents; a value per unit the user
+    gives is a price on stock, so only a role that sets prices may give one.
     """
     from celerp.services import auto_je
     from celerp_inventory.routes import flatten_item
 
+    reject_price_change({"cost_price"} if any(it.unit_cost is not None for it in payload.items) else set(),
+                        role, settings)
     row = await _get_doc(session, company_id, entity_id, for_update=True)
     key, digest = _operation("receive-return", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.return_received",
                                    entity_id=entity_id, digest=digest)) is not None:
-        return done
+        return _return_costs_shown(done, role, settings)
     state = row.state
     if state.get("doc_type") != "credit_note":
         raise HTTPException(status_code=409, detail=t("documents.err_return_cn_only"))
@@ -13449,7 +13457,23 @@ async def receive_return(
     )
 
     await session.commit()
-    return result
+    return _return_costs_shown(result, role, settings)
+
+
+def _return_costs_shown(doc: dict, role: str, settings: dict | None) -> dict:
+    """``doc`` (a credit note, or a receipt of returned goods) as ``role`` reads it: without
+    view_inventory_costs, what came back is shown without its cost (is_cost_key) and the
+    excess a note names without its value, as every cost reader hides it."""
+    from celerp.services.activity_redaction import can_see_costs, is_cost_key
+    if can_see_costs(settings, role):
+        return doc
+    shown = {k: v for k, v in doc.items() if k != "total_cogs_reversed"}
+    for got in ("received_items", "return_received_items"):
+        if got in shown:
+            shown[got] = [{k: v for k, v in x.items() if not is_cost_key(k)} for x in shown[got]]
+    if "return_excess" in shown:
+        shown["return_excess"] = [{k: v for k, v in x.items() if k != "value"} for x in shown["return_excess"]]
+    return shown
 
 
 def _parcel_moved_on(item_state: dict | None, item_id: str, came_in: float, *, receipt: bool) -> dict | None:
