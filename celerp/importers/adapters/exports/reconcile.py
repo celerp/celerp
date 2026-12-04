@@ -54,9 +54,15 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         rows.append(ReconciliationExpectation(measure=measure, key=key, currency=currency, expected=expected,
                                               tolerance=exact, label=label, credit_normal=credit_normal))
 
-    end = book.trial_balances[max(book.trial_balances)] if book.trial_balances else {}
-    add(M.DEBITS_EQUAL_CREDITS, "", base, _total(end.values()))
-    for code, account in sorted(book.accounts.items()):
+    # A day with no evidence of its balances (book.unevidenced) states no figure: it is checked as
+    # history not read (Book.unread_history), a failure the person may accept, never as zeros.
+    stated = {on: balances for on, balances in book.trial_balances.items() if on not in book.unevidenced}
+    last = max(book.trial_balances, default=None)
+    evidenced = last not in book.unevidenced
+    end = stated.get(last, {})
+    if evidenced:
+        add(M.DEBITS_EQUAL_CREDITS, "", base, _total(end.values()))
+    for code, account in sorted(book.accounts.items()) if evidenced else ():
         balance = end.get(code)
         credit = account.account_type in CREDIT_TYPES
         add(M.TRIAL_BALANCE, code, base, balance, account.label, credit)
@@ -64,7 +70,7 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             add(CONTROL_MEASURES[account.control], code, base, balance, account.label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, code, base, balance, account.label, credit)
-    for on, balances in sorted(book.trial_balances.items()):
+    for on, balances in sorted(stated.items()):
         if ledger.cutover is not None and on < ledger.cutover:
             continue
         for code, account in sorted(book.accounts.items()):
@@ -101,10 +107,11 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
         statuses[f"{doc.doc_type}:{_status(doc)}"] += 1
         if doc.status == "posted":
             owed.append(doc)
-    ar = _total(end.get(code) for code in book.control("receivable"))
-    ap = _total(end.get(code) for code in book.control("payable"))
-    add(M.AR_DOCUMENT_RESIDUAL, "", base, None if ar is None else ar - open_side[True])
-    add(M.AP_DOCUMENT_RESIDUAL, "", base, None if ap is None else ap + open_side[False])
+    if evidenced:
+        ar = _total(end.get(code) for code in book.control("receivable"))
+        ap = _total(end.get(code) for code in book.control("payable"))
+        add(M.AR_DOCUMENT_RESIDUAL, "", base, None if ar is None else ar - open_side[True])
+        add(M.AP_DOCUMENT_RESIDUAL, "", base, None if ap is None else ap + open_side[False])
     for (doc_type, currency), count in sorted(counts.items()):
         add(M.DOCUMENT_COUNT, doc_type, currency, Decimal(count))
         add(M.DOCUMENT_TOTAL, doc_type, currency, totals[(doc_type, currency)])

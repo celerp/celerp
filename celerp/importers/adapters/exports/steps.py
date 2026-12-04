@@ -83,11 +83,16 @@ def tax_rates(book: Book, refusal: str) -> None:
 def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]]]) -> None:
     """Balances from the first record at each date a trial balance states. Each year's
     trial balances state profit and loss for that financial year so far and carry earlier
-    years' profit in retained earnings."""
+    years' profit in retained earnings. A year whose closing balances have no evidence
+    (book.unevidenced) carries none: every later year's day joins book.unevidenced too, so
+    nothing is adjusted on the strength of that year and the verification fails for each day."""
     earlier: dict[str, Decimal] = defaultdict(lambda: ZERO)
     retained = book.control("retained_earnings")
+    unevidenced, carried_unevidenced = set(book.unevidenced), False
     for year in sorted(years, key=min):
         for on, balances in sorted(year.items()):
+            if carried_unevidenced:
+                unevidenced.add(on)
             out = dict(balances)
             for code, carried in earlier.items():
                 out[code] = out.get(code, ZERO) + carried
@@ -98,6 +103,8 @@ def roll_up_trial_balances(book: Book, years: list[dict[date, dict[str, Decimal]
         for code, value in year[max(year)].items():
             if book.accounts[code].account_type in PROFIT_AND_LOSS:
                 earlier[code] += value
+        carried_unevidenced = carried_unevidenced or max(year) in unevidenced
+    book.unevidenced = sorted(unevidenced)
 
 
 def account_label(book: Book, code: str) -> str:

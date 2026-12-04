@@ -819,7 +819,9 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     checked against: a snapshot without one at or after the latest record, or at a financial year
     end the records span, is refused naming the day. A report listing no account is a zero only
     where the records have no activity up to its day; otherwise it is no evidence of that day's
-    balances, kept in book.unevidenced for the person to review."""
+    balances, kept in book.unevidenced with every later year's day that carries its profit
+    (steps.roll_up_trial_balances): each fails the verification until the person accepts the
+    history as incomplete."""
     pages = snapshot["pages"][TRIAL_BALANCE]
     ends, assumed = year_end(organisation.row, snapshot.get("fiscal_year_start"))
     book.year_start_assumed = assumed
@@ -840,10 +842,10 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     if missing:
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t(ACCOUNT_MISSING, accounts=listed))
-    steps.roll_up_trial_balances(book, list(years.values()))
     first = min([*dated, *filter(None, [_activity(snapshot)])], default=None)
     book.unevidenced = sorted(on for year in years.values() for on, balances in year.items()
                               if not balances and first is not None and first <= on)
+    steps.roll_up_trial_balances(book, list(years.values()))
 
 
 def _adjust(book: Book) -> None:

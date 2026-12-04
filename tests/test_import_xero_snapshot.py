@@ -2896,3 +2896,105 @@ async def test_xero_credit_notes_applied_in_part_and_across_documents_import_as_
             for d in docs if d.get("doc_number") in owed}
     assert {k: v for k, (_, v) in held.items()} == owed
     assert sorted(t for t, _ in held.values()) == ["bill", "bill", "credit_note", "debit_note", "invoice", "invoice"]
+
+
+
+# ── Missing trial balance evidence in the verification ─────────────────────
+
+
+def _transfers_only(books) -> dict:
+    from celerp.importers.adapters.exports.xero import TRANSFERS
+    return _only(build.snapshot(books), lambda resource, row: resource == "BankTransactions"
+                 and row.get("Type") in TRANSFERS)
+
+
+async def _migrated_xero(real_engine, monkeypatch, tmp_path, payload: dict):
+    from test_migration_e2e import migrate_set
+    run, rejected = await migrate_set(real_engine, [("xero-snapshot.json", json.dumps(payload).encode())],
+                                      {"mode": "full_history"}, monkeypatch, tmp_path, fetched=True)
+    assert rejected == []
+    return run
+
+
+def _unevidenced_days(run) -> dict[str, str]:
+    """The verification's history check for each trial balance day with no evidence -> its result."""
+    from celerp.importers.adapters.exports.book import UNEVIDENCED_DAY
+    return {r["key"].removeprefix(UNEVIDENCED_DAY).strip(): r["result"] for r in run.reconciliation["rows"]
+            if r["check"] == "history_complete" and r["key"].startswith(UNEVIDENCED_DAY)}
+
+
+async def _accept_incomplete(real_engine, run):
+    """Finish *run* as the person who reviewed its differences and accepted the history as incomplete."""
+    from celerp.models.company import User
+    from celerp.services import migrations
+    from celerp.services.posting_readiness import readiness
+    from migration_support import load_run, posting_choices_from
+    from scripts.smoke_records import STOCK_ROLES
+    async with maker(real_engine)() as s:
+        roles = await readiness(s, run.company_id) or []
+        # The fixture's chart holds no inventory account: the stock roles take the one proposed.
+        stock = [r for r in roles if r["role"] in STOCK_ROLES and r["required"] and not r["current"]]
+        choices = posting_choices_from([r for r in roles if r not in stock])
+        if stock:
+            proposal = stock[0]["proposal"]
+            choices["add_accounts"] += [{**proposal, "role": stock[0]["role"]}]
+            choices["roles"].update({r["role"]: proposal["code"] for r in stock[1:]})
+        held = await s.get(type(run), run.id)
+        await migrations.finalize(s, held, choices, reviewed_by=await s.get(User, held.created_by_user_id))
+    return await load_run(real_engine, run.id)
+
+
+@pytest.mark.timeout(240)
+async def test_transfers_whose_trial_balance_is_missing_fail_the_verification_until_accepted(
+        real_engine, monkeypatch, tmp_path, books):
+    """Bank transfers the trial balance adjustment alone carries, under reports that list no
+    account: the verification fails for each day with no evidence, never passing with nothing
+    expected and nothing measured, and the failure is one the person may accept on review."""
+    from celerp.services import migrations
+    payload = _transfers_only(books)
+    _header_only(payload)
+    first = min(datetime.fromtimestamp(int(r["Date"][6:16]), timezone.utc).date()
+                for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"])
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    days = sorted(r["params"]["date"] for r in payload["pages"]["Reports/TrialBalance"])
+    assert _unevidenced_days(run) == {on: "fail" for on in days if date.fromisoformat(on) >= first}
+    assert run.reconciliation["blockers"] == len(_unevidenced_days(run)) > 0
+    assert run.status == "ready_to_finalize" and migrations.reviewable_differences(run.reconciliation)
+    assert not any(r["check"] == "trial_balance" for r in run.reconciliation["rows"])
+
+
+@pytest.mark.timeout(240)
+async def test_a_missing_year_end_report_leaves_every_later_year_unverified(real_engine, monkeypatch, tmp_path,
+                                                                          books):
+    """A year end whose report lists no account carries no profit into later years: no later
+    day is adjusted on the strength of it, each fails the verification as history not read, and
+    the person may accept the history as incomplete."""
+    from celerp.services import migrations
+    payload = build.snapshot(books)
+    reports = payload["pages"]["Reports/TrialBalance"]
+    first_end = build.YEAR_ENDS[0].isoformat()
+    for page in reports:
+        if page["params"]["date"] == first_end:
+            page["body"]["Reports"][0]["Rows"] = page["body"]["Reports"][0]["Rows"][:1]
+    from celerp.importers.adapters.exports.xero import read_xero
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.unevidenced == [on for on in sorted(book.trial_balances) if on >= build.YEAR_ENDS[0]]
+    assert _adjustments(book) == {}
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    assert _unevidenced_days(run) == {on.isoformat(): "fail" for on in book.unevidenced}
+    assert not any(r["check"] == "trial_balance_at" and r["key"].rsplit("@", 1)[1] >= first_end
+                   for r in run.reconciliation["rows"])
+    assert migrations.reviewable_differences(run.reconciliation)
+    finished = await _accept_incomplete(real_engine, run)
+    assert finished.status == "completed" and finished.reconciliation["reviewed_differences"]
+
+
+@pytest.mark.timeout(240)
+async def test_an_empty_organisation_verifies_with_nothing_to_accept(real_engine, monkeypatch, tmp_path, books):
+    """An organisation with no records: its empty trial balances are its genuine zero and it verifies."""
+    from test_migration_e2e import _passing
+    payload = _only(build.snapshot(books))
+    _header_only(payload)
+    run = await _migrated_xero(real_engine, monkeypatch, tmp_path, payload)
+    _passing(run)
+    assert _unevidenced_days(run) == {}
