@@ -854,6 +854,27 @@ async def test_operation_settled_before_its_attempt_is_left_alone(client, sessio
     assert await scheduler._attempt(f"op:{uuid.uuid4().hex}", _now()) == 0
 
 
+async def test_transport_timeout_counts_as_a_call_and_stays_sent(client, session, zz_modules, data_dir, monkeypatch,
+                                                                _authority):
+    """A transport that does not return within the scheduler's limit is one call made; the
+    operation waits as sent."""
+    import time
+
+    from celerp.compliance import scheduler
+    auth, g, loc = await _setup(client, session)
+    op = await _issue(client, auth, await _draft(client, auth, loc))
+    answer = _authority._answer
+
+    def _slow(method, operation, handle):
+        time.sleep(0.5)
+        return answer(method, operation, handle)
+
+    monkeypatch.setattr(_authority, "_answer", _slow)
+    monkeypatch.setattr(scheduler, "TRANSPORT_TIMEOUT", 0.05)
+    assert await _run() == 1
+    assert await _op_state(session, op) == "sent"
+
+
 async def test_late_answer_to_a_settled_operation_is_dropped(client, session, zz_modules, data_dir, _authority):
     """An answer that arrives after the operation moved past the send it answers records nothing."""
     from celerp.compliance import operations, scheduler
