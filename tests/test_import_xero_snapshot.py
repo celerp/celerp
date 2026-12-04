@@ -882,9 +882,8 @@ async def _closes_owed(engine) -> list[str]:
 async def test_a_reset_ends_every_open_xero_read_of_the_company_and_closes_its_access(
         real_engine, real_client, relay, data_dir, status, starter):
     """Resetting a company never waits on a Xero read, whoever started it: the reset ends
-    every open read of the company with it, nothing more is read from Xero, and the running
-    app closes each read's access at the relay."""
-    from celerp.services import migration_xero_attachments as fetching
+    every open read of the company with it, nothing more is read from Xero, and each read's
+    access is closed at the relay once the reset committed."""
     boss, co, headers = await _company_owner(real_engine, "other@example.com")
     starter_headers = headers if starter == "self" else await _second_owner(real_engine, co)
     fetch_id = await _at(real_client, relay, starter_headers, status)
@@ -897,11 +896,10 @@ async def test_a_reset_ends_every_open_xero_read_of_the_company_and_closes_its_a
     reset = await _reset(real_client, headers)
     assert reset.status_code == 200, reset.text
     assert await _company_reads(real_engine, co) == [] and await _row(real_engine, fetch_id) is None
+    # The access is closed once the reset committed, not left for the next loop round.
+    assert relay.fetches[cloud_id]["status"] == "closed" and await _closes_owed(real_engine) == []
     await _advance(fetch_id)
-    async with fetching._maker()() as s:
-        await fetching._close_at_relay_again(s)
-    assert relay.fetches[cloud_id]["status"] == "closed" and len(relay.reads) == reads
-    assert await _closes_owed(real_engine) == [] and not _snapshot_files(data_dir)
+    assert len(relay.reads) == reads and not _snapshot_files(data_dir)
 
 
 async def test_a_refused_reset_owes_no_close_for_an_open_read(real_engine, real_client, relay, data_dir, monkeypatch):

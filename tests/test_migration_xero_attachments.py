@@ -428,23 +428,12 @@ async def test_files_stop_with_why_once_the_import_has_ended(real_engine, real_c
 
 async def test_discarding_an_import_closes_its_open_xero_access_at_the_relay(real_engine, real_client, relay,
                                                                               monkeypatch, tmp_path):
-    """Discarding an import whose files are still being fetched removes the fetch and the
-    running app closes its Xero access at the relay."""
-    from celerp.services import migration_xero_attachments as fetching
+    """Discarding an import whose files are still being fetched removes the fetch and closes
+    its Xero access at the relay once the discard committed."""
     run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
     cloud_id = next(iter(relay.fetches))
     discarded = await real_client.post(f"/migrations/{run.id}/discard", headers=headers)
     assert discarded.status_code == 200, discarded.text
-    rounds = 0
-
-    async def sleep(_s):
-        nonlocal rounds
-        rounds += 1
-        if rounds > 1:
-            raise asyncio.CancelledError
-    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
-    with pytest.raises(asyncio.CancelledError):
-        await fetching.fetch_loop()
     assert relay.fetches[cloud_id]["status"] == "closed"
 
 
@@ -452,12 +441,11 @@ async def test_a_reset_by_another_owner_ends_the_imports_open_xero_fetch(real_en
                                                                         monkeypatch, tmp_path):
     """An import's files still being fetched from Xero never hold up resetting its company,
     even when the person resetting is another owner who cannot reach that fetch: the reset
-    ends it with the company and the running app closes its Xero access at the relay."""
+    ends it with the company and closes its Xero access at the relay once the reset committed."""
     from sqlalchemy import update
     from celerp.models.accounting import UserCompany
     from celerp.models.company import Company
     from celerp.models.migration import MigrationAttachmentFetch
-    from celerp.services import migration_xero_attachments as fetching
     from company_backup_support import owner
     run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
     cloud_id = next(iter(relay.fetches))
@@ -473,9 +461,7 @@ async def test_a_reset_by_another_owner_ends_the_imports_open_xero_fetch(real_en
     async with maker(real_engine)() as s:
         assert await s.scalar(select(MigrationAttachmentFetch.id).where(
             MigrationAttachmentFetch.migration_run_id == run.id)) is None
-    async with fetching._maker()() as s:
-        await fetching._close_at_relay_again(s)
-    assert relay.fetches[cloud_id]["status"] == "closed"
+    assert relay.fetches[cloud_id]["status"] == "closed"  # asked once the reset committed
 
 
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):

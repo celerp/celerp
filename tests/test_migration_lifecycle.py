@@ -568,12 +568,11 @@ async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(
                                                                                 migration_env, monkeypatch,
                                                                                 other_company):
     """The owner removed by a first-run discard had a Xero read of its own: the login is gone
-    with it and the running app closes the read's access at the relay. An owner kept by
+    with it and the read's access is closed at the relay once the discard committed. An owner kept by
     another company keeps the read and its access."""
     import httpx
     from celerp.models.migration import MigrationAttachmentFetch
     from celerp.services import cloud_entitlement
-    from celerp.services import migration_xero_attachments as fetching
 
     held = {"snap-1": "connected"}
 
@@ -607,17 +606,7 @@ async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(
     assert r.status_code == 200 and r.json() == {"redirect": "/" if other_company else "/setup"}, r.text
     assert await count(real_engine, "users") == int(other_company)
     assert await count(real_engine, "migration_attachment_fetches") == int(other_company)
-    rounds = 0
-
-    async def sleep(_s):
-        nonlocal rounds
-        rounds += 1
-        if rounds > 1:
-            raise asyncio.CancelledError
-    monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
-    with pytest.raises(asyncio.CancelledError):
-        await fetching.fetch_loop()
-    assert held == {"snap-1": "connected" if other_company else "closed"}
+    assert held == {"snap-1": "connected" if other_company else "closed"}  # asked once the discard committed
 
 
 @pytest.mark.asyncio

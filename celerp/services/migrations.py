@@ -1271,7 +1271,8 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "deleted. Ask whoever installed that module or changed the database to remove those "
                 "records, then discard again.", table=table))
     # Every Xero read the company started goes with it and its access at the relay is owed a
-    # close once the deletes commit, asked by the fetch loop until the relay confirms. The
+    # close once the deletes commit, asked by the cleanup task after the commit and by the
+    # fetch loop until the relay confirms. The
     # company is taken FOR UPDATE first, as its delete below would take it: a read being
     # started holds the company's key until it is written, so it is found here, and a later
     # start finds the company gone.
@@ -1339,20 +1340,26 @@ async def _run_task(session: AsyncSession, task_id: uuid.UUID, *, runner_holds_l
                 and not await _try_xact_lock(session, uuid.UUID(task.run_ids[0])):
             await session.rollback()
             return False
+        company_deleted = task.attachment is None
         await _delete_task_files(session, task)
         await session.delete(task)
         await session.commit()
-        return True
     except Exception as exc:
         await session.rollback()
         logger.warning("Migration cleanup task %s is kept for a retry at startup: %s", task_id, type(exc).__name__)
         return False
+    if company_deleted:
+        # The deletion that made this task (a reset, a restore over a company, a discard)
+        # owed the relay a close for each Xero read it ended: asked now it has committed.
+        await _close_at_relay_again(session)
+    return True
 
 
 async def run_cleanup_task(session: AsyncSession, task_id: uuid.UUID) -> bool:
     """Delete the files a cleanup task names, then the task: a discarded company's run
     sources and attachment files, or one staged attachment file no committed record
-    links. Files already gone count as deleted. A failure, or a runner still working on
+    links. Files already gone count as deleted. After a company's task, asks the relay to
+    close the Xero accesses its deletion owed (_close_at_relay_again). A failure, or a runner still working on
     the task's run, keeps the task for the startup sweep and is logged by task id only;
     never raises. Returns whether the task is done."""
     return await _run_task(session, task_id, runner_holds_lock=False)
