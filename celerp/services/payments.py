@@ -1546,10 +1546,12 @@ async def refuse_other_company(session, payment: UnmatchedPayment, company_id: u
         raise UnmatchedRefused("other_company")
 
 
-async def _refuse_in_opening(session, company_id: uuid.UUID, paid_at: datetime) -> None:
+async def refuse_in_opening(session, company_id: uuid.UUID, paid_at: datetime) -> None:
     """UnmatchedRefused("paid_in_opening") when *paid_at* is on or before the company's
     opening balance date: the opening balances hold it already, as they hold Stripe's
-    balance (first_sync.settled_from), so recording it would count it twice."""
+    balance (first_sync.settled_from), so recording it would count it twice. Checked by
+    record_stripe_payment, which every door posting a Stripe payment goes through, and
+    on a day a person sets (set_unmatched_paid_date)."""
     from celerp.connectors.first_sync import settled_from
     if (cut := await settled_from(session, company_id, None)) is not None and paid_at < cut:
         raise UnmatchedRefused("paid_in_opening")
@@ -1566,7 +1568,7 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     exists, carries no time it was paid (the day it counts from is never the day it
     arrived; a person sets it first, ``set_unmatched_paid_date``), or the invoice
     cannot take it whole, or was paid on or before the opening balance date
-    (``_refuse_in_opening``). Recording it on the same invoice
+    (``refuse_in_opening``). Recording it on the same invoice
     twice changes nothing. Deleting the payment from the invoice puts it back
     (``return_unmatched``)."""
     from fastapi import HTTPException
@@ -1585,7 +1587,6 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
     await refuse_other_company(session, kept, company_id)
     if kept.paid_at is None:
         raise UnmatchedRefused("no_paid_time")
-    await _refuse_in_opening(session, company_id, kept.paid_at)
     await _lock_kept_refunds(session, reference)
     row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
     if row is None or row.entity_type != "doc":
@@ -1604,7 +1605,9 @@ async def record_unmatched_payment(session, company_id: uuid.UUID, reference: st
             raise
         log.error("Invoice %s refused unmatched payment %s: %s", entity_id, reference,
                   getattr(exc, "detail", exc))
-        raise UnmatchedRefused("refused") from None
+        detail = getattr(exc, "detail", None)
+        raise UnmatchedRefused(detail.get("reason") or "refused" if isinstance(detail, dict)
+                               else "refused") from None
     kept.recorded_company, kept.recorded_document = str(company_id), entity_id
     await session.flush()
     origin = (kept.former_company, kept.document)
@@ -1641,7 +1644,7 @@ async def set_unmatched_paid_date(session, company_id: uuid.UUID, reference: str
     if paid_on > datetime.now(timezone.utc).astimezone(zone).date():
         raise UnmatchedRefused("paid_in_future")
     paid_at = datetime.combine(paid_on, time(), zone)
-    await _refuse_in_opening(session, company_id, paid_at)
+    await refuse_in_opening(session, company_id, paid_at)
     kept.paid_at, kept.paid_at_set_by = paid_at, str(user_id)
 
 

@@ -308,3 +308,20 @@ async def test_a_dispute_reinstatement_posts_where_its_withdrawal_did(stripe_com
         await invariants(co, 900.0)
     assert await _owners(co, "je:auto:%:dispute:dp_split:%") == {second.cid}
     assert await _count(co, "je:auto:%:dispute:dp_split:%") == 2
+
+
+# -- Opening balances: one boundary for every door posting a provider payment -------------
+
+async def test_a_split_paid_inside_the_opening_balances_is_kept_whole_off_the_books(stripe_company):
+    """The opening balances already hold a payment made on or before their date (as Stripe's
+    balance), so a split delivery posts no share of it: the receipt is kept unmatched whole,
+    and I1 still holds with nothing posted."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    r = await co.api.patch("/companies/me/books", headers=co.headers,
+                           json={"opening_balance_date": "2026-07-20"})
+    assert r.status_code == 200, r.text
+    assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_c", 30000)))) is True
+    await invariants(co, 900.0)
+    assert await _postings(co) == []

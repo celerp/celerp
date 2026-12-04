@@ -169,7 +169,9 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     pages carried their books is the company's to manage: it is recorded on the
     books the invoice is paid on now, dated when Stripe reported it paid. Either
     kind without *paid_at* is refused (422): the day a payment counts from is never
-    invented.
+    invented. One paid on or before the opening balance date is refused (409,
+    ``pay.refuse_in_opening``): the opening balances hold it already, so every door
+    that posts a Stripe payment keeps it off the books.
 
     The same allocation of a charge recorded again is a quiet None. A charge
     the invoice cannot take whole (it is already paid, or owes less than the charge)
@@ -191,6 +193,10 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     if paid_at is None:
         raise HTTPException(status_code=422, detail=refusal(
             "pay.err_no_paid_time", "The payment carries no time it was paid."))
+    try:
+        await pay.refuse_in_opening(session, company_id, paid_at)
+    except pay.UnmatchedRefused as exc:
+        raise _unmatched_refused(exc.reason) from None
     try:
         amount = pay.from_stripe_amount(amount_minor, currency)
     except Refused as exc:

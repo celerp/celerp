@@ -284,6 +284,28 @@ async def test_a_day_inside_the_opening_balances_is_refused_as_already_held_by_t
 
 
 @pytest.mark.asyncio
+async def test_a_delivered_payment_paid_inside_the_opening_balances_is_kept_off_the_books(client, session, payments_on):
+    # The boundary lives in the one primitive posting a Stripe payment, so a delivery for an
+    # invoice is held to it exactly as a person recording the payment is: it is kept among
+    # the unmatched payments, and recording it from there is refused for the same reason.
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    assert (await client.patch("/companies/me/books", headers=_h(tok),
+                               json={"opening_balance_date": "2026-07-20"})).status_code == 200
+    assert PAID.date() < datetime.date(2026, 7, 20)
+
+    assert await receive_payment({"company_id": _company_id(tok), "entity_id": eid, "reference": "pi_old",
+                                  "amount_minor": 107000, "currency": "usd", "paid_at": PAID.isoformat(),
+                                  "context": BOOKS, "managed": True}) is True
+
+    assert not (await _doc_state(client, tok, eid)).get("payments")
+    assert await _listed(client, tok) == ["pi_old"]
+    r = await _record(client, tok, eid, reference="pi_old")
+    assert r.status_code == 409 and r.json()["detail"] == _refused("paid_in_opening")
+
+
+@pytest.mark.asyncio
 async def test_a_day_the_opening_balances_came_to_hold_later_is_refused_when_recording(client, session, payments_on):
     tok = await _register(client)
     eid, _ = await _undated(client, tok)
