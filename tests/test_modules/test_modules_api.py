@@ -426,6 +426,25 @@ class TestModuleProvenanceAndDelete:
         assert not (module_dir / "acme-up").exists()
 
     @pytest.mark.asyncio
+    async def test_upload_installs_the_package_and_names_it(self, client, tmp_path):
+        from celerp.modules.meta import read_meta
+        token = await _register(client)
+        module_dir = tmp_path / "modules"
+        module_dir.mkdir()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("acme-up/__init__.py", _PKG_INIT.format(name="acme-up", disp="Up"))
+        with patch.dict(os.environ, {"MODULE_DIR": str(module_dir)}):
+            r = await client.post(
+                "/companies/me/modules/import", headers=_h(token),
+                files={"file": ("acme-up.zip", buf.getvalue(), "application/zip")},
+                data={"source": "community"})
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True and r.json()["name"] == "acme-up"
+        assert (module_dir / "acme-up" / "__init__.py").is_file()
+        assert read_meta(module_dir / "acme-up")["source"] == "community"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("source", ["sideloaded", "community", None])
     async def test_upload_of_a_celerp_name_is_refused(self, client, tmp_path, source):
         token = await _register(client)
