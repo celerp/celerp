@@ -13278,12 +13278,14 @@ async def receive_return(
     from celerp.services.fulfill import returned_cost, returned_from
 
     # Each part of the return: the item, the lot it comes back as, how many, and whether a
-    # sale sent them out. What of each lot is back already (units, cost) is read from the
+    # sale sent them out. What of each lot is back already (units, booked) is read from the
     # books over every credit note, whichever invoice it names or none, so the two kinds of
     # note cannot disagree. Goods an invoice did not ship, or no sale sent out, still come
-    # back: as stock with no sale to take back (_returned_parts).
-    if invoice_found:
-        pool = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, original_doc_id)}
+    # back: as stock with no sale to take back (_returned_parts). A note naming an invoice
+    # that cannot be found keeps to it: no other sale is taken back for its goods.
+    if original_doc_id:
+        pool = {r.entity_id: item_by_id[r.entity_id] for r in item_rows
+                if invoice_found and sent_out_by(r.state or {}, original_doc_id)}
     else:
         pool = sold
     back = await returned_from(session, company_id, sorted(pool))

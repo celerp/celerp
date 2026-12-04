@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
-from celerp.services.money import received_share, to_decimal
+from celerp.services.money import received_share, round_money, to_decimal
 from celerp.services.units import is_non_stock_line, sum_quantities
 
 
@@ -22,47 +22,66 @@ def _to_uuid(val) -> _uuid.UUID:
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
 
 
-def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
-    """What ``quantity`` units of a sold lot bring back when ``back`` (units, cost) of it are
-    back in stock already (returned_from): the share of what the sale relieved
-    (auto_je.lot_cost_of_sale) that all of them take (received_share) less what those before
-    them came back at. Returns in parts so add up to that cost exactly, the last part takes
-    what rounding left, and an undone return in between changes nothing; never what its stock
-    left behind costs now. The one rule a return is costed by, as received and as read back."""
+def sale_share(lot: dict, had: Decimal, units: Decimal, currency: str) -> Decimal:
+    """The share of what a sold lot's sale relieved (auto_je.lot_cost_of_sale) that its units
+    ``had`` to ``had + units`` carry (received_share), so the shares of a whole that comes back
+    in parts add up to it exactly; for a lot recording no quantity, its unit cost_price."""
     from celerp.services import auto_je
 
     sold = to_decimal(lot.get("quantity"))
-    if sold > 0:
-        units, cost = back
-        return received_share(auto_je.lot_cost_of_sale(lot), 0, units + quantity, sold, currency) - cost
-    return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
+    if sold <= 0:
+        return to_decimal(lot.get("cost_price")) * to_decimal(units)
+    return received_share(auto_je.lot_cost_of_sale(lot), had, had + units, sold, currency)
+
+
+def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
+    """What ``quantity`` more units of a sold lot bring back when ``back`` (units, booked) of it
+    are back in stock already (returned_from): their own share of what the sale relieved
+    (sale_share), never more than the sale has left to relieve (its cost less what returns
+    booked against it), and the units that reach what it sold take exactly what is left. So a
+    sale's cost comes back once in all, a history booked above or below its share never moves a
+    later receipt's own share, and never what its stock left behind costs now. The one rule a
+    return is costed by."""
+    from celerp.services import auto_je
+
+    units, booked = back
+    sold = to_decimal(lot.get("quantity"))
+    if sold <= 0:
+        return sale_share(lot, units, quantity, currency)
+    left = max(round_money(auto_je.lot_cost_of_sale(lot), currency) - booked, Decimal(0))
+    return left if units + quantity >= sold else min(sale_share(lot, units, quantity, currency), left)
 
 
 @dataclass(frozen=True)
 class ReturnExcess:
-    """What a credit note's receipts recorded past what was sold of a product (historical data
-    only; this release refuses neither and books neither): ``units`` back that no eligible sale
-    sent out, and ``value`` the receipts booked above the cost their sales relieved. The books
-    keep both as recorded (owner return spec 5); this only names them."""
+    """What a credit note's receipts recorded apart from what was sold of a product (historical
+    data only; this release books neither): ``units`` back that no eligible sale sent out, and
+    ``value`` what the receipts booked less the share of each sale's cost the units they took
+    back carry (above it positive, below it negative). The books keep both as recorded (owner
+    return spec 5); this only names them."""
     sku: str
     units: Decimal
     value: Decimal
 
 
 async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
-    """Per sold lot, how many of its units are back in stock on credit notes now and the cost
-    they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
-    note still holds (an undone return no longer counts), at the value it was made with
+    """Per sold lot, how many of its units are back in stock on credit notes now and what the
+    books hold for them: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
+    note still holds (an undone return no longer counts), at the value it was booked at
     (auto_je.lot_cost_of_sale: its cost_total, or the unit cost_price times the quantity an
     older release recorded instead). This is the one reading of what came back of a lot.
 
     No lot has more back than it went out with: units a return recorded past that (a release
     valued a whole return from one lot) count against the other sold lots of its SKU the return
-    could have taken back, most recent first, each at its own share of what its sale relieved:
-    on a credit note raised on an invoice, the lots that invoice sent out; on a note raised on
-    no invoice, lots sold before the return was received. Returns are read in the order they
-    were received, so the answer is the same whichever lots are asked about. Units no such lot
-    can take stay on the lot they name at the value they were booked at (return_excess names them)."""
+    could have taken back, most recent first, each sold before the return was received and, on
+    a credit note raised on an invoice, sent out by that invoice. Returns are read in the order
+    they were received, so the answer is the same whichever lots are asked about.
+
+    The value is only ever what a receipt booked, never a cost worked out for it: each receipt's
+    booked value goes to the lots it took back, each up to its own share of what its sale
+    relieved, in the order it took them, and what it booked above all of them stays on the lot
+    it names. Units no lot can take, and what a receipt booked apart from its lots' shares, are
+    named by return_excess and never written back."""
     return (await _return_attribution(session, cid, lot_ids))[0]
 
 
@@ -73,7 +92,7 @@ async def return_excess(session: AsyncSession, cid, note_id: str, note: dict) ->
     cost the units it took back carry. Empty when the note matches its sales."""
     lots = sorted({r["item_id"] for r in note.get("return_received_items") or [] if r.get("item_id")})
     excess = (await _return_attribution(session, cid, lots))[1]
-    return [x for (note, _), x in sorted(excess.items()) if note == note_id and (x.units > 0 or x.value > 0)]
+    return [x for (note, _), x in sorted(excess.items()) if note == note_id and (x.units or x.value)]
 
 
 async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) -> tuple[
@@ -119,10 +138,8 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         LedgerEntry.event_type.in_(("item.created", "item.fulfilled")),
     ).order_by(LedgerEntry.id))).scalars().all()}
     sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
-    out: dict[str, tuple[Decimal, Decimal]] = {}
-    # What the sales relieved for the units each lot took back, kept apart from ``out``'s
-    # booked value so a receipt booked above it shows as ReturnExcess.value.
-    relieved: dict[str, Decimal] = {}
+    units_back: dict[str, Decimal] = {}
+    parts: dict[int, list[tuple[str, Decimal]]] = {}  # return -> (lot, its sale's share) taken, named lot first
     currency = await auto_je.company_currency(session, cid)
     over: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}  # (note, sku) -> (units, value)
 
@@ -133,43 +150,46 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         u, v = over.get(key, (Decimal(0), Decimal(0)))
         over[key] = (u + units, v + value)
 
-    def take(e: LedgerEntry, lot: str, units: Decimal) -> tuple[Decimal, Decimal]:
-        """``units`` of ``lot`` taken back by return ``e``: counts the cost its sale relieved for
-        them against e's note, and gives the lot's (units, value) back before them."""
-        had, worth = out.get(lot, (Decimal(0), Decimal(0)))
-        share = returned_cost(pool[lot], (had, relieved.get(lot, Decimal(0))), units, currency) if units else Decimal(0)
-        relieved[lot] = relieved.get(lot, Decimal(0)) + share
-        count(note_sku(e), Decimal(0), -share)
-        return had, worth
+    def take(e: LedgerEntry, lot: str, units: Decimal) -> None:
+        """``units`` of ``lot`` taken back by return ``e``, with the share of what its sale relieved they carry."""
+        had = units_back.get(lot, Decimal(0))
+        share = sale_share(pool[lot], had, units, currency) if units else Decimal(0)
+        units_back[lot] = had + units
+        parts.setdefault(e.id, []).append((lot, share))
 
+    live = [e for e in made if e.entity_id in held]
     excess: list[tuple[LedgerEntry, Decimal]] = []
-    for e in made:  # what each return names first, in the order they were received
-        if (units := held.get(e.entity_id)) is None:
-            continue
-        lot = e.metadata_[VALUED_FROM_KEY]
-        got = max(min(units, sent[lot] - out.get(lot, (Decimal(0),))[0]), Decimal(0))
-        had, worth = take(e, lot, got)
-        booked = auto_je.lot_cost_of_sale(e.data or {})
-        out[lot] = (had + got, worth + booked)
-        count(note_sku(e), Decimal(0), booked)
+    for e in live:  # what each return names first, in the order they were received
+        units, lot = held[e.entity_id], e.metadata_[VALUED_FROM_KEY]
+        got = max(min(units, sent[lot] - units_back.get(lot, Decimal(0))), Decimal(0))
+        take(e, lot, got)
         if units > got:
             excess.append((e, units - got))
     for e, units_left in excess:
         lot = e.metadata_[VALUED_FROM_KEY]
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
         sku = str(pool[lot].get("sku") or "").strip()
-        eligible = (lambda o: sent_out_by(pool[o], invoice)) if invoice else (lambda o: sold_at.get(o, e.id) < e.id)
         for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
-                             and pool[o].get("status") == "sold" and eligible(o)),
+                             and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
+                             and (not invoice or sent_out_by(pool[o], invoice))),
                             key=lambda o: (made_at[o], o), reverse=True):
-            units = min(units_left, sent[other] - out.get(other, (Decimal(0),))[0])
+            units = min(units_left, sent[other] - units_back.get(other, Decimal(0)))
             if units > 0:
-                had, worth = take(e, other, units)
-                out[other] = (had + units, worth + returned_cost(pool[other], (had, worth), units, currency))
+                take(e, other, units)
                 units_left -= units
         count(note_sku(e), units_left, Decimal(0))
-    return ({lot: back for lot, back in out.items() if lot in lot_ids},
-            {k: ReturnExcess(k[1], u, max(v, Decimal(0))) for k, (u, v) in over.items()})
+    booked: dict[str, Decimal] = {}
+    for e in live:  # each receipt's booked value over the lots it took back, each up to its share
+        left = auto_je.lot_cost_of_sale(e.data or {})
+        count(note_sku(e), Decimal(0), left - sum(share for _lot, share in parts[e.id]))
+        for lot, share in parts[e.id]:
+            given = min(left, share)
+            booked[lot] = booked.get(lot, Decimal(0)) + given
+            left -= given
+        lot = e.metadata_[VALUED_FROM_KEY]
+        booked[lot] = booked.get(lot, Decimal(0)) + left
+    return ({lot: (units_back.get(lot, Decimal(0)), booked[lot]) for lot in booked if lot in lot_ids},
+            {k: ReturnExcess(k[1], u, v) for k, (u, v) in over.items()})
 
 
 @dataclass(frozen=True)

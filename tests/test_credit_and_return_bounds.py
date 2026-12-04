@@ -386,9 +386,9 @@ async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(cl
 
 async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
     """A release valued a whole return of 2 from one of 3 sold lots, at that lot's unit cost of
-    10 (cost_price, no cost_total). That lot reads both units back at the 20 they came back at,
-    and the unit past what it sold counts against the most recent other sold lot alone, at its
-    share of what its sale relieved: neither takes another unit's cost of sales back, named or on
+    10 (cost_price, no cost_total). That lot reads one unit back and the unit past what it sold
+    counts against the most recent other sold lot alone, each holding the 10 its receipt booked
+    (never a cost worked out for it): neither takes another unit's cost of sales back, named or on
     its invoice (the unit comes in as that lot's product with no sale to take back), and the
     oldest lot still has its unit to take back."""
     from celerp.services.fulfill import returned_from
@@ -403,7 +403,7 @@ async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back
     await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], lots[2], 10.0)
     session.expire_all()
     back = await returned_from(session, uuid.UUID(str(auth["company_id"])), lots)
-    assert back == {lots[2]: (Decimal(1), Decimal(20)), lots[1]: (Decimal(1), Decimal(30))}, back
+    assert back == {lots[2]: (Decimal(1), Decimal(10)), lots[1]: (Decimal(1), Decimal(10))}, back
     for lot, invoice in zip(lots[1:], invoices[1:]):
         for note in (None, invoice):
             r = await _return(client, auth, await _cn(client, auth, note, [{"sku": sku, "qty": 1}]), sku, 1, lot)

@@ -27,7 +27,8 @@ async def _back(session, auth, lots):
 async def test_a_linked_return_spanning_lots_stays_within_its_invoice(client, session, auth):
     """Invoice A shipped two lots of a SKU, a later invoice B a more recent lot of it. A release
     took 2 units back on a note on A valued from A's first lot: the unit past it counts against
-    A's other lot, and B's lot keeps its whole allowance (B's own note still takes it back)."""
+    A's other lot, and B's lot keeps its whole allowance (B's own note still takes it back).
+    Each lot holds only what a receipt booked (10 each), never a cost worked out for it."""
     from celerp.models.projections import Projection
     sku = f"RAL-{uuid.uuid4().hex[:4]}"
     a = [await _lot(client, auth, sku, 1, cost) for cost in (30.0, 10.0)]
@@ -40,7 +41,7 @@ async def test_a_linked_return_spanning_lots_stays_within_its_invoice(client, se
     r = await _return(client, auth, await _cn(client, auth, inv_a, [{"sku": sku, "qty": 2}]), sku, 2)
     assert r.status_code == 200, r.text
     await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], a[0], 10.0)
-    assert await _back(session, auth, [*a, b]) == {a[0]: (Decimal(1), Decimal(20)), a[1]: (Decimal(1), Decimal(10))}
+    assert await _back(session, auth, [*a, b]) == {a[0]: (Decimal(1), Decimal(10)), a[1]: (Decimal(1), Decimal(10))}
     row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": inv_b})
     assert [(ln.fulfilled, ln.outstanding) for ln in (await outstanding_physical_lines(session, auth["company_id"], [row]))[inv_b]] == [(1.0, 0.0)]
     r = await _return(client, auth, await _cn(client, auth, inv_b, [{"sku": sku, "qty": 1}]), sku, 1)
@@ -51,7 +52,8 @@ async def test_a_linked_return_spanning_lots_stays_within_its_invoice(client, se
 async def test_an_unlinked_return_is_never_read_against_a_later_sale(client, session, auth):
     """Two lots sold, a release took 2 back on a note on no invoice valued from the first; a
     third lot (created before the return, the most recent of the SKU) sells only afterwards.
-    The unit past the first lot counts against the second, never against the later sale."""
+    The unit past the first lot counts against the second, never against the later sale; the
+    second receipt's 15 gives the second lot its 10 and the 5 above it stays on the lot it names."""
     sku = f"RUL-{uuid.uuid4().hex[:4]}"
     early = [await _lot(client, auth, sku, 1, cost) for cost in (30.0, 10.0)]
     for lot in early:
@@ -61,7 +63,7 @@ async def test_an_unlinked_return_is_never_read_against_a_later_sale(client, ses
     assert r.status_code == 200, r.text
     await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], early[0], 15.0)
     await _ship(client, auth, await _invoice(client, auth, [(late, sku, 1)]), late)
-    want = {early[0]: (Decimal(1), Decimal(30)), early[1]: (Decimal(1), Decimal(10))}
+    want = {early[0]: (Decimal(1), Decimal(20)), early[1]: (Decimal(1), Decimal(10))}
     assert await _back(session, auth, [*early, late]) == want
     # Deterministic whichever lots are asked about.
     assert await _back(session, auth, [late]) == {}
@@ -129,3 +131,112 @@ async def test_a_release_return_valued_above_its_sales_cost_names_the_difference
     await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], lots[2], 20.0)
     excess = (await client.get(f"/docs/{cn}", headers=auth["headers"])).json()["return_excess"]
     assert [(x["units"], x["value"]) for x in excess] == [("0", "10.00")]
+
+
+async def _posted(session, company_id) -> dict[str, list]:
+    """Every posted journal entry's lines by id: what the books hold."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    session.expire_all()
+    return {p.entity_id: p.state.get("entries") for p in (await session.execute(select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry"))).scalars().all()
+        if p.state.get("status") == "posted"}
+
+
+async def _history_of(client, session, auth, sku: str, unit_cost: float) -> tuple[str, str, str, dict]:
+    """10 units costing 100 shipped on an invoice; a release took 3 back on a note on it at
+    ``unit_cost`` a unit. Gives the lot, the invoice, the note and the books after it."""
+    lot = await _lot(client, auth, sku, 10, 100.0)
+    inv = await _invoice(client, auth, [(lot, sku, 10)])
+    await _ship(client, auth, inv, lot)
+    cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 10}])
+    r = await _return(client, auth, cn, sku, 3)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], unit_cost=unit_cost)
+    return lot, inv, cn, await _posted(session, auth["company_id"])
+
+
+async def _excess(client, auth, cn: str) -> list[tuple[str, str]]:
+    return [(x["units"], x["value"]) for x in
+            (await client.get(f"/docs/{cn}", headers=auth["headers"])).json().get("return_excess") or []]
+
+
+async def test_an_overvalued_partial_return_leaves_later_receipts_their_own_cost(client, session, auth):
+    """A release booked 60 for 3 units of a 10-unit lot that cost 100 (30 above their share).
+    A 4th unit comes back at its own 10, never at the -20 that netting the history gives; the
+    30 stays as booked and is named on the note; and no more than the sale's 100 is ever taken
+    back in all: the units past what the sale has left come back at nothing."""
+    sku = f"ROV-{uuid.uuid4().hex[:4]}"
+    lot, inv, cn, books = await _history_of(client, session, auth, sku, 20.0)
+    totals = []
+    for qty in (1, 3, 3):
+        r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": qty}]), sku, qty)
+        assert r.status_code == 200, r.text
+        assert all(not b.get("no_sale") for b in r.json()["received_items"]), r.text
+        totals.append(r.json()["total_cogs_reversed"])
+    assert totals == ["10.00", "30.00", "0.00"]
+    assert await _excess(client, auth, cn) == [("0", "30.00")]
+    after = await _posted(session, auth["company_id"])
+    assert {k: after[k] for k in books} == books  # the history is never rewritten
+    assert (await _back(session, auth, [lot]))[lot] == (Decimal(10), Decimal(100))
+
+
+async def test_an_undervalued_history_is_named_and_later_receipts_take_their_own_share(client, session, auth):
+    """A release booked 15 for 3 units of a 10-unit lot that cost 100 (15 below their share).
+    A 4th unit comes back at its own 10, the 15 is named on the note as booked below the cost
+    relieved, the history stays as booked, and the last units take what the sale has left so
+    the 100 comes back exactly once."""
+    sku = f"RUV-{uuid.uuid4().hex[:4]}"
+    lot, inv, cn, books = await _history_of(client, session, auth, sku, 5.0)
+    totals = []
+    for qty in (1, 6):
+        r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": qty}]), sku, qty)
+        assert r.status_code == 200, r.text
+        totals.append(r.json()["total_cogs_reversed"])
+    assert totals == ["10.00", "75.00"]
+    assert await _excess(client, auth, cn) == [("0", "-15.00")]
+    after = await _posted(session, auth["company_id"])
+    assert {k: after[k] for k in books} == books
+    assert (await _back(session, auth, [lot]))[lot] == (Decimal(10), Decimal(100))
+
+
+async def test_a_linked_return_is_never_read_against_a_later_shipment_of_its_invoice(client, session, auth):
+    """An invoice shipped one of its two lots of a SKU; a release took 2 back on a note on it,
+    valued from that lot. The invoice ships its other lot only afterwards: the unit past the
+    first lot is never read as that later shipment coming back, so a later return of it takes
+    its whole cost of sales back."""
+    sku = f"RLS-{uuid.uuid4().hex[:4]}"
+    first = await _lot(client, auth, sku, 1, 30.0)
+    later = await _lot(client, auth, sku, 1, 50.0)
+    inv = await _invoice(client, auth, [(first, sku, 1), (later, sku, 1)])
+    await _ship(client, auth, inv, first)
+    r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": f"{sku}-X", "qty": 1}]), sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], first, 30.0)
+    await _ship(client, auth, inv, later)
+    assert await _back(session, auth, [first, later]) == {first: (Decimal(1), Decimal(60))}
+    r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": f"{sku}-X", "qty": 1}]), sku, 1, later)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "50.00", r.text
+
+
+async def test_a_note_naming_a_missing_invoice_takes_no_other_sales_cost_back(client, session, auth):
+    """A credit note names an invoice that cannot be found (gone, or another company's). The
+    goods still come in, as stock with no sale to take back; the same SKU sold on an unrelated
+    invoice keeps its whole allowance and its cost of sales."""
+    from sqlalchemy import update
+
+    from celerp.models.projections import Projection
+    from test_credit_and_return_bounds import _no_sale
+    sku = f"RMI-{uuid.uuid4().hex[:4]}"
+    lot = await _lot(client, auth, sku, 1, 40.0)
+    await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 1}])
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": cn})
+    await session.execute(update(Projection).where(
+        Projection.company_id == row.company_id, Projection.entity_id == cn,
+    ).values(state={**row.state, "original_doc_id": f"doc:{uuid.uuid4()}"}))
+    await session.commit()
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 40.0, sku)
+    assert await _back(session, auth, [lot]) == {}
