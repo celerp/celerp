@@ -349,3 +349,104 @@ async def test_a_refund_failure_naming_no_invoice_takes_back_its_original_applic
     async with maker(co.engine)() as s:
         kept = await s.scalar(text("SELECT count(*) FROM unmatched_refunds WHERE refund_id = 're_b'"))
     assert kept == 0
+
+
+# -- Runtime: PostgreSQL concurrency, ledger rebuild, backup and restore ---------------------
+
+async def _kept_and_posted(co, cid: str) -> tuple[list[tuple[str, str, float]], list[tuple[str, int]]]:
+    """Company *cid*'s active pi_split postings (document, part, amount) and the pi_split rows
+    still unmatched from it (reference, amount_minor), each sorted."""
+    from celerp.services.payments import allocation_of, receipt_of
+    async with maker(co.engine)() as s:
+        docs = (await s.execute(text(
+            "SELECT entity_id, state FROM projections WHERE company_id = :c AND entity_type = 'doc'"),
+            {"c": cid})).all()
+        kept = (await s.execute(text(
+            "SELECT reference, amount_minor FROM unmatched_payments WHERE former_company = :c "
+            "AND (reference = 'pi_split' OR reference LIKE 'pi_split:%') AND recorded_company IS NULL"),
+            {"c": cid})).all()
+    posted = [(eid, allocation_of(p), float(p["amount"])) for eid, state in docs
+              for p in (state or {}).get("payments") or []
+              if p.get("status") != "deleted" and receipt_of(allocation_of(p) or "") == "pi_split"]
+    return sorted(posted), sorted((r, int(a)) for r, a in kept)
+
+
+async def _books(co, cid: str) -> dict:
+    """Company *cid*'s records: entity_id -> state."""
+    async with co.engine.connect() as conn:
+        rows = (await conn.execute(text(
+            "SELECT entity_id, state::text FROM projections WHERE company_id = :c"), {"c": cid})).all()
+    return {eid: state for eid, state in rows}
+
+
+async def _trial(co, headers) -> dict:
+    r = await co.api.get("/accounting/trial-balance", headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("second", [((("in_a", 60000),)), ((("in_a", 50000), ("in_b", 30000)))],
+                         ids=["same_allocation", "changed_allocation"])
+async def test_two_deliveries_of_one_receipt_at_once_conserve_it(stripe_company, second):
+    """Two deliveries of one $1,000 receipt arrive at the same moment on PostgreSQL (the same
+    allocation twice, or Stripe's first and changed allocation): the receipt lock serializes
+    them, so the postings plus what is unmatched are the $1,000 received, each share posted
+    once. A delivery refused under the race is delivered again by Cloud and changes nothing."""
+    import asyncio
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    payloads = [_split(co, 100000, (("in_a", 60000),)), _split(co, 100000, second)]
+    results = await asyncio.gather(*(receive_payment(p) for p in payloads), return_exceptions=True)
+    for payload, result in zip(payloads, results):
+        if result is not True:
+            assert await receive_payment(payload) is True, result
+    await invariants(co, 1000.0)
+    parts = [part for _, part, _ in (await _kept_and_posted(co, co.cid))[0]]
+    assert len(parts) == len(set(parts)), parts
+    for payload in payloads:
+        assert await receive_payment(payload) is True
+        await invariants(co, 1000.0)
+
+
+async def test_after_the_oracle_sequences_the_ledger_rebuilds_and_the_backup_restores_as_stored(
+        stripe_company, monkeypatch, tmp_path):
+    """After a changed allocation, a person's record of the balance, Stripe's allocation of the
+    same balance, a refund and its failure, rebuilding the ledger gives back exactly the stored
+    records and trial balance, and the company's backup restored as a new company holds the
+    same postings and trial balance. The unmatched payments are not company data (they outlive
+    the company they name), so the restored postings plus the source's unmatched rows are still
+    the $900 received."""
+    from celerp.services.payments import receive_payment, receive_refund
+    from company_backup_support import restore, download, token
+    from test_helpers import mark_running
+    from celerp.config import settings
+    mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co, 90000, (("in_a", 60000),))) is True
+    assert await receive_payment(_split(co, 90000, (("in_a", 50000),))) is True
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_b")
+    assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_b", 30000)))) is True
+    applied = _refund(co, "re_b", "in_b")
+    assert await receive_refund(applied) is True
+    assert await receive_refund({**applied, "transition": "reversed",
+                                 "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+    await invariants(co, 900.0)
+
+    stored, trial = await _books(co, co.cid), await _trial(co, co.headers)
+    r = await co.api.post("/ledger/rebuild", headers=co.headers)
+    assert r.status_code == 200, r.text
+    assert await _books(co, co.cid) == stored
+    assert await _trial(co, co.headers) == trial
+
+    source = await _kept_and_posted(co, co.cid)
+    r = await restore(co.api, co.tok, await download(co.api, co.tok), mode="new_company")
+    assert r.status_code == 201 and r.json()["outcome"] == "created", r.text
+    copy = r.json()["company_id"]
+    headers = {"Authorization": f"Bearer {await token(co.engine, co.user, copy)}"}
+    restored = await _kept_and_posted(co, copy)
+    assert restored[0] == source[0] and restored[1] == []
+    assert round(sum(a for _, _, a in restored[0]) + sum(m for _, m in source[1]) / 100, 2) == 900.0
+    assert await _trial(co, headers) == trial
