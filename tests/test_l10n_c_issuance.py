@@ -850,6 +850,8 @@ async def test_operation_settled_before_its_attempt_is_left_alone(client, sessio
     calls = len(_authority.CALLS)
     assert await scheduler._attempt(op, _now() + timedelta(days=2)) == 0
     assert await _op_state(session, op) == "accepted" and len(_authority.CALLS) == calls
+    # One another process holds (or that is gone) is skipped the same way.
+    assert await scheduler._attempt(f"op:{uuid.uuid4().hex}", _now()) == 0
 
 
 async def test_late_answer_to_a_settled_operation_is_dropped(client, session, zz_modules, data_dir, _authority):
