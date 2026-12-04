@@ -12945,6 +12945,44 @@ class TestInventoryItemDetailFixes:
         assert "<input" in html
 
     @pytest.mark.asyncio
+    async def test_a_sell_unit_pick_that_needs_a_quantity_asks_for_it_in_the_new_unit(self, ui_client):
+        """A sell unit the API refuses for want of the quantity in it reopens the Qty cell as a
+        quantity box that saves the picked unit with it: the advice is one the cell can follow."""
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        refusal = {"message": "give its quantity in gram", "message_key": "inventory.err_sell_unit_needs_quantity",
+                   "params": {"item": "Ruby", "unit": "gram"}}
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        with (
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.patch_item", new=AsyncMock(side_effect=APIError(422, refusal_text(refusal), data=refusal))),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/sell_by", data={"value": "gram"})
+        assert r.status_code == 200
+        html_ = html.unescape(r.content.decode())
+        assert 'hx-patch="/api/items/gc:123/field/quantity"' in html_
+        assert '"sell_by": "gram"' in html_ and 'name="value"' in html_
+        assert refusal_text(refusal) in html_ and "cell--error" in html_
+        assert "/api/items/gc:123/field/quantity/paired-display" in html_  # Esc keeps both as they were
+
+    @pytest.mark.asyncio
+    async def test_a_quantity_given_with_a_picked_sell_unit_saves_both_together(self, ui_client):
+        ui_client.cookies.update(_authed())
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        patch_item = AsyncMock(return_value={})
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.patch_item", new=patch_item),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/quantity", data={"value": "0.5", "sell_by": "gram"})
+        assert r.status_code == 200
+        assert patch_item.await_args.args[2] == {"quantity": {"old": 2.5, "new": 0.5},
+                                                 "sell_by": {"old": "carat", "new": "gram"}}
+
+    @pytest.mark.asyncio
     async def test_patch_price_invalid_returns_editable_td_with_error_class(self, ui_client):
         """PATCH a price field with non-numeric value must return editable <td cell--error>."""
         ui_client.cookies.update(_authed())

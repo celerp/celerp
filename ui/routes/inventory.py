@@ -2706,6 +2706,18 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         cell.attrs["class"] = f'{cell.attrs.get("class", "")} cell--error'.strip()
         return cell(P(detail, cls="cell-error"))
 
+    def _quantity_in_unit_cell(entity_id: str, unit: str, detail: str, typed: str = ""):
+        """The Qty cell asking for the quantity in the sell unit just picked (``unit``) when the
+        move onto it needs one (units.sell_unit_needs_quantity, the API's refusal): the quantity
+        and the unit save together, and Esc leaves both as they were."""
+        from ui.components.table import editable_cell
+        cell = editable_cell(entity_id=entity_id, field="quantity", value=typed, cell_type="number",
+                             restore_url=f"/api/items/{entity_id}/field/quantity/paired-display",
+                             placeholder=display_unit(unit), extra_vals={"sell_by": unit})
+        cell.attrs["data-col"] = "quantity"
+        cell.attrs["class"] = f'{cell.attrs.get("class", "")} cell--error'.strip()
+        return cell(P(detail, cls="cell-error"))
+
     async def _write_cost_cell(request: Request, entity_id: str, field: str, old_item: dict, form,
                                corrections: list[dict]):
         """Write the cost a cost cell sent back, or the cell's refusal: a stale edit (409) reopens
@@ -2742,6 +2754,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         value: str | float | bool = str(form.get("value", ""))
+        # A quantity given in the sell unit just picked saves with it (_quantity_in_unit_cell).
+        new_unit = str(form.get("sell_by") or "").strip() if field == "quantity" else ""
 
         # Workflow cells (field = workflow__{idx}__{name}): patch one value on the persisted
         # workflow and swap ONLY that cell back. No section reload — the running total is
@@ -2856,6 +2870,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     value = float(value)
                 except (ValueError, TypeError):
                     # Return editable cell with error so user can correct without a page reload.
+                    if new_unit:
+                        return _quantity_in_unit_cell(entity_id, new_unit, t("error.invalid_input"), raw_str)
                     cell_type = "number" if field == "quantity" else "money"
                     patch_url = f"/api/items/{entity_id}/field/{field}"
                     restore_url = (
@@ -2964,7 +2980,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         return refused
                 else:
                     old_val = old_item.get(field)
-                    await api.patch_item(token, entity_id, {field: {"old": old_val, "new": value}})
+                    changes = {field: {"old": old_val, "new": value}}
+                    if new_unit:
+                        changes["sell_by"] = {"old": old_item.get("sell_by"), "new": new_unit}
+                    await api.patch_item(token, entity_id, changes)
             schema, item, cat_schemas, locs_data = await asyncio.gather(
                 api.get_item_schema(token),
                 api.get_item(token, entity_id),
@@ -2974,6 +2993,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         except APIError as e:
             if e.status == 401:
                 return P(t("error.session_expired"), cls="cell-error")
+            if field == "sell_by" and (e.data or {}).get("message_key") == "inventory.err_sell_unit_needs_quantity":
+                return _quantity_in_unit_cell(entity_id, str(value), e.detail)
+            if new_unit:
+                return _quantity_in_unit_cell(entity_id, new_unit, e.detail, str(form.get("value", "")))
             return await _refused_cell(request, entity_id, field, e.detail, str(form.get("value", "")))
 
         locations = locs_data.get("items", [])
@@ -3070,7 +3093,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     except Exception:
                         _umap2, unit_names2 = {}, []
                     cell_renderers2 = _inventory_cell_renderers(schema, unit_names2, _umap2)
-                    for derive_field in ("weight", "pieces"):
+                    for derive_field in ("weight", "pieces", *(("default_sell_qty",) if new_unit else ())):
                         if derive_field not in cell_renderers2:
                             continue
                         rendered = cell_renderers2[derive_field](entity_id, flat)
@@ -3082,7 +3105,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 # sell_by change: re-render weight and pieces cells via shared renderers so
                 # they correctly switch between derived (read-only) and paired/editable display,
                 # and the Default Sell Qty cell, whose unset default follows the unit.
-                if field == "sell_by":
+                if field == "sell_by" or new_unit:
                     safe_id = entity_id.replace(":", "-")
                     try:
                         units_resp2 = await api.get_units(token)

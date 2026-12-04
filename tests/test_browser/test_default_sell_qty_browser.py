@@ -307,6 +307,37 @@ def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page
     assert api.get(f"/items/{parcel}").json()["sell_by"] == "meter"
 
 
+def test_moving_a_lot_onto_another_weight_unit_asks_for_its_quantity_in_that_unit(page, ui_server, api):
+    """Picking gram for a carat lot in the Sell By half of the Qty cell asks for the lot's
+    quantity in gram right there, and saves the unit and that quantity together; Esc instead
+    leaves the lot as it was. A quantity is never carried across units unconverted."""
+    parcel = _item(api, quantity=2.5)
+    _open(page, ui_server, parcel)
+    for typed, expected in ((None, ("carat", 2.5)), ("0.5", ("gram", 0.5))):
+        settled(page, SCOPE)
+        page.dblclick('td[data-col="quantity"] span.paired-secondary')
+        box = page.locator(f"{EDITING} .combobox-input")
+        box.wait_for(state="visible", timeout=4000)
+        box.fill("gram")
+        box.press("Enter")
+        qty = page.locator(f'{EDITING}[data-col="quantity"] input[name=value]')
+        qty.wait_for(state="visible", timeout=6000)
+        expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("quantity in gram")
+        assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
+        if typed is None:
+            qty.press("Escape")
+            expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+        else:
+            qty.fill(typed)
+            qty.press("Enter")
+            deadline = time.monotonic() + 6
+            while api.get(f"/items/{parcel}").json()["sell_by"] != "gram" and time.monotonic() < deadline:
+                time.sleep(0.2)
+            expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+        stored = api.get(f"/items/{parcel}").json()
+        assert (stored["sell_by"], stored["quantity"]) == expected
+
+
 @pytest.mark.parametrize("field, stored, opener", [
     ("quantity", 12345.67, 'td[data-col="quantity"] .paired-primary'),
     ("reorder_point", 12345.678, 'td[data-col="reorder_point"]'),
