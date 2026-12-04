@@ -129,6 +129,18 @@ async def test_field_schema_of_a_company_that_is_gone(session):
     assert await get_effective_field_schema(session, gone, entity="document") == []
 
 
+@pytest.mark.parametrize("service, expected", [(None, None), ("Service code", "Service code")])
+def test_hs_code_service_label_only_when_the_pack_names_another(monkeypatch, service, expected):
+    """The commodity code field carries a service label only when the pack names one that differs
+    from its label."""
+    from celerp.services import field_schema
+
+    monkeypatch.setattr(field_schema, "hs_code_label",
+                        lambda settings, code=None: (service or "HS code") if code else "HS code")
+    (hs,) = [f for f in field_schema.effective_field_schema({}) if f["key"] == "hs_code"]
+    assert (hs["label"], hs["service_label"]) == ("HS code", expected)
+
+
 async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
     auth = await zz_company(client, session)
     cid = await contact(client, auth, "Buyer PH", "customer")
