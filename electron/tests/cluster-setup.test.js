@@ -191,6 +191,37 @@ describe("two starts setting up at once", () => {
     expect(fs.existsSync(lockOf(dataDir))).toBe(false);
   });
 
+  test("two starts taking over the same ended lock never both hold it", async () => {
+    // Both judge the lock of an ended start stale; the other takes it over before this one acts.
+    const dataDir = dataDirIn();
+    fs.writeFileSync(lockOf(dataDir), "4242\n");
+    fs.utimesSync(lockOf(dataDir), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+    let release;
+    let other;
+    let judged = false;
+    const isRunning = (pid) => {
+      if (pid === 4242 && !judged) { // this start has judged the lock; the other start now takes it
+        judged = true;
+        const ownPid = Object.getOwnPropertyDescriptor(process, "pid");
+        Object.defineProperty(process, "pid", { ...ownPid, value: 9999 }); // the other start's process
+        try {
+          other = initialiseClusterOnce({
+            dataDir, isRunning, runInitdb: (t) => new Promise((r) => { release = () => r(finishedCluster(t)); }) });
+        } finally {
+          Object.defineProperty(process, "pid", ownPid);
+        }
+      }
+      return pid !== 4242;
+    };
+    await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb, isRunning }))
+      .rejects.toThrow(/Another Celerp start/);
+    expect(fs.readFileSync(lockOf(dataDir), "utf8")).toBe("9999\n");
+    expect(goodInitdb).not.toHaveBeenCalled();
+    release();
+    await expect(other).resolves.toBe(true);
+    expect(fs.readdirSync(path.dirname(dataDir)).sort()).toEqual(["pg"]);
+  });
+
   test("a start that finds the setup finished while it waited leaves the cluster alone", async () => {
     const dataDir = dataDirIn();
     let calls = 0;

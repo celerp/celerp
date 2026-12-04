@@ -109,18 +109,34 @@ function takeLock(lockFile, dataDir, isRunning, now) {
       if (e.code !== "EEXIST") throw e;
     }
     let pid = NaN;
-    let ageMs = 0;
+    let seen;
     try {
       pid = parseInt(fs.readFileSync(lockFile, "utf8"), 10);
-      ageMs = now() - fs.statSync(lockFile).mtimeMs;
+      seen = fs.statSync(lockFile, { bigint: true });
     } catch (e) {
       if (e.code === "ENOENT") continue; // released a moment ago
       throw e;
     }
     // A half-written lock (no number yet) is treated as held until it ages out.
+    const ageMs = now() - Number(seen.mtimeMs);
     const held = ageMs < LOCK_STALE_MS && (Number.isNaN(pid) || (pid !== process.pid && isRunning(pid)));
     if (held) throw busy(dataDir);
-    fs.rmSync(lockFile, { force: true });
+    // Only the start that creates the takeover mark of this very lock removes it, and only
+    // while the lock is still that one: another start that judged it stale too waits, and a
+    // lock taken over meanwhile is never removed. The same rule as embedded_pg._take_setup_lock.
+    const mark = `${lockFile}.${seen.ino}-${seen.mtimeNs}`;
+    try {
+      fs.closeSync(fs.openSync(mark, "wx"));
+    } catch (e) {
+      if (e.code === "EEXIST") throw busy(dataDir);
+      throw e;
+    }
+    try {
+      const current = fs.statSync(lockFile, { bigint: true, throwIfNoEntry: false });
+      if (current && current.ino === seen.ino && current.mtimeNs === seen.mtimeNs) fs.rmSync(lockFile, { force: true });
+    } finally {
+      fs.rmSync(mark, { force: true });
+    }
   }
   throw busy(dataDir);
 }
