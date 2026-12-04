@@ -429,6 +429,130 @@ def test_two_starts_taking_over_the_same_ended_setup_lock_never_both_hold_it(tmp
     assert other and lock.read_text() == f"{os.getppid()}\n", "this start removed the other start's lock"
 
 
+class _Killed(BaseException):
+    """A start's process ending at this point: nothing after it runs, not even its cleanup."""
+
+
+def _count_takeover_changes(monkeypatch, files, after_change):
+    """Call `after_change()` after each change the setup lock takeover makes to a file under
+    `files` (create, write, flush, remove). Once it raises _Killed the start makes no further
+    change, as a process that ended makes none."""
+    real_open, real_write, real_fsync, real_unlink = os.open, os.write, os.fsync, Path.unlink
+    fds, dead = set(), []
+
+    def change(do):
+        if dead:
+            return None
+        out = do()
+        try:
+            after_change()
+        except _Killed:
+            dead.append(True)
+            raise
+        return out
+
+    def open_(path, flags, *a):
+        if not (str(path).startswith(str(files)) and flags & os.O_CREAT):
+            return real_open(path, flags, *a)
+        fd = real_open(path, flags, *a)
+        fds.add(fd)
+        change(lambda: None)
+        return fd
+
+    def unlink(self, missing_ok=False):
+        if not str(self).startswith(str(files)):
+            return real_unlink(self, missing_ok=missing_ok)
+        return change(lambda: real_unlink(self, missing_ok=missing_ok))
+    monkeypatch.setattr(os, "open", open_)
+    monkeypatch.setattr(os, "write", lambda fd, b: change(lambda: real_write(fd, b)) if fd in fds
+                        else real_write(fd, b))
+    monkeypatch.setattr(os, "fsync", lambda fd: change(lambda: real_fsync(fd)) if fd in fds
+                        else real_fsync(fd))
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+def test_a_start_stopped_after_any_change_of_the_lock_takeover_never_refuses_later_starts(
+        tmp_path, monkeypatch):
+    """A first start takes over the lock an ended start left and is stopped right after each
+    change it makes to the lock or a takeover mark, in turn, until a run makes every change.
+    After each stop the next start takes the lock (at once, or once a half-written file the
+    stopped start left has aged out, as a half-written lock does), and of two next starts, the
+    second running whole right after each change of the first, exactly one holds the lock."""
+    ended = int(subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                               capture_output=True, text=True, check=True).stdout)
+    pids = [os.getpid()]
+    monkeypatch.setattr(os, "getpid", lambda: pids[-1])
+    old = time.time() - embedded_pg._LOCK_STALE_S - 60
+
+    def take(lock, pid):
+        pids.append(pid)
+        try:
+            embedded_pg._take_setup_lock(lock, lock.parent / "pg")
+            return True
+        except embedded_pg.ClusterSetupRefused:
+            return False
+        finally:
+            pids.pop()
+
+    def run(root, stop_at, other_at):
+        """Changes the stopped start made, changes the first next start made, lock holders."""
+        root.mkdir()
+        lock = root / "pg-initdb.lock"
+        lock.write_text(f"{ended}\n")
+        os.utime(lock, (old + 60, old + 60))
+        stopped = [0]
+
+        def stop():
+            stopped[0] += 1
+            if stopped[0] == stop_at:
+                raise _Killed
+        with monkeypatch.context() as m:
+            _count_takeover_changes(m, root, stop)
+            try:
+                take(lock, ended)
+            except _Killed:
+                pass
+        if stopped[0] < stop_at:
+            return stopped[0], 0, []  # it made every change and took the lock
+        left = list(root.iterdir())
+        half_written = [f for f in left if f.read_text() == ""]
+        if other_at < 0:  # the next start alone
+            if not take(lock, os.getppid()):
+                assert half_written, f"refused with nothing half-written: {left}"
+                for f in half_written:  # held until it ages out, as a half-written lock is
+                    os.utime(f, (old, old))
+                assert take(lock, os.getppid()), "refused once the half-written file aged out"
+            return stopped[0], 0, [os.getppid()]
+        for f in half_written:
+            os.utime(f, (old, old))
+        holders, first = [], [0]
+
+        def other_start():
+            first[0] += 1
+            if first[0] == other_at:
+                holders.extend([os.getppid()] if take(lock, os.getppid()) else [])
+        with monkeypatch.context() as m:
+            _count_takeover_changes(m, root, other_start)
+            holders.extend([pids[0]] if take(lock, pids[0]) else [])
+        if holders:
+            assert lock.read_text() == f"{holders[0]}\n"
+        return stopped[0], first[0], holders
+
+    stop_at = 0
+    while True:
+        stop_at += 1
+        other_at = -1
+        while True:
+            made, first_made, holders = run(tmp_path / f"{stop_at}-{other_at}", stop_at, other_at)
+            if made < stop_at or first_made < other_at:
+                break
+            assert len(holders) == 1, f"stopped after change {stop_at}, other at {other_at}: {holders}"
+            other_at += 1
+        if made < stop_at:
+            break
+    assert stop_at > 8, f"the takeover made only {stop_at - 1} changes"
+
+
 def test_a_start_that_waited_on_the_lock_finds_the_cluster_built_and_builds_nothing(tmp_path, monkeypatch):
     """The cluster is checked again once the lock is held: a start that found no cluster, then took
     the lock after another start finished, runs no initdb and leaves the cluster as it is."""

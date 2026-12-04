@@ -222,6 +222,121 @@ describe("two starts setting up at once", () => {
     expect(fs.readdirSync(path.dirname(dataDir)).sort()).toEqual(["pg"]);
   });
 
+  test("a start stopped after any change of the lock takeover never stops later starts", async () => {
+    // A start takes over the lock an ended start left and is stopped right after each change
+    // it makes to the lock or a takeover mark, in turn, until a run makes every change. After
+    // each stop the next start sets up (at once, or once a half-written file the stopped start
+    // left has aged out, as a half-written lock does), and of two next starts, the second
+    // running right after each change of the first, exactly one sets up.
+    const ENDED = 4242;
+    const OTHER = 9999;
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    const isRunning = (pid) => pid !== ENDED;
+    const ownPid = Object.getOwnPropertyDescriptor(process, "pid");
+    const asPid = (pid, fn) => {
+      Object.defineProperty(process, "pid", { ...ownPid, value: pid });
+      try {
+        return fn();
+      } finally {
+        Object.defineProperty(process, "pid", ownPid);
+      }
+    };
+    class Killed extends Error {}
+    // Calls afterChange() after each create, write, flush or removal of a file starting with
+    // `prefix`; once it throws Killed that start makes no further change, as an ended process.
+    const countChanges = (prefix, afterChange, fn) => {
+      const real = { openSync: fs.openSync, writeSync: fs.writeSync, fsyncSync: fs.fsyncSync, rmSync: fs.rmSync };
+      const fds = new Set();
+      let dead = false;
+      const change = (doIt) => {
+        if (dead) return undefined;
+        const out = doIt();
+        try {
+          afterChange();
+        } catch (e) {
+          if (e instanceof Killed) dead = true;
+          throw e;
+        }
+        return out;
+      };
+      const ours = (p) => String(p).startsWith(prefix);
+      const spies = [
+        jest.spyOn(fs, "openSync").mockImplementation((p, ...a) => {
+          if (!ours(p)) return real.openSync(p, ...a);
+          const fd = real.openSync(p, ...a);
+          fds.add(fd);
+          change(() => fd);
+          return fd;
+        }),
+        jest.spyOn(fs, "writeSync").mockImplementation((fd, ...a) =>
+          (fds.has(fd) ? change(() => real.writeSync(fd, ...a)) : real.writeSync(fd, ...a))),
+        jest.spyOn(fs, "fsyncSync").mockImplementation((fd) =>
+          (fds.has(fd) ? change(() => real.fsyncSync(fd)) : real.fsyncSync(fd))),
+        jest.spyOn(fs, "rmSync").mockImplementation((p, ...a) =>
+          (ours(p) ? change(() => real.rmSync(p, ...a)) : real.rmSync(p, ...a))),
+      ];
+      try {
+        return fn();
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
+      }
+    };
+
+    // Changes the stopped start made, changes the first next start made, starts that set up.
+    const run = async (stopAt, otherAt) => {
+      const dataDir = dataDirIn();
+      const lock = lockOf(dataDir);
+      fs.writeFileSync(lock, `${ENDED}\n`);
+      fs.utimesSync(lock, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+      const initdb = jest.fn(async (target) => finishedCluster(target));
+      let stopped = 0;
+      const stoppedStart = countChanges(lock, () => {
+        if (++stopped === stopAt) throw new Killed();
+      }, () => asPid(ENDED, () => initialiseClusterOnce({ dataDir, runInitdb: initdb, isRunning })));
+      await stoppedStart.catch((e) => { if (!(e instanceof Killed)) throw e; });
+      if (stopped < stopAt) return [stopped, 0, 0]; // it made every change and set up
+      const dir = path.dirname(dataDir);
+      const halfWritten = fs.readdirSync(dir).filter((n) => n.startsWith("pg.init.lock"))
+        .map((n) => path.join(dir, n)).filter((f) => fs.readFileSync(f, "utf8") === "");
+      if (otherAt < 0) { // the next start alone
+        let setUp = await initialiseClusterOnce({ dataDir, runInitdb: initdb, isRunning }).catch(() => false);
+        if (!setUp) {
+          expect(halfWritten).not.toEqual([]); // refused with nothing half-written
+          halfWritten.forEach((f) => fs.utimesSync(f, old, old));
+          setUp = await initialiseClusterOnce({ dataDir, runInitdb: initdb, isRunning });
+        }
+        expect(setUp).toBe(true);
+        return [stopped, 0, initdb.mock.calls.length];
+      }
+      halfWritten.forEach((f) => fs.utimesSync(f, old, old));
+      let first = 0;
+      let other;
+      const firstStart = countChanges(lock, () => {
+        if (++first === otherAt) {
+          other = asPid(OTHER, () => initialiseClusterOnce({ dataDir, runInitdb: initdb, isRunning }));
+        }
+      }, () => initialiseClusterOnce({ dataDir, runInitdb: initdb, isRunning }));
+      const results = await Promise.allSettled([firstStart, other].filter(Boolean));
+      results.filter((r) => r.status === "rejected")
+        .forEach((r) => expect(r.reason.message).toMatch(/Another Celerp start/));
+      expect(fs.existsSync(path.join(dataDir, "base", "5"))).toBe(true);
+      return [stopped, first, initdb.mock.calls.length];
+    };
+
+    let stopAt = 0;
+    let made;
+    do {
+      stopAt += 1;
+      for (let otherAt = -1; ; otherAt++) {
+        const [stopMade, firstMade, setUps] = await run(stopAt, otherAt);
+        made = stopMade;
+        if (stopMade < stopAt || firstMade < otherAt) break;
+        expect([stopAt, otherAt, setUps]).toEqual([stopAt, otherAt, 1]);
+      }
+    } while (made >= stopAt);
+    expect(stopAt).toBeGreaterThan(8); // every change of the takeover was a stop point
+  });
+
   test("a start that finds the setup finished while it waited leaves the cluster alone", async () => {
     const dataDir = dataDirIn();
     let calls = 0;

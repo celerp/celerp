@@ -282,14 +282,13 @@ def _take_setup_lock(lock: Path, pgdata: Path) -> None:
             pid is None or (pid != os.getpid() and psutil.pid_exists(pid)))
         if held:
             raise ClusterSetupRefused("database_setup_busy", pgdata)
-        # Only the start that creates the takeover mark of this very lock removes it, and only
+        # Only the start that holds the takeover mark of this very lock removes it, and only
         # while the lock is still that one: another start that judged it stale too waits, and a
-        # lock taken over meanwhile is never removed.
+        # lock taken over meanwhile is never removed. The mark is itself a lock taken by this
+        # same rule, so a mark left by a start that was stopped inside the takeover is taken
+        # over in turn once its own start has ended or it has aged out.
         mark = lock.with_name(f"{lock.name}.{seen.st_ino}-{seen.st_mtime_ns}")
-        try:
-            os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            raise ClusterSetupRefused("database_setup_busy", pgdata) from None
+        _take_setup_lock(mark, pgdata)
         try:
             now = lock.stat()
             if (now.st_ino, now.st_mtime_ns) == (seen.st_ino, seen.st_mtime_ns):

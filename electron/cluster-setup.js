@@ -121,16 +121,14 @@ function takeLock(lockFile, dataDir, isRunning, now) {
     const ageMs = now() - Number(seen.mtimeMs);
     const held = ageMs < LOCK_STALE_MS && (Number.isNaN(pid) || (pid !== process.pid && isRunning(pid)));
     if (held) throw busy(dataDir);
-    // Only the start that creates the takeover mark of this very lock removes it, and only
+    // Only the start that holds the takeover mark of this very lock removes it, and only
     // while the lock is still that one: another start that judged it stale too waits, and a
-    // lock taken over meanwhile is never removed. The same rule as embedded_pg._take_setup_lock.
+    // lock taken over meanwhile is never removed. The mark is itself a lock taken by this
+    // same rule, so a mark left by a start that was stopped inside the takeover is taken
+    // over in turn once its own start has ended or it has aged out. The same rule as
+    // embedded_pg._take_setup_lock.
     const mark = `${lockFile}.${seen.ino}-${seen.mtimeNs}`;
-    try {
-      fs.closeSync(fs.openSync(mark, "wx"));
-    } catch (e) {
-      if (e.code === "EEXIST") throw busy(dataDir);
-      throw e;
-    }
+    takeLock(mark, dataDir, isRunning, now);
     try {
       const current = fs.statSync(lockFile, { bigint: true, throwIfNoEntry: false });
       if (current && current.ino === seen.ino && current.mtimeNs === seen.mtimeNs) fs.rmSync(lockFile, { force: true });
