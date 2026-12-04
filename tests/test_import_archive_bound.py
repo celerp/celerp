@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import warnings
 import zipfile
 
@@ -444,8 +445,65 @@ def _one_read_readers(tmp_path):
     return readers
 
 
-@pytest.mark.parametrize("reader", ["exports", "express", "sage50", "odoo", "export files", "express backup",
-                                    "odoo run", "odoo later step"])
+READERS = ["exports", "express", "sage50", "odoo", "export files", "express backup", "odoo run", "odoo later step"]
+
+
+def _held_by_repeated_reads(folder: str) -> dict[str, list[int]]:
+    """What each reader's Holding held on three reads of the same files, in this process."""
+    import pathlib
+
+    holdings: list[tabular.Holding] = []
+    init = tabular.Holding.__init__
+
+    def recording(self, held, refusal):
+        init(self, held, refusal)
+        holdings.append(self)
+
+    tabular.Holding.__init__ = recording
+    held = {}
+    for reader in READERS:
+        tmp_path = pathlib.Path(folder) / reader
+        tmp_path.mkdir()
+        uploads, read = _one_read_readers(tmp_path)[reader]
+        paths = []
+        for name, data in uploads:
+            paths.append(tmp_path / name)
+            paths[-1].write_bytes(data)
+        holdings.clear()
+        for _ in range(3):
+            read(*paths)
+        held[reader] = [h.held for h in holdings]
+    return held
+
+
+@pytest.fixture(scope="module")
+def repeated_reads(tmp_path_factory) -> dict[str, list[int]]:
+    """_held_by_repeated_reads in a fresh interpreter, where no earlier test has warmed what a
+    reader builds (an instance's attribute table is sized by the instances made before it)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    tests = Path(__file__).parent
+    code = ("import json, sys; import test_import_archive_bound as m; "
+            "print(json.dumps(m._held_by_repeated_reads(sys.argv[1])))")
+    done = subprocess.run([sys.executable, "-c", code, str(tmp_path_factory.mktemp("repeated"))],
+                          cwd=tests.parent, env={**os.environ, "PYTHONPATH": f"{tests}{os.pathsep}{tests.parent}"},
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+@pytest.mark.parametrize("reader", READERS)
+def test_a_read_charges_the_same_however_often_it_is_made(repeated_reads, reader):
+    """The bound is a fact of the upload: every read of the same files charges its Holding the
+    same total, whatever ran before it in the process, so an upload admitted once is admitted
+    again and one refused once is refused again."""
+    held = repeated_reads[reader]
+    assert len(held) == 3 and len(set(held)) == 1, held
+
+
+@pytest.mark.parametrize("reader", READERS)
 def test_one_read_charges_everything_it_holds_to_one_holding(tmp_path, monkeypatch, reader):
     """Everything one read of an upload holds (the file's bytes, every file it unpacks and every
     row it decodes, across all the files of the upload) is charged to the read's one Holding, so

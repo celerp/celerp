@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import struct
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date
 from decimal import Decimal
 
@@ -43,7 +43,7 @@ FILE_RECORD = struct.Struct("<H20s64sB10x")
 FIELD_RECORD = struct.Struct("<HH20sBHHBH")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Field:
     name: str
     type: int
@@ -58,7 +58,7 @@ class Field:
                 or (self.type == FLOAT and self.size in FLOAT_SIZES))
 
 
-@dataclass
+@dataclass(slots=True)
 class Table:
     name: str
     location: str                                      # the member holding it, as FILE.DDF names it
@@ -75,14 +75,15 @@ def _name(raw: bytes) -> str:
 
 def _keep(holding: Holding, into: list | dict, item: Field | Table, key: int | None = None) -> None:
     """Puts `item` into `into` (appended to a list, or under `key` in a dict) and charges the item,
-    its attributes and what `into` grew by to take it."""
+    its attributes and what `into` grew by to take it. The item holds its attributes in slots, so
+    what it is charged depends on it alone, never on the reads before it."""
     before = sys.getsizeof(into)
     if key is None:
         into.append(item)
     else:
         into[key] = item
-    holding.charge(vars(item))
-    holding.hold(sys.getsizeof(item) + sys.getsizeof(into) - before)
+    holding.hold(sys.getsizeof(item) + sum(sys.getsizeof(getattr(item, f.name)) for f in fields(item))
+                 + sys.getsizeof(into) - before)
 
 
 def dictionary(file_ddf: bytes, field_ddf: bytes, holding: Holding) -> dict[str, Table]:
