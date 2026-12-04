@@ -8326,6 +8326,7 @@ async def create_shipment_from_docs(
                 "country_of_origin": li.get("country_of_origin"),
                 "pieces": li.get("pieces"),
                 "weight": li.get("weight"),
+                "weight_unit": li.get("weight_unit"),
             }.items() if v is not None})
 
     first = states[0]

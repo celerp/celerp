@@ -193,15 +193,21 @@ def resolve_line_measures(line: dict, *, unit_map: dict | None = None, item_meta
     pieces = line.get("pieces")
     if pieces is None:
         pieces = line_qty if qty_is_pieces else (meta.get("pieces") if whole_lot else None)
-    weight = line.get("weight")
-    if weight is None:
-        weight = line_qty if qty_is_weight else (meta.get("weight") if whole_lot else None)
+    # A weight and its unit are one measurement: one the line records with its unit is
+    # kept as recorded; only a line with no unit of its own takes one from what it weighs.
+    weight, weight_unit = line.get("weight"), line.get("weight_unit")
+    if weight is not None and weight_unit:
+        return pieces, weight, weight_unit, qty_is_pieces, qty_is_weight
     if qty_is_weight:
-        # A weight-sold line's weight is its quantity, so its unit IS the line's unit.
+        # A weight-sold line weighs its quantity, so its unit IS the line's unit.
+        weight = line_qty if weight is None else weight
         weight_unit = (line.get("unit") or line.get("sell_by") or meta.get("sell_by")
-                       or line.get("weight_unit") or meta.get("weight_unit") or "")
+                       or weight_unit or meta.get("weight_unit") or "")
+    elif weight is None:
+        # The whole lot's weight comes with the lot's unit.
+        weight, weight_unit = (meta.get("weight"), meta.get("weight_unit") or "") if whole_lot else (None, weight_unit or "")
     else:
-        weight_unit = line.get("weight_unit") or meta.get("weight_unit") or ""
+        weight_unit = meta.get("weight_unit") or ""
     return pieces, weight, weight_unit, qty_is_pieces, qty_is_weight
 
 
