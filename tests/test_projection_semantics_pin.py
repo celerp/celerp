@@ -20,7 +20,7 @@ from pathlib import Path
 from celerp.modules.loader import read_manifest
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 
-ROOT = Path(__file__).resolve().parent.parent
+from shipped_sources import CORE_ROOT, MODULE_ROOT, REPO as ROOT, shipped_sources
 
 PINNED_SEMANTICS = 4
 PINNED = {
@@ -42,12 +42,17 @@ PINNED = {
 
 
 def _handler_files() -> list[Path]:
-    """The kernel projection package and the file of every bundled projection handler."""
-    files = set((ROOT / "celerp" / "projections").rglob("*.py"))
-    for pkg in (ROOT / "default_modules").iterdir():
+    """The kernel projection package and the file of every bundled projection handler, all
+    read from shipped_sources: a handler file outside it is refused, never left unpinned."""
+    shipped = dict(shipped_sources())
+    files = {path for rel, path in shipped.items() if rel.startswith(f"{CORE_ROOT}/projections/")}
+    packages = {ROOT / MODULE_ROOT / rel.split("/")[1] for rel in shipped if rel.startswith(f"{MODULE_ROOT}/")}
+    for pkg in sorted(packages):
         for contrib in (read_manifest(pkg).get("slots") or {}).get("projection_handler") or []:
             module = Path(*contrib["handler"].split(":")[0].split(".")).with_suffix(".py")
-            files.add(pkg / module if (pkg / module).exists() else ROOT / module)
+            path = pkg / module if (pkg / module).exists() else ROOT / module
+            assert path.relative_to(ROOT).as_posix() in shipped, f"{pkg.name}: {path} is not shipped source"
+            files.add(path)
     return sorted(files)
 
 
