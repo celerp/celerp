@@ -199,3 +199,23 @@ async def test_confirmed_extra_goods_stay_confirmed_through_the_value_prompt(cli
     got = (await _state(session, auth, cn))["return_received_items"]
     assert sorted((i["sku"], i["quantity"]) for i in got) == sorted([(sku, 2), (sku, 1), (new, 2)]), got
     await assert_settled(client, session, auth)
+
+
+async def test_a_return_booked_below_its_sales_cost_names_the_difference(monkeypatch):
+    """return_excess value is signed: a receipt booked below the cost its sales relieved names
+    the shortfall, as one booked above names the surplus; a note matching its sales names none."""
+    from celerp.modules import loader
+    from fasthtml.common import to_xml
+    from ui.routes import documents
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+    doc = {"entity_id": "doc:CN-1", "doc_type": "credit_note", "status": "final", "line_items": [],
+           "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 1}]}
+    below = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "-15.00"}]}))
+    assert "15.00 was booked for A below the cost its sales relieved" in below and "-15" not in below, below
+    above = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "15.00"}]}))
+    assert "booked for A above the cost" in above and "below the cost" not in above
+    none = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "1", "value": "0.00"}]}))
+    assert "came back beyond" in none and "the cost its sales relieved" not in none

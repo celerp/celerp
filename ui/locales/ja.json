@@ -9376,5 +9376,6 @@
   "table.not_applicable_hint": "この品目のカテゴリーはこの属性を使いません。ダブルクリックで理由を表示します。",
   "landed.err_clearing_overdrawn": "この入荷では {kind} から {amount} を振り替えることになりますが、請求書の費用はそこに {left} しか残っていません。この請求書ですでに入荷した数量を確認してください。",
   "documents.return_excess_units": "{sku} が販売数量を超えて {units} 返品されました。帳簿には記録どおりに残ります。",
-  "documents.return_excess_value": "{sku} について、販売で計上された原価を {value} 上回って記帳されました。帳簿には記録どおりに残ります。"
+  "documents.return_excess_value": "{sku} について、販売で計上された原価を {value} 上回って記帳されました。帳簿には記録どおりに残ります。",
+  "documents.return_excess_value_below": "{sku} について、販売で計上された原価を {value} 下回って記帳されました。帳簿には記録どおりに残ります。"
 }

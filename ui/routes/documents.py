@@ -1565,10 +1565,17 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
                   *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
                for r in received], cls="receive-return__got")
-    # What a release let this note take back past what was sold, kept as booked (API return_excess).
-    excess = [P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]) if key == "units"
-                else t("documents.return_excess_value", value=fmt_money(x["value"]), sku=x["sku"]), cls="text-muted")
-              for x in doc.get("return_excess") or [] for key in ("units", "value") if to_decimal(x[key]) > 0]
+    # What a release let this note take back past what was sold, and what its receipts booked
+    # above or below the cost its sales relieved, kept as booked (API return_excess, value signed;
+    # its value only for a role shown costs).
+    def excess_line(x: dict, key: str) -> P:
+        if key == "units":
+            return P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]), cls="text-muted")
+        value = to_decimal(x["value"])
+        return P(t("documents.return_excess_value" if value > 0 else "documents.return_excess_value_below",
+                   value=fmt_money(abs(value)), sku=x["sku"]), cls="text-muted")
+    excess = [excess_line(x, key) for x in doc.get("return_excess") or []
+              for key in ("units", "value") if key in x and to_decimal(x[key]) != 0]
     undo_form = Form(
         Button(t("btn.revert_return_stock"), cls="btn btn--secondary btn--sm", title=t("documents.revert_return_tooltip")),
         hx_delete=f"/docs/{entity_id}/receive-return",

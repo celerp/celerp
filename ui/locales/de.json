@@ -9376,5 +9376,6 @@
   "table.not_applicable_hint": "Die Kategorie dieses Artikels verwendet dieses Attribut nicht. Doppelklicken Sie, um den Grund zu sehen.",
   "landed.err_clearing_overdrawn": "Dieser Wareneingang würde {amount} aus {kind} umbuchen, dort sind aber nur noch {left} der Rechnungskosten übrig. Prüfen Sie die bereits erhaltenen Mengen dieser Rechnung.",
   "documents.return_excess_units": "{units} von {sku} kamen über die verkaufte Menge hinaus zurück. Die Bücher behalten es so, wie es erfasst wurde.",
-  "documents.return_excess_value": "Für {sku} wurden {value} über den Kosten gebucht, die seine Verkäufe ausgebucht haben. Die Bücher behalten es so, wie es erfasst wurde."
+  "documents.return_excess_value": "Für {sku} wurden {value} über den Kosten gebucht, die seine Verkäufe ausgebucht haben. Die Bücher behalten es so, wie es erfasst wurde.",
+  "documents.return_excess_value_below": "Für {sku} wurden {value} unter den Kosten gebucht, die seine Verkäufe ausgebucht haben. Die Bücher behalten es so, wie es erfasst wurde."
 }
