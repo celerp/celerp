@@ -210,6 +210,14 @@ def test_allowances_and_charges_survive_both_writers():
     assert cii.read(cii.write(model)) == model and ubl_io.read(ubl_io.write(model)) == model
 
 
+def test_cii_reader_refuses_a_ubl_file():
+    from celerp.exchange import cii
+    from celerp.exchange.en16931 import Unreadable
+
+    with pytest.raises(Unreadable, match="not a CII"):
+        cii.read(ubl())
+
+
 def test_cii_with_a_blank_required_term_is_refused_naming_it():
     from celerp.exchange import cii
     from celerp.exchange import ubl as ubl_io
