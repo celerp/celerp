@@ -54,7 +54,7 @@ from ui.config import (
 )
 from ui.i18n import doc_type_label, get_lang, refusal_text, role_label, t
 from ui.routes.account import account_panel
-from ui.security import company_owner, upload_sender
+from ui.security import company_owner, hx_redirect, upload_sender
 from ui.routes.auth import auth_header, finish_sign_in
 from ui.routes.setup import browser_timezone_field, company_choice_script, setup_timezone
 from ui.streaming import ClosingStreamingResponse
@@ -398,14 +398,16 @@ def _setup_code_page(request: Request, page: str, error: str | None = None) -> R
 async def setup_code_step(request: Request, page: str, *, check: bool = False) -> Response | None:
     """None when the first-run page *page* may go on: the install asks for no setup code, or
     the browser holds one; else the step asking for it. With *check*, run before an upload's
-    body is read, the API checks the code held (a wrong one is dropped and asked again)."""
+    body is read, the API checks the code held (a wrong one is dropped and asked again); an
+    in-page check (HTMX) goes to *page*, which asks for the code."""
     code = setup_code(request)
     if not check:
         return None if code or not await api.setup_code_required() else _setup_code_page(request, page)
     try:
         await api.check_setup_code(code)
     except APIError as e:
-        resp = _setup_code_page(request, page, refusal_text(e.detail))
+        resp = (hx_redirect(page) if request.headers.get("hx-request")
+                else _setup_code_page(request, page, refusal_text(e.detail)))
         if e.status == 403:
             resp.delete_cookie(SETUP_CODE_COOKIE, path=_SETUP_PAGES, domain=cookie_domain(request))
         return resp
@@ -1922,7 +1924,10 @@ def _register_wizard(app, mode: WizardMode) -> None:
     for method, suffix, handler in steps:
         getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "migrate"))
     sender = bind(gate, mode, "migrate")
-    upload_sender(f"{mode.base}/scan", setup_code_first(sender, mode.base) if mode.bootstrap else sender)
+    for suffix in ("/scan", "/check"):
+        upload_sender(f"{mode.base}{suffix}", setup_code_first(sender, mode.base) if mode.bootstrap else sender)
+    if mode is COMPANY:
+        upload_sender(f"{mode.base}/several", sender)
 
 
 def bind(handler, mode: WizardMode, prefix: str):

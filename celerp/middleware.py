@@ -72,11 +72,16 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 #
 # A whole-installation restore takes no cap: it is the installation's own archive (DB +
 # files), inherently large, open to the installation owner or, before anyone is set up,
-# to the holder of the setup code. The migration scan uploads stream to disk under their
-# own per-file and total caps.
+# to the holder of the setup code. The migration uploads (a scan or an export-set check in
+# every wizard, and the several-companies upload) stream to disk under the scan store's own
+# per-file and total caps. A login with no company signs its upload with the email and
+# password in the form itself, so its wizard pages cannot check the caller before the body
+# and take the one limit (its API route reads them from the request's own header first).
 _UNCAPPED = (
     "/backup/import", "/backup/import-bootstrap", "/migrations/bootstrap/scan", "/migrations/scan",
+    "/migrations/start-company/scan", "/migrations/several",
     "/setup/import-backup", "/setup/migrate/scan", "/setup/new-company/migrate/scan",
+    "/setup/migrate/check", "/setup/new-company/migrate/check", "/setup/new-company/migrate/several",
 )
 # A bulk attachment archive is taken up to the total its files may unpack to.
 _BULK_ARCHIVE = ("/items/files/bulk", "/items/attachments/bulk", "/settings/bulk-attach")

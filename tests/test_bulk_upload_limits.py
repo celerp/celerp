@@ -231,18 +231,103 @@ async def test_the_ui_refuses_an_oversized_upload_before_reading_it():
     assert "too large" in r.headers["hx-trigger"]
 
 
-def test_ui_forwarding_paths_take_the_limit_of_the_api_path_they_feed():
-    """A UI page that hands its upload to an API path the cap exempts or raises gets that
-    same limit, so the UI never refuses what the API accepts."""
+def _route_function(fn):
+    """The function a route runs: FastHTML wraps each page in a closure (``_endp``) and the
+    migration wizards bind one handler per mode (``bind``)."""
+    for name in ("f", "handler"):
+        cells = dict(zip(fn.__code__.co_freevars, fn.__closure__ or ()))
+        if name in cells and callable(cells[name].cell_contents):
+            fn = cells[name].cell_contents
+    return fn
+
+
+def _forwarded_paths(api_fn) -> set[str]:
+    """The API paths an ``ui.api_client`` function posts a file to, as request paths: the
+    literal ones and those its path helper (``_migration_path``, ``_backup_path``) builds for
+    a session and for each first-run group."""
+    import inspect
+    import re
+    from ui import api_client
+    src = inspect.getsource(api_fn)
+    if "files=" not in src:
+        return set()
+    paths = {re.sub(r"\{([^}]+)\}", lambda m: str(getattr(api_client, m[1], "x")), p)
+             for p in re.findall(r'\.(?:post|request)\(\s*(?:\w+,\s*)?f?"(/[^"]*)"', src)}
+    for helper, step in re.findall(r"\b(_\w+_path)\(\s*\w+,\s*\"([^\"]+)\"", src):
+        build = getattr(api_client, helper)
+        groups = ("bootstrap", "start-company") if "group" in inspect.signature(build).parameters else (None,)
+        for token in ("t", None):
+            for group in groups:
+                paths.add(build(token, step, *(() if group is None else (group,))))
+    return paths
+
+
+def test_every_upload_route_is_in_the_one_upload_policy():
+    """celerp.middleware.body_limit is the one registry of upload routes and their limits,
+    read by the API and the UI. Every API route that streams its upload to disk under the
+    scan store's own caps (``_upload_parts``) is uncapped there, and every UI page that hands
+    a file to an API path takes that path's limit (the UI never refuses what the API takes)
+    and names the check it runs before it reads the upload. The one exception: a login with
+    no company signs its migration upload with the email and password in the form, so its
+    pages cannot check the caller before the body and take the one limit."""
+    import inspect
+    import re
+    from celerp.ai.tools import _api_routes
+    from celerp.main import app as api_app
+    from celerp.middleware import body_limit, over_the_one_limit
+    from ui import api_client
+    from ui.app import app as ui_app
+    from ui.routes.migrations import START_COMPANY
+    from ui.security import upload_sender_of
+
+    def sample(path):
+        return re.sub(r"\{[^}]+\}", "x", path)
+
+    def takes_less(a, b):  # whether limit *a* refuses a body limit *b* takes
+        return a is not None and (b is None or a < b)
+
+    streams = [sample(path) for path, methods, r in _api_routes(api_app)
+               if "POST" in methods and "_upload_parts(" in inspect.getsource(_route_function(r.endpoint))]
+    assert len(streams) >= 4, streams
+    assert [p for p in streams if body_limit(p) is not None] == []
+
+    forwarders, outside = 0, []
+    for r in ui_app.routes:
+        if "POST" not in (getattr(r, "methods", None) or ()) or not hasattr(r, "endpoint"):
+            continue
+        try:
+            src = inspect.getsource(_route_function(r.endpoint))
+        except (OSError, TypeError):
+            continue
+        fed = set().union(*(_forwarded_paths(getattr(api_client, name))
+                            for name in set(re.findall(r"\bapi\.(\w+)\(", src))
+                            if inspect.isfunction(getattr(api_client, name, None))))
+        if not fed:
+            continue
+        forwarders += 1
+        page, limits = sample(r.path), [body_limit(p) for p in fed]
+        widest = None if None in limits else max(limits)
+        if r.path.startswith(START_COMPANY.base + "/"):
+            wrong = over_the_one_limit(page)
+        else:
+            wrong = takes_less(body_limit(page), widest) or (over_the_one_limit(page) and upload_sender_of(page) is None)
+        if wrong:
+            outside.append((r.path, sorted(fed)))
+    assert forwarders >= 10, forwarders
+    assert outside == [], "\n".join(map(str, outside))
+
+
+def test_adding_collected_migration_files_uploads_no_body():
+    """Adding the files a client already sent to a migration request moves no upload: the
+    page posts no file, so it takes the one limit and needs no entry in the upload policy."""
+    import inspect
     from celerp.middleware import MAX_BODY_BYTES, body_limit
-    from celerp.services.company_backup import MAX_UPLOAD_BYTES
-    for path in ("/setup/import-backup", "/setup/migrate/scan",
-                 "/setup/new-company/migrate/scan", "/backup/import"):
-        assert body_limit(path) is None, path
-    for base in ("/settings/restore-backup", "/setup/restore-backup", "/setup/new-company/restore-backup",
-                 "/setup/start-company/restore-backup"):
-        assert body_limit(f"{base}/read") == MAX_UPLOAD_BYTES + 256 * 1024, base
-    assert body_limit("/settings/logo") == MAX_BODY_BYTES
+    from ui import api_client
+    from ui.routes.migrations import _add_request_files
+    assert body_limit("/setup/new-company/migrate/requests/x/add") == MAX_BODY_BYTES
+    assert body_limit("/migrations/export-requests/x/add") == MAX_BODY_BYTES
+    assert "request.form(" not in inspect.getsource(_add_request_files)
+    assert _forwarded_paths(api_client.migration_add_export_request) == set()
 
 
 @pytest.mark.asyncio
@@ -485,7 +570,7 @@ async def test_a_permitted_upload_is_read_even_when_its_access_token_has_expired
 
 # ── Before anyone is set up, the setup code comes before any upload ───────────
 
-_FIRST_RUN_UPLOADS = ("/setup/import-backup", "/setup/restore-backup/read", "/setup/migrate/scan")
+_FIRST_RUN_UPLOADS = ("/setup/import-backup", "/setup/restore-backup/read", "/setup/migrate/scan", "/setup/migrate/check")
 
 
 def _bridged_to(api_app):
@@ -541,9 +626,13 @@ async def test_a_first_run_upload_with_the_setup_code_passes_its_sender_check(cl
     from ui.security import upload_sender_of
     monkeypatch.setattr(bootstrap, "setup_code_hash", lambda: hashlib.sha256(b"right-code").hexdigest())
 
-    def caller(code):
+    def caller(code, *extra):
         return Request({"type": "http", "method": "POST", "path": path, "query_string": b"",
-                        "headers": [(b"cookie", f"{SETUP_CODE_COOKIE}={code}".encode())]})
+                        "headers": [(b"cookie", f"{SETUP_CODE_COOKIE}={code}".encode()), *extra]})
     with patch("ui.api_client._local_client", _bridged_to(api_app)):
         assert await upload_sender_of(path)(caller("right-code")) is None
         assert await upload_sender_of(path)(caller("wrong-code")) is not None
+        # an in-page upload (the export-set check) is sent to the step asking for the code,
+        # never given a whole page to swap into the panel that asked
+        in_page = await upload_sender_of(path)(caller("wrong-code", (b"hx-request", b"true")))
+        assert in_page.headers.get("HX-Redirect", "").startswith("/setup"), in_page.headers
