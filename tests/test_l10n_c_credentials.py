@@ -197,6 +197,20 @@ async def test_credential_change_for_a_company_that_is_gone_is_refused(session):
     assert (exc.value.status_code, exc.value.detail) == (404, t("error.company_unavailable"))
 
 
+def test_credential_label_is_trimmed_and_a_blank_one_refused():
+    """A credential label is stored without its surrounding spaces; one of only spaces is refused
+    when a label is required and means no change when it is optional."""
+    from fastapi import HTTPException
+
+    from celerp.routers.tax_compliance import _label
+
+    assert _label("  Main key  ") == "Main key"
+    assert _label("   ", required=False) is None
+    with pytest.raises(HTTPException) as exc:
+        _label("   ")
+    assert exc.value.status_code == 422
+
+
 async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir):
     """A credential's ciphertext copied onto another row of the same company does not decrypt
     there: that row reads "Re-enter this credential", and an operation asking for it inside its
