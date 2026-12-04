@@ -128,18 +128,27 @@ def upload_sender(path: str, check: Callable[[Request], Awaitable[Response | Non
     UPLOAD_SENDERS.append((compile_path(path)[0], check))
 
 
-def attachment_sender(path: str, permission: str | None = None) -> None:
+def attachment_sender(path: str, permission: str | None = None,
+                      record: Callable[[Request, dict], Awaitable[Response | None]] | None = None) -> None:
     """Name the check of the page at *path* that hands one attached file to the API
     (celerp.middleware._ATTACHMENT_ROUTES): a signed-in caller whose role holds *permission*,
-    or any member of the company when the API route takes every role."""
+    or any member of the company when the API route takes every role. A route that admits
+    only some members per record (a custodian to their own asset) names *record*: given the
+    request and the path's parameters, it answers the page's refusal for a caller the record
+    does not admit, or None."""
+    pattern = compile_path(path)[0]
+
     async def check(request: Request) -> Response | None:
         from ui.components.files import files_session_expired
         from ui.routes.settings import _check_permission
-        if not get_token(request):
+        token = get_token(request)
+        if not token:
             return files_session_expired()
         refused = await _check_permission(request, permission)
         if refused is not None and refused.headers.get("location") == "/login":
             return files_session_expired()  # an expired session: the files section's own sign-in notice
+        if refused is None and record is not None:
+            return await record(request, pattern.match(request.url.path).groupdict())
         return refused
     upload_sender(path, check)
 

@@ -125,6 +125,9 @@ async def report_problem(asset_id: str, request: Request,
     person is told, or the whole company when no one is responsible."""
     from celerp.notifications.service import create_keyed
 
+    # Only the custodian sends a body: custody is checked before the form is read, and again
+    # under the asset's lock before anything is committed.
+    await held(session, company_id, user.id, asset_id)
     async with uploaded_form(request, "photo", required=False) as form:
         text, photo = form_fields(form, ProblemForm).text.strip(), form.get("photo")
         if not text:

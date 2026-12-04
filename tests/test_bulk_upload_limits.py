@@ -307,19 +307,22 @@ def _over_the_one_limit(app) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_read(client):
-    """Every route, API or UI, that takes more than the one body limit answers a caller
-    who has not signed in, or signs in with a made-up session, before it asks for a byte
-    of the body (``Expect: 100-continue``: the server asks only when the app reads)."""
+async def test_every_upload_route_checks_its_caller_before_it_reads_the_body(client, session):
+    """One ingress order for every upload: each route, API or UI, that takes more than the one
+    body limit (celerp.middleware.body_limit, the upload policy) authorizes its caller before
+    it asks for a byte of the body (``Expect: 100-continue``: the server asks only when the app
+    reads). The callers: none, a made-up session, and a signed-in member with the least role
+    acting on a record that is not theirs (every path id is one no record has), so each route
+    must refuse; a route that reads first and checks after shows up as a pulled chunk."""
     from unittest.mock import patch
     from httpx import ASGITransport, AsyncClient
     from celerp.main import app as api_app
     from celerp.middleware import MAX_BODY_BYTES
-    from test_helpers import authed_cookies
+    from test_helpers import authed_cookies, invite_user, register_admin
     from ui.app import app as ui_app
     from ui.routes.company_backup import TICKET_COOKIE, UPLOAD_COOKIE
-    await client.post("/auth/register", json={"company_name": "SetUpCo", "email": "s@test.example",
-                                              "name": "Owner", "password": "pwvalid1"})
+    owner = await register_admin(client)
+    viewer = await invite_user(client, session, {"Authorization": f"Bearer {owner}"}, "viewer@perm.example", "viewer")
 
     def _bridged(tok=None, *, timeout=10.0, follow_redirects=True, bulk=False, headers=None):
         merged = {**(headers or {}), **({"Authorization": f"Bearer {tok}"} if tok is not None else {})}
@@ -327,8 +330,10 @@ async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_re
                            headers=merged, timeout=timeout, follow_redirects=follow_redirects)
 
     made_up = authed_cookies("owner")["celerp_token"]
-    callers = {api_app: ({}, {"authorization": f"Bearer {made_up}", "x-upload-ticket": made_up}),
-               ui_app: ({}, {"cookie": f"celerp_token={made_up}; {UPLOAD_COOKIE}={made_up}; {TICKET_COOKIE}={made_up}"})}
+    callers = {api_app: ({}, {"authorization": f"Bearer {made_up}", "x-upload-ticket": made_up},
+                         {"authorization": f"Bearer {viewer}"}),
+               ui_app: ({}, {"cookie": f"celerp_token={made_up}; {UPLOAD_COOKIE}={made_up}; {TICKET_COOKIE}={made_up}"},
+                        {"cookie": f"celerp_token={viewer}"})}
     read = []
     with patch("ui.api_client._local_client", _bridged):
         for app, headers in callers.items():

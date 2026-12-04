@@ -248,7 +248,18 @@ def setup_physical_routes(app) -> None:
         return await _hx_write(token, "POST", f"/mine/{quote(asset_id, safe=':')}/confirm", {}, "/fixed-assets/mine",
                                t("fixed_assets.toast.mine_confirmed"))
 
-    attachment_sender("/fixed-assets/mine/{asset_id}/problems")
+    async def _custodian(request: Request, params: dict) -> Response | None:
+        """Only the asset's custodian sends a problem report's body: a page opened in another
+        company, then the custody read, answer first."""
+        token = _token(request)
+        try:
+            await _refuse_if_switched(token)
+            await api.fixed_assets_get(token, f"/mine/{quote(params['asset_id'], safe=':')}")
+        except APIError as e:
+            return Response(headers=toast_header(_error_text(e), "error", persist=True))
+        return None
+
+    attachment_sender("/fixed-assets/mine/{asset_id}/problems", record=_custodian)
     @app.post("/fixed-assets/mine/{asset_id}/problems")
     async def mine_problem(request: Request, asset_id: str):
         token = _token(request)
