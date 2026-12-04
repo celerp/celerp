@@ -380,6 +380,40 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
         assert ("0.2.1", [gate.COULD_NOT_COMPARE]) in await evidence()
 
 
+def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):
+    """A stored folder with no readable version lists as an empty version; activating a module
+    with no candidate is refused as not installed; an installed copy that cannot move aside is
+    refused naming it and the candidate stays stored."""
+    import os
+
+    from celerp.modules import importer
+
+    hand = importer.candidates_dir() / "zzhand"
+    hand.mkdir(parents=True)
+    assert importer.candidates() == {"zzhand": ""}
+    shutil.rmtree(hand)
+
+    (module_dir / "zzmod").mkdir()
+    (module_dir / "zzmod" / "__init__.py").write_text("")
+    with pytest.raises(importer.ModuleImportError) as refused:
+        importer._activate("zzmod")
+    assert refused.value.args[0] == importer.t("module_import.not_installed", name="zzmod")
+
+    (importer.candidates_dir() / "zzmod").mkdir()
+    real = os.replace
+
+    def stuck(src, dst):
+        if str(src) == str(module_dir / "zzmod"):
+            raise OSError("busy")
+        real(src, dst)
+
+    monkeypatch.setattr(importer.os, "replace", stuck)
+    with pytest.raises(importer.ModuleImportError) as refused:
+        importer._activate("zzmod")
+    assert f"{module_dir / 'zzmod'}: busy" in refused.value.args[0]
+    assert (importer.candidates_dir() / "zzmod").is_dir() and (module_dir / "zzmod" / "__init__.py").exists()
+
+
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
     """[S1] [X11] A changed fixture digest at start refuses governed issue with S1's next step;
     ungoverned issue continues. A fixtures handler that raises is listed as could not compare."""
