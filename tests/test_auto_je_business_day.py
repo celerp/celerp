@@ -58,9 +58,10 @@ async def _return_received(session, client, auth, instant) -> str:
 
 
 async def _return_undone(session, client, auth, instant) -> str:
+    await _return_received(session, client, auth, instant)
     await auto_je.create_for_return_undone(
         session, company_id=auth["company_id"], user_id=auth["user_id"], cn_id="doc:cn1",
-        lot_costs={auth["lot"]: 10.0}, found_costs={}, unique_suffix="u1", undone_at=instant.isoformat(),
+        receipt_keys=["r1"], lot_ids=[auth["lot"]], unique_suffix="u1", undone_at=instant.isoformat(),
     )
     return "je:auto:doc:cn1:return:undo:u1"
 

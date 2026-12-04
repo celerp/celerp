@@ -13504,7 +13504,8 @@ async def undo_receive_return(
 ) -> dict:
     """Undo a receive-return on a credit note.
 
-    Deletes all inventory items created by the return and reverses the COGS JE.
+    Archives every lot the standing receipts created and posts back every line those
+    receipts and later postings on their lots booked (auto_je.create_for_return_undone).
     Clears return_received_items on the CN projection.
     """
     from celerp.services import auto_je
@@ -13522,13 +13523,6 @@ async def undo_receive_return(
     # Pre-flight: every returned item is still as the return left it before archiving.
     # If an item was re-sold, split or already archived, we cannot silently remove it.
     item_rows = {eid: r.state for eid, r in (await lock_projections(session, company_id, item_ids)).items()}
-    # Each lot leaves the books at what it carries now, which is what it was returned at
-    # unless its cost changed since (consigned goods bought on a vendor bill).
-    # Goods no sale sent out came in as a stock gain and go back off it.
-    no_sale = {r["item_id"] for r in received_items if r.get("no_sale")}
-    costs = {iid: auto_je.lot_cost_of_sale(item_rows[iid]) for iid in item_ids if iid in item_rows}
-    lot_costs = {iid: c for iid, c in costs.items() if iid not in no_sale}
-    found_costs = {iid: c for iid, c in costs.items() if iid in no_sale and not is_consigned(item_rows[iid])}
     if item_ids:
         came_in = {r["item_id"]: float(r.get("quantity") or 0) for r in received_items if r.get("item_id")}
         blocked = [why for iid in item_ids
@@ -13536,6 +13530,8 @@ async def undo_receive_return(
         if blocked:
             raise _undo_blocked("docs.undo_return_blocked", "The return cannot be undone", blocked)
 
+    # Read before the undo event below closes them.
+    receipt_keys = await _return_receipts_standing(session, company_id, entity_id)
     # Unique suffix ensures each undo gets its own JE - prevents idempotency collision on repeated attempts
     undo_suffix = str(uuid.uuid4())
 
@@ -13576,14 +13572,32 @@ async def undo_receive_return(
         company_id=company_id,
         user_id=user.id,
         cn_id=entity_id,
-        lot_costs=lot_costs,
-        found_costs=found_costs,
+        receipt_keys=receipt_keys,
+        lot_ids=item_ids,
         unique_suffix=undo_suffix,
         undone_at=now,
     )
 
     await session.commit()
     return {"undone": True, "item_ids": item_ids}
+
+
+async def _return_receipts_standing(session: AsyncSession, company_id, entity_id: str) -> list[str]:
+    """The keys of the credit note's receipts of returned goods since its last undo: the
+    receipts an undo takes back, each keying its own entry."""
+    from celerp.models.ledger import LedgerEntry
+
+    last_undo = (await session.execute(
+        select(_func.max(LedgerEntry.id)).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.return_undone")
+    )).scalar_one_or_none() or 0
+    return list((await session.execute(
+        select(LedgerEntry.idempotency_key).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.return_received", LedgerEntry.id > last_undo)
+        .order_by(LedgerEntry.id)
+    )).scalars().all())
 
 
 async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: str) -> bool:

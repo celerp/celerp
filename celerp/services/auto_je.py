@@ -88,6 +88,12 @@ def _line(code: str, role, debit=0.0, credit=0.0) -> dict:
     return {"account": code, "account_roles": [str(role)], "debit": debit, "credit": credit}
 
 
+def swapped(line: dict) -> dict:
+    """``line`` posted back: its debit and credit exchanged, everything else (account, roles,
+    fund, party) kept, so the pair nets to nothing on every key."""
+    return {**line, "debit": line.get("credit") or 0, "credit": line.get("debit") or 0}
+
+
 def _origin_line(settings: dict, code: str, role, debit=0.0, credit=0.0) -> dict:
     """A line continuing a balance on the account it was recognized on. The role rides
     along when that account has served it; an account recorded before the company had
@@ -3142,7 +3148,7 @@ async def reverse_imported_carriage(session, *, company_id, user_id, doc_id: str
         idem_posted=je_idempotency_key(doc_id, f"{_IMPORTED_REVERSAL}:{n}", "p"),
         memo=f"Reversed: {doc_id} as held in the opening balances",
         ts=await entry_day(session, company_id),
-        entries=[{**e, "debit": e["credit"], "credit": e["debit"]} for e in carriage],
+        entries=[swapped(e) for e in carriage],
         metadata_={"trigger": trigger, "doc_id": doc_id, **(metadata_ or {})},
     )
 
@@ -5322,6 +5328,12 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
     )
 
 
+def _return_je_id(cn_id: str, suffix: str) -> str:
+    """The entry of a credit note's receipt of returned goods (suffix: the receipt's key) or of
+    its undo (suffix: undo:{key})."""
+    return f"je:auto:{cn_id}:return:{suffix}"
+
+
 async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec],
                                      found_costs: dict[str, _Dec], je_suffix: str, received_at: str) -> None:
     """Reversing COGS JE when goods are returned via credit note: Debit Inventory / Credit COGS.
@@ -5342,7 +5354,7 @@ async def create_for_return_received(session, *, company_id, user_id, cn_id: str
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{cn_id}:return:{je_suffix}", record_id=cn_id,
+        je_id=_return_je_id(cn_id, je_suffix), record_id=cn_id,
         idem_create=je_idempotency_key(cn_id, f"return:{je_suffix}", "c"),
         idem_posted=je_idempotency_key(cn_id, f"return:{je_suffix}", "p"),
         memo=f"Auto JE for {cn_id} return received (COGS reversal)",
@@ -5383,32 +5395,43 @@ async def create_for_consigned_return_bought(
     )
 
 
-async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec],
-                                   found_costs: dict[str, _Dec], unique_suffix: str, undone_at: str) -> None:
-    """Reverse the COGS reversal JE when a receive-return is undone: Debit COGS / Credit Inventory.
+async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, receipt_keys: list[str],
+                                   lot_ids: list[str], unique_suffix: str, undone_at: str) -> None:
+    """Undo of a credit note's receipts: post every line they booked back, swapped.
 
-    lot_costs is each returned lot's cost, taken off the inventory account that lot is valued in;
-    found_costs, the lots no sale sent out, go back off inventory onto stock gains.
+    Reversed are the entries that stand now for each receipt's own (je:auto:{cn}:return:{key},
+    followed through live_entries to a void's restored copy) and every later posting on the
+    lots those receipts wrote: a value change or cost restatement keyed on the lot, and the
+    bill that bought consigned goods back (consigned-return). The books return to what they
+    were before the receipts, whatever the lots carry today.
 
     unique_suffix must be unique per call (e.g. a UUID) so repeated undo attempts each get their own JE.
     undone_at is when the undo was recorded; the entry is dated its business day.
     """
-    entries = [*await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
-               *await stock_gain_lines(session, company_id, await lots_by_account(session, company_id, found_costs),
-                                       gain=False)]
+    own = [je for je in (await live_entries(
+        session, company_id, [_return_je_id(cn_id, k) for k in receipt_keys])).values() if je]
+    later = [cond for lot in lot_ids for cond in (
+        Projection.entity_id.startswith(f"je:auto:{lot}:", autoescape=True),
+        Projection.entity_id.endswith(f":consigned-return:{lot}", autoescape=True))]
+    rows = (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+        or_(Projection.entity_id.in_(own), *later),
+        Projection.state["status"].as_string() == "posted",
+    ).order_by(Projection.entity_id))).scalars().all() if own or later else []
+    entries = [swapped(e) for row in rows for e in row.state.get("entries") or []]
     if not entries:
         return
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{cn_id}:return:undo:{unique_suffix}", record_id=cn_id,
+        je_id=_return_je_id(cn_id, f"undo:{unique_suffix}"), record_id=cn_id,
         idem_create=je_idempotency_key(cn_id, f"return.undo.{unique_suffix}", "c"),
         idem_posted=je_idempotency_key(cn_id, f"return.undo.{unique_suffix}", "p"),
-        memo=f"Auto JE for {cn_id} return undone (COGS re-reversal)",
+        memo=f"Auto JE for {cn_id} return undone (receipt postings reversed)",
         ts=await entry_day(session, company_id, undone_at),
         entries=entries,
-        metadata_={"trigger": "doc.return_undone", "cn_id": cn_id},
+        metadata_={"trigger": "doc.return_undone", "cn_id": cn_id, "reverses": [row.entity_id for row in rows]},
     )
 
 

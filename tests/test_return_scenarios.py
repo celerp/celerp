@@ -18,7 +18,7 @@ from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _set_cost, _state
 from test_credit_and_return_bounds import _cn, _no_sale, _refused, _return
 from test_invoice_unshipped_books import _lot
-from test_lot_value_boundary import GAIN, _role
+from test_lot_value_boundary import GAIN, SHRINKAGE, _role
 from test_money_stock_and_contact_invariants import _account_net
 
 pytestmark = pytest.mark.asyncio
@@ -287,6 +287,43 @@ async def test_row17_a_return_with_units_past_the_sale_survives_undo_rebuild_and
         assert not (await _states(s, copy))[cn_c].get("return_received_items")
         await assert_settled(real_client, s, auth_c)
         await _replays(s, copy)
+
+
+async def _ledger(session, auth, codes: set[str]) -> dict[str, float]:
+    """Every account a return and an undo touch: the lots' own, consignor payable, cost of
+    sales, stock gains and shrinkage."""
+    roles = [await _role(session, auth, r) for r in ("cogs", GAIN, SHRINKAGE)]
+    return await _books(session, auth, PAYABLE, *roles, *sorted(codes))
+
+
+async def test_an_undo_takes_back_what_the_receipt_booked_after_the_returned_lots_cost_changed(
+        client, session, auth):
+    """A return comes in, the returned lots' cost is corrected, then the receipt is undone: the
+    books are what they were before the receipt, for a sold owned unit, a unit past the sale
+    and consigned units, with no value left on any account the lots carried."""
+    sku = f"RU-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 1, 30.0)
+    _consignment, clot = await _consign(client, session, auth)
+    cdoc = await _sell(client, session, auth, clot)
+    csku = (await _state(session, auth, clot))["sku"]
+    memos = [(await _memo(client, auth, inv, [(sku, 1, 40.0)]), sku, 2, None),
+             (await _memo(client, auth, cdoc, [(csku, 2, 40.0)]), csku, 2, clot)]
+    codes = {PURCHASED, *filter(None, [(await _state(session, auth, lot)).get("inventory_account_code")])}
+    before = await _ledger(session, auth, codes)
+    for cn, item_sku, qty, named in memos:
+        r = await _return(client, auth, cn, item_sku, qty, named)
+        assert r.status_code == 200, r.text
+        for back in r.json()["received_items"]:
+            state = await _state(session, auth, back["item_id"])
+            codes.add(state.get("inventory_account_code") or PURCHASED)
+            fix = await _set_cost(client, auth, back["item_id"], state["cost_total"] + 15)
+            assert fix.status_code == 200, fix.text
+    assert await _ledger(session, auth, codes) != before
+    for cn, *_ in memos:
+        u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+        assert u.status_code == 200, u.text
+    assert await _ledger(session, auth, codes) == before
+    await _settled(client, session, auth)
 
 
 async def test_spec2_a_partial_refund_takes_back_the_whole_cost_of_the_goods_returned(client, session, auth):
