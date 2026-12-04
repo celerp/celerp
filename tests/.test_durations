@@ -33457,5 +33457,11 @@
     "tests/test_xero_fetch_lifecycle_oracle.py::test_no_file_is_attached_after_its_fetch_ended_while_it_downloaded[reset by another owner]": 118.60155032016337,
     "tests/test_xero_fetch_lifecycle_oracle.py::test_no_file_is_attached_after_its_fetch_ended_while_it_downloaded[stop then start again]": 118.3726821639575,
     "tests/test_xero_fetch_lifecycle_oracle.py::test_no_file_is_attached_after_its_fetch_ended_while_it_downloaded[stop]": 92.28316177986562,
-    "tests/test_xero_fetch_lifecycle_oracle.py::test_signing_in_to_another_organisation_keeps_the_first_until_the_second_is_written": 82.25352687109262
+    "tests/test_xero_fetch_lifecycle_oracle.py::test_signing_in_to_another_organisation_keeps_the_first_until_the_second_is_written": 82.25352687109262,
+    "tests/test_embedded_pg_manager.py::test_two_starts_taking_over_the_same_ended_setup_lock_never_both_hold_it": 0.11267396993935108,
+    "tests/test_import_xero_snapshot.py::test_a_reset_deletes_the_scan_a_finished_read_assembled": 2.4747691741213202,
+    "tests/test_import_xero_snapshot.py::test_a_reset_rolled_back_leaves_the_read_its_pages": 1.1102402452379465,
+    "tests/test_import_xero_snapshot.py::test_a_xero_read_row_is_deleted_or_stopped_only_through_end_reads": 4.619359624106437,
+    "tests/test_import_xero_snapshot.py::test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored[reset]": 1.1408814589958638,
+    "tests/test_import_xero_snapshot.py::test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored[restore over the company]": 1.164067380828783
 }
