@@ -149,16 +149,22 @@ async def close_at_relay(cloud_id: str | None) -> None:
     await owe_closes([cloud_id])
 
 
-async def owe_closes(cloud_ids: Iterable[str | None]) -> None:
+async def owe_closes(cloud_ids: Iterable[str | None], session: AsyncSession | None = None) -> None:
     """Record each relay fetch whose close is still owed, for the fetch loop and the startup
-    sweep to ask the relay until it confirms. Written and committed on its own connection, so it
-    stands whatever the caller's transaction does and takes no lock the caller holds."""
+    sweep to ask the relay until it confirms. In *session*'s transaction when given, after the
+    deletes that ended those reads, so the close is owed exactly when they commit; a read a
+    rolled-back delete leaves open keeps its access. Without one, written and committed on its
+    own connection, so it stands whatever the caller's transaction does."""
     owed = sorted({cloud_id for cloud_id in cloud_ids if cloud_id})
-    if owed:
-        async with _maker()() as s:
-            await s.execute(pg_insert(MigrationRelayClose).values([{"cloud_id": c} for c in owed])
-                            .on_conflict_do_nothing())
-            await s.commit()
+    if not owed:
+        return
+    insert = pg_insert(MigrationRelayClose).values([{"cloud_id": c} for c in owed]).on_conflict_do_nothing()
+    if session is not None:
+        await session.execute(insert)
+        return
+    async with _maker()() as s:
+        await s.execute(insert)
+        await s.commit()
 
 
 async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> list[str | None]:
@@ -169,14 +175,15 @@ async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> lis
         MigrationAttachmentFetch.started_by_user_id == user_id).returning(MigrationAttachmentFetch.cloud_id))).all())
 
 
-async def company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, str | None]]:
-    """The status and relay fetch of every Xero read *company_id* started: its snapshot reads
-    and its imports' attachment fetches."""
+async def delete_company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[str | None]:
+    """Delete every Xero read *company_id* started, open or ended, whoever started it: its
+    snapshot reads and its imports' attachment fetches; return their relay fetches. The caller
+    holds the company FOR UPDATE, which a start's hold_company waits for, so none is written
+    meanwhile."""
     runs = select(MigrationRun.id).where(MigrationRun.company_id == company_id)
-    return [(status, cloud_id) for status, cloud_id in (await session.execute(
-        select(MigrationAttachmentFetch.status, MigrationAttachmentFetch.cloud_id).where(or_(
-            MigrationAttachmentFetch.started_in_company_id == company_id,
-            MigrationAttachmentFetch.migration_run_id.in_(runs))))).all()]
+    return list((await session.scalars(delete(MigrationAttachmentFetch).where(or_(
+        MigrationAttachmentFetch.started_in_company_id == company_id,
+        MigrationAttachmentFetch.migration_run_id.in_(runs))).returning(MigrationAttachmentFetch.cloud_id))).all())
 
 
 def _require_xero(run: MigrationRun) -> None:

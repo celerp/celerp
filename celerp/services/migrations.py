@@ -1270,10 +1270,14 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "They usually come from an installed module or a direct database change. Nothing was "
                 "deleted. Ask whoever installed that module or changed the database to remove those "
                 "records, then discard again.", table=table))
-    # Every Xero read the company started goes with it (the fetch table's keys delete it) and
-    # its access at the relay is owed a close, asked by the fetch loop until the relay confirms.
-    from celerp.services.migration_xero_attachments import company_fetches, delete_login_fetches, owe_closes  # it imports this module
-    await owe_closes(cloud_id for _, cloud_id in await company_fetches(session, company.id))
+    # Every Xero read the company started goes with it and its access at the relay is owed a
+    # close once the deletes commit, asked by the fetch loop until the relay confirms. The
+    # company is taken FOR UPDATE first, as its delete below would take it: a read being
+    # started holds the company's key until it is written, so it is found here, and a later
+    # start finds the company gone.
+    from celerp.services.migration_xero_attachments import delete_company_fetches, delete_login_fetches, owe_closes  # it imports this module
+    await session.execute(select(Company.id).where(Company.id == company.id).with_for_update())
+    owed = await delete_company_fetches(session, company.id)
     run_ids = list((await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all())
     owner_id = run.created_by_user_id
@@ -1295,12 +1299,13 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
             db_catalog.own_keys(await db_catalog.read(session)))), {"members": [owner_id]})
         if gone.rowcount:
             await kept.commit()
-            await owe_closes(reads)
+            owed += reads
             redirect = "/setup"
         else:
             await kept.rollback()
     elif await first_usable_company_link(session, owner_id) is None:
         redirect = START_COMPANY_PAGE  # the login has no company left
+    await owe_closes(owed, session)
     # A table changed outside Celerp after the first check is reached by the deletes and
     # kept from changing back until the commit, so checking again finds it; the deletes
     # are then rolled back with the refusal.

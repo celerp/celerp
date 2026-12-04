@@ -448,6 +448,36 @@ async def test_discarding_an_import_closes_its_open_xero_access_at_the_relay(rea
     assert relay.fetches[cloud_id]["status"] == "closed"
 
 
+async def test_a_reset_by_another_owner_ends_the_imports_open_xero_fetch(real_engine, real_client, relay,
+                                                                        monkeypatch, tmp_path):
+    """An import's files still being fetched from Xero never hold up resetting its company,
+    even when the person resetting is another owner who cannot reach that fetch: the reset
+    ends it with the company and the running app closes its Xero access at the relay."""
+    from sqlalchemy import update
+    from celerp.models.accounting import UserCompany
+    from celerp.models.company import Company
+    from celerp.models.migration import MigrationAttachmentFetch
+    from celerp.services import migration_xero_attachments as fetching
+    from company_backup_support import owner
+    run, headers, base, bill = await _confirmed_bill(real_engine, real_client, relay, monkeypatch, tmp_path)
+    cloud_id = next(iter(relay.fetches))
+    second = await owner(real_engine, "second@example.com", "Second")
+    async with maker(real_engine)() as s:
+        await s.execute(update(Company).where(Company.id == run.company_id).values(is_migration_staged=False))
+        s.add(UserCompany(user_id=second, company_id=run.company_id, role="owner", is_active=True))
+        name = await s.scalar(select(Company.name).where(Company.id == run.company_id))
+        await s.commit()
+    reset = await real_client.post("/companies/me/reset", json={"company_name": name},
+                                   headers=auth(await token(real_engine, second, run.company_id)))
+    assert reset.status_code == 200, reset.text
+    async with maker(real_engine)() as s:
+        assert await s.scalar(select(MigrationAttachmentFetch.id).where(
+            MigrationAttachmentFetch.migration_run_id == run.id)) is None
+    async with fetching._maker()() as s:
+        await fetching._close_at_relay_again(s)
+    assert relay.fetches[cloud_id]["status"] == "closed"
+
+
 async def test_only_a_xero_migration_fetches_from_xero(real_engine, real_client, relay, monkeypatch, tmp_path):
     from celerp.models.migration import MigrationRun
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)

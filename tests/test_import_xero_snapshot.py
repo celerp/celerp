@@ -861,30 +861,79 @@ async def _company_reads(engine, co) -> list:
             MigrationAttachmentFetch.started_in_company_id == co))).all()
 
 
-@pytest.mark.parametrize("status", ["signing_in", "confirming", "fetching"])
-async def test_a_company_with_an_open_xero_read_is_not_reset_until_the_read_is_stopped(
-        real_engine, real_client, relay, data_dir, status):
-    """A reset never leaves a Xero read the company started: while it is open the reset is
-    refused saying how to stop it, nothing is read or deleted, and once it is stopped the
-    reset removes it and the relay holds no access for the company."""
-    boss, co, headers = await _company_owner(real_engine, "other@example.com")
-    fetch_id = await _at(real_client, relay, headers, status)
-    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
-    refused = await _reset(real_client, headers)
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"]["message_key"] == "company_reset.xero_read_open"
-    assert (await _row(real_engine, fetch_id)).status == status and relay.fetches[cloud_id]["status"] != "closed"
-    assert await count(real_engine, "companies") >= 1
+async def _second_owner(engine, co, email: str = "second@example.com") -> dict:
+    """Another owner of company *co*; their token."""
+    from celerp.models.accounting import UserCompany
+    second = await owner(engine, email, "Second")
+    async with maker(engine)() as s:
+        s.add(UserCompany(user_id=second, company_id=co, role="owner", is_active=True))
+        await s.commit()
+    return auth(await token(engine, second, co))
 
-    stopped = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers,
-                                     json=await _reviewed(real_client, fetch_id, headers))
-    assert stopped.status_code == 200 and stopped.json()["status"] == "stopped", stopped.text
+
+async def _closes_owed(engine) -> list[str]:
+    from celerp.models.migration import MigrationRelayClose
+    async with maker(engine)() as s:
+        return sorted((await s.scalars(select(MigrationRelayClose.cloud_id))).all())
+
+
+@pytest.mark.parametrize("starter", ["self", "another owner"])
+@pytest.mark.parametrize("status", ["signing_in", "confirming", "fetching"])
+async def test_a_reset_ends_every_open_xero_read_of_the_company_and_closes_its_access(
+        real_engine, real_client, relay, data_dir, status, starter):
+    """Resetting a company never waits on a Xero read, whoever started it: the reset ends
+    every open read of the company with it, nothing more is read from Xero, and the running
+    app closes each read's access at the relay."""
+    from celerp.services import migration_xero_attachments as fetching
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    starter_headers = headers if starter == "self" else await _second_owner(real_engine, co)
+    fetch_id = await _at(real_client, relay, starter_headers, status)
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
     reads = len(relay.reads)
-    assert (await _reset(real_client, headers)).status_code == 200
-    await _advance(fetch_id)
+    reset = await _reset(real_client, headers)
+    assert reset.status_code == 200, reset.text
     assert await _company_reads(real_engine, co) == [] and await _row(real_engine, fetch_id) is None
+    await _advance(fetch_id)
+    async with fetching._maker()() as s:
+        await fetching._close_at_relay_again(s)
     assert relay.fetches[cloud_id]["status"] == "closed" and len(relay.reads) == reads
-    assert not _snapshot_files(data_dir)
+    assert await _closes_owed(real_engine) == [] and not _snapshot_files(data_dir)
+
+
+async def test_a_refused_reset_owes_no_close_for_an_open_read(real_engine, real_client, relay, data_dir, monkeypatch):
+    """A reset refused after the reads were looked at (here its online payments could not be
+    closed) leaves the open read as it was: no close is owed for access it still uses."""
+    from celerp.services import payments
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _at(real_client, relay, await _second_owner(real_engine, co), "confirming")
+
+    async def not_closed(_company_id):
+        raise payments.PaymentsNotClosed("unconfirmed")
+    monkeypatch.setattr(payments, "prepare_company_closure", not_closed)
+    refused = await _reset(real_client, headers)
+    assert refused.status_code >= 400, refused.text
+    assert (await _row(real_engine, fetch_id)).status == "confirming"
+    assert await _closes_owed(real_engine) == []
+
+
+async def test_a_restore_replacing_the_company_ends_another_owners_open_read(
+        real_engine, real_client, relay, data_dir):
+    """Restoring a backup over a company deletes it through the same reset: another owner's
+    open read does not refuse it, it ends with the company and its close is owed."""
+    from celerp.models.company import Company
+    from celerp.services import company_backup
+    from celerp.connectors.ownership import lock_connector_maintenance
+    from celerp.services.company_lock import lock_company_for_deletion
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _at(real_client, relay, await _second_owner(real_engine, co), "confirming")
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
+    async with maker(real_engine)() as s:  # the locks the restore holds when it replaces a company
+        await lock_connector_maintenance(s)
+        assert await lock_company_for_deletion(s, co)
+        company = await s.get(Company, co)
+        await company_backup._reset_replaced(s, company, company.name, boss, "owner")
+        await s.commit()
+    assert await _row(real_engine, fetch_id) is None and await _closes_owed(real_engine) == [cloud_id]
 
 
 async def test_a_reset_removes_a_finished_xero_read_and_asks_the_relay_to_close_it(
