@@ -188,6 +188,7 @@ _B_REFUSED = {
     "rule with two conditions": (_set(("subdivision_rules", 0, "when"),
                                       {"buyer_subdivision_differs": True, "subdivision_in": ["TH-50"]}), "subdivision_rules"),
     "rule with no condition": (_set(("subdivision_rules", 0, "when"), {}), "subdivision_rules"),
+    "rule with two actions": (_set(("subdivision_rules", 1, "prefer_component"), "vat"), "subdivision_rules"),
     "field key repeated": (_repeat_field, "fields"),
     "legal key outside the list": (_set(("legal", "footer"), "x"), "legal"),
 }
