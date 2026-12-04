@@ -662,10 +662,9 @@ async def start_company_sign_in(request: Request, payload: StartCompanySignIn,
                                 session: AsyncSession = Depends(get_session)) -> dict:
     """Sign in a login with no company left before it uploads a backup: the upload sends
     the ticket returned here as ``X-Upload-Ticket``."""
-    from celerp.credentials import create_upload_ticket
-    from celerp.services.session_tracker import get_nonce
+    from celerp.credentials import issue_upload_ticket
     user = await companyless_login(session, payload.email, payload.password, request_caller(request))
-    return {"upload_ticket": create_upload_ticket(str(user.id), snonce=await get_nonce(session, str(user.id)))}
+    return {"upload_ticket": await issue_upload_ticket(session, user)}
 
 
 @router.get("/start-company/sign-in", status_code=204, openapi_extra=agent_excluded("no_company"))

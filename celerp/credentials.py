@@ -64,15 +64,19 @@ def create_access_token(
 UPLOAD_TICKET_SECONDS = 3600
 
 
-def create_upload_ticket(subject: str, *, snonce: str) -> str:
-    """Return a short-lived proof that *subject*, a login with no company, signed in just
-    now: the company backup upload checks it before it reads a byte of the body. Bound to
-    the login's session nonce (session_tracker.get_nonce), so whatever ends its sessions,
-    a password reset above all, ends the ticket too."""
+async def issue_upload_ticket(session: AsyncSession, user: User) -> str:
+    """Return a short-lived proof that *user*, a login with no company, signed in just now:
+    the company backup upload checks it before it reads a byte of the body. Issued as a
+    fresh credential through the same locked check as every sign-in (``_locked_snonce``),
+    so a password changed after the caller checked it refuses the ticket, and bound to the
+    nonce read under that lock: whatever ends the login's sessions, a password reset above
+    all, ends the ticket too. Commits."""
+    snonce = await _locked_snonce(session, user, expected_snonce=None)
+    await session.commit()
     payload = {
         "auth_ver": AUTH_TOKEN_VERSION,
         "type": "upload",
-        "sub": subject,
+        "sub": str(user.id),
         "snonce": snonce,
         "exp": datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_TICKET_SECONDS),
     }
@@ -95,6 +99,27 @@ def create_refresh_token(subject: str, company_id: str, *, snonce: str) -> str:
         "exp": datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+async def _locked_snonce(session: AsyncSession, user: User, expected_snonce: str | None) -> str:
+    """The login's session nonce under its ``UserAuthState`` row lock, held to the end of
+    the caller's transaction, once the credential still stands: a continuation's
+    *expected_snonce* is still the current one, a fresh credential's password (None) has not
+    changed since the caller checked it. A neutral 401 otherwise. Every issuance (tokens,
+    upload tickets) reads its nonce here, which serializes it against
+    ``invalidate_sessions``/``invalidate_all_sessions``."""
+    from celerp.accounting_roles import refusal
+    from celerp.services.session_tracker import lock_auth_state
+
+    auth_state = await lock_auth_state(session, str(user.id))
+    if expected_snonce is not None and expected_snonce != auth_state.nonce:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=refusal(
+            "error.session_expired", "You were signed out. Sign in again."))
+    if expected_snonce is None and (await session.execute(
+            select(User.auth_hash).where(User.id == user.id))).scalar_one_or_none() != user.auth_hash:
+        from ui.i18n import t
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=t("auth.invalid_credentials"))
+    return auth_state.nonce
 
 
 async def issue_token_pair(
@@ -135,24 +160,12 @@ async def issue_token_pair(
     Holding the lock across the read-check-mint-register-commit window is what
     serializes issuance against ``invalidate_sessions``/``invalidate_all_sessions``.
     """
-    from celerp.accounting_roles import refusal
-    from celerp.services.session_tracker import (
-        lock_auth_state as _lock,
-        register_token as _register,
-    )
+    from celerp.services.session_tracker import register_token as _register
 
     role = (await lock_issuance_company(session, user.id, company_id)).role
     user_id = str(user.id)
     company_id = str(company_id)
-    auth_state = await _lock(session, user_id)
-    if expected_snonce is not None and expected_snonce != auth_state.nonce:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=refusal(
-            "error.session_expired", "You were signed out. Sign in again."))
-    if expected_snonce is None and (await session.execute(
-            select(User.auth_hash).where(User.id == user.id))).scalar_one_or_none() != user.auth_hash:
-        from ui.i18n import t
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=t("auth.invalid_credentials"))
-    snonce = auth_state.nonce
+    snonce = await _locked_snonce(session, user, expected_snonce)
     access_token, token_jti = create_access_token(
         user_id, company_id, role, user.email, jti=jti, snonce=snonce
     )

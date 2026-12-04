@@ -200,7 +200,7 @@ async def companyless_login(session: AsyncSession, email: str, password: str, ca
 
 async def companyless_ticket(session: AsyncSession, ticket: str | None) -> User:
     """The login an upload ticket was given to (companyless_login, then
-    credentials.create_upload_ticket), when it is active and still has no company; 401
+    credentials.issue_upload_ticket), when it is active and still has no company; 401
     for a missing, made-up or expired ticket or one whose sessions ended since (a password
     reset), 409 once the login has a company."""
     from celerp.services.session_tracker import get_nonce

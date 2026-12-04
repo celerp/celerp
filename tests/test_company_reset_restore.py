@@ -138,8 +138,40 @@ async def test_a_password_reset_voids_an_upload_ticket_given_before_it(real_clie
     assert (await _read(real_client, data, password="a-new-password-9")).status_code == 200
 
 
-@pytest.mark.parametrize("claims", [{"sub": None}, {"sub": ""}, {"snonce": None}, {"snonce": 123}, {"snonce": ["n"]}],
-                         ids=["no-sub", "empty-sub", "no-snonce", "number-snonce", "list-snonce"])
+async def test_a_password_reset_during_the_sign_in_gives_no_upload_ticket(real_client, real_engine, monkeypatch,
+                                                                         tmp_path):
+    """A password reset that lands after the sign-in checked the old password and before its
+    ticket is given refuses the sign-in, as a reset during any other sign-in does: no ticket
+    of the new session generation is given for the old password."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from celerp.models.company import User
+    from celerp.routers import company_backup
+    from celerp.services.password_reset import reset_password
+
+    _local_files(monkeypatch, tmp_path)
+    boss, data = await _reset_last_company(real_client, real_engine)
+    checked = company_backup.companyless_login
+
+    async def reset_once_checked(session, email, password, caller):
+        user = await checked(session, email, password, caller)
+        async with AsyncSession(real_engine) as s:
+            await reset_password(s, await s.get(User, boss), "a-new-password-9", method="terminal")
+            await s.commit()
+        return user
+
+    monkeypatch.setattr(company_backup, "companyless_login", reset_once_checked)
+    signed_in = await real_client.post(START_SIGN_IN, json={"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+    assert signed_in.status_code == 401, signed_in.text
+    assert "upload_ticket" not in signed_in.json()
+    monkeypatch.setattr(company_backup, "companyless_login", checked)
+    assert (await _read(real_client, data, password="a-new-password-9")).status_code == 200
+
+
+@pytest.mark.parametrize("claims", [{"sub": None}, {"sub": ""}, {"snonce": None}, {"snonce": ""}, {"snonce": 123},
+                                    {"snonce": ["n"]}, {"exp": None}],
+                         ids=["no-sub", "empty-sub", "no-snonce", "empty-snonce", "number-snonce", "list-snonce",
+                              "no-expiry"])
 async def test_a_signed_upload_ticket_without_its_login_or_session_is_refused(real_client, real_engine, monkeypatch,
                                                                               tmp_path, claims):
     """A ticket signed with the right key, version and type still names the login it was
