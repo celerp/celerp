@@ -277,3 +277,28 @@ def test_the_document_shows_the_other_unit_weight_and_the_draft_input_mirrors_th
     weight_inputs = re.findall(r'<input[^>]*data-name="weight"[^>]*>', draft)
     assert any('value="1.5"' in tag for tag in weight_inputs), weight_inputs
     assert not any('value="2"' in tag for tag in weight_inputs), weight_inputs
+
+
+
+import pytest
+
+
+@pytest.mark.parametrize("item, measure", [
+    ({"sell_by": "carat", "quantity": 1.5}, "weight"),
+    ({"sell_by": "piece", "quantity": 3}, "pieces"),
+    ({"sell_by": "liter", "quantity": 2}, ""),
+])
+def test_a_draft_line_quantity_names_the_measure_it_is(item, measure):
+    """The draft row's quantity says which measure it is, so editing it moves that measure too."""
+    import re
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    eid = "item:qm"
+    doc = {"id": "doc:qm", "entity_id": "doc:qm", "doc_type": "invoice", "status": "draft",
+           "line_items": [{"item_id": eid, "entity_id": eid, "sku": "QM-1", "name": "Q", "unit_price": 1.0,
+                           "quantity": item["quantity"], "unit": item["sell_by"], "sell_by": item["sell_by"]}]}
+    html = to_xml(_doc_detail(doc, item_meta_map={eid: item_measure_meta(item, UM)}))
+    qty_inputs = re.findall(r'<input[^>]*data-name="quantity"[^>]*>', html)
+    assert any(f'data-qty-measure="{measure}"' in tag and f'value="{item["quantity"]}' in tag
+               for tag in qty_inputs), qty_inputs

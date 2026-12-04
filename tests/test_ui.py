@@ -12983,6 +12983,58 @@ class TestInventoryItemDetailFixes:
                                                  "sell_by": {"old": "carat", "new": "gram"}}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("value, refused", [("notanumber", None), ("0.5", "Too many decimals for gram")])
+    async def test_a_quantity_with_a_picked_sell_unit_refused_reopens_with_the_unit(self, ui_client, value, refused):
+        """A quantity typed with a picked sell unit that is not a number, or that the API refuses,
+        reopens the quantity box that still carries the picked unit, with the reason."""
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        item = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value=item)),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.patch_item", new=AsyncMock(side_effect=APIError(422, refused or ""))),
+        ):
+            r = await ui_client.patch("/api/items/gc:123/field/quantity", data={"value": value, "sell_by": "gram"})
+        assert r.status_code == 200
+        html_ = html.unescape(r.content.decode())
+        assert 'hx-patch="/api/items/gc:123/field/quantity"' in html_ and '"sell_by": "gram"' in html_
+        assert "cell--error" in html_ and f'value="{value}"' in html_
+        if refused:
+            assert refused in html_
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("data", [{"value": "gram"}, {"value": "0.5", "sell_by": "gram"}])
+    async def test_a_sell_unit_change_redraws_the_weight_and_pieces_cells(self, ui_client, data):
+        """Changing the sell unit, alone or with its quantity, redraws the cells that follow it."""
+        ui_client.cookies.update(_authed())
+        before = {**_ITEM, "sell_by": "carat", "quantity": 2.5}
+        after = {**_ITEM, "sell_by": "gram", "quantity": 0.5}
+        field = "sell_by" if "sell_by" not in data else "quantity"
+        units = [{"name": "carat", "unit_type": "weight", "decimals": 2},
+                 {"name": "gram", "unit_type": "weight", "decimals": 2}]
+        schema = [*_SCHEMA,
+                  {"key": "quantity", "label": "Qty", "type": "number", "editable": True},
+                  {"key": "sell_by", "label": "Sell Unit", "type": "select", "editable": True},
+                  {"key": "weight", "label": "Weight", "type": "number", "editable": True},
+                  {"key": "weight_unit", "label": "Weight Unit", "type": "select", "editable": True},
+                  {"key": "pieces", "label": "Pieces", "type": "number", "editable": True}]
+        with (
+            patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=schema)),
+            patch("ui.api_client.get_item", new=AsyncMock(side_effect=[before, after, after, after])),
+            patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})),
+            patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [], "total": 0})),
+            patch("ui.api_client.get_units", new=AsyncMock(return_value=units)),
+            patch("ui.api_client.patch_item", new=AsyncMock(return_value={})),
+        ):
+            r = await ui_client.patch(f"/api/items/gc:123/field/{field}", data=data)
+        assert r.status_code == 200
+        html_ = r.content.decode()
+        assert 'id="cell-gc-123-weight"' in html_ and 'hx-swap-oob="true"' in html_
+
+    @pytest.mark.asyncio
     async def test_patch_price_invalid_returns_editable_td_with_error_class(self, ui_client):
         """PATCH a price field with non-numeric value must return editable <td cell--error>."""
         ui_client.cookies.update(_authed())

@@ -232,3 +232,25 @@ async def test_without_a_setup_code_the_upload_page_opens_at_once(client, tmp_pa
         async with ui:
             r = await ui.get(page)
     assert r.status_code == 200 and 'type="file"' in r.text and 'name="setup_code"' not in r.text
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, dropped", [(403, True), (503, False)])
+async def test_a_held_setup_code_is_dropped_only_when_it_is_wrong(monkeypatch, status, dropped):
+    """Before an upload, a held code the API calls wrong (403) is dropped and asked again; a
+    refusal for any other reason (the server unavailable) keeps it for the next try."""
+    from starlette.requests import Request
+    from ui.api_client import APIError
+    from ui.routes import migrations
+
+    async def refuse(code):
+        raise APIError(status, "refused")
+    monkeypatch.setattr(migrations.api, "check_setup_code", refuse)
+    page = "/setup/import-backup"
+    request = Request({"type": "http", "method": "POST", "path": page, "query_string": b"", "scheme": "http",
+                       "server": ("localhost", 80), "headers": [
+                           (b"host", b"localhost"), (b"cookie", f"{migrations.SETUP_CODE_COOKIE}=held".encode())]})
+    resp = await migrations.setup_code_step(request, page, check=True)
+    assert resp is not None
+    assert (migrations.SETUP_CODE_COOKIE in resp.headers.get("set-cookie", "")) is dropped
