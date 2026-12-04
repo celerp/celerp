@@ -3,7 +3,8 @@
 One case per page: each step's capture recipe opens its route on a company filled
 with demo data, runs its actions, and the step's selector and the English text of
 every label it names must be visible (as text or as a field's placeholder; a hidden
-copy elsewhere on the page, such as in a closed menu, does not count). With HELP_CAPTURE_WRITE=1 each step that
+copy elsewhere on the page, such as in a closed menu, does not count; a choice in a
+dropdown visible inside the step's selector does). With HELP_CAPTURE_WRITE=1 each step that
 declares an image is written as a cropped webp carrying the capture marker, the
 only way a help image is made.
 """
@@ -88,6 +89,22 @@ async def seed_funds_and_deferred_revenue(client: httpx.AsyncClient, auth: dict,
     await _ok(await client.post(f"/docs/{docs[1]}/void", headers=auth, json={"reason": "Sent twice"}))
 
 
+async def seed_production_demand(client: httpx.AsyncClient, auth: dict) -> None:
+    """One open demand line short of stock, so Demand Planning has a row to tick: a product
+    with a recipe and nothing on hand, on a finalized invoice."""
+    part = await _ok(await client.post("/items", headers=auth, json={
+        "sku": "HELP-SEED", "name": "Rapeseed", "quantity": 100, "sell_by": "piece",
+        "inventory_type": "component", "status": "available"}))
+    product = await _ok(await client.post("/items", headers=auth, json={
+        "sku": "HELP-OIL", "name": "Rapeseed oil", "quantity": 0, "sell_by": "piece", "status": "available"}))
+    await _ok(await client.put(f"/manufacturing/items/{product['id']}/recipe", headers=auth, json={
+        "output_qty": 1, "components": [{"item_id": part["id"], "quantity": 2}], "labor": [], "overhead": []}))
+    doc = await _ok(await client.post("/docs", headers=auth, json={
+        "doc_type": "invoice", "line_items": [{"item_id": product["id"], "sku": "HELP-OIL",
+        "name": "Rapeseed oil", "quantity": 4, "unit_price": 5.0}], "total": 20.0}))
+    await _ok(await client.post(f"/docs/{doc['id']}/finalize", headers=auth, json={}))
+
+
 @pytest.fixture(scope="module")
 def demo_token(api_server, api):
     """A company of its own, filled with the same demo data every run."""
@@ -150,6 +167,7 @@ def demo_token(api_server, api):
                 r = await client.post("/api/labels/templates", json=preset,
                                       headers={"Authorization": f"Bearer {token}"})
                 assert r.status_code == 201, r.text
+            await seed_production_demand(client, auth)
 
     random.seed(20261022)
     # Playwright's sync API keeps its own event loop running on this thread for the whole
@@ -267,7 +285,9 @@ def test_help_capture_every_page(demo_page, help_page):
         expect(target).to_be_visible()
         for key in step["labels"].values():
             label = _visible_label(key)
-            if label:
+            # A browser never reports a dropdown's choices as visible, so a choice counts when
+            # its dropdown is visible inside the element this step points at.
+            if label and not target.locator("select:visible option:enabled", has_text=label).count():
                 shown = demo_page.get_by_text(label).or_(demo_page.get_by_placeholder(label))
                 expect(shown.filter(visible=True).first).to_be_visible()
         if _WRITE and step["image"]:
