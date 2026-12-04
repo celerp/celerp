@@ -567,7 +567,7 @@ async def test_migrate_bootstrap_never_calls_the_relay(client, relay):
     form = {k: _SETUP[k] for k in ("company_name", "name", "email", "password", "confirm_password")}
     started = {"run_id": "run-1", "access_token": "a", "refresh_token": "r"}
     with patch("ui.api_client.migration_bootstrap_start", new=AsyncMock(return_value=started)) as start, \
-         patch("ui.routes.migrations.setup_code_required", new=AsyncMock(return_value=False)):
+         patch("ui.api_client.setup_code_required", new=AsyncMock(return_value=False)):
         async with _ui(cookies={SCAN_COOKIE: "scan-1"}) as ui:
             r = await ui.post("/setup/migrate/start", data=form)
     start.assert_awaited_once()

@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "Abrir um arquivo .celerp-company como uma nova empresa.",
   "setup.card_restore_from_backup": "Abrir uma cópia da empresa",
   "setup.recover_installation": "Recuperar uma instalação inteira do Celerp",
+  "setup.code_first": "Digite o código de configuração e depois escolha o arquivo a enviar.",
   "setup.new_company_choose_subtitle": "Comece com uma empresa vazia ou transfira uma de outro sistema.",
   "migration.title": "Transferir uma empresa",
   "migration.step_source": "Origem",

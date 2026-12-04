@@ -670,6 +670,13 @@ async def setup_code_required() -> bool:
         return r.json().get("setup_code_required", False)
 
 
+async def check_setup_code(setup_code: str | None) -> None:
+    """Refuse (APIError) unless *setup_code* is this install's setup code, or none is asked
+    for; the API checks it without using it up."""
+    async with _anon_api_client(timeout=5.0) as c:
+        _raise(await c.post("/auth/setup-code/check", headers=_setup_code_headers(setup_code)))
+
+
 async def register(company_name: str, email: str, name: str, password: str,
                    setup_code: str | None = None) -> tuple[str, str]:
     """Returns (access_token, refresh_token)."""

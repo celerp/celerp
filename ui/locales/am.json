@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "የ.celerp-company ፋይልን እንደ አዲስ ኩባንያ ይክፈቱ።",
   "setup.card_restore_from_backup": "የኩባንያ ቅጂ ይክፈቱ",
   "setup.recover_installation": "ሙሉውን የCelerp መጫኛ መልሰው ያግኙ",
+  "setup.code_first": "የማዋቀሪያ ኮዱን ያስገቡ፣ ከዚያ የሚሰቀለውን ፋይል ይምረጡ።",
   "setup.new_company_choose_subtitle": "በባዶ ኩባንያ ይጀምሩ ወይም ከሌላ ስርዓት ኩባንያ ያዛውሩ።",
   "migration.title": "ኩባንያ ያዛውሩ",
   "migration.step_source": "ምንጭ",

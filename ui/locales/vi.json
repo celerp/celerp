@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "Mở một tệp .celerp-company thành một công ty mới.",
   "setup.card_restore_from_backup": "Mở bản sao công ty",
   "setup.recover_installation": "Khôi phục toàn bộ bản cài đặt Celerp",
+  "setup.code_first": "Nhập mã thiết lập, rồi chọn tệp cần tải lên.",
   "setup.new_company_choose_subtitle": "Bắt đầu với một công ty trống hoặc chuyển một công ty từ hệ thống khác.",
   "migration.title": "Chuyển một công ty",
   "migration.step_source": "Nguồn",

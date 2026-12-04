@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "เปิดไฟล์ .celerp-company เป็นบริษัทใหม่",
   "setup.card_restore_from_backup": "เปิดสำเนาบริษัท",
   "setup.recover_installation": "กู้คืนการติดตั้ง Celerp ทั้งหมด",
+  "setup.code_first": "กรอกรหัสตั้งค่า แล้วเลือกไฟล์ที่จะอัปโหลด",
   "setup.new_company_choose_subtitle": "เริ่มด้วยบริษัทเปล่า หรือย้ายบริษัทมาจากระบบอื่น",
   "migration.title": "ย้ายบริษัท",
   "migration.step_source": "แหล่งข้อมูล",

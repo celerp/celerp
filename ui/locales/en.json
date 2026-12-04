@@ -3910,6 +3910,7 @@
   "setup.card_restore_desc": "Open a .celerp-company file as a new company.",
   "setup.card_restore_from_backup": "Open a company copy",
   "setup.recover_installation": "Recover an entire Celerp installation",
+  "setup.code_first": "Enter the setup code, then choose the file to upload.",
   "setup.new_company_choose_subtitle": "Start with an empty company or move one in from another system.",
   "migration.title": "Move a company",
   "migration.step_source": "Source",

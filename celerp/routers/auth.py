@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, select, text, update
@@ -164,6 +164,14 @@ from slowapi import Limiter
 # every module route that limits its callers. Tests reset it via conftest:
 # celerp.routers.auth.limiter._storage.reset()
 limiter = Limiter(key_func=request_caller)
+
+
+@router.post("/setup-code/check", openapi_extra=agent_excluded("session"))
+@limiter.limit("5/minute")
+async def setup_code_check(request: Request, x_setup_code: str | None = Header(None)) -> dict:
+    """Check the setup code a first-run page asks for before it takes an upload, without
+    using it up: a wrong or missing code gets the refusal the setup routes give."""
+    return {"setup_code_required": bootstrap.verify_setup_code(x_setup_code)}
 
 
 # A sign-in picks again only when a company it picked was removed meanwhile.

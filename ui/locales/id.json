@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "Buka file .celerp-company sebagai perusahaan baru.",
   "setup.card_restore_from_backup": "Buka salinan perusahaan",
   "setup.recover_installation": "Pulihkan seluruh instalasi Celerp",
+  "setup.code_first": "Masukkan kode penyiapan, lalu pilih file yang akan diunggah.",
   "setup.new_company_choose_subtitle": "Mulai dengan perusahaan kosong atau pindahkan satu dari sistem lain.",
   "migration.title": "Pindahkan perusahaan",
   "migration.step_source": "Sumber",

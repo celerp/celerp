@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": ".celerp-company ファイルを新しい会社として開きます。",
   "setup.card_restore_from_backup": "会社コピーを開く",
   "setup.recover_installation": "Celerpインストール全体を復旧する",
+  "setup.code_first": "セットアップコードを入力してから、アップロードするファイルを選んでください。",
   "setup.new_company_choose_subtitle": "空の会社から始めるか、別のシステムから会社を移行してください。",
   "migration.title": "会社を移行する",
   "migration.step_source": "移行元",

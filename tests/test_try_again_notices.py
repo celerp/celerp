@@ -272,6 +272,7 @@ def import_backup_page(ui_client):
         cookies = {"celerp_lang": lang}
         with patch("ui.routes.auth.bootstrap_status", new=AsyncMock(return_value=False)), \
              patch("ui.api_client.setup_code_required", new=AsyncMock(return_value=False)), \
+             patch("ui.api_client.check_setup_code", new=AsyncMock(return_value=None)), \
              patch("ui.api_client._local_client", new=timed_out):
             if method == "GET":
                 ui_client.cookies.update(cookies)

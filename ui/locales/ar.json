@@ -3841,6 +3841,7 @@
   "setup.card_restore_desc": "فتح ملف .celerp-company كشركة جديدة.",
   "setup.card_restore_from_backup": "فتح نسخة شركة",
   "setup.recover_installation": "استرداد تثبيت Celerp بالكامل",
+  "setup.code_first": "أدخل رمز الإعداد، ثم اختر الملف المراد رفعه.",
   "setup.new_company_choose_subtitle": "ابدأ بشركة فارغة أو انقل شركة من نظام آخر.",
   "migration.title": "نقل شركة",
   "migration.step_source": "المصدر",

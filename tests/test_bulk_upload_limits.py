@@ -476,3 +476,69 @@ async def test_a_permitted_upload_is_read_even_when_its_access_token_has_expired
                              headers={"cookie": cookie, "hx-request": "true"})
     assert forward.await_count == 1, (r.status_code, r.headers.get("hx-trigger"), r.text[:200])
     assert renew.await_count == (access == "expired")
+
+
+# ── Before anyone is set up, the setup code comes before any upload ───────────
+
+_FIRST_RUN_UPLOADS = ("/setup/import-backup", "/setup/restore-backup/read", "/setup/migrate/scan")
+
+
+def _bridged_to(api_app):
+    from httpx import ASGITransport, AsyncClient
+
+    def _bridged(tok=None, *, timeout=10.0, follow_redirects=True, bulk=False, headers=None):
+        merged = {**(headers or {}), **({"Authorization": f"Bearer {tok}"} if tok is not None else {})}
+        return AsyncClient(transport=ASGITransport(app=api_app), base_url="http://test",
+                           headers=merged, timeout=timeout, follow_redirects=follow_redirects)
+    return _bridged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [None, "wrong-code"])
+async def test_before_anyone_is_set_up_no_upload_over_the_one_limit_is_read_without_the_setup_code(
+        client, monkeypatch, code):
+    """On a fresh installation that asks for a setup code, every UI page that takes more
+    than the one body limit answers a caller without the right code before it asks for a
+    byte of the body; a page with no check of its sender fails this as well."""
+    import hashlib
+    from unittest.mock import patch
+    from celerp.main import app as api_app
+    from celerp.middleware import MAX_BODY_BYTES
+    from celerp.services import bootstrap
+    from ui.app import app as ui_app
+    from ui.routes.migrations import SETUP_CODE_COOKIE
+    from ui.security import upload_sender_of
+    monkeypatch.setattr(bootstrap, "setup_code_hash", lambda: hashlib.sha256(b"right-code").hexdigest())
+    headers = {"expect": "100-continue", **({"cookie": f"{SETUP_CODE_COOKIE}={code}"} if code else {})}
+    paths = _over_the_one_limit(ui_app)
+    assert set(_FIRST_RUN_UPLOADS) <= set(paths), paths
+    read = []
+    with patch("ui.api_client._local_client", _bridged_to(api_app)):
+        for path in paths:
+            assert upload_sender_of(path) is not None, path
+            r, pulled = await _declared_upload(ui_app, path, declared=MAX_BODY_BYTES + 1, headers=headers)
+            if pulled:
+                read.append((path, r.status_code))
+    assert read == [], "\n".join(map(str, read))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _FIRST_RUN_UPLOADS)
+async def test_a_first_run_upload_with_the_setup_code_passes_its_sender_check(client, monkeypatch, path):
+    """After the setup-code step, the check each first-run upload runs before its body
+    lets the upload through, and a wrong code stops it there."""
+    import hashlib
+    from unittest.mock import patch
+    from starlette.requests import Request
+    from celerp.main import app as api_app
+    from celerp.services import bootstrap
+    from ui.routes.migrations import SETUP_CODE_COOKIE
+    from ui.security import upload_sender_of
+    monkeypatch.setattr(bootstrap, "setup_code_hash", lambda: hashlib.sha256(b"right-code").hexdigest())
+
+    def caller(code):
+        return Request({"type": "http", "method": "POST", "path": path, "query_string": b"",
+                        "headers": [(b"cookie", f"{SETUP_CODE_COOKIE}={code}".encode())]})
+    with patch("ui.api_client._local_client", _bridged_to(api_app)):
+        assert await upload_sender_of(path)(caller("right-code")) is None
+        assert await upload_sender_of(path)(caller("wrong-code")) is not None
