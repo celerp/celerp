@@ -839,6 +839,19 @@ async def test_one_failing_operation_never_stops_the_run(client, session, zz_mod
     assert await _op_state(session, broken) == before and await _op_state(session, fine) == "accepted"
 
 
+async def test_operation_settled_before_its_attempt_is_left_alone(client, session, zz_modules, data_dir, _authority):
+    """An operation another run settled after this run listed it as due is not sent, queried or
+    marked unknown, however long ago it was sent."""
+    from celerp.compliance import scheduler
+    auth, g, loc = await _setup(client, session)
+    op = await _issue(client, auth, await _draft(client, auth, loc))
+    await _run()
+    assert await _op_state(session, op) == "accepted"
+    calls = len(_authority.CALLS)
+    assert await scheduler._attempt(op, _now() + timedelta(days=2)) == 0
+    assert await _op_state(session, op) == "accepted" and len(_authority.CALLS) == calls
+
+
 async def test_statutory_loop_survives_a_failed_run(monkeypatch, caplog):
     """The background loop logs a failed run and waits 30 seconds before the next one."""
     from celerp.compliance import scheduler
