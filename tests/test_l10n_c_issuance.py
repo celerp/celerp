@@ -1024,3 +1024,15 @@ def test_pattern_pack_field_messages_a_value_that_does_not_match():
     row = {"key": "code", "label": "Code", "pattern": r"[0-9]{4}"}
     assert _rule_message(row, "1234") is None
     assert "Code" in _rule_message(row, "12a4")
+
+
+def test_country_module_is_not_asked_when_no_pack_field_is_set(monkeypatch):
+    from celerp.compliance import entries
+    from celerp.localization import pack_fields
+
+    def asked(*args):
+        raise AssertionError(f"legal_fields asked with {args}")
+
+    monkeypatch.setattr(entries, "ask", asked)
+    monkeypatch.setattr(pack_fields, "pack_fields", lambda settings, entity: [{"key": "code", "label": "Code"}])
+    assert pack_fields.pack_field_messages("item", {"code": "", "other": "x"}, {}) == {}
