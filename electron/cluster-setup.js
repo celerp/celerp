@@ -99,6 +99,28 @@ function busy(dataDir) {
     "finish, then start Celerp again.");
 }
 
+/**
+ * What the lock says and which file it is, both read through one descriptor so they are always
+ * of the same file, even when another start replaces the lock meanwhile; null when there is none.
+ */
+function observeLock(lockFile) {
+  let fd;
+  try {
+    fd = fs.openSync(lockFile, "r");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+  try {
+    const seen = fs.fstatSync(fd, { bigint: true });
+    const text = Buffer.alloc(32);
+    const read = fs.readSync(fd, text, 0, text.length, 0);
+    return { pid: parseInt(text.toString("utf8", 0, read), 10), seen };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Take the setup lock, or throw when another live start holds it. */
 function takeLock(lockFile, dataDir, isRunning, now) {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -108,15 +130,9 @@ function takeLock(lockFile, dataDir, isRunning, now) {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
-    let pid = NaN;
-    let seen;
-    try {
-      pid = parseInt(fs.readFileSync(lockFile, "utf8"), 10);
-      seen = fs.statSync(lockFile, { bigint: true });
-    } catch (e) {
-      if (e.code === "ENOENT") continue; // released a moment ago
-      throw e;
-    }
+    const observed = observeLock(lockFile);
+    if (!observed) continue; // released a moment ago
+    const { pid, seen } = observed;
     // A half-written lock (no number yet) is treated as held until it ages out.
     const ageMs = now() - Number(seen.mtimeMs);
     const held = ageMs < LOCK_STALE_MS && (Number.isNaN(pid) || (pid !== process.pid && isRunning(pid)));
@@ -125,8 +141,7 @@ function takeLock(lockFile, dataDir, isRunning, now) {
     // while the lock is still that one: another start that judged it stale too waits, and a
     // lock taken over meanwhile is never removed. The mark is itself a lock taken by this
     // same rule, so a mark left by a start that was stopped inside the takeover is taken
-    // over in turn once its own start has ended or it has aged out. The same rule as
-    // embedded_pg._take_setup_lock.
+    // over in turn once its own start has ended or it has aged out.
     const mark = `${lockFile}.${seen.ino}-${seen.mtimeNs}`;
     takeLock(mark, dataDir, isRunning, now);
     try {

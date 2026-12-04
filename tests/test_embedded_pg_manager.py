@@ -6,6 +6,7 @@ no celerp-postgres needed."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -18,6 +19,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from celerp import embedded_pg
+from celerp.file_lock import lock_exclusive
 from ui.i18n import t
 
 
@@ -280,7 +282,8 @@ def test_a_first_setup_cut_off_in_place_is_built_again_beside_it_and_moved_in(tm
     assert built == [_staging(pgdata) / pgdata.name]
     assert not _staging(pgdata).exists() and (pgdata / "base" / "5").is_dir()
     assert not (pgdata / "server.log").exists()
-    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata", "pgdata-initdb.lock"]
+    assert _lock_released(pgdata)
 
 
 def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(tmp_path, monkeypatch):
@@ -301,7 +304,8 @@ def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(t
     _boot_fakes(monkeypatch, _finished_initdb(built))
     embedded_pg.ensure_cluster(tmp_path)
     assert built and (pgdata / "base" / "5").is_dir() and not (pgdata / "partial").exists()
-    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata", "pgdata-initdb.lock"]
+    assert _lock_released(pgdata)
 
 
 def test_a_setup_folder_left_by_a_start_killed_mid_initdb_is_cleared_as_its_own(tmp_path, monkeypatch):
@@ -322,7 +326,8 @@ def test_a_setup_folder_left_by_a_start_killed_mid_initdb_is_cleared_as_its_own(
     _boot_fakes(monkeypatch, _finished_initdb(built))
     embedded_pg.ensure_cluster(tmp_path)
     assert built and (pgdata / "base" / "5").is_dir()
-    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata", "pgdata-initdb.lock"]
+    assert _lock_released(pgdata)
 
 
 @pytest.mark.parametrize("owner_text", [None, "1:2:not-this-folder"], ids=["no-owner-file", "other-identity"])
@@ -341,7 +346,7 @@ def test_a_setup_folder_this_code_did_not_make_is_kept_and_stops_the_start(tmp_p
         embedded_pg.ensure_cluster(tmp_path)
     assert str(refused.value) == t("error.database_setup_folder_foreign", folder=str(staging))
     assert (staging / "theirs").read_text() == "keep me"
-    assert not staging.with_name(staging.name + ".lock").exists()
+    assert _lock_released(pgdata)
 
 
 def test_an_empty_setup_folder_is_removed_and_the_cluster_built(tmp_path, monkeypatch):
@@ -370,187 +375,141 @@ def _lock(pgdata):
     return _staging(pgdata).with_name(_staging(pgdata).name + ".lock")
 
 
-@pytest.mark.parametrize("held_by", ["live-start", "half-written"])
-def test_a_second_start_while_another_sets_up_the_database_stops_and_says_so(tmp_path, monkeypatch, held_by):
+def _lock_released(pgdata) -> bool:
+    """No start holds the setup lock any more (the file stays: it is never removed)."""
+    fd = os.open(_lock(pgdata), os.O_RDWR)
+    try:
+        return lock_exclusive(fd, wait=False)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def _other_start(lock: Path):
+    """Another start, in its own process, trying to take the setup lock; yields whether it holds
+    it, and ends that process (letting its hold go) on leaving."""
+    proc = subprocess.Popen([sys.executable, "-c", _HOLDER, str(lock), str(lock.parent / "pg")],
+                            cwd=Path(embedded_pg.__file__).resolve().parents[1],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        said = proc.stdout.readline().strip()
+        assert said in ("held", "refused"), said
+        yield said == "held"
+    finally:
+        proc.stdin.close()
+        proc.stdout.close()
+        proc.wait(timeout=30)
+
+
+def test_a_second_start_while_another_sets_up_the_database_stops_and_says_so(tmp_path, monkeypatch):
     """Two starts at once (the server and a command, two windows) never set up the same folder: the
-    one finding a live setup lock stops, saying to wait, and touches nothing; the lock stays the
-    other start's."""
+    one finding the setup lock held stops, saying to wait, and touches nothing."""
     pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
-    _lock(pgdata).write_text(f"{os.getppid()}\n" if held_by == "live-start" else "")
     _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
-    with pytest.raises(embedded_pg.ClusterSetupRefused) as refused:
-        embedded_pg.ensure_cluster(tmp_path)
+    with _other_start(_lock(pgdata)) as other_holds:
+        assert other_holds
+        with pytest.raises(embedded_pg.ClusterSetupRefused) as refused:
+            embedded_pg.ensure_cluster(tmp_path)
     assert str(refused.value) == t("error.database_setup_busy", folder=str(pgdata))
-    assert _lock(pgdata).exists() and not pgdata.exists() and not _staging(pgdata).exists()
+    assert not pgdata.exists() and not _staging(pgdata).exists()
 
 
-@pytest.mark.parametrize("left_by", ["ended-start", "aged-out"])
-def test_a_setup_lock_left_by_a_start_that_ended_is_taken_over(tmp_path, monkeypatch, left_by):
+@pytest.mark.parametrize("left", ["older-release-lock", "start-that-ended-holding-it", "half-written"])
+def test_a_setup_lock_file_no_live_start_holds_never_stops_a_start(tmp_path, monkeypatch, left):
+    """A lock file left by an older release, by a start that ended while it held the lock, or cut
+    off half-written: no live start holds it, so the next start sets up the database at once."""
     pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
     lock = _lock(pgdata)
-    if left_by == "ended-start":
-        child = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
-                               capture_output=True, text=True, check=True)
-        lock.write_text(child.stdout)
+    if left == "start-that-ended-holding-it":
+        with _other_start(lock) as other_holds:
+            assert other_holds
     else:
-        lock.write_text(f"{os.getppid()}\n")
-        old = time.time() - embedded_pg._LOCK_STALE_S - 1
-        os.utime(lock, (old, old))
+        lock.write_text(f"{os.getppid()}\n" if left == "older-release-lock" else "")
     built = []
     _boot_fakes(monkeypatch, _finished_initdb(built))
     embedded_pg.ensure_cluster(tmp_path)
-    assert built and (pgdata / "base" / "5").is_dir() and not lock.exists()
+    assert built and (pgdata / "base" / "5").is_dir()
+    with _other_start(lock) as other_holds:
+        assert other_holds, "the finished start kept holding the lock"
 
 
-def test_two_starts_taking_over_the_same_ended_setup_lock_never_both_hold_it(tmp_path, monkeypatch):
-    """Two first starts judge the same lock, left by a start that ended, as stale. The other one
-    takes it over before this one acts on its judgement: this one never removes the other's
-    fresh lock, so only one of them sets up the database and this one says to wait."""
-    import psutil
-    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
-    lock = _lock(pgdata)
-    child = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
-                           capture_output=True, text=True, check=True)
-    lock.write_text(child.stdout)
-    old = time.time() - 60
-    os.utime(lock, (old, old))
-    real_exists, other = psutil.pid_exists, []
-
-    def pid_exists(pid):
-        alive = real_exists(pid)
-        if not other:  # this start has judged the lock; the other start now runs whole
-            other.append(pid)
-            with patch.object(os, "getpid", os.getppid):
-                embedded_pg._take_setup_lock(lock, pgdata)
-        return alive
-    monkeypatch.setattr(psutil, "pid_exists", pid_exists)
-    with pytest.raises(embedded_pg.ClusterSetupRefused):
-        embedded_pg._take_setup_lock(lock, pgdata)
-    assert other and lock.read_text() == f"{os.getppid()}\n", "this start removed the other start's lock"
+_HOLDER = """
+import sys
+from pathlib import Path
+from celerp import embedded_pg
+try:
+    held = embedded_pg._take_setup_lock(Path(sys.argv[1]), Path(sys.argv[2]))
+    print("held", flush=True)
+except embedded_pg.ClusterSetupRefused:
+    print("refused", flush=True)
+sys.stdin.read()
+"""
 
 
-class _Killed(BaseException):
-    """A start's process ending at this point: nothing after it runs, not even its cleanup."""
-
-
-def _count_takeover_changes(monkeypatch, files, after_change):
-    """Call `after_change()` after each change the setup lock takeover makes to a file under
-    `files` (create, write, flush, remove). Once it raises _Killed the start makes no further
-    change, as a process that ended makes none."""
-    real_open, real_write, real_fsync, real_unlink = os.open, os.write, os.fsync, Path.unlink
-    fds, dead = set(), []
-
-    def change(do):
-        if dead:
-            return None
-        out = do()
-        try:
-            after_change()
-        except _Killed:
-            dead.append(True)
-            raise
-        return out
-
-    def open_(path, flags, *a):
-        if not (str(path).startswith(str(files)) and flags & os.O_CREAT):
-            return real_open(path, flags, *a)
-        fd = real_open(path, flags, *a)
-        fds.add(fd)
-        change(lambda: None)
-        return fd
-
-    def unlink(self, missing_ok=False):
-        if not str(self).startswith(str(files)):
-            return real_unlink(self, missing_ok=missing_ok)
-        return change(lambda: real_unlink(self, missing_ok=missing_ok))
-    monkeypatch.setattr(os, "open", open_)
-    monkeypatch.setattr(os, "write", lambda fd, b: change(lambda: real_write(fd, b)) if fd in fds
-                        else real_write(fd, b))
-    monkeypatch.setattr(os, "fsync", lambda fd: change(lambda: real_fsync(fd)) if fd in fds
-                        else real_fsync(fd))
-    monkeypatch.setattr(Path, "unlink", unlink)
-
-
-def test_a_start_stopped_after_any_change_of_the_lock_takeover_never_refuses_later_starts(
-        tmp_path, monkeypatch):
-    """A first start takes over the lock an ended start left and is stopped right after each
-    change it makes to the lock or a takeover mark, in turn, until a run makes every change.
-    After each stop the next start takes the lock (at once, or once a half-written file the
-    stopped start left has aged out, as a half-written lock does), and of two next starts, the
-    second running whole right after each change of the first, exactly one holds the lock."""
+def test_a_lock_another_start_takes_while_this_start_looks_at_it_is_never_held_twice(tmp_path, monkeypatch):
+    """An ended start left the setup lock, and another start takes it while this one looks at it:
+    before each filesystem step this start makes, in turn (among them between reading what the
+    lock says and reading which file it is). Whichever step it lands before, at most one of the
+    two holds the lock, and the other start's hold is never removed."""
     ended = int(subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
                                capture_output=True, text=True, check=True).stdout)
-    pids = [os.getpid()]
-    monkeypatch.setattr(os, "getpid", lambda: pids[-1])
-    old = time.time() - embedded_pg._LOCK_STALE_S - 60
-
-    def take(lock, pid):
-        pids.append(pid)
-        try:
-            embedded_pg._take_setup_lock(lock, lock.parent / "pg")
-            return True
-        except embedded_pg.ClusterSetupRefused:
-            return False
-        finally:
-            pids.pop()
-
-    def run(root, stop_at, other_at):
-        """Changes the stopped start made, changes the first next start made, lock holders."""
+    old = time.time() - 10 ** 6
+    repo = Path(embedded_pg.__file__).resolve().parents[1]
+    real = {"open": os.open, "stat": os.stat, "fstat": os.fstat, "read": os.read, "unlink": os.unlink}
+    real_read_text = Path.read_text
+    step = 0
+    while True:
+        step += 1
+        root = tmp_path / str(step)
         root.mkdir()
         lock = root / "pg-initdb.lock"
         lock.write_text(f"{ended}\n")
-        os.utime(lock, (old + 60, old + 60))
-        stopped = [0]
+        os.utime(lock, (old, old))
+        calls, other, busy, held = [0], [], [], None
 
-        def stop():
-            stopped[0] += 1
-            if stopped[0] == stop_at:
-                raise _Killed
+        def before(target=None):
+            if busy or (target is not None and not str(target).startswith(str(root))):
+                return
+            calls[0] += 1
+            if calls[0] != step:
+                return
+            busy.append(True)
+            proc = subprocess.Popen([sys.executable, "-c", _HOLDER, str(lock), str(root / "pg")], cwd=repo,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            other.append((proc, proc.stdout.readline().strip()))
+            busy.clear()
+
+        def hook(name, by_path):
+            def call(first, *a, **k):
+                before(first if by_path else None)
+                return real[name](first, *a, **k)
+            return call
         with monkeypatch.context() as m:
-            _count_takeover_changes(m, root, stop)
+            for name in ("open", "stat", "unlink"):
+                m.setattr(os, name, hook(name, True))
+            for name in ("fstat", "read"):
+                m.setattr(os, name, hook(name, False))
+            m.setattr(Path, "read_text", lambda self, *a, **k: (before(self), real_read_text(self, *a, **k))[1])
             try:
-                take(lock, ended)
-            except _Killed:
-                pass
-        if stopped[0] < stop_at:
-            return stopped[0], 0, []  # it made every change and took the lock
-        left = list(root.iterdir())
-        half_written = [f for f in left if f.read_text() == ""]
-        if other_at < 0:  # the next start alone
-            if not take(lock, os.getppid()):
-                assert half_written, f"refused with nothing half-written: {left}"
-                for f in half_written:  # held until it ages out, as a half-written lock is
-                    os.utime(f, (old, old))
-                assert take(lock, os.getppid()), "refused once the half-written file aged out"
-            return stopped[0], 0, [os.getppid()]
-        for f in half_written:
-            os.utime(f, (old, old))
-        holders, first = [], [0]
-
-        def other_start():
-            first[0] += 1
-            if first[0] == other_at:
-                holders.extend([os.getppid()] if take(lock, os.getppid()) else [])
-        with monkeypatch.context() as m:
-            _count_takeover_changes(m, root, other_start)
-            holders.extend([pids[0]] if take(lock, pids[0]) else [])
-        if holders:
-            assert lock.read_text() == f"{holders[0]}\n"
-        return stopped[0], first[0], holders
-
-    stop_at = 0
-    while True:
-        stop_at += 1
-        other_at = -1
-        while True:
-            made, first_made, holders = run(tmp_path / f"{stop_at}-{other_at}", stop_at, other_at)
-            if made < stop_at or first_made < other_at:
-                break
-            assert len(holders) == 1, f"stopped after change {stop_at}, other at {other_at}: {holders}"
-            other_at += 1
-        if made < stop_at:
+                held = embedded_pg._take_setup_lock(lock, root / "pg")
+                took = True
+            except embedded_pg.ClusterSetupRefused:
+                took = False
+        try:
+            if other:
+                proc, said = other[0]
+                assert said in ("held", "refused"), said
+                assert not (took and said == "held"), f"both starts hold the lock (other start before step {step})"
+        finally:
+            for proc, _ in other:
+                proc.stdin.close()
+                proc.stdout.close()
+                proc.wait(timeout=30)
+            if held is not None:
+                os.close(held)  # this start ends, letting its hold go
+        if calls[0] < step:
             break
-    assert stop_at > 8, f"the takeover made only {stop_at - 1} changes"
+    assert step > 1, "the other start never ran while this start looked at the lock"
 
 
 def test_a_start_that_waited_on_the_lock_finds_the_cluster_built_and_builds_nothing(tmp_path, monkeypatch):
@@ -562,13 +521,14 @@ def test_a_start_that_waited_on_the_lock_finds_the_cluster_built_and_builds_noth
     def take_after_other_start_finished(lock, folder):
         _cluster(pgdata, "1", "4", "5", "16384")
         (pgdata / "base" / "16384" / "keep").write_text("rows")
-        real_take(lock, folder)
+        return real_take(lock, folder)
 
     monkeypatch.setattr(embedded_pg, "_take_setup_lock", take_after_other_start_finished)
     _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
     embedded_pg.ensure_cluster(tmp_path)
     assert (pgdata / "base" / "16384" / "keep").read_text() == "rows"
-    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata", "pgdata-initdb.lock"]
+    assert _lock_released(pgdata)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX links and permissions")

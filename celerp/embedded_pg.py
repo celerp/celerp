@@ -27,6 +27,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from celerp.file_lock import lock_exclusive
 from celerp.json_text import SYNC_TEXT
 
 # Name of the application database created inside the embedded cluster. The
@@ -247,57 +248,15 @@ def _only_cut_off_setup(pgdata: Path) -> bool:
     return all(_INITDB_ENTRY.fullmatch(n) for n in names)
 
 
-# A setup lock older than this is not trusted even when its process ID is in use: the ID may
-# belong to an unrelated process started since. Longer than Electron's ten minutes because
-# initdb here may run up to its own time bound.
-_LOCK_STALE_S = _INITDB_TIMEOUT + 600
-
-
-def _take_setup_lock(lock: Path, pgdata: Path) -> None:
-    """Take the setup lock, or raise when another live start holds it (as Electron's takeLock)."""
-    import time
-
-    import psutil
-
-    for _ in range(2):
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            try:
-                os.write(fd, f"{os.getpid()}\n".encode())
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            return
-        try:
-            text = lock.read_text()
-            seen = lock.stat()
-        except FileNotFoundError:
-            continue  # released a moment ago
-        pid = int(text) if text.strip().isdigit() else None
-        # A half-written lock (no number yet) is held until it ages out.
-        held = time.time() - seen.st_mtime < _LOCK_STALE_S and (
-            pid is None or (pid != os.getpid() and psutil.pid_exists(pid)))
-        if held:
-            raise ClusterSetupRefused("database_setup_busy", pgdata)
-        # Only the start that holds the takeover mark of this very lock removes it, and only
-        # while the lock is still that one: another start that judged it stale too waits, and a
-        # lock taken over meanwhile is never removed. The mark is itself a lock taken by this
-        # same rule, so a mark left by a start that was stopped inside the takeover is taken
-        # over in turn once its own start has ended or it has aged out.
-        mark = lock.with_name(f"{lock.name}.{seen.st_ino}-{seen.st_mtime_ns}")
-        _take_setup_lock(mark, pgdata)
-        try:
-            now = lock.stat()
-            if (now.st_ino, now.st_mtime_ns) == (seen.st_ino, seen.st_mtime_ns):
-                lock.unlink()
-        except FileNotFoundError:
-            pass
-        finally:
-            mark.unlink(missing_ok=True)
-    raise ClusterSetupRefused("database_setup_busy", pgdata)
+def _take_setup_lock(lock: Path, pgdata: Path) -> int:
+    """Hold the setup lock: an operating-system lock on `lock`, held until the returned descriptor
+    is closed or this process ends, however it ends. A start that was stopped never leaves a hold
+    behind, so the file is never judged stale or removed. Raise when another start holds it."""
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+    if not lock_exclusive(fd, wait=False):
+        os.close(fd)
+        raise ClusterSetupRefused("database_setup_busy", pgdata)
+    return fd
 
 
 def _identity(folder: Path) -> str:
@@ -343,8 +302,7 @@ def _build_cluster(config_dir: Path, pgdata: Path) -> None:
 
     staging = pgdata.with_name(pgdata.name + "-initdb")
     owner = staging.with_name(staging.name + ".owner")
-    lock = staging.with_name(staging.name + ".lock")
-    _take_setup_lock(lock, pgdata)
+    held = _take_setup_lock(staging.with_name(staging.name + ".lock"), pgdata)
     try:
         # Another start may have finished the setup while this one waited for the lock.
         if _holds_cluster(pgdata):
@@ -379,7 +337,7 @@ def _build_cluster(config_dir: Path, pgdata: Path) -> None:
             if not staging.exists():
                 owner.unlink(missing_ok=True)
     finally:
-        lock.unlink(missing_ok=True)
+        os.close(held)
 
 
 def _start(pgdata: Path) -> tuple[str, int | None]:

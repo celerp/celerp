@@ -222,6 +222,60 @@ describe("two starts setting up at once", () => {
     expect(fs.readdirSync(path.dirname(dataDir)).sort()).toEqual(["pg"]);
   });
 
+  test("a lock another start takes while this start looks at it is never held twice", async () => {
+    // An ended start left the lock, and another start takes it while this one looks at it: before
+    // each filesystem call this start makes on the lock, in turn (among them between reading what
+    // the lock says and reading which file it is). Whichever call it lands before, the two never
+    // both set up.
+    const ENDED = 4242;
+    const OTHER = 9999;
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    const isRunning = (pid) => pid !== ENDED;
+    const ownPid = Object.getOwnPropertyDescriptor(process, "pid");
+    const names = ["openSync", "readFileSync", "statSync", "fstatSync", "readSync", "closeSync", "rmSync"];
+    let step = 0;
+    for (;;) {
+      step += 1;
+      const dataDir = dataDirIn();
+      const lock = lockOf(dataDir);
+      fs.writeFileSync(lock, `${ENDED}\n`);
+      fs.utimesSync(lock, old, old);
+      let calls = 0;
+      let inside = false;
+      let other = null;
+      let release = null;
+      let mineSetUp = false;
+      const real = Object.fromEntries(names.map((n) => [n, fs[n]]));
+      const spies = names.map((n) => jest.spyOn(fs, n).mockImplementation((first, ...a) => {
+        if (!inside && (typeof first === "number" || String(first).startsWith(lock)) && ++calls === step) {
+          inside = true;
+          Object.defineProperty(process, "pid", { ...ownPid, value: OTHER });
+          try {
+            other = initialiseClusterOnce({ dataDir, isRunning,
+              runInitdb: (t) => new Promise((r) => { release = () => r(finishedCluster(t)); }) });
+          } finally {
+            Object.defineProperty(process, "pid", ownPid);
+            inside = false;
+          }
+        }
+        return real[n](first, ...a);
+      }));
+      let mine;
+      try {
+        mine = initialiseClusterOnce({ dataDir, isRunning,
+          runInitdb: async (t) => { mineSetUp = true; finishedCluster(t); } });
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
+      }
+      await mine.catch((e) => expect(e.message).toMatch(/Another Celerp start/));
+      if (release) release();
+      if (other) await other.catch((e) => expect(e.message).toMatch(/Another Celerp start|holds files/));
+      expect([step, mineSetUp && release !== null]).toEqual([step, false]);
+      if (calls < step) break;
+    }
+    expect(step).toBeGreaterThan(2); // the other start ran before at least one call on the lock
+  });
+
   test("a start stopped after any change of the lock takeover never stops later starts", async () => {
     // A start takes over the lock an ended start left and is stopped right after each change
     // it makes to the lock or a takeover mark, in turn, until a run makes every change. After
@@ -262,7 +316,7 @@ describe("two starts setting up at once", () => {
       const ours = (p) => String(p).startsWith(prefix);
       const spies = [
         jest.spyOn(fs, "openSync").mockImplementation((p, ...a) => {
-          if (!ours(p)) return real.openSync(p, ...a);
+          if (!ours(p) || !/[wxa]/.test(a[0] ?? "r")) return real.openSync(p, ...a); // a read changes nothing
           const fd = real.openSync(p, ...a);
           fds.add(fd);
           change(() => fd);
