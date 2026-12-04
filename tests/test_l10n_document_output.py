@@ -147,6 +147,16 @@ async def test_reverse_charge_wording_printed(client, session):
         assert "article 84" not in text and "reverse charge:" not in text.lower()
 
 
+def test_reverse_charge_on_the_shipping_alone_prints_the_wording():
+    from celerp.output.layout import legal_notes
+
+    doc = {"document_language": "es", "line_items": [{"taxes": [{"category": "standard"}]}],
+           "shipping_taxes": [{"category": "reverse_charge"}],
+           "legal": {"strings": {"reverse_charge": {"en": "Reverse charge.", "es": "Inversión del sujeto pasivo."}}}}
+    assert legal_notes(doc) == ["Inversión del sujeto pasivo."]
+    assert legal_notes({**doc, "shipping_taxes": []}) == []
+
+
 async def test_withheld_amount_payable_on_print(client, session):
     auth = await zz_company(client, session, "zzES", "EUR")
     inv = await doc(client, auth, "invoice", [line(100.0, "zzes-iva-21", "zzes-irpf-15")],
