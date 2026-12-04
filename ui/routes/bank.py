@@ -116,7 +116,7 @@ def setup_routes(app):
                     cls="bank-list__row") for b in banks]
         add = A(t("acct.add_bank_account"), href="/settings/accounting?tab=bank-accounts", cls="btn btn--secondary")
         return await base_shell(
-            page_header(t("bank.list_title"), add),
+            page_header(t("bank.list_title"), actions=[add]),
             *BG.page_flashes(request.query_params),
             P(t("bank.list_intro") if banks else t("acct.no_bank_accounts_configured"), cls="text-muted"),
             Div(*rows, cls="bank-list settings-card") if rows else None,
@@ -147,7 +147,7 @@ def setup_routes(app):
             return RedirectResponse("/accounting/reconcile/start?msg=" + quote(str(e.detail), safe=""), status_code=302)
         return await base_shell(
             page_header(t("bank.page_title", bank=bank.get("bank_name", "")),
-                        A(t("btn.back"), href="/accounting/reconcile/start", cls="btn btn--secondary"),
+                        actions=[A(t("btn.back"), href="/accounting/reconcile/start", cls="btn btn--secondary")],
                         summary=t("bank.page_intro")),
             *BG.page_flashes(request.query_params),
             BG.relabel_notice(bank, bank_url(bank_id)),

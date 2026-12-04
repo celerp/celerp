@@ -6,7 +6,7 @@
   "routes": ["/manufacturing", "/manufacturing/production"],
   "permission": "manage_manufacturing",
   "order": 3,
-  "checked": "c86512efd1ca4b79d44ca9a1cfb4d49d693a129162778652c4c7c274e70db471",
+  "checked": "6f05ac23a72b2b9071368c13110779ad108fb3fbadc4f01b429334fcf8465ed8",
   "steps": [
     {
       "text": "Open the item and choose its {tab} tab. The recipe there lists the components and the quantity of each that one unit takes, so a recipe for pressed rapeseed oil lists the seed.",
@@ -21,10 +21,10 @@
       "capture": {"route": "/manufacturing", "selector": "main", "actions": []}
     },
     {
-      "text": "On {dp}, tick the line and choose Make selected from the Action list. This creates the work order for that item and quantity.",
-      "labels": {"dp": "manufacturing.demand_planning"},
+      "text": "On {dp}, tick the demand line. Choose {make} to create a work order for the quantity still short. To issue the components and receive the finished goods immediately, choose {finish} and confirm.",
+      "labels": {"dp": "manufacturing.demand_planning", "make": "manufacturing.action_make_selected", "finish": "manufacturing.action_make_complete"},
       "image": null,
-      "capture": {"route": "/manufacturing", "selector": "main", "actions": []}
+      "capture": {"route": "/manufacturing", "selector": "#bulkbar-mfg-table", "actions": [{"click": "#mfg-table tbody input.bulk-select"}]}
     },
     {
       "text": "Open {wip}, tick the work order and choose {issue}. The components leave stock and are held as work in progress, and a work order that was still planned starts.",

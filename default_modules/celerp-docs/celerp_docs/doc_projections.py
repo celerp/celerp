@@ -192,6 +192,9 @@ def _status_without_receipts(state: dict) -> str:
     goods came in before it was issued, otherwise what its payments make it. An unpaid bill
     the receipt found awaiting payment is awaiting payment again."""
     before = state.get("pre_receipt_status")
+    if state.get("doc_type") == "purchase_order":
+        # An order owes nothing: it goes back to where the receipt found it.
+        return before or "draft"
     if before == "draft" and not state.get("finalized"):
         return "draft"
     status = payment_status(state, *_payment_balances(state, to_decimal(state.get("amount_paid", 0))))
@@ -264,7 +267,9 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current.setdefault("linked", [])
         current["linked"].append({"entity_id": data["entity_id"], "entity_type": data["entity_type"]})
     elif event_type == "doc.sent":
-        current["status"] = "sent"
+        # A resend records delivery without moving an order back out of receiving.
+        if current.get("doc_type") != "purchase_order" or current.get("status") in ("draft", "sent", "final"):
+            current["status"] = "sent"
         # A send with a recipient emails the document, whichever caller sent it.
         if via := data.get("sent_via") or ("email" if data.get("sent_to") else None):
             current["sent_via"] = via

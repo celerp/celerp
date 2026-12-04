@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets/opening"],
   "permission": "manage_accounting",
   "order": 8,
-  "checked": "7153ca9246f4e173f43e63a4897b4aa9c23b4b70cf2f61fb2c69b8cc56e3fa79",
+  "checked": "17864f419f95ae7c1fc8885e94bb1b5aa1a34233d51dfbba6428641a7e161f6b",
   "steps": [
     {
       "text": "{title} shows what the ledger and the register hold on each asset account at the cutover. Record the opening journal, or use {add} for an opening asset that is missing, until the differences are zero.",

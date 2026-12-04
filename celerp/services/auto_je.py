@@ -2660,6 +2660,16 @@ async def create_for_receipt_undone(
     )
 
 
+async def void_po_receipts(session, *, company_id, user_id, doc_id: str, undo_key: str) -> None:
+    """Undoing a purchase order's receipts voids the entries they posted: the order books
+    nothing of its own, so the goods and what is owed for them leave the books with them."""
+    for row in await _doc_receipt_jes(session, company_id, doc_id):
+        await _void_je_if_posted(
+            session, company_id=company_id, user_id=user_id, doc_id=doc_id, je_id=row.entity_id,
+            idem_key=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}:{row.entity_id}", "v"),
+            reason="Goods received undone", trigger="doc.receive_undone")
+
+
 async def _bill_entries(session, company_id, doc_id: str, doc: dict,
                         base_currency: str) -> tuple[list[dict], list[int | None], list[_Dec]] | None:
     """What a bill books, before any netting: its debit lines and then the AP line, the

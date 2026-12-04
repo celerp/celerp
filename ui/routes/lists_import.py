@@ -55,8 +55,10 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("lists_import.import_lists"),
-                import_back_link("/lists"),
-                A(t("btn.download_template"), href="/lists/import/template", cls="btn btn--secondary"),
+                actions=[
+                    import_back_link("/lists"),
+                    A(t("btn.download_template"), href="/lists/import/template", cls="btn btn--secondary"),
+                ],
             ),
             upload_form(
                 cols=_LIST_IMPORT_SPEC.cols,

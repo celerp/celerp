@@ -22,6 +22,7 @@ from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
 from ui.components.encode import safe_url
+from ui.components.list_page import filter_field, filter_panel
 
 
 def _show_margin(request, settings: dict | None) -> bool:
@@ -94,7 +95,7 @@ def setup_routes(app):
         date_from, date_to, preset = _parse_dates(request, company)
         sort = request.query_params.get("sort", "outstanding")
         sort_dir = request.query_params.get("dir", "desc")
-        header = page_header(t(title_key), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+        header = page_header(t(title_key), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")])
         try:
             data = await fetch(token, params={"date_from": date_from, "date_to": date_to} if date_from else None)
         except APIError as e:
@@ -136,8 +137,10 @@ def setup_routes(app):
             params["date_to"] = date_to
         header = page_header(
             t("page.sales_report"),
-            _group_by_filter(group_by, "/reports/sales"),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            actions=[
+                _group_by_filter(group_by, "/reports/sales"),
+                A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            ],
         )
         try:
             data = await api.get_sales_report(token, params)
@@ -176,8 +179,10 @@ def setup_routes(app):
             params["date_to"] = date_to
         header = page_header(
             t("page.purchases_report"),
-            _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            actions=[
+                _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
+                A(t("label.back"), href="/reports", cls="btn btn--secondary"),
+            ],
         )
         try:
             data = await api.get_purchases_report(token, params)
@@ -210,7 +215,7 @@ def setup_routes(app):
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                header = page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+                header = page_header(t("page.expiring_items"), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")])
                 return await _page_or_fragment(request, header, Div(t("perm.page_no_access"), cls="error-banner"),
                                                title=page_title("page.expiring_items"), nav_active="reports")
             data = {"count": 0, "days_threshold": days, "lines": []}
@@ -220,7 +225,7 @@ def setup_routes(app):
             category_names = {}
 
         content = [
-            page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary")),
+            page_header(t("page.expiring_items"), actions=[A(t("label.back"), href="/reports", cls="btn btn--secondary")]),
             _expiring_view(data, days=days, category_names=category_names),
         ]
         return await _page_or_fragment(request, *content, title=page_title("page.expiring_items"), nav_active="reports")
@@ -693,12 +698,17 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
         hx_target="#main-content",
         hx_swap="outerHTML",
         hx_include="this",
-        cls="filter-select",
+        cls="form-input form-input--sm filter-select",
+    )
+    filters = filter_panel(
+        "/reports/expiring",
+        filter_field(t("filter.period"), days_select, field_id="expiring-days"),
+        reset_href="/reports/expiring", panel_id="expiring-filters",
     )
 
     if not items:
         return Div(
-            Div(days_select, cls="filter-bar"),
+            filters,
             empty_state_cta(t("reports.no_expiring")),
         )
 
@@ -724,10 +734,9 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
     return Div(
         Div(
             Span(t("reports.expiring_summary", count=count, days=threshold), cls="val-chip val-chip--alert"),
-            days_select,
             cls="valuation-bar",
-            style="gap:12px",
         ),
+        filters,
         Table(
             Thead(Tr(Th(t("th.sku")), Th(t("th.name")), Th(t("th.category")), Th(t("th.expiry")), Th(t("th.days_left")), Th(t("th.status")))),
             Tbody(*[_row(i) for i in items]),

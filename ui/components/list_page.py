@@ -6,8 +6,9 @@ filters panel with a label above every filter, then the table and pager. The pan
 GET form, so every filter lives in the URL (GDR 2m): selects submit on change, the search stays
 live, and Apply shows only while a custom date range is being typed. Reset is a link to the page.
 
-Every rule these parts need sits under ``.list-page`` in app.css, so a page takes the layout
-only when it wraps itself in ``Div(..., cls="list-page")``."""
+The filter panel and its fields are styled by their own classes in app.css, so they look the
+same on any page. Only the header's summary line and title size need the page to wrap itself in
+``Div(..., cls="list-page")``."""
 
 from __future__ import annotations
 
@@ -39,12 +40,19 @@ def _presets(lang: str | None) -> list[tuple[str, str]]:
 
 def list_page_header(title: str, *actions, summary="") -> object:
     """The page title, its actions, and a muted summary line under the title (str or FT)."""
-    return page_header(title, *actions, summary=summary)
+    return page_header(title, actions=actions, summary=summary)
+
+
+def _holds_id(ft, element_id: str) -> bool:
+    if getattr(ft, "attrs", {}).get("id") == element_id:
+        return True
+    return any(_holds_id(child, element_id) for child in getattr(ft, "children", ()) if hasattr(child, "attrs"))
 
 
 def filter_field(label: str, control, *, field_id: str, wide: bool = False) -> object:
-    """One filter: its label above its control, the label tied to the control by id."""
-    if not control.attrs.get("id"):
+    """One filter: its label above its control, the label tied to the control by id. A control
+    wrapped with extras (a search box with its help button) keeps its own id on the input."""
+    if not control.attrs.get("id") and not _holds_id(control, field_id):
         control.attrs["id"] = field_id
     return Div(
         Label(label, fr=field_id, cls="filter-field-label"),
@@ -92,19 +100,25 @@ def period_fields(date_from: str, date_to: str, preset: str, *, lang: str | None
     return period, date_from_field, date_to_field
 
 
-def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, reset_href: str,
-                 show_apply: bool = False, lang: str | None = None, panel_id: str | None = None) -> object:
+def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, reset_href: str | None,
+                 show_apply: bool = False, lang: str | None = None, panel_id: str | None = None,
+                 submit_label: str | None = None) -> object:
     """The page's one filters form. hidden carries the state no field shows (sort, per page, a
     type fixed by the menu); empty values are dropped. Apply submits typed dates, so it shows
-    with the custom range (show_apply, then toggled by the Period select)."""
+    with the custom range (show_apply, then toggled by the Period select). A panel whose fields
+    do not submit on their own (typed text and dates only) passes submit_label for an
+    always-visible primary submit in Apply's place."""
     hidden_inputs = [Input(type="hidden", name=k, value=v) for k, v in (hidden or {}).items() if v]
+    submit = (Button(submit_label, type="submit", cls="btn btn--primary btn--sm") if submit_label else
+              Button(t("btn.apply", lang), type="submit", cls="btn btn--secondary btn--sm period-custom",
+                     hidden=not show_apply))
     return Form(
         *hidden_inputs,
         *fields,
         Div(
-            Button(t("btn.apply", lang), type="submit", cls="btn btn--secondary btn--sm period-custom",
-                   hidden=not show_apply),
-            A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset"),
+            submit,
+            A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset")
+            if reset_href is not None else None,
             cls="filter-actions",
         ),
         action=safe_url(action), method="get", cls="list-filters", **({"id": panel_id} if panel_id else {}),

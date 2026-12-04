@@ -247,7 +247,7 @@ def serve_import_template(app, area: str, home: str) -> None:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             return await base_shell(
-                page_header(t("btn.download_template"), import_back_link(home)),
+                page_header(t("btn.download_template"), actions=[import_back_link(home)]),
                 flash(refusal_text(e.detail)),
                 title=page_title("btn.download_template"), request=request,
             )
@@ -458,6 +458,7 @@ def column_mapping_form(
             method="post",
             action=safe_url(confirm_action),
         ),
+        Template(icon("check"), id="mapping-matched-icon"),
         Script(_MAPPING_JS, data_cfg=js_value({"options": option_defs, "mutex": _mutex_groups,
                                                "labels": _mapping_js_labels()})),
         id="import-preview",
@@ -491,12 +492,18 @@ var _MAP_I18N = _MAP_CFG.labels;
     if (!badge) return;
     var v = dd.hiddenInput.value;
     badge.className = 'mapping-badge';
+    badge.removeAttribute('role');
+    badge.removeAttribute('aria-label');
     if (v === SKIP) {
       badge.textContent = _MAP_I18N.skip_badge; badge.classList.add('mapping-badge--skip'); badge.title = _MAP_I18N.skip_title;
     } else if (v === ATTR) {
       badge.textContent = _MAP_I18N.custom_badge; badge.classList.add('mapping-badge--attr'); badge.title = _MAP_I18N.custom_title;
     } else {
-      badge.textContent = '\\u2713'; badge.classList.add('mapping-badge--matched'); badge.title = _MAP_I18N.matched_title;
+      badge.replaceChildren(document.getElementById('mapping-matched-icon').content.cloneNode(true));
+      badge.classList.add('mapping-badge--matched');
+      badge.title = _MAP_I18N.matched_title;
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', _MAP_I18N.matched_title);
     }
   }
 
@@ -775,9 +782,9 @@ def _step_indicator(current: int, has_mapping: bool = False, *, all_done: bool =
             cls = "import-step import-step--active"
         else:
             cls = "import-step"
-        check = "✓" if (all_done or i < current) else str(i)
+        number = icon("check") if (all_done or i < current) else str(i)
         parts.append(Span(
-            Span(check, cls="import-step-num"),
+            Span(number, cls="import-step-num"),
             label,
             cls=cls,
         ))

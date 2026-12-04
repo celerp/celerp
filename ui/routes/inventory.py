@@ -31,6 +31,7 @@ from ui.components.item_fields import LEGACY_CORE_KEYS, core_field_key, item_det
 from ui.components.files import files_error, files_section as _shared_files_section, files_session_expired
 from ui.components.operation_key import kept_operation_key, operation_key_vals, required_operation_key
 from ui.components.shell import base_shell, minimal_shell, module_active, page_header, search_help, toast_header, page_title
+from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.encode import (
     as_js,
     call,
@@ -1473,23 +1474,27 @@ def setup_routes(app):
         ) if v}
         _search_url = "/inventory/content" + (f"?{urlencode(_search_filters)}" if _search_filters else "")
 
+        search = search_bar(
+            placeholder=t("msg.search_inventory_placeholder", lang),
+            target="#inventory-content",
+            url=_search_url,
+            help=search_help(lang, panel_id="page-search-help-panel"),
+            value=p.get("q", ""),
+        )
+        search_label = t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang)
+        # A menu entry fixes the status view (Sold, Archived...), so Reset keeps it and clears the rest.
+        reset_href = "/inventory" + (f"?{urlencode({'status': p['status']})}" if p.get("status") else "")
         return await base_shell(
-            page_header(
-                t("page.inventory", lang),
-                search_bar(
-                    placeholder=t("msg.search_inventory_placeholder", lang),
-                    target="#inventory-content",
-                    url=_search_url,
-                    help=search_help(lang, panel_id="page-search-help-panel"),
-                    label=t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang),
-                    value=p.get("q", ""),
-                ),
-                _inventory_toolbar(p, _settings, _role, lang),
+            Div(
+                list_page_header(t("page.inventory", lang), _inventory_toolbar(p, _settings, _role, lang)),
+                filter_panel("/inventory", filter_field(search_label, search, field_id="search-input", wide=True),
+                             reset_href=reset_href, lang=lang, panel_id="inventory-filters"),
+                content,
+                Script(_SPLIT_DELTA_JS),
+                Script(_BULK_SPLIT_JS),
+                Script(_BULK_TRANSFORM_JS),
+                cls="list-page",
             ),
-            content,
-            Script(_SPLIT_DELTA_JS),
-            Script(_BULK_SPLIT_JS),
-            Script(_BULK_TRANSFORM_JS),
             title=page_title("nav.inventory"),
             nav_active="inventory",
             lang=lang,
@@ -2110,7 +2115,7 @@ def setup_routes(app):
                          (name, f"/inventory/{entity_id}"), (t("inventory.breadcrumb_history"), None)]),
             page_header(
                 t("inventory.history_of", name=name),
-                A(t("inventory.back_to_item"), href=f"/inventory/{entity_id}", cls="btn btn--secondary"),
+                actions=[A(t("inventory.back_to_item"), href=f"/inventory/{entity_id}", cls="btn btn--secondary")],
             ),
             Div(table, pager, cls="page-body"),
             title=page_title("inventory.page_item_history"),
@@ -2172,7 +2177,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                                show_all=show_all, flash_msg=flash_msg, flash_kind=flash_kind, hidden=hidden)
 
     def _recipe_saved_status(msg: str | None = None, kind: str = "saved"):
-        return Div(msg if msg is not None else t("inventory.saved_check"), id="recipe-save-status", cls=f"recipe-save-status hint {kind}", hx_swap_oob="true")
+        return Div(msg if msg is not None else Span(t("inventory.saved_check"), " ", icon("check")), id="recipe-save-status", cls=f"recipe-save-status hint {kind}", hx_swap_oob="true")
 
     @app.get("/api/items/{entity_id}/recipe-section")
     async def recipe_section(request: Request, entity_id: str):
@@ -3904,8 +3909,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             *[Option(category_label(c, category_names.get(c)), value=c, selected=(c == parent_category))
               for c in categories],
             name="child_category",
-            cls="form-input form-input--sm",
-            style="min-width:160px",
+            cls="form-input form-input--sm split-child-category",
         )
 
         # Weight and pieces columns always shown (may be empty if item has no value)
@@ -4463,7 +4467,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             except APIError:
                 pass  # refresh is cosmetic; the save itself already succeeded
         # Autosave: a transient saved indicator, no page reload (consistent with the rest of the UI).
-        return (Div(t("inventory.saved_check"), id="pricing-save-status", cls="recipe-save-status hint saved", hx_swap_oob="true"),
+        return (Div(t("inventory.saved_check"), " ", icon("check"), id="pricing-save-status", cls="recipe-save-status hint saved", hx_swap_oob="true"),
                 *oob_cells, *(HttpHeader(k, v) for k, v in (await _cost_correction_toast(token, corrections)).items()))
 
     @app.post("/api/items/{entity_id}/status")
@@ -8063,8 +8067,10 @@ def _import_page_header() -> FT:
     """The upload page's header, the same before and after a failed upload."""
     return page_header(
         t("page.import_inventory"),
-        import_back_link("/inventory"),
-        A(t("btn.download_template"), href="/inventory/import/template", cls="btn btn--secondary"),
+        actions=[
+            import_back_link("/inventory"),
+            A(t("btn.download_template"), href="/inventory/import/template", cls="btn btn--secondary"),
+        ],
     )
 
 
@@ -8196,7 +8202,7 @@ function batchSplitSubmit(form) {
   if (!Number.isFinite(count) || !Number.isInteger(count) || count < 2) { countEl.setCustomValidity(form.dataset.alertCount); countEl.focus(); countEl.reportValidity(); return; }
   var complementEl = form.querySelector('[name=batch_complement]');
   if (complementEl && (complementEl.validity.badInput || (complementEl.value && (!Number.isFinite(Number(complementEl.value)) || Number(complementEl.value) <= 0)))) { complementEl.setCustomValidity(form.dataset.alertQty); complementEl.focus(); complementEl.reportValidity(); return; }
-  var btn = form.querySelector('.btn--batch-submit');
+  var btn = form.querySelector('[data-batch-submit]');
   if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
   var compEl = form.querySelector('[name=batch_complement]');
   var vals = { batch_qty: qty, batch_count: count };
@@ -8275,7 +8281,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Div(
             # Batch Split submits via JS; onsubmit guard blocks accidental Enter submission.
             Form(
-                Strong(t("inv.batch_split"), cls="action-card-title", style="margin-bottom:4px"),
+                Strong(t("inv.batch_split"), cls="action-card-title batch-split-title"),
                 Div(
                     Input(type="number", name="batch_qty",
                           placeholder=t("inventory.ph_per_child", unit=sell_by_label),
@@ -8298,7 +8304,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                           oninput="batchSplitPreview(this.form)"),
                     Button(t("btn.confirm"), type="button",
                            title=t("inv.tooltip.batch_submit"),
-                           cls="btn btn--primary btn--xs btn--batch-submit",
+                           cls="btn btn--primary btn--xs", data_batch_submit=True,
                            onclick="batchSplitSubmit(this.closest('form'))"),
                     cls="action-card-row",
                 ),

@@ -36,7 +36,7 @@ def _scan(page, code: str) -> None:
     page.locator("#scan-bar-add").click()
     page.wait_for_function(
         "() => !document.getElementById('scan-bar-input').disabled"
-        " && /[\\u2713\\u2717]/.test(document.querySelector('.scan-bar-status')?.textContent || '')",
+        " && document.querySelector('.scan-bar-status svg[data-status-icon]') !== null",
         timeout=8000)
 
 
@@ -78,5 +78,29 @@ def test_a_duplicate_scan_into_the_filled_starter_row_is_still_refused(page, ui_
     _scan(page, sku)
     assert _row_skus(page) == [sku]
     _scan(page, sku)
-    assert "✗" in page.locator(".scan-bar-status").inner_text()
+    assert page.locator('.scan-bar-status svg[data-status-icon="x"]').count() == 1
     assert _row_skus(page) == [sku]
+
+
+def test_scan_status_icons_keep_the_response_message(page, ui_server, api):
+    sku = _seed(api, uuid.uuid4().hex[:6], allow_splitting=False)
+    _new_invoice(page, ui_server, api)
+    for result_key, kind in (("added", "check"), ("failed", "x")):
+        with page.expect_response(lambda response: response.url.endswith("/scan")) as observed:
+            _scan(page, sku)
+        result = observed.value.json()[result_key]
+        expected = result[0] if kind == "check" else result[0]["label"]
+        status = page.locator(".scan-bar-status")
+        assert status.locator(f'svg[data-status-icon="{kind}"]').count() == 1
+        assert status.inner_text().strip() == expected
+
+
+def test_long_scan_refusal_fits_phone(page, ui_server, api):
+    page.set_viewport_size({"width": 390, "height": 844})
+    _new_invoice(page, ui_server, api)
+    code = "INDEPENDENT-REVIEW-UNKNOWN"
+    _scan(page, code)
+    status = page.locator(".scan-bar-status")
+    assert code in status.inner_text()
+    assert status.locator('svg[data-status-icon="x"]').is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390

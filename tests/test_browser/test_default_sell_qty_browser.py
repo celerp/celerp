@@ -482,7 +482,7 @@ def test_the_scan_bar_names_the_placed_quantity(page, ui_server, api):
     inp.press("Enter")
     page.locator("#scan-bar-add").click()
     page.wait_for_function(
-        "() => /\\u2713/.test(document.querySelector('.scan-bar-status')?.textContent || '')", timeout=8000)
+        "() => document.querySelector('.scan-bar-status svg[data-status-icon=\"check\"]') !== null", timeout=8000)
     status = page.locator(".scan-bar-status").inner_text()
     assert sku in status and "0.60" in status and "carat" in status, status
     [line] = api.get(f"/docs/{doc_id}").json()["line_items"]

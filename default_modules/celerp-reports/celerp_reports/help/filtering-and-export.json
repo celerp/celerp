@@ -1,18 +1,18 @@
 {
   "id": "reports.filtering-and-export",
   "title": "Switch a report's date range",
-  "summary": "Use a preset period or a custom range; the report keeps your sort when the period changes.",
+  "summary": "Choose the dates covered by an aging report.",
   "keywords": ["date range", "preset", "custom range", "this month", "period"],
   "routes": ["/reports/ar-aging"],
   "permission": "view_financial_reports",
   "order": 2,
-  "checked": "cc407bbc18ff9899ade955b8ee0d7201edb5cc04e46b37ec14c389616bec265a",
+  "checked": "9b9940db9b5f10a6dce7cbff7e7488334f51662ac07499507f0899f0d601e6af",
   "steps": [
     {
-      "text": "Each report has a row of preset periods such as {month}, or a custom range typed into the two date fields beside them.",
-      "labels": {"month": "filter.this_month"},
+      "text": "On an aging report, choose a preset such as {month}. For a custom period, enter the start and end dates and choose {apply}.",
+      "labels": {"month": "filter.this_month", "apply": "btn.apply"},
       "image": null,
-      "capture": {"route": "/reports/ar-aging", "selector": "main", "actions": []}
+      "capture": {"route": "/reports/ar-aging", "selector": ".date-filter-bar", "actions": []}
     },
     {
       "text": "You can also ask the assistant for a report over any period, such as what customers owed at the end of last month.",

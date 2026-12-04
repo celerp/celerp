@@ -176,13 +176,15 @@ def _status_cards(html: str) -> list[tuple[str, int, str]]:
         r'<span class="status-card-count">(\d+)</span>', html)]
 
 
-async def test_every_status_card_counts_the_rows_its_link_opens(owner_ui, monkeypatch):
+@pytest.mark.parametrize("group", range(3))
+async def test_every_status_card_counts_the_rows_its_link_opens(owner_ui, monkeypatch, group):
     """For every filter combination above that a page can set, and the type filter on each
     document type: each status card's count is the number of rows on the page its link opens."""
     made = await _documents(owner_ui, monkeypatch)
     assert {_PAGE_KEYS.get(k, k) for k in _FILTER_KEYS if k not in _API_ONLY} <= set(_DOC_STATE_KEYS)
     cases = [(n, p) for n, p in _cases(made) if not set(p) & _API_ONLY]
     cases += [(f"doc_type={dt}", {"doc_type": dt}) for dt in _TYPES]
+    cases = cases[group::3]
     checked = 0
     for name, params in cases:
         query = {_PAGE_KEYS.get(k, k): v for k, v in params.items()}

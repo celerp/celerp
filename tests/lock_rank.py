@@ -945,7 +945,7 @@ def ungated_takes(classes=None, *paths: str):
         yield found
     finally:
         # A take whose transaction is still open when the block ends is not yet a leaf.
-        open_sites = {s for leaves in recorder.leaves.values() for _, _, sites in leaves for s in sites}
+        open_sites = {s for leaves in recorder.leaves.values() for _, _, sites, _table in leaves for s in sites}
         for c, info in recorder.classes.items():
             if classes is not None and c not in classes:
                 continue

@@ -65,8 +65,10 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("subscriptions_import.hdr_import"),
-                import_back_link("/subscriptions"),
-                A(t("btn.download_template"), href="/subscriptions/import/template", cls="btn btn--secondary"),
+                actions=[
+                    import_back_link("/subscriptions"),
+                    A(t("btn.download_template"), href="/subscriptions/import/template", cls="btn btn--secondary"),
+                ],
             ),
             upload_form(
                 cols=_SUB_IMPORT_SPEC.cols,

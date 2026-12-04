@@ -2313,7 +2313,7 @@ def setup_ui_routes(app) -> None:
         else:
             body = Div(_register_toolbar(), _register_table(found["items"], _class_names(classes), currency),
                        pagination(page, found["total"], per_page, "/fixed-assets", urlencode(params)))
-        return await _page(request, page_header(t("fixed_assets.title"), *actions),
+        return await _page(request, page_header(t("fixed_assets.title"), actions=[*actions]),
                            P(t("fixed_assets.register_hint"), cls="settings-hint"), _class_accounts_banner(classes), notice,
                            _attention_card(held) if held else "", _reviews_due_card(due) if due else "",
                            due_soon_card(upkeep_due) if upkeep_due else "",
@@ -2594,7 +2594,7 @@ def setup_ui_routes(app) -> None:
         parent = (P(t("fixed_assets.component_of"), " ",
                     A(f"{whole['number']} {whole.get('name') or ''}".strip(), href=f"/fixed-assets/assets/{whole['id']}"),
                     cls="settings-hint") if whole else "")
-        return await _page(request, crumbs, page_header(title, *actions), parent,
+        return await _page(request, crumbs, page_header(title, actions=[*actions]), parent,
                            _exception_card(asset, currency) if asset.get("exception") else "",
                            _sale_card(asset, sale, currency, setup["today"]),
                            _disposal_card(asset, movements, currency),
@@ -2721,8 +2721,10 @@ def setup_ui_routes(app) -> None:
                           for e in report["errors"]], cls="error-list"),
                      cls="flash flash--error", id="fa-recon-errors") if report["errors"] else ""
         return await _page(request, crumbs, page_header(t("fixed_assets.recon_title"),
-                                                        A(t("fixed_assets.opening_title"), href="/fixed-assets/opening",
-                                                          cls="btn btn--secondary")),
+                                                        actions=[
+                                                            A(t("fixed_assets.opening_title"), href="/fixed-assets/opening",
+                                                              cls="btn btn--secondary"),
+                                                        ]),
                            P(t("fixed_assets.recon_hint", cutover=report["cutover"]), cls="settings-hint"), when,
                            P(Strong(t(f"fixed_assets.recon_status.{_RECON_STATUS[report['status']]}")), id="fa-recon-status"),
                            errors, H2(t("fixed_assets.recon_accounts"), cls="section-title"),
@@ -2754,8 +2756,10 @@ def setup_ui_routes(app) -> None:
             return await _refused(request, e, "fixed_assets.opening_title")
         crumbs = breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t("fixed_assets.opening_title"), None)])
         return await _page(request, crumbs, page_header(t("fixed_assets.opening_title"),
-                                                        A(t("fixed_assets.add_asset"), href="/fixed-assets/assets/new",
-                                                          cls="btn btn--secondary")),
+                                                        actions=[
+                                                            A(t("fixed_assets.add_asset"), href="/fixed-assets/assets/new",
+                                                              cls="btn btn--secondary"),
+                                                        ]),
                            P(t("fixed_assets.opening_hint", cutover=shown["cutover"]), cls="settings-hint"),
                            _opening_table(shown["accounts"], currency), _opening_actions(shown["state"], shown["cutover"]),
                            title_key="fixed_assets.opening_title")
@@ -3495,7 +3499,7 @@ def setup_ui_routes(app) -> None:
                                      hint=t("fixed_assets.corrections_empty_hint")))
         report = A(t("fixed_assets.ppa_title"), href="/fixed-assets/reports/prior-period-adjustments",
                    cls="btn btn--secondary")
-        return await _page(request, crumbs, page_header(t("fixed_assets.corrections_title"), report),
+        return await _page(request, crumbs, page_header(t("fixed_assets.corrections_title"), actions=[report]),
                            P(t("fixed_assets.corrections_hint"), cls="settings-hint"),
                            Div(t("fixed_assets.notice.corrections.body", count=waiting), cls="flash flash--warning")
                            if waiting else "", body, title_key="fixed_assets.corrections_title")
@@ -3629,9 +3633,11 @@ def setup_ui_routes(app) -> None:
         history = [H2(t("fixed_assets.tax_history_title"), cls="section-title"), _history_table(book["history"])] \
             if book["history"] else []
         return await _page(request, crumbs,
-                           page_header(t(title), A(t("fixed_assets.book_tax_title"),
-                                                   href=f"/fixed-assets/reports/book-tax?regime={regime}&year={year}",
-                                                   cls="btn btn--secondary")),
+                           page_header(t(title), actions=[
+                                                     A(t("fixed_assets.book_tax_title"),
+                                                       href=f"/fixed-assets/reports/book-tax?regime={regime}&year={year}",
+                                                       cls="btn btn--secondary"),
+                                                 ]),
                            P(t("fixed_assets.tax_books_hint"), cls="settings-hint"),
                            _tax_chooser(regimes, regime, book["year"], "/fixed-assets/tax-books"), banner, status,
                            _tax_year_actions(book), *pools, H2(t("fixed_assets.tax_assets"), cls="section-title"),
@@ -3705,8 +3711,10 @@ def setup_ui_routes(app) -> None:
                   Li(A(t("fixed_assets.ye_period_lock"), href="/settings/accounting?tab=period-lock")), id="fa-ye-next",
                   cls="list-disc")
         return await _page(request, crumbs,
-                           page_header(t(title), A(t("fixed_assets.print"), href=f"/fixed-assets/year-end/print?year={year}",
-                                                   cls="btn btn--secondary", target="_blank")),
+                           page_header(t(title), actions=[
+                                                     A(t("fixed_assets.print"), href=f"/fixed-assets/year-end/print?year={year}",
+                                                       cls="btn btn--secondary", target="_blank"),
+                                                 ]),
                            P(t("fixed_assets.year_end_hint"), cls="settings-hint"), when, ready,
                            H2(t("fixed_assets.ye_items"), cls="section-title"), _year_end_table(report, currency),
                            H2(t("fixed_assets.tax_books_title"), cls="section-title"),

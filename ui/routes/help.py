@@ -149,7 +149,7 @@ def setup_routes(app):
             here = request.url.path + (f"?{request.url.query}" if request.url.query else "")
             body = load_error(t("help.load_failed", lang), lang, href=here)
         page = await base_shell(
-            page_header(t("help.title", lang), *_ask_ai(lang, ai_on)),
+            page_header(t("help.title", lang), actions=[*_ask_ai(lang, ai_on)]),
             Div(*_in_english_notice(lang, ai_on), _search_form(q, module, lang), body, cls="help-page"),
             title=t("help.title", lang), nav_active="help", lang=lang, request=request,
             company_settings=settings,

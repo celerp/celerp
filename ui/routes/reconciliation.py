@@ -95,9 +95,11 @@ def setup_routes(app):
         return await base_shell(
             *page_flashes(request.query_params),
             page_header(f"{t('recon.history')}: {bank.get('bank_name', '')}",
-                        A(t("btn.back"), href="/settings/accounting?tab=bank-accounts", cls="btn btn--secondary"),
-                        reconcile),
-            P(t("recon.history_intro"), cls="text-muted"),
+                        actions=[
+                            A(t("btn.back"), href="/settings/accounting?tab=bank-accounts", cls="btn btn--secondary"),
+                            reconcile,
+                        ]),
+            P(t("recon.history_intro"), cls="text-muted mb-sm"),
             relabel_notice(bank, base),
             cards,
             _history_table(shown, bank_id, bank["currency"]) if items else Div(
