@@ -66,3 +66,66 @@ async def test_an_unlinked_return_is_never_read_against_a_later_sale(client, ses
     # Deterministic whichever lots are asked about.
     assert await _back(session, auth, [late]) == {}
     assert await _back(session, auth, [early[1], late]) == {early[1]: want[early[1]]}
+
+
+async def _journal(session, company_id) -> dict[str, Decimal]:
+    """Every account's net over the posted journal entries."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    session.expire_all()
+    net: dict[str, Decimal] = {}
+    for p in (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "journal_entry"))).scalars().all():
+        if p.state.get("status") == "posted":
+            for e in p.state.get("entries") or []:
+                net[e["account"]] = net.get(e["account"], Decimal(0)) + Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
+    return {a: v for a, v in net.items() if v}
+
+
+async def test_a_release_return_past_what_was_sold_stays_as_booked_and_is_named(client, session, auth, monkeypatch):
+    """Owner return spec 5: a release let two notes on no invoice each take 2 back of a SKU with
+    2 sold (30 and 10), valuing the second note's 2 units from the first lot at 20 each. The
+    books keep it as booked; the note's reader (the API and the AI's document tool) and its
+    page name the 2 units past what was sold and the 40 booked above the cost relieved. The
+    first note matches its sales and names nothing."""
+    from celerp.modules import loader
+    from fasthtml.common import to_xml
+    from ui.routes import documents
+    sku = f"REX-{uuid.uuid4().hex[:4]}"
+    lots = [await _lot(client, auth, sku, 1, cost) for cost in (30.0, 10.0)]
+    for lot in lots:
+        await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    first = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    assert (await _return(client, auth, first, sku, 2)).status_code == 200
+    second = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, second, sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], lots[0], 20.0)
+    books = await _journal(session, auth["company_id"])
+
+    def read(cn):
+        return client.get(f"/docs/{cn}", headers=auth["headers"])
+    doc = (await read(second)).json()
+    assert doc["return_excess"] == [{"sku": sku, "units": "2", "value": "40.00"}]
+    assert "return_excess" not in (await read(first)).json()
+    assert await _journal(session, auth["company_id"]) == books  # named, never rebooked
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+    html = to_xml(documents._render_receive_return_section({**doc, "entity_id": second}))
+    assert f"2 of {sku} came back beyond what was sold" in html and f"booked for {sku} above the cost" in html and "40" in html
+
+
+async def test_a_release_return_valued_above_its_sales_cost_names_the_difference(client, session, auth):
+    """Lots costing 30, 10 and 20 sold; a release valued a return of 2 on no invoice from the
+    last lot at 20 each (40). Those units are read as lots 20 and 10 (30 relieved): the note
+    names 10 booked above the cost relieved and no unit past what was sold."""
+    sku = f"REV-{uuid.uuid4().hex[:4]}"
+    lots = [await _lot(client, auth, sku, 1, cost) for cost in (30.0, 10.0, 20.0)]
+    for lot in lots:
+        await _ship(client, auth, await _invoice(client, auth, [(lot, sku, 1)]), lot)
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await _return(client, auth, cn, sku, 2)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [x["item_id"] for x in r.json()["received_items"]], lots[2], 20.0)
+    excess = (await client.get(f"/docs/{cn}", headers=auth["headers"])).json()["return_excess"]
+    assert [(x["units"], x["value"]) for x in excess] == [("0", "10.00")]

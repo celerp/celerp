@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "የ{category} ምድብ {attributes} የሚባል መለያ የለውም። በቅንብሮች > ክምችት > ምድቦች ውስጥ ወደ {category} ያክሉት፣ ወይም ባዶ ይተዉት።",
   "table.not_applicable": "አይመለከትም",
   "table.not_applicable_hint": "የዚህ ዕቃ ምድብ ይህን መለያ አይጠቀምም። ምክንያቱን ለማየት ሁለቴ ጠቅ ያድርጉ።",
-  "landed.err_clearing_overdrawn": "ይህ ደረሰኝ {amount} ከ{kind} ያንቀሳቅሳል፣ ነገር ግን እዚያ የቀረው የሂሳብ ክፍያ {left} ብቻ ነው። በዚህ ሂሳብ ላይ አስቀድመው የተቀበሉትን ብዛቶች ያረጋግጡ።"
+  "landed.err_clearing_overdrawn": "ይህ ደረሰኝ {amount} ከ{kind} ያንቀሳቅሳል፣ ነገር ግን እዚያ የቀረው የሂሳብ ክፍያ {left} ብቻ ነው። በዚህ ሂሳብ ላይ አስቀድመው የተቀበሉትን ብዛቶች ያረጋግጡ።",
+  "documents.return_excess_units": "{units} ከ{sku} ከተሸጠው በላይ ተመልሰዋል። መዝገቡ እንደተመዘገበው ይቆያል።",
+  "documents.return_excess_value": "ለ{sku} ሽያጮቹ ካወጡት ወጪ በላይ {value} ተመዝግቧል። መዝገቡ እንደተመዘገበው ይቆያል።"
 }

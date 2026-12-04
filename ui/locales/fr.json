@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "La catégorie {category} n'a pas d'attribut {attributes}. Ajoutez-le à {category} dans Paramètres > Stocks > Catégories, ou laissez-le vide.",
   "table.not_applicable": "s.o.",
   "table.not_applicable_hint": "La catégorie de cet article n'utilise pas cet attribut. Double-cliquez pour savoir pourquoi.",
-  "landed.err_clearing_overdrawn": "Cette réception déplacerait {amount} hors de {kind}, mais il ne reste que {left} des frais de la facture à cet endroit. Vérifiez les quantités déjà reçues sur cette facture."
+  "landed.err_clearing_overdrawn": "Cette réception déplacerait {amount} hors de {kind}, mais il ne reste que {left} des frais de la facture à cet endroit. Vérifiez les quantités déjà reçues sur cette facture.",
+  "documents.return_excess_units": "{units} de {sku} sont revenus au-delà de ce qui a été vendu. Les comptes le conservent tel qu'il a été enregistré.",
+  "documents.return_excess_value": "{value} a été comptabilisé pour {sku} au-delà du coût sorti par ses ventes. Les comptes le conservent tel qu'il a été enregistré."
 }

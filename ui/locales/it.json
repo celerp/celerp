@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "La categoria {category} non ha l'attributo {attributes}. Aggiungilo a {category} in Impostazioni > Magazzino > Categorie, oppure lascialo vuoto.",
   "table.not_applicable": "n.a.",
   "table.not_applicable_hint": "La categoria di questo articolo non usa questo attributo. Fai doppio clic per vedere perché.",
-  "landed.err_clearing_overdrawn": "Questo ricevimento sposterebbe {amount} da {kind}, ma lì restano solo {left} dell'addebito della fattura. Controlla le quantità già ricevute su questa fattura."
+  "landed.err_clearing_overdrawn": "Questo ricevimento sposterebbe {amount} da {kind}, ma lì restano solo {left} dell'addebito della fattura. Controlla le quantità già ricevute su questa fattura.",
+  "documents.return_excess_units": "{units} di {sku} sono rientrati oltre quanto venduto. La contabilità lo mantiene come è stato registrato.",
+  "documents.return_excess_value": "Per {sku} sono stati registrati {value} oltre il costo scaricato dalle sue vendite. La contabilità lo mantiene come è stato registrato."
 }

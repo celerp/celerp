@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "لا تحتوي الفئة {category} على السمة {attributes}. أضفها إلى {category} من الإعدادات > المخزون > الفئات، أو اتركها فارغة.",
   "table.not_applicable": "غير منطبق",
   "table.not_applicable_hint": "فئة هذا الصنف لا تستخدم هذه السمة. انقر نقرًا مزدوجًا لمعرفة السبب.",
-  "landed.err_clearing_overdrawn": "سينقل هذا الاستلام {amount} من {kind}، لكن لم يتبقَّ هناك سوى {left} من رسوم الفاتورة. تحقق من الكميات المستلمة بالفعل على هذه الفاتورة."
+  "landed.err_clearing_overdrawn": "سينقل هذا الاستلام {amount} من {kind}، لكن لم يتبقَّ هناك سوى {left} من رسوم الفاتورة. تحقق من الكميات المستلمة بالفعل على هذه الفاتورة.",
+  "documents.return_excess_units": "عاد {units} من {sku} بما يتجاوز الكمية المبيعة. تحتفظ الدفاتر به كما سُجّل.",
+  "documents.return_excess_value": "قُيّد {value} لـ {sku} فوق التكلفة التي حررتها مبيعاته. تحتفظ الدفاتر به كما سُجّل."
 }

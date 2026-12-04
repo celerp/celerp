@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "Danh mục {category} không có thuộc tính {attributes}. Hãy thêm thuộc tính này vào {category} trong Cài đặt > Tồn kho > Danh mục, hoặc để trống.",
   "table.not_applicable": "k/á",
   "table.not_applicable_hint": "Danh mục của mặt hàng này không dùng thuộc tính này. Nhấp đúp để xem lý do.",
-  "landed.err_clearing_overdrawn": "Lần nhận hàng này sẽ chuyển {amount} khỏi {kind}, nhưng chi phí của hóa đơn chỉ còn {left} ở đó. Hãy kiểm tra số lượng đã nhận trên hóa đơn này."
+  "landed.err_clearing_overdrawn": "Lần nhận hàng này sẽ chuyển {amount} khỏi {kind}, nhưng chi phí của hóa đơn chỉ còn {left} ở đó. Hãy kiểm tra số lượng đã nhận trên hóa đơn này.",
+  "documents.return_excess_units": "{units} {sku} đã được trả lại vượt quá số đã bán. Sổ sách giữ nguyên như đã ghi nhận.",
+  "documents.return_excess_value": "{value} đã được ghi nhận cho {sku} cao hơn giá vốn mà các lần bán đã kết chuyển. Sổ sách giữ nguyên như đã ghi nhận."
 }

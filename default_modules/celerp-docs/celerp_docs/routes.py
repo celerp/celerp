@@ -1979,6 +1979,15 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
         except Exception:
             # The note degrades to nothing, as the memo labels do; the stored totals stand.
             doc.pop("memo_fixed_taken", None)
+    elif doc.get("doc_type") == "credit_note" and doc.get("return_received_items"):
+        # What a release let this note take back past what was sold, kept as booked and named
+        # here (owner return spec 5): units no sale sent out, value booked above the cost relieved.
+        from celerp.services import auto_je
+        from celerp.services.fulfill import return_excess
+        if excess := await return_excess(session, company_id, entity_id, row.state):
+            currency = await auto_je.company_currency(session, company_id)
+            doc["return_excess"] = [{"sku": x.sku, "units": plain_number(x.units), "value": money_text(x.value, currency)}
+                                    for x in excess]
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
     doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
                                                 await read_company_units(session, company_id))).reasons

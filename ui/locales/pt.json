@@ -9374,5 +9374,7 @@
   "item.attribute_not_in_category": "A categoria {category} não tem o atributo {attributes}. Adicione-o a {category} em Configurações > Estoque > Categorias, ou deixe-o vazio.",
   "table.not_applicable": "n.a.",
   "table.not_applicable_hint": "A categoria deste item não usa este atributo. Clique duas vezes para ver o motivo.",
-  "landed.err_clearing_overdrawn": "Este recebimento moveria {amount} de {kind}, mas só restam {left} da cobrança da fatura ali. Verifique as quantidades já recebidas nesta fatura."
+  "landed.err_clearing_overdrawn": "Este recebimento moveria {amount} de {kind}, mas só restam {left} da cobrança da fatura ali. Verifique as quantidades já recebidas nesta fatura.",
+  "documents.return_excess_units": "{units} de {sku} voltaram além do que foi vendido. A contabilidade mantém isso como foi registrado.",
+  "documents.return_excess_value": "Foi lançado {value} para {sku} acima do custo baixado pelas suas vendas. A contabilidade mantém isso como foi registrado."
 }

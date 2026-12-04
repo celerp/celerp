@@ -38,6 +38,17 @@ def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, c
     return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
+@dataclass(frozen=True)
+class ReturnExcess:
+    """What a credit note's receipts recorded past what was sold of a product (historical data
+    only; this release refuses neither and books neither): ``units`` back that no eligible sale
+    sent out, and ``value`` the receipts booked above the cost their sales relieved. The books
+    keep both as recorded (owner return spec 5); this only names them."""
+    sku: str
+    units: Decimal
+    value: Decimal
+
+
 async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
     """Per sold lot, how many of its units are back in stock on credit notes now and the cost
     they came back at: every lot a return valued from it (``VALUED_FROM_KEY``) that its credit
@@ -51,7 +62,23 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     on a credit note raised on an invoice, the lots that invoice sent out; on a note raised on
     no invoice, lots sold before the return was received. Returns are read in the order they
     were received, so the answer is the same whichever lots are asked about. Units no such lot
-    can take stay on the lot they name at the value they were booked at."""
+    can take stay on the lot they name at the value they were booked at (return_excess names them)."""
+    return (await _return_attribution(session, cid, lot_ids))[0]
+
+
+async def return_excess(session: AsyncSession, cid, note_id: str, note: dict) -> list[ReturnExcess]:
+    """Per product, what credit note ``note_id`` (state ``note``) took back past what was sold
+    and booked above the cost relieved, read by the same attribution as returned_from: units no
+    eligible sold lot can take, and the value its receipts booked less the share of each sale's
+    cost the units it took back carry. Empty when the note matches its sales."""
+    lots = sorted({r["item_id"] for r in note.get("return_received_items") or [] if r.get("item_id")})
+    excess = (await _return_attribution(session, cid, lots))[1]
+    return [x for (note, _), x in sorted(excess.items()) if note == note_id and (x.units > 0 or x.value > 0)]
+
+
+async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) -> tuple[
+        dict[str, tuple[Decimal, Decimal]], dict[tuple[str, str], ReturnExcess]]:
+    """returned_from's reading, and per (credit note, SKU) the ReturnExcess it leaves."""
     from sqlalchemy import or_, select
 
     from celerp.models.ledger import LedgerEntry
@@ -59,7 +86,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     from celerp.services.record_quantities import sent_out_by
 
     if not lot_ids:
-        return {}
+        return {}, {}
     items = Projection.company_id == cid, Projection.entity_type == "item"
     skus = {str((r.state or {}).get("sku") or "").strip() for r in (await session.execute(select(Projection).where(
         *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
@@ -76,7 +103,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     ).order_by(LedgerEntry.id))).scalars().all()
     notes = {(e.metadata_ or {}).get("source_return_cn") for e in made} - {None}
     if not notes:
-        return {}
+        return {}, {}
     held: dict[str, Decimal] = {}  # returned lot -> units its credit note still holds
     invoice_of: dict[str, str | None] = {}
     for n in (await session.execute(select(Projection).where(
@@ -93,17 +120,40 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
     ).order_by(LedgerEntry.id))).scalars().all()}
     sent = {lot: to_decimal(state.get("quantity") or 0) for lot, state in pool.items()}
     out: dict[str, tuple[Decimal, Decimal]] = {}
+    # What the sales relieved for the units each lot took back, kept apart from ``out``'s
+    # booked value so a receipt booked above it shows as ReturnExcess.value.
+    relieved: dict[str, Decimal] = {}
+    currency = await auto_je.company_currency(session, cid)
+    over: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}  # (note, sku) -> (units, value)
+
+    def note_sku(e: LedgerEntry) -> tuple[str, str]:
+        return e.metadata_.get("source_return_cn"), str(pool[e.metadata_[VALUED_FROM_KEY]].get("sku") or "").strip()
+
+    def count(key: tuple[str, str], units: Decimal, value: Decimal) -> None:
+        u, v = over.get(key, (Decimal(0), Decimal(0)))
+        over[key] = (u + units, v + value)
+
+    def take(e: LedgerEntry, lot: str, units: Decimal) -> tuple[Decimal, Decimal]:
+        """``units`` of ``lot`` taken back by return ``e``: counts the cost its sale relieved for
+        them against e's note, and gives the lot's (units, value) back before them."""
+        had, worth = out.get(lot, (Decimal(0), Decimal(0)))
+        share = returned_cost(pool[lot], (had, relieved.get(lot, Decimal(0))), units, currency) if units else Decimal(0)
+        relieved[lot] = relieved.get(lot, Decimal(0)) + share
+        count(note_sku(e), Decimal(0), -share)
+        return had, worth
+
     excess: list[tuple[LedgerEntry, Decimal]] = []
     for e in made:  # what each return names first, in the order they were received
         if (units := held.get(e.entity_id)) is None:
             continue
         lot = e.metadata_[VALUED_FROM_KEY]
-        had, worth = out.get(lot, (Decimal(0), Decimal(0)))
-        got = max(min(units, sent[lot] - had), Decimal(0))
-        out[lot] = (had + got, worth + auto_je.lot_cost_of_sale(e.data or {}))
+        got = max(min(units, sent[lot] - out.get(lot, (Decimal(0),))[0]), Decimal(0))
+        had, worth = take(e, lot, got)
+        booked = auto_je.lot_cost_of_sale(e.data or {})
+        out[lot] = (had + got, worth + booked)
+        count(note_sku(e), Decimal(0), booked)
         if units > got:
             excess.append((e, units - got))
-    currency = await auto_je.company_currency(session, cid) if excess else None
     for e, units_left in excess:
         lot = e.metadata_[VALUED_FROM_KEY]
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
@@ -112,12 +162,14 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
         for other in sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
                              and pool[o].get("status") == "sold" and eligible(o)),
                             key=lambda o: (made_at[o], o), reverse=True):
-            had, worth = out.get(other, (Decimal(0), Decimal(0)))
-            units = min(units_left, sent[other] - had)
+            units = min(units_left, sent[other] - out.get(other, (Decimal(0),))[0])
             if units > 0:
+                had, worth = take(e, other, units)
                 out[other] = (had + units, worth + returned_cost(pool[other], (had, worth), units, currency))
                 units_left -= units
-    return {lot: back for lot, back in out.items() if lot in lot_ids}
+        count(note_sku(e), units_left, Decimal(0))
+    return ({lot: back for lot, back in out.items() if lot in lot_ids},
+            {k: ReturnExcess(k[1], u, max(v, Decimal(0))) for k, (u, v) in over.items()})
 
 
 @dataclass(frozen=True)
