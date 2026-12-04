@@ -25,7 +25,7 @@ from stripe_connector_support import (  # noqa: F401  (fixtures)
     doc_of, invoice, stripe_company, stripe_relay, sync, turned_on,
 )
 from test_split_payment_import import (
-    PAID, _apply, _dispute, _refund, _reset, _second_company, _split, _two_open_invoices,
+    PAID, _apply, _dispute, _refund, _reset, _second_company, _split, _two_open_invoices, _unmatched,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -127,6 +127,38 @@ async def test_a_provider_allocation_after_a_manual_one_conserves_the_receipt(st
         await invariants(co, 900.0)
     held = {p.get("allocation") for _, p in await _postings(co)}
     assert "pi_split:balance" in held, held
+
+
+@pytest.mark.parametrize("moved, kept", [
+    ((("in_a", 60000), ("in_b", 30000)), [("pi_split:in_a", 500.0)]),
+    ((("in_a", 40000), ("in_b", 30000)), [("pi_split:balance:2", 100.0)]),
+], ids=["onto_the_invoice_it_was_recorded_on", "more_onto_the_balance"])
+async def test_what_stripe_takes_off_an_invoice_after_a_person_recorded_the_balance_stays_held(
+        stripe_company, monkeypatch, moved, kept):
+    """$900: $500 on in_a, $300 on in_b, $100 on the balance, which a person records on in_a. Stripe
+    then moves in_a's share to $600 (the balance it had) or to $400 (more on the balance): the share
+    taken off in_a is held again, on in_a or unmatched (for in_a when it no longer fits there, beside
+    the person's balance record when it is more balance), never lost; back and forth, and again after
+    a reset, the receipt holds the $900 at every step."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    first = _split(co, 90000, (("in_a", 50000), ("in_b", 30000)))
+    assert await receive_payment(first) is True
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_a")
+    await invariants(co, 900.0)
+    for step, payload in enumerate((_split(co, 90000, moved), _split(co, 90000, moved), first,
+                                    _split(co, 90000, moved))):
+        assert await receive_payment(payload) is True
+        await invariants(co, 900.0)
+        if step != 2:
+            assert [(p["reference"], p["amount"]) for p in (await _unmatched(co))["items"]] == kept
+    held = {p.get("allocation") for _, p in await _postings(co)}
+    assert "pi_split:balance" in held, held
+    await _reset(co, monkeypatch)
+    for payload in (first, _split(co, 90000, moved)):
+        assert await receive_payment(payload) is True
+        await invariants(co, 900.0)
 
 
 # -- P1.2 refund pieces -----------------------------------------------------------------------

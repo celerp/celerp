@@ -14,6 +14,7 @@ refused before anything is written (``needs_modules``) and not acknowledged.
 from __future__ import annotations
 
 import functools
+import itertools
 from dataclasses import dataclass
 import logging
 import uuid
@@ -328,7 +329,7 @@ async def receive_payment(payload: dict) -> bool:
             if kept is not None and kept.recorded_company is not None:
                 raise _Moved(reference)
             allowed, _ = await _allocate(session, rows, reference, company_id, amount_minor, currency, paid_at,
-                                         home=cid, posting=[(reference, amount_minor)], kept=[],
+                                         home=cid, posting=[(reference, amount_minor, None)], kept=[],
                                          rest=(reference, None))
             await _lock_kept_refunds(session, reference)
             released_at = kept.released_at if kept is not None else None
@@ -529,7 +530,7 @@ async def conserve_receipt(session, home: uuid.UUID | None, receipt: str, amount
 
 
 async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
-                    paid_at: datetime | None, *, home: uuid.UUID | None, posting: list[tuple[str, int]],
+                    paid_at: datetime | None, *, home: uuid.UUID | None, posting: list[tuple[str, int, str | None]],
                     kept: list[tuple[str, int, str | None]], rest: tuple[str, str | None],
                     leaving: frozenset[str] = frozenset(),
                     ) -> tuple[set[str], list[tuple[str, int, str | None]]]:
@@ -538,11 +539,12 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
     already holds: each part a person recorded on an invoice stays theirs, and each part
     already posted on a document of the company *home* stays at what it posted, except the
     parts *leaving* names, which the caller takes off their invoice. Of what is
-    left, in order: each (key, amount) of *posting* this delivery may record on its
-    invoice, each *kept* (key, amount, invoice) part, then the rest under *rest* (key,
-    invoice). A part the allocation names for more than is left gets what is left; one
-    with nothing left gets nothing. Returns the keys of *posting* the caller records and
-    the unmatched parts written.
+    left, in order: each (key, amount, invoice) of *posting* this delivery may record on
+    its invoice, each *kept* (key, amount, invoice) part, then the rest under *rest* (key,
+    invoice), or under the first of key:2, key:3... no person recorded when one recorded
+    the key. A part the allocation names for more than is left gets what is left, kept
+    unmatched (a *posting* one too); one with nothing left gets nothing. Returns the keys
+    of *posting* the caller records and the unmatched parts written.
 
     Every delivery of a payment allocates here, so what is posted plus what is unmatched
     equals the amount received at every step: a share already posted is never posted
@@ -559,13 +561,19 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
     if left < 0:
         raise ReceiptUnconserved(f"Online payment {receipt} holds {-left} more than the {amount_minor} received")
     allowed: set[str] = set()
-    for key, amount in posting:
-        if key in posted or key in recorded or amount > left:
+    short = []
+    for key, amount, document in posting:
+        if key in posted or key in recorded:
+            continue
+        if amount > left:
+            short.append((key, amount, document))
             continue
         allowed.add(key)
         left -= amount
+    rest_key = next(k for k in itertools.chain([rest[0]], (f"{rest[0]}:{n}" for n in itertools.count(2)))
+                    if k not in recorded)
     parts = []
-    for key, amount, document in kept + [(rest[0], amount_minor, rest[1])]:
+    for key, amount, document in short + kept + [(rest_key, amount_minor, rest[1])]:
         if key in recorded or key in posted or key in allowed or left <= 0:
             continue
         parts.append((key, min(amount, left), document))
@@ -638,7 +646,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             leaving = await _detached_shares(session, cid, reference, dict(parts), moved | stuck)
             allowed, written = await _allocate(
                 session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
-                posting=[(_share_key(reference, i), a) for i, a in todo], kept=kept,
+                posting=[(_share_key(reference, i), a, docs[i]) for i, a in todo], kept=kept,
                 rest=(_share_key(reference, "balance"), None), leaving=frozenset(leaving))
             todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
             for key, amount, document in written:
