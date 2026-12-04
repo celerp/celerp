@@ -9,6 +9,7 @@ and delivery operations sent through the scheduler."""
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import date, timedelta
@@ -398,6 +399,16 @@ async def test_credentials_and_approval_pages(client, session, zz_modules, data_
         unversioned = await ui(auth, "GET", "/settings/tax-compliance/approval")
     assert unversioned.status_code == 200 and 'id="record-approval"' in unversioned.text, unversioned.text
     assert 'id="record-classification"' not in unversioned.text, unversioned.text
+    rows = [{"created_at": "2026-10-03T09:00:00+00:00", "kind": kind, "module_version": "0.1.0", "body": body,
+             "reference": reference} for kind, body, reference in (
+        ("classification", {"classification": "reapproved"}, "AUTH-C"),
+        ("submission", {"key": "permit-notice", "state": "filed"}, None),
+        ("approval", {}, "AUTH-A"))]
+    with patch("ui.api_client.compliance_records", new=AsyncMock(return_value=rows)):
+        details = re.sub(r">\s+<", "><", (await ui(auth, "GET", "/settings/tax-compliance/approval")).text)
+    assert "<td>Reapproved</td><td>AUTH-C</td>" in details, details
+    assert "<td>permit-notice: Filed</td><td>--</td>" in details, details
+    assert "<td>--</td><td>AUTH-A</td>" in details, details
     manifest = next(m for m in loader._loaded if m["name"] == module)
     monkeypatch.setitem(manifest, "version", "0.1.1")
     ok(await record(client, auth, "approval", reference="AUTH-2"))
