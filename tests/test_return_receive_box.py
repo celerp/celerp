@@ -15,6 +15,7 @@ from test_invoice_unshipped_books import _lot
 from test_lot_value_boundary import GAIN, _role
 from test_money_stock_and_contact_invariants import _account_net
 from test_posting_roles_race_pg_draft import race  # noqa: F401  (race is a fixture)
+from test_ui import ui_client  # noqa: F401  (ui_client is a fixture)
 
 pytestmark = pytest.mark.asyncio
 
@@ -113,3 +114,24 @@ async def test_two_identical_receipts_at_once_take_the_goods_in_once(committed_e
             Projection.state["sku"].as_string() == sku))).scalars().all()
         assert sum(float(r.state.get("quantity") or 0) for r in lots if r.state.get("status") == "available") == 2
     assert sum((await _books(committed_engine, cid)).values()) == 80
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["quantity", "unit_cost"])
+async def test_a_figure_too_large_to_store_typed_in_the_receive_box_is_refused_in_words(ui_client, field):
+    """A quantity or unit value no stored float keeps (twenty nines) is refused in the box's own
+    words, naming the line; nothing reaches the API and the click never ends in an error page."""
+    import json
+    from unittest.mock import AsyncMock, patch
+
+    from test_ui import _authed
+
+    form = {"items[0][sku]": "RING-1", "items[0][quantity]": "1", f"items[0][{field}]": "99999999999999999999"}
+    call = AsyncMock()
+    with patch("ui.api_client.receive_return", new=call):
+        ui_client.cookies.update(_authed())
+        r = await ui_client.post("/docs/doc:CN-1/receive-return", data=form)
+    assert r.status_code == 200, r.text
+    toast = json.loads(r.headers["HX-Trigger"])["celerpToast"]
+    assert toast["type"] == "error" and "RING-1" in toast["message"]
+    call.assert_not_awaited()

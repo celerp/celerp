@@ -5857,6 +5857,23 @@ class TestItemActionRouteCompleteness:
         assert "Wholesale" not in price_types
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("typed,words", [("abc", b"is not a number"), ("1e3", b"is not a number"), ("99999999999999999999", b"99999999999999999999 can't be stored")])
+    async def test_a_price_that_is_no_storable_number_is_refused_in_words(self, ui_client, typed, words):
+        """A typed price that is no number, or one no stored float keeps, is refused in the save
+        status naming it; no price is set."""
+        set_price = AsyncMock(return_value={"event_id": "e1"})
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[{"name": "Retail"}])),
+            patch("ui.api_client.get_item", new=AsyncMock(return_value={**_ITEM, "quantity": 1.0})),
+            patch("ui.api_client.set_item_price", new=set_price),
+        ):
+            r = await ui_client.post("/api/items/gc:123/price", data={"retail_price": typed})
+        assert r.status_code == 200
+        assert b"pricing-save-status" in r.content and words in r.content
+        set_price.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_price_api_error_shown(self, ui_client):
         from ui.api_client import APIError
         ui_client.cookies.update(_authed())

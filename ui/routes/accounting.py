@@ -318,10 +318,10 @@ def setup_routes(app):
             ]
             # What each line's currency and rate mean is the journal boundary's to judge, as
             # for every other door; only a figure that is not a number (refused by typed_amount) stops here.
-        except ValueError:
-            error = t("acct.err_amounts_numeric")
         except APIError as e:
             error = api.error_message(e)
+        except ValueError:
+            error = t("acct.err_amounts_numeric")
 
         if error is None:
             try:

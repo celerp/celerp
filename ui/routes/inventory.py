@@ -4050,6 +4050,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return Div(P(refusal_text(exc.detail), cls="flash flash--warning"), id="bulk-action-result")
             except APIError as e:
                 return Div(P(error_message(e), cls="flash flash--warning"), id="bulk-action-result")
+            except ValueError:  # a cost typed as text that is no number
+                return Div(P(t("inventory.invalid_numeric_input"), cls="flash flash--warning"), id="bulk-action-result")
 
 
         payload = {
@@ -4306,10 +4308,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         form = await request.form()
         try:
             await api.adjust_item(token, entity_id, api.typed_amount(str(form.get("new_qty") or "")))
-        except ValueError:
-            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         except APIError as e:
             return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
+        except ValueError:
+            return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
 
     @app.post("/api/items/{entity_id}/transfer")
@@ -4417,8 +4419,11 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     continue
                 try:
                     price = api.typed_amount(val)
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
                 except ValueError:
-                    continue
+                    return Div(t("inventory.not_saved_detail", detail=t("migration.err_export_number", where=pl_name, value=val)),
+                               id="pricing-save-status", cls="recipe-save-status hint error", hx_swap_oob="true")
                 await api.set_item_price(token, entity_id, pl_name, price)
             # A cost change ripples into every recipe that uses this item — recost them now so
             # the Manufacturing tab and margins stay current without any manual step.

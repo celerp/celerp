@@ -3027,10 +3027,10 @@ def setup_routes(app):
         from starlette.responses import Response as _R
         try:
             rate = api.typed_amount(value)
-        except ValueError:
-            return P(t("documents.enter_a_number"), cls="cell-error")
         except APIError as e:
             return P(error_message(e), cls="cell-error")
+        except ValueError:
+            return P(t("documents.enter_a_number"), cls="cell-error")
         try:
             result = await api.set_memo_tax_rate(
                 token, entity_id, rate, confirmed_binding(form, t("documents.memo_rate_wait_for_preview")),
@@ -3059,12 +3059,12 @@ def setup_routes(app):
         currency = str(form.get("currency") or "") or "USD"
         try:
             result = await api.memo_tax_rate_preview(token, entity_id, api.typed_amount(str(form.get("value") or "")))
-        except ValueError:
-            return Span("")
         except APIError as e:
             if e.status == 401:
                 raise
             return Span(error_message(e), cls="cell-error")
+        except ValueError:
+            return Span("")
         return Span(f"{t('doc.tax')} {fmt_money(result.get('tax') or 0, currency)}  "
                     f"{t('doc.total')} {fmt_money(result.get('total') or 0, currency)}",
                     *binding_input(result), cls="text-muted")
@@ -3745,6 +3745,8 @@ def setup_routes(app):
             if isinstance(e.data, dict) and e.data.get("conflicts"):
                 payload["reserved_conflicts"] = e.data["conflicts"]
             return JSONResponse(payload, status_code=e.status)
+        except ValueError:  # a price or discount typed as text that is no number
+            return JSONResponse({"error": t("documents.enter_a_number")}, status_code=422)
         saved = {"ok": True, "version": result.get("version"), "line_ids": _sent_line_ids(patch_data["line_items"])}
         if notice := _fund_notice(result.get("fund_choices_cleared")):
             saved["fund_notice"] = notice
@@ -3928,6 +3930,8 @@ def setup_routes(app):
             amount_str = str(form.get("amount", "0"))
             try:
                 amount = api.typed_amount(amount_str)
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
             except ValueError:
                 return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             payment_date = str(form.get("payment_date", "")).strip() or None
@@ -3937,6 +3941,8 @@ def setup_routes(app):
             conversion_rate_str = str(form.get("conversion_rate", "")).strip()
             try:
                 conversion_rate = api.typed_amount(conversion_rate_str) if conversion_rate_str else None
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
             except ValueError:
                 return _action_error(t("acct.err_bank_rate_invalid", raw=conversion_rate_str))
             await api.record_payment(token, entity_id, {
@@ -4154,6 +4160,8 @@ def setup_routes(app):
             amount_str = str(form.get("amount", "0"))
             try:
                 amount = api.typed_amount(amount_str)
+            except APIError:
+                raise  # a figure the books cannot keep: refused below naming it
             except ValueError:
                 return _action_error(t("migration.err_export_number", where=t("label.amount"), value=amount_str))
             try:
@@ -4224,6 +4232,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
 
     @app.post("/docs/{entity_id}/apply-credit")
@@ -4253,6 +4263,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
 
     @app.delete("/docs/bulk-draft")
@@ -4343,6 +4355,8 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
+        except ValueError:  # an amount typed as text that is no number
+            return _action_error(t("acct.err_not_a_number", where=t("label.amount"), value=form.get("amount", "")))
         # A doc concurrently closed, already paid, or shrunk under its row lock is skipped
         # by the API, not paid. Report every skipped doc by name and reason so the user is
         # never told a partial run fully succeeded; only a clean run refreshes the list.
@@ -5545,6 +5559,8 @@ def setup_routes(app):
             if error_code(e) == "stale_version":
                 return JSONResponse({"code": "stale_version", "error": error_message(e)}, status_code=409)
             return JSONResponse({"error": error_message(e)}, status_code=e.status)
+        except ValueError:  # a price typed as text that is no number
+            return JSONResponse({"error": t("documents.enter_a_number")}, status_code=422)
         saved = {"ok": True, "version": result.get("version"), "line_ids": _sent_line_ids(page)}
         # As on a document: the page shows the money the API just computed, never its own copy.
         try:

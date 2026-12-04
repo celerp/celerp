@@ -115,6 +115,15 @@ class APIError(Exception):
         super().__init__(f"API {status}: {detail}")
 
 
+class TypedNumberRefused(APIError, ValueError):
+    """A typed figure no stored float keeps (typed_amount): money's refusal naming it (an
+    APIError, its words as str) and a ValueError, so a form that refuses a typed figure that is
+    no number answers this one in words too."""
+
+    def __str__(self) -> str:
+        return self.detail
+
+
 class _SharedTransport(httpx.AsyncHTTPTransport):
     """A shared bounded transport reused by every per-token AsyncClient.
 
@@ -482,10 +491,10 @@ def error_text(r: httpx.Response, fallback: str) -> str:
 
 def typed_amount(text) -> float:
     """An amount typed in a form, read through money's one reader (money.money_number) and kept
-    as typed (money.typed_float): a figure no float keeps exactly raises the API's refusal naming
-    it (APIError); text that is no money number ("12_50", "nan", "1e3", "12,50") raises
-    ValueError, as the form's own not-a-number refusal answers it. A number already parsed (a
-    JSON body's value, a default 0) is read from its text."""
+    as typed (money.typed_float): a figure no float keeps exactly raises money's refusal naming it
+    (TypedNumberRefused, an APIError and a ValueError); text that is no money number ("12_50",
+    "nan", "1e3", "12,50") raises ValueError, as the form's own not-a-number refusal answers it. A
+    number already parsed (a JSON body's value, a default 0) is read from its text."""
     from fastapi import HTTPException
 
     from celerp.services.money import money_number, typed_float
@@ -496,7 +505,8 @@ def typed_amount(text) -> float:
     try:
         return typed_float(number)
     except HTTPException as refusal:
-        raise _api_error(refusal.status_code, {"detail": refusal.detail}, "") from None
+        error = _api_error(refusal.status_code, {"detail": refusal.detail}, "")
+        raise TypedNumberRefused(error.status, error.detail, error.data) from None
 
 
 def typed_count(text) -> int:

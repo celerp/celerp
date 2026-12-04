@@ -319,7 +319,7 @@ def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
 
 
 def test_a_form_amount_is_read_as_typed():
-    """The UI reads a typed amount as the API does: a figure no float keeps is the API's refusal."""
+    """The UI reads a typed amount as the API does: a figure no float keeps is money's refusal."""
     from ui.api_client import APIError, error_message, typed_amount
 
     assert typed_amount("99999999999999.98") == 99999999999999.98
@@ -328,9 +328,13 @@ def test_a_form_amount_is_read_as_typed():
             typed_amount(not_a_number)
     for text, figure in _MONEY_TEXT_READ.items():
         assert typed_amount(text) == figure
-    with pytest.raises(APIError) as refused:
-        typed_amount("99999999999999.99")
-    assert refused.value.status == 422 and "99999999999999.99" in error_message(refused.value)
+    for unstorable in ("99999999999999.99", "99999999999999999999"):
+        # Money's refusal naming the figure, and a ValueError, so a form refusing a typed figure
+        # that is no number answers this one in words too.
+        with pytest.raises(APIError) as refused:
+            typed_amount(unstorable)
+        assert isinstance(refused.value, ValueError) and refused.value.status == 422
+        assert unstorable in error_message(refused.value) == str(refused.value)
 
 
 @pytest.mark.parametrize("value, past", [(str(MAX_AMOUNT), True), ("-1000000000000000", True), ("1" + "0" * 100, True),

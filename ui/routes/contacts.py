@@ -1957,7 +1957,9 @@ def setup_routes(app):
             data = {field: api.typed_amount(value) if field == "credit_limit" and value else value}
             await api.patch_contact(token, contact_id, data)
         except APIError as e:
-            refused = e
+            refused = str(e.detail)
+        except ValueError:  # a credit limit typed as text that is no number
+            refused = t("acct.err_not_a_number", where=t("label.credit_limit"), value=value)
         else:
             refused = None
         try:
@@ -1967,7 +1969,7 @@ def setup_routes(app):
         cell = _contact_display_cell(contact_id, field, contact.get(field))
         if refused is not None:
             # The stored value stays in the cell and the reason shows as a toast.
-            return html_response(cell, headers=toast_header(str(refused.detail), "error"))
+            return html_response(cell, headers=toast_header(refused, "error"))
         if field == "name":
             # The page's heading and breadcrumb carry the name too (absent on Company Details).
             name = contact.get("name") or ""
@@ -2437,11 +2439,11 @@ def setup_routes(app):
             if credit_limit_raw:
                 try:
                     data["credit_limit"] = api.typed_amount(credit_limit_raw)
-                except ValueError:
-                    data["credit_limit"] = credit_limit_raw
                 except APIError as e:  # a figure the books cannot keep as typed: the contact is refused
                     refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
                     continue
+                except ValueError:
+                    data["credit_limit"] = credit_limit_raw
 
             idem = f"csv:contact:{contact_import_identity(data)}"
             records.append({

@@ -296,6 +296,9 @@ def setup_routes(app):
             await api.patch_contact_defaults(token, defaults)
         except APIError as e:
             return api.refusal_response(e)
+        except ValueError:  # a credit limit typed as text that is no number
+            return PlainTextResponse(t("acct.err_not_a_number", where=t("label.default_credit_limit"),
+                                       value=form.get("default_credit_limit", "")), status_code=422)
         try:
             price_lists = await api.get_price_lists(token)
             terms = await api.get_payment_terms(token)

@@ -851,6 +851,8 @@ def setup_routes(app):
             for item_id, raw in entered.items():
                 try:
                     components.append({"item_id": item_id, "value": api.typed_amount(raw)})
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
                 except ValueError:
                     pass  # left out, so the refusal names it as having no value
             await api.reconcile_mfg_order(token, run_id, {"components": components, "account": account or None},
@@ -1030,6 +1032,8 @@ def setup_routes(app):
             if field in ("labor_rate", "capacity", "hours_per_day"):
                 try:  # every figure is read as typed (api.typed_amount); no number is refused, nothing sent
                     value = api.typed_amount(raw) if raw else None
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
                 except ValueError:
                     return await _wc_error_response(
                         token, t("migration.err_export_number", where=t(f"field.{field}"), value=raw))

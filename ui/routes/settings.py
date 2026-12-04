@@ -327,10 +327,10 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             if field == "rate":
                 try:
                     rate = api.typed_amount(value)
-                except ValueError:
-                    return P(t("settings.rate_must_be_a_number"), cls="cell-error")
                 except APIError as e:
                     return P(str(e.detail), cls="cell-error")
+                except ValueError:
+                    return P(t("settings.rate_must_be_a_number"), cls="cell-error")
             try:
                 taxes = await getattr(api, gname)(token)
                 if idx < len(taxes):
@@ -411,10 +411,10 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             if field == "days":
                 try:
                     days = api.typed_amount(value)
-                except ValueError:
-                    return P(t("error.days_must_be_number"), cls="cell-error")
                 except APIError as e:
                     return P(str(e.detail), cls="cell-error")
+                except ValueError:
+                    return P(t("error.days_must_be_number"), cls="cell-error")
                 if days < 0:
                     return P(t("error.days_negative"), cls="cell-error")
                 if not days.is_integer():
@@ -557,6 +557,8 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                         else:
                             try:
                                 price_lists[idx][field] = api.typed_amount(value)
+                            except APIError:
+                                raise  # a figure the books cannot keep: refused below naming it
                             except ValueError:
                                 return _pl_cell_error(idx, field, price_lists[idx], pfx,
                                                       t("settings.enter_a_number_greater_than_0"))

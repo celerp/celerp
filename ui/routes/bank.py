@@ -371,6 +371,8 @@ def setup_routes(app):
                 if raw:
                     try:
                         data["rate"] = api.typed_amount(raw)
+                    except APIError:
+                        raise  # a figure the books cannot keep: refused below naming it
                     except ValueError:
                         return await _body(token, bank, view, q, outcome=t("acct.err_bank_rate_invalid", raw=raw))
                 await api.write_off_recon(token, session_id, data)
@@ -437,10 +439,10 @@ def setup_routes(app):
         if rate:
             try:
                 decision["rate"] = api.typed_amount(rate)
-            except ValueError:
-                return again(t("acct.err_bank_rate_invalid", raw=rate))
             except APIError as e:
                 return again(api.error_message(e))
+            except ValueError:
+                return again(t("acct.err_bank_rate_invalid", raw=rate))
         if form.get("match"):  # the stop's "Match it": the nearest entry it showed, instead of what was typed
             decision = {"kind": "match", "je_ids": [str(form.get("match"))]}
         try:

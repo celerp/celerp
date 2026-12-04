@@ -1173,17 +1173,17 @@ def setup_routes(app):
             return P(t("acct.bank_name_and_account_number_are_required"), cls="error-banner")
         try:
             opening_balance = api.typed_amount(opening_balance_raw)
-        except ValueError:
-            return P(t("acct.opening_balance_must_be_a_number"), cls="error-banner")
         except APIError as e:
             return P(error_message(e), cls="error-banner")
+        except ValueError:
+            return P(t("acct.opening_balance_must_be_a_number"), cls="error-banner")
         rate_raw = str(form.get("rate", "")).strip()
         try:
             rate = api.typed_amount(rate_raw) if rate_raw else None
-        except ValueError:
-            return P(t("acct.err_bank_rate_invalid", raw=rate_raw), cls="error-banner")
         except APIError as e:
             return P(error_message(e), cls="error-banner")
+        except ValueError:
+            return P(t("acct.err_bank_rate_invalid", raw=rate_raw), cls="error-banner")
         try:
             await api.create_bank_account(token, {
                 "bank_name": bank_name,
