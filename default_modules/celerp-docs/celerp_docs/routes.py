@@ -1264,10 +1264,11 @@ def _doc_display(state: dict) -> dict:
 
 
 def _doc_row(r: Projection, contact_name: str | None, issue_date: str | None) -> dict:
-    """The list row for a document: its displayed state (``_doc_display``) with ``id``,
-    ``_updated_at`` and the ``contact_name`` the list shows (``party_name_sql``). A document with
-    no issue_date shows ``issue_date``, the ``_doc_issue_date`` it is windowed and sorted by."""
-    row = shown_state(r.state) | {"id": r.entity_id, "_updated_at": r.updated_at.isoformat() if r.updated_at else None,
+    """The list row for a document, before shown_state: its displayed state (``_doc_display``)
+    with ``id``, ``_updated_at`` and the ``contact_name`` the list shows (``party_name_sql``). A
+    document with no issue_date shows ``issue_date``, the ``_doc_issue_date`` it is windowed and
+    sorted by."""
+    row = r.state | {"id": r.entity_id, "_updated_at": r.updated_at.isoformat() if r.updated_at else None,
                      "contact_name": contact_name}
     if not row.get("issue_date") and issue_date:
         row["issue_date"] = issue_date
@@ -1398,10 +1399,11 @@ def _payable_balance(state: dict) -> Decimal:
     return round_money(balance, str(state.get("currency") or "USD").upper())
 
 
-async def query_docs(session: AsyncSession, company_id: str, f: DocListFilters, *, limit: int | None, offset: int = 0) -> dict:
+async def query_docs(session: AsyncSession, company_id: str, f: DocListFilters, *, limit: int | None, offset: int = 0,
+                     settings: dict | None, role: str | None) -> dict:
     """The filtered, sorted document list (newest first unless ``sort``/``dir`` say otherwise):
-    ``{"items", "total"}`` where items carry ``id``. ``limit=None`` returns every matching row;
-    the index passes its page."""
+    ``{"items", "total"}`` where items carry ``id``, each as ``role`` reads it (shown_state).
+    ``limit=None`` returns every matching row; the index passes its page."""
     # Every single-field filter is in the SQL WHERE. The multi-field filters (``_doc_filter``) run
     # in Python over the SQL-ordered rows, so both paths share one ORDER BY.
     tz = await _company_tz(session, company_id)
@@ -1417,7 +1419,7 @@ async def query_docs(session: AsyncSession, company_id: str, f: DocListFilters, 
             out = out[offset:]
         if limit is not None:
             out = out[:limit]
-        return {"items": out, "total": total}
+        return {"items": [shown_state(x, settings, role) for x in out], "total": total}
 
     # Fast path: all filters in SQL - use COUNT + paginated SELECT.
     count_q = select(_func.count()).select_from(Projection).where(*base_where)
@@ -1433,7 +1435,7 @@ async def query_docs(session: AsyncSession, company_id: str, f: DocListFilters, 
         list_q = list_q.limit(limit)
 
     rows = (await session.execute(list_q)).all()
-    return {"items": [_doc_row(*row) for row in rows], "total": total}
+    return {"items": [shown_state(_doc_row(*row), settings, role) for row in rows], "total": total}
 
 
 @router.get("", summary="Find sales and purchasing documents by type, status, contact, date or text, such as unpaid invoices or overdue bills.", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True})
@@ -1442,9 +1444,11 @@ async def list_docs(
     limit: int | None = None,
     offset: int = 0,
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    return await query_docs(session, company_id, filters, limit=limit, offset=offset)
+    return await query_docs(session, company_id, filters, limit=limit, offset=offset, settings=settings, role=role)
 
 
 async def _ids_numbered(session: AsyncSession, company_id, kind: Literal["doc", "list"], number: str,
@@ -1944,7 +1948,7 @@ async def _memo_fixed_taken(session: AsyncSession, company_id, entity_id: str, s
 async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_id), role: str = Depends(get_current_role),
                   settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_doc(session, company_id, entity_id)
-    doc = shown_state(row.state) | {"id": row.entity_id, "version": row.version}
+    doc = row.state | {"id": row.entity_id, "version": row.version}
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
@@ -2028,7 +2032,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
                                              else "partial_returned")
                 lines[i] = line
             doc["line_items"] = lines
-    return _return_costs_shown(doc, role, settings)
+    return shown_state(doc, settings, role)
 
 
 @router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
@@ -4132,6 +4136,8 @@ async def renumber_doc(
     company_id: str = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Change the display number (ref_id / doc_number) of any non-void document.
@@ -4151,7 +4157,7 @@ async def renumber_doc(
     old_ref = state.get("ref_id") or ""
     if new_ref == old_ref:
         # No-op: return current state without emitting an event
-        return shown_state(row.state) | {"id": entity_id}
+        return shown_state(row.state, settings, role) | {"id": entity_id}
 
     entry = await emit_event(
         session,
@@ -4172,7 +4178,7 @@ async def renumber_doc(
     await session.commit()
 
     updated = await _get_doc(session, company_id, entity_id)
-    return shown_state(updated.state) | {"id": entity_id}
+    return shown_state(updated.state, settings, role) | {"id": entity_id}
 
 
 @router.post("/{entity_id}/unvoid", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Restore a voided document to the status it had before it was voided.")
@@ -9016,6 +9022,8 @@ async def export_docs_csv(
     filters: DocListFilters = Depends(),
     cols: str | None = None,
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> StreamingResponse:
     """The document list as CSV: the same filters, order and displayed values as the index, every
@@ -9043,7 +9051,7 @@ async def export_docs_csv(
                     state["issue_date"] = issue_date
                 row = _doc_display(state | {"contact_name": contact_name})
                 if keep is None or keep(row):
-                    yield row | {"entity_id": entity_id}
+                    yield shown_state(row, settings, role) | {"entity_id": entity_id}
         finally:
             await result.close()
 
@@ -9429,6 +9437,8 @@ async def export_lists_csv(
     filters: ListIndexFilters = Depends(),
     cols: str | None = None,
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> StreamingResponse:
     """The list index as CSV: the index's filters and order, every matching row (no page), and the
@@ -9451,7 +9461,7 @@ async def export_lists_csv(
         result = await session.stream(stmt)
         try:
             async for r in result:
-                yield {c: getattr(r, c) for c in out_cols}
+                yield shown_state({c: getattr(r, c) for c in out_cols}, settings, role)
         finally:
             await result.close()
 
@@ -9466,11 +9476,13 @@ async def export_lists_csv(
 async def get_list(
     entity_id: str,
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _get_list(session, company_id, entity_id)
     state = await _fill_list_issue_date(session, company_id, entity_id, row.state)
-    return shown_state(state) | {"id": row.entity_id, "version": row.version,
+    return shown_state(state, settings, role) | {"id": row.entity_id, "version": row.version,
                     "line_holds": await _line_holds(session, company_id, entity_id)}
 
 
@@ -9501,6 +9513,8 @@ async def get_list_page(
     offset: str = "0",
     limit: str = str(_PAGE_LIMIT_MAX),
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """The list header (stored state without line_items), one bounded page of line_items, the total,
@@ -9532,7 +9546,7 @@ async def get_list_page(
         {"lo": off, "hi": off + lim - 1, "cid": str(company_id), "eid": entity_id},
     )).all()
     items = [r.item for r in window if r.item is not None]
-    header = await _fill_list_issue_date(session, company_id, entity_id, shown_state(head.header or {}))
+    header = await _fill_list_issue_date(session, company_id, entity_id, shown_state(head.header or {}, settings, role))
     header["id"] = entity_id
     header["version"] = head.version
     item_meta = await _page_item_meta(session, company_id, items)
@@ -13209,7 +13223,7 @@ async def receive_return(
     key, digest = _operation("receive-return", entity_id, payload)
     if (done := await _earlier_run(session, company_id, key, event_type="doc.return_received",
                                    entity_id=entity_id, digest=digest)) is not None:
-        return _return_costs_shown(done, role, settings)
+        return shown_state(done, settings, role)
     state = row.state
     if state.get("doc_type") != "credit_note":
         raise HTTPException(status_code=409, detail=t("documents.err_return_cn_only"))
@@ -13459,23 +13473,7 @@ async def receive_return(
     )
 
     await session.commit()
-    return _return_costs_shown(result, role, settings)
-
-
-def _return_costs_shown(doc: dict, role: str, settings: dict | None) -> dict:
-    """``doc`` (a credit note, or a receipt of returned goods) as ``role`` reads it: without
-    view_inventory_costs, what came back is shown without its cost (is_cost_key) and the
-    excess a note names without its value, as every cost reader hides it."""
-    from celerp.services.activity_redaction import can_see_costs, is_cost_key
-    if can_see_costs(settings, role):
-        return doc
-    shown = {k: v for k, v in doc.items() if k != "total_cogs_reversed"}
-    for got in ("received_items", "return_received_items"):
-        if got in shown:
-            shown[got] = [{k: v for k, v in x.items() if not is_cost_key(k)} for x in shown[got]]
-    if "return_excess" in shown:
-        shown["return_excess"] = [{k: v for k, v in x.items() if k != "value"} for x in shown["return_excess"]]
-    return shown
+    return shown_state(result, settings, role)
 
 
 def _parcel_moved_on(item_state: dict | None, item_id: str, came_in: float, *, receipt: bool) -> dict | None:
@@ -14118,6 +14116,8 @@ async def tag_doc_file(
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
@@ -14137,7 +14137,7 @@ async def tag_doc_file(
     )
     await session.commit()
     updated = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-    return (updated.state if updated else {}) | {"id": entity_id}
+    return shown_state(updated.state if updated else {}, settings, role) | {"id": entity_id}
 
 
 @lists_router.patch("/{entity_id}/files/{file_id}/description", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Change the description of a file attached to a list.")
@@ -14150,6 +14150,8 @@ async def update_doc_file_description(
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
@@ -14169,7 +14171,7 @@ async def update_doc_file_description(
     )
     await session.commit()
     updated = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-    return (updated.state if updated else {}) | {"id": entity_id}
+    return shown_state(updated.state if updated else {}, settings, role) | {"id": entity_id}
 
 
 @lists_router.delete("/{entity_id}/files/{file_id}", name="list_files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Delete a file attached to a list.")
@@ -14181,6 +14183,8 @@ async def delete_doc_file(
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
     entity_type: str = Depends(_route_entity_type),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _get_file_owner(session, company_id, entity_id, entity_type, for_update=True)
@@ -14200,7 +14204,7 @@ async def delete_doc_file(
     )
     await session.commit()
     updated = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-    return (updated.state if updated else {}) | {"id": entity_id}
+    return shown_state(updated.state if updated else {}, settings, role) | {"id": entity_id}
 
 
 # ---------------------------------------------------------------------------

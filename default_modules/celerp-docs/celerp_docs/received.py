@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import refusal
 from celerp.db import get_session, one_unit
 from celerp.events.engine import emit_event, find_event_by_idempotency
-from celerp.models.projections import Projection
+from celerp.models.projections import Projection, shown_state
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.money import round_money
@@ -617,6 +617,8 @@ async def get_received(
     rid: str,
     company_id: _uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_documents"),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _received_row(session, company_id, rid)
@@ -625,7 +627,7 @@ async def get_received(
     target = targets.get((s.get("booked") or {}).get("target_id"))
     return {
         **_summary(row, target),
-        "document": s.get("document") or {},
+        "document": shown_state(s.get("document") or {}, settings, role),
         "revisions": sorted(s.get("revisions") or [], key=lambda r: r.get("received_at") or "", reverse=True),
         "booked_status": (target.state or {}).get("status") if target is not None else None,
     }

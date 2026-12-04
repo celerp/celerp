@@ -206,3 +206,75 @@ async def test_a_malformed_value_per_unit_is_refused_for_every_role(client, sess
         assert r.status_code in (403, 422), (who, raw, r.text)
         await session.rollback()
         assert await _created(session) == before, (who, raw)
+
+
+def _costs_in(body) -> list[str]:
+    """Every return-cost key ``body`` carries at any depth: total_cogs_reversed, a cost key of
+    what came back, or an excess value."""
+    from celerp.services.activity_redaction import is_cost_key
+    found = []
+    if isinstance(body, dict):
+        for k, v in body.items():
+            if k == "total_cogs_reversed":
+                found.append(k)
+            if k in ("received_items", "return_received_items") and isinstance(v, list):
+                found += [f"{k}.{c}" for x in v if isinstance(x, dict) for c in x if is_cost_key(c)]
+            if k == "return_excess" and isinstance(v, list):
+                found += ["return_excess.value" for x in v if isinstance(x, dict) and "value" in x]
+            found += _costs_in(v)
+    elif isinstance(body, list):
+        for v in body:
+            found += _costs_in(v)
+    return found
+
+
+async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_see_costs(client, session):
+    """The list, a read, the global search, the CSV export and the assistant's document tools
+    all answer through the one document serializer: a role without view_inventory_costs gets
+    no cost of what came back on any of them, a role with it sees it on the read."""
+    from celerp.ai import tools as ai_tools
+    from celerp.main import app
+    from celerp.modules.loader import _BUNDLED_MODULES_DIRS, load_all, register_api_routes
+
+    ctx = await perm_setup(client, session, currency="USD")
+    admin = {"headers": ctx["admin_h"]}
+    sku = f"RVL-{uuid.uuid4().hex[:4]}"
+    await _lot(client, admin, sku, 1, 30.0)
+    cn = await _cn(client, admin, None, [{"sku": sku, "qty": 2}])
+    assert (await client.post(f"/docs/{cn}/receive-return", **admin, json=_valued(sku))).status_code == 200
+    got = (await client.get(f"/docs/{cn}", **admin)).json()
+    number = got.get("doc_number") or got["ref_id"]
+    loaded = load_all(_BUNDLED_MODULES_DIRS[0], _bundled_pluggable_names())
+    register_api_routes(FastAPI(docs_url=None, redoc_url=None), loaded)
+    compiled = ai_tools.compile_agent_capabilities(app, {})
+
+    async def _tool(headers, method, path, args):
+        tool = next(cap for cap in compiled.values() if cap["method"] == method and cap["path"] == path)
+        result = await ai_tools.execute_agent_capability(app, headers["Authorization"], tool, args, f"call-{uuid.uuid4()}")
+        assert result["ok"] is True, result
+        return result
+
+    async def _surfaces(headers):
+        listed = (await client.get("/docs", headers=headers, params={"doc_type": "credit_note"})).json()
+        assert any(d["id"] == cn for d in listed["items"]), listed
+        found = (await client.get("/search", headers=headers, params={"q": number})).json()
+        assert cn in json.dumps(found), found
+        exported = await client.get("/docs/export/csv", headers=headers,
+                                    params={"doc_type": "credit_note", "cols": "doc_number,return_received_items,total_cogs_reversed"})
+        return {
+            "list": listed,
+            "detail": (await client.get(f"/docs/{cn}", headers=headers)).json(),
+            "search": found,
+            "export": exported.text,
+            "ai list": await _tool(headers, "GET", "/docs", {"query": {"doc_type": "credit_note"}}),
+            "ai read": await _tool(headers, "GET", "/docs/{entity_id}", {"path": {"entity_id": cn}}),
+        }
+
+    hidden = await _surfaces(ctx["operator_h"])
+    for surface, body in hidden.items():
+        if surface == "export":
+            assert "cost_" not in body and "cogs" not in body, body
+        else:
+            assert _costs_in(body) == [], (surface, _costs_in(body))
+    shown = await _surfaces(ctx["manager_h"])
+    assert _costs_in(shown["detail"]) and _costs_in(shown["list"]) and _costs_in(shown["ai read"]), shown["detail"]
