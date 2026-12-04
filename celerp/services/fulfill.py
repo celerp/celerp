@@ -209,7 +209,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
                 units_left -= units
         count(note_sku(e), units_left, Decimal(0))
     booked: dict[str, list[Decimal]] = {}  # lot -> what each receipt booked against it
-    took_back = await _receipts_booked(session, cid, live, currency)
+    took_back = await receipts_booked(session, cid, [e.entity_id for e in live], currency)
     for e in live:  # each receipt's booked value over the lots it took back, each up to its share
         left = took_back[e.entity_id]
         count(note_sku(e), Decimal(0), money_net(left, money_total(share for _lot, share in parts[e.id])))
@@ -222,21 +222,26 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
             {k: ReturnExcess(k[1], u, v) for k, (u, v) in over.items()})
 
 
-async def _receipts_booked(session: AsyncSession, cid, made: list, currency: str) -> dict[str, Decimal]:
-    """Per returned lot of ``made`` (the item.created entries of lots returns valued from a sale),
-    what the books took back for it: the cost of goods sold its receipt's standing entry reversed
-    (auto_je.return_receipt_booked), allocated over the lots that receipt valued from a sale by
-    what each recorded (money.allocate_pro_rata). An older release posted a receipt's lots summed
-    before rounding, so a lot's own value rounded is not what was booked for it; the allocation
-    hands out exactly what was, and never rounds a lot on its own."""
+async def receipts_booked(session: AsyncSession, cid, lot_ids: list[str], currency: str) -> dict[str, Decimal]:
+    """Per lot of ``lot_ids`` a return valued from a sale, what the books took back for it: the
+    cost of goods sold its receipt's standing entry reversed (auto_je.return_receipt_booked),
+    allocated over the lots that receipt valued from a sale by what each recorded
+    (money.allocate_pro_rata); 0 for a lot no standing receipt took back. An older release
+    posted a receipt's lots summed before rounding, so a lot's own value rounded is not what
+    was booked for it; the allocation hands out exactly what was, and never rounds a lot on
+    its own."""
     from sqlalchemy import select
 
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
     from celerp.services.money import allocate_pro_rata
 
-    if not made:
+    if not lot_ids:
         return {}
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
+        LedgerEntry.entity_id.in_(list(lot_ids)), LedgerEntry.metadata_["source_return_cn"].as_string().isnot(None),
+    ))).scalars().all()
     notes = sorted({e.metadata_["source_return_cn"] for e in made})
     receipt_of: dict[str, tuple[str, str]] = {}  # returned lot -> (credit note, receipt key)
     for r in (await session.execute(select(LedgerEntry).where(
@@ -249,7 +254,7 @@ async def _receipts_booked(session: AsyncSession, cid, made: list, currency: str
         LedgerEntry.company_id == cid, LedgerEntry.event_type == "item.created",
         LedgerEntry.entity_id.in_(list(receipt_of)), LedgerEntry.metadata_[VALUED_FROM_KEY].as_string().isnot(None),
     ))).scalars().all()}
-    out: dict[str, Decimal] = {e.entity_id: Decimal(0) for e in made}
+    out: dict[str, Decimal] = {lot: Decimal(0) for lot in lot_ids}
     for receipt in sorted({receipt_of[e.entity_id] for e in made if e.entity_id in receipt_of}):
         lots = sorted(lot for lot, of in receipt_of.items() if of == receipt and lot in valued)
         total = await auto_je.return_receipt_booked(session, cid, *receipt)

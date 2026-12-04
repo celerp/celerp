@@ -508,12 +508,15 @@ async def _bought(session, company_id, user_id, row: Projection, cost: Decimal, 
 async def _rehome_returned(session, company_id, user_id, bill_id: str, group: _Group,
                            costs: dict[str, Decimal], account: str, day: str) -> None:
     from celerp.services import auto_je
+    from celerp.services.fulfill import receipts_booked
 
     created = (await _created(session, company_id, [group.returned])).get(group.returned) or {}
     payable = created.get(CONSIGNOR_PAYABLE_FIELD)
     if not payable:
         raise _changed(_sku(created))
-    owed = round_money(auto_je.lot_cost_of_sale(created), await auto_je.company_currency(session, company_id))
+    # What the return took back onto the payable: its receipt's posted share for the lot.
+    owed = (await receipts_booked(session, company_id, [group.returned],
+                                  await auto_je.company_currency(session, company_id)))[group.returned]
     await auto_je.create_for_consigned_return_bought(
         session, company_id=company_id, user_id=user_id, bill_id=bill_id, lot_id=group.returned,
         account=account, value=to_stored_float(money_total(costs[m.entity_id] for m in group.members)),
