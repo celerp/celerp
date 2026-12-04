@@ -574,7 +574,8 @@ def test_a_credit_note_keeps_the_tax_of_an_invoice_taxed_as_a_whole(api_server, 
         assert r.status_code == 204, r.text
         note_id = r.headers["HX-Redirect"].rsplit("/", 1)[-1]
         note = company.get(f"/docs/{note_id}").json()
-        one = [{**line, "quantity": 1} for line in note["line_items"]]
+        # As the page's line editor sends it: the line's total worked out from the new quantity.
+        one = [{**line, "quantity": 1, "line_total": float(line["unit_price"])} for line in note["line_items"]]
         r = ui.post(f"/docs/{note_id}/lines", json={
             "line_items": one, "offset": 0, "doc_taxes": note["doc_taxes"], "expected_version": note.get("version")})
         assert r.status_code == 200, r.text
