@@ -455,6 +455,23 @@ async def test_document_page_downloads_einvoice(client, session):
     assert "ubl.xml" not in (await ui(auth, "GET", f"/docs/{order}")).text
 
 
+
+def test_einvoice_download_without_a_session_goes_to_sign_in():
+    """Mounted where no sign-in guard runs first, both downloads send a signed-out request to sign in."""
+    from unittest.mock import patch
+
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from ui.routes.documents import setup_routes
+
+    app = FastHTML()
+    setup_routes(app)
+    with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+        for fmt in ("ubl", "cii"):
+            r = c.get(f"/docs/doc:1/{fmt}.xml", follow_redirects=False)
+            assert r.status_code == 302 and r.headers["location"] == "/login", (fmt, r.status_code, r.text)
+
 def test_document_allowance_counts_in_its_own_rate_not_the_last_lines():
     from celerp.exchange import ubl as ubl_io
     from celerp.exchange.en16931 import check
