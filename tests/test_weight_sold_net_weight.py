@@ -272,9 +272,8 @@ async def _out_on_memo(client, auth, item_id: str, qty: float) -> str:
 
 async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_back(client, auth, session):
     """A lot out on a memo refuses a change to its measures: the repair names it, the marker
-    stays unset, a repeated start retries it without telling the company again, the memo taking
-    it back brings its weight with its quantity (projections._follow_net_weight: its weight
-    unit is its sell unit), and the next start, with nothing left, sets the marker."""
+    stays unset, a repeated start retries it without telling the company again, and once the
+    memo takes it back the next start repairs it and, with nothing left, sets the marker."""
     held = await _create(client, auth, "HELD", 1000, "carat")
     fine = await _create(client, auth, "FINE", 40, "carat")
     memo = await _out_on_memo(client, auth, held, 1000)
@@ -301,8 +300,8 @@ async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_bac
     r = await client.post(f"/docs/{memo}/revert-lines", headers=auth["headers"], json={"line_entity_ids": [held]})
     assert r.status_code == 200, r.text
     assert (await _state(session, auth, held))["status"] == "available"
-    assert await _weight(session, auth, held) == (1000, "carat")
     await _start(session)
+    assert await _weight(session, auth, held) == (1000, "carat")
     assert await _marker(session) == "done"
 
 
@@ -419,3 +418,32 @@ async def test_a_repair_that_finds_nothing_left_to_correct_sends_no_notice(clien
     assert scanned["done"]
     assert await _repairs(session, auth) == 0
     assert not [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
+
+
+async def test_a_weight_recorded_on_a_custom_unit_survives_every_change_and_a_replay(client, auth, session):
+    """A company whose own unit "ct" counts pieces, holding an item sold by "ct" that records a
+    weight of 2.5 "ct" (as an older release could store a carat weight): the item is not sold by a
+    weight unit (the company's unit types say so), so a change of quantity and a rebuild of the
+    item from its history both keep the weight it records, never its count."""
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    units = (await client.get("/companies/me/units", headers=auth["headers"])).json()
+    units.append({"name": "ct", "label": "Count", "decimals": 0, "unit_type": "pieces"})
+    r = await client.put("/companies/me/units", headers=auth["headers"], json={"units": units})
+    assert r.status_code == 200, r.text
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": "COUNTED", "name": "COUNTED", "quantity": 4, "sell_by": "ct", "weight": 2.5, "weight_unit": "ct",
+        "status": "available"})
+    assert r.status_code == 200, r.text
+    item = r.json()["id"]
+    r = await client.post(f"/items/{item}/adjust", headers=auth["headers"], json={"new_qty": 3})
+    assert r.status_code == 200, r.text
+    await _patch(client, auth, item, notes="recounted")
+    state = await _state(session, auth, item)
+    assert (state["quantity"], state["weight"], state["weight_unit"]) == (3, 2.5, "ct")
+    await lock_company(session, auth["company_id"])
+    await ProjectionEngine.rebuild(session, auth["company_id"])
+    await session.commit()
+    state = await _state(session, auth, item)
+    assert (state["quantity"], state["weight"], state["weight_unit"]) == (3, 2.5, "ct")

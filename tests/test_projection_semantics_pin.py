@@ -25,7 +25,7 @@ from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 
 from shipped_sources import CORE_ROOT, MODULE_ROOT, REPO as ROOT, shipped_sources
 
-PINNED_SEMANTICS = 4
+PINNED_SEMANTICS = 5
 PINNED = {
     "celerp/__init__.py": "16cb0fa737b72fb5",
     "celerp/accounting_roles.py": "23dd00921f8c95d3",
@@ -252,7 +252,7 @@ PINNED = {
     "celerp/services/csv_export.py": "d649676167eb110c",
     "celerp/services/currencies.py": "93505e728301f5b1",
     "celerp/services/demo.py": "626ea972e36792b8",
-    "celerp/services/dev_release_guard.py": "584b2e9bc8e1f136",
+    "celerp/services/dev_release_guard.py": "443f58af93ac82ef",
     "celerp/services/doc_asset_lines.py": "618b841254b0d281",
     "celerp/services/doc_balance.py": "6c2ba85f309f3ede",
     "celerp/services/doc_posting_dependents.py": "8754a8e32c3b906b",
@@ -374,8 +374,8 @@ PINNED = {
     "default_modules/celerp-inventory/celerp_inventory/__init__.py": "5c04595997820c90",
     "default_modules/celerp-inventory/celerp_inventory/migration_sink.py": "a32760ef3195237a",
     "default_modules/celerp-inventory/celerp_inventory/models_import_batch.py": "bcbf7a92a4a33878",
-    "default_modules/celerp-inventory/celerp_inventory/projections.py": "3865e4d6114e844f",
-    "default_modules/celerp-inventory/celerp_inventory/routes.py": "bf7c95858865874b",
+    "default_modules/celerp-inventory/celerp_inventory/projections.py": "f367ed23ddafd4c8",
+    "default_modules/celerp-inventory/celerp_inventory/routes.py": "78a5791a1695c98c",
     "default_modules/celerp-inventory/celerp_inventory/routes_attachments.py": "6ed41c8c3d57bbe6",
     "default_modules/celerp-inventory/celerp_inventory/search.py": "7a4c4f7f0c6151d8",
     "default_modules/celerp-inventory/celerp_inventory/services.py": "b897e31af1b635fa",

@@ -366,3 +366,20 @@ async def test_ui_chip_bar_single_unit_and_no_pieces(monkeypatch):
         "pieces_total": None, "price_totals": {"Retail": 750}, "price_missing": {"Retail": 0},
     })
     assert chips == ["Items: 2", "Quantity (piece): 5", "Retail: $750.00"]
+
+
+async def test_weight_totals_read_each_rows_net_weight():
+    """A weight-sold row counts its net weight (units.item_net_weight: its quantity in its sell
+    unit), not a weight an earlier release left stale; any other row counts the weight it records,
+    including a weight recorded on a custom unit that is not a weight unit."""
+    from celerp.services.units import DEFAULT_UNITS, build_unit_map
+    from celerp_inventory.routes import result_aggregates
+
+    units = build_unit_map([*DEFAULT_UNITS, {"name": "ct", "label": "Count", "decimals": 0, "unit_type": "pieces"}])
+    rows = [
+        {"sku": "STALE", "sell_by": "carat", "quantity": 1.5, "weight": 2, "weight_unit": "carat"},
+        {"sku": "RING", "sell_by": "piece", "quantity": 1, "weight": 3.25, "weight_unit": "gram"},
+        {"sku": "COUNT", "sell_by": "ct", "quantity": 4, "weight": 2, "weight_unit": "ct"},
+    ]
+    agg = result_aggregates(rows, [], True, "USD", units)
+    assert agg["weight_by_unit"] == {"carat": 1.5, "gram": 3.25, "ct": 2}

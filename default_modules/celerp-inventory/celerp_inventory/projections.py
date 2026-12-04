@@ -473,22 +473,14 @@ def _stamp_status_doc(current: dict, data: dict) -> None:
 
 def apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     current = _apply_item_event(state, event_type, data)
+    # A weight-sold item's weight is what the event records: the event writer seals it with
+    # the company's unit types (engine._seal_net_weight, units.SEALED_NET_WEIGHT on events
+    # that carry no item fields). The projection never infers it from unit names, so a
+    # weight recorded on an item whose sell unit is not a weight unit is never overwritten.
     current.update(data.get(SEALED_NET_WEIGHT) or {})
-    _follow_net_weight(current)
     _fold_legacy_category_fields(current, _written(event_type, data, state))
     _keep_on_books(state, current, event_type, data)
     return current
-
-
-def _follow_net_weight(current: dict) -> None:
-    """An item whose weight unit is its sell unit is sold by weight: its quantity IS its net
-    weight, so the weight follows every change of quantity, whichever event makes it. The
-    event writer gives a weight-sold item that weight unit on every event that changes its
-    measures (engine._seal_net_weight, recorded as units.SEALED_NET_WEIGHT on events that do
-    not carry item fields), since only it can read the company's units."""
-    if current.get("weight_unit") and current.get("weight_unit") == current.get("sell_by") \
-            and current.get("quantity") is not None:
-        current["weight"] = current["quantity"]
 
 
 def _keep_on_books(before: dict, after: dict, event_type: str, data: dict) -> None:

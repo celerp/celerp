@@ -1209,9 +1209,11 @@ def result_aggregates(
         if qty is not None:
             unit = str(r.get("sell_by") or "")
             quantity_by_unit[unit] = quantity_by_unit.get(unit, Decimal(0)) + to_decimal(qty)
-        weight = coerce_price(r.get("weight"))
+        # The net weight each row shows (a weight-sold item's quantity in its sell unit).
+        raw_weight, weight_unit = item_net_weight(r, unit_map)
+        weight = coerce_price(raw_weight)
         if weight is not None:
-            unit = str(r.get("weight_unit") or "")
+            unit = str(weight_unit or "")
             weight_by_unit[unit] = weight_by_unit.get(unit, Decimal(0)) + to_decimal(weight)
         pieces = coerce_price(r.get("pieces"))
         if pieces is not None:
