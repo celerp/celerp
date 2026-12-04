@@ -99,6 +99,24 @@ async def test_half_cent_landed_capitalisation_stays_balanced(session):
     assert lines == [("1130-P", 0.02, 0.0), ("1130-FRT", 0.0, 0.01), ("1130-DTY", 0.0, 0.01)]
 
 
+@pytest.mark.asyncio
+async def test_landed_capitalisation_with_nothing_on_hand_expenses_the_rounding_cent(session):
+    """Every unit gone before the bill is finalized: the cent the rounded credits leave above the
+    rounded expense goes with what was expensed, so the entry balances with no inventory line."""
+    from celerp.accounting_roles import AccountRole
+
+    auth = await _company(session, "USD")
+    await auto_je.create_for_landed_capitalisation(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], doc_id="doc:bill-2",
+        landed_by_kind={"freight": 0.005, "duty": 0.005}, landed_by_account={"1130-P": 0.0},
+        receive_suffix="r1", expensed={AccountRole.COGS: 0.014},
+    )
+    await session.commit()
+    (expense, debit, credit), *clearing = await _je(session, auth, "je:auto:doc:bill-2:landed-cap:r1")
+    assert expense != "1130-P" and (debit, credit) == (0.02, 0.0)
+    assert clearing == [("1130-FRT", 0.0, 0.01), ("1130-DTY", 0.0, 0.01)]
+
+
 def _bill(total: float, lines: list[tuple[float, str]], **fields) -> dict:
     return {"doc_type": "bill", "total": total, **fields, "line_items": [
         {"description": "Line", "sku": "SKU" if receive_as == "stock" else "", "receive_as": receive_as,
