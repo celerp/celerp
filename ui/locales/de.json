@@ -2609,6 +2609,7 @@
   "documents.type_to_search": "Suchbegriff eingeben...",
   "documents.undo_receipt": "Wareneingang rückgängig machen",
   "documents.undo_receipt_confirm": "Alles rückgängig machen, was auf diese Rechnung eingegangen ist? Eingegangene Waren verlassen den Bestand und jede Position gilt wieder als nicht eingegangen. Die Rechnung selbst bleibt unverändert.",
+  "documents.undo_receipt_confirm_po": "Alles rückgängig machen, was auf diese Bestellung eingegangen ist? Eingegangene Waren verlassen den Bestand und jede Position gilt wieder als nicht eingegangen. Die Bestellung selbst bleibt bestehen.",
   "documents.confirm_return_selected": "Diese Mengen der ausgewählten Positionen an den Lieferanten zurücksenden? Die Waren verlassen den Bestand.",
   "documents.nothing_to_return": "Nichts zurückzusenden",
   "documents.return_held_reserved": "{qty} reserviert",

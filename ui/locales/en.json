@@ -2925,6 +2925,7 @@
   "documents.type_to_search": "Type to search...",
   "documents.undo_receipt": "Undo receipt",
   "documents.undo_receipt_confirm": "Undo everything received on this bill? Received goods leave stock and every line goes back to not received. The bill itself stays as it is.",
+  "documents.undo_receipt_confirm_po": "Undo everything received on this purchase order? Received goods leave stock and every line goes back to not received. The order itself stays.",
   "documents.confirm_return_selected": "Return these quantities of the selected lines to the supplier? The goods leave stock.",
   "documents.nothing_to_return": "Nothing to return",
   "documents.return_held_reserved": "{qty} reserved",

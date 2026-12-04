@@ -125,6 +125,20 @@ def test_po_page_offers_undo_receipt_after_a_partial_receive():
     assert "Undo receipt" in html
 
 
+def test_undo_receipt_confirm_names_the_document_it_is_on():
+    from ui.i18n import t
+    from ui.routes.documents import _doc_detail
+
+    received = [{"quantity_received": 1, "sku": "B"}]
+    po = _po_page(status="partially_received", received_items=received)
+    assert "Undo everything received on this purchase order?" in po
+    assert "bill" not in t("documents.undo_receipt_confirm_po")
+    bill = to_xml(_doc_detail({"entity_id": "doc:BILL-1", "doc_type": "bill", "ref_id": "BILL-1", "status": "final",
+                               "line_items": [{"quantity": 4, "name": "Beads"}], "received_items": received},
+                              role="owner"))
+    assert "Undo everything received on this bill?" in bill
+
+
 def test_po_page_has_no_undo_receipt_when_nothing_was_received():
     html = _po_page(status="sent", received_items=[], line_items=[{"quantity": 4, "name": "Beads", "line_id": "l1"}])
     assert 'hx-delete="/docs/doc:PO-1/receive"' not in html

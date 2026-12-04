@@ -2608,6 +2608,7 @@
   "documents.type_to_search": "Nhập để tìm kiếm...",
   "documents.undo_receipt": "Hoàn tác nhận hàng",
   "documents.undo_receipt_confirm": "Hoàn tác mọi thứ đã nhận trên hóa đơn này? Hàng đã nhận rời khỏi tồn kho và mỗi dòng trở lại chưa nhận. Bản thân hóa đơn vẫn giữ nguyên.",
+  "documents.undo_receipt_confirm_po": "Hoàn tác mọi thứ đã nhận trên đơn đặt hàng này? Hàng đã nhận rời khỏi tồn kho và mỗi dòng trở lại chưa nhận. Bản thân đơn đặt hàng vẫn được giữ lại.",
   "documents.confirm_return_selected": "Trả lại nhà cung cấp số lượng này của các dòng đã chọn? Hàng sẽ rời khỏi kho.",
   "documents.nothing_to_return": "Không có gì để trả lại",
   "documents.return_held_reserved": "{qty} đã giữ chỗ",

@@ -2608,6 +2608,7 @@
   "documents.type_to_search": "اكتب ما تريد البحث عنه...",
   "documents.undo_receipt": "التراجع عن الاستلام",
   "documents.undo_receipt_confirm": "التراجع عن كل ما استُلم على هذه الفاتورة؟ تخرج البضائع المستلمة من المخزون ويعود كل بند إلى غير مستلم. تبقى الفاتورة نفسها كما هي.",
+  "documents.undo_receipt_confirm_po": "التراجع عن كل ما استُلم على أمر الشراء هذا؟ تخرج البضائع المستلمة من المخزون ويعود كل بند إلى غير مستلم. يبقى أمر الشراء نفسه.",
   "documents.confirm_return_selected": "إرجاع هذه الكميات من البنود المحددة إلى المورد؟ تخرج البضائع من المخزون.",
   "documents.nothing_to_return": "لا شيء للإرجاع",
   "documents.return_held_reserved": "{qty} محجوز",

@@ -2608,6 +2608,7 @@
   "documents.type_to_search": "Ketik untuk mencari...",
   "documents.undo_receipt": "Batalkan penerimaan",
   "documents.undo_receipt_confirm": "Batalkan semua yang diterima pada tagihan ini? Barang yang diterima keluar dari stok dan setiap baris kembali menjadi belum diterima. Tagihannya sendiri tetap seperti semula.",
+  "documents.undo_receipt_confirm_po": "Batalkan semua yang diterima pada pesanan pembelian ini? Barang yang diterima keluar dari stok dan setiap baris kembali menjadi belum diterima. Pesanannya sendiri tetap ada.",
   "documents.confirm_return_selected": "Kembalikan jumlah ini dari baris yang dipilih ke pemasok? Barangnya keluar dari stok.",
   "documents.nothing_to_return": "Tidak ada yang dikembalikan",
   "documents.return_held_reserved": "{qty} dipesan",

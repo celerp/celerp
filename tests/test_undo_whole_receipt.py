@@ -188,7 +188,7 @@ async def test_undo_receipt_route(client, session, auth, monkeypatch):
 
 
 @pytest.mark.parametrize("key", ["docs.undo_receipt_after_return", "documents.undo_receipt",
-                                 "documents.undo_receipt_confirm"])
+                                 "documents.undo_receipt_confirm", "documents.undo_receipt_confirm_po"])
 def test_undo_receipt_copy_in_every_locale(key):
     from ui import i18n
     for code in i18n.available_langs():

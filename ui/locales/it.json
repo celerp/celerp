@@ -2609,6 +2609,7 @@
   "documents.type_to_search": "Digita per cercare...",
   "documents.undo_receipt": "Annulla ricevimento",
   "documents.undo_receipt_confirm": "Annullare tutto ciò che è stato ricevuto su questa fattura? La merce ricevuta esce dal magazzino e ogni riga torna non ricevuta. La fattura resta com'è.",
+  "documents.undo_receipt_confirm_po": "Annullare tutto ciò che è stato ricevuto su questo ordine d'acquisto? La merce ricevuta esce dal magazzino e ogni riga torna non ricevuta. L'ordine rimane.",
   "documents.confirm_return_selected": "Rendere al fornitore queste quantità delle righe selezionate? La merce esce dal magazzino.",
   "documents.nothing_to_return": "Niente da rendere",
   "documents.return_held_reserved": "{qty} riservato",

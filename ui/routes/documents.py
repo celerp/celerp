@@ -1475,7 +1475,8 @@ def _render_undo_receipt_section(doc: dict, can_undo: bool):
         Button(t("documents.undo_receipt"), type="submit", cls="btn btn--secondary btn--sm"),
         id="undo-receipt-form",
         hx_delete=f"/docs/{entity_id}/receive",
-        hx_confirm=t("documents.undo_receipt_confirm"),
+        hx_confirm=t("documents.undo_receipt_confirm_po" if doc.get("doc_type") == "purchase_order"
+                     else "documents.undo_receipt_confirm"),
         hx_swap="none",
     )
 

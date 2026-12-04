@@ -2608,6 +2608,7 @@
   "documents.type_to_search": "Digite para pesquisar...",
   "documents.undo_receipt": "Desfazer recebimento",
   "documents.undo_receipt_confirm": "Desfazer tudo o que foi recebido nesta fatura? As mercadorias recebidas saem do estoque e cada linha volta a não recebida. A fatura em si continua como está.",
+  "documents.undo_receipt_confirm_po": "Desfazer tudo o que foi recebido nesta ordem de compra? As mercadorias recebidas saem do estoque e cada linha volta a não recebida. A ordem em si é mantida.",
   "documents.confirm_return_selected": "Devolver estas quantidades das linhas selecionadas ao fornecedor? As mercadorias saem do estoque.",
   "documents.nothing_to_return": "Nada a devolver",
   "documents.return_held_reserved": "{qty} reservado",

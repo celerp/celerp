@@ -2609,6 +2609,7 @@
   "documents.type_to_search": "Saisissez un critère de recherche...",
   "documents.undo_receipt": "Annuler la réception",
   "documents.undo_receipt_confirm": "Annuler tout ce qui a été reçu sur cette facture ? Les marchandises reçues sortent du stock et chaque ligne redevient non reçue. La facture elle-même reste inchangée.",
+  "documents.undo_receipt_confirm_po": "Annuler tout ce qui a été reçu sur ce bon de commande ? Les marchandises reçues sortent du stock et chaque ligne redevient non reçue. Le bon de commande lui-même est conservé.",
   "documents.confirm_return_selected": "Renvoyer ces quantités des lignes sélectionnées au fournisseur ? Les marchandises sortent du stock.",
   "documents.nothing_to_return": "Rien à renvoyer",
   "documents.return_held_reserved": "{qty} réservé",

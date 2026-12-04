@@ -2608,6 +2608,7 @@
   "documents.type_to_search": "Escriba para buscar...",
   "documents.undo_receipt": "Deshacer recepción",
   "documents.undo_receipt_confirm": "¿Deshacer todo lo recibido en esta factura? Los bienes recibidos salen del stock y cada línea vuelve a no recibida. La factura en sí queda igual.",
+  "documents.undo_receipt_confirm_po": "¿Deshacer todo lo recibido en esta orden de compra? Los bienes recibidos salen del stock y cada línea vuelve a no recibida. La orden en sí se conserva.",
   "documents.confirm_return_selected": "¿Devolver estas cantidades de las líneas seleccionadas al proveedor? Los bienes salen del stock.",
   "documents.nothing_to_return": "Nada que devolver",
   "documents.return_held_reserved": "{qty} reservado",
