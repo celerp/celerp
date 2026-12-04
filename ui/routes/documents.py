@@ -1476,13 +1476,39 @@ def _return_box_id(entity_id) -> str:
     return f"receive-return-{str(entity_id).replace(':', '-')}"
 
 
-def _render_receive_return_section(doc: dict):
-    """Receive Returns button - shown on credit notes when celerp-inventory is installed.
+def _customer_return_rows(doc: dict) -> list[dict]:
+    """What a credit memo's receive box offers: each stocked line, at the memo's quantity less
+    what came back of its SKU already (earlier lines first), so an ordinary return needs
+    nothing typed and a second visit offers only the rest."""
+    from decimal import Decimal
+    back: dict[str, Decimal] = {}
+    for got in doc.get("return_received_items") or []:
+        back[got.get("sku") or ""] = back.get(got.get("sku") or "", Decimal(0)) + Decimal(str(got.get("quantity") or 0))
+    rows: list[dict] = []
+    for li in doc.get("line_items") or []:
+        sku = li.get("sku") or ""
+        if not sku or (li.get("sell_by") or "") in ("service", "hour"):
+            continue
+        quantity = Decimal(str(li.get("quantity") or 0))
+        taken = min(quantity, back.get(sku, Decimal(0)))
+        back[sku] = back.get(sku, Decimal(0)) - taken
+        rows.append({"sku": sku, "item_id": li.get("item_id") or "", "name": li.get("name") or sku,
+                     "unit": li.get("unit") or "", "quantity": plain_number(quantity - taken)})
+    return rows
 
-    Mirrors _render_fulfill_section() but for the return direction.
-    Hidden on draft/void. Shows badge once return_received_items is set.
-    Clicking fires the receive-return endpoint with all CN line items as hidden fields (full qty, no inline editing).
-    """
+
+def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
+                                   notice: str | dict | None = None, confirm_extra: bool = False):
+    """The receive box of a finalized credit memo, when celerp-inventory is installed.
+
+    Each stocked line has its own quantity field, at what the memo credits less what came
+    back already (_customer_return_rows); the user changes it to what actually came back, leaves it at
+    0 for goods that did not, and adds a product the memo does not name. Receiving never
+    changes the memo. ``rows`` keeps what the user entered when the server asks for more:
+    a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
+    from), or, with ``confirm_extra``, whether goods already received came in again.
+    ``notice`` is the server's message, shown in the box. Once goods came in, the box lists
+    them with Revert Return Stock, and the same form folds under Receive more goods."""
     from celerp.modules.loader import loaded_modules
     if not any(m["name"] == "celerp-inventory" for m in loaded_modules()):
         return ""
@@ -1493,63 +1519,59 @@ def _render_receive_return_section(doc: dict):
 
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     cid_safe = _return_box_id(entity_id)
-
-    # Already received - show Revert Return Stock button (GDR: user must be able to undo)
     received = doc.get("return_received_items") or []
-    if received:
-        undo_form = Form(
-            Button(t("btn.revert_return_stock"),
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.revert_return_tooltip"),
-            ),
-            hx_delete=f"/docs/{entity_id}/receive-return",
-            hx_confirm=t("documents.revert_return_confirm"),
-            hx_target=f"#{cid_safe}",
-            hx_swap="outerHTML",
-        )
-        return Div(undo_form, id=cid_safe)
-
-    # Only show button if there are stocked line items to return
-    line_items = doc.get("line_items") or []
-    stocked = [li for li in line_items if (li.get("sku") or "") and (li.get("sell_by") or "") not in ("service", "hour")]
-    if not stocked:
+    rows = _customer_return_rows(doc) if rows is None else rows
+    if not rows and not received:
         return ""
 
-    # Hidden fields carry sku + quantity only - backend resolves all other values
-    hidden_fields = []
-    for i, li in enumerate(stocked):
-        hidden_fields += [
-            Input(type="hidden", name=f"items[{i}][sku]",      value=li.get("sku", "")),
-            Input(type="hidden", name=f"items[{i}][quantity]", value=str(li.get("quantity") or 0)),
-        ]
+    def row_fields(i: int, row: dict) -> Div:
+        # A memo line shows its product; a product the memo does not name is picked by its SKU.
+        product = ([Span(row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})",
+                         cls="receive-row__label"),
+                    Input(type="hidden", name=f"items[{i}][sku]", value=row["sku"])] if row.get("name") else
+                   [searchable_select(f"items[{i}][sku]", [], value=row.get("sku") or "",
+                                      placeholder=t("documents.receive_other_product"),
+                                      search_url="/docs/return-product-options",
+                                      aria_label=t("documents.receive_other_product"))])
+        value = ([_line_number_field("", name=f"items[{i}][unit_cost]", min="0", step="any",
+                                     value=row.get("unit_cost") or "", placeholder=t("documents.receive_unit_value"),
+                                     aria_label=t("documents.receive_unit_value"), style="width:9em;",
+                                     cls="li-measure-input", required=True)]
+                 if row.get("unit_cost") or (row.get("sku") and row["sku"] in value_for) else [])
+        return Div(*product,
+                   *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
+                   _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
+                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input"),
+                   *value, cls="receive-row inline-form-row")
 
-    return Div(
-        Form(
-            *hidden_fields,
-            operation_key_input(),
-            Button(t("btn.receive_returns"),
-                cls="btn btn--primary btn--sm",
-                title=t("documents.receive_returns_tooltip"),
-                hx_post=f"/docs/{entity_id}/receive-return",
-                hx_confirm=t("documents.receive_returns_confirm"),
-                hx_encoding="application/x-www-form-urlencoded",
-                hx_target=f"#{cid_safe}",
-                hx_swap="outerHTML",
-                hx_include="closest form",
-            ),
-        ),
-        id=cid_safe,
+    if all(row.get("name") for row in rows):
+        rows = [*rows, {}]
+    lines = [row_fields(i, row) for i, row in enumerate(rows)]
+
+    target = dict(hx_post=f"/docs/{entity_id}/receive-return", hx_target=f"#{cid_safe}", hx_swap="outerHTML")
+    form = Form(
+        *([Div(refusal_text(notice) if isinstance(notice, dict) else notice, cls="field-error", role="alert")]
+          if notice else []),
+        *lines,
+        operation_key_input(),
+        Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
+               cls="btn btn--primary btn--sm", title=t("documents.receive_returns_tooltip"),
+               **({"name": "extra", "value": "1"} if confirm_extra else {})),
+        **target,
     )
-
-
-
-    """Fulfillment badge - shown when doc is fulfilled."""
-    fs = doc.get("fulfillment_status") or ""
-    if fs == "fulfilled":
-        return Span(t("doc.fulfilled"), cls="badge badge--active")
-    if fs == "partial":
-        return Span(t("doc.partially_fulfilled"), cls="badge badge--amber")
-    return None
+    if not received:
+        return Div(form, id=cid_safe)
+    got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
+                  *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
+               for r in received], cls="receive-return__got")
+    undo_form = Form(
+        Button(t("btn.revert_return_stock"), cls="btn btn--secondary btn--sm", title=t("documents.revert_return_tooltip")),
+        hx_delete=f"/docs/{entity_id}/receive-return",
+        hx_confirm=t("documents.revert_return_confirm"),
+        hx_target=f"#{cid_safe}",
+        hx_swap="outerHTML",
+    )
+    return Div(got, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe)
 
 
 def _doc_section_url(doc_type: str) -> str:
@@ -2668,6 +2690,29 @@ def setup_routes(app):
             cls="bulk-payment-panel",
         )
         return panel
+
+    @app.get("/docs/return-product-options")
+    async def doc_return_product_options(request: Request):
+        """The products a customer return can bring back, for the receive box's product picker:
+        option fragments for the typed text, one per SKU, empty for no text."""
+        from starlette.responses import Response as _R
+        token = _token(request)
+        q = request.query_params.get("q", "").strip()
+        if not token or not q:
+            return _R(status_code=200, content="")
+        try:
+            found = (await api.list_items(token, {"q": q, "limit": 20}))["items"]
+        except APIError:
+            found = []
+        skus: dict[str, str] = {}
+        for item in found:
+            if item.get("sku") and str(item.get("status") or "").lower() != "draft":
+                skus.setdefault(item["sku"], item.get("name") or "")
+        options = [Div(f"{sku} - {name}" if name else sku, cls="combobox-option", data_value=sku)
+                   for sku, name in skus.items()]
+        options.append(Div(t("msg.no_results"), cls="combobox-option combobox-option--empty",
+                           style="display:none" if skus else ""))
+        return html_response(tuple(options))
 
     @app.get("/docs/{entity_id}")
     async def doc_detail(request: Request, entity_id: str):
@@ -4701,30 +4746,55 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-        cid_safe = _return_box_id(entity_id)
         form = await request.form()
         items_raw: dict[int, dict] = {}
         for key, value in form.multi_items():
             m = _re.match(r"items\[(\d+)\]\[(\w+)\]", key)
             if m:
-                idx, field = int(m.group(1)), m.group(2)
-                items_raw.setdefault(idx, {})[field] = value
-        # Every line goes on as the memo holds it: the API refuses a quantity of 0 or less, or
-        # no line at all, with the step to take, so the screen never drops one.
-        items = []
+                items_raw.setdefault(int(m.group(1)), {})[m.group(2)] = str(value).strip()
+        # A line left empty or at 0 did not come back; any other figure is sent as typed, and
+        # the API refuses one below 0 with the step to take.
+        rows, items = [], []
         for idx in sorted(items_raw):
             row = items_raw[idx]
+            if not row.get("sku"):
+                continue
+            rows.append(row)
             try:
-                qty = api.typed_amount(str(row.get("quantity") or "").strip())
+                qty = api.typed_amount(row.get("quantity") or "0")
+                unit_cost = api.typed_amount(row["unit_cost"]) if row.get("unit_cost") else None
             except ValueError:
-                return _action_error(t("documents.invalid_returned_quantity", id=row.get("sku", "")))
-            items.append({"sku": row.get("sku", ""), "quantity": qty})
+                return _action_error(t("documents.invalid_returned_quantity", id=row["sku"]))
+            if qty:
+                items.append({"sku": row["sku"], "quantity": qty,
+                              **({"item_id": row["item_id"]} if row.get("item_id") else {}),
+                              **({"unit_cost": unit_cost} if unit_cost is not None else {})})
+        if not items:
+            return _action_error(t("documents.return_nothing_selected"))
         try:
-            await api.receive_return(token, entity_id, items, **submitted_operation_key(form))
+            await api.receive_return(token, entity_id, items, extra=form.get("extra") == "1",
+                                     **submitted_operation_key(form))
         except APIError as e:
             if e.status == 401:
                 raise
-            return _action_error(e)
+            # What the server needs to know to receive the goods is asked for in the box,
+            # keeping what the user entered.
+            data = e.data if isinstance(e.data, dict) else {}
+            asked = data.get("message_key")
+            if asked not in ("documents.err_return_value_needed", "documents.err_return_already_received"):
+                return _action_error(e)
+            try:
+                doc = await api.get_doc(token, entity_id)
+            except APIError:
+                return _action_error(e)
+            sku = (data.get("params") or {}).get("sku") or ""
+            for row in rows:
+                memo_line = next((r for r in _customer_return_rows(doc) if r["sku"] == row["sku"]), None)
+                row.update(name=row.get("name") or (memo_line or {}).get("name") or "",
+                           unit=(memo_line or {}).get("unit") or "")
+            return _render_receive_return_section(
+                doc, rows, value_for=frozenset({sku}) if asked == "documents.err_return_value_needed" else frozenset(),
+                notice=data, confirm_extra=asked == "documents.err_return_already_received")
         try:
             doc = await api.get_doc(token, entity_id)
         except Exception:
@@ -4737,7 +4807,6 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-        cid_safe = _return_box_id(entity_id)
         try:
             await api.undo_receive_return(token, entity_id)
         except APIError as e:

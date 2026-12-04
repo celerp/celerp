@@ -13077,6 +13077,8 @@ class ReceiveReturnPayload(BaseModel):
     items: list[ReturnReceivedItem]
     notes: str | None = None
     idempotency_key: str | None = None
+    # The user says goods of a line already received in full came in again (not a duplicate).
+    extra: bool = False
 
 
 def _returned_lot_origin(ref: dict, cost: Decimal, *, sold: bool = True) -> dict:
@@ -13216,12 +13218,27 @@ async def receive_return(
     unit_map = await _get_unit_map(session, company_id)
     for it in payload.items:
         if it.quantity <= 0:
-            # The quantity comes from the memo's line, so the way out is on the memo.
-            raise HTTPException(status_code=422, detail=t(
-                "documents.err_return_line_quantity", sku=it.sku, quantity=plain_number(it.quantity),
-                button=t("doc.revert_to_draft")))
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_return_line_quantity", sku=it.sku, quantity=plain_number(it.quantity)))
         sell_by = sell_by_map.get(it.sku or "") or cn_line_sell_by.get(it.sku or "") or None
         validate_line_quantity(it.quantity, sell_by, unit_map, label=it.sku)
+
+    # The same goods twice: goods of a line this memo received in full already (or of a
+    # product it does not name that came in already) are received again only when the user
+    # says they are more goods (``extra``). A retry of the same request is answered by its key.
+    if not payload.extra:
+        def units_by_sku(lines: list) -> dict[str, Decimal]:
+            units: dict[str, Decimal] = {}
+            for line in lines:
+                units[line.get("sku") or ""] = units.get(line.get("sku") or "", Decimal(0)) + to_decimal(line.get("quantity") or 0)
+            return units
+
+        memo_units = units_by_sku(state.get("line_items") or [])
+        back_units = units_by_sku(state.get("return_received_items") or [])
+        for it in payload.items:
+            if back_units.get(it.sku, 0) > 0 and back_units[it.sku] >= memo_units.get(it.sku, 0):
+                raise HTTPException(status_code=409, detail=catalog_refusal(
+                    "documents.err_return_already_received", sku=it.sku, quantity=plain_number(back_units[it.sku])))
 
     # --- Resolve item metadata ---
     # Priority: sold inventory records (most authoritative - have cost_price + full attributes).

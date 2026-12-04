@@ -180,9 +180,9 @@ def test_receive_return_badge_after_submission(page: Page, ui_server: str, api):
     # page.screenshot(path="/mnt/storage/agent_storage/celerp/screenshots/cn-flow/07-cn-after-receive-return.png", full_page=True)
 
     # After receive-return, the Revert Return Stock button appears (GDR undo)
-    # and the original Receive Return button is gone
+    # and receiving more goods folds away under Receive more goods
     revert_btn = page.locator("button", has_text="Revert Return Stock")
     expect(revert_btn).to_be_visible()
 
-    btn = page.locator("button", has_text="Receive Return")
-    expect(btn).to_have_count(0)
+    expect(page.locator("summary", has_text="Receive more goods")).to_be_visible()
+    expect(page.locator("button", has_text="Receive Returns")).to_be_hidden()

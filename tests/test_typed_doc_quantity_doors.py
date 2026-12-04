@@ -55,11 +55,11 @@ async def test_a_typed_quantity_is_read_as_written(door):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", ["0", "-1"])
-async def test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal(text):
-    """The return API refuses a memo line of 0 or less with the step to take; the screen sends
-    the line on rather than dropping it."""
-    assert await _send("receive return", text) == float(text)
+async def test_receive_return_takes_a_line_left_at_zero_as_not_back_and_passes_one_below_on():
+    """A receive line left at 0 is goods that did not come back: nothing is sent for it (a box
+    with nothing else says so); a figure below 0 goes on to the API's refusal."""
+    assert await _send("receive return", "0") is None
+    assert await _send("receive return", "-1") == -1.0
 
 
 @pytest.mark.parametrize("text", HOSTILE + ["NaN", "1,5"])

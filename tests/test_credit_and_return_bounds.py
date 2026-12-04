@@ -50,9 +50,9 @@ async def _outstanding(session, auth, doc: str) -> float:
     return float((await _state(session, auth, doc))["amount_outstanding"])
 
 
-async def _return(client, auth, cn: str, sku: str, qty: float, lot: str | None = None):
+async def _return(client, auth, cn: str, sku: str, qty: float, lot: str | None = None, *, extra: bool = False):
     return await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
-        "items": [{"sku": sku, "quantity": qty, **({"item_id": lot} if lot else {})}],
+        "items": [{"sku": sku, "quantity": qty, **({"item_id": lot} if lot else {})}], "extra": extra,
         "idempotency_key": f"ret-{uuid.uuid4()}"})
 
 
@@ -252,7 +252,7 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     assert r.json()["received_items"][0]["cost_total"] == 10.0, r.text
     # A third unit: the invoice shipped two, so it comes in with no sale to take back, at
     # the unit cost of the lot the invoice shipped (20 over 2).
-    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 10.0, sku)
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, extra=True), 10.0, sku)
     await assert_settled(client, session, auth)
 
 
@@ -280,7 +280,7 @@ async def test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sol
     assert sorted((m.metadata_ or {}).get(VALUED_FROM_KEY) for m in made) == sorted(sold), [m.metadata_ for m in made]
     # A third unit: both sold lots are back, so it comes in with no sale to take back, at the
     # unit cost of the SKU's most recent sold lot.
-    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), {10.0, 30.0}, sku)
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, extra=True), {10.0, 30.0}, sku)
     await assert_settled(client, session, auth)
 
 
@@ -291,19 +291,6 @@ async def _refused(session, r, key: str) -> dict:
     detail = r.json()["detail"]
     assert detail.get("message_key") == key, detail
     return detail["params"]
-
-
-def _names_the_button(key: str, params: dict) -> None:
-    """The refusal names the memo page's Revert to Draft button as that page labels it, in
-    every language."""
-    from ui.i18n import _current_lang, available_langs, refusal_text, t
-    for lang in available_langs():
-        token = _current_lang.set(lang)
-        try:
-            text = refusal_text({"message": "", "message_key": key, "params": params})
-            assert t("doc.revert_to_draft") in text, (lang, text)
-        finally:
-            _current_lang.reset(token)
 
 
 async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, session, auth):
@@ -345,7 +332,7 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
     r = await _return(client, auth, cn, sku, 1)
     assert r.status_code == 200, r.text
     assert sorted([first, r.json()["received_items"][0]["cost_total"]]) == [10.0, 30.0], r.text
-    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), {10.0, 30.0}, sku)
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, extra=True), {10.0, 30.0}, sku)
     await assert_settled(client, session, auth)
 
 
@@ -394,7 +381,7 @@ async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(cl
     r = await _return(client, auth, cn, sku, 7)
     assert r.status_code == 200, r.text
     assert r.json()["total_cogs_reversed"] == "105.21", r.text
-    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 15.03, sku)
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, extra=True), 15.03, sku)
 
 
 async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
@@ -448,16 +435,15 @@ async def test_a_linked_return_a_release_valued_from_one_lot_reopens_each_line_i
 # Credit note lines that name no lot
 
 
-async def test_a_line_with_nothing_to_return_names_the_step_on_the_memo(client, session, auth):
-    """Receive Returns sends each memo line's own quantity; the screen has no quantity to change,
-    so a line of zero or less is refused with the step the memo page offers, and nothing moves."""
+async def test_a_return_of_zero_or_less_is_refused_and_nothing_moves(client, session, auth):
+    """A quantity of zero or less is no goods coming back: refused by name, asking for the
+    quantity that came back (never sent back to the memo), and nothing moves."""
     sku = f"RZQ-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 2, 30.0)
     cn = await _cn(client, auth, None, [{"sku": sku, "qty": 1}])
     for qty in (0, -1):
         params = await _refused(session, await _return(client, auth, cn, sku, qty), "documents.err_return_line_quantity")
         assert params["sku"] == sku and float(params["quantity"]) == qty, params
-        _names_the_button("documents.err_return_line_quantity", params)
     assert float((await _state(session, auth, lot))["quantity"]) == 2.0
     await assert_settled(client, session, auth)
 

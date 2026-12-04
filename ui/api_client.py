@@ -2014,10 +2014,10 @@ async def reserve_lines(token: str, entity_id: str, *, line_ids: list[str] | Non
 
 
 async def receive_return(token: str, entity_id: str, items: list[dict], notes: str | None = None,
-                         idempotency_key: str | None = None) -> dict:
+                         idempotency_key: str | None = None, extra: bool = False) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/docs/{entity_id}/receive-return", json={
-            "items": items, "notes": notes, "idempotency_key": idempotency_key,
+            "items": items, "notes": notes, "idempotency_key": idempotency_key, "extra": extra,
         })).json()
 
 
