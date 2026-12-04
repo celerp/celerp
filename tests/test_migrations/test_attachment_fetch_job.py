@@ -4,10 +4,12 @@
 """One fetch table holds both jobs: the attachments fetch of an import run and the Xero
 snapshot fetch, which has no run yet. The revision keeps every attachments row, the CHECK
 ties a run to the attachments job only, one snapshot fetch at a time per user in each company
-and one with no company, and the downgrade deletes snapshot rows before it restores the run as required."""
+and one with no company, and the downgrade deletes snapshot rows before it restores the run as required,
+refusing while one still holds Xero access at the relay or a relay close is owed."""
 
 from __future__ import annotations
 
+import importlib
 import os
 import uuid
 
@@ -178,3 +180,46 @@ def test_a_read_goes_with_its_company_and_login_and_one_whose_company_is_gone_ow
     with pytest.raises(IntegrityError):
         with base_db.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+
+
+def _refusal(engine, module: str) -> str | None:
+    declared = importlib.import_module(f"celerp.migrations.versions.{module}").downgrade_refusal
+    with engine.connect() as conn:
+        return declared(conn)
+
+
+@pytest.mark.parametrize("status, refused", [("fetching", True), ("confirming", True), ("failed", False)])
+def test_a_downgrade_refuses_while_a_read_holds_xero_access_or_a_close_is_owed(base_db, status, refused):
+    """The released schema has no snapshot fetch and no owed close, so a downgrade that would
+    forget a read still holding Xero access at the relay, or a close the relay has not
+    confirmed, refuses before the schema changes and names them; a read that has ended (its
+    close owed apart) goes, and with nothing open the downgrade runs."""
+    with base_db.begin() as conn:
+        conn.execute(text("CREATE TABLE companies (id UUID PRIMARY KEY)"))
+    for revision in (JOB, RELAY_CLOSES, OWNER_KEYS):
+        run_migration_ops(base_db, revision)
+    with base_db.begin() as conn:
+        _fetch(conn, _user(conn), None, job="snapshot")
+        conn.execute(text("UPDATE migration_attachment_fetches SET cloud_id = 'cloud-open-read', status = :s"),
+                     {"s": status})
+        conn.execute(text("INSERT INTO migration_relay_closes (cloud_id, created_at) VALUES ('cloud-owed', NOW())"))
+    run_migration_ops(base_db, OWNER_KEYS, "downgrade")
+
+    assert "cloud-owed" in (_refusal(base_db, RELAY_CLOSES) or "")
+    with pytest.raises(RuntimeError, match="cloud-owed"):
+        run_migration_ops(base_db, RELAY_CLOSES, "downgrade")
+    with base_db.begin() as conn:
+        conn.execute(text("DELETE FROM migration_relay_closes"))
+    assert _refusal(base_db, RELAY_CLOSES) is None
+    run_migration_ops(base_db, RELAY_CLOSES, "downgrade")
+
+    if refused:
+        assert "cloud-open-read" in (_refusal(base_db, JOB) or "")
+        with pytest.raises(RuntimeError, match="cloud-open-read"):
+            run_migration_ops(base_db, JOB, "downgrade")
+        assert list(_rows(base_db).values()) == ["snapshot"]
+    else:
+        assert _refusal(base_db, JOB) is None
+        run_migration_ops(base_db, JOB, "downgrade")
+        with base_db.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM migration_attachment_fetches")).scalar_one() == 0

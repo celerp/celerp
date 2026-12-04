@@ -13,13 +13,14 @@ attachments fetch); ``scan_owner`` and ``scan_token`` record whose scan the snap
 and the scan directory it is written into; ``started_in_company_id`` the company a snapshot
 was started from. A run belongs to an attachments fetch only, and a user holds one snapshot
 fetch at a time in each company, and one with no company. The downgrade deletes snapshot fetches, which have no
-run, before it makes the run required again.
+run, before it makes the run required again, and refuses while one still holds Xero access at the relay.
 """
 
 from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from celerp.migrations._locks import lock_tables
 
 revision = "d5e2f8a3b0c4"
 down_revision = "c4d1e7a2f9b3"
@@ -43,7 +44,30 @@ def upgrade() -> None:
                     postgresql_where=sa.text(in_company), sqlite_where=sa.text(in_company))
 
 
+# The fetch statuses that hold Xero access at the relay, as this revision's code names them.
+_HOLDS_ACCESS = ("signing_in", "fetching", "waiting", "confirming")
+
+
+def downgrade_refusal(bind) -> str | None:
+    """A snapshot fetch that still holds Xero access at the relay would be deleted with no
+    close owed for it, leaving the client's access open. Any such fetch stops the downgrade,
+    naming it."""
+    open_reads = bind.execute(sa.text(
+        "SELECT cloud_id FROM migration_attachment_fetches WHERE job = 'snapshot' AND cloud_id IS NOT NULL"
+        " AND status IN :holding ORDER BY cloud_id").bindparams(sa.bindparam("holding", expanding=True)),
+        {"holding": list(_HOLDS_ACCESS)}).scalars().all()
+    if not open_reads:
+        return None
+    return ("Cannot downgrade Xero snapshot fetches: these reads still hold Xero access at the relay: "
+            + ", ".join(open_reads) + ". Stop them in the app, then downgrade.")
+
+
 def downgrade() -> None:
+    bind = op.get_bind()
+    lock_tables(bind, "migration_attachment_fetches")
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)
     op.execute(sa.text("DELETE FROM migration_attachment_fetches WHERE job = 'snapshot'"))
     op.drop_index("uq_migration_attachment_fetches_snapshot_company", table_name="migration_attachment_fetches")
     op.drop_index("uq_migration_attachment_fetches_snapshot_user", table_name="migration_attachment_fetches")
