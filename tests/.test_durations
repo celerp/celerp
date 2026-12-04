@@ -36368,5 +36368,12 @@
     "tests/test_typed_doc_quantity_doors.py::test_receive_goods_says_which_line_holds_no_number[abc-Line 1: abc isn't a number]": 0.0066642980091273785,
     "tests/test_credit_and_return_bounds.py::test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back": 2.3366474348586053,
     "tests/test_typed_doc_quantity_doors.py::test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal[-1]": 0.017280984204262495,
-    "tests/test_typed_doc_quantity_doors.py::test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal[0]": 0.006349983159452677
+    "tests/test_typed_doc_quantity_doors.py::test_receive_return_passes_a_line_of_zero_or_less_on_to_the_refusal[0]": 0.006349983159452677,
+    "tests/test_credit_and_return_bounds.py::test_a_linked_return_a_release_valued_from_one_lot_reopens_each_line_it_took_back": 1.9034321149811149,
+    "tests/test_credit_and_return_bounds.py::test_a_return_a_release_began_puts_back_only_what_the_sale_relieved": 0.6715340048540384,
+    "tests/test_doc_totals_single_source.py::test_create_stores_the_money_its_lines_give_not_a_sent_total": 0.3142035629134625,
+    "tests/test_supplier_return_after_customer_return.py::test_a_voided_supplier_return_gives_its_tax_back_to_the_next_return": 1.3550232662819326,
+    "tests/test_supplier_return_after_customer_return.py::test_supplier_returns_rebuild_and_restore_with_their_tax_shares": 2.6151852637995034,
+    "tests/test_supplier_return_after_customer_return.py::test_supplier_returns_started_on_the_release_charge_the_full_return_tax[1]": 0.764190211892128,
+    "tests/test_supplier_return_after_customer_return.py::test_supplier_returns_started_on_the_release_charge_the_full_return_tax[2]": 0.6895725950598717
 }
