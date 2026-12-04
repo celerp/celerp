@@ -6,6 +6,7 @@ read safely, checked term by term, filed under Received and booked as a bill or 
 keeps the file as its original."""
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 import pytest
@@ -208,6 +209,28 @@ def test_allowances_and_charges_survive_both_writers():
     assert sorted((a.charge, a.amount) for a in model.allowances) == [
         (False, Decimal("5.00")), (True, Decimal("7.00"))]
     assert cii.read(cii.write(model)) == model and ubl_io.read(ubl_io.write(model)) == model
+
+
+def test_cii_missing_a_required_group_is_refused_naming_it():
+    from celerp.exchange import cii
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import Unreadable
+
+    data = cii.write(ubl_io.read(ubl()))
+    for term, tag in (("BT-1", b"rsm:ExchangedDocument"), ("BT-1", b"rsm:SupplyChainTradeTransaction"),
+                      ("BG-25", b"ram:IncludedSupplyChainTradeLineItem"),
+                      ("BG-22", b"ram:SpecifiedTradeSettlementHeaderMonetarySummation")):
+        cut, n = re.subn(b"<" + tag + b">.*?</" + tag + b">", b"", data, flags=re.S)
+        assert n
+        with pytest.raises(Unreadable, match=f"{term} is missing"):
+            cii.read(cut)
+
+
+def test_self_assessed_tax_exports_with_no_rate_or_amount():
+    from celerp.exchange.en16931 import _vat
+
+    assert _vat([{"category": "reverse_charge", "rate": 21, "amount": "21.00"}]) == ("AE", 0, 0)
+    assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"))
 
 
 def test_cii_reader_refuses_a_ubl_file():
