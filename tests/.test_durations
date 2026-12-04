@@ -33463,5 +33463,13 @@
     "tests/test_import_xero_snapshot.py::test_a_reset_rolled_back_leaves_the_read_its_pages": 1.1102402452379465,
     "tests/test_import_xero_snapshot.py::test_a_xero_read_row_is_deleted_or_stopped_only_through_end_reads": 4.619359624106437,
     "tests/test_import_xero_snapshot.py::test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored[reset]": 1.1408814589958638,
-    "tests/test_import_xero_snapshot.py::test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored[restore over the company]": 1.164067380828783
+    "tests/test_import_xero_snapshot.py::test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored[restore over the company]": 1.164067380828783,
+    "tests/test_embedded_pg_manager.py::test_a_start_stopped_after_any_change_of_the_lock_takeover_never_refuses_later_starts": 3.4719713940285146,
+    "tests/test_import_result_errors.py::test_an_error_that_left_the_session_unusable_is_never_one_records_refusal[False]": 0.004433164838701487,
+    "tests/test_import_result_errors.py::test_an_error_that_left_the_session_unusable_is_never_one_records_refusal[True]": 0.004972798749804497,
+    "tests/test_lock_rank_checker.py::test_every_reader_of_a_pending_leaf_take_reads_the_shape_the_recorder_writes[boundary-True]": 0.0067554740235209465,
+    "tests/test_lock_rank_checker.py::test_every_reader_of_a_pending_leaf_take_reads_the_shape_the_recorder_writes[commit-False]": 0.005388244753703475,
+    "tests/test_lock_rank_checker.py::test_every_reader_of_a_pending_leaf_take_reads_the_shape_the_recorder_writes[open-True]": 0.004913857206702232,
+    "tests/test_lock_rank_checker.py::test_every_reader_of_a_pending_leaf_take_reads_the_shape_the_recorder_writes[waiting-True]": 0.006108506117016077,
+    "tests/test_migration_e2e.py::test_a_connection_lost_inside_one_settlement_fails_the_step_with_that_error": 0.9185523851774633
 }
