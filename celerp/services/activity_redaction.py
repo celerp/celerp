@@ -29,12 +29,12 @@ from celerp.services.permissions import role_has_permission
 from celerp.services.pricing import COST_PRICE_LIST_NAMES, is_cost_price_type
 
 # The one cost-key registry for event data: item cost and its companions (the keys the item
-# API strips), COGS on fulfillment, manufacturing unit cost and transform cost totals. A key
-# starting with ``cost_`` or naming a cost price list is a cost key too. Sell prices
-# (retail_price etc.) are deliberately excluded - they are visible to all roles, matching
-# item-level visibility.
+# API strips), COGS on fulfillment and the COGS a return reversed, manufacturing unit cost and
+# transform cost totals. A key starting with ``cost_`` or naming a cost price list is a cost key
+# too. Sell prices (retail_price etc.) are deliberately excluded - they are visible to all roles,
+# matching item-level visibility.
 COST_DATA_KEYS = COST_ITEM_KEYS | COST_DERIVED_ITEM_KEYS | frozenset(
-    {"total_cogs", "cogs", "unit_cost", "parent_cost_total", "child_cost_total"})
+    {"total_cogs", "cogs", "total_cogs_reversed", "unit_cost", "parent_cost_total", "child_cost_total"})
 
 
 def is_cost_key(key: str) -> bool:

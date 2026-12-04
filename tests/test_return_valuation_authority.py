@@ -230,8 +230,9 @@ def _costs_in(body) -> list[str]:
 
 async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_see_costs(client, session):
     """The list, a read, the global search, the CSV export and the assistant's document tools
-    all answer through the one document serializer: a role without view_inventory_costs gets
-    no cost of what came back on any of them, a role with it sees it on the read."""
+    all answer through the one document serializer, and the event log and the activity feed
+    through the one event serializer: a role without view_inventory_costs gets no cost of what
+    came back on any of them, a role with it sees it on the read and in the event log."""
     from celerp.ai import tools as ai_tools
     from celerp.main import app
     from celerp.modules.loader import _BUNDLED_MODULES_DIRS, load_all, register_api_routes
@@ -268,6 +269,10 @@ async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_
             "export": exported.text,
             "ai list": await _tool(headers, "GET", "/docs", {"query": {"doc_type": "credit_note"}}),
             "ai read": await _tool(headers, "GET", "/docs/{entity_id}", {"path": {"entity_id": cn}}),
+            "ledger": (await client.get("/ledger", headers=headers, params={"entity_id": cn})).json(),
+            "activity": (await client.get("/dashboard/activity", headers=headers, params={"limit": 100})).json(),
+            "activity search": (await client.get("/dashboard/activity/search", headers=headers,
+                                                 params={"q": "return"})).json(),
         }
 
     hidden = await _surfaces(ctx["operator_h"])
@@ -278,3 +283,4 @@ async def test_every_document_read_shows_returned_goods_cost_only_to_roles_that_
             assert _costs_in(body) == [], (surface, _costs_in(body))
     shown = await _surfaces(ctx["manager_h"])
     assert _costs_in(shown["detail"]) and _costs_in(shown["list"]) and _costs_in(shown["ai read"]), shown["detail"]
+    assert _costs_in(shown["ledger"]) and _costs_in(shown["activity"]), shown["ledger"]
