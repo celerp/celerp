@@ -142,3 +142,22 @@ async def test_outcome_grid_cell(client, session, zz_modules, data_dir, _authori
     assert state == doc_state
     assert page_text in page.text
     assert "Fix it, then Finalize again" not in page.text
+
+
+async def test_return_operation_sends_the_filed_figures(client, session, zz_modules, data_dir, monkeypatch, _authority):
+    """A filed return reaches the authority as its filed figures with the return type and period."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth, g, loc = await _setup(client, session, "zzES")
+    per = "2026-3T"
+    prepared = ok(await post(client, auth, f"/tax-returns/303/{per}/prepare"))
+    filed = ok(await post(client, auth, f"/tax-returns/303/{per}/file", {"digest": prepared["digest"]}))
+    sent, answer = [], zzes._answer
+
+    def _record(method, operation, handle):
+        sent.append(operation["document"])
+        return answer(method, operation, handle)
+
+    monkeypatch.setattr(zzes, "_answer", _record)
+    await _run()
+    assert sent == [{**filed["filed"], "type": "303", "period": per}]
