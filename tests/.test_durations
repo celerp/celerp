@@ -32651,5 +32651,7 @@
     "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_sell_one-purchase_order]": 1.4403881658799946,
     "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_split_one-bill]": 1.1691246260888875,
     "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_split_one-purchase_order]": 1.1955856666900218,
-    "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_when_the_api_would_refuse": 0.012691583950072527
+    "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_when_the_api_would_refuse": 0.012691583950072527,
+    "tests/test_po_undo_receipt.py::test_undo_receipt_confirm_names_the_document_it_is_on": 0.05375616601668298,
+    "tests/test_undo_whole_receipt.py::test_undo_receipt_copy_in_every_locale[documents.undo_receipt_confirm_po]": 0.04192787525244057
 }
