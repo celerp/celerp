@@ -296,3 +296,14 @@ def test_tax_id_valid_from_takes_only_a_hyphenated_calendar_day():
     for value in ("20260105", "2026-W02-1", "2026-005", 20260105):
         with pytest.raises(ValueError):
             iso_day(value)
+
+
+def test_tax_ids_that_are_not_a_list_of_rows_are_refused():
+    from fastapi import HTTPException
+
+    from celerp.localization.identity import checked_rows
+
+    for rows in ({}, "", ["other"], [{"scheme": "other", "number": "1", "extra": 1}]):
+        with pytest.raises(HTTPException) as refused:
+            checked_rows(rows, [], {})
+        assert refused.value.status_code == 422 and "tax_id.err_list" in str(refused.value.detail)
