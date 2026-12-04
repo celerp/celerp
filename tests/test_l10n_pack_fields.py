@@ -13,6 +13,7 @@ import pytest
 from l10n_b_support import contact_state, patch_contact, ui, zz_company
 from l10n_compliance_support import COUNTRY_MODULE, admit
 from tax_money_support import contact, doc, finalized, get, ok, patch_doc
+from test_migration_lifecycle import _member_token
 
 
 @pytest.fixture
@@ -103,6 +104,11 @@ async def test_field_schema_contacts_documents(client, session, zz_modules):
     r = await patch_doc(client, auth, inv, "attributes", {"ph_or_number": "OR-0001"})
     assert r.status_code == 200, r.text
     assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0001"
+    # A member who cannot edit documents sees the value without the click-to-edit cell.
+    viewer = await _member_token(session, auth["company_id"], "viewer", f"viewer-{uuid.uuid4().hex[:6]}@t.test")
+    seen = await ui(auth, "GET", f"/docs/{inv}", headers={"Authorization": f"Bearer {viewer}"})
+    assert seen.status_code == 200 and "OR-0001" in seen.text, seen.text
+    assert f"/docs/{inv}/pack-fields/ph_or_number/edit" not in seen.text
 
     # V8: a pack pattern and a pack type each give a message; the value saves.
     es = await zz_company(client, session, "zzES", "EUR")
