@@ -609,3 +609,15 @@ async def test_bank_currency_corrected_alone_shows_the_refusal_naming_the_way_ou
         r = await _ui("patch", "/settings/accounting/bank-accounts/b1", data={"currency": "USD"})
     assert send.await_args.args[2] == {"currency": "USD"}
     assert html.escape(refusal, quote=False) in r.text and "error-banner" in r.text
+
+
+@pytest.mark.parametrize("typed", _NO_NUMBER + ["1,5", "NaN", "1e20"])
+async def test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it(typed):
+    """A default credit limit typed as text that is no number is refused in words naming it, and
+    nothing is saved; never a server error."""
+    patch_defaults = AsyncMock(return_value={})
+    with patch("ui.api_client.patch_contact_defaults", new=patch_defaults):
+        r = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": typed})
+    assert patch_defaults.await_count == 0
+    assert r.status_code == 422
+    assert r.text == t("acct.err_not_a_number", where=t("label.default_credit_limit"), value=typed)
