@@ -1016,3 +1016,11 @@ def test_number_pack_field_reads_finite_decimals_clean():
         assert _rule_message(row, value) is None, value
     for value in ("abc", "NaN", "Infinity", ""):
         assert _rule_message(row, value), value
+
+
+def test_pattern_pack_field_messages_a_value_that_does_not_match():
+    from celerp.localization.pack_fields import _rule_message
+
+    row = {"key": "code", "label": "Code", "pattern": r"[0-9]{4}"}
+    assert _rule_message(row, "1234") is None
+    assert "Code" in _rule_message(row, "12a4")
