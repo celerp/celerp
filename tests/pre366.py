@@ -52,6 +52,7 @@ kept off the stock books, product FG-5):
 """
 from __future__ import annotations
 
+import functools
 import json
 import uuid
 from contextlib import contextmanager
@@ -133,24 +134,36 @@ async def last_started_on_older_release(session, release: str = OLDER_RELEASE,
 _START_SLOTS = ("on_modules_ready", "inventory_in_production")
 
 
-@contextmanager
-def startup_hooks():
-    """The bundled modules' start hooks registered, in the order the module loader loads
-    them, for as long as the block runs."""
-    from celerp.modules import slots
+@functools.cache
+def _start_contributions() -> tuple[tuple[str, dict], ...]:
+    """(slot, contribution) for the bundled modules' start hooks, in the order the module
+    loader loads them. Admission reads every module's source, so a test that starts the app
+    several times admits them once and its time does not grow with the load on the machine."""
     from celerp.modules.loader import admit_modules
 
-    saved = {s: slots.get(s) for s in _START_SLOTS}
-    for s in _START_SLOTS:
-        slots._slots[s] = []
     root = _ROOT / "default_modules"
     names = {p.name for p in root.iterdir() if (p / "__init__.py").exists()}
+    found = []
     for module in admit_modules(root, names).admitted:
         manifest_slots = module.manifest["slots"]
         for slot in _START_SLOTS:
             contribs = manifest_slots.get(slot) or []
             for c in contribs if isinstance(contribs, list) else [contribs]:
-                slots.register(slot, {**c, "_module": module.name, "_first_party": True})
+                found.append((slot, {**c, "_module": module.name, "_first_party": True}))
+    return tuple(found)
+
+
+@contextmanager
+def startup_hooks():
+    """The bundled modules' start hooks registered, in the order the module loader loads
+    them, for as long as the block runs."""
+    from celerp.modules import slots
+
+    saved = {s: slots.get(s) for s in _START_SLOTS}
+    for s in _START_SLOTS:
+        slots._slots[s] = []
+    for slot, contribution in _start_contributions():
+        slots.register(slot, dict(contribution))
     try:
         yield
     finally:
