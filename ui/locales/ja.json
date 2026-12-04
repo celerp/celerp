@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "名前",
   "connectors.conflict_field_description": "説明",
   "connectors.conflict_field_sale_price": "価格",
+  "connectors.conflict_field_sell_by": "販売単位",
   "connectors.conflict_values": "Celerp: {celerp}、{service}: {remote}",
   "connectors.conflict_keep_store": "{service} の値を使用",
   "connectors.conflict_keep_celerp": "Celerp の値を維持",

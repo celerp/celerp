@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "Nama",
   "connectors.conflict_field_description": "Deskripsi",
   "connectors.conflict_field_sale_price": "Harga",
+  "connectors.conflict_field_sell_by": "Satuan Penjualan",
   "connectors.conflict_values": "Celerp: {celerp}; {service}: {remote}",
   "connectors.conflict_keep_store": "Gunakan nilai dari {service}",
   "connectors.conflict_keep_celerp": "Pertahankan nilai Celerp",

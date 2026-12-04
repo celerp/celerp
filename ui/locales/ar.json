@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "الاسم",
   "connectors.conflict_field_description": "الوصف",
   "connectors.conflict_field_sale_price": "السعر",
+  "connectors.conflict_field_sell_by": "وحدة البيع",
   "connectors.conflict_values": "Celerp: {celerp}، {service}: {remote}",
   "connectors.conflict_keep_store": "استخدام قيم {service}",
   "connectors.conflict_keep_celerp": "الاحتفاظ بقيم Celerp",

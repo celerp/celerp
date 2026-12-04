@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "Nome",
   "connectors.conflict_field_description": "Descrizione",
   "connectors.conflict_field_sale_price": "Prezzo",
+  "connectors.conflict_field_sell_by": "Unità di vendita",
   "connectors.conflict_values": "Celerp: {celerp}; {service}: {remote}",
   "connectors.conflict_keep_store": "Usa i valori di {service}",
   "connectors.conflict_keep_celerp": "Mantieni i valori di Celerp",

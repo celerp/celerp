@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "ስም",
   "connectors.conflict_field_description": "መግለጫ",
   "connectors.conflict_field_sale_price": "ዋጋ",
+  "connectors.conflict_field_sell_by": "የሚሸጥ ክፍል",
   "connectors.conflict_values": "Celerp፦ {celerp}፣ {service}፦ {remote}",
   "connectors.conflict_keep_store": "የ{service} እሴቶችን ተጠቀም",
   "connectors.conflict_keep_celerp": "የCelerp እሴቶችን አቆይ",

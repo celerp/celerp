@@ -6723,6 +6723,7 @@
   "connectors.conflict_field_name": "Name",
   "connectors.conflict_field_description": "Description",
   "connectors.conflict_field_sale_price": "Price",
+  "connectors.conflict_field_sell_by": "Sell Unit",
   "connectors.conflict_values": "Celerp has {celerp}, {service} has {remote}",
   "connectors.conflict_keep_store": "Use {service} values",
   "connectors.conflict_keep_celerp": "Keep Celerp values",

@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "Tên",
   "connectors.conflict_field_description": "Mô tả",
   "connectors.conflict_field_sale_price": "Giá",
+  "connectors.conflict_field_sell_by": "Đơn vị bán hàng",
   "connectors.conflict_values": "Celerp: {celerp}; {service}: {remote}",
   "connectors.conflict_keep_store": "Dùng giá trị từ {service}",
   "connectors.conflict_keep_celerp": "Giữ giá trị của Celerp",

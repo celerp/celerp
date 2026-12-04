@@ -6633,6 +6633,7 @@
   "connectors.conflict_field_name": "ชื่อ",
   "connectors.conflict_field_description": "คำอธิบาย",
   "connectors.conflict_field_sale_price": "ราคา",
+  "connectors.conflict_field_sell_by": "หน่วยขาย",
   "connectors.conflict_values": "Celerp: {celerp}; {service}: {remote}",
   "connectors.conflict_keep_store": "ใช้ค่าจาก {service}",
   "connectors.conflict_keep_celerp": "คงค่าของ Celerp",
