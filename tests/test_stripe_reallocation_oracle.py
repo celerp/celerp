@@ -3,7 +3,10 @@
 """Oracle for a Stripe payment Stripe moves between invoices and back. Stripe detaches a
 successful payment from an invoice and attaches it again (its invoice payments API), so
 the $1,000 pi_split goes $600 to in_a and $300 to in_b (A), then $300 to in_b alone (B),
-then all of it to the customer's balance (none), then A again. The deliveries replayed are the relay's own, written by its serializer
+then all of it to the customer's balance (none), then A again. The same holds for a payment
+Stripe applies whole to in_a (one share) and moves wholly onto the balance and back, and for a
+change the relay learns from an event for an invoice it never adopted (in_b, after A was
+delivered through in_a alone). The deliveries replayed are the relay's own, written by its serializer
 (tests/fixtures/stripe_reallocated_payment.json, checked byte for byte against the relay by
 its tests/test_stripe_app_contract.py). After every step:
 
@@ -13,7 +16,10 @@ O3  the payment is received once: its postings plus what is unmatched are the $1
 O4  both invoices reconcile: each one's outstanding is its total less what it holds, its
     status follows, and the books' receivables and deposit account agree;
 O5  any order the relay can hand the deliveries over in, with duplicates, a stale delivery
-    sent again and a delivery delayed until after the next change, ends in the same state.
+    sent again and a delivery delayed until after the next change, ends in the same state;
+O6  rebuilding the ledger gives back exactly the stored records and trial balance;
+O7  a dispute Stripe opens while the payment holds no invoice reads that allocation: it is
+    held with the payment kept unmatched, never recorded on an invoice the payment left.
 The relay sends a payment's deliveries one at a time, the next only once the last is
 acknowledged (its tests/test_instance_events.py), so a delivery written under an earlier
 allocation never lands after a later one; a delivery still waiting carries the newest.
@@ -34,11 +40,14 @@ pytestmark = pytest.mark.asyncio
 
 _STAGES = json.loads((Path(__file__).parent / "fixtures" / "stripe_reallocated_payment.json").read_text())
 TOTALS = {"in_a": 600.0, "in_b": 300.0}
-STAGES = tuple(s["stage"] for s in _STAGES)  # A, B, none (all of it on the balance), A again
+SCENARIOS = {s["scenario"]: () for s in _STAGES}
+for _s in _STAGES:
+    SCENARIOS[_s["scenario"]] += (_s["stage"],)
+STAGES = SCENARIOS["split"]  # A, B, none (all of it on the balance), A again
 
 
 def _delivery(co, stage: str) -> dict:
-    """The relay's delivery at *stage* ("A", "B", "A again"), for this company."""
+    """The relay's delivery at *stage* (a stage name is unique across scenarios), for this company."""
     payload = next(s["delivery"] for s in _STAGES if s["stage"] == stage)
     return {**payload, "company_id": co.cid}
 
@@ -77,7 +86,7 @@ async def _reconciled(co, stage: str) -> None:
         outstanding = float(doc["amount_outstanding"])
         assert outstanding == round(total - held[invoice], 2), ("O4", stage, invoice, outstanding)
         assert (doc["status"] == "paid") == (outstanding == 0), ("O2", stage, invoice, doc["status"])
-    await invariants(co, 1000.0)                                                  # O3
+    await invariants(co, _delivery(co, stage)["amount_minor"] / 100)              # O3
     trial = await _trial(co, co.headers)
     assert _balance(trial, "1120") == round(sum(TOTALS.values()) - sum(held.values()), 2), ("O4 AR", trial)
     assert _balance(trial, "1111") == round(sum(held.values()), 2), ("O4 deposit", trial)
@@ -163,18 +172,50 @@ async def test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state(s
     assert (_balance(trial, "1120"), _balance(trial, "1111")) == (0.0, 900.0), trial
 
 
-async def test_after_the_reallocations_the_ledger_rebuilds_as_stored(stripe_company):
-    """After A, B, none and A again, rebuilding the ledger gives back exactly the stored records
-    and trial balance."""
-    co = stripe_company
-    await _two_open_invoices(co)
-    for stage in STAGES:
-        await _deliver(co, stage)
+async def _rebuilds_as_stored(co) -> None:
+    """O6."""
     stored, trial = await _books(co, co.cid), await _trial(co, co.headers)
     r = await co.api.post("/ledger/rebuild", headers=co.headers)
     assert r.status_code == 200, r.text
     assert await _books(co, co.cid) == stored
     assert await _trial(co, co.headers) == trial
+
+
+@pytest.mark.parametrize("scenario", list(SCENARIOS), ids=list(SCENARIOS))
+async def test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored(stripe_company, scenario):
+    """O1 to O4 and O6 after every stage of each scenario: the split payment moved between the
+    invoices and the balance, the whole payment moved onto the balance and back (in_a open for
+    its $600 while the $600 is kept unmatched), and the change learnt through in_b, never
+    adopted (in_a alone keeps $600 and in_b returns to open)."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in SCENARIOS[scenario]:
+        await _deliver(co, stage)
+        await _reconciled(co, stage)
+        await _rebuilds_as_stored(co)
+
+
+async def test_a_dispute_while_the_payment_holds_no_invoice_waits_with_the_kept_payment(stripe_company):
+    """O7: Stripe moves pi_split onto the customer's balance and the relay sends the dispute
+    with that allocation (shares []). It is not acknowledged and no invoice records it; once
+    Stripe attaches the payment again the dispute is recorded once, on the share delivered."""
+    from celerp.services.payments import receive_dispute
+    from test_split_payment_import import _dispute, _dispute_of
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ("A", "none"):
+        await _deliver(co, stage)
+    assert await receive_dispute(_dispute(co, "funds_withdrawn", shares=())) is False
+    for invoice in TOTALS:
+        assert _dispute_of(await doc_of(co, invoice)) is None, invoice
+    await _reconciled(co, "none")
+    await _rebuilds_as_stored(co)
+    await _deliver(co, "A again")
+    assert await receive_dispute(_dispute(co, "funds_withdrawn")) is True
+    recorded = [i for i in TOTALS if _dispute_of(await doc_of(co, i))]
+    assert len(recorded) == 1, recorded
+    await invariants(co, 1000.0)
+    await _rebuilds_as_stored(co)
 
 
 def _stripe_invoice(invoice: str, applied: int) -> dict:
