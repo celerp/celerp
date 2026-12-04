@@ -121,9 +121,10 @@ async def test_a_firm_sends_the_scanned_file_to_the_team(real_engine, real_clien
     assert sent.status_code == 201, sent.text
     request_id = sent.json()["id"]
     assert sent.json()["status"] == "received"
-    # The cloud gets the request with its source, never the scan token, then the file as uploaded.
+    # The cloud gets the request with its source and its one file's count (a request without it
+    # is from an earlier release), never the scan token, then the file as uploaded.
     assert relay.created == [{k: body[k] for k in ("operation_id", "firm_name", "client_name", "reply_to")}
-                             | {"source": "quickbooks_online"}]
+                             | {"source": "quickbooks_online", "files": 1}]
     assert [(name, data) for _, name, data in relay.uploads] == [(QBO_FILE, zipped(_qbo()))]
     # The file is streamed from disk, never held in memory whole.
     assert relay.held_bodies == 0

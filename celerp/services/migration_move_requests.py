@@ -42,7 +42,8 @@ async def send(*, operation_id: uuid.UUID, firm_name: str, client_name: str, rep
     except store.ScanStoreError:
         raise HTTPException(status_code=422, detail=t(FILE_FIRST)) from None
     artifacts = session.artifacts
-    created = await _cloud("POST", "/move-requests", payload={**payload, "source": session.adapter_key}, expected=201)
+    created = await _cloud("POST", "/move-requests", payload={**payload, "source": session.adapter_key,
+                                                             "files": len(artifacts)}, expected=201)
     request_id = uuid.UUID(str(created.get("id")))
     if created.get("status") == "uploading":
         held = {str(f.get("name")) for f in (await _row(request_id)).get("files") or []}
