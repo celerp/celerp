@@ -380,6 +380,14 @@ async def test_credentials_and_approval_pages(client, session, zz_modules, data_
     assert creds.status_code == 200 and "No credentials stored" in creds.text
     approval = await ui(auth, "GET", "/settings/tax-compliance/approval")
     assert approval.status_code == 200 and "No module version has been checked yet" in approval.text
+    from unittest.mock import patch
+
+    from ui.api_client import APIError
+    for status, shown in ((503, "Compliance store unavailable"), (403, "/dashboard")):
+        with patch("ui.api_client.compliance_credentials",
+                   new=AsyncMock(side_effect=APIError(status, "Compliance store unavailable"))):
+            refused = await ui(auth, "GET", "/settings/tax-compliance/credentials")
+        assert refused.status_code == 200 and "error-banner" in refused.text and shown in refused.text, refused.text
     ok(await store_credential(client, auth, module))
     assert "No credentials stored" not in (await ui(auth, "GET", "/settings/tax-compliance/credentials")).text
 
