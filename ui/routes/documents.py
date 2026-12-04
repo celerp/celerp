@@ -2452,12 +2452,12 @@ def setup_routes(app):
             if not _invoice_layout:
                 continue
             meta = item_measure_meta(item, _umap)
-            li["pieces"], li["weight"], li["weight_unit"], _, _ = resolve_line_measures(li, item_meta=meta)
+            li["pieces"], li["weight"], li["weight_unit"], _, _qiw = resolve_line_measures(
+                li, unit_map=_umap, item_meta=meta)
             if _is_shipping:
                 backfill_item_customs(li, item, doc)
                 # Net weight = the line's actual weight (above); gross adds the item's packaging.
-                li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(
-                    li, item, bool(meta.get("qty_is_weight")))
+                li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(li, item, _qiw)
 
     async def _print_import_url(token: str, entity_id: str) -> str | None:
         """Import link for the printout footer. The API gives one only while the
@@ -8734,8 +8734,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                     # A line invoiced from a memo keeps the measures of the lot it was drawn with.
                     _locks = {**_locks, "pcs_locked": True, "weight_locked": True}
                 _qty_disabled = _locks["qty_locked"]
-                _qty_measure = "weight" if _meta.get("qty_is_weight") else ("pieces" if _meta.get("qty_is_pieces") else "")
-                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(li, item_meta=_meta)
+                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(li, unit_map=_unit_map, item_meta=_meta)
+                _qty_measure = "weight" if _qiw else ("pieces" if _qip else "")
                 if pol["writeoff"]:
                     # A write-off line's measures are those of the part written off, which the
                     # write-off carries as the line states them: the row holds only what the line
@@ -11277,7 +11277,7 @@ async function celerpCsvImport(input, entityId) {
             # matching the editable view, which already gates them on _INVOICE_LAYOUT_DOC_TYPES.
             _meta = (item_meta_map or {}).get(li.get("entity_id") or li.get("item_id") or "") or {}
             _desc_extra = (
-                [Div(_ln, cls="li-measure") for _ln in measure_sublines(li, item_meta=_meta)]
+                [Div(_ln, cls="li-measure") for _ln in measure_sublines(li, unit_map=_unit_map, item_meta=_meta)]
                 if doc_type in _INVOICE_LAYOUT_DOC_TYPES else []
             )
             # The eye links to the catalog item in every state (shared with the editable

@@ -11897,7 +11897,10 @@ class TestAuditColumnAlignment:
             tds = re.findall(r'<td[^>]*class="[^"]*?(col-[\w-]+)', row)
             assert tds == headers              # every row aligns cell-for-cell with the header
         assert "col-unit\"" not in body         # no stray Unit column on an audit
-        assert "carat" not in body              # unit label never leaks into the manifest
+        # The unit label never shows in the manifest: a carat line's quantity IS its weight, so
+        # its weight field (which knows the line's unit) stays hidden.
+        visible = re.sub(r'<span class="measure-weight" style="display:none">.*?</span></span>', "", body, flags=re.S)
+        assert "carat" not in visible
 
     @pytest.mark.asyncio
     async def test_draft_audit_shows_add_item_but_counting_hides_it(self, ui_client):

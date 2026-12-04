@@ -9171,7 +9171,7 @@ def _list_weight(lines: list, state: dict, items: dict, unit_map: dict) -> dict:
             weight, unit = line.get("weight"), line.get("weight_unit")
         else:
             try:
-                _, weight, unit, _, _ = resolve_line_measures(line, item_meta=item_measure_meta(item, unit_map))
+                _, weight, unit, _, _ = resolve_line_measures(line, unit_map=unit_map, item_meta=item_measure_meta(item, unit_map))
             except (TypeError, ValueError):
                 weight, unit = None, None
         try:

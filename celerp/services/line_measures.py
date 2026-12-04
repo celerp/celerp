@@ -168,10 +168,20 @@ def item_measure_meta(item: dict, unit_map: dict) -> dict:
     }
 
 
+def in_lot_unit(line: dict, lot: dict) -> bool:
+    """Whether a line's quantity is counted in its lot's sell unit: the line names no unit of
+    its own (read in the lot's) or names that one. A quantity in another unit (a purchase unit,
+    an alternative selling unit) is never compared with the lot's quantity nor multiplied by its
+    per-unit figures: units carry no conversion between them."""
+    unit = line.get("unit") or line.get("sell_by")
+    return not unit or unit == lot.get("sell_by")
+
+
 def _classify(line: dict, unit_map: dict | None, meta: dict) -> tuple[bool, bool]:
-    """Return (qty_is_pieces, qty_is_weight) — prefer the precomputed meta flags,
-    else classify the line's own unit against unit_map."""
-    if meta and "qty_is_pieces" in meta:
+    """Return (qty_is_pieces, qty_is_weight) for the line's own unit: the lot's precomputed
+    flags classify it only when the line is counted in the lot's unit (in_lot_unit), else the
+    line's unit is classified against unit_map."""
+    if meta and "qty_is_pieces" in meta and in_lot_unit(line, meta):
         return bool(meta["qty_is_pieces"]), bool(meta["qty_is_weight"])
     unit = line.get("unit") or line.get("sell_by") or ""
     return is_pieces_unit(unit, unit_map or {}), is_weight_unit(unit, unit_map or {})
@@ -185,10 +195,11 @@ def resolve_line_measures(line: dict, *, unit_map: dict | None = None, item_meta
     qty_is_pieces, qty_is_weight = _classify(line, unit_map, meta)
     # For the measure the quantity IS, the value is the line's own quantity (the
     # invoiced amount). The other measure falls back to the parcel item only when the
-    # line takes all of it: what a part of a parcel measures is unknown, never the whole's.
+    # line takes all of it, counted in the lot's unit: what a part of a parcel measures is
+    # unknown, never the whole's, and an equal number in another unit is not the whole.
     line_qty = line.get("quantity")
     lot_qty = meta.get("quantity")
-    whole_lot = (line_qty is not None and lot_qty is not None
+    whole_lot = (in_lot_unit(line, meta) and line_qty is not None and lot_qty is not None
                  and abs(float(line_qty) - float(lot_qty)) <= 1e-9)
     pieces = line.get("pieces")
     if pieces is None:
