@@ -141,12 +141,20 @@ async def test_clearing_unused_obligation_stores_nothing(client, session, zz_mod
     assert (await obligation(client, auth))["tax_compliance"] == {}
 
 
+def _assert_date_inputs(page: str, form: str) -> None:
+    """The Add form ``form`` asks for a required start date and an optional end date."""
+    added = page[page.index(f'id="{form}"'):]
+    assert '<input type="date" name="from" required class="form-input">' in added, added[:3000]
+    assert '<input type="date" name="to" class="form-input">' in added, added[:3000]
+
+
 async def test_obligation_and_branch_added_and_edited_on_the_page(client, session, zz_modules, data_dir):
     """The page's Add forms store the obligation for the company's country and a branch with its
     permit, and editing the obligation's end date and the branch's point of sale in place stores
     the typed value, each read back from the server."""
     auth = await zz_company(client, session, "zzPH")
     module = COUNTRY_MODULE["zzPH"]
+    _assert_date_inputs((await ui(auth, "GET", "/settings/tax-compliance")).text, "obligation-add")
     added = await ui(auth, "POST", "/settings/tax-compliance/obligation", data={"module": module, "from": FROM})
     assert added.status_code == 200 and module in added.text, added.text
     stored = (await obligation(client, auth))["tax_compliance"]
@@ -168,6 +176,20 @@ async def test_obligation_and_branch_added_and_edited_on_the_page(client, sessio
     assert moved.status_code == 200 and "POS-2" in moved.text, moved.text
     [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
     assert branch["pos"] == "POS-2"
+
+    base, row = "/settings/tax-compliance", f"/settings/tax-compliance/branches/{branch['branch_id']}"
+    editors = {path: (await ui(auth, "GET", path + "/edit")).text
+               for path in (base + "/obligation/module", base + "/obligation/to", row + "/pos")}
+    module_editor, to_editor, pos_editor = editors.values()
+    assert 'role="combobox"' in module_editor and f'data-value="{module}"' in module_editor, module_editor
+    assert f'hx-patch="{base}/obligation/module"' in module_editor and 'aria-label="Module"' in module_editor
+    assert 'type="date"' in to_editor and 'value="2030-12-31"' in to_editor, to_editor
+    assert f'hx-patch="{base}/obligation/to"' in to_editor and 'aria-label="Valid to"' in to_editor
+    assert 'type="text"' in pos_editor and 'value="POS-2"' in pos_editor, pos_editor
+    assert f'hx-patch="{row}/pos"' in pos_editor and 'aria-label="Point of sale"' in pos_editor
+    for path in (base + "/obligation/pos/edit", row + "/module/edit"):
+        assert (await ui(auth, "GET", path)).status_code == 404, path
+    _assert_date_inputs((await ui(auth, "GET", base)).text, "branch-add")
 
 
 async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, monkeypatch):
