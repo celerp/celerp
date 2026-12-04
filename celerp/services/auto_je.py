@@ -410,6 +410,7 @@ def _span_line_lots(
 
 async def compute_doc_cogs(
     session, company_id, doc: dict, *, span_lots: bool = False, doc_id: str | None = None,
+    booked: dict[str, dict] | None = None,
 ) -> CogsResult:
     """Cost a document's stock lines at posting time, lot by lot.
 
@@ -439,6 +440,10 @@ async def compute_doc_cogs(
     Consigned goods are costed against the consignor payable: the one the lot recorded
     on its first sale, else the role's account now (in ``payables``). Consigned goods
     with no known cost are refused.
+
+    ``booked`` reads each lot as a past entry booked it (_states_when_booked) in place of
+    its projection now; a lot it does not hold is left out, so the result cannot reproduce
+    that entry and its caller refuses.
     """
     result = CogsResult()
     payable: list[str] = []  # the consignor payable role's account, resolved once when needed
@@ -478,10 +483,13 @@ async def compute_doc_cogs(
         item_id = li.get("item_id") or li.get("entity_id")
         if not item_id:
             continue
-        proj = await session.get(Projection, {"company_id": company_id, "entity_id": str(item_id)})
-        if not proj:
+        if booked is None:
+            proj = await session.get(Projection, {"company_id": company_id, "entity_id": str(item_id)})
+            state = proj.state if proj else None
+        else:
+            state = booked.get(str(item_id))
+        if not state:
             continue
-        state = proj.state
         if is_non_stock_line(state.get("inventory_type"), state.get("sell_by")):
             continue
         unit_cost = lot_unit_cost(state)
@@ -4887,11 +4895,25 @@ async def _legacy_cogs_truth(
         return {code: v for code, v in rounded.items() if v != 0}
 
     basis = _money(_inventory_relief(settings, [row for s, row in posted.items() if s not in takebacks]))
+    bookings = [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks]
     if backfilled:
-        cogs = await compute_doc_cogs(session, company_id, doc_state)
-        # The backfill refused a line its bound lot could not cost, so a line that spans
-        # its lot now does so because goods left the lot since; the amounts still have to
-        # reproduce what was posted.
+        # Each lot as the backfill and its corrections booked it, never as it stands now (a
+        # lot taken back and repriced since); a part split off a lot since carries the lot's
+        # cost as booked. The backfill refused a line its bound lot could not cost; the
+        # amounts still have to reproduce what was posted.
+        chains: dict[str, list[str]] = {}
+        for li in doc_state.get("line_items", []):
+            lot = li.get("item_id") or li.get("entity_id")
+            chain = chains.setdefault(str(lot), [str(lot)]) if lot else []
+            while chain and (row := await session.get(Projection, {"company_id": company_id, "entity_id": chain[-1]})) \
+                    and (parent := (row.state or {}).get("split_from")) and parent not in chain:
+                chain.append(str(parent))
+        booked = await _states_when_booked(
+            session, company_id, doc_id, sorted({a for chain in chains.values() for a in chain}),
+            [f"je:auto:{doc_id}:{roots[s]}" for s in posted
+             if roots[s] == "cogs-backfill" or roots[s].startswith("cogs-adj:restate-")])
+        cogs = await compute_doc_cogs(session, company_id, doc_state, booked={
+            lot: state for lot, chain in chains.items() if (state := next((booked[a] for a in chain if booked.get(a)), None))})
         if _money(cogs.by_account) != basis:
             raise CogsShareUnknown()
         allocations = _less_credited(cogs.allocations, credited)
@@ -4904,8 +4926,7 @@ async def _legacy_cogs_truth(
     placed = await placed_automatically(session, company_id, [lot.entity_id for lot in covered])
     if not placed and not standing:
         return None
-    booked = await _states_when_booked(session, company_id, doc_id, [lot.entity_id for lot in covered],
-                                       [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks])
+    booked = await _states_when_booked(session, company_id, doc_id, [lot.entity_id for lot in covered], bookings)
     booked_lots: dict[str, float] = {}
     placed_cost = 0.0
     truth: dict[str, float] = {}
@@ -4966,7 +4987,8 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
     lot: the first entry booked after the lot last shipped on the doc, or a later cost
     correction naming it (its ``item_id``, or a lot its restatement re-costed). Never a later
     event no entry booked for the lot (a cost edit or a move once taken back), even when
-    another lot's correction was booked after it."""
+    another lot's correction was booked after it. A lot no entry booked after it shipped (the
+    backfill costed goods still on hand) counts from the first entry."""
     from celerp.models.ledger import LedgerEntry
     from celerp.projections.engine import ProjectionEngine
 
@@ -4976,7 +4998,7 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
     metadata = await _created_metadata(session, company_id, list(created))
     corrections = {je: metadata[je][1] for je in created if (metadata[je][1] or {}).get("restatement")}
     bookings = sorted(seq for je, seq in created.items() if je not in corrections)
-    through = dict.fromkeys(lot_ids, 0)
+    through = dict.fromkeys(lot_ids, bookings[0] if bookings else 0)
     for lot_id, shipped in (await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.id).where(
             LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
             LedgerEntry.entity_id.in_(lot_ids), LedgerEntry.event_type == "item.fulfilled",

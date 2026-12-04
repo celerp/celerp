@@ -96,13 +96,19 @@ async def test_modern_invoice_control(client, session):
     assert _inventory(gl) == 0.0
 
 
+def unrecorded_cost(name: str, cost_total: float):
+    """The lot's cost changed by a release that recorded no event for it."""
+    async def step(client, session, auth, ctx):
+        row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx[name]})
+        row.state = {**row.state, "cost_total": cost_total}
+        await session.commit()
+    return step
+
+
 async def test_share_that_cannot_be_worked_out_refuses_and_changes_nothing(client, session):
-    """The lot's cost changed after the backfill booked its sale, by a release that recorded
-    no adjustment, so what the backfill holds no longer matches the goods it costs today."""
-    auth, ctx, before = await _play(client, session, BACKFILLED)
-    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx["a"]})
-    row.state = {**row.state, "cost_total": 130.0}
-    await session.commit()
+    """The backfill booked the lot at a cost a release changed without recording it, so no
+    replay of the lot's events reproduces what the backfill holds."""
+    auth, ctx, before = await _play(client, session, [*BACKFILLED[:-1], unrecorded_cost("a", 130.0), BACKFILLED[-1]])
     r = await client.post(f"/docs/{ctx['doc']}/revert-lines", headers=auth["headers"],
                           json={"line_entity_ids": [ctx["a"]]})
     assert r.status_code == 409, r.text
@@ -443,3 +449,39 @@ async def test_a_partial_return_and_a_correction_book_each_lot_once(client, sess
         make("a", 300.0, qty=2), make("b", 100.0), legacy_invoice("a", "b"), legacy_fulfil("a", "b"),
         credit_note_return("a"), repriced("b", 110.0), revert_lines("b")])
     assert round(gl.get(COGS, 0.0), 2) == 150.0, gl
+
+
+@pytest.mark.parametrize("sale", [[fulfil("a", "b"), cogs_backfill()], [legacy_fulfil("a", "b")]],
+                         ids=["backfilled", "fulfilment_booked"])
+async def test_both_legacy_families_take_back_a_lot_at_its_booked_cost_after_another_is_repriced(
+        client, session, sale):
+    """One lifecycle over both ways an older invoice booked its cost of sales (the one-time
+    backfill and fulfilment): sold a at 300 and b at 100, a taken back, a repriced to 350 in
+    stock, then b taken back. The sale's allocation is read at the cost each lot was booked at,
+    so a's later 350 does not refuse b's return: cost of sales ends at nothing and inventory
+    holds a at 350 and b at 100."""
+    auth, ctx, gl = await _play(client, session, [
+        *A_B, *sale, revert_lines("a"), repriced("a", 350.0), revert_lines("b")])
+    assert round(gl.get(COGS, 0.0), 2) == 0.0, gl
+    assert _inventory(gl) == 450.0, gl
+
+
+async def test_every_cogs_reconstruction_reads_the_lots_as_booked():
+    """compute_doc_cogs costs goods as they stand now, which is right only when an entry is
+    being booked (an invoice issued, the one-time backfill and the check before it). Every
+    other call rebuilds what an earlier entry booked and must read the lots as that entry
+    booked them (``booked=``, from _states_when_booked); a new branch that rebuilds from the
+    lots now fails here."""
+    import ast
+    import inspect
+    from celerp.services import auto_je, cogs_backfill
+    booking = {"create_for_doc_finalized", "run_cogs_backfill", "legacy_cogs_refusal"}
+    calls = []
+    for module in (auto_je, cogs_backfill):
+        for fn in ast.walk(ast.parse(inspect.getsource(module))):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name != "compute_doc_cogs":
+                for call in ast.walk(fn):
+                    if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "compute_doc_cogs":
+                        calls.append((fn.name, any(k.arg == "booked" for k in call.keywords)))
+    assert ("_legacy_cogs_truth", True) in calls, calls
+    assert [c for c in calls if c[0] not in booking and not c[1]] == [], calls
