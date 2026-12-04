@@ -385,9 +385,10 @@ async def _detached_shares(session, home: uuid.UUID, reference: str, shares: dic
 
 def _split_parts(shares, amount_minor: int) -> list[tuple[str, int]] | None:
     """Stripe's allocation of a split payment as delivered: (Stripe invoice id, amount
-    applied to it) for each invoice, at most the amount received in all. None for an
+    applied to it) for each invoice, at most the amount received in all; none once Stripe
+    has detached it from every invoice (all of it on the customer's balance). None for an
     allocation in another shape, which names no payment."""
-    if not isinstance(shares, list) or not shares:
+    if not isinstance(shares, list):
         return None
     parts = [(s.get("invoice"), s.get("amount_minor")) for s in shares if isinstance(s, dict)]
     if (len(parts) != len(shares) or len({i for i, _ in parts}) != len(parts)

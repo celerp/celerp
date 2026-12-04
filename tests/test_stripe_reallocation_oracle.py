@@ -3,7 +3,7 @@
 """Oracle for a Stripe payment Stripe moves between invoices and back. Stripe detaches a
 successful payment from an invoice and attaches it again (its invoice payments API), so
 the $1,000 pi_split goes $600 to in_a and $300 to in_b (A), then $300 to in_b alone (B),
-then A again. The deliveries replayed are the relay's own, written by its serializer
+then all of it to the customer's balance (none), then A again. The deliveries replayed are the relay's own, written by its serializer
 (tests/fixtures/stripe_reallocated_payment.json, checked byte for byte against the relay by
 its tests/test_stripe_app_contract.py). After every step:
 
@@ -34,6 +34,7 @@ pytestmark = pytest.mark.asyncio
 
 _STAGES = json.loads((Path(__file__).parent / "fixtures" / "stripe_reallocated_payment.json").read_text())
 TOTALS = {"in_a": 600.0, "in_b": 300.0}
+STAGES = tuple(s["stage"] for s in _STAGES)  # A, B, none (all of it on the balance), A again
 
 
 def _delivery(co, stage: str) -> dict:
@@ -112,7 +113,7 @@ async def test_moving_the_payment_never_receives_it_twice(stripe_company):
     received, never more."""
     co = stripe_company
     await _two_open_invoices(co)
-    for stage in ("A", "B", "A again"):
+    for stage in STAGES:
         await _deliver(co, stage)
         await invariants(co, 1000.0)
 
@@ -122,7 +123,7 @@ async def test_both_invoices_and_the_books_reconcile_after_every_step(stripe_com
     agree with what each invoice holds after every step."""
     co = stripe_company
     await _two_open_invoices(co)
-    for stage in ("A", "B", "A again"):
+    for stage in STAGES:
         await _deliver(co, stage)
         await _reconciled(co, stage)
 
@@ -132,7 +133,9 @@ async def test_both_invoices_and_the_books_reconcile_after_every_step(stripe_com
 # waiting delivery then carries A), the stale B sent twice before A is queued, and the
 # deliveries waiting at the end (all A) in any order.
 ORDERS = {
-    "in_order": ("A", "B", "A again"),
+    "in_order": STAGES,
+    "none_twice": ("A", "B", "none", "none", "A again"),
+    "none_delayed_past_the_next_change": ("A", "B", "A again", "A again"),
     "every_delivery_twice": ("A", "A", "B", "B", "A again", "A again"),
     "b_delayed_past_the_next_change": ("A", "A again", "A again"),
     "stale_b_again_then_the_waiting_ones": ("A", "B", "B", "A again", "A again", "A again"),
@@ -161,14 +164,45 @@ async def test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state(s
 
 
 async def test_after_the_reallocations_the_ledger_rebuilds_as_stored(stripe_company):
-    """After A, B and A again, rebuilding the ledger gives back exactly the stored records
+    """After A, B, none and A again, rebuilding the ledger gives back exactly the stored records
     and trial balance."""
     co = stripe_company
     await _two_open_invoices(co)
-    for stage in ("A", "B", "A again"):
+    for stage in STAGES:
         await _deliver(co, stage)
     stored, trial = await _books(co, co.cid), await _trial(co, co.headers)
     r = await co.api.post("/ledger/rebuild", headers=co.headers)
     assert r.status_code == 200, r.text
     assert await _books(co, co.cid) == stored
     assert await _trial(co, co.headers) == trial
+
+
+def _stripe_invoice(invoice: str, applied: int) -> dict:
+    """Stripe's invoice *invoice* as an event carries it, with *applied* of pi_split on it."""
+    total = {"in_a": 60000, "in_b": 30000}[invoice]
+    return {"id": invoice, "object": "invoice", "status": "paid" if applied >= total else "open",
+            "amount_paid": applied, "total": total, "currency": "usd",
+            "payments": {"object": "list", "has_more": False, "data": [
+                {"status": "paid", "amount_paid": applied,
+                 "payment": {"type": "payment_intent", "payment_intent": "pi_split"}}] if applied else []}}
+
+
+async def test_the_invoice_stripe_takes_the_payment_off_is_asked_about_until_the_change_arrives(stripe_company):
+    """Stripe detaches pi_split from in_a and sends an event for in_a alone: in_a, open with
+    nothing paid, is asked about (the relay delivers B through it), and once B arrives it
+    holds nothing of the payment and is not asked about again. An invoice holding what
+    Stripe applies to it is not asked about."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 60000)) is None
+    asked = await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 0))
+    assert asked is not None and asked[0] == "doc:stripe:invoice:in_a", asked
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 40000)) is not None
+    first_page = _stripe_invoice("in_a", 0)
+    first_page["payments"]["has_more"] = True                 # the rest is never inferred
+    assert await stripe_invoice_adoption(co.cid, first_page) is not None
+    await _deliver(co, "B")
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_a", 0)) is None
+    assert await stripe_invoice_adoption(co.cid, _stripe_invoice("in_b", 30000)) is None

@@ -1746,20 +1746,35 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
             return outcome
 
 
-def _stripe_payment_refs(invoice: dict) -> list[str] | None:
-    """The Stripe payments (payment intent or charge ids) that paid a Stripe invoice, or None
-    when the invoice embeds only the first page of them (has_more): what the later pages
-    hold is never inferred."""
+def _stripe_payments_applied(invoice: dict) -> dict[str, int] | None:
+    """What each Stripe payment (payment intent or charge id) that paid a Stripe invoice
+    applied to it, in minor units, or None when the invoice embeds only the first page of
+    them (has_more): what the later pages hold is never inferred."""
     page = invoice.get("payments") or {}
     if page.get("has_more"):
         return None
-    refs: list[str] = []
+    applied: dict[str, int] = {}
     for part in page.get("data") or []:
         payment = part.get("payment") or {}
         ref = payment.get(payment.get("type") or "")
         if part.get("status") == "paid" and isinstance(ref, str):
-            refs.append(ref)
-    return refs
+            applied[ref] = applied.get(ref, 0) + int(part.get("amount_paid") or 0)
+    return applied
+
+
+def _stripe_share_moved(state: dict, invoice: dict, applied: dict[str, int] | None) -> bool:
+    """Whether the imported invoice *state* holds a share of a split Stripe payment that
+    Stripe no longer applies to *invoice* in that amount (*applied*, _stripe_payments_applied):
+    Stripe detached it, or attached it again for another amount. Stripe sends an event for
+    that invoice alone, so asking about it is how the relay delivers the change."""
+    from celerp.services.payments import allocation_of, to_stripe_amount
+
+    return any(
+        p.get("method") == "stripe" and p.get("status") == "active"
+        and allocation_of(p) == f"{p.get('reference')}:{invoice['id']}"
+        and (applied is None or to_stripe_amount(p["amount"], p.get("currency") or "USD")
+             != applied.get(p["reference"], 0))
+        for p in state.get("payments") or [])
 
 
 def _settled_in_celerp(state: dict) -> bool:
@@ -1793,7 +1808,8 @@ async def stripe_invoices_settled(company_id: str, invoice_ids: list[str]) -> se
 async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, dict] | None:
     """(entity id, books) on which to ask the relay to record the payments Stripe holds for an
     imported Stripe invoice, or None when there is nothing to record: Stripe has no payment on
-    it (credit settled it), it is not a live imported invoice, every payment of it is already on
+    it (credit settled it, or it is open with nothing paid) and it holds no share of a split
+    payment Stripe has since moved (_stripe_share_moved), it is not a live imported invoice, every payment of it is already on
     it or recorded on an invoice by a person, or (paid outside Stripe) the invoice needs nothing
     more in Celerp (_settled_in_celerp). An invoice that embeds only the first page of its
     payments is always asked about: the relay reads its whole list. The books are the
@@ -1806,12 +1822,12 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
     from celerp_docs.routes_payments import payment_books
 
     status = invoice.get("status")
-    if not (status == "paid" or (status == "open" and (invoice.get("amount_paid") or 0) > 0)):
+    if status not in ("open", "paid"):
         return None
     # Paid with nothing paid and not outside Stripe: credit (the customer's balance, a credit
     # note) settled it, which settle_stripe_customer_credit follows.
-    if invoice.get("amount_paid") == 0 and not invoice.get("paid_out_of_band"):
-        return None
+    pays = ((status == "paid" or (invoice.get("amount_paid") or 0) > 0)
+            and not (invoice.get("amount_paid") == 0 and not invoice.get("paid_out_of_band")))
     cid = uuid.UUID(str(company_id))
     entity_id = stripe_invoice_doc(invoice["id"])
     with _stripe_refusals_listed():
@@ -1820,12 +1836,15 @@ async def stripe_invoice_adoption(company_id: str, invoice: dict) -> tuple[str, 
             state = row.state if row is not None else {}
             if not state.get("finalized") or state.get("status") == "void":
                 return None
-            refs = _stripe_payment_refs(invoice)
-            if refs is not None:
-                on_doc = {p.get("reference") for p in state.get("payments") or []}
-                waiting = [r for r in refs if r not in on_doc and await recorded_on(session, r) is None]
-                if (refs and not waiting) or (not refs and _settled_in_celerp(state)):
+            applied = _stripe_payments_applied(invoice)
+            if not _stripe_share_moved(state, invoice, applied):
+                if not pays:
                     return None
+                if applied is not None:
+                    on_doc = {p.get("reference") for p in state.get("payments") or []}
+                    waiting = [r for r in applied if r not in on_doc and await recorded_on(session, r) is None]
+                    if (applied and not waiting) or (not applied and _settled_in_celerp(state)):
+                        return None
             return entity_id, await payment_books(session, cid, state)
 
 

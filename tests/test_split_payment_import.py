@@ -614,6 +614,21 @@ async def _record_share_on_c(co) -> None:
     assert r.status_code == 200, r.text
 
 
+
+async def test_a_share_a_person_recorded_on_another_invoice_is_not_asked_about_again(stripe_company):
+    """in_c holds its own share of pi_split, as Stripe applies it, and in_a's share a person
+    recorded there: Stripe's event for in_c does not ask the relay about pi_split again,
+    since the share Stripe applies to in_c is the one in_c holds."""
+    from celerp_docs.doc_service import stripe_invoice_adoption
+    co = stripe_company
+    await _recorded_share_on_a_sharing_invoice(co)
+    await _record_share_on_c(co)
+    event = {"id": "in_c", "object": "invoice", "status": "open", "amount_paid": 30000, "total": 140000,
+             "currency": "usd", "payments": {"object": "list", "has_more": False, "data": [
+                 {"status": "paid", "amount_paid": 30000,
+                  "payment": {"type": "payment_intent", "payment_intent": "pi_split"}}]}}
+    assert await stripe_invoice_adoption(co.cid, event) is None
+
 def _share_refund(co, refund_id: str, invoice_id: str, amount_minor: int) -> dict:
     return {**_refund(co, refund_id, invoice_id), "amount_minor": amount_minor,
             "shares": [{"invoice": i, "amount_minor": a} for i, a in _SHARES]}

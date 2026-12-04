@@ -54,6 +54,26 @@
     }
   },
   {
+    "stage": "none",
+    "delivery": {
+      "company_id": "c1",
+      "entity_id": "doc:stripe:invoice:in_a",
+      "amount_minor": 100000,
+      "currency": "usd",
+      "reference": "pi_split",
+      "paid_at": "2026-03-05T10:00:00+00:00",
+      "occurred_at": "2026-03-05T10:00:00+00:00",
+      "context": {
+        "deposit_account": "1111",
+        "timezone": "Asia/Bangkok",
+        "base_currency": "USD",
+        "rate": "1"
+      },
+      "managed": true,
+      "shares": []
+    }
+  },
+  {
     "stage": "A again",
     "delivery": {
       "company_id": "c1",
