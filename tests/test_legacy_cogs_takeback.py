@@ -388,3 +388,58 @@ async def test_goods_repriced_after_the_take_back_settle_at_the_cost_the_sale_bo
     if ending == ("void",):
         await _books_match_lots(session, auth, ctx["relieved"], ctx["placed"])
     assert round(gl.get(ctx["placed"], 0.0) + gl.get(COGS, 0.0), 2) == 450.0, gl
+
+
+def _accounts(gl: dict[str, float]) -> dict[str, float]:
+    """Every balance a test asserts, account by account: cost of sales and each inventory account."""
+    return {code: round(v, 2) for code, v in gl.items() if (code == COGS or code.startswith("113")) and round(v, 2)}
+
+
+A_B = [make("a", 300.0), make("b", 100.0), legacy_invoice("a", "b")]
+
+
+@pytest.mark.parametrize("sale, after, cogs", [
+    # The owner's sequence: sold 300/100, a taken back, a repriced to 350 in stock, b (still
+    # sold) corrected to 110, then b taken back too.
+    ([legacy_fulfil("a", "b")], [revert_lines("b")], 0.0),
+    # b taken back before the invoice is voided, restored, or set back to draft and issued again.
+    ([legacy_fulfil("a", "b")], [revert_lines("b"), doc_action("void")], 0.0),
+    ([legacy_fulfil("a", "b")], [revert_lines("b"), doc_action("void"), doc_action("unvoid")], 0.0),
+    ([legacy_fulfil("a", "b")], [revert_lines("b"), doc_action("revert-to-draft"), doc_action("finalize"),
+                                 doc_action("void")], 0.0),
+    # Two fulfilments, each booking its own lot.
+    ([legacy_fulfil("a"), legacy_fulfil("b", cycle=1)], [revert_lines("b")], 0.0),
+], ids=["revert-b", "void", "void-unvoid", "draft-finalize-void", "two-fulfilments"])
+async def test_a_lot_repriced_in_stock_does_not_change_what_a_sold_lots_correction_booked(
+        client, session, sale, after, cogs):
+    """Each lot's cost as the sale booked it comes from that lot's own recognition and its own
+    corrections, never from the lots' state at the latest correction: a's 350 in stock is not
+    what the sale booked for a. The take-back is accepted and every account ends exact: cost
+    of sales gives back 300 + 110 and inventory holds a at 350 and b at 110."""
+    auth, ctx, gl = await _play(client, session, [
+        *A_B, *sale, revert_lines("a"), repriced("a", 350.0), repriced("b", 110.0), *after])
+    inventory = {c: v for c, v in _accounts(gl).items() if c != COGS}
+    assert round(gl.get(COGS, 0.0), 2) == cogs, gl
+    assert list(inventory.values()) == [round(460.0 - cogs, 2)], gl
+
+
+async def test_a_lot_moved_to_another_account_in_stock_does_not_change_what_the_sale_booked(client, session):
+    """The placed sale above: a taken back and moved by the user onto C, b corrected while
+    sold, then b taken back. The sale booked a on the account it left, so the move is not read
+    into it: cost of sales and the relieved account end at nothing, C holds a, the placed
+    account holds b at its corrected cost."""
+    auth, ctx, gl = await _play(client, session, [
+        *PLACED_SALE, revert_lines("a"), moved("a"), repriced("b", 110.0), revert_lines("b")])
+    accounts = _accounts(gl)
+    assert accounts.pop(ctx["moved"]) == 300.0, gl
+    assert accounts == {ctx["placed"]: 110.0}, gl
+
+
+async def test_a_partial_return_and_a_correction_book_each_lot_once(client, session):
+    """a (2 units at 300) sold with b; one unit of a returned by credit note, b corrected while
+    sold, then b taken back: cost of sales holds the unit of a still sold, at the 150 the sale
+    booked."""
+    auth, ctx, gl = await _play(client, session, [
+        make("a", 300.0, qty=2), make("b", 100.0), legacy_invoice("a", "b"), legacy_fulfil("a", "b"),
+        credit_note_return("a"), repriced("b", 110.0), revert_lines("b")])
+    assert round(gl.get(COGS, 0.0), 2) == 150.0, gl
