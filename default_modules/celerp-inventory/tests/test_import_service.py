@@ -1014,3 +1014,24 @@ async def test_undo_refuses_an_item_changed_or_used_after_the_import(session):
         assert refused.value.detail["code"] == "import_items_modified"
         assert refused.value.detail["entity_ids"] == [by_sku[sku]]
     assert {p.state["sku"] for p in await _item_projections(session, company_id)} == {"SE-NEW", "SE-USED"}
+
+
+@pytest.mark.asyncio
+async def test_upsert_of_an_exported_row_keeps_a_weight_held_in_another_unit(session):
+    """A carat item an earlier release left storing 2 gram is re-imported from its own export
+    row (quantity 10 carat, weight 2 gram): the row changes nothing, it is not refused, and the
+    grams stay until a person sets the weight unit (issue #439)."""
+    company_id, user_id, _ = await _seed(session, locations=[{"name": "Main"}])
+    sku = f"WT-{uuid.uuid4().hex[:6]}"
+    seed = [{"name": "Ruby", "sku": sku, "sell_by": "carat", "quantity": "10"}]
+    await import_items(session, company_id, user_id, "admin", {}, seed, upsert=False, filename=None, idempotency_key=None)
+    [item] = await _item_projections(session, company_id)
+    item.state = {**item.state, "weight": 2, "weight_unit": "gram"}
+    await session.commit()
+    row = {"name": "Ruby", "sku": sku, "sell_by": "carat", "quantity": "10", "weight": "2", "weight_unit": "gram"}
+    r = await import_items(session, company_id, user_id, "admin", {}, [row], upsert=True, filename=None,
+                           idempotency_key=None)
+    assert r.errors == []
+    session.expire_all()
+    [item] = await _item_projections(session, company_id)
+    assert (float(item.state["quantity"]), float(item.state["weight"]), item.state["weight_unit"]) == (10.0, 2.0, "gram")

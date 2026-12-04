@@ -3652,9 +3652,11 @@ async def build_import_records(
                     patch[key] = value
         if "default_sell_qty" in row:
             patch["default_sell_qty"] = sell_qty
-        if field := net_weight_conflict(patch, {**current, **patch}, unit_map):
+        # The stored item is the write's before: a weight it holds in another weight unit and
+        # the row resends as it is stays (units.net_weight_fields), never refused.
+        if field := net_weight_conflict(patch, {**current, **patch}, unit_map, current):
             errors.append({"row": i + 1, "field": field, "code": "weight_is_quantity",
-                           **net_weight_refusal(patch, {**current, **patch}, unit_map)})
+                           **net_weight_refusal(patch, {**current, **patch}, unit_map, before=current)})
             continue
         if loc_name:
             patch["location_id"] = location_id
