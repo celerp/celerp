@@ -40,15 +40,20 @@
       }
     },
     {
-      "text": "Choose {gen} to review agreements due for billing. Select the retainers to bill and submit the selection. Each selected agreement bills its oldest due period.",
+      "text": "Choose {gen} to review the retainers due for billing. Select the retainers you want to bill, then choose {submit}. Each selected retainer bills its oldest due period.",
       "labels": {
-        "gen": "btn.generate_all_due"
+        "gen": "btn.generate_all_due",
+        "submit": "btn.generate_due"
       },
       "image": null,
       "capture": {
         "route": "/retainers",
-        "selector": "main",
-        "actions": []
+        "selector": "#sub-due-panel",
+        "actions": [
+          {
+            "click": "button[hx-get^='/subscriptions/due?']"
+          }
+        ]
       }
     },
     {
