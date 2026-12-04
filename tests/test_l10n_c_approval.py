@@ -323,6 +323,33 @@ async def test_release_check_runs_fixtures_in_a_process(client, session, zz_modu
     assert stopped["held"] is True and stopped["differences"] == [gate.COULD_NOT_COMPARE]
 
 
+def test_update_fiscal_gate_checks_on_this_database_with_the_release_environment(monkeypatch, cfg_dir):
+    """The update's fiscal gate opens a session on the configured database and hands the check
+    the environment of the staged release and the gate's time limit, returning its answer."""
+    import os
+    from urllib.parse import urlsplit
+
+    from sqlalchemy import text
+
+    from celerp import runtime
+    from celerp.compliance import gate
+
+    async def check(session, env, timeout):
+        name = (await session.execute(text("SELECT current_database()"))).scalar()
+        return {"database": name, "release": env["RELEASE"], "timeout": timeout}
+
+    monkeypatch.setattr(gate, "check_release", check)
+    url = os.environ["DATABASE_URL"]
+    steps = update.SupervisorSteps(
+        {"server": {"api_port": 1, "ui_port": 2}, "database": {"url": url}, "backup": {}},
+        lambda root: {"RELEASE": str(root)}, spawn_api=None, spawn_ui=None, wait_ready=None)
+    assert steps.fiscal_gate("1.1.0") == {
+        "database": urlsplit(url).path.lstrip("/"),
+        "release": str(runtime.release_dir("1.1.0")),
+        "timeout": update.GATE_TIMEOUT_SECONDS,
+    }
+
+
 def test_fiscal_check_process_answers_per_module_folder(tmp_path):
     """The fiscal check process leaves out a module with no fixtures, and answers an error for
     fixtures that are not in the contract's shape and for a fixtures handler that raises."""
