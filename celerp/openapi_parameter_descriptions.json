@@ -923,6 +923,9 @@
   "POST /auth/switch-company/{company_id}": {
     "path:company_id": "Identifier of the company."
   },
+  "POST /backup/import-bootstrap": {
+    "header:x-setup-code": "Setup code that authorizes this request while the instance is still being set up."
+  },
   "POST /backup/restore/{backup_id}": {
     "path:backup_id": "Identifier of the backup snapshot."
   },
