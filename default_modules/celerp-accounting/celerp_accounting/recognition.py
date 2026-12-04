@@ -408,9 +408,9 @@ def roll_forward(schedules: dict[str, dict], journals: dict[str, dict], runs: li
         source = journals.get(str(schedule.get("source_je"))) or {}
         held = Decimal(0)
         if source.get("status") == "posted" and _day(source) <= date_to:
-            held = money_total(s["amount"] for s in schedule.get("segments") or ())
-            held += money_total(a.get("amount") or 0 for a in schedule.get("amendments") or ()
-                         if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to)
+            held = money_total([*(s["amount"] for s in schedule.get("segments") or ()),
+                                *(a.get("amount") or 0 for a in schedule.get("amendments") or ()
+                                  if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to)])
         for fund in {"all", schedule.get("fund_id") or UNRESTRICTED}:
             totals[fund]["closing"] += held - recognized[sid]
     view = lambda b: {k: to_float(v) for k, v in b.items()}  # noqa: E731

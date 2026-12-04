@@ -167,11 +167,11 @@ async def require_valid_extras(session: AsyncSession, company_id, lines: list[di
             raise HTTPException(status_code=http_status, detail=catalog_refusal(
                 "manufacturing.err_coproduct_duplicate", item=name))
         seen.add(item_id)
-    shares = [Decimal(str(line.get("cost_share") or 0)) for line in lines]
-    total = money_total(shares)
-    if any(s < 0 or s >= 100 for s in shares) or total >= 100:
+    pcts = [to_decimal(line.get("cost_share") or 0) for line in lines]
+    total_pct = money_total(pcts)
+    if any(p < 0 or p >= 100 for p in pcts) or total_pct >= 100:
         raise HTTPException(status_code=http_status, detail=catalog_refusal(
-            "manufacturing.err_cost_shares", total=f"{total.normalize():f}"))
+            "manufacturing.err_cost_shares", total=f"{total_pct.normalize():f}"))
     for line in lines:
         state = states[line["item_id"]]
         require_stock(state, line["item_id"], http_status)

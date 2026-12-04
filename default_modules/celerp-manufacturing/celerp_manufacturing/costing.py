@@ -149,19 +149,19 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
     output_qty = output_quantity(recipe)
     total = None if materials is None else materials + labor + overhead
     # Extras carry their cost share of the batch on their own line; the product the rest.
-    main_share = to_decimal(100)
+    main_pct = to_decimal(100)
     for line in recipe.get("also_produces") or []:
-        share = to_decimal(line.get("cost_share") or 0)
-        main_share -= share
+        pct = to_decimal(line.get("cost_share") or 0)
+        main_pct -= pct
         line["unit_cost"] = None if total is None else to_stored_float(round_rate(
-            total * share / 100 / to_decimal(line["quantity"]), currency), what="field.unit_cost")
+            total * pct / 100 / to_decimal(line["quantity"]), currency), what="field.unit_cost")
     return {
         "materials_cost": None if materials is None else to_stored_float(round_money(materials, currency),
                                                                           what="field.materials_cost"),
         "labor_cost": to_stored_float(round_money(labor, currency), what="field.labor_cost"),
         "overhead_cost": to_stored_float(round_money(overhead, currency), what="field.overhead_cost"),
         "unit_cost": None if total is None else to_stored_float(
-            round_rate(total * main_share / 100 / to_decimal(output_qty), currency), what="field.unit_cost"),
+            round_rate(total * main_pct / 100 / to_decimal(output_qty), currency), what="field.unit_cost"),
     }
 
 

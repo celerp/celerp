@@ -524,8 +524,8 @@ def _signed_cell(val, currency: str | None, strong: bool = False) -> FT:
 def _share_of_revenue(amount, pnl: dict) -> str:
     """A P&L line as a percent of the period's revenue ("" without revenue)."""
     revenue = to_decimal(pnl.get("revenue", {}).get("total", 0) or 0)
-    share = abs(to_decimal(amount)) / revenue * 100 if revenue else None
-    return "" if share is None else f"{share:.1f}%"
+    pct = abs(to_decimal(amount)) / revenue * 100 if revenue else None
+    return "" if pct is None else f"{pct:.1f}%"
 
 
 def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date_to: str = "",

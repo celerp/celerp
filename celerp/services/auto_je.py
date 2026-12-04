@@ -561,7 +561,7 @@ async def compute_doc_cogs(
                 code = await sold_account(lot_id, states[lot_id])
                 if is_consigned(states[lot_id]):
                     code = party_key(code, await consignor_of(session, company_id, lot_id, states[lot_id]))
-                result.by_account[code] = result.by_account.get(code, _Dec(0)) + to_decimal(share)
+                result.by_account[code] = money_total((result.by_account.get(code, 0), share))
         result.allocations[str(index)] = {
             "lots": lots, "provisional_qty": provisional_qty, "amount": amount}
         result.total = money_total((result.total, amount))
@@ -4274,11 +4274,11 @@ async def _recognized_by_account(
             alloc.get("provisional_qty") or 0)
         if int(idx) not in shipped_qty and int(idx) not in back_qty:
             _add(held.setdefault(int(idx), {}), await _allocation_by_account(
-                session, company_id, alloc, amount + repriced.get(int(idx), _Dec(0)), books, doc_id))
+                session, company_id, alloc, money_total((amount, repriced.get(int(idx), 0))), books, doc_id))
             unshipped_qty[int(idx)] = allocated
             continue
         if int(idx) not in shipped_qty:
-            amount += repriced.get(int(idx), _Dec(0))
+            amount = money_total((amount, repriced.get(int(idx), 0)))
         unshipped = allocated - shipped_qty.get(int(idx), 0.0) - back_qty.get(int(idx), 0.0)
         if allocated > 0 and unshipped > 1e-9:
             _add(held.setdefault(int(idx), {}), await _allocation_by_account(
@@ -4916,7 +4916,7 @@ async def _recognized_total(session, company_id, doc_id: str, doc_state: dict, b
     truth, held, _unshipped = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
     for by_account in held.values():
         for code, amount in by_account.items():
-            truth[code] = truth.get(code, _Dec(0)) + amount
+            truth[code] = money_total((truth.get(code, 0), amount))
     return truth
 
 
@@ -4926,8 +4926,7 @@ def _inventory_relief(settings: dict, rows) -> dict[str, _Dec]:
     for row in rows:
         for e in (row.state or {}).get("entries", []):
             if any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
-                relief[e["account"]] = relief.get(e["account"], _Dec(0)) + to_decimal(e.get("credit")) - to_decimal(
-                    e.get("debit"))
+                relief[e["account"]] = money_total((relief.get(e["account"], 0), money_net(e.get("credit"), e.get("debit"))))
     return relief
 
 

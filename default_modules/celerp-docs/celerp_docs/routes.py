@@ -3567,8 +3567,8 @@ async def credit_applications(session, company_id, invoices: dict[str, dict]) ->
             note = notes.get(note_id) or {}
             total = to_decimal(note.get("total"))
             if note.get("original_doc_id") != doc_id and note.get("status") not in (None, "draft", "void") and total > 0:
-                share = money_total(amount) / total
-                out[doc_id].append((note, to_float(share)))
+                fraction = money_total(amount) / total
+                out[doc_id].append((note, to_float(fraction)))
     return out
 
 
@@ -4656,7 +4656,7 @@ async def get_doc_fund_open(entity_id: str, company_id: str = Depends(get_curren
     funds = await funds_by_id(session, company_id) if held else {}
     order = sorted(held, key=lambda fund: (fund is None, fund_name(funds, fund)))
     return {"currency": base, "funds": [
-        {"fund": fund or UNRESTRICTED, "name": fund and fund_name(funds, fund), "open": float(round_money(held[fund], base))}
+        {"fund": fund or UNRESTRICTED, "name": fund and fund_name(funds, fund), "open": money_text(held[fund], base)}
         for fund in order]}
 
 
@@ -13349,7 +13349,7 @@ async def receive_return(
         if was_sold:
             before = back.get(ref.get("id"), (Decimal(0), Decimal(0)))
             cost = returned_cost(ref, before, quantity, currency)
-            back[ref.get("id")] = (before[0] + quantity, before[1] + to_decimal(round_basis(cost)))
+            back[ref.get("id")] = (before[0] + quantity, money_total((before[1], round_basis(cost))))
         elif it.unit_cost is not None:
             if (bad := negative_cost_error(it.sku, it.unit_cost)) is not None:
                 raise HTTPException(status_code=422, detail=bad)

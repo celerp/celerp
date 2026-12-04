@@ -7270,7 +7270,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         Tbody(*[_also_row(i, x) for i, x in enumerate(also_rows)], also_add_row),
         cls="data-table",
     )
-    main_share = 100 - sum(float(x.get("cost_share") or 0) for x in also_rows)
+    main_pct = 100 - sum(to_float(x.get("cost_share") or 0) for x in also_rows)
 
     materials = Table(
         Thead(Tr(Th(t("inventory.th_component_sku")), Th(t("th.quantity"), cls=num), Th(t("th.unit")),
@@ -7347,7 +7347,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             section_card(t("inventory.materials"), materials, header_extra=Span(_recipe_money(recipe.get("materials_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
             section_card(t("inventory.labor"), labor, header_extra=Span(_recipe_money(recipe.get("labor_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
             section_card(t("inventory.also_produces"), also_produces,
-                         P(t("inventory.main_share", share=f"{main_share:g}"), cls="hint"),
+                         P(t("inventory.main_share", share=f"{main_pct:g}"), cls="hint"),
                          body_cls="recipe-block"),
             section_card(t("inventory.overhead"), overhead, header_extra=Span(_recipe_money(recipe.get("overhead_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
             # Cost summary as a right-aligned totals block under the recipe (like a document's totals).

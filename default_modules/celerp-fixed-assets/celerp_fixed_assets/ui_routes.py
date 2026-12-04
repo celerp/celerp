@@ -1106,10 +1106,10 @@ def _disposal_fields(asset: dict | None, today: str) -> list[FT]:
     return [*fields, share]
 
 
-def _part(share) -> str | None:
+def _part(fraction) -> str | None:
     """The share of an asset a partial disposal took off, as a percent; None when the whole asset left."""
-    part_share = Decimal(str(share or 1))
-    return None if part_share >= 1 else f"{(part_share * 100).quantize(Decimal('0.01')).normalize():f}%"
+    fraction = Decimal(str(fraction or 1))
+    return None if fraction >= 1 else f"{(fraction * 100).quantize(Decimal('0.01')).normalize():f}%"
 
 
 def _disposal_card(asset: dict, movements: list[dict], currency: str) -> FT | str:

@@ -258,7 +258,7 @@ async def _run_extras(session: AsyncSession, company_id, data: dict, quantity: f
     product = rows[data["output_item_id"]].state or {}
     sent = data.get("also_produces")
     recipe = product.get("recipe") or {}
-    lines = [{"item_id": x["item_id"], "quantity": float(x["quantity"]), "cost_share": float(x.get("cost_share") or 0)}
+    lines = [{"item_id": x["item_id"], "quantity": float(x["quantity"]), "cost_share": to_float(x.get("cost_share") or 0)}
              for x in (sent if sent is not None else recipe.get("also_produces") or [])]
     if not lines:
         return []

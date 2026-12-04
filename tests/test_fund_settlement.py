@@ -300,10 +300,10 @@ async def test_doc_fund_open_lists_each_funds_open_part(client, auth):
     f = await _setup(client, auth)
     doc = await _gift_and_ticket(client, auth, f)
     assert await fund_open(doc) == {"currency": "USD", "funds": [
-        {"fund": f["R"], "name": "Library gift", "open": 100.0},
-        {"fund": "unrestricted", "name": None, "open": 50.0}]}
+        {"fund": f["R"], "name": "Library gift", "open": "100.00"},
+        {"fund": "unrestricted", "name": None, "open": "50.00"}]}
     assert (await _pay(client, auth, doc, 60)).status_code == 200
-    assert [(x["fund"], x["open"]) for x in (await fund_open(doc))["funds"]] == [(f["R"], 60.0), ("unrestricted", 30.0)]
+    assert [(x["fund"], x["open"]) for x in (await fund_open(doc))["funds"]] == [(f["R"], "60.00"), ("unrestricted", "30.00")]
 
 
 async def test_payment_form_shows_split_by_fund_and_override():
@@ -315,8 +315,8 @@ async def test_payment_form_shows_split_by_fund_and_override():
 
     doc = {"entity_id": "doc:1", "doc_type": "invoice", "status": "final", "currency": "USD",
            "total": 150.0, "amount_outstanding": 150.0, "payments": []}
-    fund_open = {"currency": "USD", "funds": [{"fund": "fund:1", "name": "Library gift", "open": 100.0},
-                                              {"fund": "unrestricted", "name": None, "open": 50.0}]}
+    fund_open = {"currency": "USD", "funds": [{"fund": "fund:1", "name": "Library gift", "open": "100.00"},
+                                              {"fund": "unrestricted", "name": None, "open": "50.00"}]}
     page = to_markup(_payment_section(doc, bank_accounts=[{"chart_account_code": BANK, "name": "Bank"}],
                                       fund_open=fund_open))
     assert "By fund" in page and "Library gift" in page and "100.00" in page and "50.00" in page

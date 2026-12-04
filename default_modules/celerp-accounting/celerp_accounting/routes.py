@@ -70,7 +70,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.line_measures import line_label
 from celerp.services.money import (
-    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_number, money_text, money_total, money_value, require_line_amount, round_money, SIDES,
+    books_currency, checked_exchange_rate, currency_dp, implied_rate, line_moves, money_net, money_number, money_text, money_total, money_value, require_line_amount, round_money, SIDES,
     split_to_base, to_base, to_decimal, to_stored_float,
 )
 from celerp.services.permissions import locked_authority, require_permission
@@ -2763,7 +2763,7 @@ def bank_balance(bank: BankAccount, base: str, lines: list[tuple[str, dict]]) ->
         amounts = _bank_line_amounts(bank, base, je_id, entry)
         if amounts is None:
             return None
-        nets.append(amounts[0] - amounts[1])
+        nets.append(money_net(amounts[0], amounts[1]))
     return money_total(nets, bank.currency)
 
 
@@ -3637,15 +3637,15 @@ async def _je_entries_for_account(
             "stated": None,
         })
         row["amounts"] = None if amounts is None or row["amounts"] is None else (
-            row["amounts"][0] + amounts[0], row["amounts"][1] + amounts[1])
+            money_total((row["amounts"][0], amounts[0])), money_total((row["amounts"][1], amounts[1])))
         if stated is not None:
-            row["stated"] = (row["stated"] or Decimal(0)) + stated[0] - stated[1] - (
-                (amounts[0] - amounts[1]) if amounts else Decimal(0))
+            row["stated"] = money_total((row["stated"] or 0, money_net(stated[0], stated[1]),
+                                         money_net(amounts[1], amounts[0]) if amounts else 0))
     result = []
     for row in rows.values():
         amounts, stated = row.pop("amounts"), row.pop("stated")
         debit, credit = (round_money(a, bank.currency) for a in amounts) if amounts else (None, None)
-        net = None if amounts is None else amounts[0] - amounts[1]
+        net = None if amounts is None else money_net(amounts[0], amounts[1])
         amount = None if net is None else round_money(net, bank.currency)
         result.append({**row, "debit": debit, "credit": credit, "amount": amount, "net": net,
                        **({"stated_amount": round_money(net + stated, bank.currency), "stated_net": net + stated}
