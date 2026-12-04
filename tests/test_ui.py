@@ -1802,6 +1802,14 @@ class TestContactTaxNumbers:
         assert opened.status_code == 200 and 'name="value"' in opened.text and "cell-error" not in opened.text, opened.text
         assert all(t("error.invalid_value") in r and "cell-error" in r for r in refused), refused
 
+    @pytest.mark.asyncio
+    async def test_edit_cell_for_a_member_who_cannot_edit_shows_the_number(self, ui_client):
+        ui_client.cookies.update(_authed())
+        m = self._mocks()
+        with m[0], m[1], m[2], m[3], m[4], patch("ui.routes.contacts.role_has_permission", return_value=False):
+            r = await ui_client.get("/contacts/ct:7/tax-ids/1/number/edit")
+        assert r.status_code == 200 and re.search(r">\s*VAT-9\s*<", r.text) and 'name="value"' not in r.text, r.text
+
     def test_contact_cells_without_a_session_answer_signed_out_in_place(self):
         """Mounted where no sign-in guard runs first, the address form and tax number cells answer
         signed out in the fragment and never call the API."""
