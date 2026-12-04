@@ -22,7 +22,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refusal
-from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, item_net_weight, validate_quantity
+from celerp.services.units import exceeds_precision, is_non_stock_line, is_pieces_unit, is_weight_unit, item_net_weight, net_weight_in_other_unit, validate_quantity
 from ui.i18n import t
 
 
@@ -165,6 +165,9 @@ def item_measure_meta(item: dict, unit_map: dict) -> dict:
         "qty_is_weight": is_weight_unit(sell_by, unit_map),
         "qty_is_pieces": is_pieces_unit(sell_by, unit_map),
         "non_stock": is_non_stock_line(item.get("inventory_type"), sell_by),
+        # A weight the item records in another weight unit than the one it is sold by (2 gram on
+        # an item sold by the carat) is a measurement of its own, shown beside the quantity.
+        "recorded_weight": (item.get("weight"), item.get("weight_unit")) if net_weight_in_other_unit(item, unit_map) else None,
     }
 
 
@@ -209,7 +212,10 @@ def resolve_line_measures(line: dict, *, unit_map: dict | None = None, item_meta
     weight, weight_unit = line.get("weight"), line.get("weight_unit")
     if weight is not None and weight_unit:
         return pieces, weight, weight_unit, qty_is_pieces, qty_is_weight
-    if qty_is_weight:
+    if qty_is_weight and weight is None and whole_lot and meta.get("recorded_weight"):
+        # The whole lot also records its weight in another unit: that measurement is shown.
+        weight, weight_unit = meta["recorded_weight"]
+    elif qty_is_weight:
         # A weight-sold line weighs its quantity, so its unit IS the line's unit.
         weight = line_qty if weight is None else weight
         weight_unit = (line.get("unit") or line.get("sell_by") or meta.get("sell_by")
@@ -225,14 +231,16 @@ def resolve_line_measures(line: dict, *, unit_map: dict | None = None, item_meta
 def measure_sublines(line: dict, *, unit_map: dict | None = None, item_meta: dict | None = None) -> list[str]:
     """Dash-prefixed measure lines for a line's description cell, e.g.
     ``["- 3 pcs.", "- 4.5 carat"]``. The measure the quantity already is gets
-    skipped; absent measures are omitted."""
+    skipped (a weight recorded in another unit than the quantity's is not that measure);
+    absent measures are omitted."""
     pieces, weight, weight_unit, qty_is_pieces, qty_is_weight = resolve_line_measures(
         line, unit_map=unit_map, item_meta=item_meta
     )
+    quantity_unit = line.get("unit") or line.get("sell_by") or (item_meta or {}).get("sell_by")
     out: list[str] = []
     if pieces is not None and not qty_is_pieces:
         out.append(f"- {_g(pieces)} pcs.")
-    if weight is not None and not qty_is_weight:
+    if weight is not None and not (qty_is_weight and weight_unit == quantity_unit):
         out.append(f"- {_g(weight)} {weight_unit}".rstrip())
     return out
 

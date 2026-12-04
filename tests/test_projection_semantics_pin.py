@@ -274,7 +274,7 @@ PINNED = {
     "celerp/services/ledger_display.py": "1a00f644bee4a1c7",
     "celerp/services/ledger_rows.py": "9b1945df67ad6265",
     "celerp/services/ledger_sources.py": "f043e91c8a0affdb",
-    "celerp/services/line_measures.py": "9d4a450c72c3d75b",
+    "celerp/services/line_measures.py": "8aa03a296d4fa59c",
     "celerp/services/list_behavior.py": "d7e7d2917ae610d2",
     "celerp/services/location_default_notice.py": "b30046add2844c80",
     "celerp/services/locations.py": "a592a766a528bbc1",

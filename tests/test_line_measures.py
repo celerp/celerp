@@ -221,3 +221,59 @@ def test_shipping_gross_weight_needs_the_line_in_the_item_unit():
     assert line_gross_weight({"quantity": 3}, item, qty_is_weight=False) == (4.5, "kg")
     # 3 boxes are not 3 pieces: the per-piece packaging is not multiplied by them.
     assert line_gross_weight({"unit": "box", "quantity": 3}, item, qty_is_weight=False) == (None, "")
+
+
+# A weight-sold item that records its weight in another weight unit (2 gram on an item sold
+# by the carat): the document shows that measurement beside the quantity, as recorded.
+_OTHER_UNIT_ITEM = {"sell_by": "carat", "quantity": 1.5, "weight": 2, "weight_unit": "gram", "pieces": 1}
+
+
+def test_a_weight_recorded_in_another_unit_is_shown_on_a_whole_lot_line():
+    meta = item_measure_meta(_OTHER_UNIT_ITEM, UM)
+    assert meta["recorded_weight"] == (2, "gram")
+    assert (meta["weight"], meta["weight_unit"]) == (1.5, "carat")
+    line = {"unit": "carat", "quantity": 1.5}
+    assert measure_sublines(line, unit_map=UM, item_meta=meta) == ["- 1 pcs.", "- 2 gram"]
+    # The printout backfills the line from resolve_line_measures, then renders it without meta.
+    printed = dict(line)
+    printed["pieces"], printed["weight"], printed["weight_unit"], _, _ = resolve_line_measures(
+        line, unit_map=UM, item_meta=meta)
+    assert measure_sublines(printed, unit_map=UM) == ["- 1 pcs.", "- 2 gram"]
+
+
+def test_a_weight_recorded_in_another_unit_is_not_the_measure_of_part_of_a_lot():
+    meta = item_measure_meta(_OTHER_UNIT_ITEM, UM)
+    assert measure_sublines({"unit": "carat", "quantity": 1.0}, unit_map=UM, item_meta=meta) == []
+
+
+def test_an_item_weighed_in_its_sell_unit_records_no_other_weight():
+    meta = item_measure_meta({"sell_by": "carat", "quantity": 1.5, "weight": 1.5, "weight_unit": "carat"}, UM)
+    assert meta["recorded_weight"] is None
+    assert measure_sublines({"unit": "carat", "quantity": 1.5}, unit_map=UM, item_meta=meta) == []
+
+
+def test_a_line_recording_its_weight_in_another_unit_shows_it():
+    line = {"unit": "carat", "quantity": 1.5, "weight": 0.3, "weight_unit": "gram"}
+    assert measure_sublines(line, unit_map=UM) == ["- 0.3 gram"]
+
+
+def test_the_document_shows_the_other_unit_weight_and_the_draft_input_mirrors_the_quantity():
+    import re
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    eid = "item:other-unit"
+    meta = {eid: item_measure_meta(_OTHER_UNIT_ITEM, UM)}
+    line = {"item_id": eid, "entity_id": eid, "sku": "OU-1", "name": "Stone", "quantity": 1.5,
+            "unit": "carat", "sell_by": "carat", "unit_price": 10.0}
+
+    def page(status):
+        doc = {"id": "doc:ou", "entity_id": "doc:ou", "doc_type": "invoice", "status": status,
+               "line_items": [dict(line)]}
+        return to_xml(_doc_detail(doc, item_meta_map=meta))
+
+    assert "- 2 gram" in page("final")
+    draft = page("draft")
+    weight_inputs = re.findall(r'<input[^>]*data-name="weight"[^>]*>', draft)
+    assert any('value="1.5"' in tag for tag in weight_inputs), weight_inputs
+    assert not any('value="2"' in tag for tag in weight_inputs), weight_inputs

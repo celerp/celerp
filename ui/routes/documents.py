@@ -8734,7 +8734,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                     # A line invoiced from a memo keeps the measures of the lot it was drawn with.
                     _locks = {**_locks, "pcs_locked": True, "weight_locked": True}
                 _qty_disabled = _locks["qty_locked"]
-                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(li, unit_map=_unit_map, item_meta=_meta)
+                # The weight input posts a number without a unit (for a weight-sold line it mirrors
+                # the quantity), so a weight the lot records in another unit is shown on the
+                # finished document and printout, never carried into this input.
+                _pcs_val, _weight_val, _wu, _qip, _qiw = resolve_line_measures(
+                    li, unit_map=_unit_map, item_meta={**_meta, "recorded_weight": None})
                 _qty_measure = "weight" if _qiw else ("pieces" if _qip else "")
                 if pol["writeoff"]:
                     # A write-off line's measures are those of the part written off, which the
