@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from l10n_b_support import pdf_text, ui, zz_company
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_money_support import company, contact, doc, finalized, get, line, ok
@@ -206,6 +208,22 @@ def test_allowances_and_charges_survive_both_writers():
     assert sorted((a.charge, a.amount) for a in model.allowances) == [
         (False, Decimal("5.00")), (True, Decimal("7.00"))]
     assert cii.read(cii.write(model)) == model and ubl_io.read(ubl_io.write(model)) == model
+
+
+def test_cii_with_a_blank_required_term_is_refused_naming_it():
+    from celerp.exchange import cii
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import Unreadable
+
+    model = ubl_io.read(ubl())
+    data = cii.write(model)
+    for term, filled, blank in (
+            ("BT-1", f"<ram:ID>{model.number}</ram:ID>", "<ram:ID></ram:ID>"),
+            ("BT-5", f"<ram:InvoiceCurrencyCode>{model.currency}</ram:InvoiceCurrencyCode>",
+             "<ram:InvoiceCurrencyCode> </ram:InvoiceCurrencyCode>")):
+        assert filled.encode() in data
+        with pytest.raises(Unreadable, match=f"{term} is missing"):
+            cii.read(data.replace(filled.encode(), blank.encode()))
 
 
 async def test_received_ubl_imports_bill_with_original(client, session):
