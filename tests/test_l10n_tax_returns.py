@@ -372,6 +372,9 @@ async def test_return_export_through_module(client, session, zz_modules):
     # Module disabled: the filed return stays readable; prepare, export and amend name the module.
     slots.unregister_module(COUNTRY_MODULE["zzPH"])
     assert (await _return(client, auth, "2550Q", per))["status"] == "filed"
+    read = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
+    assert read.status_code == 200 and "Filed. To correct it" in read.text, read.text
+    assert "Boxes and tax accounts" not in read.text
     for action, payload in (("prepare", None), ("export", None), ("amend", {"reason": "x", "digest": ret["digest"]})):
         r = (await client.get(_path("2550Q", per, action), headers=auth["headers"]) if action == "export"
              else await post(client, auth, _path("2550Q", per, action), payload))
