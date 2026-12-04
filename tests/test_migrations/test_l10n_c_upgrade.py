@@ -166,8 +166,8 @@ def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade
 
 
 def test_a_stored_compliance_record_refuses_the_downgrade():
-    """A credential (kept by law) has nowhere to go in the older release: going back is refused
-    while one exists, and allowed once there is none."""
+    """A credential (kept by law) has nowhere to go in the older release, nor a financial-year
+    numbering pattern: going back is refused while either exists, and allowed with neither."""
     from importlib import import_module
 
     downgrade_refusal = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance").downgrade_refusal
@@ -183,5 +183,11 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
                     "ciphertext, nonce) VALUES (gen_random_uuid(), CAST(:c AS uuid), 'm', 'h1', 'l', 'f', "
                     "'\\x00', '\\x00')"), {"c": cid})
                 assert downgrade_refusal(conn) == "Cannot downgrade while tax compliance records exist"
+                conn.execute(text("DELETE FROM compliance_credentials"))
+            with engine.begin() as conn:
+                sequences = {**OLD, "invoice": {**OLD["invoice"], "pattern": "{PREFIX}-{FY}-{####}"}}
+                conn.execute(text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
+                             {"s": json.dumps({"sequences": sequences}), "c": cid})
+                assert "financial year" in downgrade_refusal(conn)
         finally:
             engine.dispose()
