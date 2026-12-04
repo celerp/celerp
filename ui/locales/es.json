@@ -6500,6 +6500,7 @@
   "migration.xero_att_ended": "El inicio de sesión en Xero terminó. Vuelve a obtener para recibir un nuevo enlace de inicio de sesión.",
   "migration.xero_att_not_imported_doc": "Este documento no se importó a Celerp.",
   "migration.xero_att_ambiguous": "No adjuntado: este documento se importó desde un conjunto de exportación, que no guarda el id de Xero, y su número no lleva a exactamente un documento importado. Adjunte sus archivos al documento correcto a mano.",
+  "migration.xero_att_not_surveyed": "No adjuntado: este documento se importó desde un conjunto de exportación, que no guarda el id de Xero, y aún no estaba en Xero cuando esta descarga comprobó a qué documento lleva cada número. Vuelva a descargar los archivos para adjuntarlo.",
   "migration.xero_att_doc_gone": "{file}: el documento ya no existe en Celerp.",
   "migration.xero_att_confirm_gone": "Este inicio de sesión de Xero ya no está esperando confirmación. Vuelva a obtenerlos para iniciar sesión.",
   "migration.xero_att_operation_changed": "Esta página mostraba un inicio de sesión de Xero anterior que ya fue reemplazado, así que no se cambió nada. Revise la organización que se muestra ahora y confirme o detenga esa.",

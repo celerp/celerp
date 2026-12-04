@@ -693,6 +693,100 @@ async def test_an_export_set_run_matches_by_number_only_where_it_finds_exactly_o
     assert await files(lone.number) == ["lone.pdf"]
 
 
+async def _files_by_number(engine, run, number: str) -> list[str]:
+    """The files on the document an export-set run keyed by its bill *number*."""
+    from celerp.models.migration import MigrationEntityMap
+    from celerp.models.projections import Projection
+    async with maker(engine)() as s:
+        entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
+            MigrationEntityMap.migration_run_id == run.id, MigrationEntityMap.source_external_id == f"P:{number}"))
+        projection = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
+    return [f["filename"] for f in projection.state.get("files") or []]
+
+
+async def test_a_fetch_resumed_from_an_older_version_surveys_every_document_before_attaching(
+        real_engine, real_client, relay, monkeypatch, tmp_path):
+    """A fetch an older version left part way through attaching kept its attachment cursor and
+    counts, files it attached name no Xero document, and it kept no survey. Resumed, it surveys
+    every document from the first, so two Xero bills that find the same imported bill both go to
+    review; a file the older version attached is recognised by its Xero id and counted once; and
+    a bill whose older file came from a Xero document no longer there is not given a second
+    document's files, because nothing shows the file was this document's."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.migration import MigrationAttachmentFetch
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    bill, lone, gone = [d for d in build.simulate().documents if d.kind == "Bill"][:3]
+    await _as_export_set_run(real_engine, run, {bill.number: f"P:{bill.number}", lone.number: f"P:{lone.number}",
+                                                gone.number: f"P:{gone.number}"})
+    relay.document("Invoices", lone.number, "ACCPAY", lone.contact, ("lone.pdf", "application/pdf", PDF),
+                   **_in_xero(lone))
+    relay.document("Invoices", gone.number, "ACCPAY", gone.contact, ("gone.pdf", "application/pdf", PDF),
+                   **_in_xero(gone))
+    first = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
+    assert (first["status"], first["attached"], first["total"]) == ("done", 2, 2), first
+
+    # Since then the gone bill's Xero document was replaced by another with the same number.
+    relay.invoices = [d for d in relay.invoices if d["InvoiceNumber"] != gone.number]
+    relay.document("Invoices", gone.number, "ACCPAY", gone.contact, ("replaced.pdf", "application/pdf", PDF),
+                   doc_id=str(uuid.uuid4()), **_in_xero(gone))
+    for name in ("bill.pdf", "other-bill.pdf"):
+        relay.document("Invoices", bill.number, "ACCPAY", bill.contact, (name, "application/pdf", PDF),
+                       doc_id=str(uuid.uuid4()), **_in_xero(bill))
+    # As an older version saved it: two files attached naming no Xero document, and the fetch
+    # past the invoices with no phase and no claims.
+    async with maker(real_engine)() as s:
+        for entry in (await s.scalars(select(LedgerEntry).where(
+                LedgerEntry.idempotency_key.startswith(f"xero-attachment:{run.id}:")))).all():
+            entry.metadata_ = {}
+        await s.commit()
+    async with maker(real_engine)() as s:
+        row = await s.scalar(select(MigrationAttachmentFetch).where(MigrationAttachmentFetch.migration_run_id == run.id))
+        relay.fetches[row.cloud_id]["status"] = "connected"
+        row.status, row.next_attempt_at = "fetching", None
+        row.progress = {"kind": 1, "page": 1, "attached": 2, "total": 2, "unmatched": []}
+        await s.commit()
+    await _advance(run)
+
+    done = (await real_client.get(f"/migrations/{run.id}/xero-attachments", headers=headers)).json()
+    assert done["status"] == "done", done
+    assert (done["attached"], done["total"]) == (1, 1)
+    ambiguous = t("migration.xero_att_ambiguous")
+    assert sorted((row["document"], row["reason"]) for row in done["unmatched"]) == sorted(
+        [(bill.number, ambiguous)] * 2 + [(gone.number, ambiguous)])
+    assert await _files_by_number(real_engine, run, bill.number) == []
+    assert await _files_by_number(real_engine, run, lone.number) == ["lone.pdf"]
+    assert await _files_by_number(real_engine, run, gone.number) == ["gone.pdf"]
+
+
+async def test_a_document_the_survey_never_saw_is_not_matched_by_number(
+        real_engine, real_client, relay, monkeypatch, tmp_path):
+    """A document that appears in Xero after the survey has no survey record that its number
+    finds only it, so it goes to review with why; a document the survey found alone is attached."""
+    run, headers = await _imported(real_engine, monkeypatch, tmp_path)
+    bill, late = [d for d in build.simulate().documents if d.kind == "Bill"][:2]
+    await _as_export_set_run(real_engine, run, {bill.number: f"P:{bill.number}", late.number: f"P:{late.number}"})
+    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("bill.pdf", "application/pdf", PDF),
+                   **_in_xero(bill))
+    request = relay.request
+
+    async def added_after_the_survey(method, path, **kw):
+        if path.endswith("/api/CreditNotes") and not any(d["InvoiceNumber"] == late.number for d in relay.invoices):
+            relay.document("Invoices", late.number, "ACCPAY", late.contact, ("late.pdf", "application/pdf", PDF),
+                           **_in_xero(late))
+        return await request(method, path, **kw)
+    monkeypatch.setattr(relay, "request", added_after_the_survey)
+    from celerp.services import cloud_entitlement
+    monkeypatch.setattr(cloud_entitlement, "authenticated_request", added_after_the_survey)
+
+    done = await _fetch_from(real_client, run, headers, relay, "Demo Trading Ltd", DEMO_TENANT)
+    assert done["status"] == "done", done
+    assert (done["attached"], done["total"]) == (1, 1)
+    assert [(row["document"], row["reason"]) for row in done["unmatched"]] == [
+        (late.number, t("migration.xero_att_not_surveyed"))]
+    assert await _files_by_number(real_engine, run, bill.number) == ["bill.pdf"]
+    assert await _files_by_number(real_engine, run, late.number) == []
+
+
 async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refused(
         real_engine, real_client, relay, monkeypatch, tmp_path):
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)

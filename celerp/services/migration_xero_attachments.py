@@ -768,11 +768,20 @@ class _Fetch:
         if self.snapshot:
             await self.read_snapshot()
             return
-        phase = self.progress.get("phase") or ("survey" if await self.by_number() else "attach")
+        self.by_numbers = await self.by_number()
+        phase = self.progress.get("phase")
+        if phase is None:
+            # A new fetch, or one an older version saved with only an attachment cursor: an
+            # export-set run surveys every document from the first before attaching any.
+            phase = "survey" if self.by_numbers else "attach"
+            if self.by_numbers:
+                self.progress.update(kind=0, page=1)
         kind_index, page = int(self.progress.get("kind", 0)), int(self.progress.get("page", 1))
         while kind_index < len(KINDS) or phase == "survey":
             if kind_index == len(KINDS):
+                # Attaching reads every document again from the first: count from nothing.
                 phase, kind_index, page = "attach", 0, 1
+                self.progress.update(attached=0, total=0, unmatched=[])
             else:
                 kind = KINDS[kind_index]
                 rows = collection(kind, await self.read(f"/xero-attachments/{self.cloud_id}/api/{kind}",
@@ -944,7 +953,7 @@ class _Fetch:
                 continue
             number = str(doc.get("CreditNoteNumber" if kind == "CreditNotes" else "InvoiceNumber") or "")
             contact = str((doc.get("Contact") or {}).get("Name") or "")
-            target = await self.target(kind, doc)
+            target = await self.target(kind, doc, [str(f["AttachmentID"]) for f in files])
             if isinstance(target, str):
                 counts["unmatched"].append({"document": number, "contact": contact, "files": len(files),
                                             "reason": target})
@@ -990,22 +999,39 @@ class _Fetch:
                 typed = document_key(kind, _document_id(kind, doc))
                 claims[found[1]] = typed if claims.get(found[1], typed) == typed else ""
 
-    async def target(self, kind: str, doc: dict) -> tuple[str, str] | str:
-        """The imported document Xero's *doc* is, or why it has none: as resolve finds it, and
-        for a run imported from an export set only where the survey found no other Xero
-        document with files that finds it too."""
+    async def target(self, kind: str, doc: dict, files: list[str]) -> tuple[str, str] | str:
+        """The imported document Xero's *doc*, with the files *files*, is, or why it has none: as
+        resolve finds it, and for a run imported from an export set only on positive evidence.
+        The survey must have recorded that this Xero document, and no other with files, finds it
+        (a document the survey never saw has no such record), and every file this run already
+        attached to it must be this document's: named so, or, attached before files were named,
+        one of *files*."""
         found = await self.resolve(kind, doc)
+        if not isinstance(found, tuple) or not self.by_numbers:
+            return found
         typed = document_key(kind, _document_id(kind, doc))
-        if isinstance(found, tuple) and self.progress.get("claims", {}).get(found[1], typed) != typed:
+        claim = self.progress.get("claims", {}).get(found[1])
+        if claim is None:
+            return t("migration.xero_att_not_surveyed")
+        if claim != typed:
             return t("migration.xero_att_ambiguous")
+        mine = {_idempotency_key(self.run_id, a) for a in files}
+        async with _maker()() as s:
+            attached = (await s.execute(select(LedgerEntry.metadata_, LedgerEntry.idempotency_key).where(
+                LedgerEntry.company_id == self.company_id, LedgerEntry.entity_id == found[1],
+                LedgerEntry.idempotency_key.startswith(_idempotency_key(self.run_id, ""), autoescape=True)))).all()
+        for metadata, key in attached:
+            named = (metadata or {}).get("xero_document")
+            if named != typed and (named is not None or key not in mine):
+                return t("migration.xero_att_ambiguous")
         return found
 
     async def resolve(self, kind: str, doc: dict) -> tuple[str, str] | str:
         """The imported document Xero's *doc* is found by, or why it has none. A snapshot import
         keyed each document by its typed Xero id (document_key), so only that key finds it. An
         import from an export set kept no Xero id: its documents are found by number
-        (document_keys) only where the number finds exactly one imported document no other Xero
-        document has files attached to."""
+        (document_keys) only where the number finds exactly one imported document; target then
+        asks for the survey's and the attached files' evidence."""
         typed = document_key(kind, _document_id(kind, doc))
         legacy = document_keys(kind, doc)
         async with _maker()() as s:
@@ -1025,13 +1051,7 @@ class _Fetch:
                 return t("migration.xero_att_ambiguous")
             if not targets:
                 return t("migration.xero_att_not_imported_doc")
-            target = targets.pop()
-            claimed = (await s.scalars(select(LedgerEntry.metadata_).where(
-                LedgerEntry.company_id == self.company_id, LedgerEntry.entity_id == target[1],
-                LedgerEntry.idempotency_key.startswith(_idempotency_key(self.run_id, ""), autoescape=True)))).all()
-        if any((m or {}).get("xero_document", typed) != typed for m in claimed):
-            return t("migration.xero_att_ambiguous")
-        return target
+        return targets.pop()
 
     async def imported(self, target: tuple[str, str]) -> dict:
         """The source values this migration imported the *target* document with."""
