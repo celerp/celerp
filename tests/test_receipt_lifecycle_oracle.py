@@ -325,3 +325,27 @@ async def test_a_split_paid_inside_the_opening_balances_is_kept_whole_off_the_bo
     assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_c", 30000)))) is True
     await invariants(co, 900.0)
     assert await _postings(co) == []
+
+
+async def test_a_refund_failure_naming_no_invoice_takes_back_its_original_application(stripe_company):
+    """A refund Stripe's credit note applied to in_b fails, and the failure's delivery names no
+    invoice any more: it still takes back the refund on in_b, where it was applied, never kept
+    as a new refund nobody applied. Delivered again it changes nothing."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    applied = _refund(co, "re_b", "in_b")
+    assert await receive_refund(applied) is True
+    await invariants(co, 1000.0, refunds={"re_b": 100.0})
+    failed = {**applied, "transition": "reversed", "stripe_invoice": None,
+              "occurred_at": "2026-03-07T10:00:00+00:00"}
+    for _ in range(2):
+        assert await receive_refund(failed) is True
+        await invariants(co, 1000.0, refunds={"re_b": 100.0})
+        assert await _reconciled_refund(co, "re_b", "refund_failure") == 100.0
+        refunded = {p.get("allocation"): float(p.get("refunded") or 0) for _, p in await _postings(co)}
+        assert refunded == {"pi_split:in_a": 0.0, "pi_split:in_b": 0.0}, refunded
+    async with maker(co.engine)() as s:
+        kept = await s.scalar(text("SELECT count(*) FROM unmatched_refunds WHERE refund_id = 're_b'"))
+    assert kept == 0

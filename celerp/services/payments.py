@@ -1279,6 +1279,11 @@ async def receive_refund(payload: dict) -> bool:
     # every later delivery of it is followed against that cycle (_follow_kept_refund).
     unnamed = not entity_id and "shares" in payload
     async with _own_session() as session:
+        if transition == "reversed" and (applied := await refund_applied_on(session, refund_id, cycle, reference)):
+            # A failure takes back the refund where Stripe's delivery applied it, whatever
+            # invoice (or none) this delivery names now.
+            company_id, entity_id, key = str(applied[0]), applied[1], applied[2]
+            cid, unnamed = applied[0], False
         home = await recorded_on(session, key)
         if home is None and key != reference and (home := await recorded_on(session, reference)) is not None:
             key = reference  # the whole payment, kept once its company was gone, recorded by a person
@@ -1699,6 +1704,28 @@ async def refund_postings(session, company_id, refund_id: str, transition: str) 
     if transition == "applied":
         return [p for p in postings if p.transition == "applied" and (p.cycle, p.application) not in undone]
     return [p for p in postings if p.transition == "reversed" and (p.cycle, p.application) not in undone]
+
+
+async def refund_applied_on(session, refund_id: str, cycle: int,
+                            reference: str) -> tuple[uuid.UUID, str, str] | None:
+    """Where Stripe's delivery applied the refund *refund_id* of the payment *reference* in
+    *cycle*: (company, document, allocation of the payment entry it gave back from), read
+    from the refund event under its ledger name (stripe_refund_key), or None when no
+    delivery applied it (kept, applied by a person, or not yet arrived). Its failure is
+    taken back there, whatever a later delivery names."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+    entry = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.idempotency_key == stripe_refund_key(refund_id, cycle, "applied"),
+        LedgerEntry.event_type == "doc.payment.refunded").order_by(LedgerEntry.id))).scalars().first()
+    if entry is None or (entry.data or {}).get("reference") != reference:
+        return None
+    row = await session.get(Projection, {"company_id": entry.company_id, "entity_id": entry.entity_id})
+    index = (entry.data or {}).get("payment_index")
+    payment = next((p for p in ((row.state or {}).get("payments") or []) if p.get("index") == index), None) if row else None
+    if payment is None:
+        return None
+    return entry.company_id, entry.entity_id, allocation_of(payment) or reference
 
 
 async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
