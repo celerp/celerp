@@ -13,13 +13,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
-from celerp.services.money import to_decimal
+from celerp.services.money import received_share, to_decimal
 from celerp.services.units import is_non_stock_line, sum_quantities
 
 
 def _to_uuid(val) -> _uuid.UUID:
     """Coerce str or UUID to UUID."""
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
+
+
+def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
+    """What ``quantity`` units of a sold lot bring back when ``back`` (units, cost) of it are
+    back in stock already (returned_from): the share of what the sale relieved
+    (auto_je.lot_cost_of_sale) that all of them take (received_share) less what those before
+    them came back at. Returns in parts so add up to that cost exactly, the last part takes
+    what rounding left, and an undone return in between changes nothing; never what its stock
+    left behind costs now. The one rule a return is costed by, as received and as read back."""
+    from celerp.services import auto_je
+
+    sold = to_decimal(lot.get("quantity"))
+    if sold > 0:
+        units, cost = back
+        return received_share(auto_je.lot_cost_of_sale(lot), 0, units + quantity, sold, currency) - cost
+    return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
 async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[str, tuple[Decimal, Decimal]]:
@@ -40,7 +56,6 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
 
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
-    from celerp.services.money import received_share
     from celerp.services.record_quantities import sent_out_by
 
     if not lot_ids:
@@ -89,7 +104,7 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
         if units > got:
             excess.append((e, units - got))
     currency = await auto_je.company_currency(session, cid) if excess else None
-    for e, left in excess:
+    for e, units_left in excess:
         lot = e.metadata_[VALUED_FROM_KEY]
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
         sku = str(pool[lot].get("sku") or "").strip()
@@ -98,11 +113,10 @@ async def returned_from(session: AsyncSession, cid, lot_ids: list[str]) -> dict[
                              and pool[o].get("status") == "sold" and eligible(o)),
                             key=lambda o: (made_at[o], o), reverse=True):
             had, worth = out.get(other, (Decimal(0), Decimal(0)))
-            got = min(left, sent[other] - had)
-            if got > 0:
-                out[other] = (had + got, worth + received_share(
-                    auto_je.lot_cost_of_sale(pool[other]), had, had + got, sent[other], currency))
-                left -= got
+            units = min(units_left, sent[other] - had)
+            if units > 0:
+                out[other] = (had + units, worth + returned_cost(pool[other], (had, worth), units, currency))
+                units_left -= units
     return {lot: back for lot, back in out.items() if lot in lot_ids}
 
 

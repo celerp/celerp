@@ -13063,22 +13063,22 @@ async def set_lines_available(
 
 class ReturnReceivedItem(BaseModel):
     sku: str
-    quantity: FiniteFloat
-    # Optional: bind the return to a specific physical lot. Under non-unique SKU a
-    # credit-note line may carry item_id; when present it is authoritative (else the
-    # documented LIFO-by-sku tiebreak applies).
-    item_id: str | None = None
-    # What each unit is worth, for units no sale sent out: used in place of the cost of
-    # the product's stock, and asked for when there is none.
-    unit_cost: FiniteFloat | None = None
+    quantity: FiniteFloat = Field(description="How many units of this product came back.")
+    item_id: str | None = Field(default=None, description=(
+        "The lot the units came back from, when known: it must be a lot of this product or one "
+        "split from it. Without it the units are matched to the lots the sale sent out."))
+    unit_cost: FiniteFloat | None = Field(default=None, description=(
+        "What each unit is worth, for units no sale sent out; asked for when the product has no "
+        "stock cost to use."))
 
 
 class ReceiveReturnPayload(BaseModel):
     items: list[ReturnReceivedItem]
     notes: str | None = None
     idempotency_key: str | None = None
-    # The user says goods of a line already received in full came in again (not a duplicate).
-    extra: bool = False
+    extra: bool = Field(default=False, description=(
+        "True when the user confirms these are more goods, for a line already received in full; "
+        "otherwise such a receipt is refused as a likely duplicate."))
 
 
 def _returned_lot_origin(ref: dict, cost: Decimal, *, sold: bool = True) -> dict:
@@ -13095,21 +13095,6 @@ def _returned_lot_origin(ref: dict, cost: Decimal, *, sold: bool = True) -> dict
             **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
 
 
-def _returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
-    """What ``quantity`` units of a sold lot bring back when ``back`` (units, cost) of it are
-    back in stock already: the share of what the sale relieved (auto_je.lot_cost_of_sale) that
-    all of them take (received_share) less what those before them came back at. Returns in
-    parts so add up to that cost exactly, the last part takes what rounding left, and an
-    undone return in between changes nothing; never what its stock left behind costs now."""
-    from celerp.services import auto_je
-
-    sold = to_decimal(lot.get("quantity"))
-    if sold > 0:
-        units, cost = back
-        return received_share(auto_je.lot_cost_of_sale(lot), 0, units + quantity, sold, currency) - cost
-    return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
-
-
 def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back, stock: dict[str, dict],
                     ) -> list[tuple[ReturnReceivedItem, dict, Decimal, bool]]:
     """Split a customer return over the sold ``lots`` it may come back from ({lot id: flat
@@ -13117,7 +13102,7 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     split before it shipped), else the lots of its SKU, most recent first. Each takes at most
     what it went out with less what is back already (``back``: fulfill.returned_from over
     ``lots``, on any credit note). Quantities are exact (Decimal), so the parts' share of the
-    lot's cost (_returned_cost) telescopes to the whole.
+    lot's cost (fulfill.returned_cost) telescopes to the whole.
 
     Units past that came back with no sale to take back: they make one more part, not sold
     (the last element False), as the product of the lot the item names, else of the SKU's
@@ -13273,7 +13258,7 @@ async def receive_return(
         if str(flat.get("status") or "").lower() == "sold" and flat.get("sku") in all_skus:
             sold[r.entity_id] = flat
 
-    from celerp.services.fulfill import returned_from
+    from celerp.services.fulfill import returned_cost, returned_from
 
     # Each part of the return: the item, the lot it comes back as, how many, and whether a
     # sale sent them out. What of each lot is back already (units, cost) is read from the
@@ -13336,7 +13321,7 @@ async def receive_return(
 
         if was_sold:
             before = back.get(ref.get("id"), (Decimal(0), Decimal(0)))
-            cost = _returned_cost(ref, before, quantity, currency)
+            cost = returned_cost(ref, before, quantity, currency)
             back[ref.get("id")] = (before[0] + quantity, before[1] + to_decimal(round_basis(cost)))
         elif it.unit_cost is not None:
             if (bad := negative_cost_error(it.sku, it.unit_cost)) is not None:

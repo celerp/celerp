@@ -26,8 +26,8 @@ from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
 from celerp.services.units import (
-    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
-    unit_decimals,
+    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, is_non_stock_line, line_receive_kind, plain_number,
+    quantity_step, sum_quantities, unit_decimals,
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
@@ -1483,13 +1483,13 @@ def _customer_return_rows(doc: dict) -> list[dict]:
     from decimal import Decimal
     back: dict[str, Decimal] = {}
     for got in doc.get("return_received_items") or []:
-        back[got.get("sku") or ""] = back.get(got.get("sku") or "", Decimal(0)) + Decimal(str(got.get("quantity") or 0))
+        back[got.get("sku") or ""] = sum_quantities((back.get(got.get("sku") or "", 0), got.get("quantity")))
     rows: list[dict] = []
     for li in doc.get("line_items") or []:
         sku = li.get("sku") or ""
-        if not sku or (li.get("sell_by") or "") in ("service", "hour"):
+        if not sku or is_non_stock_line(li.get("inventory_type"), li.get("sell_by")):
             continue
-        quantity = Decimal(str(li.get("quantity") or 0))
+        quantity = sum_quantities((li.get("quantity"),))
         taken = min(quantity, back.get(sku, Decimal(0)))
         back[sku] = back.get(sku, Decimal(0)) - taken
         rows.append({"sku": sku, "item_id": li.get("item_id") or "", "name": li.get("name") or sku,

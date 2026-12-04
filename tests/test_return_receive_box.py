@@ -14,6 +14,7 @@ from test_credit_and_return_bounds import _cn, _no_sale, _return
 from test_invoice_unshipped_books import _lot
 from test_lot_value_boundary import GAIN, _role
 from test_money_stock_and_contact_invariants import _account_net
+from test_posting_roles_race_pg_draft import race  # noqa: F401  (race is a fixture)
 
 pytestmark = pytest.mark.asyncio
 
@@ -76,3 +77,39 @@ async def test_the_receive_box_offers_each_line_at_what_is_left_and_asks_inline(
     assert 'name="items[0][unit_cost]"' in asked and 'value="5"' in asked and "Enter what each unit is worth" in asked
     extra = to_xml(documents._render_receive_return_section(doc, rows, confirm_extra=True))
     assert 'name="extra"' in extra and "Receive as extra goods" in extra
+
+
+async def test_two_identical_receipts_at_once_take_the_goods_in_once(committed_engine, race):  # noqa: F811
+    """Two identical receive requests with different keys, the second sent while the first
+    holds its commit: the goods come in once, one set of lots, one entry, the sale's cost
+    taken back once; the loser is told the line is received in full."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    from migration_support import auth as bearer, maker
+    from test_posting_roles_race_pg_draft import _books, _company, _race
+
+    client, hold = race
+    cid, tok = await _company(committed_engine)
+    auth = {"headers": bearer(tok), "company_id": str(cid)}
+    sku, _, cn = await _sold_and_credited(client, auth)
+
+    one, two = await _race(committed_engine, client, hold,
+                           lambda: _return(client, auth, cn, sku, 2), lambda: _return(client, auth, cn, sku, 2))
+
+    assert one.status_code == 200 and one.json()["total_cogs_reversed"] == "80.00", one.text
+    assert two.status_code == 409, two.text
+    assert two.json()["detail"]["message_key"] == "documents.err_return_already_received"
+    async with maker(committed_engine)() as s:
+        state = (await s.get(Projection, {"company_id": cid, "entity_id": cn})).state
+        assert sum(i["quantity"] for i in state["return_received_items"]) == 2
+        jes = (await s.execute(select(Projection).where(
+            Projection.company_id == cid, Projection.entity_type == "journal_entry",
+            Projection.entity_id.startswith(f"je:auto:{cn}:", autoescape=True)))).scalars().all()
+        assert len([j for j in jes if "return" in j.entity_id and j.state.get("status") == "posted"]) == 1, \
+            [j.entity_id for j in jes]
+        lots = (await s.execute(select(Projection).where(
+            Projection.company_id == cid, Projection.entity_type == "item",
+            Projection.state["sku"].as_string() == sku))).scalars().all()
+        assert sum(float(r.state.get("quantity") or 0) for r in lots if r.state.get("status") == "available") == 2
+    assert sum((await _books(committed_engine, cid)).values()) == 80
