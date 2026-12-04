@@ -51,9 +51,10 @@ async def _unmatched_minor(co) -> int:
             "WHERE (reference = 'pi_split' OR reference LIKE 'pi_split:%') AND recorded_company IS NULL")))
 
 
-async def _reconciled_refund(co, refund_id: str) -> float:
-    """What the Stripe balance reconciler finds posted for the refund *refund_id*, in every
-    company: the total of the journal entries it resolves (stripe_payouts._source_entries)."""
+async def _reconciled_refund(co, refund_id: str, kind: str = "refund") -> float:
+    """What the Stripe balance reconciler finds posted for the refund *refund_id* (or, kind
+    "refund_failure", its failure), in every company: the total of the journal entries it
+    resolves (stripe_payouts._source_entries)."""
     from celerp.models.projections import Projection
     from celerp_accounting.stripe_payouts import _source_entries
     import uuid
@@ -61,7 +62,7 @@ async def _reconciled_refund(co, refund_id: str) -> float:
     async with maker(co.engine)() as s:
         companies = (await s.execute(text("SELECT id FROM companies"))).scalars().all()
         for cid in companies:
-            for je_id in await _source_entries(s, uuid.UUID(str(cid)), {"type": "refund", "source": refund_id}) or []:
+            for je_id in await _source_entries(s, uuid.UUID(str(cid)), {"type": kind, "source": refund_id}) or []:
                 je = await s.get(Projection, {"company_id": cid, "entity_id": je_id})
                 total += sum(float(line.get("debit") or 0) for line in ((je.state or {}) if je else {}).get("entries") or [])
     return round(total, 2)
@@ -149,6 +150,26 @@ async def test_a_refund_given_back_from_two_parts_is_reconciled_whole(stripe_com
     await invariants(co, 900.0, refunds={"re_open": 0.0})
     assert (await _apply(co, "re_open", "doc:stripe:invoice:in_b")).status_code == 200
     await invariants(co, 900.0, refunds={"re_open": 250.0})
+
+
+async def test_a_failure_of_a_refund_a_person_applied_is_reconciled_as_the_failure(stripe_company):
+    """A kept $250 refund a person applied to in_b, undone and applied again, then fails: the
+    reconciler finds the standing $250 for the refund and the failure's $250 taking it back for
+    the failure, never the person's undo as the failure."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000, (("in_a", 60000), ("in_b", 20000)))
+    assert await receive_payment(delivery) is True
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_b")
+    refund = {**_refund(co, "re_open", None), "amount_minor": 25000, "shares": delivery["shares"]}
+    assert await receive_refund(refund) is True
+    for invoice in ("doc:stripe:invoice:in_b", None, "doc:stripe:invoice:in_b"):
+        assert (await _apply(co, "re_open", invoice)).status_code == 200
+    assert await _reconciled_refund(co, "re_open", "refund_failure") == 0.0
+    assert await receive_refund({**refund, "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}) is True
+    await invariants(co, 900.0, refunds={"re_open": 250.0})
+    assert await _reconciled_refund(co, "re_open", "refund_failure") == 250.0
 
 
 # -- P1.3 follow-ons on the current allocation -------------------------------------------------

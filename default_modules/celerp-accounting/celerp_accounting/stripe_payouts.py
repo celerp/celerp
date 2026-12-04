@@ -99,7 +99,7 @@ FEE_TYPES = frozenset({"stripe_fee", "stripe_fx_fee", "tax_fee", "application_fe
 # Balance moves another import posts to the Stripe balance bank, by type, and where Celerp
 # keeps the posting of the move's amount: a charge (the payment Celerp Connect delivers or a
 # person records, by its payment intent), a refund and its failure (receive_refund, applied or
-# reversed on its payment; one kept with the unmatched payments is not in the books), a payout
+# reversed on its payment or applied by a person, payments.refund_postings), a payout
 # and its failure or cancellation (record_stripe_payout, the transfer and its reversal) and a
 # dispute's withdrawal or reinstatement (receive_dispute).
 _CHARGES = frozenset({"charge", "payment"})
@@ -112,14 +112,15 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     """The journal entries in which the import of a balance move's source posted the move's
     amount: none for a fee (FEE_TYPES), which has no source; None when its source has not
     posted it here (not delivered yet, a refund of a payment inside the opening figure or kept
-    with the unmatched payments, the failure of a payout made before the opening date, a
+    with the unmatched payments and not applied by a person, the failure of a payout made before the opening date, a
     deleted payment) or the move is of a type no import posts."""
     from sqlalchemy import select
 
     from celerp.events.engine import find_event_by_idempotency
-    from celerp.models.ledger import PAYMENT_REFERENCE, SOURCE_KEY, LedgerEntry, ledger_field
+    from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
     from celerp.models.projections import Projection
     from celerp.services.je_keys import je_idempotency_key
+    from celerp.services.payments import refund_postings
     from celerp_accounting.routes import posted_transfer, transfer_journal_id
 
     kind, source = move.get("type"), str(move.get("source") or "")
@@ -149,13 +150,9 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
         found = await find_event_by_idempotency(
             session, cid, je_idempotency_key("dispute", f"{source}:{step}", "c"))
     elif kind in _REFUNDS:
-        # The entry apply_payment_refund or reverse_payment_refund posted for the refund's
-        # event, keyed by stripe_refund_key.
-        key = ledger_field(SOURCE_KEY)
-        found = await session.scalar(select(LedgerEntry).where(
-            LedgerEntry.company_id == cid, LedgerEntry.event_type == "acc.journal_entry.created",
-            key.startswith(f"stripe-refund:{source}:", autoescape=True),
-            key.endswith(f":{_REFUNDS[kind]}")).order_by(LedgerEntry.id).limit(1))
+        # Every entry that holds the refund (or its failure) now: each piece, without an
+        # application a person undid (payments.refund_postings).
+        return [p.entry_id for p in await refund_postings(session, cid, source, _REFUNDS[kind])] or None
     return [found.entity_id] if found is not None else None
 
 

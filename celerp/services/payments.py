@@ -14,6 +14,7 @@ refused before anything is written (``needs_modules``) and not acknowledged.
 from __future__ import annotations
 
 import functools
+from dataclasses import dataclass
 import logging
 import uuid
 from datetime import date, datetime, time, timezone
@@ -390,6 +391,18 @@ def receipt_of(key: str) -> str:
     """The provider payment the unmatched payment *key* belongs to: the key itself, or
     the payment its share key (_share_key) splits. Stripe ids hold no colon."""
     return key.split(":", 1)[0]
+
+
+def refundable(payment: dict, currency: str) -> Decimal:
+    """What is left of a payment entry to give back."""
+    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
+
+
+def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:
+    """The ledger name of one change to a Stripe refund, in the *cycle* Stripe put
+    the refund through: the key of the document's refund event and the source key of
+    the journal entry it posts (``refund_postings`` reads them back)."""
+    return f"stripe-refund:{refund_id}:{cycle}:{transition}"
 
 
 def allocation_of(payment: dict) -> str | None:
@@ -1294,8 +1307,12 @@ async def _follow_kept_refund(session, refund: dict, destination: str | None) ->
         try:
             async with session.begin_nested():
                 # The reversal is kept before the invoice is locked, the order every payment writer takes.
+                # It names the application its failure takes back (none when none stands), so
+                # refund_postings tells that undo from a person's.
                 await session.execute(insert(UnmatchedRefund).values(
-                    **refund, former_company=applied.former_company, document=applied.document).on_conflict_do_nothing())
+                    **refund, former_company=applied.former_company, document=applied.document,
+                    applications=applied.applications if applied.applied_document is not None else 0,
+                ).on_conflict_do_nothing())
                 if applied.applied_document is not None:
                     await _person_refund(session, uuid.UUID(applied.applied_company), applied, applied.applied_document,
                                          "reversed", refund["occurred_at"] or datetime.now(timezone.utc))
@@ -1576,6 +1593,50 @@ def _person_refund_id(refund_id: str, application: int, allocation: str) -> str:
     return f"{refund_id}:person:{application}:{allocation}"
 
 
+@dataclass(frozen=True)
+class RefundPosting:
+    """One journal entry a change to a Stripe refund posted: its ledger name (*key*,
+    stripe_refund_key), the entry, the cycle and its own transition, and for a person's
+    application of a kept refund (_person_refund_id) the application and the part of the
+    payment it gave back from; None for both when Stripe's delivery posted it."""
+    key: str
+    entry_id: str
+    cycle: int
+    transition: str
+    application: int | None
+    allocation: str | None
+
+
+async def refund_postings(session, company_id, refund_id: str, transition: str) -> list[RefundPosting]:
+    """The journal entries of *company_id* that hold Stripe's refund *refund_id* now, for
+    one of its provider transitions in any cycle: "applied", the money it gives back (what
+    Stripe's delivery applied and each piece of a person's application still standing; an
+    application a person undid is gone with its undo); "reversed", what its failure took
+    back (Stripe's reversal, and the undo of the person's application standing when the
+    failure arrived, which the reversal's kept row names, _follow_kept_refund). Every
+    reader of a refund's postings reads them here."""
+    from celerp.models.ledger import SOURCE_KEY, LedgerEntry, ledger_field
+    prefix, key = f"stripe-refund:{refund_id}:", ledger_field(SOURCE_KEY)
+    rows = (await session.execute(select(key, LedgerEntry.entity_id).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+        key.startswith(prefix, autoescape=True)).order_by(LedgerEntry.id))).all()
+    postings = []
+    for source_key, entry_id in rows:
+        *head, cycle, own = source_key[len(prefix):].rsplit(":", 2)
+        application = allocation = None
+        if head:  # person:{application}:{allocation}
+            number, allocation = head[0].removeprefix("person:").split(":", 1)
+            application = int(number)
+        postings.append(RefundPosting(source_key, entry_id, int(cycle), own, application, allocation))
+    failed = dict((await session.execute(select(UnmatchedRefund.cycle, UnmatchedRefund.applications).where(
+        UnmatchedRefund.refund_id == refund_id, UnmatchedRefund.transition == "reversed"))).all())
+    undone = {(p.cycle, p.application) for p in postings
+              if p.application is not None and p.transition == "reversed" and failed.get(p.cycle) != p.application}
+    if transition == "applied":
+        return [p for p in postings if p.transition == "applied" and (p.cycle, p.application) not in undone]
+    return [p for p in postings if p.transition == "reversed" and (p.cycle, p.application) not in undone]
+
+
 async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
                                 transition: str) -> list[tuple[str, int]] | None:
     """The (allocation, amount) pieces the kept refund gives back from (or, "reversed",
@@ -1584,23 +1645,20 @@ async def _person_refund_pieces(session, company_id, row, kept: UnmatchedRefund,
     current application recorded. None when the parts cannot give the whole refund back
     in amounts Stripe can hold, or nothing was recorded to take back."""
     from celerp.events.engine import find_event_by_idempotency
-    from celerp_docs.routes import _refundable
-    from celerp_docs.routes_payments import stripe_refund_key
     held = [p for p in (row.state or {}).get("payments", [])
             if p.get("reference") == kept.reference and p.get("method") == "stripe" and p.get("status") != "deleted"]
     allocations = list(dict.fromkeys(allocation_of(p) for p in held))
     if transition == "reversed":
         pieces = []
-        for allocation in allocations:
-            applied = await find_event_by_idempotency(session, company_id, stripe_refund_key(
-                _person_refund_id(kept.refund_id, kept.applications, allocation), kept.cycle, "applied"))
-            if applied is not None:
-                pieces.append((allocation, to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
+        for posting in await refund_postings(session, company_id, kept.refund_id, "applied"):
+            if (posting.cycle, posting.application) == (kept.cycle, kept.applications) and posting.allocation in allocations:
+                applied = await find_event_by_idempotency(session, company_id, posting.key)
+                pieces.append((posting.allocation, to_stripe_amount((applied.data or {}).get("amount"), kept.currency)))
         return pieces or None
     left, pieces = from_stripe_amount(kept.amount_minor, kept.currency), []
     for allocation in allocations:
         part = next((p for p in held if allocation_of(p) == allocation and p.get("status") == "active"), None)
-        room = min(left, _refundable(part, kept.currency)) if part is not None and left > 0 else 0
+        room = min(left, refundable(part, kept.currency)) if part is not None and left > 0 else 0
         if room > 0:
             try:
                 pieces.append((allocation, to_stripe_amount(room, kept.currency)))

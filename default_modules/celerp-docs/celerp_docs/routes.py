@@ -60,7 +60,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
-from celerp.services.payments import allocation_of
+from celerp.services.payments import allocation_of, refundable
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
 from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
@@ -4683,11 +4683,6 @@ class RefundBody(BaseModel):
     _real_date = field_validator("payment_date")(_calendar_date)
 
 
-def _refundable(payment: dict, currency: str):
-    """What is left of a payment to give back."""
-    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
-
-
 @dataclass(frozen=True)
 class PaymentBooks:
     """The books a payment posted on, which every refund and void of it reverses: the
@@ -4803,7 +4798,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
     amount_d = round_money(amount, currency)
     if amount_d <= 0:
         raise HTTPException(status_code=422, detail=t("documents.err_refund_amount_positive"))
-    left = min(_refundable(payment, currency), round_money(row.state.get("amount_paid", 0) or 0, currency))
+    left = min(refundable(payment, currency), round_money(row.state.get("amount_paid", 0) or 0, currency))
     if amount_d > left:
         raise HTTPException(
             status_code=422,
@@ -4953,7 +4948,7 @@ async def void_payment(entity_id: str, payload: VoidPaymentBody, company_id: str
     if payment.get("status") != "active":
         raise HTTPException(status_code=409, detail=t("documents.err_payment_already_void"))
     # A refund already gave back part of the payment; the void reverses the rest.
-    remaining = _refundable(payment, str(row.state.get("currency") or "USD").upper())
+    remaining = refundable(payment, str(row.state.get("currency") or "USD").upper())
     if payment.get("refunded") and remaining <= 0:
         raise HTTPException(status_code=409, detail=t("documents.err_payment_has_been_refunded_full_so"))
     given_back = float(payment.get("refunded") or 0)
@@ -5239,7 +5234,7 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     if imported_books is not None:
         await auto_je.void_for_doc_payment(
             session, company_id=company_id, user_id=actor_id, doc_id=entity_id, payment_index=payment_index,
-            amount=to_stored_float(_refundable(payment, str(row.state.get("currency") or "USD").upper())),
+            amount=to_stored_float(refundable(payment, str(row.state.get("currency") or "USD").upper())),
             bank_account_code=imported_books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
             refund_date=payment.get("payment_date"), base_currency=imported_books.base_currency,
             doc_rate=imported_books.doc_rate, settlement_rate=imported_books.settlement_rate)

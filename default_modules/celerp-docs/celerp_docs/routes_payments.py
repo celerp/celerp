@@ -29,7 +29,7 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.schemas.numbers import Count
 from celerp.services import payments as pay
-from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY
+from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, stripe_refund_key
 from celerp.services.account_roles import resolve
 from celerp.services.auth import get_current_company_id, get_current_user, require_install_owner
 from celerp.services.business_time import business_date_at, business_timezone
@@ -268,12 +268,6 @@ def unmatched_refusal(state: dict, amount: Decimal, currency: str) -> str | None
 
 
 REFUND_TRANSITIONS = ("applied", "reversed")
-
-
-def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:
-    """The ledger name of one change to a Stripe refund, in the *cycle* Stripe put
-    the refund through."""
-    return f"stripe-refund:{refund_id}:{cycle}:{transition}"
 
 
 async def record_stripe_refund(session, company_id, row: Projection, *, refund_id: str, cycle: int,
