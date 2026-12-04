@@ -209,11 +209,16 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
         body["stripe_managed"] = True
     if allocation != reference:
         body["allocation"] = allocation
+    # Stripe can attach a share again after detaching it (record_stripe_detach): each
+    # attachment is a recording of its own, keyed by how many were taken off before it.
+    detached = sum(1 for p in doc_state.get("payments", [])
+                   if p.get("method") == ONLINE_METHOD and pay.allocation_of(p) == allocation and p.get("status") == "deleted")
     try:
         entry, _amount = await apply_doc_payment(
             session, company_id, entity_id, body,
             source="stripe", actor_id=await _company_owner_id(session, company_id),
-            idempotency_key=idempotency_key or allocation, books=(base, rate), commit=False,
+            idempotency_key=idempotency_key or (f"{allocation}:attached:{detached}" if detached else allocation),
+            books=(base, rate), commit=False,
         )
     except HTTPException as exc:
         if exc.status_code == 409 and exc.detail == t("documents.err_payment_recorded"):
@@ -225,6 +230,25 @@ async def record_stripe_payment(session, company_id, entity_id, doc_state, *,
     await charge_recorded(session, company_id, await _get_doc(session, company_id, entity_id, for_update=True),
                           reference, request_key)
     return entry
+
+
+async def record_stripe_detach(session, company_id, row: Projection, allocation: str) -> bool:
+    """Take the share *allocation* of a split online payment off the document *row* (locked
+    by the caller): Stripe detached it from this invoice, so the invoice owes it again and
+    the books no longer hold it there (remove_doc_payment). Only payments._receive_split
+    calls it. False, with nothing changed, when the document holds no active payment of
+    that share or something has followed on it (payments.unfollowed_payments): the books
+    hold what followed, so the share stays."""
+    from celerp_docs.routes import remove_doc_payment
+    payment = _online_payment(row.state, pay.receipt_of(allocation), allocation)
+    if payment is None or payment.get("index") not in await pay.unfollowed_payments(
+            session, company_id, row.entity_id, [payment]):
+        return False
+    await remove_doc_payment(session, company_id, row.entity_id, row, payment,
+                             actor_id=await _company_owner_id(session, company_id),
+                             reason="Stripe detached the payment from this invoice.",
+                             key=f"{allocation}:detached:{payment['index']}", digest=None, source="stripe")
+    return True
 
 
 def _online_payment(state: dict, reference: str, allocation: str | None, *, live: bool = True) -> dict | None:

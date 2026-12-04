@@ -5125,8 +5125,6 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     the delete route and by a bank reconciliation undoing the payment it recorded.
     ``recorded_locked``: the caller already holds lock_recorded_unmatched for the company,
     taken before its own rows."""
-    from celerp.services import auto_je
-
     if not recorded_locked:
         await lock_recorded_unmatched(session, company_id, entity_id)  # a deleted one goes back to them
     row = await _get_doc(session, company_id, entity_id, for_update=True)
@@ -5159,6 +5157,20 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
             status_code=422,
             detail=t("documents.err_credit_note_applications_cannot_deleted_void"),
         )
+    entry = await remove_doc_payment(session, company_id, entity_id, row, payment, actor_id=actor_id,
+                                     reason=reason, key=key, digest=digest, source=source)
+    await return_unmatched(session, company_id, entity_id, allocation_of(payment))
+    return {"event_id": entry.id}
+
+
+async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, row: Projection, payment: dict, *,
+                             actor_id, reason: str | None, key: str, digest: str | None, source: str):
+    """Tombstone the active *payment* on the document *row* (locked by the caller) and void
+    its entry, in the caller's transaction: what a person's deletion does once it is allowed
+    (delete_doc_payment), and what Stripe detaching a share from its invoice does
+    (payments._receive_split). Returns the deletion event."""
+    from celerp.services import auto_je
+    payment_index = payment.get("index")
 
     # Determine the JE for this payment. The exact-index id covers every
     # payment recorded since indices became stable, but on docs compacted by
@@ -5241,9 +5253,7 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     if row.state.get("doc_type") == "credit_note":
         await auto_je.void_credit_note_payment_rate(session, company_id=company_id, user_id=actor_id,
                                                     doc_id=entity_id, payment_index=payment_index)
-
-    await return_unmatched(session, company_id, entity_id, allocation_of(payment))
-    return {"event_id": entry.id}
+    return entry
 
 
 # ---------------------------------------------------------------------------

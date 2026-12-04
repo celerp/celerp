@@ -150,9 +150,11 @@ async def stripe_held_refusal(session, company_id, entity_id, payments: list[dic
 
 
 async def _refuse_stripe_payment_removal(session, kwargs: dict) -> None:
-    """``refuse_stripe_payment_removal`` for every writer, except a refund Stripe
-    itself reports (``payments.receive_refund``)."""
-    if kwargs.get("event_type") == "doc.payment.refunded" and kwargs.get("source") == "stripe":
+    """``refuse_stripe_payment_removal`` for every writer, except a change Stripe itself
+    reports: a refund (``payments.receive_refund``) or a share it detached from the
+    invoice (``routes_payments.record_stripe_detach``)."""
+    if (kwargs.get("event_type") in ("doc.payment.refunded", "doc.payment.deleted")
+            and kwargs.get("source") == "stripe"):
         return
     row = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
     if row is None or row.entity_type != "doc":

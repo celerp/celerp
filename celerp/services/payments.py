@@ -365,6 +365,24 @@ async def receive_payment(payload: dict) -> bool:
     return True
 
 
+async def _detached_shares(session, home: uuid.UUID, reference: str, shares: dict[str, int],
+                           keep: set[str]) -> dict[str, str]:
+    """The shares of the split payment *reference* posted on invoices of *home* that Stripe's
+    allocation *shares* (invoice, amount) no longer gives the amount they hold: detached
+    from their invoice, or attached again for another amount. By share key, the document
+    holding each; none of *keep* (recorded by a person, or kept because something followed
+    on it)."""
+    out = {}
+    for doc_id, p in await _receipt_entries(session, home, reference):
+        key = allocation_of(p)
+        invoice = key.removeprefix(reference + ":")
+        if (p.get("method") == "stripe" and p.get("status") == "active" and key not in keep
+                and invoice != key and invoice != "balance"
+                and to_stripe_amount(p["amount"], p.get("currency") or "USD") != shares.get(invoice)):
+            out[key] = doc_id
+    return out
+
+
 def _split_parts(shares, amount_minor: int) -> list[tuple[str, int]] | None:
     """Stripe's allocation of a split payment as delivered: (Stripe invoice id, amount
     applied to it) for each invoice, at most the amount received in all. None for an
@@ -512,11 +530,13 @@ async def conserve_receipt(session, home: uuid.UUID | None, receipt: str, amount
 async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
                     paid_at: datetime | None, *, home: uuid.UUID | None, posting: list[tuple[str, int]],
                     kept: list[tuple[str, int, str | None]], rest: tuple[str, str | None],
+                    leaving: frozenset[str] = frozenset(),
                     ) -> tuple[set[str], list[tuple[str, int, str | None]]]:
     """Allocate what the provider payment *receipt* received (*amount_minor*; its unmatched
     payments *rows*, locked by _lock_receipt) over its current allocation, against what it
     already holds: each part a person recorded on an invoice stays theirs, and each part
-    already posted on a document of the company *home* stays at what it posted. Of what is
+    already posted on a document of the company *home* stays at what it posted, except the
+    parts *leaving* names, which the caller takes off their invoice. Of what is
     left, in order: each (key, amount) of *posting* this delivery may record on its
     invoice, each *kept* (key, amount, invoice) part, then the rest under *rest* (key,
     invoice). A part the allocation names for more than is left gets what is left; one
@@ -525,14 +545,15 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
 
     Every delivery of a payment allocates here, so what is posted plus what is unmatched
     equals the amount received at every step: a share already posted is never posted
-    again, and when the allocation changes its amount the difference stays unmatched for
-    a person to record (an invoice's recorded payment changes only by a person); a part
+    again; a share Stripe detached from its invoice or changed is taken off it and
+    allocated anew (_receive_split), and one something followed on (unfollowed_payments)
+    stays at what it posted with the difference unmatched for a person to record; a part
     whose invoice does not exist is kept, never only acknowledged; a part the allocation
     no longer names is taken off. More already held than received raises
     ReceiptUnconserved."""
     from sqlalchemy.dialects.postgresql import insert
     recorded = {k for k, r in rows.items() if r.recorded_company is not None}
-    posted = await _posted_parts(session, home, receipt, recorded)
+    posted = {k: a for k, a in (await _posted_parts(session, home, receipt, recorded)).items() if k not in leaving}
     left = amount_minor - sum(posted.values()) - sum(rows[k].amount_minor for k in recorded)
     if left < 0:
         raise ReceiptUnconserved(f"Online payment {receipt} holds {-left} more than the {amount_minor} received")
@@ -579,7 +600,11 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     a person to record (_allocate); the whole payment, less what a person recorded,
     when its company is gone. A share kept for an invoice not imported yet is recorded
     on it, and leaves the unmatched payments, when the relay delivers the payment again
-    once that invoice is adopted. A share a person recorded on an invoice stays there.
+    once that invoice is adopted. A share a person recorded on an invoice stays there. A
+    share posted on an invoice that Stripe's allocation no longer gives that amount (Stripe
+    detached it, or attached it again for another amount) is taken off the invoice, which
+    owes it again (record_stripe_detach), and allocated anew; one something followed on
+    stays posted and the difference is kept unmatched.
 
     Locks follow every payment writer's order (company, unmatched payments, kept refunds,
     documents), so the unmatched rows are written before any document is locked: a share
@@ -588,9 +613,10 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
     from celerp.models.projections import Projection
     from celerp.services.company_lock import lock_projections
     from celerp_docs.doc_service import stripe_invoice_doc
-    from celerp_docs.routes_payments import record_stripe_payment
+    from celerp_docs.routes_payments import record_stripe_detach, record_stripe_payment
     former = str(payload["company_id"])
     refused: set[str] = set()
+    stuck: set[str] = set()
     while True:
         async with _own_session() as session:
             live = bool(cid) and await _lock_company_of(session, cid)
@@ -608,15 +634,35 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             open_parts = [(i, a) for i, a in parts if _share_key(reference, i) not in moved]
             todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
             kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
+            leaving = await _detached_shares(session, cid, reference, dict(parts), moved | stuck)
             allowed, written = await _allocate(
                 session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
                 posting=[(_share_key(reference, i), a) for i, a in todo], kept=kept,
-                rest=(_share_key(reference, "balance"), None))
+                rest=(_share_key(reference, "balance"), None), leaving=frozenset(leaving))
             todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
             for key, amount, document in written:
                 await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
-            docrows = await lock_projections(session, cid, sorted(docs[i] for i, _ in todo))
+            docrows = await lock_projections(session, cid, {docs[i] for i, _ in todo} | set(leaving.values()))
+            for key, doc_id in sorted(leaving.items()):
+                # Taken off whole or not at all: a share something followed on stays posted,
+                # and the next attempt allocates around it.
+                try:
+                    detached = await record_stripe_detach(session, cid, docrows[doc_id], key)
+                except HTTPException as exc:
+                    if exc.status_code >= 500 or isinstance(exc, ModuleRefused):
+                        raise
+                    log.error("Invoice %s refused taking off share %s Stripe detached: %s", doc_id, key, exc.detail)
+                    detached = False
+                if not detached:
+                    stuck.add(key)
+                    break
+            else:
+                if leaving:
+                    docrows = await lock_projections(session, cid, list(docrows))  # as the detaching left them
+            if stuck & leaving.keys():
+                await session.rollback()
+                continue
             for invoice_id, share in todo:
                 doc_id = docs[invoice_id]
                 try:
@@ -1877,15 +1923,23 @@ async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
 async def returnable_payments(session, company_id, entity_id: str, payments: list[dict]) -> set[int]:
     """Indexes of the payments on the document *entity_id* that deleting puts back with
     the unmatched payments (return_unmatched): a person recorded it there from them
-    (recorded_unmatched) and nothing has followed on it since, no refund, no step of a
-    card dispute, and no online fee posted for it on the document. Once anything has, the
-    books hold what followed on the payment, so taking it off the document would leave
-    that behind with no payment under it: Stripe gives the money back, never a deletion.
+    (recorded_unmatched) and nothing has followed on it since (unfollowed_payments).
     The one reading of this, for deleting a payment, the document's Stripe-held changes
     and what the document shows."""
-    from celerp.models.ledger import LedgerEntry
     recorded = await recorded_unmatched(session, company_id, entity_id)
-    open_ = [p for p in payments if allocation_of(p) in recorded and not p.get("refunded") and not p.get("disputes")]
+    return await unfollowed_payments(session, company_id, entity_id,
+                                     [p for p in payments if allocation_of(p) in recorded])
+
+
+async def unfollowed_payments(session, company_id, entity_id: str, payments: list[dict]) -> set[int]:
+    """Indexes of the *payments* on the document *entity_id* nothing has followed on: no
+    refund, no step of a card dispute, and no online fee posted for it on the document.
+    Once anything has, the books hold what followed on the payment, so taking it off the
+    document would leave that behind with no payment under it: Stripe gives the money
+    back, never a deletion. The one reading of this, for a person deleting a payment they
+    recorded (returnable_payments) and for Stripe detaching a share (_receive_split)."""
+    from celerp.models.ledger import LedgerEntry
+    open_ = [p for p in payments if not p.get("refunded") and not p.get("disputes")]
     if not open_:
         return set()
     fees = set((await session.scalars(select(LedgerEntry.metadata_["reference"].as_string()).where(

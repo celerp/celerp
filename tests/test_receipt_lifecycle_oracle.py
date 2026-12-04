@@ -411,9 +411,9 @@ async def test_two_deliveries_of_one_receipt_at_once_conserve_it(stripe_company,
 
 async def test_after_the_oracle_sequences_the_ledger_rebuilds_and_the_backup_restores_as_stored(
         stripe_company, monkeypatch, tmp_path):
-    """After a changed allocation, a person's record of the balance, Stripe's allocation of the
-    same balance, a refund and its failure, rebuilding the ledger gives back exactly the stored
-    records and trial balance, and the company's backup restored as a new company holds the
+    """After an allocation Stripe changes and changes back, a person's record of the balance,
+    Stripe's allocation of the same balance, a refund and its failure, rebuilding the ledger
+    gives back exactly the stored records and trial balance, and the company's backup restored as a new company holds the
     same postings and trial balance. The unmatched payments are not company data (they outlive
     the company they name), so the restored postings plus the source's unmatched rows are still
     the $900 received."""
@@ -425,8 +425,8 @@ async def test_after_the_oracle_sequences_the_ledger_rebuilds_and_the_backup_res
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     co = stripe_company
     await _two_open_invoices(co)
-    assert await receive_payment(_split(co, 90000, (("in_a", 60000),))) is True
-    assert await receive_payment(_split(co, 90000, (("in_a", 50000),))) is True
+    for shares in ((("in_a", 60000),), (("in_a", 50000),), (("in_a", 60000),)):
+        assert await receive_payment(_split(co, 90000, shares)) is True
     await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_b")
     assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_b", 30000)))) is True
     applied = _refund(co, "re_b", "in_b")
