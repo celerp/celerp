@@ -91,13 +91,32 @@ def failure_reason(exc: BaseException) -> str:
     return str(exc)
 
 
+def session_broken(exc: BaseException) -> bool:
+    """`exc`, or an error it was raised from, left the database session unusable: the connection
+    was lost, or the transaction must be rolled back before anything else runs."""
+    from sqlalchemy.exc import DBAPIError, InterfaceError, PendingRollbackError
+
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, (PendingRollbackError, InterfaceError)) or (
+                isinstance(exc, DBAPIError) and exc.connection_invalidated):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
     """A refused record's reason naming it (``entity_id``, its id or a refusal such as
     ``import.row_n``): a keyed refusal, given or raised by the write, stays keyed inside
-    ``import.record_refused``, so it reads in each reader's language; any other reason as text."""
+    ``import.record_refused``, so it reads in each reader's language; any other reason as text.
+    An error that left the session unusable is never one record's refusal: it is raised again,
+    so the whole step rolls back and reports that error, not a later one from the dead session."""
     from celerp.accounting_roles import catalog_refusal
     from celerp.error_body import as_refusal, keyed
 
+    if isinstance(why, BaseException) and session_broken(why):
+        raise why
     detail = why if isinstance(why, dict) else as_refusal(getattr(why, "detail", None))
     if isinstance(detail, dict) and keyed(detail):
         return catalog_refusal("import.record_refused", entity_id=entity_id, refusal=detail)
