@@ -115,12 +115,13 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
     """422 when *event_type* would take the payment at *index* off the document while
     Stripe holds its money (``stripe_payment_indexes``), or would delete a payment
     received through Stripe (``stripe_receipt_references``). A payment a person
-    recorded on the document from the unmatched payments, and that was never
-    refunded, may be deleted: that puts it back with them (``payments.return_unmatched``)."""
+    recorded on the document from the unmatched payments, and that nothing followed on
+    since (``payments.returnable_payments``), may be deleted: that puts it back with them
+    (``payments.return_unmatched``)."""
     payment = next((p for p in payments if p.get("index") == index), None)
-    if event_type == "doc.payment.deleted" and payment is not None and not payment.get("refunded"):
-        from celerp.services.payments import allocation_of, recorded_unmatched
-        if allocation_of(payment) in await recorded_unmatched(session, company_id, entity_id):
+    if event_type == "doc.payment.deleted" and payment is not None:
+        from celerp.services.payments import returnable_payments
+        if index in await returnable_payments(session, company_id, entity_id, payments):
             return
     if index in await stripe_payment_indexes(session, company_id, entity_id, payments):
         raise HTTPException(status_code=422, detail=STRIPE_OWNED_PAYMENT)
@@ -133,17 +134,17 @@ async def stripe_held_refusal(session, company_id, entity_id, payments: list[dic
     """``STRIPE_HELD_DOCUMENT`` when a payment on the document still holds money that
     only a refund in Stripe takes off (``refuse_stripe_payment_removal`` refuses it here),
     else None. A change refused for the document's payments names this instead of
-    "void the payments", which would be refused. A payment a person recorded from the
-    unmatched payments and never refunded is left out: deleting it puts it back there."""
+    "void the payments", which would be refused. A payment deleting puts back with the
+    unmatched payments (``payments.returnable_payments``) is left out."""
     held = await stripe_payment_indexes(session, company_id, entity_id, payments)
     if not held:
         return None
     from celerp.services.money import to_decimal
-    from celerp.services.payments import allocation_of, recorded_unmatched
-    returnable = await recorded_unmatched(session, company_id, entity_id)
+    from celerp.services.payments import returnable_payments
+    returnable = await returnable_payments(session, company_id, entity_id, payments)
     if any(p.get("index") in held and p.get("status") == "active"
            and to_decimal(p.get("amount") or 0) > to_decimal(p.get("refunded") or 0)
-           and not (allocation_of(p) in returnable and not p.get("refunded")) for p in payments):
+           and p.get("index") not in returnable for p in payments):
         return STRIPE_HELD_DOCUMENT
     return None
 

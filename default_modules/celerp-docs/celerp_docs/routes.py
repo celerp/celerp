@@ -63,7 +63,7 @@ from celerp.services.ledger_sources import record_entry_ids
 from celerp.services.payments import allocation_of, refundable
 from celerp.services.physical_codes import lock_item_code_namespace
 from celerp.services.peer_import import SourceRevision, peer_batch, receive_file
-from celerp.services.payments import lock_recorded_unmatched, recorded_unmatched, return_unmatched
+from celerp.services.payments import lock_recorded_unmatched, return_unmatched, returnable_payments
 from celerp.tax_regimes import default_line_taxes, set_new_line_taxes, side_taxes
 from celerp.services.business_time import business_date_at, business_date_of, company_timezone, company_today
 from celerp.services.landed_cost import compute_bill_landed_allocation
@@ -1946,9 +1946,9 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": "stripe"} if p.get("index") in held else p for p in doc["payments"]]
     # Recorded by a person from the unmatched payments: deleting it puts it back there.
-    if recorded := await recorded_unmatched(session, company_id, entity_id):
-        doc["payments"] = [p | {"unmatched": True} if allocation_of(p) in recorded and p.get("status") == "active"
-                           and not p.get("refunded") else p for p in doc.get("payments") or []]
+    if returnable := await returnable_payments(session, company_id, entity_id, doc.get("payments") or []):
+        doc["payments"] = [p | {"unmatched": True} if p.get("index") in returnable and p.get("status") == "active"
+                           else p for p in doc.get("payments") or []]
     if doc.get("doc_type") == "memo":
         try:
             labels = await _derive_shipped_labels(session, company_id, entity_id, doc.get("line_items") or [])

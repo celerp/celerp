@@ -398,6 +398,62 @@ async def test_deleting_it_from_the_invoice_puts_it_back_on_the_list(client, ses
     assert await _listed(client, tok) == []
 
 
+async def _followed_on(cid: str, follow: str) -> None:
+    """What follows on the recorded payment pi_lost: a step of Stripe's dispute of it that
+    moved money, or its online fee."""
+    from celerp.services.payments import receive_dispute, receive_fees
+    if follow == "dispute":
+        for state in ("created", "funds_withdrawn"):
+            assert await receive_dispute({
+                "company_id": cid, "entity_id": "doc:deleted", "reference": "pi_lost", "dispute_id": "dp_lost",
+                "state": state, "outcome": None, "amount_minor": 107000, "currency": "usd",
+                "occurred_at": (PAID + datetime.timedelta(days=2)).isoformat()}) is True
+    else:
+        assert await receive_fees({
+            "company_id": cid, "entity_id": "doc:deleted", "reference": "pi_lost",
+            "occurred_at": PAID.isoformat(),
+            "fees": {"version": 1, "currency": "usd", "transaction_id": "txn_lost", "total_minor": 520,
+                     "processor_minor": 520, "platform_minor": 0, "other_minor": 0}}) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("follow", ["dispute", "fee"])
+async def test_a_recorded_payment_something_followed_on_stays_on_the_invoice(client, session, payments_on, follow):
+    # The dispute's money or the fee is on this invoice's books; deleting the payment back to
+    # the unmatched list would leave it there with no payment under it.
+    from test_payments_stripe import STRIPE_HELD_DOCUMENT
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    await _park(_company_id(tok))
+    assert (await _record(client, tok, eid)).status_code == 200
+    await _followed_on(_company_id(tok), follow)
+    payment = (await _doc_state(client, tok, eid))["payments"][0]
+    assert "unmatched" not in payment
+
+    r = await client.delete(f"/docs/{eid}/payments/{payment['index']}", headers=_h(tok))
+
+    assert r.status_code == 422, r.text
+    assert await _listed(client, tok) == []
+    assert (await _doc_state(client, tok, eid))["payments"][0]["status"] == "active"
+    r = await client.post(f"/docs/{eid}/void", headers=_h(tok), json={})
+    assert r.status_code == 409 and r.json()["detail"]["message"] == STRIPE_HELD_DOCUMENT
+
+
+@pytest.mark.asyncio
+async def test_voiding_an_invoice_whose_recorded_payment_can_go_back_names_its_payments(client, session, payments_on):
+    # Deleting that payment puts it back with the unmatched payments, so it is one of the
+    # payments to void first, not one only a refund in Stripe takes off.
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    await _park(_company_id(tok))
+    assert (await _record(client, tok, eid)).status_code == 200
+
+    r = await client.post(f"/docs/{eid}/void", headers=_h(tok), json={})
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["message_key"] == "documents.err_cannot_void_document_with_payments_void"
+
+
 @pytest.mark.asyncio
 async def test_a_payment_stripe_delivered_on_its_own_invoice_still_cannot_be_deleted(client, session, payments_on):
     from celerp.services.payments import receive_payment

@@ -1847,6 +1847,26 @@ async def recorded_unmatched(session, company_id, entity_id: str) -> set[str]:
         UnmatchedPayment.recorded_document == entity_id))).all())
 
 
+async def returnable_payments(session, company_id, entity_id: str, payments: list[dict]) -> set[int]:
+    """Indexes of the payments on the document *entity_id* that deleting puts back with
+    the unmatched payments (return_unmatched): a person recorded it there from them
+    (recorded_unmatched) and nothing has followed on it since, no refund, no step of a
+    card dispute, and no online fee posted for it on the document. Once anything has, the
+    books hold what followed on the payment, so taking it off the document would leave
+    that behind with no payment under it: Stripe gives the money back, never a deletion.
+    The one reading of this, for deleting a payment, the document's Stripe-held changes
+    and what the document shows."""
+    from celerp.models.ledger import LedgerEntry
+    recorded = await recorded_unmatched(session, company_id, entity_id)
+    open_ = [p for p in payments if allocation_of(p) in recorded and not p.get("refunded") and not p.get("disputes")]
+    if not open_:
+        return set()
+    fees = set((await session.scalars(select(LedgerEntry.metadata_["reference"].as_string()).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.entity_id.startswith(f"je:auto:{entity_id}:online-fees:", autoescape=True)))).all())
+    return {p.get("index") for p in open_ if p.get("reference") not in fees}
+
+
 async def lock_recorded_unmatched(session, company_id, entity_id: str | None = None) -> None:
     """Lock the company, then the payments a person recorded from the unmatched payments
     on its documents and the kept refunds a person applied to them (on the document
