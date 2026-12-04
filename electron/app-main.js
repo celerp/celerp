@@ -361,6 +361,20 @@ function pgDataDir() {
   return process.platform === "win32" && !IS_DEV ? windowsPgPaths().dataDir : PG_DATA_DIR;
 }
 
+/**
+ * The setup moved a data folder it could not identify aside (cluster-setup.js moveAside): say where,
+ * in a box the user cannot miss, while the start goes on.
+ */
+function tellDataMoved(dataDir) {
+  return (moved) => {
+    const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+    const message = t("notice.database_folder_moved", { folder: dataDir, moved });
+    console.log("[db] " + message);
+    dialog.showMessageBox({ type: "warning", title: "Celerp", message })
+      .catch((err) => console.error("[db] could not show the moved folder:", err?.message ?? String(err)));
+  };
+}
+
 // Windows first-boot initdb that mirrors embedded-postgres's initialise()
 // (same args/auth so the cluster is identical and .start() can connect), but with
 // stdio disabled so initdb's stderr cannot fill an unread pipe and deadlock.
@@ -406,7 +420,7 @@ async function initialisePostgresWindows(password) {
       try { fs.rmSync(pwfile, { force: true }); } catch { /* ignore */ }
     }
   };
-  await initialiseClusterOnce({ dataDir, runInitdb });
+  await initialiseClusterOnce({ dataDir, runInitdb, onMoved: tellDataMoved(dataDir) });
 }
 
 /**
@@ -474,7 +488,7 @@ async function startPostgres(dbPort) {
     await initialisePostgresWindows(dbPassword);
   } else {
     const runInitdb = (target) => new EmbeddedPostgres({ ...options, databaseDir: target }).initialise();
-    await initialiseClusterOnce({ dataDir, runInitdb });
+    await initialiseClusterOnce({ dataDir, runInitdb, onMoved: tellDataMoved(dataDir) });
   }
   try {
     await pgInstance.start();

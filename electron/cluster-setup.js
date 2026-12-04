@@ -88,7 +88,11 @@ function holdsCluster(dataDir) {
 // Every name initdb writes at the top of a data folder.
 const INITDB_ENTRY = /^(PG_VERSION|base|global|pg_[a-z_]+(\.conf)?|postgresql(\.auto)?\.conf|postmaster\.(opts|pid))$/;
 
-/** `dataDir` holds only what an initdb cut off inside it left: no database, no other file. */
+/**
+ * `dataDir` holds only names an initdb cut off inside it leaves: no database, no other file. What
+ * those names hold cannot be told apart from data, so such a folder is moved aside whole
+ * (moveAside), never deleted.
+ */
 function onlyCutOffSetup(dataDir) {
   return !holdsCluster(dataDir) && fs.readdirSync(dataDir).every((n) => INITDB_ENTRY.test(n));
 }
@@ -199,13 +203,33 @@ async function renameWhenReleased(from, to, now, sleep) {
 }
 
 /**
+ * Clear `dataDir` for the new cluster without deleting anything in it: an empty folder is removed,
+ * any other is moved whole into a new folder under `<dataDir>.quarantine` beside it, whose path is
+ * returned (null when nothing was moved).
+ */
+async function moveAside(dataDir, now, sleep) {
+  if (fs.readdirSync(dataDir).length === 0) {
+    fs.rmdirSync(dataDir);
+    return null;
+  }
+  const root = `${dataDir}.quarantine`;
+  fs.mkdirSync(root, { recursive: true });
+  const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  let moved = path.join(root, stamp);
+  for (let n = 2; fs.lstatSync(moved, { throwIfNoEntry: false }); n++) moved = path.join(root, `${stamp}-${n}`);
+  await renameWhenReleased(dataDir, moved, now, sleep);
+  return moved;
+}
+
+/**
  * Create the cluster in `dataDir` unless it already has one. `runInitdb(target)`
  * runs initdb into `target` (an existing empty folder) and rejects on failure.
  * Resolves true when a cluster was created, false when one was already there.
- * `isRunning(pid)`, `now()` and `sleep(ms)` are injectable for tests.
+ * A data folder holding only what a cut-off setup left is moved aside, and `onMoved(folder)` is
+ * told where so the user can be. `isRunning(pid)`, `now()` and `sleep(ms)` are injectable for tests.
  */
-async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIsRunning, now = Date.now,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+async function initialiseClusterOnce({ dataDir, runInitdb, onMoved = () => {}, isRunning = processIsRunning,
+  now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   if (holdsCluster(dataDir)) return false;
   const staging = `${dataDir}.init`;
   const ownerFile = `${staging}.owner`;
@@ -229,10 +253,11 @@ async function initialiseClusterOnce({ dataDir, runInitdb, isRunning = processIs
       writeDurably(ownerFile, `${folderIdentity(staging)}\n`);
       await runInitdb(staging);
       // No OS renames onto a folder that holds files, so what a cut-off setup left is
-      // removed first, checked again here: a folder that gained a database is kept.
+      // moved aside first, checked again here: a folder that gained a database is kept.
       if (fs.existsSync(dataDir)) {
         if (!onlyCutOffSetup(dataDir)) return false;
-        fs.rmSync(dataDir, { recursive: true, force: true });
+        const moved = await moveAside(dataDir, now, sleep);
+        if (moved) onMoved(moved);
       }
       await renameWhenReleased(staging, dataDir, now, sleep);
       created = true;

@@ -425,15 +425,31 @@ test("a data folder holding files but no cluster is never deleted; the user is t
 test.each([
   ["after initdb wrote PG_VERSION", { version: true }],
   ["before initdb wrote PG_VERSION", { version: false }],
-])("a first setup an older release cut off in the data folder %s is set up again", async (_n, how) => {
-  // Older releases ran initdb straight into the data folder. What a cut-off run
-  // left there holds no database, so it is replaced by a finished setup.
+])("a first setup an older release cut off in the data folder %s is moved aside whole, never deleted, and the user told", async (_n, how) => {
+  // Older releases ran initdb straight into the data folder. What a cut-off run left there holds
+  // no database, but whether base/ or global/ hold something of value cannot be told, so the
+  // folder is moved whole beside the data folder and a finished setup takes its place.
   const dataDir = dataDirIn();
   cutOffInPlace(dataDir, how);
-  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(true);
+  fs.writeFileSync(path.join(dataDir, "base", "1", "16385"), "rows of value");
+  fs.writeFileSync(path.join(dataDir, "global", "pg_control"), "control of value");
+  const found = filesIn(dataDir);
+  const moved = [];
+  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb, onMoved: (m) => moved.push(m) })).resolves.toBe(true);
   expect(goodInitdb).toHaveBeenCalledWith(`${dataDir}.init`);
   expect(fs.readdirSync(path.join(dataDir, "base")).sort()).toEqual(["1", "4", "5"]);
   expect(fs.existsSync(path.join(dataDir, "postgresql.conf"))).toBe(false);
+  expect(fs.readdirSync(path.dirname(dataDir)).sort()).toEqual(["pg", "pg.quarantine"]);
+  const quarantine = path.join(path.dirname(dataDir), "pg.quarantine");
+  expect(moved).toEqual([path.join(quarantine, fs.readdirSync(quarantine)[0])]);
+  expect(filesIn(moved[0])).toEqual(found);
+});
+
+test("an empty data folder is replaced without moving anything aside", async () => {
+  const dataDir = dataDirIn();
+  const onMoved = jest.fn();
+  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb, onMoved })).resolves.toBe(true);
+  expect(onMoved).not.toHaveBeenCalled();
   expect(fs.readdirSync(path.dirname(dataDir))).toEqual(["pg"]);
 });
 

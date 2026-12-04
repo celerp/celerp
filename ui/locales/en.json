@@ -824,6 +824,7 @@
   "error.database_folder_unreadable": "Celerp cannot read its database folder {folder}. Check that your user account can open this folder and that the disk it is on is connected and working, then start Celerp again. Nothing in the folder was changed.",
   "error.database_setup_busy": "Another Celerp start is setting up the database in {folder}. Wait for it to finish, then start Celerp again.",
   "error.database_folder_not_a_cluster": "The database folder {folder} holds files but no database. Move that folder somewhere else (keep it if it may hold data), then start Celerp again.",
+  "notice.database_folder_moved": "Celerp found files it could not identify in the database folder {folder} and moved them to {moved}. Nothing was deleted. A new, empty database was set up. Keep the moved folder if it may hold data.",
   "error.database_setup_folder_foreign": "Celerp found {folder}, which it did not create. Move it somewhere else (keep it if it may hold data), then start Celerp again.",
   "error.recovery_incomplete": "System Recovery did not finish, so Celerp stays unavailable until it does. Restart Celerp to try the recovery again.",
   "error.api_not_found": "Celerp couldn't find this page. Check the address, or go back and use the menu.",

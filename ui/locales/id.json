@@ -3457,6 +3457,7 @@
   "error.database_folder_unreadable": "Celerp tidak dapat membaca folder database-nya {folder}. Pastikan akun pengguna Anda dapat membuka folder ini dan disk tempat folder itu berada terhubung dan berfungsi, lalu jalankan Celerp lagi. Tidak ada isi folder yang diubah.",
   "error.database_setup_busy": "Proses mulai Celerp lain sedang menyiapkan database di {folder}. Tunggu hingga selesai, lalu jalankan Celerp lagi.",
   "error.database_folder_not_a_cluster": "Folder database {folder} berisi file tetapi tidak ada database. Pindahkan folder itu ke tempat lain (simpan jika mungkin berisi data), lalu jalankan Celerp lagi.",
+  "notice.database_folder_moved": "Celerp menemukan file yang tidak dapat dikenali di folder database {folder} dan memindahkannya ke {moved}. Tidak ada yang dihapus. Database baru yang kosong telah disiapkan. Simpan folder yang dipindahkan jika mungkin berisi data.",
   "error.database_setup_folder_foreign": "Celerp menemukan {folder}, yang tidak dibuatnya. Pindahkan ke tempat lain (simpan jika mungkin berisi data), lalu jalankan Celerp lagi.",
   "error.recovery_incomplete": "Pemulihan Sistem tidak selesai, jadi Celerp tidak tersedia sampai selesai. Mulai ulang Celerp untuk mencoba pemulihan lagi.",
   "error.api_not_found": "Celerp tidak menemukan halaman ini. Periksa alamatnya, atau kembali dan gunakan menu.",

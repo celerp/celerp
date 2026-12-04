@@ -270,20 +270,45 @@ def _staging(pgdata):
     return pgdata.with_name(pgdata.name + "-initdb")
 
 
-def test_a_first_setup_cut_off_in_place_is_built_again_beside_it_and_moved_in(tmp_path, monkeypatch):
+def _quarantined(pgdata):
+    """Every folder the start moved what it found in the data folder to."""
+    root = pgdata.with_name(pgdata.name + "-quarantine")
+    return sorted(root.iterdir()) if root.exists() else []
+
+
+def test_a_first_setup_cut_off_in_place_is_moved_aside_whole_and_the_user_told(tmp_path, monkeypatch):
     """An earlier release ran initdb in the data folder itself and was cut off (its start then wrote
-    the server log there): the folder holds only initdb's files and no database, so it is replaced by
-    a cluster built in a separate folder and moved into place."""
+    the server log there). That folder holds no database, but whether base/ or global/ hold something
+    of value cannot be told, so it is never deleted: it is moved whole beside the data folder, the
+    user is told where, and a cluster built in a separate folder is moved into place."""
     pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), "1", "4")
     (pgdata / "server.log").write_text("left by a start on a cut-off initdb")
-    built = []
+    (pgdata / "base" / "4" / "16385").write_text("rows of value")
+    (pgdata / "global").mkdir()
+    (pgdata / "global" / "pg_control").write_text("control of value")
+    found = _files(pgdata)
+    built, told = [], []
     _boot_fakes(monkeypatch, _finished_initdb(built))
-    embedded_pg.ensure_cluster(tmp_path)
+    embedded_pg.ensure_cluster(tmp_path, tell=told.append)
     assert built == [_staging(pgdata) / pgdata.name]
     assert not _staging(pgdata).exists() and (pgdata / "base" / "5").is_dir()
-    assert not (pgdata / "server.log").exists()
-    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata", "pgdata-initdb.lock"]
+    [moved] = _quarantined(pgdata)
+    assert _files(moved) == found
+    assert told == [t("notice.database_folder_moved", folder=str(pgdata), moved=str(moved))]
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == [
+        "pgdata", "pgdata-initdb.lock", "pgdata-quarantine"]
     assert _lock_released(pgdata)
+
+
+def test_an_empty_data_folder_is_replaced_without_moving_anything_aside(tmp_path, monkeypatch):
+    """An empty data folder holds nothing to keep: the cluster takes its place, nothing is moved
+    aside and nothing is said."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    pgdata.mkdir()
+    built, told = [], []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path, tell=told.append)
+    assert (pgdata / "base" / "5").is_dir() and told == [] and _quarantined(pgdata) == []
 
 
 def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(tmp_path, monkeypatch):

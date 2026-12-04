@@ -21,14 +21,19 @@ server is already reachable — an existing server always wins.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from celerp.file_lock import lock_exclusive
 from celerp.json_text import SYNC_TEXT
+
+_log = logging.getLogger(__name__)
 
 # Name of the application database created inside the embedded cluster. The
 # cluster's bootstrap superuser is `postgres`; the app connects as that user
@@ -238,7 +243,9 @@ _INITDB_ENTRY = re.compile(
 
 
 def _only_cut_off_setup(pgdata: Path) -> bool:
-    """`pgdata` holds only what an initdb cut off inside it left: no database, no other file."""
+    """`pgdata` holds only names an initdb cut off inside it leaves: no database, no other file.
+    What those names hold cannot be told apart from data, so such a folder is moved aside whole
+    (_move_aside), never deleted."""
     if _holds_cluster(pgdata):
         return False
     try:
@@ -290,13 +297,33 @@ def _clear_own_staging(staging: Path, owner: Path) -> None:
 _SETUP_MARKER = ".celerp-setup"
 
 
-def _build_cluster(config_dir: Path, pgdata: Path) -> None:
+def _move_aside(config_dir: Path, pgdata: Path) -> Path | None:
+    """Clear `pgdata` for the new cluster without deleting anything in it: an empty folder is
+    removed, any other is moved whole into a new folder under `<pgdata>-quarantine` beside it,
+    which is returned so the user can be told where it went."""
+    _stop_postmaster(config_dir, pgdata)
+    if not any(pgdata.iterdir()):
+        pgdata.rmdir()
+        return None
+    root = pgdata.with_name(pgdata.name + "-quarantine")
+    root.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved, n = root / stamp, 1
+    while moved.exists() or moved.is_symlink():
+        n += 1
+        moved = root / f"{stamp}-{n}"
+    os.rename(pgdata, moved)
+    return moved
+
+
+def _build_cluster(config_dir: Path, pgdata: Path, tell: Callable[[str], None]) -> None:
     """Build the cluster in a setup folder beside `pgdata` and move it into place only once initdb
     finished, so a cut-off initdb never leaves a cluster a later start boots. The same steps as
     electron/cluster-setup.js initialiseClusterOnce: a lock keeps two starts from setting up at
     once; the setup folder is created here and its identity recorded before initdb writes, so a
     folder found later is deleted only if it is this one; a data folder is replaced only when it
-    holds nothing but what a cut-off initdb left. Anything else stops the start, files kept."""
+    holds nothing but what a cut-off initdb left, and then it is moved aside whole (`tell` is given
+    where), never deleted. Anything else stops the start, files kept."""
     import secrets
     import shutil
 
@@ -323,12 +350,16 @@ def _build_cluster(config_dir: Path, pgdata: Path) -> None:
             # initdb creates the leaf itself under a single-component name (see _initdb).
             built = staging / pgdata.name
             _initdb(built)
-            # No OS renames onto a folder holding files, so what a cut-off setup left is removed
-            # first, checked again here: a folder that gained a database is kept.
+            # No OS renames onto a folder holding files, so what a cut-off setup left is moved
+            # aside first, checked again here: a folder that gained a database is kept.
             if pgdata.exists():
                 if not _only_cut_off_setup(pgdata):
                     return
-                wipe(config_dir)
+                moved = _move_aside(config_dir, pgdata)
+                if moved:
+                    from ui.i18n import t
+
+                    tell(t("notice.database_folder_moved", folder=str(pgdata), moved=str(moved)))
             os.replace(built, pgdata)
         finally:
             # The owner file goes only with its folder, so a folder not fully removed is still
@@ -426,14 +457,16 @@ def _ensure_app_database(host: str, port: int | None) -> None:
 # ── public lifecycle ──────────────────────────────────────────────────────────
 
 
-def ensure_cluster(config_dir: Path, *, own: bool = False) -> str:
+def ensure_cluster(config_dir: Path, *, own: bool = False,
+                   tell: Callable[[str], None] = _log.warning) -> str:
     """Boot the embedded cluster (initdb on first run, start if stopped) and
     ensure the app database exists. Returns an asyncpg connection URI.
 
     Idempotent: safe to call from every DB-touching CLI command. Postgres itself
     recovers stale postmaster.pid files from crashed processes on start. `own`
     stops the cluster at exit even when it was already running, so the server
-    process takes over one left behind by a server that crashed.
+    process takes over one left behind by a server that crashed. `tell` is given what the user
+    must know about the setup (where an unrecognised data folder was moved).
     """
     config_dir = Path(config_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -444,7 +477,7 @@ def ensure_cluster(config_dir: Path, *, own: bool = False) -> str:
     pgdata = pgdata_dir(config_dir)
 
     if not _holds_cluster(pgdata):
-        _build_cluster(config_dir, pgdata)
+        _build_cluster(config_dir, pgdata, tell)
     host, port = _start(pgdata)
     if own:
         _own(pgdata)
@@ -478,13 +511,19 @@ def wipe(config_dir: Path) -> None:
     pgdata = pgdata_dir(config_dir)
     if not pgdata.exists():
         return
+    _stop_postmaster(config_dir, pgdata)
+    if pgdata.exists():
+        shutil.rmtree(pgdata, ignore_errors=True)
+
+
+def _stop_postmaster(config_dir: Path, pgdata: Path) -> None:
+    """Stop whatever postmaster runs in `pgdata` (best-effort), so the folder can be moved or removed."""
     try:
         stop_cluster(config_dir)
     except Exception:
         pass
     if pgdata.exists():
         _force_stop_postmaster(pgdata)
-        shutil.rmtree(pgdata, ignore_errors=True)
 
 
 def _force_stop_postmaster(pgdata: Path) -> None:

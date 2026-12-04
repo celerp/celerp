@@ -4,7 +4,7 @@
 // On macOS and Linux the bundled database is set up the same way as on Windows:
 // initdb runs into a setup folder that is moved into place only once it finished,
 // so a first setup cut off at any step is set up again on the next start, and
-// one an older release cut off in the data folder itself is replaced.
+// one an older release cut off in the data folder itself is moved aside whole and replaced.
 
 "use strict";
 
@@ -43,12 +43,23 @@ test.each(["linux", "darwin"])("a first setup an older release cut off in the da
     // What initdb run in place leaves when it is killed once PG_VERSION exists.
     fs.mkdirSync(path.join(dataDir, "base", "1"), { recursive: true });
     fs.writeFileSync(path.join(dataDir, "PG_VERSION"), "17\n");
+    fs.writeFileSync(path.join(dataDir, "base", "1", "16385"), "rows of value");
     const seen = [];
-    const loaded = loadAppMain({ app: { getPath: () => userData }, platform });
+    const shown = [];
+    const loaded = loadAppMain({ app: { getPath: () => userData, getLocale: () => "en-US" }, platform,
+      dialog: { showMessageBox: async (options) => { shown.push(options); return { response: 0 }; } } });
     loaded.setEmbeddedPostgres(fakeEmbeddedPostgres(seen));
     await loaded.startPostgres(5999);
     expect(seen).toEqual([["initialise", `${dataDir}.init`], ["start", dataDir, true]]);
-    expect(fs.readdirSync(path.dirname(dataDir)).filter((n) => n.startsWith("postgres"))).toEqual(["postgres"]);
+    expect(fs.readdirSync(path.dirname(dataDir)).filter((n) => n.startsWith("postgres")).sort())
+      .toEqual(["postgres", "postgres.quarantine"]);
+    // Nothing is deleted: the folder the older release left is kept whole, and the user is told where.
+    const [stamp] = fs.readdirSync(`${dataDir}.quarantine`);
+    const moved = path.join(`${dataDir}.quarantine`, stamp);
+    expect(fs.readFileSync(path.join(moved, "base", "1", "16385"), "utf8")).toBe("rows of value");
+    expect(shown).toHaveLength(1);
+    expect(shown[0].message).toContain(moved);
+    expect(shown[0].message).toContain(dataDir);
   });
 
 test("a database folder that cannot be read is named in the start-failure dialog with what to check",

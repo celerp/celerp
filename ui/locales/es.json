@@ -3457,6 +3457,7 @@
   "error.database_folder_unreadable": "Celerp no puede leer su carpeta de base de datos {folder}. Compruebe que su cuenta de usuario puede abrir esta carpeta y que el disco en el que está se encuentra conectado y funciona, y vuelva a iniciar Celerp. No se ha modificado nada en la carpeta.",
   "error.database_setup_busy": "Otro inicio de Celerp está configurando la base de datos en {folder}. Espere a que termine y luego inicie Celerp de nuevo.",
   "error.database_folder_not_a_cluster": "La carpeta de la base de datos {folder} contiene archivos pero ninguna base de datos. Mueva esa carpeta a otro lugar (consérvela si puede contener datos) y luego inicie Celerp de nuevo.",
+  "notice.database_folder_moved": "Celerp encontró en la carpeta de la base de datos {folder} archivos que no pudo identificar y los movió a {moved}. No se eliminó nada. Se creó una base de datos nueva y vacía. Conserve la carpeta movida si puede contener datos.",
   "error.database_setup_folder_foreign": "Celerp encontró {folder}, que no creó. Muévalo a otro lugar (consérvelo si puede contener datos) y luego inicie Celerp de nuevo.",
   "error.recovery_incomplete": "La recuperación del sistema no terminó, así que Celerp no estará disponible hasta que termine. Reinicie Celerp para volver a intentar la recuperación.",
   "error.api_not_found": "Celerp no encontró esta página. Revise la dirección, o vuelva atrás y use el menú.",
