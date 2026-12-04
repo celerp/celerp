@@ -738,21 +738,28 @@ class _Fetch:
         if self.snapshot:
             await self.read_snapshot()
             return
+        phase = self.progress.get("phase") or ("survey" if await self.by_number() else "attach")
         kind_index, page = int(self.progress.get("kind", 0)), int(self.progress.get("page", 1))
-        while kind_index < len(KINDS):
-            kind = KINDS[kind_index]
-            rows = collection(kind, await self.read(f"/xero-attachments/{self.cloud_id}/api/{kind}",
-                                                    {"page": page}, records=kind))
-            if not rows:
-                kind_index, page = kind_index + 1, 1
+        while kind_index < len(KINDS) or phase == "survey":
+            if kind_index == len(KINDS):
+                phase, kind_index, page = "attach", 0, 1
             else:
-                counts = await self.page(kind, rows)
-                page += 1
-                self.progress = {**self.progress,
-                                 "attached": self.progress.get("attached", 0) + counts["attached"],
-                                 "total": self.progress.get("total", 0) + counts["total"],
-                                 "unmatched": self.progress.get("unmatched", []) + counts["unmatched"]}
-            self.progress.update(kind=kind_index, page=page)
+                kind = KINDS[kind_index]
+                rows = collection(kind, await self.read(f"/xero-attachments/{self.cloud_id}/api/{kind}",
+                                                        {"page": page}, records=kind))
+                if not rows:
+                    kind_index, page = kind_index + 1, 1
+                elif phase == "survey":
+                    await self.survey(kind, rows)
+                    page += 1
+                else:
+                    counts = await self.page(kind, rows)
+                    page += 1
+                    self.progress = {**self.progress,
+                                     "attached": self.progress.get("attached", 0) + counts["attached"],
+                                     "total": self.progress.get("total", 0) + counts["total"],
+                                     "unmatched": self.progress.get("unmatched", []) + counts["unmatched"]}
+            self.progress.update(phase=phase, kind=kind_index, page=page)
             if not await self.save(progress=self.progress, next_attempt_at=None):
                 return
         await self.finished()
@@ -928,12 +935,47 @@ class _Fetch:
                                                 "reason": problem})
         return counts
 
+    def _keyed_by_id(self):
+        """One document of this run keyed by a typed Xero id (document_key): a snapshot import."""
+        return select(MigrationEntityMap.id).where(
+            MigrationEntityMap.migration_run_id == self.run_id,
+            MigrationEntityMap.target_entity_type.in_(tuple(FILE_ATTACHED_EVENTS)),
+            or_(*(MigrationEntityMap.source_external_id.startswith(f"{k}:", autoescape=True) for k in KINDS))).limit(1)
+
+    async def by_number(self) -> bool:
+        """Whether this run was imported from an export set, which kept no Xero id."""
+        async with _maker()() as s:
+            return await s.scalar(self._keyed_by_id()) is None
+
+    async def survey(self, kind: str, rows: list[dict]) -> None:
+        """Record which Xero document with files each imported document is found by, before
+        any file is attached: an imported document two Xero documents find belongs to neither,
+        whatever order Xero lists them in. A page read again records the same claims."""
+        claims = self.progress.setdefault("claims", {})
+        for doc in rows:
+            if not isinstance(doc, dict) or not doc.get("HasAttachments", True):
+                continue
+            found = await self.resolve(kind, doc)
+            if isinstance(found, tuple):
+                typed = document_key(kind, _document_id(kind, doc))
+                claims[found[1]] = typed if claims.get(found[1], typed) == typed else ""
+
     async def target(self, kind: str, doc: dict) -> tuple[str, str] | str:
-        """The imported document Xero's *doc* is, or why it has none. A snapshot import keyed
-        each document by its typed Xero id (document_key), so only that key finds it. An import
-        from an export set kept no Xero id: its documents are found by number (document_keys)
-        only where the number finds exactly one imported document no other Xero document has
-        files attached to."""
+        """The imported document Xero's *doc* is, or why it has none: as resolve finds it, and
+        for a run imported from an export set only where the survey found no other Xero
+        document with files that finds it too."""
+        found = await self.resolve(kind, doc)
+        typed = document_key(kind, _document_id(kind, doc))
+        if isinstance(found, tuple) and self.progress.get("claims", {}).get(found[1], typed) != typed:
+            return t("migration.xero_att_ambiguous")
+        return found
+
+    async def resolve(self, kind: str, doc: dict) -> tuple[str, str] | str:
+        """The imported document Xero's *doc* is found by, or why it has none. A snapshot import
+        keyed each document by its typed Xero id (document_key), so only that key finds it. An
+        import from an export set kept no Xero id: its documents are found by number
+        (document_keys) only where the number finds exactly one imported document no other Xero
+        document has files attached to."""
         typed = document_key(kind, _document_id(kind, doc))
         legacy = document_keys(kind, doc)
         async with _maker()() as s:
@@ -946,11 +988,7 @@ class _Fetch:
             by_key = {k: (entity_type, str(entity_id)) for k, entity_type, entity_id in found}
             if typed in by_key:
                 return by_key[typed]
-            snapshot = await s.scalar(select(MigrationEntityMap.id).where(
-                MigrationEntityMap.migration_run_id == self.run_id,
-                MigrationEntityMap.target_entity_type.in_(tuple(FILE_ATTACHED_EVENTS)),
-                or_(*(MigrationEntityMap.source_external_id.startswith(f"{k}:", autoescape=True) for k in KINDS))).limit(1))
-            if snapshot is not None:
+            if await s.scalar(self._keyed_by_id()) is not None:
                 return t("migration.xero_att_not_imported_doc")
             targets = {by_key[k] for k in legacy if k in by_key}
             if not legacy or len(targets) > 1:

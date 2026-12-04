@@ -657,23 +657,33 @@ async def _as_export_set_run(engine, run, keys: dict[str, str]) -> None:
         await s.commit()
 
 
+@pytest.mark.parametrize("copy_first", [False, True], ids=["copy-listed-second", "copy-listed-first"])
 async def test_an_export_set_run_matches_by_number_only_where_it_finds_exactly_one_document(
-        real_engine, real_client, relay, monkeypatch, tmp_path):
+        real_engine, real_client, relay, monkeypatch, tmp_path, copy_first):
     """A run imported from an export set before snapshots kept no Xero id. Its documents are
     found by side, number and contact only where those find exactly one imported document that
-    no other Xero document has files on; anything else is refused with why, never guessed."""
+    no other Xero document has files on; anything else is refused with why, never guessed.
+    Which Xero document is listed first decides nothing: two Xero bills that find the same
+    imported bill both go to review, in either order, while a bill only one finds is attached."""
     run, headers = await _imported(real_engine, monkeypatch, tmp_path)
-    invoice, bill, note = _first("Sales invoice"), _first("Bill"), _first("Sales credit note")
+    invoice, note = _first("Sales invoice"), _first("Sales credit note")
+    bill, lone = [d for d in build.simulate().documents if d.kind == "Bill"][:2]
     # The note was keyed by the invoice's number for another contact: that number finds two documents.
     await _as_export_set_run(real_engine, run, {invoice.number: f"S:{invoice.number}|{invoice.contact}",
                                                 note.number: f"S:{invoice.number}",
-                                                bill.number: f"P:{bill.number}"})
+                                                bill.number: f"P:{bill.number}",
+                                                lone.number: f"P:{lone.number}"})
     relay.document("Invoices", invoice.number, "ACCREC", invoice.contact, ("receipt.pdf", "application/pdf", PDF),
                    **_in_xero(invoice))
-    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("bill.pdf", "application/pdf", PDF),
-                   **_in_xero(bill))
-    relay.document("Invoices", bill.number, "ACCPAY", bill.contact, ("other-bill.pdf", "application/pdf", PDF),
-                   doc_id=str(uuid.uuid4()), **_in_xero(bill))
+    bills = [lambda: relay.document("Invoices", bill.number, "ACCPAY", bill.contact,
+                                    ("bill.pdf", "application/pdf", PDF), **_in_xero(bill)),
+             lambda: relay.document("Invoices", bill.number, "ACCPAY", bill.contact,
+                                    ("other-bill.pdf", "application/pdf", PDF), doc_id=str(uuid.uuid4()),
+                                    **_in_xero(bill))]
+    for add in reversed(bills) if copy_first else bills:
+        add()
+    relay.document("Invoices", lone.number, "ACCPAY", lone.contact, ("lone.pdf", "application/pdf", PDF),
+                   **_in_xero(lone))
     relay.document("Invoices", "", "ACCPAY", bill.contact, ("loose.pdf", "application/pdf", PDF),
                    doc_id=str(uuid.uuid4()), **_in_xero(bill))
 
@@ -682,14 +692,19 @@ async def test_an_export_set_run_matches_by_number_only_where_it_finds_exactly_o
     assert (done["attached"], done["total"]) == (1, 1)
     ambiguous = t("migration.xero_att_ambiguous")
     assert sorted((row["document"], row["reason"]) for row in done["unmatched"]) == sorted(
-        [(invoice.number, ambiguous), (bill.number, ambiguous), ("", ambiguous)])
+        [(invoice.number, ambiguous), (bill.number, ambiguous), (bill.number, ambiguous), ("", ambiguous)])
     from celerp.models.migration import MigrationEntityMap
     from celerp.models.projections import Projection
-    async with maker(real_engine)() as s:
-        entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
-            MigrationEntityMap.migration_run_id == run.id, MigrationEntityMap.source_external_id == f"P:{bill.number}"))
-        projection = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
-    assert [f["filename"] for f in projection.state.get("files") or []] == ["bill.pdf"]
+
+    async def files(number: str) -> list[str]:
+        async with maker(real_engine)() as s:
+            entity_id = await s.scalar(select(MigrationEntityMap.target_entity_id).where(
+                MigrationEntityMap.migration_run_id == run.id,
+                MigrationEntityMap.source_external_id == f"P:{number}"))
+            projection = await s.get(Projection, {"company_id": run.company_id, "entity_id": entity_id})
+        return [f["filename"] for f in projection.state.get("files") or []]
+    assert await files(bill.number) == []
+    assert await files(lone.number) == ["lone.pdf"]
 
 
 async def test_once_files_are_attached_a_fetch_from_another_organisation_is_refused(
