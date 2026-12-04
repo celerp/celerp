@@ -59,12 +59,13 @@ def _sectors(raw: bytes, size: int = SECTOR) -> int:
     return -(-len(raw) // size)
 
 
-def backup(company: bytes, header: bytes = ZLIB + b"Compression_Level=6;") -> bytes:
+def backup(company: bytes, header: bytes = ZLIB + b"Compression_Level=6;", mini_size: int = 0) -> bytes:
     """`company` packed into a QuickBooks backup. Sectors, in order: the allocation table, the
-    directory, the mini stream, the mini table, then the packed company file."""
+    directory, the mini stream (padded to `mini_size` bytes when given), the mini table, then the
+    packed company file."""
     packed = zlib.compress(company, 6)
     assert len(header) < CUTOFF <= len(packed)
-    mini = header.ljust(_sectors(header, MINI) * MINI, b"\0")
+    mini = header.ljust(max(_sectors(header, MINI) * MINI, mini_size), b"\0")
     minifat = struct.pack(f"<{_sectors(header, MINI)}I", *range(1, _sectors(header, MINI)), END)
     parts = [4 * 128, mini, minifat, packed]  # directory: root, header, company, one unused entry
     body = sum(_sectors(p) if isinstance(p, bytes) else p // SECTOR for p in parts)

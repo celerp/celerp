@@ -11,7 +11,9 @@ sectors); the table gives each sector's next sector, so every stream is a chain.
 than the header's cutoff live in the mini stream, cut into 64-byte sectors chained by the mini
 table. Every sector number, chain and size is checked against the file, and every sector is read
 at most once, so a damaged or made-up file is refused, never read past its end or walked in a
-loop, and never held in memory beyond its own size."""
+loop. What the read keeps beside the file (its tables, which part holds each sector, the
+directory, the mini stream) is charged to the read's one Holding before it is kept, so a file
+whose tables claim a mini stream as large as itself is refused at the budget, not held twice."""
 
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from celerp.importers.adapters.base import ScanError
-from celerp.importers.tabular import MAX_UNPACKED, member_limit
+from celerp.importers.tabular import MAX_UNPACKED, Holding, member_limit
 from ui.i18n import t
 
 SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
@@ -50,40 +52,56 @@ def _u32s(raw: bytes) -> array:
 class _Compound:
     """The streams of one compound file, by name. Every physical sector serves at most one part of
     the file (a DIFAT or allocation-table sector, the directory, the mini stream, the mini table or
-    one stream) and is read once, so what is held in memory never exceeds the file's own size,
-    whatever its tables claim; a sector claimed twice is damage."""
+    one stream) and is read once, so what is held beside the file never exceeds the file's own
+    size, whatever its tables claim; a sector claimed twice is damage. Everything kept is charged
+    to `holding` first."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, holding: Holding) -> None:
         if len(data) < HEAD or data[:8] != SIGNATURE:
             raise ScanError(t("migration.err_qbb_not_backup"))
         shift, mini_shift = struct.unpack_from("<HH", data, 0x1E)
         nfat, dir0, cutoff, mini0, nmini, difat, ndifat = struct.unpack_from("<I I 4x I I I I I", data, 0x2C)
         if shift not in (9, 12) or mini_shift != 6:
             raise _damaged()
-        self._data, self._size, self._cutoff = data, 1 << shift, cutoff
+        self._data, self._size, self._cutoff, self._holding = data, 1 << shift, cutoff, holding
         self._count = len(data) // self._size - 1
         if nfat > self._count or ndifat > self._count:
             raise _damaged()
+        holding.hold(4 * self._count)
         self._owner = array("I", bytes(4 * self._count))  # 0: unclaimed, else the part that holds it
         self._parts: dict[str, int] = {}
         where = _u32s(data[0x4C:HEAD])
         for _ in range(ndifat):
-            where.extend(_u32s(self._claim(difat, "difat")))
+            where.extend(self._numbers(self._claim(difat, "difat")))
             difat = where.pop()
         if len(where) < nfat:
             raise _damaged()
         self._fat = array("I")
         for s in where[:nfat]:
-            self._fat.extend(_u32s(self._claim(s, "fat")))
+            self._fat.extend(self._numbers(self._claim(s, "fat")))
         del self._fat[self._count:]  # entries past the file's last sector name nothing it holds
         self._entries = self._directory(self._chain("directory", dir0))
         root = self._entries.get(None)
         self._mini = self._chain("mini", *root) if root else b""
+        holding.hold(4 * (len(self._mini) // 64))
         self._mini_owner = array("I", bytes(4 * (len(self._mini) // 64)))
         minifat = self._chain("minifat", mini0) if nmini else b""
         if len(minifat) < nmini * self._size:
             raise _damaged()
-        self._minifat = _u32s(minifat[:4 * len(self._mini_owner)])
+        self._minifat = self._numbers(minifat[:4 * len(self._mini_owner)])
+
+    def _numbers(self, raw: bytes) -> array:
+        """_u32s of `raw`, charged before it is kept."""
+        self._holding.hold(len(raw))
+        return _u32s(raw)
+
+    def _whole(self, pieces: Iterator[bytes]) -> bytearray:
+        """`pieces` joined, each charged before it is kept."""
+        out = bytearray()
+        for piece in pieces:
+            self._holding.hold(len(piece))
+            out += piece
+        return out
 
     def _claim(self, n: int, part: str, owner: array | None = None, read=None) -> bytes:
         """Sector `n` read for `part`; a sector outside the file or already claimed is damage."""
@@ -120,10 +138,7 @@ class _Compound:
 
     def _chain(self, part: str, start: int, size: int | None = None, mini: bool = False) -> bytearray:
         """The chain of `part` from `start` (_pieces), whole."""
-        out = bytearray()
-        for piece in self._pieces(part, start, size, mini):
-            out += piece
-        return out
+        return self._whole(self._pieces(part, start, size, mini))
 
     def _directory(self, raw: bytes) -> dict[str | None, tuple[int, int]]:
         """Each stream's first sector and size by name; the root entry (the mini stream) under None."""
@@ -151,23 +166,22 @@ class _Compound:
 
     def read(self, name: str) -> bytearray:
         """The stream `name`, whole."""
-        out = bytearray()
-        for piece in self.stream(name)[1]:
-            out += piece
-        return out
+        return self._whole(self.stream(name)[1])
 
 
-def unpack(backup: Path, out: Path) -> None:
+def unpack(backup: Path, out: Path, holding: Holding) -> None:
     """Write the company file inside the QuickBooks backup `backup` to `out`. Refuses a file that
     is not a compound file, a damaged one, one packed other than by zlib (with how to get a file
     Celerp reads), and, naming the limit, a company file that unpacks past the shared member_limit of
-    its packed size or past MAX_UNPACKED."""
-    box = _Compound(backup.read_bytes())
+    its packed size or past MAX_UNPACKED. `holding` is the read's one Holding, already charged the
+    backup itself; what the read keeps beside it, one inflated piece included, is charged to it."""
+    box = _Compound(backup.read_bytes(), holding)
     if ZLIB not in box.read(HEADER):
         raise ScanError(t("migration.qbd_restore_backup"))
     # The packed company file is inflated sector by sector as its chain is walked, CHUNK bytes out
     # at a time, so the read holds the backup, its tables and one piece: never a second copy.
     packed, pieces = box.stream(COMPANY)
+    holding.hold(CHUNK)
     inflate, limit, written = zlib.decompressobj(), min(member_limit(packed), MAX_UNPACKED), 0
     try:
         with out.open("wb") as f:

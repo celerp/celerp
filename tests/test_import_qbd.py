@@ -224,7 +224,7 @@ def test_a_backup_is_charged_with_its_company_file_before_it_is_unpacked(tmp_pat
     _serve(monkeypatch)
     unpacked: list[pathlib.Path] = []
     unpack = qbb.unpack
-    monkeypatch.setattr(qbb, "unpack", lambda backup, out: (unpacked.append(out), unpack(backup, out))[1])
+    monkeypatch.setattr(qbb, "unpack", lambda backup, out, holding: (unpacked.append(out), unpack(backup, out, holding))[1])
     monkeypatch.setattr(tabular, "MAX_HELD", len(SYNTHETIC_QBB) - 1)
     with pytest.raises(ScanError) as refused:
         _read(tmp_path, QBB, SYNTHETIC_QBB)
@@ -274,12 +274,17 @@ COMPANY_STREAM = "file_COMPANY_FILE".encode("utf-16-le")
 HEADER_STREAM = "Compression_Header".encode("utf-16-le")
 
 
+def _holding() -> tabular.Holding:
+    """A read's Holding as read_qbd makes it, before the backup is charged."""
+    return tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
+
+
 def _unpack(tmp_path, data: bytes | None = None) -> bytes:
     from celerp.importers.adapters.qbd import qbb
 
     source, out = tmp_path / "Company.QBB", tmp_path / "Company.QBW"
     source.write_bytes(SYNTHETIC_QBB if data is None else data)
-    qbb.unpack(source, out)
+    qbb.unpack(source, out, _holding())
     return out.read_bytes()
 
 
@@ -420,7 +425,7 @@ def test_qbb_stream_longer_than_its_chain_refused():
     at = SYNTHETIC_QBB.index(COMPANY_STREAM) + 120
     size = struct.unpack_from("<I", SYNTHETIC_QBB, at)[0]
     with pytest.raises(ScanError) as refused:
-        qbb._Compound(_with(SYNTHETIC_QBB, at, "<I", size + 2 * SECTOR)).read(qbb.COMPANY)
+        qbb._Compound(_with(SYNTHETIC_QBB, at, "<I", size + 2 * SECTOR), _holding()).read(qbb.COMPANY)
     assert str(refused.value) == t("migration.err_qbb_damaged")
 
 
@@ -452,7 +457,7 @@ def test_qbb_memory_bounded_by_file_size(damage):
 
     def read_once():
         try:
-            return qbb._Compound(data).read(qbb.COMPANY), None
+            return qbb._Compound(data, _holding()).read(qbb.COMPANY), None
         except ScanError as error:
             return None, str(error)
 
@@ -486,14 +491,37 @@ def test_qbb_unpack_holds_the_backup_and_one_piece(tmp_path):
     data = backup(os.urandom(6 << 20))  # packs no smaller, so the packed stream is the backup's size
     source, out = tmp_path / "Company.QBB", tmp_path / "Company.QBW"
     source.write_bytes(data)
-    qbb.unpack(source, out)  # warm-up outside the measured window
+    qbb.unpack(source, out, _holding())  # warm-up outside the measured window
     tracemalloc.start()
     try:
-        qbb.unpack(source, out)
+        qbb.unpack(source, out, _holding())
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
     assert peak <= len(data) + len(data) // 32 + qbb.CHUNK + BOOKKEEPING
+
+
+def test_qbb_unpack_charges_what_it_keeps_beside_the_backup(tmp_path, monkeypatch):
+    """What the unpacking keeps beside the backup is charged to the read's Holding: a backup whose
+    tables claim a mini stream as large as the backup is refused at a budget that a sound backup
+    of the same size unpacks within, never held twice over."""
+    from celerp.importers.adapters.qbd import qbb
+
+    sound = backup(company_file(2048))
+    swollen = backup(company_file(4), mini_size=len(sound))
+    monkeypatch.setattr(tabular, "MAX_HELD", len(swollen) + len(swollen) // 2 + qbb.CHUNK)
+    assert len(sound) <= len(swollen)
+    (tmp_path / "Company.QBB").write_bytes(sound)
+    holding = _holding()
+    holding.hold(len(sound))
+    qbb.unpack(tmp_path / "Company.QBB", tmp_path / "Company.QBW", holding)
+    assert (tmp_path / "Company.QBW").read_bytes() == company_file(2048)
+    (tmp_path / "Company.QBB").write_bytes(swollen)
+    holding = _holding()
+    holding.hold(len(swollen))
+    with pytest.raises(ScanError) as refused:
+        qbb.unpack(tmp_path / "Company.QBB", tmp_path / "Company.QBW", holding)
+    assert str(refused.value) == t("migration.err_file_too_large")
 
 
 @pytest.mark.parametrize("ratio_bound", [True, False], ids=["past-ratio", "past-disk-cap"])
@@ -504,7 +532,7 @@ def test_qbb_unpack_past_limit_refused_naming_it(tmp_path, monkeypatch, ratio_bo
 
     size = len(SYNTHETIC_QBW)
     if ratio_bound:
-        packed = len(qbb._Compound(SYNTHETIC_QBB).read(qbb.COMPANY))
+        packed = len(qbb._Compound(SYNTHETIC_QBB, _holding()).read(qbb.COMPANY))
         monkeypatch.setattr(tabular, "RATIO_FLOOR", 0)
         monkeypatch.setattr(tabular, "MAX_RATIO", ratio := (size - 1) // packed)
         limit = ratio * packed
