@@ -1779,12 +1779,17 @@ class TestContactTaxNumbers:
     async def test_refused_read_answers_in_the_section_and_an_expired_session_signs_in(self, ui_client, status, detail):
         from ui.api_client import APIError
         ui_client.cookies.update(_authed())
-        with patch("ui.api_client.get_contact", new=AsyncMock(side_effect=APIError(status, detail))):
-            r = await ui_client.get("/contacts/ct:7/tax-ids/_section")
-        if status == 401:
-            assert r.status_code == 302 and r.headers["location"].startswith("/login"), (r.status_code, r.text)
-        else:
-            assert r.status_code == 200 and detail in r.text and "cell-error" in r.text, r.text
+        cells = (("GET", "/contacts/ct:7/tax-ids/_section"), ("GET", "/contacts/ct:7/tax-ids/0/number/edit"),
+                 ("GET", "/contacts/ct:7/tax-ids/0/number/display"), ("PATCH", "/contacts/ct:7/tax-ids/0/number"),
+                 ("POST", "/contacts/ct:7/tax-ids/0/remove"))
+        for method, url in cells if status == 404 else cells[:1]:
+            with patch("ui.api_client.get_contact", new=AsyncMock(side_effect=APIError(status, detail))), \
+                    patch("ui.api_client.patch_contact", new=AsyncMock(side_effect=AssertionError("saved"))):
+                r = await ui_client.request(method, url, data={"value": "123", "fingerprint": "fp"})
+            if status == 401:
+                assert r.status_code == 302 and r.headers["location"].startswith("/login"), (r.status_code, r.text)
+            else:
+                assert r.status_code == 200 and detail in r.text and "cell-error" in r.text, (url, r.text)
 
     def test_contact_cells_without_a_session_answer_signed_out_in_place(self):
         """Mounted where no sign-in guard runs first, the address form and tax number cells answer
