@@ -36407,5 +36407,16 @@
     "tests/test_return_scenarios.py::test_row16_consigned_goods_go_back_on_consignment_and_a_unit_past_the_sale_is_company_stock": 1.14222582266666,
     "tests/test_ui.py::TestItemActionRouteCompleteness::test_a_price_that_is_no_storable_number_is_refused_in_words[1e3-is not a number]": 0.013356691924855113,
     "tests/test_ui.py::TestItemActionRouteCompleteness::test_a_price_that_is_no_storable_number_is_refused_in_words[99999999999999999999-99999999999999999999 can't be stored]": 0.013713558902963996,
-    "tests/test_ui.py::TestItemActionRouteCompleteness::test_a_price_that_is_no_storable_number_is_refused_in_words[abc-is not a number]": 0.014403808861970901
+    "tests/test_ui.py::TestItemActionRouteCompleteness::test_a_price_that_is_no_storable_number_is_refused_in_words[abc-is not a number]": 0.014403808861970901,
+    "tests/test_return_scenarios.py::test_an_undo_after_upgrade_takes_back_a_receipt_a_release_recorded": 1.44,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[12_50]": 0.07,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[abc]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[nan]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[1_0.5]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[1e3]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[NaN]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[1e20]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[inf]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[1,5]": 0.005,
+    "tests/test_create_door_refusals.py::test_contact_default_credit_limit_that_is_no_number_is_refused_naming_it[\uff15]": 0.005
 }
