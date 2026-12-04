@@ -176,6 +176,10 @@ async def test_obligation_and_branch_added_and_edited_on_the_page(client, sessio
     assert moved.status_code == 200 and "POS-2" in moved.text, moved.text
     [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
     assert branch["pos"] == "POS-2"
+    closed = await ui(auth, "PATCH", f"/settings/tax-compliance/branches/{branch['branch_id']}/to", data={"value": "2031-06-30"})
+    assert closed.status_code == 200 and "2031-06-30" in closed.text, closed.text
+    [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    assert branch["permit"] == {"reference": "PTU-0001", "scope": "invoices", "from": FROM, "to": "2031-06-30"}
 
     base, row = "/settings/tax-compliance", f"/settings/tax-compliance/branches/{branch['branch_id']}"
     editors = {path: (await ui(auth, "GET", path + "/edit")).text
