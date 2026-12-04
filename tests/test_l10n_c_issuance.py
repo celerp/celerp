@@ -579,6 +579,8 @@ async def test_operations_list_and_chain(client, session, zz_modules, data_dir, 
     await session.commit()
     assert await operations.chain_breaks(session, auth["company_id"]) == [
         {"series": planted.series, "seq": 2, "operation_id": rows[0]["operation_id"]}]
+    broken = await ui(auth, "GET", "/settings/tax-compliance/operations")
+    assert f"The record chain is broken at {planted.series} #2." in broken.text, broken.text
 
 
 # -- Governed void -------------------------------------------------------------------------------------
