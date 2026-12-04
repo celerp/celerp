@@ -192,3 +192,9 @@ async def test_address_added_and_changed_on_the_contact_page(client, session):
     assert r.status_code == 200 and "Madrid" in r.text, r.text
     [stored] = (await contact_state(client, auth, cid))["addresses"]
     assert (stored["subdivision"], stored["city"], stored["attn"]) == ("ES-MD", "Madrid", "Accounts")
+
+    # The add and edit forms offer the company country's regions; the edit form starts on the stored one.
+    new = await ui(auth, "GET", f"/contacts/{cid}/addresses/new?type=shipping")
+    assert new.status_code == 200 and 'name="subdivision"' in new.text and "ES-CN" in new.text, new.text
+    edit = await ui(auth, "GET", f"/contacts/{cid}/addresses/{stored['address_id']}/edit")
+    assert edit.status_code == 200 and 'name="subdivision"' in edit.text and 'value="ES-MD"' in edit.text, edit.text
