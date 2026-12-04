@@ -1,10 +1,10 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Which ledger entries belong to a record (a Document or a List).
+"""Which ledger entries belong to a record (a Document or a List), and which post on a lot.
 
 One rule, for every reader and writer: an entry belongs to the record its source keys name
-exactly, as written in its ledger metadata. An entry id is never split or prefix-matched to
+exactly, as written in its ledger metadata, and posts on the lot its metadata names (lot_names). An entry id is never split or prefix-matched to
 decide it: a number is free text, so one record's number can begin with another's.
 """
 from __future__ import annotations
@@ -23,6 +23,16 @@ SOURCE_KEYS = ("doc_id", "cn_id", "dn_id", "from_doc_id", "list_id")
 # before the last such marker, so a List whose own number holds ":cost:" keeps it. Nothing else
 # writes that shape: a correction now names its List exactly and keeps its scope in the entry id.
 _LEGACY_COST_SCOPE = re.compile(r"(?P<list_id>.+):cost:[0-9a-f]{24}:.+")
+
+
+# A lot's value postings (lot_origin.book_lot_value) name the lot as lot_id; a consigned lot a
+# customer returned, bought on a bill, as item_id under the bill's trigger. Those recorded by
+# releases before lot_id was written named the lot only in the entry id,
+# je:auto:{lot}:value-changed:{ledger id} or je:auto:{lot}:cost-restated:{restatement}; they are
+# read back by that whole shape (lot_names) rather than rewritten, as the ledger is append-only.
+LOT_VALUE_TRIGGERS = ("item.value-changed", "item.cost_restated")
+CONSIGNED_RETURN_BOUGHT = "doc.converted_to_bill"
+_LEGACY_LOT_VALUE = re.compile(r"je:auto:(?P<lot>.+):(?:value-changed:\d+|cost-restated:[^:]+)")
 
 
 def source_meta(entity_id: str, meta: dict) -> dict:
@@ -59,16 +69,48 @@ def linked_events(record_id: str, dialect_name: str):
     return or_(*named, legacy)
 
 
-async def record_entry_ids(session, company_id, record_id: str, trigger: str | None = None) -> list[str]:
+async def record_entry_ids(session, company_id, record_id: str, trigger: str | None = None,
+                           after: int = 0) -> list[str]:
     """The ids of the journal entries ``record_id`` posted (only those created under ``trigger``
-    when given), sorted."""
+    when given, and after ledger row ``after``), sorted."""
     from celerp.models.ledger import LedgerEntry
 
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id,
         LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.id > after,
         linked_events(record_id, session.get_bind().dialect.name),
     ))).all()
     return sorted({entity_id for entity_id, meta in rows
                    if (trigger is None or (meta or {}).get("trigger") == trigger)
                    and names_record(entity_id, meta or {}, record_id)})
+
+
+def lot_names(entity_id: str, meta: dict) -> str | None:
+    """The lot a ledger entry posts on, as its metadata names it: lot_id, a consigned return's
+    item_id, or for a value posting a release recorded without lot_id, its whole entry id shape."""
+    if meta.get("lot_id"):
+        return meta["lot_id"]
+    if meta.get("trigger") == CONSIGNED_RETURN_BOUGHT:
+        return meta.get("item_id")
+    if meta.get("trigger") in LOT_VALUE_TRIGGERS and (legacy := _LEGACY_LOT_VALUE.fullmatch(entity_id)):
+        return legacy["lot"]
+    return None
+
+
+async def lot_entry_ids(session, company_id, lot_ids, after: int = 0) -> list[str]:
+    """The ids of the journal entries created after ledger row ``after`` that post on any of
+    ``lot_ids`` (lot_names), sorted."""
+    from celerp.models.ledger import LedgerEntry
+
+    lots = set(lot_ids)
+    if not lots:
+        return []
+    trigger = LedgerEntry.metadata_["trigger"].as_string()
+    rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+        LedgerEntry.company_id == company_id,
+        LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.id > after,
+        trigger.in_((*LOT_VALUE_TRIGGERS, CONSIGNED_RETURN_BOUGHT)),
+    ))).all()
+    return sorted({entity_id for entity_id, meta in rows if lot_names(entity_id, meta or {}) in lots})

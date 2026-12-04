@@ -4222,7 +4222,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         from celerp.services.auto_je import entry_day
 
         await book_resulting_value(
-            session, company_id, user.id, parent_account, parent_booked, [child_eid],
+            session, company_id, user.id, parent_account, parent_booked, child_eid,
             je_id=f"je:auto:{child_eid}:cost-restated:transform", idem=f"transform-restate:{child_eid}",
             day=await entry_day(session, company_id),
             metadata={"trigger": "item.cost_restated", "item_id": child_eid, "transformed_from": entity_id})
@@ -4940,7 +4940,7 @@ async def merge_items(payload: MergeBody, company_id=Depends(get_current_company
     )
     if plan.reclass.destination:
         await book_resulting_value(
-            session, company_id, user.id, plan.reclass.destination, carried, [new_entity_id],
+            session, company_id, user.id, plan.reclass.destination, carried, new_entity_id,
             je_id=merge_residual_je_id(new_entity_id), idem=f"merge-residual:{new_entity_id}", day=day,
             metadata={"trigger": "item.merged", "item_id": new_entity_id, "source_ids": payload.source_entity_ids})
 

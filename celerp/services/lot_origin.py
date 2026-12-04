@@ -1466,15 +1466,16 @@ async def book_value_change(session: AsyncSession, entry: LedgerEntry, change: V
     if change.record:
         await _record(session, entry.company_id, entry.entity_id, change.code, "value changed", entry.actor_id)
     await book_lot_value(
-        session, entry.company_id, entry.actor_id, change.code, change.delta,
+        session, entry.company_id, entry.actor_id, change.code, change.delta, lot_id=entry.entity_id,
         je_id=f"je:auto:{entry.entity_id}:value-changed:{entry.id}", idem=f"lot-value:{entry.id}",
         day=change.day, metadata={"trigger": "item.value-changed", "event": entry.event_type})
 
 
 async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str, delta: Decimal, *,
-                         je_id: str, idem: str, day: str | None, metadata: dict) -> None:
-    """Book ``delta`` of value on inventory account ``code``: an increase against stock
-    gains, a decrease against stock shrinkage. The account the other side posts to is
+                         lot_id: str, je_id: str, idem: str, day: str | None, metadata: dict) -> None:
+    """Book ``delta`` of value of lot ``lot_id`` on inventory account ``code``: an increase against
+    stock gains, a decrease against stock shrinkage. The entry names the lot in its metadata
+    (lot_id), so what posted on a lot is read from it (ledger_sources.lot_entry_ids). The account the other side posts to is
     checked as any new entry's is (account_roles.resolve_many); a refusal rolls the
     caller back. With Accounting off, or a delta that rounds to nothing, nothing is booked."""
     from celerp.services.auto_je import _emit_auto_posted_je, _line, _lot_line
@@ -1498,24 +1499,25 @@ async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str,
         memo = "Stock value decreased"
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=actor_id, je_id=je_id, record_id=None,
-        idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines, metadata_=metadata, ts=day)
+        idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines,
+        metadata_={**metadata, "lot_id": lot_id}, ts=day)
 
 
 async def book_resulting_value(session: AsyncSession, company_id, actor_id, code: str, carried: Decimal,
-                               result_ids: list[str], *, je_id: str, idem: str, day: str | None,
+                               result_id: str, *, je_id: str, idem: str, day: str | None,
                                metadata: dict) -> None:
     """The conservation step of a physical change that replaces lots with others (a merge, a
     transform): ``carried`` is what inventory account ``code`` carried for the lots the change
-    took, and the lots it left, read back as persisted, record what it carries now (each to the
+    took, and the lot it left (``result_id``), read back as persisted, records what it carries now (each to the
     cent, booked_value). The difference (a restated cost, or the cents each lot is booked to
     not adding up) is booked on ``code`` by book_lot_value, so the account carries exactly
     the stock recorded on it."""
     rows = (await session.execute(
-        select(Projection).where(Projection.company_id == company_id, Projection.entity_id.in_(result_ids))
+        select(Projection).where(Projection.company_id == company_id, Projection.entity_id == result_id)
         .execution_options(populate_existing=True))).scalars().all()
     currency = books_currency(await current_settings(session, company_id))
     await book_lot_value(session, company_id, actor_id, code,
-                         money_total(booked_value(r, currency) for r in rows) - carried,
+                         money_total(booked_value(r, currency) for r in rows) - carried, lot_id=result_id,
                          je_id=je_id, idem=idem, day=day, metadata=metadata)
 
 

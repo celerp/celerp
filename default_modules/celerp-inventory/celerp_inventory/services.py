@@ -1027,7 +1027,7 @@ async def restate_item_cost(
             day = business_date_at(datetime.now(timezone.utc), ((company.settings if company else None) or {}).get("timezone"))
         for lot_id, account, change in ([] if self_booked(entry) else plan.sold):
             await book_lot_value(
-                session, company_id, actor_id, account, change,
+                session, company_id, actor_id, account, change, lot_id=lot_id,
                 je_id=f"je:auto:{lot_id}:cost-restated:{identity}", idem=f"cost-restate-value:{identity}:{lot_id}",
                 day=day, metadata={"trigger": "item.cost_restated", "item_id": entity_id, "restatement": identity})
         for lot_id, list_id, destination, origin, raw_delta in plan.writeoffs:
@@ -1042,7 +1042,7 @@ async def restate_item_cost(
             # the restored lot retains its corrected cost on its original account.
             if not self_booked(entry):
                 await book_lot_value(
-                    session, company_id, actor_id, origin, to_decimal(delta),
+                    session, company_id, actor_id, origin, to_decimal(delta), lot_id=lot_id,
                     je_id=f"je:auto:{lot_id}:cost-restated:{identity}",
                     idem=f"cost-restate-value:{identity}:{lot_id}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,
