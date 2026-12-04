@@ -175,20 +175,20 @@ async def test_subdivision_drives_component_rule(client, session):
 
 async def test_address_added_and_changed_on_the_contact_page(client, session):
     """An address added and then changed from the contact page keeps every field the form sends,
-    the subdivision included."""
+    the subdivision included, and the redrawn address book shows it."""
     auth = await zz_company(client, session, "zzES", "EUR")
     cid = await contact(client, auth, "Buyer ES", "customer")
     form = {"address_type": "billing", "line1": "1 Calle Mayor", "line2": "Piso 2", "city": "Las Palmas",
             "state": "Gran Canaria", "postal_code": "35001", "country": "ES", "subdivision": "ES-CN",
             "attn": "Accounts", "is_default": "on"}
     r = await ui(auth, "POST", f"/contacts/{cid}/addresses", data=form)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 200 and "1 Calle Mayor" in r.text, r.text
     [stored] = (await contact_state(client, auth, cid))["addresses"]
     assert {k: stored.get(k) for k in form if k != "is_default"} == {k: v for k, v in form.items() if k != "is_default"}
     assert stored["is_default"] is True
 
     r = await ui(auth, "PATCH", f"/contacts/{cid}/addresses/{stored['address_id']}",
                  data={**form, "subdivision": "ES-MD", "city": "Madrid"})
-    assert r.status_code == 200, r.text
+    assert r.status_code == 200 and "Madrid" in r.text, r.text
     [stored] = (await contact_state(client, auth, cid))["addresses"]
     assert (stored["subdivision"], stored["city"], stored["attn"]) == ("ES-MD", "Madrid", "Accounts")
