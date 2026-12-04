@@ -2800,6 +2800,7 @@ async def reset_company(
     from celerp.credentials import issue_token_pair
     from celerp.connectors.ownership import lock_connector_maintenance
     from celerp.services import company_reset, payments
+    from celerp.services.migration_xero_attachments import forget_scans
     from celerp.services.migrations import run_cleanup_task
 
     await lock_connector_maintenance(session)
@@ -2809,6 +2810,7 @@ async def reset_company(
     await locked_authority(session, ctx.company_id, ctx.user.id, ("manage_company_lifecycle",))
     company = await session.get(Company, ctx.company_id)
     closure = task_id = None
+    scans: list[str] = []
 
     async def next_session() -> dict | None:
         link = await first_usable_company_link(session, ctx.user.id, ctx.company_id)
@@ -2825,7 +2827,7 @@ async def reset_company(
             if exc.__cause__ is not None and not isinstance(exc.__cause__, HTTPException):
                 logger.error("Company reset failed: %s", type(exc.__cause__).__name__)
             raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
-        closure, task_id = done.closure, done.task_id
+        closure, task_id, scans = done.closure, done.task_id, done.scans
         await session.commit()
         result = done.issued or {"next": "start_company"}
     except BaseException:
@@ -2833,13 +2835,15 @@ async def reset_company(
         # Reopens the company's online payments, or closes them for good if the
         # deletion committed after all.
         await payments.settle_company_closure(closure)
-        # A commit that landed but reported failure leaves the cleanup task behind;
-        # one that did not land leaves none, and this finds nothing to do.
+        # A commit that landed but reported failure leaves the cleanup task behind and the
+        # reads ended; one that did not land leaves none, and the reads keep their scans.
+        await forget_scans(scans)
         if task_id is not None:
             session.expunge_all()
             await run_cleanup_task(session, task_id)
         raise
     await payments.settle_company_closure(closure)
+    await forget_scans(scans)
     session.expunge_all()
     await run_cleanup_task(session, task_id)
     return result

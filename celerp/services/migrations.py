@@ -1270,15 +1270,15 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
                 "They usually come from an installed module or a direct database change. Nothing was "
                 "deleted. Ask whoever installed that module or changed the database to remove those "
                 "records, then discard again.", table=table))
-    # Every Xero read the company started goes with it and its access at the relay is owed a
-    # close once the deletes commit, asked by the cleanup task after the commit and by the
-    # fetch loop until the relay confirms. The
+    # Every Xero read the company started ends with it: its access at the relay is owed a
+    # close in this transaction, asked by the cleanup task after the commit and by the fetch
+    # loop until the relay confirms, and the pages it stored are deleted after the commit. The
     # company is taken FOR UPDATE first, as its delete below would take it: a read being
     # started holds the company's key until it is written, so it is found here, and a later
     # start finds the company gone.
-    from celerp.services.migration_xero_attachments import delete_company_fetches, delete_login_fetches, owe_closes  # it imports this module
+    from celerp.services.migration_xero_attachments import end_company_reads, end_login_reads, forget_scans  # it imports this module
     await session.execute(select(Company.id).where(Company.id == company.id).with_for_update())
-    owed = await delete_company_fetches(session, company.id)
+    scans = await end_company_reads(session, company.id)
     run_ids = list((await session.scalars(
         select(MigrationRun.id).where(MigrationRun.company_id == company.id))).all())
     owner_id = run.created_by_user_id
@@ -1290,17 +1290,16 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     for table in [t for t in _DISCARD_ORDER if t in present]:
         await session.execute(text(f'DELETE FROM "{table}" WHERE company_id = :c'), {"c": str(company.id)})
     await session.execute(text("DELETE FROM companies WHERE id = :c"), {"c": str(company.id)})
-    await owe_closes(owed, session)
     redirect = "/"
     if bootstrap:
-        # A login removed takes its own Xero reads with it and their access at the relay is
-        # owed a close the same way; a login kept keeps them.
+        # A login removed ends its own Xero reads the same way; a login kept keeps them.
         kept = await session.begin_nested()
-        await owe_closes(await delete_login_fetches(session, owner_id), session)
+        login_scans = await end_login_reads(session, owner_id)
         gone = await session.execute(text(db_catalog.delete_users_left_without_a_company(
             db_catalog.own_keys(await db_catalog.read(session)))), {"members": [owner_id]})
         if gone.rowcount:
             await kept.commit()
+            scans += login_scans
             redirect = "/setup"
         else:
             await kept.rollback()
@@ -1313,6 +1312,7 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     await session.commit()
     task_id = task.id
     session.expunge_all()
+    await forget_scans(scans)
     await run_cleanup_task(session, task_id)
     return redirect
 

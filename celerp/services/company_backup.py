@@ -1890,6 +1890,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
     new_id = uuid.uuid4()
     stored = False
     closure = task_id = None
+    scans: list[str] = []
     await reconcile_landings()
     async with AsyncSession(bind=celerp.db.engine, expire_on_commit=False) as session:
         try:
@@ -2048,14 +2049,14 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             team = await _add_team(session, new_id, team_to_add) if team_to_add else 0
             if replacing is not None:
                 # Last, once its team has the new company, so no one is signed out by it.
-                closure, task_id = await _reset_replaced(session, target, replacing.typed_name, user.id,
-                                                         target_role)
+                closure, task_id, scans = await _reset_replaced(session, target, replacing.typed_name,
+                                                                user.id, target_role)
             await session.commit()
             if replacing is not None:
                 replacing.committed = True
         except BaseException as exc:
             await session.rollback()
-            await _settle_replaced(session, getattr(exc, "closure", None) or closure, task_id)
+            await _settle_replaced(session, getattr(exc, "closure", None) or closure, task_id, scans)
             if stored:
                 try:
                     await attachments.delete_company_files(str(new_id))
@@ -2064,7 +2065,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     logger.warning("Removing attachment files of a failed company restore failed", exc_info=True)
             raise
         try:
-            await _settle_replaced(session, closure, task_id)
+            await _settle_replaced(session, closure, task_id, scans)
             # The restore has committed: rewriting the load set's mirror never undoes it.
             await commit_with_load_set(session, activated=[])
             if stored:
@@ -2297,8 +2298,8 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
 
 async def _reset_replaced(session: AsyncSession, company: Company, typed_name: str, user_id, role: str):
     """Delete the replaced company in the restore's transaction, acting for it again as
-    the caller whose *role* _check_replacing judged; its payment closure and cleanup task,
-    for after the transaction ends."""
+    the caller whose *role* _check_replacing judged; its payment closure, cleanup task and
+    the scans of the Xero reads it ended, for after the transaction ends."""
     from celerp.services import company_reset
     act_for(session, company.id, user_id, role, LIFECYCLE)
     try:
@@ -2307,17 +2308,20 @@ async def _reset_replaced(session: AsyncSession, company: Company, typed_name: s
         refused = BackupError(exc.status, exc.detail, "not_replaced")
         refused.closure = exc.closure
         raise refused from exc
-    return done.closure, done.task_id
+    return done.closure, done.task_id, done.scans
 
 
-async def _settle_replaced(session: AsyncSession, closure, task_id) -> None:
+async def _settle_replaced(session: AsyncSession, closure, task_id, scans: list[str]) -> None:
     """Once the transaction ended: reopen or close the replaced company's online payments,
-    and delete its files when its deletion committed. Nothing for a plain restore."""
+    and delete its files and the pages of the Xero reads it ended when its deletion
+    committed. Nothing for a plain restore."""
     if closure is None and task_id is None:
         return
     from celerp.services import payments
+    from celerp.services.migration_xero_attachments import forget_scans
     from celerp.services.migrations import run_cleanup_task
     await payments.settle_company_closure(closure)
+    await forget_scans(scans)
     if task_id is not None:
         session.expunge_all()
         await run_cleanup_task(session, task_id)

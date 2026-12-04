@@ -687,8 +687,7 @@ def test_every_insert_into_a_fresh_parented_table_names_a_row_its_function_built
 # What a writer of a HELD_KEYED table does before it owes a key: holds the parent row (a
 # locking read, an UPDATE through the fetch's own guard, a DELETE returning the keys), or has
 # just been issued the key by the relay.
-_HOLDS = ("with_for_update(", "lock=True", "_locked_row(", "self._update(", "delete_company_fetches(",
-          "delete_login_fetches(", '_cloud("POST"')
+_HOLDS = ("with_for_update(", "lock=True", "_locked_row(", "self._update(", ".returning(", '_cloud("POST"')
 
 
 @pytest.mark.parametrize("table", sorted(lock_rank.HELD_KEYED))

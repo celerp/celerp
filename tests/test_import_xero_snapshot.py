@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -936,6 +937,133 @@ async def test_a_restore_replacing_the_company_ends_another_owners_open_read(
         await company_backup._reset_replaced(s, company, company.name, boss, "owner")
         await s.commit()
     assert await _row(real_engine, fetch_id) is None and await _closes_owed(real_engine) == [cloud_id]
+
+
+async def _reading_with_pages(engine, client, relay, headers) -> tuple[str, object]:
+    """A snapshot read fetching with pages stored, a Xero 500 keeping it waiting on the rest:
+    the read and its scan directory."""
+    from celerp.services import migration_scan_store as store
+    fetch_id = await _confirmed(client, relay, headers)
+    relay.status_for["Payments"] = 500
+    await _advance(fetch_id, datetime.now(timezone.utc))
+    scan = store._scans_root() / (await _row(engine, fetch_id)).scan_token
+    assert any(p.is_file() for p in scan.rglob("*"))
+    return fetch_id, scan
+
+
+async def _replace_by_restore(engine, co, boss) -> None:
+    """Delete company *co* as a restore over it does, holding the locks the restore holds, and
+    settle what it leaves once it committed."""
+    from celerp.connectors.ownership import lock_connector_maintenance
+    from celerp.models.company import Company
+    from celerp.services import company_backup
+    from celerp.services.company_lock import lock_company_for_deletion
+    async with maker(engine)() as s:
+        await lock_connector_maintenance(s)
+        assert await lock_company_for_deletion(s, co)
+        company = await s.get(Company, co)
+        closure, task_id, scans = await company_backup._reset_replaced(s, company, company.name, boss, "owner")
+        await s.commit()
+        await company_backup._settle_replaced(s, closure, task_id, scans)
+
+
+@pytest.mark.parametrize("ender", ["reset", "restore over the company"])
+async def test_ending_a_company_ends_its_reads_and_deletes_the_pages_they_stored(
+        real_engine, real_client, relay, data_dir, books, ender):
+    """Another owner is reading the books from Xero, some pages stored. Resetting the company,
+    or restoring a backup over it, ends the read as its Stop does: its access is closed at the
+    relay and the pages it stored are deleted, not left on disk for the reserved-scan purge."""
+    from celerp.services.migration_xero_attachments import forget_scans
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id, scan = await _reading_with_pages(real_engine, real_client, relay, await _second_owner(real_engine, co))
+    cloud_id = (await _row(real_engine, fetch_id)).cloud_id
+    await forget_scans([scan.name])
+    assert scan.exists(), "a read still open lost its pages"
+    if ender == "reset":
+        assert (await _reset(real_client, headers)).status_code == 200
+    else:
+        await _replace_by_restore(real_engine, co, boss)
+    assert await _row(real_engine, fetch_id) is None
+    assert relay.fetches[cloud_id]["status"] == "closed" and await _closes_owed(real_engine) == []
+    assert not scan.exists(), f"{ender} ended the read but left its pages on disk"
+
+
+async def test_a_reset_rolled_back_leaves_the_read_its_pages(real_engine, real_client, relay, data_dir, books):
+    """A reset whose transaction does not commit ends nothing: the read keeps fetching with
+    its pages, even when the scans it would have ended are forgotten after the rollback."""
+    from celerp.connectors.ownership import lock_connector_maintenance
+    from celerp.models.company import Company
+    from celerp.services import company_reset, payments
+    from celerp.services.company_lock import lock_company_for_deletion
+    from celerp.services.migration_xero_attachments import forget_scans
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id, scan = await _reading_with_pages(real_engine, real_client, relay, await _second_owner(real_engine, co))
+    async with maker(real_engine)() as s:
+        await lock_connector_maintenance(s)
+        assert await lock_company_for_deletion(s, co)
+        company = await s.get(Company, co)
+        done = await company_reset.reset(s, company, company.name)
+        assert done.scans == [scan.name]
+        await s.rollback()
+        await payments.settle_company_closure(done.closure)
+    await forget_scans(done.scans)
+    assert (await _row(real_engine, fetch_id)).status == "fetching" and scan.exists()
+    assert await _closes_owed(real_engine) == []
+
+
+async def test_a_reset_deletes_the_scan_a_finished_read_assembled(real_engine, real_client, relay, data_dir, books):
+    """A finished read's assembled scan is the company's data too: it goes with the reset."""
+    from celerp.services import migration_scan_store as store
+    boss, co, headers = await _company_owner(real_engine, "other@example.com")
+    fetch_id = await _confirmed(real_client, relay, headers)
+    done = await _run_out(real_client, fetch_id, headers, datetime.now(timezone.utc))
+    assert done["status"] == "done" and (store._scans_root() / done["scan_token"]).exists()
+    assert (await _reset(real_client, headers)).status_code == 200
+    assert not (store._scans_root() / done["scan_token"]).exists()
+
+
+def test_a_xero_read_row_is_deleted_or_stopped_only_through_end_reads():
+    """Class guard: rows of migration_attachment_fetches are deleted, or stopped by their
+    owner, only by end_reads, which owes the relay close and returns the scans to forget; and
+    every delete of a company or a login, whose keys would cascade to the reads, ends them
+    through it first (end_company_reads, end_login_reads). Schema migrations run alone and
+    make no network or file calls, so they are left out."""
+    import ast
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent.parent
+    sources = [*repo.joinpath("celerp").rglob("*.py"), *repo.joinpath("default_modules").glob("*/celerp_*/**/*.py"),
+               *repo.joinpath("ui").rglob("*.py")]
+    ends = (re.compile(r"delete\(\s*MigrationAttachmentFetch\b"),
+            re.compile(r"DELETE\s+FROM\s+\"?migration_attachment_fetches", re.I), re.compile(r"status\s*=\s*\"stopped\""))
+    cascades = {re.compile(r"DELETE FROM companies\b|_company_deletes\("): "end_company_reads(",
+                re.compile(r"delete_users_left_without_a_company\("): "end_login_reads("}
+    sites, deleters, wrong = [], [], []
+    for path in sources:
+        if "versions" in path.parts or "tests" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "MigrationAttachmentFetch" not in text and "companies" not in text and "delete_users" not in text:
+            continue
+        lines = text.splitlines()
+        for fn in ast.walk(ast.parse(text)):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or any(
+                    isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in fn.body):
+                continue
+            body = lines[fn.lineno - 1:fn.end_lineno]
+            for i, line in enumerate(body):
+                where = f"{path.relative_to(repo)}:{fn.lineno + i} {fn.name}"
+                if any(p.search(line) for p in ends):
+                    sites.append(where)
+                    if fn.name != "end_reads":
+                        wrong.append(f"{where}: ends a Xero read outside end_reads")
+                for pattern, ender in cascades.items():
+                    if not pattern.search(line) or fn.name == "_company_deletes":
+                        continue
+                    deleters.append(where)
+                    if ender not in "\n".join(body[:i]):
+                        wrong.append(f"{where}: deletes what Xero reads hang on before {ender}...)")
+    print(f"Xero read enders: {len(sites)} site(s) {sites}; company or login deletes: {len(deleters)} {deleters}")
+    assert sites and deleters and not wrong, wrong
 
 
 async def test_a_reset_removes_a_finished_xero_read_and_asks_the_relay_to_close_it(

@@ -174,12 +174,44 @@ async def close_owed(cloud_ids: Iterable[str | None]) -> int:
     return len(owed) - len(closed)
 
 
-async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> list[str | None]:
-    """Delete every Xero read *user_id* started and return their relay fetches. The caller
-    holds the login's row (provisioning.hold_owner), as every start does before it writes, so
-    none is written meanwhile."""
-    return list((await session.scalars(delete(MigrationAttachmentFetch).where(
-        MigrationAttachmentFetch.started_by_user_id == user_id).returning(MigrationAttachmentFetch.cloud_id))).all())
+async def end_reads(session: AsyncSession, which, *, stop: bool = False) -> list[str]:
+    """End the Xero reads *which* selects, the one way a read ends whatever ends it: its Stop,
+    a company reset or a restore over the company, a discard, or its login removed. Deletes
+    their rows, or with *stop* keeps each open one as stopped for its page, and owes each
+    one's relay close in this transaction. Returns the scans they stored, for forget_scans
+    once the transaction has ended."""
+    if stop:
+        ending = (update(MigrationAttachmentFetch).where(which, MigrationAttachmentFetch.status.in_(OPEN))
+                  .values(status="stopped", next_attempt_at=None))
+    else:
+        ending = delete(MigrationAttachmentFetch).where(which)
+    ended = (await session.execute(ending.returning(MigrationAttachmentFetch.cloud_id,
+                                                    MigrationAttachmentFetch.scan_token))).all()
+    await owe_closes([cloud_id for cloud_id, _ in ended], session)
+    return [scan for _, scan in ended if scan]
+
+
+async def forget_scans(scans: Iterable[str]) -> None:
+    """Delete what each scan of *scans* holds once no read keeps it, after the transaction that
+    ended the reads, committed or not: a read whose ending rolled back is still open and keeps
+    its scan, and a finished read keeps the scan it assembled."""
+    scans = sorted(set(scans))
+    if not scans:
+        return
+    async with _maker()() as s:
+        kept = set((await s.scalars(select(MigrationAttachmentFetch.scan_token).where(
+            MigrationAttachmentFetch.scan_token.in_(scans),
+            MigrationAttachmentFetch.status.in_((*OPEN, "done"))))).all())
+    for scan in scans:
+        if scan not in kept:
+            store.delete_scan(scan)
+
+
+async def end_login_reads(session: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    """End every Xero read *user_id* started (end_reads). The caller holds the login's row
+    (provisioning.hold_owner), as every start does before it writes, so none is written
+    meanwhile."""
+    return await end_reads(session, MigrationAttachmentFetch.started_by_user_id == user_id)
 
 
 def _of_company(company_id: uuid.UUID):
@@ -190,12 +222,11 @@ def _of_company(company_id: uuid.UUID):
                MigrationAttachmentFetch.migration_run_id.in_(runs))
 
 
-async def delete_company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[str | None]:
-    """Delete every Xero read *company_id* started, open or ended; return their relay fetches.
-    The caller holds the company FOR UPDATE, which a start's hold_company waits for, so none
-    is written meanwhile."""
-    return list((await session.scalars(delete(MigrationAttachmentFetch).where(_of_company(company_id))
-                                       .returning(MigrationAttachmentFetch.cloud_id))).all())
+async def end_company_reads(session: AsyncSession, company_id: uuid.UUID) -> list[str]:
+    """End every Xero read *company_id* started, open or ended (end_reads). The caller holds
+    the company FOR UPDATE, which a start's hold_company waits for, so none is written
+    meanwhile."""
+    return await end_reads(session, _of_company(company_id))
 
 
 async def open_company_reads(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, int]]:
@@ -281,12 +312,11 @@ async def _stop_row(session: AsyncSession, row: MigrationAttachmentFetch | None,
     """End the open fetch of *operation*, close its Xero access and delete what a snapshot stored."""
     row = _reviewed(row, operation)
     if row is not None and row.status in OPEN:
-        row.status, row.next_attempt_at = "stopped", None
-        cloud_id, token = row.cloud_id, row.scan_token
-        await owe_closes([cloud_id], session)
+        cloud_id = row.cloud_id
+        scans = await end_reads(session, MigrationAttachmentFetch.id == row.id, stop=True)
         await session.commit()
         await close_owed([cloud_id])
-        store.delete_scan(token)
+        await forget_scans(scans)
     else:
         await session.commit()
 

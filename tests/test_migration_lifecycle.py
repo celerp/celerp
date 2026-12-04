@@ -567,14 +567,16 @@ async def test_discard_staged_company_is_complete_or_noop(real_client, real_engi
 async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(real_client, real_engine,
                                                                                 migration_env, monkeypatch,
                                                                                 other_company):
-    """The owner removed by a first-run discard had a Xero read of its own: the login is gone
-    with it and the read's access is closed at the relay once the discard committed. An owner kept by
-    another company keeps the read and its access."""
+    """The owner removed by a first-run discard had a Xero read of its own and one started in
+    the discarded company, each with pages stored: the login is gone with its read, each read's
+    access is closed at the relay once the discard committed and the pages each stored are
+    deleted. An owner kept by another company keeps its own read, its access and its pages."""
     import httpx
     from celerp.models.migration import MigrationAttachmentFetch
     from celerp.services import cloud_entitlement
+    from celerp.services import migration_scan_store as store
 
-    held = {"snap-1": "connected"}
+    held = {"snap-1": "connected", "snap-2": "connected"}
 
     async def request(method, path, **_kw):
         held[path.rsplit("/", 1)[1]] = "closed"
@@ -589,10 +591,22 @@ async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(
         "email": "owner@example.com", "password": "ownerpw123"})
     assert r.status_code == 201, r.text
     token, run_id = r.json()["access_token"], r.json()["run_id"]
-    owner_id = (await load_run(real_engine, uuid.UUID(run_id))).created_by_user_id
+    run = await load_run(real_engine, uuid.UUID(run_id))
+    owner_id = run.created_by_user_id
+
+    def stored(company_id) -> str:
+        scan_owner = store.company_owner(owner_id, company_id)
+        scan = store.reserve(scan_owner)
+        store.write_part(scan, "page-1", [b"{}"], owner=scan_owner)
+        return scan
+    own_scan, company_scan = stored(uuid.uuid4()), stored(run.company_id)
     async with maker(real_engine)() as s:
         s.add(MigrationAttachmentFetch(job="snapshot", started_by_user_id=owner_id, operation_id=uuid.uuid4(),
-                                       status="done", cloud_id="snap-1", organisation="Demo Books", progress={}))
+                                       status="done", cloud_id="snap-1", organisation="Demo Books", progress={},
+                                       scan_token=own_scan))
+        s.add(MigrationAttachmentFetch(job="snapshot", started_by_user_id=owner_id, operation_id=uuid.uuid4(),
+                                       started_in_company_id=run.company_id, status="fetching", cloud_id="snap-2",
+                                       organisation="Demo Books", progress={}, scan_token=company_scan))
         await s.commit()
 
     if other_company:
@@ -606,7 +620,10 @@ async def test_a_first_run_discard_removes_the_login_and_closes_its_xero_access(
     assert r.status_code == 200 and r.json() == {"redirect": "/" if other_company else "/setup"}, r.text
     assert await count(real_engine, "users") == int(other_company)
     assert await count(real_engine, "migration_attachment_fetches") == int(other_company)
-    assert held == {"snap-1": "connected" if other_company else "closed"}  # asked once the discard committed
+    # asked once the discard committed
+    assert held == {"snap-1": "connected" if other_company else "closed", "snap-2": "closed"}
+    assert (store._scans_root() / own_scan).exists() == other_company
+    assert not (store._scans_root() / company_scan).exists()
 
 
 @pytest.mark.asyncio
