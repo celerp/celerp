@@ -132,3 +132,11 @@ async def test_list_print_route_prints_the_list_type(ui_client, list_type, title
     assert r.status_code == 200, r.text
     assert _title(r.text) == title
     assert ("Quote to" in _party_labels(r.text)) is (list_type == "quotation")
+
+
+@pytest.mark.parametrize("doc_type", ["bill", "memo", "receipt", "proforma"])
+def test_a_document_prints_under_its_print_title_in_the_document_language(doc_type):
+    from celerp.output.layout import DOC_TITLE_KEYS, doc_title
+    from ui.i18n import doc_type_label, t
+    assert doc_title({"doc_type": doc_type, "document_language": "es"}) == t(DOC_TITLE_KEYS[doc_type], lang="es")
+    assert doc_title({"doc_type": doc_type}) != doc_type_label(doc_type, lang="en")  # the print name, not the list name
