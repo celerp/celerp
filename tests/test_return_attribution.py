@@ -254,3 +254,92 @@ async def test_a_note_naming_a_missing_invoice_takes_no_other_sales_cost_back(cl
     await session.commit()
     await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 40.0, sku)
     assert await _back(session, auth, [lot]) == {}
+
+
+async def _cogs_back(session, auth, cn: str) -> Decimal:
+    """The cost of goods sold credit note ``cn``'s standing entries took back, as posted."""
+    from sqlalchemy import select
+
+    from celerp.models.projections import Projection
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.like(f"je:auto:{cn}:%")))).scalars().all()
+    return sum((Decimal(str(e.get("credit") or 0)) - Decimal(str(e.get("debit") or 0))
+                for p in rows if (p.state or {}).get("status") == "posted"
+                for e in p.state.get("entries") or [] if "cogs" in (e.get("account_roles") or [])), Decimal(0))
+
+
+async def _take_back(client, auth, cn: str, sku: str, lots: list[str]):
+    """One receipt on ``cn`` taking one unit of each of ``lots`` back."""
+    return await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 1, "item_id": lot} for lot in lots],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+
+
+async def _sub_cent_sale(client, session, auth, sku: str, accounts: tuple[str | None, ...]):
+    """A lot of 2 units costing 0.01 per entry of ``accounts`` (its inventory account, None: as
+    created), shipped on one invoice, and a note on it for every unit. Gives lots, invoice, note."""
+    from celerp.models.projections import Projection
+    from celerp.services.lot_origin import LOT_ACCOUNT_FIELD
+    lots = [await _lot(client, auth, sku, 2, 0.01) for _ in accounts]
+    for lot, account in zip(lots, accounts):
+        if account:
+            row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": lot})
+            row.state = {**row.state, LOT_ACCOUNT_FIELD: account}
+    await session.commit()
+    inv = await _invoice(client, auth, [(lot, sku, 2) for lot in lots])
+    await _ship(client, auth, inv, *lots)
+    return lots, inv, await _cn(client, auth, inv, [{"sku": sku, "qty": 2 * len(lots)}])
+
+
+async def test_a_sub_cent_history_takes_back_only_what_its_journal_booked(client, session, auth):
+    """The owner's counterexample: 2 units shipped at a cost of sales of 0.01; v2.10.0 took one
+    back at a unit cost of 0.005 and posted 0.01. The last unit takes back nothing: the sale's
+    0.01 comes back once, read from what the receipt's journal posted, never 0.005 worked out
+    from the lot (which would take another 0.01 back, 0.02 in all)."""
+    sku = f"RSC-{uuid.uuid4().hex[:4]}"
+    [lot], _inv, cn = await _sub_cent_sale(client, session, auth, sku, (None,))
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], unit_cost=0.005)
+    assert await _cogs_back(session, auth, cn) == Decimal("0.01")
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == "0.00", r.text
+    assert await _cogs_back(session, auth, cn) == Decimal("0.01")
+    assert (await _back(session, auth, [lot]))[lot] == (Decimal(2), Decimal("0.01"))
+
+
+@pytest.mark.parametrize("accounts, booked, later", [
+    ((None, None), "0.01", "0.01"),  # one account: 0.005 + 0.005 summed, then rounded once
+    (("1130-OB", "1130-P"), "0.02", "0.00"),  # two accounts: each rounded on its own
+])
+async def test_a_receipt_of_lots_summed_before_rounding_hands_out_what_it_posted(client, session, auth, accounts, booked, later):
+    """Two lots of 2 units at 0.01 shipped on one invoice (0.02 of sales cost); v2.10.0 took one
+    unit of each back in one receipt at 0.005 a unit, summing the lots per account before
+    rounding. The other unit of each takes back what the sale has left of what that journal
+    posted, so 0.02 comes back in all, again after an undo of both receipts and receiving
+    them again, and a rebuild reads the same."""
+    from test_list_carried_totals import _rebuild
+    sku = f"RSA-{uuid.uuid4().hex[:4]}"
+    lots, _inv, cn = await _sub_cent_sale(client, session, auth, sku, accounts)
+    r = await _take_back(client, auth, cn, sku, lots)
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], unit_cost=0.005)
+    assert await _cogs_back(session, auth, cn) == Decimal(booked)
+    r = await _take_back(client, auth, cn, sku, lots)
+    assert r.status_code == 200, r.text
+    assert r.json()["total_cogs_reversed"] == later, r.text
+    assert await _cogs_back(session, auth, cn) == Decimal("0.02")
+    back = await _back(session, auth, lots)
+    assert sum(v for _u, v in back.values()) == Decimal("0.02"), back
+    await _rebuild(session, auth["company_id"])
+    assert await _back(session, auth, lots) == back
+    u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    assert await _cogs_back(session, auth, cn) == Decimal(0)
+    for _ in range(2):
+        r = await _take_back(client, auth, cn, sku, lots)
+        assert r.status_code == 200, r.text
+    assert await _cogs_back(session, auth, cn) == Decimal("0.02")

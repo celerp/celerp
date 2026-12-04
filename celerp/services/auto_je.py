@@ -5397,6 +5397,22 @@ async def create_for_consigned_return_bought(
     )
 
 
+async def return_receipt_booked(session, company_id, cn_id: str, key: str) -> _Dec:
+    """The cost of goods sold credit note ``cn_id``'s receipt of returned goods under ``key``
+    took back, as its standing entry (live_entries) posted it: the net credit of its COGS lines,
+    0 when it posted none or its entry no longer stands. Every release posts what it booked
+    here (an older one summed its lots per account before rounding), so this, never a value
+    worked out from a lot's cost, is what the receipt reversed."""
+    je_id = (await live_entries(session, company_id, [_return_je_id(cn_id, key)]))[_return_je_id(cn_id, key)]
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+    state = (row.state or {}) if row is not None else {}
+    if state.get("status") != "posted":
+        return _Dec(0)
+    settings = await current_settings(session, company_id)
+    return money_total(money_net(e.get("credit"), e.get("debit")) for e in state.get("entries") or []
+                       if line_has_role(settings, e, R.COGS))
+
+
 async def return_receipt_standing(session, company_id, cn_id: str) -> tuple[dict[str, dict], list[str]]:
     """What a credit note's undo takes back, read before the undo is recorded: the lots its
     receipts of returned goods created since its last undo (lot id -> the data it was created

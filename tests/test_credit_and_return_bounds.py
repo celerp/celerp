@@ -339,7 +339,8 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
 async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str | None = None, unit_cost=None) -> None:
     """Rewrite returned ``lots`` as v2.10.0 created them: valued from ``valued_from`` (else as
     recorded), a unit ``cost_price`` (``unit_cost``, else the head's cost_total over the
-    quantity) and no cost_total, on the creation entry and the lot."""
+    quantity) and no cost_total, on the creation entry and the lot, and each receipt's journal
+    entry as that release posted it (_receipt_entries_as_the_release_posted)."""
     from sqlalchemy import update
 
     from celerp.models.projections import Projection
@@ -353,17 +354,53 @@ async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str
         price = unit_cost if unit_cost is not None else data.pop("cost_total") / data["quantity"]
         data.pop("cost_total", None)
         rewrites.append((m, {**data, "cost_price": price}))
-    for m, data in rewrites:  # every lot before any ledger entry: the lock order every writer keeps
+    entries = await _receipt_entries_as_the_release_posted(session, auth["company_id"], {m.entity_id: d for m, d in rewrites})
+    for je_id, lines in entries.items():  # every row before any ledger entry: the lock order every writer keeps
+        row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": je_id})
+        await session.execute(update(Projection).where(
+            Projection.company_id == row.company_id, Projection.entity_id == je_id,
+        ).values(state={**row.state, "entries": lines}))
+    for m, data in rewrites:
         row = (await session.execute(select(Projection).where(
             Projection.company_id == auth["company_id"], Projection.entity_id == m.entity_id))).scalar_one()
         state = {k: v for k, v in row.state.items() if k != "cost_total"}
         await session.execute(update(Projection).where(
             Projection.company_id == row.company_id, Projection.entity_id == row.entity_id,
         ).values(state={**state, "cost_price": data["cost_price"]}))
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id.in_(list(entries)),
+            LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all():
+        await session.execute(update(LedgerEntry).where(LedgerEntry.id == e.id).values(
+            data={**e.data, "entries": entries[e.entity_id]}))
     for m, data in rewrites:
         await session.execute(update(LedgerEntry).where(LedgerEntry.id == m.id).values(
             data=data, metadata_={**(m.metadata_ or {}), **({VALUED_FROM_KEY: valued_from} if valued_from else {})}))
     await session.commit()
+
+
+async def _receipt_entries_as_the_release_posted(session, company_id, lots: dict[str, dict]) -> dict[str, list[dict]]:
+    """The lines of the journal entry of each receipt of ``lots`` (lot -> its v2.10.0 creation
+    data) as v2.10.0 posted them: every lot a cost of sales reversal, per inventory account the sum of
+    its lots' cost_price times quantity rounded once, the cost of goods sold credit their sum,
+    no stock gain (git show v2.10.0:celerp/services/auto_je.py lots_by_account, _cogs_lines)."""
+    from celerp.models.projections import Projection
+    from celerp.services.account_roles import sold_lot_key
+    from celerp.services.auto_je import _cogs_entries
+    from celerp.services.money import to_stored_float
+
+    receipts: dict[str, dict[str, Decimal]] = {}  # entry id -> account -> raw value
+    for r in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.return_received"))).scalars().all():
+        for x in (r.data or {}).get("items") or []:
+            if x.get("item_id") in lots:
+                row = await session.get(Projection, {"company_id": company_id, "entity_id": x["item_id"]})
+                data = lots[x["item_id"]]
+                code = await sold_lot_key(session, company_id, x["item_id"], row.state or {})
+                acc = receipts.setdefault(f"je:auto:{r.entity_id}:return:{r.idempotency_key}", {})
+                acc[code] = acc.get(code, Decimal(0)) + Decimal(str(data["cost_price"])) * Decimal(str(data["quantity"]))
+    return {je_id: [{**e, "debit": to_stored_float(e["debit"]), "credit": to_stored_float(e["credit"])}
+                    for e in await _cogs_entries(session, company_id, by_account, expense=False)]
+            for je_id, by_account in receipts.items()}
 
 
 async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(client, session, auth):
