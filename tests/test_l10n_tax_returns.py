@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+import pytest
 from l10n_b_support import ui, zz_company
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import _emit_doc, _old_tax
@@ -465,3 +466,10 @@ async def test_certificate_missing_listed(client, session, zz_modules):
     assert [m["doc_id"] for m in ret["certificates_missing"]] == [missing["id"]]
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
     assert page.status_code == 200 and "Certificate missing" in page.text and missing["ref_id"] in page.text
+
+
+def test_return_projection_refuses_an_event_it_does_not_know():
+    from celerp.projections.handlers.tax_return import apply_tax_return_event
+
+    with pytest.raises(ValueError, match="tax_return.reopened"):
+        apply_tax_return_event({"status": "filed"}, "tax_return.reopened", {})
