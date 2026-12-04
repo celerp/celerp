@@ -62,7 +62,7 @@ from ui.components.doc_money import ATTRS as DOC_MONEY_ATTRS, redraw_trigger as 
 from ui.components.preview_confirm import FORM_ATTRS as CONFIRMS_PREVIEW, PREVIEW_ATTRS, binding_input, confirmed_binding
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD
 from ui.components.operation_key import (
-    operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
+    kept_operation_key, operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
 )
 
 
@@ -1498,7 +1498,8 @@ def _customer_return_rows(doc: dict) -> list[dict]:
 
 
 def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
-                                   notice: str | dict | None = None, confirm_extra: bool = False):
+                                   notice: str | dict | None = None, confirm_extra: bool = False,
+                                   operation_key: str = ""):
     """The receive box of a finalized credit memo, when celerp-inventory is installed.
 
     Each stocked line has its own quantity field, at what the memo credits less what came
@@ -1507,7 +1508,9 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     changes the memo. ``rows`` keeps what the user entered when the server asks for more:
     a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
     from), or, with ``confirm_extra``, whether goods already received came in again.
-    ``notice`` is the server's message, shown in the box. Once goods came in, the box lists
+    ``notice`` is the server's message, shown in the box, and ``operation_key`` the key of the
+    form it answers, so the corrected form is the same operation. A memo with no stocked line
+    still offers the row for a product it does not name. Once goods came in, the box lists
     them with Revert Return Stock, and the same form folds under Receive more goods."""
     from celerp.modules.loader import loaded_modules
     if not any(m["name"] == "celerp-inventory" for m in loaded_modules()):
@@ -1521,8 +1524,6 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     cid_safe = _return_box_id(entity_id)
     received = doc.get("return_received_items") or []
     rows = _customer_return_rows(doc) if rows is None else rows
-    if not rows and not received:
-        return ""
 
     def row_fields(i: int, row: dict) -> Div:
         # A memo line shows its product; a product the memo does not name is picked by its SKU.
@@ -1553,7 +1554,7 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         *([Div(refusal_text(notice) if isinstance(notice, dict) else notice, cls="field-error", role="alert")]
           if notice else []),
         *lines,
-        operation_key_input(),
+        operation_key_input(operation_key),
         Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
                cls="btn btn--primary btn--sm", title=t("documents.receive_returns_tooltip"),
                **({"name": "extra", "value": "1"} if confirm_extra else {})),
@@ -4814,7 +4815,8 @@ def setup_routes(app):
                            unit=(memo_line or {}).get("unit") or "")
             return _render_receive_return_section(
                 doc, rows, value_for=frozenset({sku}) if asked == "documents.err_return_value_needed" else frozenset(),
-                notice=data, confirm_extra=asked == "documents.err_return_already_received")
+                notice=data, operation_key=kept_operation_key(form, e),
+                confirm_extra=asked == "documents.err_return_already_received" or form.get("extra") == "1")
         try:
             doc = await api.get_doc(token, entity_id)
         except Exception:
