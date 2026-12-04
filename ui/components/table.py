@@ -143,7 +143,7 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
 _SEARCHABLE_THRESHOLD = 10
 
 # Colors supported by status_cards (maps to CSS modifier class)
-_STATUS_CARD_COLORS = {"green", "yellow", "red", "blue", "gray"}
+_STATUS_CARD_COLORS = {"green", "green-dark", "yellow", "red", "blue", "gray"}
 
 def status_cards(cards: list[dict], base_url: str, active_status: str | None = None, total_override: int | None = None, currency: str | None = None, show_all_card: bool = True, all_label: str | None = None) -> FT:
     """Clickable status filter cards at top of list pages.

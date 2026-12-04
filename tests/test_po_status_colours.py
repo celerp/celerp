@@ -11,8 +11,9 @@ import pytest
 from fasthtml.common import to_xml
 
 _CSS = (Path(__file__).resolve().parent.parent / "ui" / "static" / "app.css").read_text(encoding="utf-8")
-# The colour variables of app.css, by the family a reader sees.
-_FAMILY = {"c-accent": "accent", "c-yellow": "yellow", "c-green": "green", "c-green-dark": "green",
+# The colour variables of app.css, by the family a reader sees. --c-green holds the accent's
+# teal, a different colour from --c-green-dark.
+_FAMILY = {"c-accent": "teal", "c-yellow": "yellow", "c-green": "teal", "c-green-dark": "green",
            "c-text2": "gray", "c-draft": "gray", "c-slate": "gray", "c-red": "red", "c-orange": "orange"}
 
 
@@ -44,9 +45,12 @@ def _po_statuses():
 @pytest.mark.parametrize("status", _po_statuses())
 def test_po_status_card_and_badges_share_one_colour(status):
     from ui.components.table import doc_status_badge
-    from ui.routes.documents import _DOC_CARD_KINDS, _doc_detail
+    from ui.routes.documents import _DOC_CARDS, _doc_detail, _doc_status_cards
 
-    card = _rule_family(f".status-card--{_DOC_CARD_KINDS[status].color}", ("border-left",))
+    # The card as the list renders it, one per status in _DOC_CARDS order.
+    cards = re.findall(r'status-card--(?!active)([a-z-]+)', to_xml(_doc_status_cards({}, "purchase_order")))
+    colour = cards[_DOC_CARDS["purchase_order"][0].index(status)]
+    card = _rule_family(f".status-card--{colour}", ("border-left",))
     badge_html = to_xml(doc_status_badge("purchase_order", status))
     assert card is not None, status
     assert _badge_family(badge_html) == card, (status, badge_html)

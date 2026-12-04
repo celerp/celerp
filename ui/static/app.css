@@ -1616,6 +1616,8 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--active { border-color: var(--c-accent); background: rgba(14,165,122,0.08); }
 .status-card--green { border-left: 3px solid var(--c-green); }
 .status-card--green.status-card--active { border-color: var(--c-green); background: rgba(34,197,94,0.08); }
+.status-card--green-dark { border-left: 3px solid var(--c-green-dark); }
+.status-card--green-dark.status-card--active { border-color: var(--c-green-dark); background: rgba(34,197,94,0.08); }
 .status-card--yellow { border-left: 3px solid var(--c-yellow); }
 .status-card--yellow.status-card--active { border-color: var(--c-yellow); background: rgba(234,179,8,0.08); }
 .status-card--red { border-left: 3px solid var(--c-red); }
@@ -1632,6 +1634,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
   content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text2);
 }
 .status-card--green .status-card-label::before { background: var(--c-green); }
+.status-card--green-dark .status-card-label::before { background: var(--c-green-dark); }
 .status-card--yellow .status-card-label::before { background: var(--c-yellow); }
 .status-card--red .status-card-label::before { background: var(--c-red); }
 .status-card--blue .status-card-label::before { background: var(--c-accent); }

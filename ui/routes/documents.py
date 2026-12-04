@@ -12059,7 +12059,7 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
     "not_stocked": _DocCard("documents.not_stocked_goods", "orange", (("not_stocked", "1"),), "not_stocked_count"),
     "sent": _DocCard("doc.sent", "blue", (("status", "sent"),)),
     "partially_received": _DocCard("enum.doc_status.partially_received", "yellow", (("status", "partially_received"),)),
-    "received": _DocCard("enum.doc_status.received", "green", (("status", "received"),)),
+    "received": _DocCard("enum.doc_status.received", "green-dark", (("status", "received"),)),
     "partial_returned": _DocCard("enum.doc_status.partial_returned", "yellow", (("status", "partial_returned"),)),
     "returned": _DocCard("enum.doc_status.returned", "gray", (("status", "returned"),)),
     "open": _DocCard("connectors.open", "blue", (("status_in", "awaiting_payment,final,partial,sent"),)),
