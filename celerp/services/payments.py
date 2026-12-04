@@ -407,6 +407,13 @@ def _share_key(reference: str, part: str) -> str:
     return f"{reference}:{part}"
 
 
+def _parts_of(receipt: str):
+    """The clause matching every unmatched payment of the provider payment *receipt*: the
+    whole payment and each share of it (_share_key)."""
+    return (UnmatchedPayment.reference == receipt) | UnmatchedPayment.reference.startswith(
+        _share_key(receipt, ""), autoescape=True)
+
+
 def receipt_of(key: str) -> str:
     """The provider payment the unmatched payment *key* belongs to: the key itself, or
     the payment its share key (_share_key) splits. Stripe ids hold no colon."""
@@ -439,8 +446,7 @@ async def _lock_receipt(session, receipt: str) -> dict:
     return {r.reference: r for r in (await session.execute(select(
         UnmatchedPayment.reference, UnmatchedPayment.amount_minor, UnmatchedPayment.released_at,
         UnmatchedPayment.recorded_company, UnmatchedPayment.recorded_document).where(
-            (UnmatchedPayment.reference == receipt)
-            | UnmatchedPayment.reference.startswith(receipt + ":", autoescape=True))
+            _parts_of(receipt))
         .order_by(UnmatchedPayment.reference).with_for_update())).all()}
 
 
@@ -499,8 +505,7 @@ async def receipt_holdings(session, receipt: str, home: uuid.UUID | None) -> dic
     or the allocation Stripe first sent."""
     out = {}
     for r in (await session.execute(select(UnmatchedPayment).where(
-            (UnmatchedPayment.reference == receipt)
-            | UnmatchedPayment.reference.startswith(receipt + ":", autoescape=True)))).scalars():
+            _parts_of(receipt)))).scalars():
         out[r.reference] = (Holding(r.reference, uuid.UUID(r.recorded_company), r.recorded_document,
                                     (r.former_company, r.document or ""))
                             if r.recorded_company is not None else Holding(r.reference, None, None, None))
@@ -771,8 +776,7 @@ async def receive_fees(payload: dict) -> bool:
         # No invoice named (adopted without one) reads like an invoice not holding it yet.
         named_unheld = (row is not None or not target_doc) and not entries
         if named_unheld and await session.scalar(select(UnmatchedPayment.reference).where(
-                (UnmatchedPayment.reference == reference)
-                | UnmatchedPayment.reference.startswith(reference + ":", autoescape=True)).limit(1)) is None:
+                _parts_of(reference)).limit(1)) is None:
             return False
         books = (payment or {}).get("books") or {}
         settled_currency = str((payment or {}).get("currency") or state.get("currency") or "").lower()
@@ -1068,9 +1072,7 @@ async def _kept_unmatched(session, receipt: str) -> bool:
     for a person to record. Read without a lock: a dispute reads it after locking its
     document."""
     return await session.scalar(select(UnmatchedPayment.reference).where(
-        (UnmatchedPayment.reference == receipt)
-        | UnmatchedPayment.reference.startswith(receipt + ":", autoescape=True),
-        UnmatchedPayment.recorded_company.is_(None)).limit(1)) is not None
+        _parts_of(receipt), UnmatchedPayment.recorded_company.is_(None)).limit(1)) is not None
 
 
 async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
@@ -1129,8 +1131,7 @@ async def recorded_homes(session, reference: str) -> dict[str, tuple[uuid.UUID, 
     the whole payment, or each share of a payment Stripe split (_share_key)."""
     rows = (await session.execute(select(UnmatchedPayment.reference, UnmatchedPayment.recorded_company,
                                          UnmatchedPayment.recorded_document)
-                                  .where((UnmatchedPayment.reference == reference)
-                                         | UnmatchedPayment.reference.startswith(reference + ":", autoescape=True),
+                                  .where(_parts_of(reference),
                                          UnmatchedPayment.recorded_company.is_not(None)))).all()
     return {r.reference: (uuid.UUID(r.recorded_company), r.recorded_document) for r in rows}
 
