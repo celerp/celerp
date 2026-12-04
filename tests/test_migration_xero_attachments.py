@@ -736,7 +736,7 @@ def test_only_the_relay_classifier_asks_xero_again():
     reads = {fn.name for fn in functions for node in ast.walk(fn)
              if isinstance(node, ast.Attribute) and node.attr == "authenticated_request"
              and isinstance(node.ctx, ast.Load)}
-    assert reads <= {"relay", "closed_at_relay"}, reads
+    assert reads <= {"relay", "_relay_fetch_status"}, reads
 
     later = {"next_attempt_at", "resume_at"}
 
@@ -765,7 +765,7 @@ def test_only_the_relay_classifier_asks_xero_again():
         ("fail", "pause"): 1,                                # the fetch has ended with its reason
         ("store", "pause"): 1,                               # the run lock, held one transaction
         ("page", "pause"): 1,                                # a stop won: the stop is what shows
-        ("attach", "pause"): 2,                              # run lock, or the import is running again
+        ("attach", "pause"): 3,                              # run lock, the import running again, or the fetch ended
     }), pinned
 
 
@@ -810,7 +810,10 @@ async def test_a_close_the_relay_does_not_confirm_is_asked_again_until_it_does(r
 
     monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
     monkeypatch.setattr(fetching.asyncio, "sleep", sleep)
-    await fetching.close_at_relay("fetch-1")             # never raises: stop and discard go on
+    async with maker(real_engine)() as s:                 # a stop or a discard owes the close
+        await fetching.owe_closes(["fetch-1"], s)
+        await s.commit()
+    assert await fetching.close_owed(["fetch-1"]) == 1   # never raises: stop and discard go on
     async with maker(real_engine)() as s:
         assert await sweep_cleanup_tasks(s) == 1          # the startup sweep asks too
     assert held == {"fetch-1": "connected"}
@@ -831,6 +834,9 @@ async def test_a_close_the_relay_confirms_or_no_longer_knows_leaves_nothing_to_r
         return answer
 
     monkeypatch.setattr(cloud_entitlement, "authenticated_request", request)
-    await fetching.close_at_relay("fetch-1")
+    async with maker(real_engine)() as s:
+        await fetching.owe_closes(["fetch-1"], s)
+        await s.commit()
+    assert await fetching.close_owed(["fetch-1"]) == 0
     async with maker(real_engine)() as s:
         assert (await s.scalars(select(MigrationRelayClose))).all() == []

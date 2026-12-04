@@ -1289,23 +1289,22 @@ async def discard(session: AsyncSession, run: MigrationRun) -> str:
     for table in [t for t in _DISCARD_ORDER if t in present]:
         await session.execute(text(f'DELETE FROM "{table}" WHERE company_id = :c'), {"c": str(company.id)})
     await session.execute(text("DELETE FROM companies WHERE id = :c"), {"c": str(company.id)})
+    await owe_closes(owed, session)
     redirect = "/"
     if bootstrap:
         # A login removed takes its own Xero reads with it and their access at the relay is
         # owed a close the same way; a login kept keeps them.
         kept = await session.begin_nested()
-        reads = await delete_login_fetches(session, owner_id)
+        await owe_closes(await delete_login_fetches(session, owner_id), session)
         gone = await session.execute(text(db_catalog.delete_users_left_without_a_company(
             db_catalog.own_keys(await db_catalog.read(session)))), {"members": [owner_id]})
         if gone.rowcount:
             await kept.commit()
-            owed += reads
             redirect = "/setup"
         else:
             await kept.rollback()
     elif await first_usable_company_link(session, owner_id) is None:
         redirect = START_COMPANY_PAGE  # the login has no company left
-    await owe_closes(owed, session)
     # A table changed outside Celerp after the first check is reached by the deletes and
     # kept from changing back until the commit, so checking again finds it; the deletes
     # are then rolled back with the refusal.
@@ -1374,13 +1373,10 @@ async def _clean_run_attachments(run_id: uuid.UUID) -> None:
 async def _close_at_relay_again(session: AsyncSession) -> int:
     """Ask the relay again to close each Xero access whose close it did not confirm.
     Returns how many are still not confirmed."""
-    from celerp.services.migration_xero_attachments import closed_at_relay  # it imports this module
+    from celerp.services.migration_xero_attachments import close_owed  # it imports this module
     cloud_ids = (await session.scalars(select(MigrationRelayClose.cloud_id))).all()
     await session.rollback()  # nothing is held while the relay is asked
-    closed = [cloud_id for cloud_id in cloud_ids if await closed_at_relay(cloud_id)]
-    await session.execute(delete(MigrationRelayClose).where(MigrationRelayClose.cloud_id.in_(closed)))
-    await session.commit()
-    return len(cloud_ids) - len(closed)
+    return await close_owed(cloud_ids)
 
 
 async def sweep_cleanup_tasks(session: AsyncSession) -> int:

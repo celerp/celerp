@@ -1015,7 +1015,7 @@ async def test_xero_snapshot_finish_survives_an_interruption_at_every_step(
     boss, co, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
     snapshot_file = fetching.SNAPSHOT_FILE
-    {"Xero access closed": lambda: interrupt_after(monkeypatch, fetching, "close_at_relay"),
+    {"Xero access closed": lambda: interrupt_after(monkeypatch, fetching, "close_owed"),
      "snapshot file written": lambda: interrupt_after(monkeypatch, store, "write_part", _named(snapshot_file)),
      "file moved into the scan": lambda: interrupt_after(monkeypatch, store, "file_sha256", before=True),
      "file being inspected": lambda: interrupt_after(monkeypatch, store, "_inspect", before=True),
@@ -1070,18 +1070,18 @@ async def test_xero_snapshot_stopped_as_the_last_page_is_read_ends_cleanly(real_
     _, _, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
     token = (await _row(real_engine, fetch_id)).scan_token
-    real_close, stopped = fetching.close_at_relay, []
+    real_assemble, stopped = fetching._Fetch.assemble_snapshot, []
 
-    async def stop_first(cloud_id):
+    async def stop_first(self):
         if not stopped:
-            stopped.append(cloud_id)
+            stopped.append(self)
             r = await real_client.post(f"{BASE}/{fetch_id}/stop", headers=headers, json=await _reviewed(real_client, fetch_id, headers))
             assert r.json()["status"] == "stopped"
-        await real_close(cloud_id)
-    monkeypatch.setattr(fetching, "close_at_relay", stop_first)
+        await real_assemble(self)
+    monkeypatch.setattr(fetching._Fetch, "assemble_snapshot", stop_first)
     await _advance(fetch_id, datetime.now(timezone.utc))
     assert stopped and (await _row(real_engine, fetch_id)).status == "stopped"
-    assert [m for m, _ in relay.calls].count("DELETE") == 2  # the Stop's close and the round's own
+    assert [m for m, _ in relay.calls].count("DELETE") == 1  # the Stop's close: the round it ended owes none
     _parts_gone(token)
     assert _snapshot_files(data_dir) == [] and scanned == []
 
@@ -1277,16 +1277,15 @@ async def test_a_read_whose_stored_pages_pass_the_limit_is_refused_once_without_
     from celerp.services import migration_xero_attachments as fetching
     _, _, headers = await _company_owner(real_engine)
     fetch_id = await _confirmed(real_client, relay, headers)
-    real_close = fetching.close_at_relay
-    interrupt_after(monkeypatch, fetching, "close_at_relay", before=True)  # every page stored, none assembled
+    real_assemble = fetching._Fetch.assemble_snapshot
+    interrupt_after(monkeypatch, fetching._Fetch, "assemble_snapshot", before=True)  # every page stored, none assembled
     now = datetime.now(timezone.utc)
     with pytest.raises(Interrupted):
         for step in range(60):
             await _advance(fetch_id, now + timedelta(minutes=10 * step))
-    monkeypatch.setattr(fetching, "close_at_relay", real_close)
     monkeypatch.setattr(xero, "MAX_SNAPSHOT_BYTES", 200_000)
     _no_parse(monkeypatch)
-    assembled, real_assemble = [], fetching._Fetch.assemble_snapshot
+    assembled = []
 
     async def assemble(self):
         assembled.append(self)
@@ -1310,10 +1309,6 @@ async def test_assembling_the_snapshot_holds_one_page_at_a_time(real_engine, dat
     from types import SimpleNamespace
     from celerp.services import migration_scan_store as store
     from celerp.services import migration_xero_attachments as fetching
-
-    async def closed(_cloud_id):
-        return True
-    monkeypatch.setattr(fetching, "close_at_relay", closed)
     owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
     token = store.reserve(owner)
     page = {"params": {"page": "1"}, "body": {"Invoices": [{"InvoiceID": "x" * 1000}] * 1000}}  # ~1 MB

@@ -63,7 +63,7 @@ from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import hold_company, lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
 from celerp.services.money import round_money
-from celerp.services.migrations import _close_at_relay_again, _try_xact_lock
+from celerp.services.migrations import _close_at_relay_again, _try_xact_lock, run_cleanup_task
 from ui.i18n import refusal_text, t
 
 logger = logging.getLogger(__name__)
@@ -121,50 +121,58 @@ async def _cloud(method: str, path: str, **kw) -> dict:
                             account_needed="migration.xero_att_account_needed", **kw)
 
 
+async def _relay_fetch_status(method: str, cloud_id: str) -> tuple[int | None, str | None]:
+    """The one plain status call on a relay fetch (GET to look, DELETE to close): the HTTP
+    status and the fetch status the relay showed. (None, None) when it gave no answer or
+    no account key is stored; a status of None when the answer carried none. Never asked
+    again here: each caller decides what an answer means."""
+    try:
+        answer = await cloud_entitlement.authenticated_request(method, f"/xero-attachments/{cloud_id}")
+    except (httpx.HTTPError, TimeoutError):
+        return None, None
+    if answer is None:
+        return None, None
+    try:
+        status = answer.json().get("status") if answer.is_success else None
+    except (ValueError, AttributeError):
+        status = None
+    return answer.status_code, status
+
+
 async def closed_at_relay(cloud_id: str) -> bool:
     """Ask the relay to close a Xero access; whether it confirmed the access closed (a 2xx
     whose fetch shows "closed"), or no longer knows the fetch (404). No answer, no stored
     account key, a fetch still shown open, or any other answer is not a close."""
-    try:
-        answer = await cloud_entitlement.authenticated_request("DELETE", f"/xero-attachments/{cloud_id}")
-    except (httpx.HTTPError, TimeoutError):
-        return False
-    if answer is None:
-        return False
-    if answer.status_code == 404:
-        return True
-    try:
-        return answer.is_success and answer.json().get("status") == "closed"
-    except (ValueError, AttributeError):
-        return False
+    code, status = await _relay_fetch_status("DELETE", cloud_id)
+    return code == 404 or status == "closed"
 
 
-async def close_at_relay(cloud_id: str | None) -> None:
-    """Close the Xero access at the relay. A close the relay did not confirm is kept and asked
-    again every fetch loop round and at startup (sweep_cleanup_tasks), so the relay never holds
-    the access longer than it must; it never keeps the owner from stopping or discarding."""
-    if not cloud_id or await closed_at_relay(cloud_id):
-        return
-    logger.warning("Closing Xero attachment fetch %s at the relay failed; it is asked again next round", cloud_id)
-    await owe_closes([cloud_id])
-
-
-async def owe_closes(cloud_ids: Iterable[str | None], session: AsyncSession | None = None) -> None:
-    """Record each relay fetch whose close is still owed, for the fetch loop and the startup
-    sweep to ask the relay until it confirms. In *session*'s transaction when given, after the
-    deletes that ended those reads, so the close is owed exactly when they commit; a read a
-    rolled-back delete leaves open keeps its access. Without one, written and committed on its
-    own connection, so it stands whatever the caller's transaction does."""
+async def owe_closes(cloud_ids: Iterable[str | None], session: AsyncSession) -> None:
+    """Record, in *session*'s transaction, each relay fetch whose close is owed: written by
+    the same transaction that ends or deletes the reads holding them, so the close is owed
+    exactly when that commits, whatever stops the process after. A transaction rolled back
+    leaves its reads open and owes nothing. close_owed asks the relay once it commits; the
+    fetch loop and the startup sweep ask again until the relay confirms."""
     owed = sorted({cloud_id for cloud_id in cloud_ids if cloud_id})
-    if not owed:
-        return
-    insert = pg_insert(MigrationRelayClose).values([{"cloud_id": c} for c in owed]).on_conflict_do_nothing()
-    if session is not None:
-        await session.execute(insert)
-        return
-    async with _maker()() as s:
-        await s.execute(insert)
-        await s.commit()
+    if owed:
+        await session.execute(
+            pg_insert(MigrationRelayClose).values([{"cloud_id": c} for c in owed]).on_conflict_do_nothing())
+
+
+async def close_owed(cloud_ids: Iterable[str | None]) -> int:
+    """Ask the relay to close each owed access, with nothing held, and forget each close it
+    confirms. Returns how many are still owed: those are asked again every fetch loop round
+    and at startup (sweep_cleanup_tasks), and never keep the owner from what they did."""
+    owed = sorted({cloud_id for cloud_id in cloud_ids if cloud_id})
+    closed = [cloud_id for cloud_id in owed if await closed_at_relay(cloud_id)]
+    if closed:
+        async with _maker()() as s:
+            await s.execute(delete(MigrationRelayClose).where(MigrationRelayClose.cloud_id.in_(closed)))
+            await s.commit()
+    if len(closed) < len(owed):
+        logger.warning("The relay did not confirm %d Xero access close(s); asked again next round",
+                       len(owed) - len(closed))
+    return len(owed) - len(closed)
 
 
 async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> list[str | None]:
@@ -261,8 +269,9 @@ async def _stop_row(session: AsyncSession, row: MigrationAttachmentFetch | None,
     if row is not None and row.status in OPEN:
         row.status, row.next_attempt_at = "stopped", None
         cloud_id, token = row.cloud_id, row.scan_token
+        await owe_closes([cloud_id], session)
         await session.commit()
-        await close_at_relay(cloud_id)
+        await close_owed([cloud_id])
         store.delete_scan(token)
     else:
         await session.commit()
@@ -285,13 +294,21 @@ async def start(session: AsyncSession, run: MigrationRun, user_id: uuid.UUID) ->
         operation = _next_operation(run.id, row.operation_id if row else None)
     else:
         operation = row.operation_id
-    if row is not None and row.status == "confirming":  # signing in to another organisation
-        await close_at_relay(row.cloud_id)
     created = await _cloud("POST", "/xero-attachments", payload={"operation_id": str(operation)}, expected=201)
+    cloud_id = str(created.get("id") or "") or None
     row = await _locked_row(session, run)
     if (None if row is None else (row.operation_id, row.status)) != seen:
-        await session.commit()  # nothing written: the locks go before the relay is read again
+        # Nothing written: a relay fetch no read holds is closed, and the locks go before
+        # the relay is read again.
+        lost = [cloud_id] if row is None or row.cloud_id != cloud_id else []
+        await owe_closes(lost, session)
+        await session.commit()
+        await close_owed(lost)
         return await view(session, run)
+    # Signing in to another organisation replaces the read waiting for confirmation: its
+    # access is owed a close in the transaction that replaces it.
+    replaced = [row.cloud_id] if row is not None and row.status in OPEN and row.cloud_id != cloud_id else []
+    await owe_closes(replaced, session)
     if row is None:
         row = MigrationAttachmentFetch(migration_run_id=run.id, started_by_user_id=user_id)
         session.add(row)
@@ -299,8 +316,9 @@ async def start(session: AsyncSession, run: MigrationRun, user_id: uuid.UUID) ->
         row.progress, row.organisation, row.error, row.next_attempt_at = {}, "", "", None
         row.tenant_id = None
     row.operation_id, row.status, row.started_by_user_id = operation, "signing_in", user_id
-    row.cloud_id = str(created.get("id") or "") or None
+    row.cloud_id = cloud_id
     await session.commit()
+    await close_owed(replaced)
     out = await view(session, run)
     out["authorize_url"] = created.get("authorize_url") or out.get("authorize_url")
     return out
@@ -396,9 +414,13 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     cloud_id = str(created.get("id") or "") or None
 
     async def lost(current: MigrationAttachmentFetch | None) -> dict:
+        """Nothing written: the scan reserved is deleted and a relay fetch no read holds is
+        owed a close, then the locks go."""
         store.delete_scan(token)
-        if current is None or current.cloud_id != cloud_id:
-            await close_at_relay(cloud_id)
+        unheld = [cloud_id] if current is None or current.cloud_id != cloud_id else []
+        await owe_closes(unheld, session)
+        await session.commit()
+        await close_owed(unheld)
         if current is None:
             raise HTTPException(status_code=409, detail=t("migration.xero_att_confirm_gone"))
         return await _snapshot_view(current)
@@ -406,23 +428,23 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     # The company is held until the read is written: a reset either waits for it and then
     # finds the read open, or went first and this start keeps nothing.
     if company_id is not None and not await hold_company(session, company_id):
-        await session.commit()
         return await lost(None)
     # The login's row serialises its starts: one snapshot fetch per login in each company. A
     # login removed meanwhile keeps nothing.
     if await session.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True)) is None:
-        await session.commit()
         return await lost(None)
     row = await _snapshot_row(session, user_id, company_id, lock=True)
     if row is not None and (row.operation_id, row.status) != seen:
-        await session.commit()
         return await lost(row)
-    previous = None
+    previous, replaced = None, []
     if row is None:
         row = MigrationAttachmentFetch(job=SNAPSHOT, started_by_user_id=user_id)
         session.add(row)
     else:
-        previous = (row.scan_token, row.cloud_id if row.status in OPEN else None)
+        # An open read this start replaces is owed its close in the replacing transaction.
+        previous = row.scan_token
+        replaced = [row.cloud_id] if row.status in OPEN and row.cloud_id != cloud_id else []
+        await owe_closes(replaced, session)
     row.started_in_company_id = company_id
     row.operation_id, row.status, row.cloud_id = operation, "signing_in", cloud_id
     row.scan_owner, row.scan_token = store.owner_json(owner), token
@@ -432,11 +454,9 @@ async def start_snapshot(session: AsyncSession, owner: store.ScanOwner, company_
     row.organisation, row.error, row.tenant_id, row.next_attempt_at = "", "", None, None
     row.bound_tenant_id, row.bound_organisation = None, ""
     await session.commit()
-    if previous is not None:
-        if previous[0] != token:
-            store.delete_scan(previous[0])
-        if previous[1] and previous[1] != cloud_id:
-            await close_at_relay(previous[1])
+    if previous is not None and previous != token:
+        store.delete_scan(previous)
+    await close_owed(replaced)
     out = await _snapshot_view(row)
     out["authorize_url"] = created.get("authorize_url") or out.get("authorize_url")
     return out
@@ -556,10 +576,24 @@ class _Fetch:
         values = {"status": "failed", "error": message, "next_attempt_at": None}
         if self.snapshot:
             values["progress"] = {**self.progress, "next_action": next_action}
-        await self.save(**values)
-        await close_at_relay(self.cloud_id)
+        await self.end(values)
         store.delete_scan(self.scan_token)
         raise _Pause
+
+    async def end(self, values: dict, notice=None) -> bool:
+        """End this operation with *values* (a terminal status) while it is still live, its
+        relay close owed and *notice* written in the same transaction; then ask the relay.
+        Whether this round ended it: an operation already ended or replaced owed its close then."""
+        async with _maker()() as s:
+            ended = await self._update(s, values)
+            if ended:
+                if notice is not None:
+                    await notice(s)
+                await owe_closes([self.cloud_id], s)
+            await s.commit()
+        if ended:
+            await close_owed([self.cloud_id])
+        return ended
 
     async def relay(self, path: str, params: dict | None = None, *, total_s: float = 35,
                     refusable: bool = False, file: str | None = None) -> httpx.Response | str:
@@ -609,16 +643,8 @@ class _Fetch:
         """Whether the relay still holds this read's sign-in as connected. A books read the
         relay answers 404 while it does is a read that relay does not serve: it was released
         before this app."""
-        try:
-            response = await cloud_entitlement.authenticated_request("GET", f"/xero-attachments/{self.cloud_id}")
-        except (httpx.HTTPError, TimeoutError):
-            return False
-        if response is None or response.status_code != 200:
-            return False
-        try:
-            return response.json().get("status") == "connected"
-        except (ValueError, AttributeError):
-            return False
+        code, status = await _relay_fetch_status("GET", self.cloud_id)
+        return code == 200 and status == "connected"
 
     async def read(self, path: str, params: dict | None = None, *, records: str | None = None,
                    refusable: bool = False) -> dict | None:
@@ -805,30 +831,27 @@ class _Fetch:
             await self.fail(refusal_text(exc.detail))
 
     async def finish_snapshot(self) -> None:
-        """Every page read: close the Xero access, assemble xero-snapshot.json from the
-        stored pages and scan it under the reserved token. Each step can be taken again:
-        a finish interrupted after the scan was recorded opens that scan, and the fetch
-        is marked done in the same transaction as its notice."""
+        """Every page read: assemble xero-snapshot.json from the stored pages and scan it
+        under the reserved token. Each step can be taken again: a finish interrupted after
+        the scan was recorded opens that scan, and the fetch is marked done, its notice
+        written and its Xero access owed a close in one transaction."""
         if not store.recorded(self.scan_token, owner=self.scan_owner):
             await self.assemble_snapshot()
         try:
             await store.scan_reserved(self.scan_token, SNAPSHOT_FILE, owner=self.scan_owner)
         except store.ScanStoreError as exc:
             await self.fail(refusal_text(exc.detail))
-        async with _maker()() as s:
-            done = await self._update(s, {"status": "done", "error": "", "next_attempt_at": None})
-            if done and self.company_id is not None:
+        async def notice(s: AsyncSession) -> None:
+            if self.company_id is not None:
                 await notification_service.create_keyed(
                     s, self.company_id, "system", "notice.xero_snapshot_fetched",
                     {"organisation": self.organisation}, action_url="/setup/new-company")
-            await s.commit()
-        if not done:
+        if not await self.end({"status": "done", "error": "", "next_attempt_at": None}, notice):
             store.delete_scan(self.scan_token)
 
     async def assemble_snapshot(self) -> None:
-        """Close the Xero access and write xero-snapshot.json from the stored pages, one page
-        at a time, so what it holds stays near one page whatever the pages come to."""
-        await close_at_relay(self.cloud_id)
+        """Write xero-snapshot.json from the stored pages, one page at a time, so what it
+        holds stays near one page whatever the pages come to."""
         progress = {resource: int(self.progress.get(resource, 0)) for resource in SNAPSHOT_RESOURCES}
         head = dump_json({"kind": "xero-snapshot", "organisation_id": self.tenant_id,
                           "fetched_at": datetime.now(timezone.utc).isoformat(), "progress": progress,
@@ -980,23 +1003,29 @@ class _Fetch:
                               source="migration", idempotency_key=key,
                               metadata_={"xero_document": document_key(kind, doc_id)})
             await s.execute(delete(MigrationCleanupTask).where(MigrationCleanupTask.id == task_id))
+            # The file is linked only while this operation is still live, read under the
+            # fetch's row lock, which a stop, a new operation, a discard and a reset take to
+            # end it: one that ended the fetch while the file downloaded wins, and the file
+            # goes with the rolled-back link.
+            if await s.scalar(select(MigrationAttachmentFetch.id).where(
+                    MigrationAttachmentFetch.id == self.row_id, MigrationAttachmentFetch.operation_id == self.operation,
+                    MigrationAttachmentFetch.status.in_(LIVE)).with_for_update(read=True)) is None:
+                await s.rollback()
+                await run_cleanup_task(s, task_id)
+                raise _Pause
             await s.commit()
         return None
 
     async def finished(self) -> None:
-        """Mark the fetch done in the same transaction as its notice, so a round interrupted
-        here ends it on the next round with exactly one notice; then close the Xero access."""
-        async with _maker()() as s:
-            done = await self._update(s, {"status": "done", "error": "", "next_attempt_at": None})
-            if done:
-                await notification_service.create_keyed(
-                    s, self.company_id, "system", "notice.xero_attachments_fetched",
-                    {"attached": self.progress.get("attached", 0), "total": self.progress.get("total", 0),
-                     "organisation": self.organisation},
-                    action_url=f"/migrations/{self.run_id}")
-            await s.commit()
-        if done:
-            await close_at_relay(self.cloud_id)
+        """Mark the fetch done in the same transaction as its notice and its owed relay
+        close, so a round interrupted here ends it on the next round with exactly one notice."""
+        async def notice(s: AsyncSession) -> None:
+            await notification_service.create_keyed(
+                s, self.company_id, "system", "notice.xero_attachments_fetched",
+                {"attached": self.progress.get("attached", 0), "total": self.progress.get("total", 0),
+                 "organisation": self.organisation},
+                action_url=f"/migrations/{self.run_id}")
+        await self.end({"status": "done", "error": "", "next_attempt_at": None}, notice)
 
 
 def _part(path: str) -> str:

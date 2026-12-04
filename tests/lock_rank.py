@@ -112,15 +112,15 @@ RANKS: dict[str, int] = {
     "row:connector_media_tokens": 82,
     "row:marketplace_configs": 87, "row:work_centers": 88, "row:supporter_badges": 89, "row:ai_usage": 90,
     "row:ai_job_steps": 91, "row:subscription_email_attempts": 92,
+    # A relay close is owed in the transaction that ends or deletes its Xero reads, after
+    # their rows (migration_xero_attachments owe_closes), before the notices and a login delete.
+    "row:migration_relay_closes": 94,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,
     # A login is deleted only by a bootstrap discard (celerp/services/migrations.py discard), as
     # the transaction's last write, after its company's notices.
     "key:users": 98,
-    # A relay close is owed in the transaction of the deletes that ended its Xero reads, as its
-    # last write (company_reset.reset, migrations.discard), so it is owed only if they commit.
-    "row:migration_relay_closes": 99,
 }
 
 
