@@ -270,8 +270,11 @@ def test_received_file_input_checks():
         with pytest.raises(Unreadable, match="BT-131 is not a number"):
             amount(text, "BT-131")
     # An ISO date in its basic form (no hyphens) parses but is not the YYYY-MM-DD the term takes.
+    model = ubl_io.read(ubl())
     with pytest.raises(Unreadable, match="BT-2 is not a date"):
-        check(replace(ubl_io.read(ubl()), issue_date="20260105"))
+        check(replace(model, issue_date="20260105"))
+    with pytest.raises(Unreadable, match="BT-149 of line .* must be more than 0"):
+        check(replace(model, lines=(replace(model.lines[0], base_quantity=Decimal(0)),)))
 
 
 def test_cii_reader_refuses_a_ubl_file():
