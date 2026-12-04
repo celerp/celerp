@@ -1774,6 +1774,18 @@ class TestContactTaxNumbers:
             r = await ui_client.get("/contacts/ct:8/tax-ids/_section")
         assert r.text.count("--") >= 4 and "Add tax number" in r.text
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status,detail", [(404, "Contact not found"), (401, "Not authenticated")])
+    async def test_refused_read_answers_in_the_section_and_an_expired_session_signs_in(self, ui_client, status, detail):
+        from ui.api_client import APIError
+        ui_client.cookies.update(_authed())
+        with patch("ui.api_client.get_contact", new=AsyncMock(side_effect=APIError(status, detail))):
+            r = await ui_client.get("/contacts/ct:7/tax-ids/_section")
+        if status == 401:
+            assert r.status_code == 302 and r.headers["location"].startswith("/login"), (r.status_code, r.text)
+        else:
+            assert r.status_code == 200 and detail in r.text and "cell-error" in r.text, r.text
+
     def test_contact_cells_without_a_session_answer_signed_out_in_place(self):
         """Mounted where no sign-in guard runs first, the address form and tax number cells answer
         signed out in the fragment and never call the API."""
