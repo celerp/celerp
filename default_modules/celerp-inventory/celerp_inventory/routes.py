@@ -3658,7 +3658,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
 
     computed_mother_weight: float | None = None
     if parent_is_weight_unit:
-        pass   # her weight follows her quantity, set by the quantity events above
+        pass   # the quantity events above carry her weight (engine._seal_net_weight)
     elif payload.mother_weight is not None:
         # User explicitly re-weighed the mother parcel — use that value directly.
         computed_mother_weight = round(payload.mother_weight, weight_decimals)

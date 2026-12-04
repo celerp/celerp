@@ -9,6 +9,7 @@ from celerp.services.money import round_basis
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
 from celerp.services.pricing import coerce_price
+from celerp.services.units import SEALED_NET_WEIGHT
 
 # Maps old weight_unit abbreviations to new unit names
 _WEIGHT_UNIT_MAP: dict[str, str] = {
@@ -472,6 +473,7 @@ def _stamp_status_doc(current: dict, data: dict) -> None:
 
 def apply_item_event(state: dict, event_type: str, data: dict) -> dict:
     current = _apply_item_event(state, event_type, data)
+    current.update(data.get(SEALED_NET_WEIGHT) or {})
     _follow_net_weight(current)
     _fold_legacy_category_fields(current, _written(event_type, data, state))
     _keep_on_books(state, current, event_type, data)
@@ -481,8 +483,9 @@ def apply_item_event(state: dict, event_type: str, data: dict) -> dict:
 def _follow_net_weight(current: dict) -> None:
     """An item whose weight unit is its sell unit is sold by weight: its quantity IS its net
     weight, so the weight follows every change of quantity, whichever event makes it. The
-    event writer gives a weight-sold item that weight unit (engine._seal_net_weight), since
-    only it can read the company's units."""
+    event writer gives a weight-sold item that weight unit on every event that changes its
+    measures (engine._seal_net_weight, recorded as units.SEALED_NET_WEIGHT on events that do
+    not carry item fields), since only it can read the company's units."""
     if current.get("weight_unit") and current.get("weight_unit") == current.get("sell_by") \
             and current.get("quantity") is not None:
         current["weight"] = current["quantity"]

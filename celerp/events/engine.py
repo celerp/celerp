@@ -473,42 +473,52 @@ def _record_consignor_payable(kwargs: dict, previous_state: dict | None) -> None
 _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated", "item.inventory_on_books.recorded"})
 
 
+# Item events whose data the item takes as its fields: the seal writes its weight fields there.
 _NET_WEIGHT_WRITES = frozenset({"item.created", "item.snapshot", "item.patched", "item.updated"})
+_NET_WEIGHT_KEYS = ("quantity", "sell_by", "weight", "weight_unit")
 
 
 async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -> None:
     """An item sold by a weight unit stores that unit as its weight unit and its quantity as
-    its weight (units.net_weight_fields), whatever its writer passes: a create or edit that
-    leaves it otherwise (a copied mother or template, a category default, a changed sell unit)
-    is written with the sell unit, and the projection keeps the weight with the quantity on
-    every later change (projections._follow_net_weight). Recorded in the event, so a replay
-    stores what the write stored. The item (``previous_state``) and the units are read under
-    the company lock emit_event already holds, as its last holder committed them
-    (company_lock.held_company), so the engine takes no lock of its own. A change of sell unit
-    without the quantity in the new unit is refused (units.net_weight_refusal), never stored
-    as the old number under the new unit."""
-    if kwargs["event_type"] not in _NET_WEIGHT_WRITES:
+    its weight (units.net_weight_fields), whatever its writer passes and whichever event
+    writes it: a create or edit that leaves it otherwise (a copied mother or template, a
+    category default, a changed sell unit) and every event that changes its quantity or weight
+    (a sale, return, split, adjustment, consumption or production). An item that keeps, as it
+    was, a weight an earlier release stored in another weight unit keeps it: neither figure
+    can be read as the other (units.net_weight_in_other_unit), so only a person resolves it.
+    Recorded in the event (an edit's fields_changed, a create's fields, any other event's
+    units.SEALED_NET_WEIGHT, which the projection applies), so a replay stores what the write
+    stored. The item (``previous_state``) and the units are read under the company lock
+    emit_event already holds, as its last holder committed them (company_lock.held_company),
+    so the engine takes no lock of its own. A change of sell unit without the quantity in the
+    new unit is refused (units.net_weight_refusal), never stored as the old number under the
+    new unit."""
+    event_type = kwargs["event_type"]
+    before = previous_state or {}
+    after = ProjectionEngine._apply(before, event_type, kwargs["data"])
+    if event_type not in _NET_WEIGHT_WRITES and all(after.get(k) == before.get(k) for k in _NET_WEIGHT_KEYS):
         return
     from celerp.services.company_lock import held_company
-    from celerp.services.units import build_unit_map, net_weight_fields, net_weight_refusal, units_of
+    from celerp.services.units import (SEALED_NET_WEIGHT, build_unit_map, net_weight_fields, net_weight_refusal,
+                                       units_of)
 
-    before = previous_state or {}
-    after = ProjectionEngine._apply(before, kwargs["event_type"], kwargs["data"])
     unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
     given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
-             if kwargs["event_type"] == "item.updated" else kwargs["data"])
+             if event_type == "item.updated" else kwargs["data"])
     # Only the quantity is judged here: the weight fields a writer passes are replaced below.
     if refused := net_weight_refusal({"quantity": given.get("quantity")}, after, unit_map, before=previous_state):
         raise HTTPException(status_code=422, detail=refused)
-    fill = {k: v for k, v in net_weight_fields(after, unit_map).items() if after.get(k) != v}
+    fill = {k: v for k, v in net_weight_fields(after, unit_map, previous_state).items() if after.get(k) != v}
     if not fill:
         return
     data = dict(kwargs["data"])
-    if kwargs["event_type"] == "item.updated":
+    if event_type == "item.updated":
         data["fields_changed"] = {**data["fields_changed"],
                                   **{k: {"old": before.get(k), "new": v} for k, v in fill.items()}}
-    else:
+    elif event_type in _NET_WEIGHT_WRITES:
         data.update(fill)
+    else:
+        data[SEALED_NET_WEIGHT] = fill
     kwargs["data"] = data
 
 

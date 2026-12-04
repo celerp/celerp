@@ -1,0 +1,214 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""One rule for a weight-sold item's stored weight, whichever event writes it (issue #439).
+
+A weight held in the sell unit follows the quantity, and stale fields are given the sell unit
+by the event writer on every event that changes the item's measures (engine._seal_net_weight).
+A weight an earlier release stored in another weight unit (2 gram on an item sold by the
+carat) cannot be read as the quantity nor the quantity as it, so every write that keeps it
+keeps it: an edit of another field, a sale, a return, a split, an adjustment, consumption or
+production. Only a write that changes the weight or its unit resolves it."""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from celerp.models.projections import Projection
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _create(client, auth, sku: str, qty, sell_by: str = "carat") -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": sku, "name": sku, "quantity": qty, "sell_by": sell_by, "category": "colored_stone",
+        "status": "available"})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _state(session, auth, item_id: str) -> dict:
+    session.expire_all()
+    return (await session.get(Projection, (auth["company_id"], item_id))).state
+
+
+async def _left_as(session, auth, item_id: str, weight, weight_unit) -> None:
+    """The item as an earlier release stored it (a released row, not a write)."""
+    session.expire_all()
+    row = await session.get(Projection, (auth["company_id"], item_id))
+    row.state = {**row.state, "weight": weight, "weight_unit": weight_unit}
+    await session.commit()
+
+
+async def _legacy(client, auth, session, sku: str, qty=10) -> str:
+    """v2.10.0's sell-unit change: 10 carat storing 2 gram."""
+    item = await _create(client, auth, sku, qty)
+    await _left_as(session, auth, item, 2, "gram")
+    return item
+
+
+async def _emit(session, auth, item_id: str, event_type: str, data: dict) -> bool:
+    """Whether the event was written: one another guard refuses writes nothing."""
+    from fastapi import HTTPException
+
+    from celerp.events.engine import emit_event
+
+    try:
+            await emit_event(session, company_id=auth["company_id"], entity_id=item_id, entity_type="item",
+                         event_type=event_type, data=data, actor_id=None, location_id=None,
+                         source="test", idempotency_key=f"t:{uuid.uuid4()}")
+    except HTTPException:
+        await session.rollback()
+        return False
+    await session.commit()
+    return True
+
+
+def _measures(state: dict) -> tuple:
+    return state.get("quantity"), state.get("weight"), state.get("weight_unit")
+
+
+async def test_an_edit_of_another_field_keeps_a_weight_held_in_another_unit(client, auth, session):
+    item = await _legacy(client, auth, session, "UNR-EDIT")
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "name": {"old": "UNR-EDIT", "new": "Renamed"}}})
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, item)
+    assert state["name"] == "Renamed"
+    assert _measures(state) == (10, 2, "gram")
+
+
+async def test_an_edit_sending_the_stored_weight_back_is_accepted_and_keeps_it(client, auth, session):
+    """An edit form sends every field it shows: the stored weight sent back unchanged is no
+    contradiction, and the edit of the other field stands."""
+    item = await _legacy(client, auth, session, "UNR-FORM")
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "name": {"old": "UNR-FORM", "new": "Formed"},
+        "weight": {"old": 2, "new": 2}, "weight_unit": {"old": "gram", "new": "gram"}}})
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, item)) == (10, 2, "gram")
+
+
+async def test_setting_the_weight_unit_to_the_sell_unit_resolves_it(client, auth, session):
+    item = await _legacy(client, auth, session, "UNR-FIX")
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "weight_unit": {"old": "gram", "new": "carat"}}})
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, item)) == (10, 10, "carat")
+
+
+async def test_a_consistent_item_edit_needs_no_extra_step(client, auth, session):
+    item = await _create(client, auth, "UNR-OK", 5)
+    r = await client.patch(f"/items/{item}", headers=auth["headers"], json={"fields_changed": {
+        "name": {"old": "UNR-OK", "new": "Fine"}}})
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, item)) == (5, 5, "carat")
+
+
+# Data every item event's schema and projection read, so each can be applied to the same item.
+_GENERIC = {
+    "new_qty": 4, "quantity_fulfilled": 4, "quantity_restored": 4, "quantity_consumed": 1,
+    "quantity_produced": 1, "original_qty": 4, "quantity": 1, "qty": 1, "quantities": [1],
+    "restored_status": "available", "new_status": "available", "status": "available",
+    "source_doc_id": "doc:census", "doc_number": "C-1", "fields_changed": {},
+    "recipe": {}, "workflow": {}, "cost_total": 0, "unit_cost": 0, "parent_cost_total": 0, "child_cost_total": 0,
+    "new_price": 0, "price_type": "retail_price", "inventory_account_code": "1200", "account": "5000",
+    "consignor_payable_code": "2100", "consignor_id": "contact:census", "consignment_doc_id": "doc:c",
+    "bill_doc_id": "doc:b", "source_bill_id": "doc:b", "kind": "freight", "child_id": "item:x",
+    "parent_id": "item:y", "parent_sku": "P", "child_sku": "C", "child_category": "colored_stone",
+    "category": "colored_stone", "child_ids": [], "merged_into": "item:z", "source_entity_ids": ["item:y"],
+    "fulfilled_by": "census", "reversed_by": "census", "reason": "census", "entity_id": "item:x",
+    "entity_type": "item", "file_id": "f1", "mime": "image/png", "size": 1, "document_tag": "other",
+    "description": "d", "filename": "f.png", "from_account": "1200", "amount": 0,
+}
+_QUANTITIES = {"new_qty", "quantity_fulfilled", "quantity_restored", "quantity_consumed", "quantity_produced",
+               "original_qty"}
+# Births give the item its fields (test_weight_sold_boundary); every other event is the census.
+_BIRTHS = {"item.created", "item.snapshot"}
+
+
+def _item_event_types() -> list[str]:
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+
+    return sorted(t for t in EVENT_SCHEMA_MAP if t.startswith("item.") and t not in _BIRTHS)
+
+
+def _data(event_type: str, location_id: str = "census-location") -> dict:
+    """The census data an event's schema declares, and every quantity a projection may read."""
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+
+    given = {**_GENERIC, "to_location_id": location_id}
+    return {k: v for k, v in given.items() if k in EVENT_SCHEMA_MAP[event_type].model_fields or k in _QUANTITIES}
+
+
+def _changes_measures(event_type: str) -> bool:
+    from celerp_inventory.projections import apply_item_event
+
+    before = {"sku": "S", "quantity": 10, "sell_by": "carat", "weight": None, "weight_unit": None,
+              "status": "available"}
+    after = apply_item_event(dict(before), event_type, _data(event_type))
+    return any(after.get(k) != before.get(k) for k in ("quantity", "weight", "weight_unit"))
+
+
+async def test_every_item_event_is_judged():
+    """Each registered item event applies to the census data and passes its schema, so the
+    census below judges every one of them."""
+    from celerp.events.schemas import EVENT_SCHEMA_MAP
+
+    for event_type in _item_event_types():
+        EVENT_SCHEMA_MAP[event_type](**_data(event_type))
+        _changes_measures(event_type)
+
+
+async def test_the_census_finds_every_quantity_event():
+    """The census below covers what sells, returns, splits, adjusts, consumes, produces and
+    restores stock, read from the event registry, not listed by hand."""
+    found = {t for t in _item_event_types() if _changes_measures(t)}
+    assert {"item.quantity.adjusted", "item.fulfilled", "item.fulfillment_reversed", "item.consumed",
+            "item.produced", "item.source_deactivated", "item.merge_undone"} <= found
+
+
+@pytest.mark.parametrize("event_type", _item_event_types())
+async def test_every_item_event_passes_the_seal(client, auth, session, event_type):
+    """Every registered item event: an item whose stored weight fields lag (no weight unit, as
+    a released row may hold) stores the sell unit and quantity after any event that changes
+    its measures or edits it, and a weight held in another weight unit is kept as stored by
+    every one of them. An event that changes neither leaves the stale row as it was."""
+    r = await client.post("/companies/me/locations", headers=auth["headers"],
+                          json={"name": f"Vault {event_type}", "type": "warehouse"})
+    assert r.status_code == 200, r.text
+    data = _data(event_type, r.json()["id"])
+    stale = await _create(client, auth, f"CEN-S-{event_type}", 10)
+    await _left_as(session, auth, stale, None, None)
+    written = await _emit(session, auth, stale, event_type, dict(data))
+    state = await _state(session, auth, stale)
+    if written and (_changes_measures(event_type) or event_type in ("item.updated", "item.patched")):
+        assert state["weight_unit"] == "carat" and state["weight"] == state["quantity"]
+    else:
+        assert (state["weight"], state["weight_unit"]) == (None, None)
+
+    legacy = await _legacy(client, auth, session, f"CEN-L-{event_type}")
+    await _emit(session, auth, legacy, event_type, dict(data))
+    state = await _state(session, auth, legacy)
+    assert (state["weight"], state["weight_unit"]) == (2, "gram")
+
+
+async def test_a_split_keeps_the_mothers_weight_held_in_another_unit(client, auth, session):
+    """A split takes carats off the mother; how her stored grams divide is not known, so they are
+    kept as stored for a person to check, and the child stores her own carats."""
+    mother = await _legacy(client, auth, session, "UNR-SPLIT")
+    r = await client.post(f"/items/{mother}/split", headers=auth["headers"], json={
+        "children": [{"sku": "UNR-SPLIT-A", "quantity": 3, "weight": 3}]})
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, mother)) == (7, 2, "gram")
+    child = r.json()["children"][0]["id"]
+    assert _measures(await _state(session, auth, child)) == (3, 3, "carat")
+
+
+async def test_a_split_of_a_stale_mother_stores_her_sell_unit(client, auth, session):
+    mother = await _create(client, auth, "STALE-SPLIT", 10)
+    await _left_as(session, auth, mother, None, None)
+    r = await client.post(f"/items/{mother}/split", headers=auth["headers"], json={
+        "children": [{"sku": "STALE-SPLIT-A", "quantity": 3, "weight": 3}]})
+    assert r.status_code == 200, r.text
+    assert _measures(await _state(session, auth, mother)) == (7, 7, "carat")

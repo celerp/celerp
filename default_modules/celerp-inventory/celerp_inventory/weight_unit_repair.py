@@ -69,11 +69,12 @@ def _check_label(state: dict, entity_id: str) -> str:
 
 
 def _stale_fields(state: dict, unit_map: dict) -> dict:
-    """The weight fields the item stores that differ from the ones it shows, as fields_changed."""
+    """The weight fields the item stores that differ from the ones it shows, as fields_changed:
+    none for a weight held in another weight unit, which stays as stored (units.net_weight_fields)."""
     from celerp.services.units import net_weight_fields
 
     return {key: {"old": state.get(key), "new": value}
-            for key, value in net_weight_fields(state, unit_map).items() if state.get(key) != value}
+            for key, value in net_weight_fields(state, unit_map, state).items() if state.get(key) != value}
 
 
 async def repair_weight_units(session: AsyncSession) -> dict:
@@ -130,7 +131,7 @@ async def _repair_company(session: AsyncSession, company, correct: bool = True) 
     check = [_check_label(state, entity_id) for entity_id, state in rows
              if net_weight_in_other_unit(state or {}, unit_map)]
     stale = {entity_id: state for entity_id, state in rows if correct
-             and not net_weight_in_other_unit(state or {}, unit_map) and _stale_fields(state or {}, unit_map)}
+             and _stale_fields(state or {}, unit_map)}
     if not stale and not check:
         return 0, 0
     if await is_company_migration_staged(session, company.id):
@@ -141,7 +142,7 @@ async def _repair_company(session: AsyncSession, company, correct: bool = True) 
             async with session.begin_nested():
                 row = await session.get(Projection, {"company_id": company.id, "entity_id": entity_id})
                 changed = _stale_fields(row.state or {}, unit_map)
-                if not changed or net_weight_in_other_unit(row.state or {}, unit_map):
+                if not changed:
                     continue
                 await emit_event(
                     session, company_id=company.id, entity_id=entity_id, entity_type="item",

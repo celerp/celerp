@@ -115,6 +115,11 @@ def settings_units(settings: dict | None) -> list[dict]:
     return (settings or {}).get("units") or DEFAULT_UNITS
 
 
+# The weight fields engine._seal_net_weight records on an item event whose data the item does
+# not take as its fields (a sale, an adjustment): the projection stores them as given.
+SEALED_NET_WEIGHT = "sealed_net_weight"
+
+
 def is_weight_unit(unit_name: str | None, unit_map: dict[str, dict]) -> bool:
     """Return True if the named unit has unit_type='weight'."""
     if not unit_name:
@@ -135,11 +140,17 @@ def item_net_weight(item: dict, unit_map: dict[str, dict]) -> tuple:
     return item.get("weight"), item.get("weight_unit")
 
 
-def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
+def net_weight_fields(item: dict, unit_map: dict[str, dict], before: dict | None = None) -> dict:
     """The weight fields an item sold by a weight unit stores ({} for any other item):
-    its weight unit is the sell_by and its weight the quantity, as item_net_weight reads."""
+    its weight unit is the sell_by and its weight the quantity, as item_net_weight reads.
+    Also {} for an item that keeps, as it was (``before``, the item ahead of the write), a
+    weight held in another weight unit (net_weight_in_other_unit): neither figure can be read
+    as the other, so the stored weight stays until a person changes it."""
     sell_by = item.get("sell_by")
     if not is_weight_unit(sell_by, unit_map):
+        return {}
+    if (before is not None and net_weight_in_other_unit(before, unit_map) and net_weight_in_other_unit(item, unit_map)
+            and (item.get("weight"), item.get("weight_unit")) == (before.get("weight"), before.get("weight_unit"))):
         return {}
     quantity = item.get("quantity")
     return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
@@ -182,7 +193,7 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
     a different value instead of dropping it."""
     if sell_unit_needs_quantity(given, before, item, unit_map):
         return "quantity"
-    fields = net_weight_fields(item, unit_map)
+    fields = net_weight_fields(item, unit_map, before)
     for key in ("weight_unit", "weight"):
         value = given.get(key)
         if key not in fields or value in (None, ""):
@@ -211,7 +222,7 @@ def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label
     if key == "quantity":
         return catalog_refusal("inventory.err_sell_unit_needs_quantity",
                                item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))
-    expected = net_weight_fields(item, unit_map)[key]
+    expected = net_weight_fields(item, unit_map, before)[key]
     shown = expected if key == "weight_unit" else plain_number(float(expected))
     return catalog_refusal("inventory.err_weight_is_quantity", field=label(key),
                            unit=item.get("sell_by"), expected=shown)
