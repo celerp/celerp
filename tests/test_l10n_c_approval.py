@@ -383,7 +383,8 @@ async def test_install_checks_candidate_against_approvals(client, session, monke
 def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):
     """A stored folder with no readable version lists as an empty version; activating a module
     with no candidate is refused as not installed; an installed copy that cannot move aside is
-    refused naming it and the candidate stays stored."""
+    refused naming it and the candidate stays stored; a candidate that cannot move in is refused
+    naming it and the installed copy is put back."""
     import os
 
     from celerp.modules import importer
@@ -412,6 +413,19 @@ def test_candidate_swap_refusals(module_dir, data_dir, monkeypatch):
         importer._activate("zzmod")
     assert f"{module_dir / 'zzmod'}: busy" in refused.value.args[0]
     assert (importer.candidates_dir() / "zzmod").is_dir() and (module_dir / "zzmod" / "__init__.py").exists()
+
+    candidate = importer.candidates_dir() / "zzmod"
+
+    def stuck_candidate(src, dst):
+        if str(src) == str(candidate):
+            raise OSError("busy")
+        real(src, dst)
+
+    monkeypatch.setattr(importer.os, "replace", stuck_candidate)
+    with pytest.raises(importer.ModuleImportError) as refused:
+        importer._activate("zzmod")
+    assert f"{candidate}: busy" in refused.value.args[0]
+    assert (module_dir / "zzmod" / "__init__.py").exists() and not (module_dir / ".zzmod.previous").exists()
 
 
 async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, zz_modules, data_dir, monkeypatch):
