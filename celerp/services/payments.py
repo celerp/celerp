@@ -666,9 +666,6 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                 if not detached:
                     stuck.add(key)
                     break
-            else:
-                if leaving:
-                    docrows = await lock_projections(session, cid, list(docrows))  # as the detaching left them
             if stuck & leaving.keys():
                 await session.rollback()
                 continue
