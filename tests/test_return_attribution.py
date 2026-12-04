@@ -182,6 +182,20 @@ async def test_an_overvalued_partial_return_leaves_later_receipts_their_own_cost
     assert (await _back(session, auth, [lot]))[lot] == (Decimal(10), Decimal(100))
 
 
+async def test_a_history_booked_up_to_its_sale_leaves_later_units_nothing_to_take_back(client, session, auth):
+    """A release booked 90 for 3 units of a 10-unit lot that cost 100. A 4th unit takes the 10
+    the sale has left, and a 5th, still short of the lot's 10, comes back at nothing: never 110
+    of a 100 sale."""
+    sku = f"RCP-{uuid.uuid4().hex[:4]}"
+    lot, inv, _cn_id, _books = await _history_of(client, session, auth, sku, 30.0)
+    totals = []
+    for _ in range(2):
+        r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1)
+        assert r.status_code == 200, r.text
+        totals.append(r.json()["total_cogs_reversed"])
+    assert totals == ["10.00", "0.00"]
+    assert (await _back(session, auth, [lot]))[lot] == (Decimal(5), Decimal(100))
+
 async def test_an_undervalued_history_is_named_and_later_receipts_take_their_own_share(client, session, auth):
     """A release booked 15 for 3 units of a 10-unit lot that cost 100 (15 below their share).
     A 4th unit comes back at its own 10, the 15 is named on the note as booked below the cost

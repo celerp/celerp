@@ -25,13 +25,11 @@ def _to_uuid(val) -> _uuid.UUID:
 def sale_share(lot: dict, had: Decimal, units: Decimal, currency: str) -> Decimal:
     """The share of what a sold lot's sale relieved (auto_je.lot_cost_of_sale) that its units
     ``had`` to ``had + units`` carry (received_share), so the shares of a whole that comes back
-    in parts add up to it exactly; for a lot recording no quantity, its unit cost_price."""
+    in parts add up to it exactly. Only a lot that went out with units is taken back (a lot
+    recording none is refused by name there)."""
     from celerp.services import auto_je
 
-    sold = to_decimal(lot.get("quantity"))
-    if sold <= 0:
-        return to_decimal(lot.get("cost_price")) * to_decimal(units)
-    return received_share(auto_je.lot_cost_of_sale(lot), had, had + units, sold, currency)
+    return received_share(auto_je.lot_cost_of_sale(lot), had, had + units, to_decimal(lot.get("quantity")), currency)
 
 
 def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
@@ -46,8 +44,6 @@ def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, c
 
     units, booked = back
     sold = to_decimal(lot.get("quantity"))
-    if sold <= 0:
-        return sale_share(lot, units, quantity, currency)
     left = max(round_money(auto_je.lot_cost_of_sale(lot), currency) - booked, Decimal(0))
     return left if units + quantity >= sold else min(sale_share(lot, units, quantity, currency), left)
 
