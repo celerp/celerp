@@ -9376,5 +9376,6 @@
   "table.not_applicable_hint": "Kategori barang ini tidak memakai atribut ini. Klik dua kali untuk melihat alasannya.",
   "landed.err_clearing_overdrawn": "Penerimaan ini akan memindahkan {amount} dari {kind}, tetapi biaya tagihan yang tersisa di sana hanya {left}. Periksa jumlah yang sudah diterima pada tagihan ini.",
   "documents.return_excess_units": "{units} dari {sku} kembali melebihi jumlah yang terjual. Pembukuan menyimpannya sesuai yang tercatat.",
-  "documents.return_excess_value": "{value} dibukukan untuk {sku} di atas biaya yang dilepas oleh penjualannya. Pembukuan menyimpannya sesuai yang tercatat."
+  "documents.return_excess_value": "{value} dibukukan untuk {sku} di atas biaya yang dilepas oleh penjualannya. Pembukuan menyimpannya sesuai yang tercatat.",
+  "documents.return_excess_value_below": "{value} dibukukan untuk {sku} di bawah biaya yang dilepas oleh penjualannya. Pembukuan menyimpannya sesuai yang tercatat."
 }

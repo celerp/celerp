@@ -62,7 +62,7 @@ from ui.components.doc_money import ATTRS as DOC_MONEY_ATTRS, redraw_trigger as 
 from ui.components.preview_confirm import FORM_ATTRS as CONFIRMS_PREVIEW, PREVIEW_ATTRS, binding_input, confirmed_binding
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD
 from ui.components.operation_key import (
-    operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
+    kept_operation_key, operation_key_attrs, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key,
 )
 
 
@@ -1498,7 +1498,8 @@ def _customer_return_rows(doc: dict) -> list[dict]:
 
 
 def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
-                                   notice: str | dict | None = None, confirm_extra: bool = False):
+                                   notice: str | dict | None = None, confirm_extra: bool = False,
+                                   operation_key: str = ""):
     """The receive box of a finalized credit memo, when celerp-inventory is installed.
 
     Each stocked line has its own quantity field, at what the memo credits less what came
@@ -1507,7 +1508,9 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     changes the memo. ``rows`` keeps what the user entered when the server asks for more:
     a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
     from), or, with ``confirm_extra``, whether goods already received came in again.
-    ``notice`` is the server's message, shown in the box. Once goods came in, the box lists
+    ``notice`` is the server's message, shown in the box, and ``operation_key`` the key of the
+    form it answers, so the corrected form is the same operation. A memo with no stocked line
+    still offers the row for a product it does not name. Once goods came in, the box lists
     them with Revert Return Stock, and the same form folds under Receive more goods."""
     from celerp.modules.loader import loaded_modules
     if not any(m["name"] == "celerp-inventory" for m in loaded_modules()):
@@ -1521,8 +1524,6 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     cid_safe = _return_box_id(entity_id)
     received = doc.get("return_received_items") or []
     rows = _customer_return_rows(doc) if rows is None else rows
-    if not rows and not received:
-        return ""
 
     def row_fields(i: int, row: dict) -> Div:
         # A memo line shows its product; a product the memo does not name is picked by its SKU.
@@ -1553,7 +1554,7 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         *([Div(refusal_text(notice) if isinstance(notice, dict) else notice, cls="field-error", role="alert")]
           if notice else []),
         *lines,
-        operation_key_input(),
+        operation_key_input(operation_key),
         Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
                cls="btn btn--primary btn--sm", title=t("documents.receive_returns_tooltip"),
                **({"name": "extra", "value": "1"} if confirm_extra else {})),
@@ -1564,11 +1565,17 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
                   *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
                for r in received], cls="receive-return__got")
-    # What a release let this note take back past what was sold, kept as booked (API return_excess;
+    # What a release let this note take back past what was sold, and what its receipts booked
+    # above or below the cost its sales relieved, kept as booked (API return_excess, value signed;
     # its value only for a role shown costs).
-    excess = [P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]) if key == "units"
-                else t("documents.return_excess_value", value=fmt_money(x["value"]), sku=x["sku"]), cls="text-muted")
-              for x in doc.get("return_excess") or [] for key in ("units", "value") if key in x and to_decimal(x[key]) > 0]
+    def excess_line(x: dict, key: str) -> P:
+        if key == "units":
+            return P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]), cls="text-muted")
+        value = to_decimal(x["value"])
+        return P(t("documents.return_excess_value" if value > 0 else "documents.return_excess_value_below",
+                   value=fmt_money(abs(value)), sku=x["sku"]), cls="text-muted")
+    excess = [excess_line(x, key) for x in doc.get("return_excess") or []
+              for key in ("units", "value") if key in x and to_decimal(x[key]) != 0]
     undo_form = Form(
         Button(t("btn.revert_return_stock"), cls="btn btn--secondary btn--sm", title=t("documents.revert_return_tooltip")),
         hx_delete=f"/docs/{entity_id}/receive-return",
@@ -4727,8 +4734,8 @@ def setup_routes(app):
                 continue
             try:
                 quantities[m.group(1)] = api.typed_amount(value)
-            except ValueError:
-                raise ValueError(t("documents.invalid_returned_quantity", id=m.group(1)))
+            except ValueError as refused:
+                raise ValueError(api.typed_refusal(refused, t("documents.invalid_returned_quantity", id=m.group(1)))) from None
         return {"_send": api.set_lines_available, "entity_id": entity_id, "_done": "documents.lines_available",
                 "_confirm": "documents.confirm_set_available", **_line_action_form(form, "set-available"),
                 "quantities": quantities, "is_list": is_list}
@@ -4815,7 +4822,8 @@ def setup_routes(app):
                            unit=(memo_line or {}).get("unit") or "")
             return _render_receive_return_section(
                 doc, rows, value_for=frozenset({sku}) if asked == "documents.err_return_value_needed" else frozenset(),
-                notice=data, confirm_extra=asked == "documents.err_return_already_received")
+                notice=data, operation_key=kept_operation_key(form, e),
+                confirm_extra=asked == "documents.err_return_already_received" or form.get("extra") == "1")
         try:
             doc = await api.get_doc(token, entity_id)
         except Exception:
@@ -5829,8 +5837,8 @@ def setup_routes(app):
         raw = str(form.get("counted_qty", "")).strip()
         try:
             cq = api.typed_amount(raw) if raw else None
-        except ValueError:
-            return _action_error(t("documents.enter_a_number"))
+        except ValueError as refused:
+            return _action_error(api.typed_refusal(refused, t("documents.enter_a_number")))
         try:
             await api.set_audit_count(token, entity_id, item_id, cq)
         except APIError as e:
@@ -5953,9 +5961,9 @@ def setup_routes(app):
             if raw != "":
                 try:
                     qty = api.typed_amount(raw)
-                except ValueError:
+                except ValueError as refused:
                     return _writeoff_editable_cell(entity_id, line_id, field, raw, opts, labels)(
-                        _cell_save_refusal(t("documents.enter_a_number")))
+                        _cell_save_refusal(api.typed_refusal(refused, t("documents.enter_a_number"))))
                 kwargs["qty_out"] = qty
         elif field == "account":
             if raw != "":
@@ -7124,6 +7132,8 @@ def _picked_quantity(text, label: str) -> float | None:
         return None
     try:
         qty = api.typed_amount(raw)
+    except api.TypedNumberRefused:
+        raise  # a figure no float keeps: money's refusal names it, bounded
     except ValueError:
         raise ValueError(t("documents.err_qty_not_number", label=label, qty=raw)) from None
     return qty if qty > 0 else None
@@ -7161,8 +7171,8 @@ def _return_measures(form, key: str) -> dict | str:
             continue
         try:
             measures[measure] = api.typed_amount(raw)
-        except ValueError:
-            return t(f"lines.{measure}_invalid")
+        except ValueError as refused:
+            return api.typed_refusal(refused, t(f"lines.{measure}_invalid"))
     return measures
 
 

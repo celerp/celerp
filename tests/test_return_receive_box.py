@@ -138,3 +138,84 @@ async def test_a_figure_too_large_to_store_typed_in_the_receive_box_is_refused_i
     # for a unit value)
     assert "can't be stored" in toast["message"] and "quantity" not in toast["message"].lower()
     call.assert_not_awaited()
+
+
+def _says_extra(html: str) -> bool:
+    """Whether the receive box's button sends that the goods are more goods (extra=1)."""
+    import re
+    return re.search(r'<button[^>]*name="extra"[^>]*value="1"', html) is not None
+
+
+async def test_a_finalized_memo_with_no_stocked_line_receives_another_product(client, session, auth, monkeypatch):
+    """Owner: finalized credit memos containing no stocked lines. Physical returns need not match
+    the memo's lines, so the memo's page offers the add-product row and a receipt of another
+    product completes."""
+    from celerp.modules import loader
+    from test_form_submitted_twice import _form
+    from test_list_old_rule_total_ui import _browser, _token
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+    sku = f"RRB-{uuid.uuid4().hex[:4]}"
+    await _lot(client, auth, sku, 1, 40.0)
+    cn = await _cn(client, auth, None, [{"qty": 1}])
+    async with _browser(_token(auth)) as ui:
+        page = (await ui.get(f"/docs/{cn}")).text
+        assert "/docs/return-product-options" in page and 'name="items[0][sku]"' in page, page[-3000:]
+        r = await ui.post(f"/docs/{cn}/receive-return", data=dict(_form(
+            page, f"/docs/{cn}/receive-return", **{"items[0][sku]": sku, "items[0][quantity]": "1"})))
+    assert r.status_code == 200 and "receive-return__got" in r.text, r.text[-2000:]
+    session.expire_all()
+    assert [(i["sku"], i["quantity"]) for i in (await _state(session, auth, cn))["return_received_items"]] == [(sku, 1)]
+    await assert_settled(client, session, auth)
+
+
+async def test_confirmed_extra_goods_stay_confirmed_through_the_value_prompt(client, session, auth, monkeypatch):
+    """Owner: sequential confirmation and valuation prompts without losing user input. Goods of a
+    line received in full come in again only as extra goods; once the user says so and the
+    server then asks a value for a product with no recorded stock, the value is all they add:
+    no second confirmation, the same operation, one receipt."""
+    from celerp.modules import loader
+    from test_form_submitted_twice import _form
+    from test_list_old_rule_total_ui import _browser, _token
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+    sku = f"RRB-{uuid.uuid4().hex[:4]}"
+    new = f"RPM-{uuid.uuid4().hex[:4]}"
+    await _lot(client, auth, sku, 3, 120.0)
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}, {"sku": new, "qty": 2}])
+    assert (await _return(client, auth, cn, sku, 2)).status_code == 200
+    target = f"/docs/{cn}/receive-return"
+    async with _browser(_token(auth)) as ui:
+        sent = {"items[0][sku]": sku, "items[0][quantity]": "1", "items[1][sku]": new, "items[1][quantity]": "2",
+                "idempotency_key": f"ret-{uuid.uuid4()}"}
+        confirm = await ui.post(target, data=sent)
+        assert _says_extra(confirm.text), confirm.text[-2000:]
+        asked = await ui.post(target, data=dict(_form(confirm.text, target, extra="1")))
+        kept = dict(_form(asked.text, target))
+        assert "items[1][unit_cost]" in kept and _says_extra(asked.text), asked.text[-2000:]
+        assert kept["idempotency_key"] == sent["idempotency_key"], kept
+        assert (kept["items[0][quantity]"], kept["items[1][quantity]"]) == ("1", "2"), kept
+        done = await ui.post(target, data=dict(_form(asked.text, target, extra="1", **{"items[1][unit_cost]": "12.5"})))
+    assert done.status_code == 200 and "receive-return__got" in done.text, done.text[-2000:]
+    session.expire_all()
+    got = (await _state(session, auth, cn))["return_received_items"]
+    assert sorted((i["sku"], i["quantity"]) for i in got) == sorted([(sku, 2), (sku, 1), (new, 2)]), got
+    await assert_settled(client, session, auth)
+
+
+async def test_a_return_booked_below_its_sales_cost_names_the_difference(monkeypatch):
+    """return_excess value is signed: a receipt booked below the cost its sales relieved names
+    the shortfall, as one booked above names the surplus; a note matching its sales names none."""
+    from celerp.modules import loader
+    from fasthtml.common import to_xml
+    from ui.routes import documents
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+    doc = {"entity_id": "doc:CN-1", "doc_type": "credit_note", "status": "final", "line_items": [],
+           "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 1}]}
+    below = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "-15.00"}]}))
+    assert "15.00 was booked for A below the cost its sales relieved" in below and "-15" not in below, below
+    above = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "15.00"}]}))
+    assert "booked for A above the cost" in above and "below the cost" not in above
+    none = to_xml(documents._render_receive_return_section(
+        {**doc, "return_excess": [{"sku": "A", "units": "1", "value": "0.00"}]}))
+    assert "came back beyond" in none and "the cost its sales relieved" not in none

@@ -9376,5 +9376,6 @@
   "table.not_applicable_hint": "La categoría de este artículo no usa este atributo. Haga doble clic para ver por qué.",
   "landed.err_clearing_overdrawn": "Esta recepción movería {amount} desde {kind}, pero solo quedan {left} del cargo de la factura allí. Revise las cantidades ya recibidas en esta factura.",
   "documents.return_excess_units": "Volvieron {units} de {sku} por encima de lo vendido. La contabilidad lo conserva tal como se registró.",
-  "documents.return_excess_value": "Se contabilizó {value} para {sku} por encima del costo que liberaron sus ventas. La contabilidad lo conserva tal como se registró."
+  "documents.return_excess_value": "Se contabilizó {value} para {sku} por encima del costo que liberaron sus ventas. La contabilidad lo conserva tal como se registró.",
+  "documents.return_excess_value_below": "Se contabilizó {value} para {sku} por debajo del costo que liberaron sus ventas. La contabilidad lo conserva tal como se registró."
 }

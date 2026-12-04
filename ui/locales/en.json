@@ -9376,5 +9376,6 @@
   "table.not_applicable_hint": "This item's category does not use this attribute. Double-click to see why.",
   "landed.err_clearing_overdrawn": "This receipt would move {amount} out of {kind}, but only {left} of the bill's charge is left there. Check the quantities already received on this bill.",
   "documents.return_excess_units": "{units} of {sku} came back beyond what was sold. The books keep it as it was recorded.",
-  "documents.return_excess_value": "{value} was booked for {sku} above the cost its sales relieved. The books keep it as it was recorded."
+  "documents.return_excess_value": "{value} was booked for {sku} above the cost its sales relieved. The books keep it as it was recorded.",
+  "documents.return_excess_value_below": "{value} was booked for {sku} below the cost its sales relieved. The books keep it as it was recorded."
 }
