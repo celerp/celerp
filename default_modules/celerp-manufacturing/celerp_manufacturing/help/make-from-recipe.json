@@ -6,7 +6,7 @@
   "routes": ["/manufacturing", "/manufacturing/production"],
   "permission": "manage_manufacturing",
   "order": 3,
-  "checked": "c86512efd1ca4b79d44ca9a1cfb4d49d693a129162778652c4c7c274e70db471",
+  "checked": "6f05ac23a72b2b9071368c13110779ad108fb3fbadc4f01b429334fcf8465ed8",
   "steps": [
     {
       "text": "Open the item and choose its {tab} tab. The recipe there lists the components and the quantity of each that one unit takes, so a recipe for pressed rapeseed oil lists the seed.",
@@ -21,7 +21,7 @@
       "capture": {"route": "/manufacturing", "selector": "main", "actions": []}
     },
     {
-      "text": "On {dp}, tick the line and choose Make selected from the Action list. This creates the work order for that item and quantity.",
+      "text": "On {dp}, tick the demand line. In the bulk actions above the table, choose the option to make the selected product. This creates a work order for the quantity still short. The option to make and complete it also issues the components and receives the finished goods immediately.",
       "labels": {"dp": "manufacturing.demand_planning"},
       "image": null,
       "capture": {"route": "/manufacturing", "selector": "main", "actions": []}

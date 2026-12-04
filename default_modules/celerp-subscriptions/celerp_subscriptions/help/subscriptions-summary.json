@@ -6,7 +6,7 @@
   "routes": ["/subscriptions/summary"],
   "permission": "view_subscriptions",
   "order": 9,
-  "checked": "4f0be3705fa9a2f23a3ca774b3202683900c60c66193c616b08010a05ee74cb5",
+  "checked": "553901bd3a624f3d037268058a41773642ad6790445138b7f11c46a296864b18",
   "steps": [
     {
       "text": "{title} lists the bills automatic billing generated and the emails it sent since you last looked, and anything to check, such as a billing failure or an email waiting to go out. Mark the list as read once you have checked it; {all} shows everything still listed, read or not.",

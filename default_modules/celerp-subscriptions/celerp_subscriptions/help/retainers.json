@@ -13,7 +13,7 @@
   ],
   "permission": "view_subscriptions",
   "order": 3,
-  "checked": "8f4e251f2addf5f1f814bc6e757dff941bd48a30afe9c5327a04c65d441ad542",
+  "checked": "cb84a74ab2dc0127e5ab51caca04f82a913decda1eaa7f7382afe642bd911063",
   "steps": [
     {
       "text": "Open {nav} from the sidebar to see every retainer and its status.",
@@ -40,7 +40,7 @@
       }
     },
     {
-      "text": "Choose {gen} to bill every retainer that is due now.",
+      "text": "Choose {gen} to review agreements due for billing. Select the retainers to bill and submit the selection. Each selected agreement bills its oldest due period.",
       "labels": {
         "gen": "btn.generate_all_due"
       },

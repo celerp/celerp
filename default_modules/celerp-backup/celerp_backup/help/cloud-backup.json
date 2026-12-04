@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "d245441f0f26e9e2c55ab4185993d89a364a281db3edcebd8caa13ad93a9f3f8",
+  "checked": "a7dcb24bc0d52d116adc90762303ccc5a0046cd3759a2eda83443e4c59924913",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {backup}: your database is encrypted on this machine before it ever leaves it.",
@@ -15,16 +15,16 @@
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
     {
-      "text": "Once Celerp Connect is active, the status tab here shows when the last backup ran and when the next one is due.",
+      "text": "Once your installation is connected and backup status is available, the backup summary shows when the last backup ran and when the next one is due.",
       "labels": {},
       "image": null,
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
     {
-      "text": "You can also ask the assistant when the last backup ran, to list your backups or to start one now. It shows each change as a card and makes it only when you confirm. Restoring a backup stays with you on this page.",
-      "labels": {},
+      "text": "You can also ask the assistant when the last backup ran, to list your backups or to start one now. It shows each change as a card and makes it only when you confirm. To restore a backup, sign in as the installation owner and open {recovery}.",
+      "labels": {"recovery": "system_recovery.title"},
       "image": null,
-      "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
+      "capture": {"route": "/settings/system-recovery", "selector": "main", "actions": []}
     }
   ],
   "related": ["backup.local-backup"]

@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "42145b9b2abb08405aea7159279029333419b83d6c2dc435bcb0aa29736dbe78",
+  "checked": "3a0268038472138c4feaf09b9c65487064a2150ce1e57cdee4554ae3af0f9892",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",
@@ -21,8 +21,8 @@
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },
     {
-      "text": "Once Celerp Connect is active, this page gains a Website tab and an Accounting tab, where you connect a store or books app and choose how often it syncs, and an Online Payments tab, where you connect Stripe so customers can pay your invoices online.",
-      "labels": {},
+      "text": "Once Celerp Connect is active, use {website} or {accounting} to connect a store or books app. For an accounting connection, you can also choose how often it syncs. Use {payments} to connect Stripe so customers can pay your invoices online.",
+      "labels": {"website": "connectors.group_website", "accounting": "connectors.group_accounting", "payments": "nav.payments"},
       "image": null,
       "capture": {"route": "/settings/cloud", "selector": "main", "actions": []}
     },

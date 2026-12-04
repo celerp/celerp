@@ -6,7 +6,7 @@
   "routes": ["/settings/general?tab=company", "/companies"],
   "permission": "manage_company_settings",
   "order": 3,
-  "checked": "f07ddc4804d5efb6adae0ab5e991b000415ae9e6532325b32b63a3dee5e46dab",
+  "checked": "f0967dd8f068580071936269ac846574cd6a85c35c670a5836ffcc9e73c38202",
   "steps": [
     {
       "text": "On {title} in Global Config, pick a company from the list to switch to it, or use {new} to start another one from scratch.",
