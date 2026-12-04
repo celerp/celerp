@@ -171,3 +171,24 @@ async def test_subdivision_drives_component_rule(client, session):
         _by_component(codes, "inter")]
     # The same region keeps the company default.
     assert await _scanned_codes(client, ph, await _buyer(client, ph, "PH", "PH-00"), sku) == default
+
+
+async def test_address_added_and_changed_on_the_contact_page(client, session):
+    """An address added and then changed from the contact page keeps every field the form sends,
+    the subdivision included."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    cid = await contact(client, auth, "Buyer ES", "customer")
+    form = {"address_type": "billing", "line1": "1 Calle Mayor", "line2": "Piso 2", "city": "Las Palmas",
+            "state": "Gran Canaria", "postal_code": "35001", "country": "ES", "subdivision": "ES-CN",
+            "attn": "Accounts", "is_default": "on"}
+    r = await ui(auth, "POST", f"/contacts/{cid}/addresses", data=form)
+    assert r.status_code == 200, r.text
+    [stored] = (await contact_state(client, auth, cid))["addresses"]
+    assert {k: stored.get(k) for k in form if k != "is_default"} == {k: v for k, v in form.items() if k != "is_default"}
+    assert stored["is_default"] is True
+
+    r = await ui(auth, "PATCH", f"/contacts/{cid}/addresses/{stored['address_id']}",
+                 data={**form, "subdivision": "ES-MD", "city": "Madrid"})
+    assert r.status_code == 200, r.text
+    [stored] = (await contact_state(client, auth, cid))["addresses"]
+    assert (stored["subdivision"], stored["city"], stored["attn"]) == ("ES-MD", "Madrid", "Accounts")
