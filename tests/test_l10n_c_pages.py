@@ -392,6 +392,12 @@ async def test_credentials_and_approval_pages(client, session, zz_modules, data_
     assert "No credentials stored" not in (await ui(auth, "GET", "/settings/tax-compliance/credentials")).text
 
     ok(await record(client, auth, "approval", reference="AUTH-1"))
+    trail = await ui(auth, "GET", "/settings/tax-compliance/approval")
+    assert 'id="record-classification"' in trail.text and 'id="record-authorization"' in trail.text, trail.text
+    with patch("ui.api_client.compliance_approval", new=AsyncMock(return_value={"module": module})):
+        unversioned = await ui(auth, "GET", "/settings/tax-compliance/approval")
+    assert unversioned.status_code == 200 and 'id="record-approval"' in unversioned.text, unversioned.text
+    assert 'id="record-classification"' not in unversioned.text, unversioned.text
     manifest = next(m for m in loader._loaded if m["name"] == module)
     monkeypatch.setitem(manifest, "version", "0.1.1")
     ok(await record(client, auth, "approval", reference="AUTH-2"))
