@@ -490,10 +490,10 @@ async def _unknown(client, auth, session, loc, zzph) -> tuple[str, str, datetime
     return doc_id, op, t0
 
 
-async def test_record_authority_outcome(client, session, zz_modules, data_dir, _authority):
+async def test_record_authority_outcome(client, session, zz_modules, data_dir, monkeypatch, _authority):
     """[S5] [V9] [X14] After 24 hours unknown an admin records accepted or rejected with a
-    reference; each V9 case is refused; a second outcome after a final state is 409 (BC4);
-    queries stop."""
+    reference; each V9 case is refused; a failing statutory_outcome hook is refused as 503 and
+    records nothing; a second outcome after a final state is 409 (BC4); queries stop."""
     auth, g, loc = await _setup(client, session)
     doc_id, op, t0 = await _unknown(client, auth, session, loc, _authority)
     path = f"/compliance/operations/{op}/outcome"
@@ -510,6 +510,13 @@ async def test_record_authority_outcome(client, session, zz_modules, data_dir, _
         assert r.status_code == 422 and r.json()["detail"]["params"]["field"] == field, r.text
     other = await zz_company(client, session, "zzPH")
     assert (await post(client, other, path, {"state": "accepted", "reference": "R"})).status_code == 404
+
+    import celerp_docs.statutory as statutory
+    with monkeypatch.context() as m:
+        m.setattr(statutory, "apply_outcome", _raises)
+        failed = await post(client, auth, path, {"state": "accepted", "reference": "BIR-REF-9"})
+    assert failed.status_code == 503 and failed.json()["detail"]["message_key"] == "compliance.outcome_failed", failed.text
+    assert await _op_state(session, op) == "outcome_unknown"
 
     ok(await post(client, auth, path, {"state": "accepted", "reference": "BIR-REF-9"}))
     assert await _op_state(session, op) == "accepted"
