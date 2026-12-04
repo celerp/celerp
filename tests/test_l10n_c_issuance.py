@@ -852,6 +852,20 @@ async def test_operation_settled_before_its_attempt_is_left_alone(client, sessio
     assert await _op_state(session, op) == "accepted" and len(_authority.CALLS) == calls
 
 
+async def test_late_answer_to_a_settled_operation_is_dropped(client, session, zz_modules, data_dir, _authority):
+    """An answer that arrives after the operation moved past the send it answers records nothing."""
+    from celerp.compliance import operations, scheduler
+    auth, g, loc = await _setup(client, session)
+    op = await _issue(client, auth, await _draft(client, auth, loc))
+    await _run()
+    session.expire_all()
+    rows = await operations.history(session, op)
+    sent = next(r for r in rows if r.state == "sent")
+    await scheduler._settle(op, rows[0].company_id, sent.seq, "rejected", None, _now())
+    session.expire_all()
+    assert [r.state for r in await operations.history(session, op)] == [r.state for r in rows]
+
+
 async def test_document_operation_sends_the_frozen_legal_facts(client, session, zz_modules, data_dir, monkeypatch, _authority):
     """An issued document reaches the authority as its frozen legal facts with its type."""
     auth, g, loc = await _setup(client, session)
