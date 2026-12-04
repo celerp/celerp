@@ -32636,7 +32636,6 @@
     "tests/test_po_status_colours.py::test_po_status_card_and_badges_share_one_colour[sent]": 0.01779149961657822,
     "tests/test_po_status_colours.py::test_po_status_card_and_badges_share_one_colour[void]": 0.017651082947850227,
     "tests/test_po_undo_receipt.py::test_po_finalized_after_an_undone_receipt_books_only_what_was_not_received": 1.4323617089539766,
-    "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_once_the_goods_left_stock": 0.019725375110283494,
     "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_when_nothing_was_received": 0.01171070896089077,
     "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_without_permission": 0.008125707972794771,
     "tests/test_po_undo_receipt.py::test_po_page_offers_undo_receipt_after_a_partial_receive": 0.008388709044083953,
@@ -32647,5 +32646,10 @@
     "tests/test_weight_unit_follows_sell_by.py::test_changing_sell_by_then_quantity_keeps_the_weight_unit_in_step": 0.6044045421294868,
     "tests/test_weight_unit_follows_sell_by.py::test_merge_reads_a_stale_weight_unit_as_the_sell_unit": 1.5837976662442088,
     "tests/test_weight_unit_follows_sell_by.py::test_transform_into_a_weight_unit_takes_that_unit": 1.0067783752456307,
-    "tests/test_browser/test_purchase_orders_batch07.py::test_converted_po_is_found_by_its_old_number[chromium]": 9.810759916901588
+    "tests/test_browser/test_purchase_orders_batch07.py::test_converted_po_is_found_by_its_old_number[chromium]": 9.810759916901588,
+    "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_sell_one-bill]": 2.7354197511449456,
+    "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_sell_one-purchase_order]": 1.4403881658799946,
+    "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_split_one-bill]": 1.1691246260888875,
+    "tests/test_po_undo_receipt.py::test_no_undo_receipt_control_once_received_goods_moved_on[_split_one-purchase_order]": 1.1955856666900218,
+    "tests/test_po_undo_receipt.py::test_po_page_has_no_undo_receipt_when_the_api_would_refuse": 0.012691583950072527
 }
