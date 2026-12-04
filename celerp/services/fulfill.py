@@ -25,8 +25,8 @@ def _to_uuid(val) -> _uuid.UUID:
 def sale_share(lot: dict, had: Decimal, units: Decimal, currency: str) -> Decimal:
     """The share of what a sold lot's sale relieved (auto_je.lot_cost_of_sale) that its units
     ``had`` to ``had + units`` carry (received_share), so the shares of a whole that comes back
-    in parts add up to it exactly. Only a lot that went out with units is taken back (a lot
-    recording none is refused by name there)."""
+    in parts add up to it exactly. Only a lot that went out with units is taken back: a lot
+    recording none is refused by name there (money.err_share_outside_whole, 422)."""
     from celerp.services import auto_je
 
     return received_share(auto_je.lot_cost_of_sale(lot), had, had + units, to_decimal(lot.get("quantity")), currency)
@@ -39,7 +39,9 @@ def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, c
     booked against it), and the units that reach what it sold take exactly what is left. So a
     sale's cost comes back once in all, a history booked above or below its share never moves a
     later receipt's own share, and never what its stock left behind costs now. The one rule a
-    return is costed by."""
+    return is costed by. A lot recording no units is never asked for a share here: every
+    quantity reaches what it sold, so it takes what the sale has left (callers pass only parts
+    that went out with units, so that case does not arise)."""
     from celerp.services import auto_je
 
     units, booked = back
