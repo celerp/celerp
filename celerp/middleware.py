@@ -24,8 +24,6 @@ from celerp.held_back import HeldBack, held_back
 from celerp.services.runtime_state import is_draining
 from ui.i18n import t
 
-# A file attached to a document or a list, a connected company's included, takes the per-file limit.
-_DOC_FILE = re.compile(r"/(?:docs|lists)/[^/]+/files")
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +87,20 @@ _COMPANY_ARCHIVE = (
     "/restore-backup/read",
 )
 _MULTIPART_FRAMING = 256 * 1024
+# One file attached to a record takes the per-file attachment limit, on the API route that
+# stores it (a connected company's included) and on each UI page that hands it there. A
+# new attachment route joins this list; its route reads the form only after its caller checks.
+_ATTACHMENT_ROUTES = (
+    "/docs/{id}/files", "/lists/{id}/files", "/items/{id}/files", "/items/{id}/attachments",
+    "/crm/contacts/{id}/files", "/fixed-assets/api/assets/{id}/files", "/fixed-assets/api/maintenance/{id}/files",
+    "/fixed-assets/api/classes/{id}/valuer-report", "/accounting/reconciliation/{id}/lines/{id}/attach",
+    "/fixed-assets/api/mine/{id}/problems",
+    # UI pages
+    "/api/items/{id}/thumbnail", "/api/items/{id}/workflow-section", "/contacts/{id}/files",
+    "/finance/company-files", "/fixed-assets/assets/{id}/files", "/fixed-assets/maintenance/{id}/files",
+    "/fixed-assets/classes/{id}/revalue/report", "/fixed-assets/mine/{id}/problems",
+)
+_ATTACHMENT_FILE = re.compile("|".join(re.escape(r).replace(re.escape("{id}"), "[^/]+") for r in _ATTACHMENT_ROUTES))
 
 
 def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
@@ -101,7 +113,7 @@ def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
     if path.endswith(_COMPANY_ARCHIVE):
         from celerp.services.company_backup import MAX_UPLOAD_BYTES
         return MAX_UPLOAD_BYTES + _MULTIPART_FRAMING
-    if _DOC_FILE.fullmatch(path):
+    if _ATTACHMENT_FILE.fullmatch(path):
         from celerp.services.attachments import MAX_FILE_BYTES
         return MAX_FILE_BYTES + _MULTIPART_FRAMING
     return default

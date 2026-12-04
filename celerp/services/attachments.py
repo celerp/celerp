@@ -135,8 +135,9 @@ def check_file_size(size: int) -> None:
 
 
 @asynccontextmanager
-async def uploaded_form(request, field: str = "file"):
-    """The request's form, read only now, with an uploaded file in *field*; closed on exit.
+async def uploaded_form(request, field: str = "file", required: bool = True):
+    """The request's form, read only now, with an uploaded file in *field* (when *required*);
+    closed on exit.
 
     A route the body cap lifts or raises (celerp.middleware.body_limit) takes the Request
     instead of File/Form parameters and enters this after its caller checks, because
@@ -147,20 +148,20 @@ async def uploaded_form(request, field: str = "file"):
 
     form = await request.form()
     try:
-        if not isinstance(form.get(field), UploadFile):
+        if required and not isinstance(form.get(field), UploadFile):
             raise HTTPException(status_code=422, detail=t("error.no_file"))
         yield form
     finally:
         await form.close()
 
 
-def upload_body(fields: type[BaseModel] | None = None, field: str = "file") -> dict:
+def upload_body(fields: type[BaseModel] | None = None, field: str = "file", required: bool = True) -> dict:
     """The OpenAPI request body (``openapi_extra``) of a route that reads its form with
     uploaded_form: the file part *field* plus the text parts *fields* names, as FastAPI
     documents a File/Form route, so API clients and the assistant still see the upload."""
     schema = fields.model_json_schema() if fields is not None else {"type": "object"}
     schema = {**schema, "properties": {field: {"type": "string", "format": "binary"}, **schema.get("properties", {})},
-              "required": [field, *schema.get("required", [])]}
+              "required": [*([field] if required else []), *schema.get("required", [])]}
     return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
 
 

@@ -48,9 +48,10 @@ def _refusal(e: APIError) -> FT:
 
 
 async def _check_permission(
-    request: Request, key: str, *, page_view: bool = False
+    request: Request, key: str | None, *, page_view: bool = False
 ) -> Response | None:
-    """Return None if the caller holds the named permission, else a redirect.
+    """Return None if the caller holds the named permission (any member of the company when
+    *key* is None), else a redirect.
 
     The role and its permission overrides are read from authenticated API state
     (``GET /companies/me`` returns the DB-authoritative ``current_role`` and the
@@ -80,7 +81,7 @@ async def _check_permission(
     request.state.auth_company = company
     role = api.role_from_company(company)
     settings = company.get("settings") or {}
-    if not role_has_permission(settings, role, key):
+    if key is not None and not role_has_permission(settings, role, key):
         return not_permitted_redirect(request)
     return None
 

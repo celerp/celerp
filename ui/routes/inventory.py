@@ -46,7 +46,7 @@ from ui.components.table import fmt_money, data_table, search_bar, pagination, p
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
-from ui.security import not_permitted_redirect
+from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from celerp.accounting_roles import INCOME_ACCOUNT_FIELD, RECOGNIZE_FIELD
 from ui.components.posting_accounts import income_account_view
@@ -2398,6 +2398,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 return P(t("error.session_expired"), cls="cell-error")
             return Div(P(e.detail, cls="cell-error"), id="workflow-section")
 
+    attachment_sender("/api/items/{entity_id}/workflow-section", "edit_inventory")
     @app.post("/api/items/{entity_id}/workflow-section")
     async def workflow_section_edit(request: Request, entity_id: str):
         """Structural workflow change (add / remove / reorder / set or upload a step reference)."""
@@ -4816,6 +4817,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     # ── Item file routes (unified file system) ───────────────────────────────
 
+    attachment_sender("/items/{entity_id}/files", "edit_inventory")
     @app.post("/items/{entity_id}/files")
     async def item_upload_file(request: Request, entity_id: str):
         token = _token(request)
@@ -4920,6 +4922,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     # ── List thumbnail column: upload into the cell, serve the preview ─────────
 
+    attachment_sender("/api/items/{entity_id}/thumbnail", "edit_inventory")
     @app.post("/api/items/{entity_id}/thumbnail")
     async def item_upload_thumbnail(request: Request, entity_id: str):
         """Drop or pick an image in the list image cell; returns the re-rendered cell."""

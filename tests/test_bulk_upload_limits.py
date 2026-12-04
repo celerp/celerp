@@ -360,12 +360,39 @@ async def test_a_bootstrap_restore_without_the_setup_code_is_refused_before_its_
     assert pulled == 0
 
 
-@pytest.mark.parametrize("entity", ["doc:x", "list:x"])
-def test_a_file_attached_to_a_document_or_a_list_takes_one_size_limit(entity):
+@pytest.mark.parametrize("path", [
+    "/docs/doc:x/files", "/lists/list:x/files", "/items/item:x/files", "/items/item:x/attachments",
+    "/crm/contacts/c:x/files", "/fixed-assets/api/assets/fa:x/files", "/fixed-assets/api/maintenance/m:x/files",
+    "/fixed-assets/api/classes/k:x/valuer-report", "/accounting/reconciliation/s/lines/l/attach",
+    "/contacts/c:x/files", "/finance/company-files", "/api/items/item:x/thumbnail",
+    "/fixed-assets/assets/fa:x/files", "/fixed-assets/maintenance/m:x/files",
+    "/fixed-assets/classes/k:x/revalue/report", "/fixed-assets/api/mine/fa:x/problems",
+    "/fixed-assets/mine/fa:x/problems"])
+def test_one_attached_file_takes_one_size_limit_on_every_door(path):
+    """The same file is taken, or refused with the same limit, on every attachment route."""
     from celerp.middleware import body_limit
     from celerp.services.attachments import MAX_FILE_BYTES
-    for prefix in ("/docs", "/lists"):
-        assert body_limit(f"{prefix}/{entity}/files") == MAX_FILE_BYTES + 256 * 1024, prefix
+    assert body_limit(path) == MAX_FILE_BYTES + 256 * 1024, path
+
+
+def test_every_attachment_door_is_a_route_and_every_ui_door_checks_its_sender():
+    """Each entry of the attachment table names a POST route of the API or the UI, and each
+    UI page in it names the check it runs before it reads the file."""
+    import re
+    from celerp.ai.tools import _api_routes
+    from celerp.main import app as api_app
+    from celerp.middleware import _ATTACHMENT_ROUTES
+    from ui.app import app as ui_app
+    from ui.security import upload_sender_of
+
+    def shape(path):
+        return re.sub(r"\{[^}]+\}", "{id}", path)
+
+    api = {shape(path) for path, methods, _ in _api_routes(api_app) if "POST" in methods}
+    ui = {shape(getattr(r, "path", "")) for r in ui_app.routes if "POST" in (getattr(r, "methods", None) or ())}
+    assert [r for r in _ATTACHMENT_ROUTES if r not in api | ui] == []
+    unchecked = [r for r in _ATTACHMENT_ROUTES if r in ui and upload_sender_of(r.replace("{id}", "x")) is None]
+    assert unchecked == []
 
 
 def test_a_bulk_archive_upload_is_bounded_by_the_archive_limit():

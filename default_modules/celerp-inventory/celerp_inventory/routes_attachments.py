@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path as _Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,10 +113,10 @@ async def _locked_item(session: AsyncSession, company_id, entity_id: str) -> Pro
     return row
 
 
-@router.post("/{entity_id}/attachments", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item.")
+@router.post("/{entity_id}/attachments", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item.")
 async def upload_attachment(
     entity_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     attachment_type: str | None = Query(default=None),
     company_id=Depends(get_current_company_id),
     _: None = require_permission("edit_inventory"),
@@ -134,7 +134,8 @@ async def upload_attachment(
 
     async with storing(session, company_id) as store:
         try:
-            att = await store.upload(file, attachment_type=attachment_type)  # type: ignore[arg-type]
+            async with uploaded_form(request) as form:
+                att = await store.upload(form["file"], attachment_type=attachment_type)  # type: ignore[arg-type]
         except Refused as exc:
             raise HTTPException(status_code=422, detail=refusal_detail(exc)) from exc
 
@@ -390,10 +391,10 @@ def _get_item_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@router.post("/{entity_id}/files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item, with its tag and description.")
+@router.post("/{entity_id}/files", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Attach a file to an inventory item, with its tag and description.")
 async def upload_item_file(
     entity_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     document_tag: str | None = None,
     as_hero: bool = False,
     company_id=Depends(get_current_company_id),
@@ -407,7 +408,8 @@ async def upload_item_file(
 
     async with storing(session, company_id) as store:
         try:
-            meta = await store.upload(file)
+            async with uploaded_form(request) as form:
+                meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc)) from exc
 

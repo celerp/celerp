@@ -12,6 +12,7 @@ from starlette.responses import RedirectResponse, Response
 
 from celerp.services.business_time import business_today
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.api_client import APIError
 from ui.components.files import files_error, files_section, files_session_expired, linked_files
 from ui.components.shell import page_header, toast_header
@@ -151,6 +152,7 @@ def setup_physical_routes(app) -> None:
         except APIError as e:
             return await _files_refusal(request, e)
 
+    attachment_sender("/fixed-assets/assets/{asset_id}/files", "manage_fixed_assets")
     @app.post("/fixed-assets/assets/{asset_id}/files")
     async def asset_file_upload(request: Request, asset_id: str):
         form = await request.form()
@@ -246,6 +248,7 @@ def setup_physical_routes(app) -> None:
         return await _hx_write(token, "POST", f"/mine/{quote(asset_id, safe=':')}/confirm", {}, "/fixed-assets/mine",
                                t("fixed_assets.toast.mine_confirmed"))
 
+    attachment_sender("/fixed-assets/mine/{asset_id}/problems")
     @app.post("/fixed-assets/mine/{asset_id}/problems")
     async def mine_problem(request: Request, asset_id: str):
         token = _token(request)

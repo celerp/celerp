@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -21,7 +21,9 @@ from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.attachments import attach_file, local_attachment_url_path, remove_attachment, storing
+from celerp.services.attachments import (
+    attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
+)
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
 from celerp.services.csv_export import csv_stream
 from celerp.services.peer_import import peer_batch
@@ -276,10 +278,10 @@ def _get_contact_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@router.post("/contacts/{contact_id}/files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/crm/import/contacts"}, summary="Attach a file to a customer or vendor, such as a contract or ID document.")
+@router.post("/contacts/{contact_id}/files", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/crm/import/contacts"}, summary="Attach a file to a customer or vendor, such as a contract or ID document.")
 async def upload_contact_file(
     contact_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     user=Depends(get_current_user),
     _: None = require_permission("edit_contacts"),
@@ -287,7 +289,8 @@ async def upload_contact_file(
 ) -> dict:
     async with storing(session, company_id) as store:
         try:
-            meta = await store.upload(file)
+            async with uploaded_form(request) as form:
+                meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc))
         # Read after the upload so a contact deleted meanwhile, or an uploader who has

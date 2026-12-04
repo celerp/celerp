@@ -128,6 +128,22 @@ def upload_sender(path: str, check: Callable[[Request], Awaitable[Response | Non
     UPLOAD_SENDERS.append((compile_path(path)[0], check))
 
 
+def attachment_sender(path: str, permission: str | None = None) -> None:
+    """Name the check of the page at *path* that hands one attached file to the API
+    (celerp.middleware._ATTACHMENT_ROUTES): a signed-in caller whose role holds *permission*,
+    or any member of the company when the API route takes every role."""
+    async def check(request: Request) -> Response | None:
+        from ui.components.files import files_session_expired
+        from ui.routes.settings import _check_permission
+        if not get_token(request):
+            return files_session_expired()
+        refused = await _check_permission(request, permission)
+        if refused is not None and refused.headers.get("location") == "/login":
+            return files_session_expired()  # an expired session: the files section's own sign-in notice
+        return refused
+    upload_sender(path, check)
+
+
 def upload_sender_of(path: str) -> Callable[[Request], Awaitable[Response | None]] | None:
     """The check named for the page at *path*, or None."""
     return next((check for pattern, check in UPLOAD_SENDERS if pattern.match(path)), None)
