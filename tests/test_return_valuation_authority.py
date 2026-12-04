@@ -164,3 +164,27 @@ async def test_multiple_sub_cent_returned_parcels_reconcile_inventory_and_gl_exa
     await assert_settled(client, session, auth)
     by_account = await auto_je.lots_by_account(session, auth["company_id"], {lot: Decimal("0.005") for lot in lots})
     assert list(by_account.values()) == [Decimal("0.02")], by_account
+
+
+async def test_removing_sub_cent_lots_takes_off_what_their_account_carries(client, session, auth):
+    """The opening-stock removal (lot_origin.remove_opening_lots) takes each lot off at its
+    booked value before it sums by account: two lots worth 0.005 each, carried at 0.01
+    each, leave their account at 0 once removed, never at the 0.01 a sum of raw values
+    rounds to."""
+    from celerp.models.projections import Projection
+    from celerp.services.lot_origin import LOT_ACCOUNT_FIELD, remove_opening_lots
+    from test_money_stock_and_contact_invariants import _account_net
+
+    sku = f"RVR-{uuid.uuid4().hex[:4]}"
+    cn = await _cn(client, auth, None, [{"sku": sku, "qty": 2}])
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 1, "unit_cost": 0.005}, {"sku": sku, "quantity": 1, "unit_cost": 0.005}],
+        "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    lots = [x["item_id"] for x in r.json()["received_items"]]
+    session.expire_all()
+    code = (await session.get(Projection, (auth["company_id"], lots[0]))).state[LOT_ACCOUNT_FIELD]
+    before = await _account_net(session, auth["company_id"], code)
+    await remove_opening_lots(session, auth["company_id"], lots, None, f"rm-{uuid.uuid4()}")
+    await session.commit()
+    assert round(before - await _account_net(session, auth["company_id"], code), 2) == 0.02
