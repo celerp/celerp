@@ -3003,6 +3003,8 @@
   "import.view_entity": "عرض {label}",
   "import.error_details": "تفاصيل الخطأ ({n})",
   "import.err_select_file": "اختر ملف CSV أو Excel (.xlsx).",
+  "import.celerp_export_label": "هذا الملف مُصدَّر من Celerp",
+  "import.celerp_export_hint": "حدّد هذا فقط لملف مُصدَّر من Celerp: تُزال علامة الاقتباس التي يضيفها Celerp قبل قيمة تبدأ بـ = أو + أو - أو @. أي ملف آخر يُستورد كما هو مكتوب تمامًا.",
   "import.err_decode": "تعذّر على Celerp قراءة الحروف في {file}. في برنامج جداول البيانات، احفظه بصيغة 'CSV UTF-8' وارفعه مرة أخرى.",
   "import.err_parse": "تعذّرت قراءة {file} كملف CSV. افتحه في برنامج جداول البيانات، واحفظه بصيغة CSV، ثم ارفعه مرة أخرى.",
   "import.err_read_file": "تعذّر على Celerp قراءة {file}. {detail}",

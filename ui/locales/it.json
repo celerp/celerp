@@ -3004,6 +3004,8 @@
   "import.view_entity": "Visualizza {label}",
   "import.error_details": "Dettagli dell'errore ({n})",
   "import.err_select_file": "Seleziona un file CSV o Excel (.xlsx).",
+  "import.celerp_export_label": "Questo file è un'esportazione di Celerp",
+  "import.celerp_export_hint": "Selezionare solo per un file esportato da Celerp: viene rimosso l'apice che Celerp aggiunge prima di un valore che inizia con =, +, - o @. Qualsiasi altro file viene importato esattamente come è scritto.",
   "import.err_decode": "Celerp non è riuscito a leggere i caratteri di {file}. Nel programma di fogli di calcolo, salvalo come 'CSV UTF-8' e caricalo di nuovo.",
   "import.err_parse": "Non è stato possibile leggere {file} come file CSV. Aprilo nel programma di fogli di calcolo, salvalo come CSV e caricalo di nuovo.",
   "import.err_read_file": "Celerp non è riuscito a leggere {file}. {detail}",

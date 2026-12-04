@@ -3231,6 +3231,8 @@
   "import.view_entity": "እይታ {label}",
   "import.error_details": "የስህተት ዝርዝሮች ({n})",
   "import.err_select_file": "የCSV ወይም የExcel (.xlsx) ፋይል ይምረጡ።",
+  "import.celerp_export_label": "ይህ ፋይል ከ Celerp የተላከ ነው",
+  "import.celerp_export_hint": "ከ Celerp ለተላከ ፋይል ብቻ ይምረጡ፦ Celerp በ =፣ +፣ - ወይም @ በሚጀምር እሴት ፊት የሚጨምረው የጥቅስ ምልክት ይወገዳል። ሌላ ማንኛውም ፋይል በተጻፈበት ሁኔታ በትክክል ይገባል።",
   "import.err_decode": "Celerp በ{file} ውስጥ ያሉትን ፊደላት ማንበብ አልቻለም። በስፕሬድሺት ፕሮግራምዎ እንደ 'CSV UTF-8' ያስቀምጡትና እንደገና ይስቀሉት።",
   "import.err_parse": "{file} እንደ CSV ፋይል ሊነበብ አልቻለም። በስፕሬድሺት ፕሮግራምዎ ይክፈቱት፣ እንደ CSV ያስቀምጡትና እንደገና ይስቀሉት።",
   "import.err_read_file": "Celerp {file}ን ማንበብ አልቻለም። {detail}",

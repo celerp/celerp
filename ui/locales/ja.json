@@ -3003,6 +3003,8 @@
   "import.view_entity": "{label} を表示",
   "import.error_details": "エラーの詳細 ({n})",
   "import.err_select_file": "CSV または Excel (.xlsx) ファイルを選択してください。",
+  "import.celerp_export_label": "このファイルは Celerp のエクスポートです",
+  "import.celerp_export_hint": "Celerp からエクスポートしたファイルの場合のみチェックしてください。=、+、-、@ で始まる値の前に Celerp が付けた引用符を取り除きます。それ以外のファイルは書かれたとおりに取り込まれます。",
   "import.err_decode": "Celerp は {file} の文字を読み取れませんでした。表計算ソフトで「CSV UTF-8」形式で保存して、もう一度アップロードしてください。",
   "import.err_parse": "{file} を CSV ファイルとして読み取れませんでした。表計算ソフトで開き、CSV で保存してから、もう一度アップロードしてください。",
   "import.err_read_file": "Celerp は {file} を読み取れませんでした。{detail}",

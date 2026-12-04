@@ -3003,6 +3003,8 @@
   "import.view_entity": "ดู {label}",
   "import.error_details": "รายละเอียดข้อผิดพลาด ({n})",
   "import.err_select_file": "เลือกไฟล์ CSV หรือ Excel (.xlsx)",
+  "import.celerp_export_label": "ไฟล์นี้ส่งออกจาก Celerp",
+  "import.celerp_export_hint": "เลือกเฉพาะไฟล์ที่ส่งออกจาก Celerp: เครื่องหมายคำพูด (') ที่ Celerp เติมหน้าค่าที่ขึ้นต้นด้วย =, +, - หรือ @ จะถูกลบออก ไฟล์อื่นจะนำเข้าตามที่เขียนไว้ทุกประการ",
   "import.err_decode": "Celerp อ่านตัวอักษรใน {file} ไม่ได้ ในโปรแกรมสเปรดชีต ให้บันทึกเป็น 'CSV UTF-8' แล้วอัปโหลดอีกครั้ง",
   "import.err_parse": "อ่าน {file} เป็นไฟล์ CSV ไม่ได้ เปิดในโปรแกรมสเปรดชีต บันทึกเป็น CSV แล้วอัปโหลดอีกครั้ง",
   "import.err_read_file": "Celerp อ่าน {file} ไม่ได้ {detail}",

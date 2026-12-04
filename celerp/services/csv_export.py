@@ -32,6 +32,9 @@ def resolve_export_cols(cols: str | None, default: list[str], allowed: Iterable[
     return wanted
 
 
+# The import form field a user ticks to say the file is a Celerp export (see csv_unquote_rows).
+CELERP_EXPORT_FIELD = "celerp_export"
+
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -52,9 +55,10 @@ def csv_safe(cell):
 
 
 def csv_unquote_rows(rows: list[dict]) -> list[dict]:
-    """The reverse of `csv_safe` for rows read back from a file: a cell the export protected
-    comes back as the value the user stored, so export then import is identity for every
-    value. Rows are changed in place and returned."""
+    """The reverse of `csv_safe` for rows read back from a Celerp export: a cell the export
+    protected comes back as the value the user stored, so export then import is identity for
+    every value. Only for a file known to be a Celerp export: in any other file a leading
+    quote is the user's own data. Rows are changed in place and returned."""
     for row in rows:
         for key, cell in row.items():
             if isinstance(cell, str) and cell[:1] == "'" and _guarded(cell[1:]):

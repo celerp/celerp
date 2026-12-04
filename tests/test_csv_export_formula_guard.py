@@ -43,8 +43,8 @@ async def test_doc_line_items_csv_neutralizes_formula_cells(ui_client):
 
 
 async def test_a_protected_cell_reads_back_as_the_stored_value(client):
-    """Export then import is identity: the import reader removes the quote csv_safe added, so a
-    phone "+66..." or a name "=1+1" comes back as typed, never with a leading quote."""
+    """Export then import is identity for a file marked as a Celerp export: the import reader
+    removes the quote csv_safe added, so a phone "+66..." or a name "=1+1" comes back as typed."""
     from ui.routes.csv_import import read_tabular_source
     h = await _reg(client)
     stored = {"name": "=1+1", "phone": "+66 81 234 5678", "email": "'quoted@example.com"}
@@ -52,7 +52,7 @@ async def test_a_protected_cell_reads_back_as_the_stored_value(client):
     assert r.status_code == 200, r.text
     out = await client.get("/crm/contacts/export/csv", headers=h)
     assert out.status_code == 200, out.text
-    rows, _header, err = read_tabular_source(out.content, "contacts.csv")
+    rows, _header, err = read_tabular_source(out.content, "contacts.csv", celerp_export=True)
     assert err is None, err
     row = next(r for r in rows if r["phone"].endswith("5678"))
     assert {k: row[k] for k in stored} == stored

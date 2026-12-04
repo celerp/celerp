@@ -3003,6 +3003,8 @@
   "import.view_entity": "Lihat {label}",
   "import.error_details": "Rincian kesalahan ({n})",
   "import.err_select_file": "Pilih file CSV atau Excel (.xlsx).",
+  "import.celerp_export_label": "File ini adalah ekspor Celerp",
+  "import.celerp_export_hint": "Centang hanya untuk file yang diekspor dari Celerp: tanda kutip yang ditambahkan Celerp di depan nilai yang diawali =, +, - atau @ akan dihapus. File lain diimpor persis seperti yang tertulis.",
   "import.err_decode": "Celerp tidak dapat membaca huruf di {file}. Di program spreadsheet Anda, simpan sebagai 'CSV UTF-8' lalu unggah lagi.",
   "import.err_parse": "{file} tidak dapat dibaca sebagai file CSV. Buka di program spreadsheet Anda, simpan sebagai CSV, lalu unggah lagi.",
   "import.err_read_file": "Celerp tidak dapat membaca {file}. {detail}",

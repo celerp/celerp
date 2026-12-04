@@ -3004,6 +3004,8 @@
   "import.view_entity": "{label} anzeigen",
   "import.error_details": "Fehlerdetails ({n})",
   "import.err_select_file": "Wählen Sie eine CSV- oder Excel-Datei (.xlsx) aus.",
+  "import.celerp_export_label": "Diese Datei ist ein Celerp-Export",
+  "import.celerp_export_hint": "Nur für eine aus Celerp exportierte Datei ankreuzen: Das Anführungszeichen, das Celerp vor einen Wert mit =, +, - oder @ am Anfang setzt, wird entfernt. Jede andere Datei wird genau so importiert, wie sie geschrieben ist.",
   "import.err_decode": "Celerp konnte die Zeichen in {file} nicht lesen. Speichern Sie die Datei in Ihrem Tabellenprogramm als „CSV UTF-8“ und laden Sie sie erneut hoch.",
   "import.err_parse": "{file} konnte nicht als CSV-Datei gelesen werden. Öffnen Sie sie in Ihrem Tabellenprogramm, speichern Sie sie als CSV und laden Sie sie erneut hoch.",
   "import.err_read_file": "Celerp konnte {file} nicht lesen. {detail}",

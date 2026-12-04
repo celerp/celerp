@@ -25,6 +25,7 @@ import io
 import json
 import logging
 import uuid
+from pathlib import Path
 from typing import Any, Collection
 
 from fasthtml.common import *
@@ -36,7 +37,7 @@ from ui.i18n import get_lang, refusal_text, t
 from ui.components.table import empty_mark, searchable_select
 
 from celerp.importers import tabular
-from celerp.services.csv_export import csv_unquote_rows
+from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_unquote_rows
 from celerp.output.doc_print import fmt_money
 from celerp.importers.tabular import (  # re-exported for the existing CSV importers
     CsvImportSpec,
@@ -125,9 +126,13 @@ async def stage_tabular_upload(
         if err:
             return [], "", err
     sheet, header_row = _source_choice(form)
-    rows, header_row, err = read_tabular_source(content, filename, sheet=sheet, header_row=header_row, known=known)
+    celerp_export = bool(form.get(CELERP_EXPORT_FIELD))
+    rows, header_row, err = read_tabular_source(
+        content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
+    )
     try:
         if isinstance(err, UploadError) and err.asks:
+            err.celerp_export = celerp_export
             err.source_ref = source_ref or await _stage_upload_source(token, content, filename)
             return [], "", err
         if err:
@@ -836,6 +841,7 @@ def _source_choice_form(error: UploadError, preview_action: str) -> FT:
     return Form(
         Input(type="hidden", name="source_ref", value=error.source_ref),
         Input(type="hidden", name="sheet", value=error.sheet) if error.sheet else "",
+        Input(type="hidden", name=CELERP_EXPORT_FIELD, value="1") if error.celerp_export else "",
         _choice_picker("sheet", t("import.sheet_label"), error.sheets) if error.sheets else "",
         _choice_picker(
             "header_row", t("import.header_row_label"),
@@ -879,6 +885,8 @@ def upload_form(
                 id="import-dropzone",
                 cls="import-dropzone",
             ),
+            Label(Input(type="checkbox", name=CELERP_EXPORT_FIELD, value="1"), " " + t("import.celerp_export_label"),
+                  title=t("import.celerp_export_hint"), cls="form-hint", style="display:block;margin-top:8px"),
             Button(t("btn.preview"), id="csv-preview-btn", cls="btn btn--primary btn--disabled", type="submit", disabled=True, title=t("import.upload_first_hint"), style="margin-top: 12px;"),
             method="post",
             action=safe_url(preview_action),
@@ -899,6 +907,7 @@ class UploadError(str):
     filename: str
     sheet: str | None
     source_ref: str
+    celerp_export: bool
 
     def __new__(
         cls, message: str, sheets: list[str] | None = None, *,
@@ -910,6 +919,7 @@ class UploadError(str):
         obj.filename = filename
         obj.sheet = sheet
         obj.source_ref = ""
+        obj.celerp_export = False
         return obj
 
     @property
@@ -931,6 +941,7 @@ async def _upload_content(form: Any) -> tuple[bytes, str, str | None]:
 
 def read_tabular_source(
     content: bytes, filename: str, *, sheet: str | None = None, header_row: int | None = None, known: Any = (),
+    celerp_export: bool = False,
 ) -> tuple[list[dict], int | None, str | None]:
     """Return (rows, header row, error) for the bytes of a .csv or .xlsx file.
 
@@ -940,6 +951,11 @@ def read_tabular_source(
     header row is not clear, is never read until the user chooses; the error
     then carries what to choose from. Every message names the file, and only a
     CSV file is ever described as CSV.
+
+    Every cell reads exactly as written. Only a CSV file the user marks as a
+    Celerp export (``celerp_export``) has the quote the export put before a
+    formula character taken off, so the stored value comes back; a workbook is
+    never a Celerp export.
     """
     try:
         fieldnames, rows, header_row = tabular.read_table_at_header(
@@ -964,7 +980,9 @@ def read_tabular_source(
         return [], None, t("import.err_no_header", file=filename)
     if not rows:
         return [], None, t("import.err_empty", file=filename)
-    return csv_unquote_rows(rows), header_row, None
+    if celerp_export and Path(filename).suffix.lower() == ".csv":
+        csv_unquote_rows(rows)
+    return rows, header_row, None
 
 
 async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], str | None]:
@@ -973,7 +991,10 @@ async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], s
     if err:
         return [], err
     sheet, header_row = _source_choice(form)
-    rows, _header_row, err = read_tabular_source(content, filename, sheet=sheet, header_row=header_row, known=known)
+    rows, _header_row, err = read_tabular_source(
+        content, filename, sheet=sheet, header_row=header_row, known=known,
+        celerp_export=bool(form.get(CELERP_EXPORT_FIELD)),
+    )
     return rows, err
 
 

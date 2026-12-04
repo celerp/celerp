@@ -3003,6 +3003,8 @@
   "import.view_entity": "Xem {label}",
   "import.error_details": "Chi tiết lỗi ({n})",
   "import.err_select_file": "Chọn tệp CSV hoặc Excel (.xlsx).",
+  "import.celerp_export_label": "Tệp này được xuất từ Celerp",
+  "import.celerp_export_hint": "Chỉ đánh dấu cho tệp xuất từ Celerp: dấu nháy mà Celerp thêm trước giá trị bắt đầu bằng =, +, - hoặc @ sẽ được bỏ đi. Mọi tệp khác được nhập đúng như nội dung đã viết.",
   "import.err_decode": "Celerp không đọc được các ký tự trong {file}. Trong chương trình bảng tính, hãy lưu dưới dạng 'CSV UTF-8' và tải lên lại.",
   "import.err_parse": "Không đọc được {file} dưới dạng tệp CSV. Hãy mở bằng chương trình bảng tính, lưu dưới dạng CSV và tải lên lại.",
   "import.err_read_file": "Celerp không đọc được {file}. {detail}",

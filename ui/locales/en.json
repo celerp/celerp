@@ -3322,6 +3322,8 @@
   "import.view_entity": "View {label}",
   "import.error_details": "Error details ({n})",
   "import.err_select_file": "Select a CSV or Excel (.xlsx) file.",
+  "import.celerp_export_label": "This file is a Celerp export",
+  "import.celerp_export_hint": "Tick this only for a file exported from Celerp: the quote Celerp adds before a value starting with =, +, - or @ is removed. Any other file is imported exactly as written.",
   "import.err_decode": "Celerp couldn't read the letters in {file}. In your spreadsheet program, save it as 'CSV UTF-8' and upload it again.",
   "import.err_parse": "{file} couldn't be read as a CSV file. Open it in your spreadsheet program, save it as CSV, and upload it again.",
   "import.err_read_file": "Celerp couldn't read {file}. {detail}",
