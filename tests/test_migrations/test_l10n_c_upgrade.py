@@ -163,3 +163,25 @@ def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade
     for extra in ({"branch_series": {"b1": "{PREFIX}-B1-{####}"}}, {"authority_range": {"invoice": {"to": 9}}},
                   {"pattern": "{PREFIX}-{FY}-{####}"}):
         assert _old_release_cannot_number({"invoice": {**OLD["invoice"], **extra}})
+
+
+def test_a_stored_compliance_record_refuses_the_downgrade():
+    """A credential (kept by law) has nowhere to go in the older release: going back is refused
+    while one exists, and allowed once there is none."""
+    from importlib import import_module
+
+    downgrade_refusal = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance").downgrade_refusal
+    with throwaway_db("l10ncdown") as (_async_url, sync_url):
+        upgrade_to(sync_url, "v3q7c9s1o2p4")
+        (cid,) = _seed(sync_url, 1)
+        engine = create_engine(sync_url)
+        try:
+            with engine.begin() as conn:
+                assert downgrade_refusal(conn) is None
+                conn.execute(text(
+                    "INSERT INTO compliance_credentials (id, company_id, module, handle, label, fingerprint, "
+                    "ciphertext, nonce) VALUES (gen_random_uuid(), CAST(:c AS uuid), 'm', 'h1', 'l', 'f', "
+                    "'\\x00', '\\x00')"), {"c": cid})
+                assert downgrade_refusal(conn) == "Cannot downgrade while tax compliance records exist"
+        finally:
+            engine.dispose()
