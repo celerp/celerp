@@ -161,7 +161,7 @@ def _balance_move_statement(move: dict):
     class _Session:
         async def execute(self, statement):
             captured.append(statement)
-            return type("Rows", (), {"scalars": lambda self: []})()
+            return type("Rows", (), {"scalars": lambda self: [], "all": lambda self: []})()
 
         async def scalar(self, statement):
             captured.append(statement)
