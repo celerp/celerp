@@ -492,3 +492,96 @@ async def test_return_for_a_company_that_is_gone_is_refused(session, lock):
     with pytest.raises(HTTPException) as exc:
         await _company(session, uuid.uuid4(), lock=lock)
     assert (exc.value.status_code, exc.value.detail) == (404, t("error.company_unavailable"))
+
+
+def _digest(page) -> str:
+    """The digest the return section's forms carry."""
+    import re
+    return re.search(r'name="digest" value="([0-9a-f]+)"', page.text).group(1)
+
+
+async def test_return_worked_on_the_page(client, session, zz_modules):
+    """[S5] [S6] [S7] The list and one return driven through the pages: each state says what comes
+    next; Prepare, the line bulk actions, Mark filed and Amend answer with the return section;
+    a refusal answers its reason, and a bulk action refused part way shows the lines it marked
+    with the reason; an unknown line action is not found; a refused list or export says why."""
+    auth, c = await _es(client, session)
+    per, base = period("zzES"), "/reports/tax-returns"
+    page = f"{base}/303/{per}"
+
+    empty = await ui(auth, "GET", page)
+    assert empty.status_code == 200, empty.text
+    for text in ("Not prepared yet", "Next: Prepare records these figures.", "No documents in this period"):
+        assert text in empty.text, text
+    for text in ("Withholding certificates", "Amendments", "Excluded lines"):
+        assert text not in empty.text, text
+    listed = await ui(auth, "GET", base, params={"type": "303"})
+    assert per in listed.text and "Not prepared yet" in listed.text
+    assert "No returns prepared yet" in (await ui(auth, "GET", base, params={"status": "filed"})).text
+    refused = await ui(auth, "GET", base, params={"status": "bogus"})
+    assert refused.status_code == 200 and 'class="error-banner"' in refused.text and "bogus" in refused.text
+
+    olds = [await _old_invoice(session, auth, day(), ref) for ref in ("OLD-1", "OLD-2")]
+    await _issued(client, auth, "invoice", [line(100.0, c["iva"])], day())
+    prepared = await ui(auth, "POST", f"{page}/prepare")
+    assert prepared.status_code == 200 and 'id="tax-return"' in prepared.text, prepared.text
+    for text in ("Next: classify or exclude every unclassified line", "Unclassified lines", "OLD-2",
+                 f"{page}/lines/classify", "Boxes and tax accounts"):
+        assert text in prepared.text, text
+    assert (await ui(auth, "POST", f"{page}/lines/bogus", data={"digest": _digest(prepared)})).status_code == 404
+
+    stale = await ui(auth, "POST", f"{page}/lines/exclude",
+                     data={"digest": "0" * 64, "reason": "Not ours", "selected": [f"{olds[0]}|0"]})
+    assert stale.status_code == 409 and "prepare again" in stale.text, stale.text
+
+    # Two lines excluded, then the third refused: the section shows both with the reason.
+    part = await ui(auth, "POST", f"{page}/lines/exclude", data={
+        "digest": _digest(prepared), "reason": "Not ours", "selected": [f"{olds[0]}|0", f"{olds[1]}|0", f"{olds[1]}|9"]})
+    assert part.status_code == 200 and 'class="error-banner"' in part.text, part.text
+    assert "is not an unclassified line" in part.text and "prepare again" not in part.text, part.text
+    assert "Excluded lines" in part.text and "All lines are classified" in part.text
+    assert f'value="{olds[0]}|0"' in part.text and f'value="{olds[1]}|0"' in part.text
+
+    back = await ui(auth, "POST", f"{page}/lines/unmark", data={"digest": _digest(part), "selected": [f"{olds[1]}|0"]})
+    assert back.status_code == 200 and "Next: classify or exclude" in back.text, back.text
+    excluded = await ui(auth, "POST", f"{page}/lines/exclude",
+                        data={"digest": _digest(back), "reason": "Not ours", "selected": [f"{olds[1]}|0"]})
+    assert excluded.status_code == 200 and "Next: classify or exclude" not in excluded.text, excluded.text
+
+    ready = await ui(auth, "POST", f"{page}/prepare")
+    assert f"Next: Mark filed records these figures and locks the books through {end()}" in ready.text, ready.text
+    current = await ui(auth, "POST", f"{base}/303/{period('zzES', 0)}/prepare")
+    assert f"Next: Mark filed once the period has ended on {end(0)}" in current.text, current.text
+
+    assert (await ui(auth, "POST", f"{page}/file", data={"digest": "0" * 64})).status_code == 409
+    filed = await ui(auth, "POST", f"{page}/file", data={"digest": _digest(ready)})
+    assert filed.status_code == 200 and "Filed. To correct it" in filed.text, filed.text
+    assert f'hx-post="{page}/amend"' in filed.text
+    for text in ("Unclassified lines", "Excluded lines", f'hx-post="{page}/file"'):
+        assert text not in filed.text, text
+
+    again = await ui(auth, "POST", f"{page}/prepare")
+    amended = await ui(auth, "POST", f"{page}/amend", data={"digest": _digest(again), "reason": "Corrected sales"})
+    assert amended.status_code == 200 and "Amendments" in amended.text and "Corrected sales" in amended.text, amended.text
+    assert "Amendments" in (await ui(auth, "GET", page)).text
+
+    gone = await ui(auth, "GET", f"{base}/303/not-a-period/export")
+    assert gone.status_code == 200 and 'class="error-banner"' in gone.text and "not-a-period" in gone.text, gone.text
+
+
+def test_tax_return_pages_without_a_session_go_to_sign_in():
+    """Mounted where no sign-in guard runs first, the list and a return send a signed-out request
+    to sign in without reading the API."""
+    from unittest.mock import patch
+
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from ui.routes.tax_returns import LIST, setup_routes
+
+    app = FastHTML()
+    setup_routes(app)
+    with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+        for path in (LIST, f"{LIST}/303/2026-1T"):
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 302 and r.headers["location"] == "/login", (path, r.status_code, r.text)
