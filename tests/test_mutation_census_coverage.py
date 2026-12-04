@@ -111,6 +111,11 @@ def test_a_route_written_through_by_its_outer_request_is_covered(tmp_path, monke
     assert _census(tmp_path, monkeypatch, routes=routes, sites=PASSED)[0] == 0
 
 
+def test_a_route_whose_only_write_is_infrastructure_is_covered(tmp_path, monkeypatch):
+    routes = {WRITER: {"requests": 1, "writes infrastructure": 1}}
+    assert _census(tmp_path, monkeypatch, routes=routes, sites=PASSED)[0] == 0
+
+
 def test_gaps_the_baseline_names_pass(tmp_path, monkeypatch):
     status, text = _census(tmp_path, monkeypatch, gaps=[_route_gap(), _site_gap()])
     assert status == 0

@@ -11,7 +11,8 @@ process, so the folders of all CI shards together give the whole suite) and writ
 
 - the route inventory: every mutating route the test apps serve, checked against the
   mutating route decorators in the bundled source, with each route's class: it made a
-  durable write of company data, it was requested and wrote nothing, or no test requested it;
+  durable write (of company data or an INFRASTRUCTURE row), it was requested and wrote
+  nothing, or no test requested it;
 - the read routes: every GET and HEAD route, whether a test requested it, and for each one
   no test requested, whether its source reaches a write (scripts/static_calls.py);
 - the findings: each distinct write that was not protected by the company lock, SQL the
@@ -216,7 +217,8 @@ def report(folders, out, coverage_path=None, gaps=mutation_coverage_gaps.GAPS_PA
     for (app, method, path), row in sorted(mutating.items()):
         counts = routes.get(f"{_APP_LABEL.get(app, app)} {method} {path}", {})
         wrote = sum(n for what, n in counts.items()
-                    if what in ("protected", "unprotected", "lock-order", "cross-company", "writes through"))
+                    if what in ("protected", "unprotected", "lock-order", "cross-company", "writes through",
+                                "writes infrastructure"))
         cls = "writes" if wrote else "requested, no durable write" if counts.get("requests") else "never requested"
         classes[cls].append((app, method, path, row["source"], counts))
     lines += ["| Class | Routes |", "|---|---|"] + [f"| {c} | {len(v)} |" for c, v in sorted(classes.items())] + [""]

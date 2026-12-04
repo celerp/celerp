@@ -1,16 +1,6 @@
 [
  {
-  "route": "api POST /auth/password-reset-notices/acknowledge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit."
- },
- {
   "route": "api POST /backup/import-bootstrap",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write delete, write session.add, write session.delete."
- },
- {
-  "route": "api POST /backup/import/continue",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write delete, write session.add, write session.delete."
  },
@@ -95,24 +85,9 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches lock lock_company, lock locked_company."
  },
  {
-  "route": "api POST /migrations/several",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
- },
- {
-  "route": "api DELETE /migrations/several/{file_id}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.delete."
- },
- {
   "route": "api POST /migrations/start-company/scan",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches write update."
- },
- {
-  "route": "api DELETE /migrations/templates/{source_system}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit."
  },
  {
   "route": "api POST /settings/cloud-activate",
@@ -123,21 +98,6 @@
   "route": "api POST /settings/cloud-claim",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "api DELETE /stars/badge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write session.delete."
- },
- {
-  "route": "api POST /stars/badge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
- },
- {
-  "route": "api POST /stars/dismiss",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
  },
  {
   "route": "ui POST /account/email",
@@ -678,11 +638,6 @@
   "route": "ui POST /notifications/{notification_id}/read",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui POST /password-reset-notices/acknowledge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /settings/accountant-access/grants",

@@ -766,6 +766,45 @@ async def test_a_request_write_that_changes_an_infrastructure_row_credits_its_si
     assert (site in mutation_observer.CENSUS.sites) == (row == "missing")
 
 
+async def test_a_request_write_that_changes_an_infrastructure_row_counts_for_its_route(session):
+    """A route whose only durable write is to an INFRASTRUCTURE table writes, for itself and
+    for the request it is made for, so a test of it covers it."""
+    await session.execute(delete(SystemRuntimeState))
+    await session.commit()
+    with serving("POST", "/page"), serving("POST", "/observed"):
+        await dismiss_star_prompt(session)
+    routes = mutation_observer.CENSUS.routes
+    assert routes["POST /observed"].get("writes infrastructure")
+    assert routes["POST /page"].get("writes through")
+    assert _kinds() == []
+
+
+async def test_a_request_that_writes_nothing_counts_no_write_for_its_route(session):
+    """Reading an INFRASTRUCTURE row, or an insert that meets the row already there, is no write."""
+    await session.execute(delete(SystemRuntimeState))
+    session.add(SystemRuntimeState(id=1, value={}))
+    await session.commit()
+    with serving("POST", "/observed"):
+        await session.execute(select(SystemRuntimeState))
+        await lock_runtime_state(session)
+        await session.commit()
+    assert not set(mutation_observer.CENSUS.routes.get("POST /observed", {})) - {"requests"}
+
+
+async def test_an_infrastructure_write_does_not_stand_for_an_unlocked_company_write(session, auth):
+    """A route that writes company data still has that write judged against the company lock,
+    whatever INFRASTRUCTURE row it also changes."""
+    await session.execute(delete(SystemRuntimeState))
+    await session.commit()
+    with serving("POST", "/observed"):
+        row = await lock_runtime_state(session)
+        row.value = {"star_prompt_dismissed": True}
+        session.add(Location(company_id=_authorize(session, auth), name="Unlocked", type="warehouse"))
+        await session.commit()
+    assert mutation_observer.CENSUS.routes["POST /observed"].get("writes infrastructure")
+    assert _kinds() == ["unprotected"]
+
+
 async def test_a_token_refresh_does_not_show_the_route_it_rides_on_writes(session, auth, monkeypatch):
     """The middleware refreshes a token past half its life on whichever request comes then,
     so its write does not show that route, or the page it is made for, writes; a route that

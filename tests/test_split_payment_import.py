@@ -285,6 +285,28 @@ async def test_a_person_applies_a_kept_refund_from_settings_payments_and_undoes_
     assert [k["applied_document_id"] for k in (await _unmatched(co))["refunds"]] == [None]
 
 
+async def test_a_person_sets_the_day_an_unmatched_payment_was_paid_from_settings_payments_and_clears_it(
+        stripe_company):
+    """The paid-on cell saves the day a person enters for a payment kept with no time it was
+    paid, and saving it empty clears it, each answering with the row as it now stands."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await turned_on(co)
+    assert await receive_payment({"company_id": co.cid, "entity_id": "doc:deleted", "reference": "pi_undated",
+                                  "amount_minor": 50000, "currency": "USD", "paid_at": None, "managed": True,
+                                  "context": BOOKS}) is True
+
+    r = await co.ui.patch("/settings/payments/unmatched/pi_undated/paid-on", data={"value": "2026-03-04"})
+    assert r.status_code == 200 and "2026-03-04" in r.text and "cell-error" not in r.text, r.text
+    (item,) = (await _unmatched(co))["items"]
+    assert (item["paid_on"], item["paid_on_set_by_person"]) == ("2026-03-04", True)
+
+    r = await co.ui.patch("/settings/payments/unmatched/pi_undated/paid-on", data={"value": ""})
+    assert r.status_code == 200 and "cell-error" not in r.text, r.text
+    (item,) = (await _unmatched(co))["items"]
+    assert (item["paid_on"], item["action"]) == (None, "set_paid_date")
+
+
 async def test_a_kept_refund_is_refused_on_an_invoice_not_holding_its_payment(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company
