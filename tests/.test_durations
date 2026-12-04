@@ -33124,7 +33124,6 @@
     "tests/test_split_payment_import.py::test_a_share_a_person_recorded_on_another_invoice_is_not_asked_about_again": 2.179241418838501,
     "tests/test_stripe_reallocation_oracle.py::test_a_paid_invoice_returns_to_open_and_to_paid_with_its_payment": 2.279914343962446,
     "tests/test_stripe_reallocation_oracle.py::test_a_payment_applied_to_an_invoice_moves_with_stripes_allocation": 2.0204332650173455,
-    "tests/test_stripe_reallocation_oracle.py::test_after_the_reallocations_the_ledger_rebuilds_as_stored": 2.7814419402275234,
     "tests/test_stripe_reallocation_oracle.py::test_both_invoices_and_the_books_reconcile_after_every_step": 2.728757845237851,
     "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[b_delayed_past_the_next_change]": 2.354001438943669,
     "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[every_delivery_twice]": 2.790967687033117,
@@ -33134,5 +33133,12 @@
     "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[stale_b_again_then_the_waiting_ones]": 2.4725871081463993,
     "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[the_first_delivery_again_last]": 2.4825239398051053,
     "tests/test_stripe_reallocation_oracle.py::test_moving_the_payment_never_receives_it_twice": 2.6258020768873394,
-    "tests/test_stripe_reallocation_oracle.py::test_the_invoice_stripe_takes_the_payment_off_is_asked_about_until_the_change_arrives": 2.0764237479306757
+    "tests/test_stripe_reallocation_oracle.py::test_the_invoice_stripe_takes_the_payment_off_is_asked_about_until_the_change_arrives": 2.0764237479306757,
+    "tests/test_stripe_reallocation_oracle.py::test_a_dispute_while_the_payment_holds_no_invoice_waits_with_the_kept_payment": 2.806438048137352,
+    "tests/test_stripe_reallocation_oracle.py::test_a_share_stripe_attaches_again_for_another_amount_is_posted_at_the_new_amount": 1.384406643686816,
+    "tests/test_stripe_reallocation_oracle.py::test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted[409]": 1.4001817482057959,
+    "tests/test_stripe_reallocation_oracle.py::test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted[503]": 1.1946178812067956,
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[never adopted]": 1.5337405919563025,
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[split]": 2.173614965984598,
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[whole]": 1.8522181352600455
 }
