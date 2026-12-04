@@ -191,9 +191,9 @@ def _read_float(state: dict, key: str) -> float | None:
     return float(raw) if raw not in (None, "") else None
 
 
-def _split_parent_weight(state: dict, unit_map: dict[str, dict]) -> float | None:
-    """The net weight a split of ``state`` starts from, for its preview and the split
-    alike: item_net_weight's, so a lot sold by a weight unit starts from its quantity."""
+def _parent_net_weight(state: dict, unit_map: dict[str, dict]) -> float | None:
+    """The net weight a split or transform of ``state`` starts from (the split preview
+    too): item_net_weight's, so a lot sold by a weight unit starts from its quantity."""
     return _read_float({"weight": item_net_weight(state, unit_map)[0]}, "weight")
 
 
@@ -3251,7 +3251,7 @@ async def split_preview(
     unit_cfg = unit_map.get(parent_sell_by) or {}
     decimals = unit_cfg.get("decimals", 0)
     sell_by_label = unit_cfg.get("label", parent_sell_by)
-    parent_weight = _split_parent_weight(parent.state, unit_map)
+    parent_weight = _parent_net_weight(parent.state, unit_map)
 
     # Sold by a weight unit, the weight unit IS the sell_by (a stored one can be stale).
     parent_weight_unit = item_net_weight(parent.state, unit_map)[1] or "gram"
@@ -3357,7 +3357,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     parent_is_pieces_unit = is_pieces_unit(parent_sell_by, unit_map)
     parent_attrs_wo_pieces = {k: v for k, v in parent_attrs.items() if k != "pieces"}
 
-    parent_weight = _split_parent_weight(parent.state, unit_map)
+    parent_weight = _parent_net_weight(parent.state, unit_map)
     parent_is_weight_unit = is_weight_unit(parent_sell_by, unit_map)
     # Sold by a weight unit, the mother's weight IS her quantity: a measured mother weight
     # is the mother quantity (a count when it differs from what the split leaves), and a
@@ -4092,7 +4092,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     parent_account = parent.state.get(LOT_ACCOUNT_FIELD)
     parent_booked = booked_value(parent, currency)
     # Read before the parent is archived: the mother's net weight as its item page shows it.
-    parent_net_weight, parent_weight_unit = item_net_weight(parent.state, _transform_unit_map)
+    parent_net_weight = _parent_net_weight(parent.state, _transform_unit_map)
+    parent_weight_unit = item_net_weight(parent.state, _transform_unit_map)[1]
 
     child_eid = f"item:{uuid.uuid4()}"
     # Lock the code namespace so a concurrent allocator cannot mint the same barcode.
@@ -4211,14 +4212,17 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     )
 
     # 5. Emit transform event
-    # Delta: processing/trim loss = mother weight in minus child weight out, recorded
-    # only when both weights exist (history-only, not gated by edit_inventory_amounts).
-    _t_parent_weight = float(parent_net_weight) if parent_net_weight not in (None, "") else None
+    # Delta: processing/trim loss = mother weight in minus the yield weighed out, recorded
+    # only when both exist in one unit (history-only, not gated by edit_inventory_amounts).
+    # The yield is the child weight in its own unit, or in the mother's when none is named;
+    # there is no conversion between weight units, so another unit records no delta.
     _t_weight_unit = parent_weight_unit or "gram"
     _t_weight_decimals = (_transform_unit_map.get(_t_weight_unit) or {}).get("decimals", 2)
+    _t_yield_unit = payload.child_weight_unit or _t_weight_unit
     transform_delta = (
-        round(_t_parent_weight - payload.child_weight, _t_weight_decimals)
-        if (_t_parent_weight is not None and payload.child_weight is not None) else None
+        round(parent_net_weight - payload.child_weight, _t_weight_decimals)
+        if (parent_net_weight is not None and payload.child_weight is not None
+            and _t_yield_unit == _t_weight_unit) else None
     )
     idempotency_key = payload.idempotency_key or str(uuid.uuid4())
     await emit_event(
@@ -4240,8 +4244,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
             "qty_after": 0,
             "pieces_before": _read_pieces(parent.state),
             "pieces_after": 0 if _read_pieces(parent.state) is not None else None,
-            "weight_before": _read_float(parent.state, "weight"),
-            "weight_after": 0 if _read_float(parent.state, "weight") is not None else None,
+            "weight_before": parent_net_weight,
+            "weight_after": 0 if parent_net_weight is not None else None,
             "delta": transform_delta,
             "weight_unit": _t_weight_unit,
         },

@@ -19,7 +19,7 @@ from test_helpers import company_auth
 SKU = "DEMO-COL-002"   # gemstones demo: a 38.60 ct tourmaline parcel sold by the carat
 
 
-async def _demo_parcel(session) -> tuple[dict, str]:
+async def _demo_parcel(session, sku: str = SKU) -> tuple[dict, str]:
     from celerp.services.demo import seed_demo_items
 
     auth = await company_auth(session, uuid.uuid4(), uuid.uuid4())
@@ -27,17 +27,13 @@ async def _demo_parcel(session) -> tuple[dict, str]:
     await session.commit()
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_type == "item"))).scalars().all()
-    return auth, next(r.entity_id for r in rows if r.state.get("sku") == SKU)
+    return auth, next(r.entity_id for r in rows if r.state.get("sku") == sku)
 
 
 async def _item(client, auth, item_id) -> dict:
     r = await client.get(f"/items/{item_id}", headers=auth["headers"])
     assert r.status_code == 200, r.text
     return r.json()
-
-
-def _without_split_children(gl: dict[str, float]) -> dict[str, float]:
-    return {k: v for k, v in gl.items() if v}
 
 
 async def test_a_measured_mother_weight_is_kept_as_a_stock_count(client, session):
