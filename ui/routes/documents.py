@@ -1567,7 +1567,7 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     # What a release let this note take back past what was sold, kept as booked (API return_excess).
     excess = [P(t("documents.return_excess_units", units=x["units"], sku=x["sku"]) if key == "units"
                 else t("documents.return_excess_value", value=fmt_money(x["value"]), sku=x["sku"]), cls="text-muted")
-              for x in doc.get("return_excess") or [] for key in ("units", "value") if float(x[key]) > 0]
+              for x in doc.get("return_excess") or [] for key in ("units", "value") if to_decimal(x[key]) > 0]
     undo_form = Form(
         Button(t("btn.revert_return_stock"), cls="btn btn--secondary btn--sm", title=t("documents.revert_return_tooltip")),
         hx_delete=f"/docs/{entity_id}/receive-return",
