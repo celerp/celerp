@@ -33412,5 +33412,6 @@
     "tests/test_migrations/test_attachment_fetch_job.py::test_a_read_goes_with_its_company_and_login_and_one_whose_company_is_gone_owes_its_close": 0.12515600491315126,
     "tests/test_migrations/test_backfills_run_once.py::test_every_data_backfill_runs_once_per_database[release_at_f8a5b2c6d3e7_tracked]": 3.154037579661235,
     "tests/test_migrations/test_backfills_run_once.py::test_every_data_backfill_runs_once_per_database[release_at_f8a5b2c6d3e7_untracked]": 2.700684912269935,
-    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/f8a5b2c6d3e7_fetch_owner_keys.py]": 0.006699895951896906
+    "tests/test_python310_floor.py::test_no_python311_only_imports[celerp/migrations/versions/f8a5b2c6d3e7_fetch_owner_keys.py]": 0.006699895951896906,
+    "tests/test_import_qbo_zip.py::test_qbo_charging_tax_rate_with_no_tax_account_is_refused_by_name": 4.777689817827195
 }
