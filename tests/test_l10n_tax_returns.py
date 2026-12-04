@@ -473,3 +473,19 @@ def test_return_projection_refuses_an_event_it_does_not_know():
 
     with pytest.raises(ValueError, match="tax_return.reopened"):
         apply_tax_return_event({"status": "filed"}, "tax_return.reopened", {})
+
+
+@pytest.mark.parametrize("lock", [False, True])
+async def test_return_for_a_company_that_is_gone_is_refused(session, lock):
+    """A tax return request whose company no longer exists answers 404 naming the company as
+    unavailable, read or locked."""
+    import uuid
+
+    from fastapi import HTTPException
+
+    from celerp.routers.tax_returns import _company
+    from ui.i18n import t
+
+    with pytest.raises(HTTPException) as exc:
+        await _company(session, uuid.uuid4(), lock=lock)
+    assert (exc.value.status_code, exc.value.detail) == (404, t("error.company_unavailable"))
