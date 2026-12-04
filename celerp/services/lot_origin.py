@@ -639,15 +639,16 @@ async def _recorded(session: AsyncSession, company_id, item_ids: list[str]) -> s
         LedgerEntry.idempotency_key.in_([_record_key(i) for i in item_ids])))).scalars())
 
 
-async def placed_automatically(session: AsyncSession, company_id, item_ids: list[str]) -> set[str]:
+async def placed_automatically(session: AsyncSession, company_id, item_ids: list[str]) -> dict[str, str]:
     """Those of ``item_ids`` whose inventory account an older-stock placement recorded
-    (_place), not the lot when it first took on stock or the user."""
+    (_place), not the lot when it first took on stock or the user, each with the account
+    the placement's event recorded, whatever account the lot has moved to since."""
     if not item_ids:
-        return set()
-    return set((await session.execute(select(LedgerEntry.entity_id).where(
+        return {}
+    return dict((await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data[LOT_ACCOUNT_FIELD].as_string()).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == RECORDED,
         LedgerEntry.entity_id.in_(item_ids),
-        LedgerEntry.metadata_["placement"].as_string().is_not(None)))).scalars())
+        LedgerEntry.metadata_["placement"].as_string().is_not(None)))).all())
 
 
 def _hash(text: str) -> str:

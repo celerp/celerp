@@ -97,9 +97,9 @@ async def test_modern_invoice_control(client, session):
 
 
 async def test_share_that_cannot_be_worked_out_refuses_and_changes_nothing(client, session):
-    """The lot's cost changed after its sale was booked, by a release that recorded no
-    adjustment, so what the entry holds no longer matches the goods."""
-    auth, ctx, before = await _play(client, session, FULFILMENT_BOOKED)
+    """The lot's cost changed after the backfill booked its sale, by a release that recorded
+    no adjustment, so what the backfill holds no longer matches the goods it costs today."""
+    auth, ctx, before = await _play(client, session, BACKFILLED)
     row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx["a"]})
     row.state = {**row.state, "cost_total": 130.0}
     await session.commit()
@@ -245,19 +245,12 @@ async def test_goods_placed_on_another_account_since_their_sale_can_be_taken_bac
     assert await gl_totals(session, auth["company_id"]) == gl
 
 
-async def test_placed_goods_whose_cost_no_longer_matches_the_sale_are_still_refused(client, session):
-    """The placement explains only the account: a cost that changed since the sale was
-    booked, with no adjustment recorded, still refuses and changes nothing."""
-    auth, ctx, before = await _play(client, session, PLACED_SALE)
-    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx["a"]})
-    row.state = {**row.state, "cost_total": 330.0}
-    await session.commit()
-    r = await client.post(f"/docs/{ctx['doc']}/set-available", headers=auth["headers"],
-                          json={"line_entity_ids": [ctx["b"]]})
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"]["message_key"] == "documents.cogs_share_unknown"
-    await session.rollback()
-    assert await gl_totals(session, auth["company_id"]) == before
+async def test_a_sold_lot_repriced_since_its_sale_is_taken_back_at_what_the_books_hold(client, session):
+    """Lot a sold on an older invoice at 100.00, then corrected to 130.00 while sold (the
+    correction books its own 30.00): taken back, it gives back the 130.00 its sale and the
+    correction booked, so cost of sales ends at nothing and the stock holds the lot."""
+    auth, ctx, gl = await _play(client, session, [*FULFILMENT_BOOKED, repriced("a", 130.0), revert_lines("a")])
+    assert (round(gl.get(COGS, 0.0), 2), _inventory(gl)) == (0.0, 130.0), gl
 
 
 def demo_lots(*names: str):
@@ -329,3 +322,69 @@ async def test_placed_goods_issued_again_can_still_be_voided_or_set_back_to_draf
         await doc_action(step)(client, session, auth, ctx)
     gl = await gl_totals(session, auth["company_id"])
     assert (gl.get(ctx["relieved"], 0.0), gl.get(ctx["placed"], 0.0), round(gl.get(COGS, 0.0), 2)) == (0.0, held, cogs)
+
+
+# -- What the sale booked is history: later moves and cost edits never re-settle it (#442) --
+
+def moved(*names: str, code: str = "1138"):
+    """The lots moved, as the user does, onto another inventory account."""
+    async def step(client, session, auth, ctx):
+        from test_posting_roles_lots import _new_inventory_account
+
+        ctx["moved"] = await _new_inventory_account(client, auth, code)
+        r = await client.post("/accounting/older-stock/move", headers=auth["headers"], json={
+            "item_ids": [ctx[n] for n in names], "code": code, "key": uuid.uuid4().hex})
+        assert r.status_code == 200, r.text
+    return step
+
+
+def repriced(name: str, cost_total: float):
+    async def step(client, session, auth, ctx):
+        r = await client.patch(f"/items/{ctx[name]}", headers=auth["headers"],
+                               json={"fields_changed": {"cost_total": {"old": None, "new": cost_total}}})
+        assert r.status_code == 200, r.text
+    return step
+
+
+@pytest.mark.parametrize("when, ending", [
+    *[("before_ending", e) for e in [("void",), ("void", "unvoid"), ("revert-to-draft",),
+                                     ("revert-to-draft", "finalize"), ("void", "unvoid", "void")]],
+    # Issued again, the invoice holds the goods, so they are moved only once it lets them go.
+    *[("after_ending", e) for e in [("void",), ("revert-to-draft",), ("void", "unvoid", "void"),
+                                    ("revert-to-draft", "finalize", "void")]]])
+async def test_placed_goods_moved_to_another_account_are_settled_once(client, session, ending, when):
+    """The placed sale above, its goods taken back onto the placed account B, then moved by
+    the user onto C, before or after the invoice is voided, restored, set back to draft or
+    issued again. The settlement anchors to what the sale and the placement booked, so the
+    move is never settled a second time: A and B end at nothing, C holds the goods on hand,
+    and cost of sales holds only goods the invoice still recognizes."""
+    actions = [doc_action(a) for a in ending]
+    steps = [*PLACED_SALE, set_available("a", "b")]
+    steps += [moved("a", "b"), *actions] if when == "before_ending" else [*actions, moved("a", "b")]
+    auth, ctx, gl = await _play(client, session, steps)
+    if when == "after_ending":
+        # Anything that triggers the true-up again leaves the books as they are.
+        from celerp.services import auto_je
+        await auto_je.reconcile_doc_cogs(session, company_id=auth["company_id"], user_id=auth["user_id"],
+                                         doc_id=ctx["doc"], cycle_tag="again", ts=None, trigger="test")
+        await session.commit()
+        gl = await gl_totals(session, auth["company_id"])
+    cogs = round(gl.get(COGS, 0.0), 2)
+    assert (gl.get(ctx["relieved"], 0.0), gl.get(ctx["placed"], 0.0)) == (0.0, 0.0), gl
+    assert round(gl.get(ctx["moved"], 0.0) + cogs, 2) == 400.0, gl
+
+
+@pytest.mark.parametrize("ending", [("void",), ("void", "unvoid"), ("revert-to-draft", "finalize")])
+async def test_goods_repriced_after_the_take_back_settle_at_the_cost_the_sale_booked(client, session, ending):
+    """The placed sale, its goods taken back, then b repriced from 100.00 to 150.00 while
+    in stock: the cost edit revalues b on B by itself. Voided, restored or issued again,
+    the invoice settles b at the 100.00 its sale booked, so A stays at nothing and B holds
+    exactly the goods on hand at their new cost."""
+    from test_posting_roles_lot_origin import _books_match_lots
+
+    auth, ctx, gl = await _play(client, session, [
+        *PLACED_SALE, set_available("a", "b"), repriced("b", 150.0), *[doc_action(a) for a in ending]])
+    assert gl.get(ctx["relieved"], 0.0) == 0.0, gl
+    if ending == ("void",):
+        await _books_match_lots(session, auth, ctx["relieved"], ctx["placed"])
+    assert round(gl.get(ctx["placed"], 0.0) + gl.get(COGS, 0.0), 2) == 450.0, gl

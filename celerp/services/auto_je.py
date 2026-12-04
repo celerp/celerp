@@ -4904,19 +4904,24 @@ async def _legacy_cogs_truth(
     placed = await placed_automatically(session, company_id, [lot.entity_id for lot in covered])
     if not placed and not standing:
         return None
+    booked = await _states_when_booked(session, company_id, [lot.entity_id for lot in covered],
+                                       [f"je:auto:{doc_id}:{roots[s]}" for s in posted if s not in takebacks])
     booked_lots: dict[str, float] = {}
     placed_cost = 0.0
     truth: dict[str, float] = {}
     out_ids = {lot.entity_id for lot in out}
     for lot in covered:
-        code, cost = lot_account(lot.state or {}), lot_cost_of_sale(lot.state or {})
+        state = booked.get(lot.entity_id, {})
+        cost = lot_cost_of_sale(state)
         if lot.entity_id in placed:
             # Its share stays on the account the entry relieved; taken back, it returns to
             # the account the placement put it on, where its value now sits.
+            code = placed[lot.entity_id]
             placed_cost += cost
             if lot.entity_id not in out_ids:
                 truth[code] = truth.get(code, 0.0) - cost
             continue
+        code = lot_account(state)
         booked_lots[code] = booked_lots.get(code, 0.0) + cost
         if lot.entity_id in out_ids:
             truth[code] = truth.get(code, 0.0) + cost
@@ -4951,6 +4956,27 @@ async def _lots_booked_at_fulfilment(
         LedgerEntry.id < (created or 0),
     ))).scalars().all())
     return [lot for lot in lots if lot.entity_id in shipped]
+
+
+async def _states_when_booked(session, company_id, lot_ids: list[str], je_ids: list[str]) -> dict[str, dict]:
+    """Each of ``lot_ids`` as it stood when the latest of ``je_ids`` (recognition roots,
+    whose restores repost them as they were) was first booked, replayed from the lot's own
+    events: the cost and account those entries took, never what the lot carries after a
+    later cost edit or move."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import ProjectionEngine
+
+    first = _select(func.min(LedgerEntry.id).label("id")).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(je_ids),
+        LedgerEntry.event_type == "acc.journal_entry.created").group_by(LedgerEntry.entity_id).subquery()
+    through = (await session.execute(_select(func.max(first.c.id)))).scalar()
+    states: dict[str, dict] = {}
+    for e in (await session.execute(_select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
+            LedgerEntry.entity_id.in_(lot_ids), LedgerEntry.id < (through or 0))
+            .order_by(LedgerEntry.id))).scalars():
+        states[e.entity_id] = ProjectionEngine.replay(states.get(e.entity_id, {}), e)
+    return states
 
 
 async def _allocation_by_account(session, company_id, alloc: dict, amount: float, books: _Books,
