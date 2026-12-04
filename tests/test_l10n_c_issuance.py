@@ -528,10 +528,12 @@ async def test_record_authority_outcome(client, session, zz_modules, data_dir, m
     await _run(26 * 60, t0)
     assert len(_authority.CALLS) == calls and await _op_state(session, op) == "accepted"
 
-    # A recorded rejection returns the second document to draft, its number void.
+    # A rejection recorded on the Operations page returns the second document to draft, its number void.
     doc2, op2, t2 = await _unknown(client, auth, session, loc, _authority)
     await _run(24 * 60 + 1, t2)
-    ok(await post(client, auth, f"/compliance/operations/{op2}/outcome", {"state": "rejected", "reference": "BIR-REF-11"}))
+    recorded = await ui(auth, "POST", f"/settings/tax-compliance/operations/{op2}/outcome",
+                        data={"state": "rejected", "reference": "BIR-REF-11"})
+    assert recorded.status_code == 204 and recorded.headers["HX-Trigger"] == "compliance-outcome-recorded", recorded.text
     assert (await get(client, auth, doc2))["status"] == "draft" and await _entries(session, auth, doc2) == 0
 
 
