@@ -801,7 +801,7 @@ class _Reader:
         by_move: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for r in layers:
             if r.get("stock_move_id"):
-                by_move[r["stock_move_id"]] += to_decimal(r["value"])
+                by_move[r["stock_move_id"]] = money_total((by_move[r["stock_move_id"]], to_decimal(r["value"])))
         done = "quantity" if self.out.version >= 17 else "qty_done"
         lines: dict[str, list[Row]] = defaultdict(list)
         for r in self.table("stock_move_line"):

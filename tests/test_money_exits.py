@@ -20,12 +20,15 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache, reduce
 
+import pytest
+
 from celerp.services.money import CURRENCY_DP
-from shipped_sources import APP_ROOTS, MODULE_ROOT, shipped_sources
+from shipped_sources import APP_ROOTS, MODULE_ROOT, REPO, shipped_sources
 
 # What money.py hands back as an exact money figure: a value worked out from one of these is
 # money in Decimal until it leaves through an exit.
@@ -714,8 +717,6 @@ _BASELINE = (
     ('celerp/importers/adapters/odoo/book.py', 'summer +=',
      'held.amount += amount'),  # PR 438 owns the importers
     ('celerp/importers/adapters/odoo/book.py', 'summer +=',
-     'by_move[r["stock_move_id"]] += to_decimal(r["value"])'),  # PR 438 owns the importers
-    ('celerp/importers/adapters/odoo/book.py', 'summer +=',
      'held[target][1] += value or ZERO'),  # PR 438 owns the importers
     ('celerp/services/auto_je.py', 'summer +=',
      'own[code] = own.get(code, _Dec(0)) + to_decimal(share["base"])'),
@@ -852,6 +853,27 @@ def test_no_money_leaves_money_py_by_another_rule():
     assert not new, f"{sum(new.values())} money values read, rounded, totalled or sent out past money.py:\n" + \
         "\n".join(f"{p} {r}: {t}" for p, r, t in new)
     assert not fixed, "sites fixed or changed: take them off _BASELINE:\n" + "\n".join(f"{p} {r}: {t}" for p, r, t in fixed)
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+
+
+def test_baseline_holds_only_lines_main_already_had():
+    """_BASELINE may freeze only what the release before the guard already had: every entry's line
+    must stand, byte for byte, in its file at the merge base with main, so a line a branch wrote or
+    changed can never be frozen."""
+    if _git("rev-parse", "--verify", "-q", "origin/main").returncode:
+        pytest.skip("needs origin/main to name the release before the guard")
+    base = _git("merge-base", "HEAD", "origin/main")
+    assert base.returncode == 0, base.stderr
+    sha = base.stdout.strip()
+    missing = []
+    for path, rule, text in sorted(set(_BASELINE)):
+        shown = _git("show", f"{sha}:{path}")
+        if shown.returncode or text not in {ln.strip() for ln in shown.stdout.splitlines()}:
+            missing.append(f"{path} {rule}: {text}")
+    assert not missing, f"lines not on main at {sha[:12]}: fix them, do not freeze them:\n" + "\n".join(missing)
 
 
 # Money worked out outside money.py in ways a guard by money-named values missed.
