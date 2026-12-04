@@ -167,8 +167,11 @@ def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade
 
 def test_a_stored_compliance_record_refuses_the_downgrade():
     """A credential (kept by law) has nowhere to go in the older release, nor a financial-year
-    numbering pattern: going back is refused while either exists, and allowed with neither."""
+    numbering pattern: going back is refused while either exists, and with neither it drops the
+    compliance tables."""
     from importlib import import_module
+
+    from alembic_support import alembic_run
 
     downgrade_refusal = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance").downgrade_refusal
     with throwaway_db("l10ncdown") as (_async_url, sync_url):
@@ -189,5 +192,13 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
                 conn.execute(text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
                              {"s": json.dumps({"sequences": sequences}), "c": cid})
                 assert "financial year" in downgrade_refusal(conn)
+            with pytest.raises(RuntimeError, match="financial year"):
+                alembic_run(sync_url, "downgrade", B_HEAD)
+            assert set(TABLES) <= _tables(sync_url)
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
+                             {"s": json.dumps({"sequences": OLD}), "c": cid})
+            alembic_run(sync_url, "downgrade", B_HEAD)
+            assert not set(TABLES) & _tables(sync_url)
         finally:
             engine.dispose()
