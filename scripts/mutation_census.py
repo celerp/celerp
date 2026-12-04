@@ -71,6 +71,8 @@ READ_SAFE = {
     "ui.api_client.invoice_lines_preview": "POST /docs/{id}/invoice-lines with dry_run returns the preview; "
                                            "it writes nothing",
     "ui.api_client.memo_tax_rate_preview": "POST /docs/{id}/tax-rate with dry_run returns the preview; it writes nothing",
+    "ui.api_client.check_setup_code": "POST /auth/setup-code/check checks the setup code without using it up; "
+                                      "it writes nothing",
     "ui.api_client.get_billing_portal_url": "POST /settings/cloud/billing-portal asks the relay for a portal link; "
                                             "nothing is saved",
     "ui.api_client.statement_preview": "POST /accounting/reconciliation/statement-preview/{job_id} checks a reading "
