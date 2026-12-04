@@ -69,6 +69,15 @@ def linked_events(record_id: str, dialect_name: str):
     return or_(*named, legacy)
 
 
+def after_row(after: int) -> tuple:
+    """The condition keeping ledger rows after row ``after``; none when it is 0, so a lookup of a
+    record's whole history keeps to the journal-entry index instead of a scan along the ledger's
+    row ids (a prepared statement's generic plan cannot know the bound is 0)."""
+    from celerp.models.ledger import LedgerEntry
+
+    return (LedgerEntry.id > after,) if after else ()
+
+
 async def record_entry_ids(session, company_id, record_id: str, trigger: str | None = None,
                            after: int = 0) -> list[str]:
     """The ids of the journal entries ``record_id`` posted (only those created under ``trigger``
@@ -79,7 +88,7 @@ async def record_entry_ids(session, company_id, record_id: str, trigger: str | N
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id,
         LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
-        LedgerEntry.id > after,
+        *after_row(after),
         linked_events(record_id, session.get_bind().dialect.name),
     ))).all()
     return sorted({entity_id for entity_id, meta in rows
@@ -112,7 +121,7 @@ async def lot_entry_ids(session, company_id, lot_ids, after: int = 0) -> list[st
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id,
         LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
-        LedgerEntry.id > after,
+        *after_row(after),
         trigger.in_((*LOT_VALUE_TRIGGERS, "doc.converted_to_bill")),
     ))).all()
     return sorted({entity_id for entity_id, meta in rows if lot_names(entity_id, meta or {}) in lots})
