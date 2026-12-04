@@ -89,7 +89,9 @@ def test_a_read_note_scoped_to_another_route_does_not_cover_the_site(tmp_path, m
 
 # READ_SAFE admits a function only while every database write it reaches lands in a table
 # mutation_observer.INFRASTRUCTURE names: data that is no company's. A mutating API request
-# is judged at the API route, which the census holds itself; a lock writes no data.
+# is judged at the API route, which the census holds itself; a lock writes no data, and a
+# commit writes no table of its own: each statement it commits is judged where it is made,
+# in the function here or in a caller the route scan still holds.
 _STATEMENTS = {"insert", "update", "delete"}
 _ROW_WRITES = {"add", "merge", "delete"}
 
@@ -110,7 +112,7 @@ def _written_tables(graph, key: str, line: int) -> set[str | None]:
     fn, found = graph.functions[key], set()
     for node in ast.walk(fn.node):
         if isinstance(node, ast.Call) and node.lineno == line \
-                and (graph.effect(node, fn, fn.module) or "").startswith(("write ", "commit")):
+                and (graph.effect(node, fn, fn.module) or "").startswith("write "):
             named = {_table(graph, graph.kind(sub.args[0], fn, fn.module)) for sub in ast.walk(node)
                      if isinstance(sub, ast.Call) and sub.args and mutation_census._called(sub)
                      in (_ROW_WRITES if sub is node else _STATEMENTS)}
@@ -121,7 +123,7 @@ def _written_tables(graph, key: str, line: int) -> set[str | None]:
 def writes_outside_infrastructure(graph, keys) -> list[str]:
     """Each database write the functions *keys* reach outside an INFRASTRUCTURE table."""
     return [f"{mutation_census.static_calls.describe(chain)} -> {table}"
-            for chain in graph.doing(list(keys), lambda what: what.startswith(("write ", "commit")))
+            for chain in graph.doing(list(keys), lambda what: what.startswith("write "))
             for table in sorted(_written_tables(graph, *chain[-1][:2]), key=str)
             if table not in mutation_observer.INFRASTRUCTURE]
 
@@ -153,6 +155,12 @@ async def reprice(session):
 
 async def keep(session):
     session.add(Item())
+    await session.commit()
+
+
+async def rehash_and_commit(session):
+    await rehash(session)
+    await session.commit()
 '''
 
 
@@ -161,7 +169,7 @@ def test_a_read_safe_function_writing_company_data_is_found(tmp_path, monkeypatc
     (tmp_path / "celerp" / "m.py").write_text(MODELS)
     monkeypatch.setattr(mutation_census.static_calls, "ROOT", str(tmp_path))
     graph = mutation_census.static_calls.Graph()
-    assert writes_outside_infrastructure(graph, ["celerp.m.rehash"]) == []
+    assert writes_outside_infrastructure(graph, ["celerp.m.rehash", "celerp.m.rehash_and_commit"]) == []
     assert writes_outside_infrastructure(graph, ["celerp.m.reprice", "celerp.m.keep"]) == [
         "reprice:22 write update -> items", "keep:26 add -> items"]
 
