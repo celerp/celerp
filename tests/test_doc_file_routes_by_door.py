@@ -48,14 +48,15 @@ async def test_file_change_redraws_the_section_of_its_own_door(ui_client, monkey
     monkeypatch.setattr(api, api_fn, change)
     monkeypatch.setattr(api, "get_list", get_list)
     monkeypatch.setattr(api, "get_doc", get_doc)
-    # A document's upload may be over the one body limit, so its sender is confirmed first.
-    session_check = AsyncMock(return_value={})
+    # A document's or list's upload may be over the one body limit, so its sender's right
+    # to edit documents is confirmed first.
+    session_check = AsyncMock(return_value={"id": "co:1", "current_role": "owner", "settings": {}})
     monkeypatch.setattr(api, "get_company", session_check)
 
     r = await getattr(ui_client, method)(f"/{door}/{entity_id}/files{suffix}", headers={"HX-Request": "true"}, **body)
 
     assert r.status_code == 200, r.text
-    assert session_check.await_count == (1 if (door, action) == ("docs", "upload") else 0)
+    assert session_check.await_count == (1 if action == "upload" else 0)
     assert change.await_args.kwargs == ({"resource": "lists"} if door == "lists" else {})
     assert (get_list if door == "lists" else get_doc).await_count == 1
     assert (get_doc if door == "lists" else get_list).await_count == 0

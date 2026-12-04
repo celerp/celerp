@@ -38,6 +38,7 @@ from celerp.events.engine import emit_event
 from celerp.importers.tabular import ZIP_ERRORS, check_zip_member, read_zip_member, zip_directory_fits
 from celerp.models.projections import Projection
 from celerp.services.attachments import (
+    MAX_BULK_ARCHIVE_BYTES,
     AttachmentType,
     attach_file,
     check_file_size,
@@ -67,11 +68,10 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 _VALID_TYPES: set[str] = {"image", "video", "certificate", "view_360"}
 
-# A bulk ZIP is checked against these before anything is extracted: every entry's
-# size is read from the archive directory, and extraction never produces more
-# than an entry declares.
+# A bulk ZIP is checked against this and MAX_BULK_ARCHIVE_BYTES before anything is
+# extracted: every entry's size is read from the archive directory, and extraction
+# never produces more than an entry declares.
 _BULK_MAX_ENTRIES = 5000
-_BULK_MAX_UNPACKED = 2 * 1024 * 1024 * 1024  # 2 GB
 
 
 async def _patch_item_attachments(
@@ -279,9 +279,9 @@ async def _attach_archive(file, override_hero: bool, company_id, user, session: 
         raise HTTPException(status_code=422, detail=t("inventory.err_zip_invalid")) from None
     if len(entries) > _BULK_MAX_ENTRIES:
         raise HTTPException(status_code=422, detail=too_many)
-    if sum(info.file_size for info in entries) > _BULK_MAX_UNPACKED:
+    if sum(info.file_size for info in entries) > MAX_BULK_ARCHIVE_BYTES:
         raise HTTPException(status_code=422, detail=t("inventory.err_zip_too_large",
-                                                       gb=_BULK_MAX_UNPACKED // 1024 ** 3))
+                                                       gb=MAX_BULK_ARCHIVE_BYTES // 1024 ** 3))
 
     rows = (
         await session.execute(

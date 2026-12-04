@@ -4935,18 +4935,16 @@ def setup_routes(app):
         return _R(content=r.content, status_code=r.status_code, headers=dict(r.headers))
 
     async def doc_file_sender(request: Request):
-        """A document's file may be larger than the one body limit (celerp.middleware.body_limit),
-        so the API confirms the session before the file is read."""
-        token = _token(request)
-        if not token:
+        """A document's or list's file may be larger than the one body limit
+        (celerp.middleware.body_limit), so the API confirms the sender may edit documents
+        before the file is read."""
+        if not _token(request):
             return files_session_expired()
-        try:
-            await api.get_company(token)
-        except APIError as e:
-            return files_session_expired() if e.status == 401 else files_error(error_message(e), e.status)
-        return None
+        from ui.routes.settings import _check_permission
+        return await _check_permission(request, "edit_documents")
 
     upload_sender("/docs/{entity_id}/files", doc_file_sender)
+    upload_sender("/lists/{entity_id}/files", doc_file_sender)
     app.post("/docs/{entity_id}/files")(doc_upload_file)
     app.post("/lists/{entity_id}/files")(doc_upload_file)
     app.delete("/docs/{entity_id}/files/{file_id}")(doc_delete_file)

@@ -238,8 +238,9 @@ def setup_routes(app):
 
     async def _installed_refusal(request: Request):
         """Recovering an installation is open only before anyone is set up: no user exists
-        to ask, and the setup code travels in the form, so this is the check that runs
-        before the archive is read."""
+        to ask, and the browser sends the setup code in the form, so this is the check the
+        page runs before the archive is read; the API asks for the code before it takes
+        the archive."""
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
@@ -273,7 +274,7 @@ def setup_routes(app):
                             file.content_type or "application/octet-stream",
                         )
                     },
-                    data={"setup_code": setup_code},
+                    headers=api._setup_code_headers(setup_code),
                 )
             if r.status_code != 200:
                 ct = r.headers.get("content-type", "")

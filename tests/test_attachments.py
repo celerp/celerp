@@ -526,7 +526,7 @@ async def test_bulk_refuses_an_oversized_file_without_unpacking_it(
 
 @pytest.mark.parametrize(
     "limit, value, message",
-    [("_BULK_MAX_UNPACKED", 100, ("inventory.err_zip_too_large", {"gb": 0})),
+    [("MAX_BULK_ARCHIVE_BYTES", 100, ("inventory.err_zip_too_large", {"gb": 0})),
      ("_BULK_MAX_ENTRIES", 1, ("inventory.err_zip_too_many_files", {"max": 1}))],
 )
 @pytest.mark.asyncio

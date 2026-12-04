@@ -93,10 +93,10 @@ async def test_body_cap_still_rejects_large_non_bulk():
 
 
 @pytest.mark.asyncio
-async def test_bulk_path_exempt_from_body_cap():
+async def test_bulk_path_takes_more_than_the_one_body_cap():
     from celerp.middleware import MaxBodySizeMiddleware
     mw = MaxBodySizeMiddleware(_ok_app, max_body_size_bytes=10 * 1024 * 1024)
-    # 50 MB to the bulk route passes through instead of 413.
+    # 50 MB to the bulk route passes under the archive limit instead of 413.
     assert await _drive(mw, "/items/files/bulk", 50 * 1024 * 1024) == 200
 
 
@@ -236,7 +236,7 @@ def test_ui_forwarding_paths_take_the_limit_of_the_api_path_they_feed():
     same limit, so the UI never refuses what the API accepts."""
     from celerp.middleware import MAX_BODY_BYTES, body_limit
     from celerp.services.company_backup import MAX_UPLOAD_BYTES
-    for path in ("/setup/import-backup", "/settings/bulk-attach", "/setup/migrate/scan",
+    for path in ("/setup/import-backup", "/setup/migrate/scan",
                  "/setup/new-company/migrate/scan", "/backup/import"):
         assert body_limit(path) is None, path
     for base in ("/settings/restore-backup", "/setup/restore-backup", "/setup/new-company/restore-backup",
@@ -341,3 +341,65 @@ async def test_no_caller_who_has_not_signed_in_gets_a_body_over_the_one_limit_re
                     if pulled:
                         read.append((path, sorted(caller), r.status_code))
     assert read == [], "\n".join(map(str, read))
+
+
+# ── One upload policy over every equivalent route ─────────────────────────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [None, "wrong-code"])
+async def test_a_bootstrap_restore_without_the_setup_code_is_refused_before_its_body(client, monkeypatch, code):
+    """Before anyone is set up, the whole-installation restore asks for the setup code
+    before it takes the archive, as the other first-run uploads do."""
+    import hashlib
+    from celerp.main import app
+    from celerp.services import bootstrap
+    monkeypatch.setattr(bootstrap, "setup_code_hash", lambda: hashlib.sha256(b"right-code").hexdigest())
+    r, pulled = await _declared_upload(app, "/backup/import-bootstrap",
+                                       headers={"x-setup-code": code} if code else None)
+    assert r.status_code == 403, r.text
+    assert pulled == 0
+
+
+@pytest.mark.parametrize("entity", ["doc:x", "list:x"])
+def test_a_file_attached_to_a_document_or_a_list_takes_one_size_limit(entity):
+    from celerp.middleware import body_limit
+    from celerp.services.attachments import MAX_FILE_BYTES
+    for prefix in ("/docs", "/lists"):
+        assert body_limit(f"{prefix}/{entity}/files") == MAX_FILE_BYTES + 256 * 1024, prefix
+
+
+def test_a_bulk_archive_upload_is_bounded_by_the_archive_limit():
+    """A bulk attachment archive, through the API or the settings page, is taken up to the
+    same total its contents are held to, never without a bound."""
+    from celerp.middleware import body_limit
+    from celerp.services.attachments import MAX_BULK_ARCHIVE_BYTES
+    for path in ("/items/files/bulk", "/items/attachments/bulk", "/settings/bulk-attach"):
+        assert body_limit(path) == MAX_BULK_ARCHIVE_BYTES + 256 * 1024, path
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_archive_over_the_limit_is_refused_before_its_body(client):
+    from celerp.main import app
+    from celerp.services.attachments import MAX_BULK_ARCHIVE_BYTES
+    r, pulled = await _declared_upload(app, "/items/files/bulk", headers=client.headers,
+                                       declared=MAX_BULK_ARCHIVE_BYTES + 256 * 1024 + 1)
+    assert r.status_code == 413, r.text
+    assert pulled == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/docs/doc:x/files", "/lists/list:x/files"])
+async def test_a_document_file_from_someone_who_may_not_edit_documents_is_refused_before_its_body(path):
+    """The page asks the API whether the sender may edit documents before it reads a byte
+    of the file, not only whether they are signed in."""
+    from unittest.mock import AsyncMock, patch
+    from test_helpers import authed_cookies
+    from ui.app import app
+    read = AsyncMock(return_value={"id": "co:1", "current_role": "viewer", "settings": {}})
+    forward = AsyncMock(return_value={})
+    cookie = "; ".join(f"{k}={v}" for k, v in authed_cookies("viewer").items())
+    with patch("ui.api_client.get_company", new=read), patch("ui.api_client.upload_doc_file", new=forward):
+        r, pulled = await _declared_upload(app, path, declared=20 * 1024 * 1024,
+                                           headers={"cookie": cookie, "hx-request": "true"})
+    assert pulled == 0, (r.status_code, r.text[:200])
+    forward.assert_not_called()

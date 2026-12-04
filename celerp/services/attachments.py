@@ -119,6 +119,8 @@ def stored_file_name(name: str, mime: str) -> str | None:
 
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MB
+# A bulk attachment archive: the most its upload may carry and its files may unpack to.
+MAX_BULK_ARCHIVE_BYTES = 2 * 1024 ** 3  # 2 GB
 
 
 def accepts_mime(mime: str) -> bool:

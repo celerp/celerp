@@ -23,8 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
@@ -33,7 +32,7 @@ from celerp.db import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.config import settings
-from celerp.services.attachments import form_fields, upload_body, uploaded_form
+from celerp.services.attachments import upload_body, uploaded_form
 from celerp.services.auth import require_install_owner
 from celerp.services.backup import BackupResult
 from ui.i18n import t
@@ -324,16 +323,14 @@ async def continue_import(
 public_router = APIRouter()
 
 
-class SetupCodeForm(BaseModel):
-    setup_code: str | None = None
-
-
-@public_router.post("/import-bootstrap", openapi_extra={**upload_body(SetupCodeForm), **agent_excluded("session")})
+@public_router.post("/import-bootstrap", openapi_extra={**upload_body(), **agent_excluded("session")})
 async def import_backup_bootstrap(
     request: Request,
     session: AsyncSession = Depends(get_session),
+    x_setup_code: str | None = Header(None),
 ):
-    """Restore a backup into an unbootstrapped installation."""
+    """Restore a backup into an unbootstrapped installation; the setup code travels as
+    ``X-Setup-Code``, as on every other first-run upload."""
     from sqlalchemy import select
     from celerp.models.company import User
     from celerp.services import bootstrap
@@ -346,8 +343,8 @@ async def import_backup_bootstrap(
             detail=t("error.restore_already_set_up"),
         )
 
+    setup_code_configured = bootstrap.verify_setup_code(x_setup_code)
     async with uploaded_form(request) as form:
-        setup_code_configured = bootstrap.verify_setup_code(form_fields(form, SetupCodeForm).setup_code)
         tmp_path = await _spool_upload(form["file"])
     try:
         try:

@@ -24,8 +24,8 @@ from celerp.held_back import HeldBack, held_back
 from celerp.services.runtime_state import is_draining
 from ui.i18n import t
 
-# A document's file upload, a connected company's included, takes the per-file limit.
-_DOC_FILE = re.compile(r"/docs/[^/]+/files")
+# A file attached to a document or a list, a connected company's included, takes the per-file limit.
+_DOC_FILE = re.compile(r"/(?:docs|lists)/[^/]+/files")
 
 logger = logging.getLogger(__name__)
 
@@ -68,17 +68,20 @@ class SecurityHeadersMiddleware:
 # The request-body limit both the API and the UI apply; one source for the number.
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
-# Bulk file/cert import and backup restore legitimately upload large archives, so they take
-# no body cap: bulk imports are bounded by the WS tunnel frame size and the per-file 50 MB
-# limit in store_upload(); a .celerp-backup restore is a trusted whole-instance archive (DB +
-# files) that is inherently large; the two migration scan uploads stream to disk under their
-# own per-file and total caps. Each of these routes checks its caller before it reads the
-# body. The UI pages that hand their upload to one of them are listed beside it.
+# The one upload policy: the paths that take more than the one limit and how much each
+# may carry. Each of these routes checks its caller before it reads the body; the UI pages
+# that hand their upload to one of them are listed beside it and take the same limit.
+#
+# A whole-installation restore takes no cap: it is the installation's own archive (DB +
+# files), inherently large, open to the installation owner or, before anyone is set up,
+# to the holder of the setup code. The migration scan uploads stream to disk under their
+# own per-file and total caps.
 _UNCAPPED = (
-    "/items/files/bulk", "/items/attachments/bulk", "/backup/import", "/backup/import-bootstrap",
-    "/migrations/bootstrap/scan", "/migrations/scan",
-    "/settings/bulk-attach", "/setup/import-backup", "/setup/migrate/scan", "/setup/new-company/migrate/scan",
+    "/backup/import", "/backup/import-bootstrap", "/migrations/bootstrap/scan", "/migrations/scan",
+    "/setup/import-backup", "/setup/migrate/scan", "/setup/new-company/migrate/scan",
 )
+# A bulk attachment archive is taken up to the total its files may unpack to.
+_BULK_ARCHIVE = ("/items/files/bulk", "/items/attachments/bulk", "/settings/bulk-attach")
 # A company backup, which carries the company's attachment files, is staged under its own
 # total cap; the UI's restore pages send theirs to the same reads.
 _COMPANY_ARCHIVE = (
@@ -92,6 +95,9 @@ def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
     """The most bytes a request body to *path* may carry, ``None`` for no cap."""
     if path.endswith(_UNCAPPED):
         return None
+    if path.endswith(_BULK_ARCHIVE):
+        from celerp.services.attachments import MAX_BULK_ARCHIVE_BYTES
+        return MAX_BULK_ARCHIVE_BYTES + _MULTIPART_FRAMING
     if path.endswith(_COMPANY_ARCHIVE):
         from celerp.services.company_backup import MAX_UPLOAD_BYTES
         return MAX_UPLOAD_BYTES + _MULTIPART_FRAMING
