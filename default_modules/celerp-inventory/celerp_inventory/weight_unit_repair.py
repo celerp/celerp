@@ -23,11 +23,12 @@ repaired. Each item is repaired in its own savepoint, so one that fails is rolle
 alone. A refused item is named in the notice (notify_once: a repeated start with the same
 item refused tells nothing new); a failed write is logged, never named, and retried. An
 item to check holds no marker: no start can correct it, only a person, and it is told once. A
-restored company (on_company_restored) is repaired as it is restored, whatever the marker
-says, since a backup from an earlier release brings its items back as that release stored
-them; one it cannot repair unsets the marker. The idempotency key carries the item's
-version, so a later repair of the same item is a new write. The hooks never raise, so
-neither a start nor a restore is held back by them.
+restored company (on_company_restored) keeps the history its backup holds, verbatim: its
+items are never written, their weights are what the rebuild derives under current rules, and
+each item's next edit stores its quantity as its weight (engine._seal_net_weight); only the
+items to check are named. The idempotency key carries the item's version, so a later repair
+of the same item is a new write. The hooks never raise, so neither a start nor a restore is
+held back by them.
 """
 
 from __future__ import annotations
@@ -102,9 +103,10 @@ async def repair_weight_units(session: AsyncSession) -> dict:
     return {"repaired": repaired, "left": left, "staged": staged}
 
 
-async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | None:
+async def _repair_company(session: AsyncSession, company, correct: bool = True) -> tuple[int, int] | None:
     """Repair the company's stale items: (corrected, left unrepaired), or None while it is
-    staged for a migration. Tells the company what was corrected and what was refused."""
+    staged for a migration. Tells the company what was corrected, what was refused and what to
+    check. With ``correct`` false (a restore) nothing is written: only the items to check are named."""
     from fastapi import HTTPException
 
     from celerp.models.projections import Projection
@@ -121,8 +123,8 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
     )).all()
     check = [_check_label(state, entity_id) for entity_id, state in rows
              if net_weight_in_other_unit(state or {}, unit_map)]
-    stale = {entity_id: state for entity_id, state in rows
-             if not net_weight_in_other_unit(state or {}, unit_map) and _stale_fields(state or {}, unit_map)}
+    stale = {entity_id: state for entity_id, state in rows if correct
+             and not net_weight_in_other_unit(state or {}, unit_map) and _stale_fields(state or {}, unit_map)}
     if not stale and not check:
         return 0, 0
     if await is_company_migration_staged(session, company.id):
@@ -185,19 +187,12 @@ async def weight_unit_repair_hook(*, session: AsyncSession) -> None:
 
 
 async def repair_restored_company(*, session: AsyncSession, company_id) -> None:
-    """on_company_restored: repair the restored company's items; anything left unrepaired
-    (or a repair that failed as a whole, rolled back alone) unsets the marker, so the next
-    start retries it."""
-    from celerp.migrations._data_reconcile import delete_meta
+    """on_company_restored: name the restored company's items to check, writing nothing, so it
+    keeps the history its backup holds (a failure is rolled back alone and logged)."""
     from celerp.models.company import Company
 
     try:
         async with session.begin_nested():
-            result = await _repair_company(session, await session.get(Company, company_id))
+            await _repair_company(session, await session.get(Company, company_id), correct=False)
     except Exception:
-        log.exception("Repairing the stored weight units of restored company %s failed; the next start retries",
-                      company_id)
-        result = None
-    if result is None or result[1]:
-        conn = await session.connection()
-        await conn.run_sync(lambda c: delete_meta(c, WEIGHT_UNIT_REPAIR_KEY))
+        log.exception("Naming the items to check of restored company %s failed", company_id)
