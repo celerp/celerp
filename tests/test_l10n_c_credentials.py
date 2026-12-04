@@ -136,6 +136,31 @@ sys.stdout.write(load_key().hex())
 """
 
 
+async def test_credential_added_replaced_and_deleted_on_the_page(client, session, zz_modules, data_dir):
+    """The credentials page adds a pasted secret, replaces it with an uploaded file and deletes
+    it, each answer showing the list as it now stands by label and fingerprint."""
+    auth = await zz_company(client, session, "zzPH")
+    path = "/settings/tax-compliance/credentials"
+    added = await ui(auth, "POST", path, data={"label": "Pasted key", "module": "celerp_l10n_zzph",
+                                               "secret": "pasted-secret-1"})
+    assert added.status_code == 200 and "Pasted key" in added.text
+    assert _fingerprint(b"pasted-secret-1") in added.text
+    handle = ok(await client.get("/compliance/credentials", headers=auth["headers"]))[0]["handle"]
+
+    replaced = await ui(auth, "POST", f"{path}/{handle}/replace",
+                        data={"label": "Uploaded key", "module": "celerp_l10n_zzph"},
+                        files={"file": ("certificate.p12", b"uploaded-secret-2", "application/octet-stream")})
+    assert replaced.status_code == 200 and "Uploaded key" in replaced.text
+    assert _fingerprint(b"uploaded-secret-2") in replaced.text
+    assert _fingerprint(b"pasted-secret-1") not in replaced.text
+    listed = ok(await client.get("/compliance/credentials", headers=auth["headers"]))
+    assert [r["label"] for r in listed] == ["Uploaded key"]
+
+    deleted = await ui(auth, "POST", f"{path}/{listed[0]['handle']}/delete")
+    assert deleted.status_code == 200 and "Uploaded key" not in deleted.text
+    assert ok(await client.get("/compliance/credentials", headers=auth["headers"])) == []
+
+
 async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
     """[X5] Two processes creating the key leave one 0600 file of 32 bytes that both use; an
     unreadable or short file refuses store and send, and leaves no readable credential."""
