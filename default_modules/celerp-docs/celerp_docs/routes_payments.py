@@ -415,7 +415,7 @@ async def record_stripe_dispute(session, company_id, row: Projection, payment: d
               "state": state, "outcome": outcome, "amount_minor": amount_minor, "currency": currency.lower(),
               "occurred_at": occurred_at.isoformat() if occurred_at else None, "posted": postings},
         actor_id=await _company_owner_id(session, company_id), location_id=None, source="stripe",
-        idempotency_key=f"stripe-dispute:{dispute_id}:{state}")
+        idempotency_key=pay.dispute_step_key(dispute_id, state))
     if getattr(entry, "was_deduped", False):
         return False
     moved = before.get("withdrawn_minor") or amount_minor

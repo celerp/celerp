@@ -18,7 +18,7 @@ _FOLLOWERS = {"_apply_release": 3, "_apply_parked_refunds": 3, "_apply_refund": 
 # Later deliveries of a split payment that find its parts; receipt_holdings is the one
 # reader of where they are.
 _SPLIT_FOLLOW_ONS = {"_release_split", "_split_dispute_holder"}
-_OTHER_READERS = {"recorded_homes", "recorded_on", "recorded_elsewhere"}
+_OTHER_READERS = {"recorded_homes", "recorded_on"}
 
 
 def _functions():
@@ -56,4 +56,19 @@ def test_split_follow_ons_find_the_parts_where_they_are_now():
     for name in sorted(_SPLIT_FOLLOW_ONS):
         called = _called(functions[name])
         assert "receipt_holdings" in called, name
+        assert not called & _OTHER_READERS, (name, sorted(called & _OTHER_READERS))
+
+
+# Payment-level steps posted once for the whole payment; posting_home is the one place
+# that names the books they post on, the first posting's books owning every later step.
+_PAYMENT_LEVEL_STEPS = {"receive_fees", "receive_dispute"}
+
+
+def test_fees_and_disputes_post_on_the_books_that_first_posted_them():
+    """A fee or a dispute step finds its books through posting_home only, so a redelivery
+    or a reinstatement never follows a part a person recorded after the first posting."""
+    functions = _functions()
+    for name in sorted(_PAYMENT_LEVEL_STEPS):
+        called = _called(functions[name])
+        assert "posting_home" in called, name
         assert not called & _OTHER_READERS, (name, sorted(called & _OTHER_READERS))

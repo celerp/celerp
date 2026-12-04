@@ -659,7 +659,9 @@ async def _notify_unmatched(session, cid: uuid.UUID, document: str, reference: s
 
 @_on_invoices
 async def receive_fees(payload: dict) -> bool:
-    """Record actual online-fee transactions on the books holding their gross receipt.
+    """Record actual online-fee transactions on the books holding their gross receipt, and
+    a fee already posted on the books that posted it (posting_home), wherever the payment's
+    parts are recorded since.
 
     A fee delivered before its payment is left pending, not silently lost. A fee that can
     never be recorded is acknowledged: with a notice to record it by hand when its
@@ -699,7 +701,7 @@ async def receive_fees(payload: dict) -> bool:
         return False
     home = None
     async with _own_session() as session:
-        home = await recorded_on(session, reference) or await recorded_elsewhere(session, reference, _company(origin))
+        home = await posting_home(session, reference, _company(origin), [auto_je.online_fees_key(tx)])
         if home is not None:
             await _home_uses_documents(session, home)
         cid, target_doc = home if home is not None else (_company(origin), doc_id)
@@ -891,7 +893,8 @@ async def receive_dispute(payload: dict) -> bool:
     payment it split over invoices whole: the step goes to the invoice holding the share
     the payment was delivered for, or the first invoice holding a share when that one is
     kept unmatched (_split_dispute_holder), checked against the whole amount the payment
-    received; no invoice's balance changes. True once recorded,
+    received; no invoice's balance changes. Once a step of the dispute is recorded, every
+    later step goes to the company and invoice that recorded it (posting_home). True once recorded,
     or when it can never be: its company is gone (nobody to tell), or its invoice is gone,
     does not hold the payment, or names another currency or more than the payment (the
     company is told of each step, and nothing is written). False for a delivery without its
@@ -927,17 +930,16 @@ async def receive_dispute(payload: dict) -> bool:
         if parts is None:
             return False
     async with _own_session() as session:
-        home = await recorded_on(session, reference)
-        share = await recorded_elsewhere(session, reference, _company(origin)) if home is None and parts else None
-        for found in (home, share):
-            if found is not None:
-                await _home_uses_documents(session, found)
-        cid, target_doc = home if home is not None else (share[0] if share else _company(origin), doc_id)
+        home = await posting_home(session, reference, _company(origin),
+                                  [dispute_step_key(dispute_id, s) for s in DISPUTE_STATES])
+        if home is not None:
+            await _home_uses_documents(session, home)
+        cid, target_doc = home or (_company(origin), doc_id)
         if not await _lock_company_of(session, cid):
             log.warning("Card dispute %s names a company that is not here", dispute_id)
             return True
-        if parts is not None and home is None:
-            held = await _split_dispute_holder(session, cid, doc_id, reference, parts)
+        if parts is not None:
+            held = await _split_dispute_holder(session, cid, target_doc, reference, parts)
             if held is None:
                 # No invoice holds a share: told when a share its invoice refused is kept
                 # unmatched, otherwise its shares are not here yet.
@@ -1078,13 +1080,38 @@ async def recorded_on(session, reference: str) -> tuple[uuid.UUID, str] | None:
     return (await recorded_homes(session, reference)).get(reference)
 
 
-async def recorded_elsewhere(session, reference: str, origin: uuid.UUID | None) -> tuple[uuid.UUID, str] | None:
-    """The company and invoice a person of a company other than *origin* recorded a part
-    of the payment *reference* on, the first by its key, or None. A part kept unmatched is
-    recorded in another company only once the company it was made to is gone, so every
-    later delivery about the payment goes to the books holding that part."""
-    homes = await recorded_homes(session, reference)
-    return next((homes[k] for k in sorted(homes) if homes[k][0] != origin), None)
+def dispute_step_key(dispute_id: str, state: str) -> str:
+    """The ledger name of one step of a card dispute: the key of the event recording it."""
+    return f"stripe-dispute:{dispute_id}:{state}"
+
+
+async def posting_home(session, receipt: str, origin: uuid.UUID | None,
+                       keys: list[str]) -> tuple[uuid.UUID, str] | None:
+    """The company and document a payment-level step of the provider payment *receipt* (a
+    fee transaction, a card dispute) posts on, *keys* being the ledger names that step
+    writes. Once any of them is posted, its company and document own every later delivery
+    and step of it, wherever the payment's parts are recorded since: the owner is the
+    ledger entry itself, so it changes only when that company is gone (its entries go with
+    it). Before that: the company and invoice a person recorded the whole payment on, else
+    the first part by its key a person of a company other than *origin* recorded (a part
+    kept unmatched is recorded in another company only once the company it was made to
+    is gone). None when the payment is where Stripe delivered it."""
+    from celerp.models.ledger import LedgerEntry
+    holdings = await receipt_holdings(session, receipt, origin)
+    companies = {h.company for h in holdings.values() if h.company is not None} | {origin} - {None}
+    owner = (await session.execute(
+        select(LedgerEntry.company_id, LedgerEntry.entity_type, LedgerEntry.entity_id, LedgerEntry.data)
+        .where(LedgerEntry.company_id.in_(companies), LedgerEntry.idempotency_key.in_(keys))
+        .order_by(LedgerEntry.id).limit(1))).first() if companies else None
+    if owner is not None:
+        return owner.company_id, (owner.entity_id if owner.entity_type == "doc"
+                                  else (owner.data or {}).get("record_id") or "")
+    recorded = {k: h for k, h in holdings.items() if h.origin is not None}
+    whole = recorded.get(receipt)
+    if whole is not None:
+        return whole.company, whole.document
+    return next(((recorded[k].company, recorded[k].document) for k in sorted(recorded)
+                 if recorded[k].company != origin), None)
 
 
 async def _lock_company_of(session, company_id) -> bool:
