@@ -472,3 +472,18 @@ def test_ubl_reader_refuses_a_cii_file():
 
     with pytest.raises(Unreadable, match="not a UBL Invoice or CreditNote"):
         ubl_io.read(cii.write(ubl_io.read(ubl())))
+
+
+def test_ubl_missing_a_required_group_or_term_is_refused_naming_it():
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import Unreadable
+
+    data = ubl()
+    for term, tag in (("BG-25", b"cac:InvoiceLine"), ("BG-22", b"cac:LegalMonetaryTotal")):
+        cut, n = re.subn(b"<" + tag + b">.*?</" + tag + b">", b"", data, flags=re.S)
+        assert n
+        with pytest.raises(Unreadable, match=f"{term} is missing"):
+            ubl_io.read(cut)
+    for term in ("BT_1", "BT_27", "BT_44"):
+        with pytest.raises(Unreadable, match=f"{term.replace('_', '-')} is missing"):
+            ubl_io.read(ubl(**{term: " "}))
