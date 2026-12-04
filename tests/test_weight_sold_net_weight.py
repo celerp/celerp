@@ -193,34 +193,119 @@ async def test_startup_repair_tells_the_company_once(client, auth, session):
     assert len([n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]) == 1
 
 
-async def test_an_item_the_repair_cannot_correct_is_named_and_does_not_hold_the_marker(client, auth, session, monkeypatch):
-    """A lot the repair cannot change (held on a memo) is skipped and named in the notice;
-    the marker is still set, so a start does not retry it with a traceback every boot."""
+async def _marker(session):
     from celerp.migrations._data_reconcile import get_meta
-    from celerp_inventory import weight_unit_repair
     from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
 
+    session.expire_all()
+    conn = await session.connection()
+    return await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY))
+
+
+async def _repair_notices(session, auth) -> list:
+    return [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
+
+
+async def _ok(client, auth, path: str, body: dict | None = None) -> dict:
+    r = await client.post(path, headers=auth["headers"], json=body or {})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _out_on_memo(client, auth, item_id: str, qty: float) -> str:
+    memo = (await _ok(client, auth, "/docs", {"doc_type": "memo", "line_items": [
+        {"entity_id": item_id, "name": "Lot", "quantity": qty, "unit_price": 10.0, "sell_by": "carat"}]}))["id"]
+    await _ok(client, auth, f"/docs/{memo}/finalize")
+    await _ok(client, auth, f"/docs/{memo}/fulfill-lines", {"line_entity_ids": [item_id]})
+    return memo
+
+
+async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_back(client, auth, session):
+    """A lot out on a memo refuses a change to its measures: the repair names it, the marker
+    stays unset, a repeated start retries it without telling the company again, a later
+    status change (the memo takes it back) leaves it as it was, and the next start repairs it."""
     held = await _create(client, auth, "HELD", 1000, "carat")
     fine = await _create(client, auth, "FINE", 40, "carat")
+    memo = await _out_on_memo(client, auth, held, 1000)
     for item in (held, fine):
         await _as_an_earlier_release_left_it(session, auth, item)
-    real = weight_unit_repair.emit_event
 
-    async def refuse_held(session_, **kw):
-        if kw["entity_id"] == held:
-            raise ValueError("held on a memo")
-        return await real(session_, **kw)
-
-    monkeypatch.setattr(weight_unit_repair, "emit_event", refuse_held)
     await _reset_marker(session)
     await _start(session)
     assert await _weight(session, auth, fine) == (40, "carat")
-    conn = await session.connection()
-    assert await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY)) == "done"
-    told = [n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]
+    assert await _weight(session, auth, held) == (200, "gram")
+    assert await _marker(session) is None
+    told = await _repair_notices(session, auth)
+    assert len(told) == 1
     parts = {p["message_key"]: p["params"] for p in told[0].i18n["params"]["parts"]}
     assert parts["notice.weight_unit_repair.skipped_one"]["items"] == "HELD"
     assert parts["notice.weight_unit_repair.corrected_one"]["count"] == 1
+
+    await _start(session)
+    assert await _marker(session) is None
+    assert len(await _repair_notices(session, auth)) == 2  # the retry names the held lot alone, once
+    await _start(session)
+    assert len(await _repair_notices(session, auth)) == 2
+
+    r = await client.post(f"/docs/{memo}/revert-lines", headers=auth["headers"], json={"line_entity_ids": [held]})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, held))["status"] == "available"
+    assert await _weight(session, auth, held) == (200, "gram")
+    await _start(session)
+    assert await _weight(session, auth, held) == (1000, "carat")
+    assert await _marker(session) == "done"
+
+
+async def test_a_transient_failure_is_retried_and_never_named(client, auth, session, monkeypatch):
+    """A failure that is not a refusal (the database dropped the write) names nothing to the
+    company and keeps the marker unset; the next start repairs the item."""
+    from celerp_inventory import weight_unit_repair
+
+    flaky = await _create(client, auth, "FLAKY", 1000, "carat")
+    fine = await _create(client, auth, "STEADY", 40, "carat")
+    for item in (flaky, fine):
+        await _as_an_earlier_release_left_it(session, auth, item)
+    real = weight_unit_repair.emit_event
+
+    async def drop_flaky(session_, **kw):
+        if kw["entity_id"] == flaky:
+            raise ConnectionResetError("connection reset")
+        return await real(session_, **kw)
+
+    monkeypatch.setattr(weight_unit_repair, "emit_event", drop_flaky)
+    await _reset_marker(session)
+    await _start(session)
+    assert await _weight(session, auth, fine) == (40, "carat")
+    assert await _marker(session) is None
+    told = await _repair_notices(session, auth)
+    assert [p["message_key"] for p in told[0].i18n["params"]["parts"]] == ["notice.weight_unit_repair.corrected_one"]
+
+    monkeypatch.setattr(weight_unit_repair, "emit_event", real)
+    await _start(session)
+    assert await _weight(session, auth, flaky) == (1000, "carat")
+    assert await _marker(session) == "done"
+
+
+async def test_a_restored_company_is_repaired_even_after_the_database_ran_the_repair(client, auth, session):
+    """A backup from an earlier release brings its items back as that release stored them,
+    into a database whose marker is already set: the restore repairs them; one it cannot
+    repair unsets the marker, so the next start retries it."""
+    from celerp.modules.slots import fire_lifecycle
+
+    await _reset_marker(session)
+    await _start(session)
+    assert await _marker(session) == "done"
+    stale = await _create(client, auth, "BACKED-UP", 1000, "carat")
+    held = await _create(client, auth, "BACKED-UP-HELD", 30, "carat")
+    await _out_on_memo(client, auth, held, 30)
+    for item in (stale, held):
+        await _as_an_earlier_release_left_it(session, auth, item)
+
+    assert not await fire_lifecycle("on_company_restored", session=session, company_id=auth["company_id"])
+    await session.commit()
+    assert await _weight(session, auth, stale) == (1000, "carat")
+    assert await _weight(session, auth, held) == (200, "gram")
+    assert await _marker(session) is None
 
 
 async def test_split_refuses_a_child_weight_that_contradicts_its_quantity(client, auth, session):
