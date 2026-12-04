@@ -4777,6 +4777,8 @@ def setup_routes(app):
             try:
                 qty = api.typed_amount(row.get("quantity") or "0")
                 unit_cost = api.typed_amount(row["unit_cost"]) if row.get("unit_cost") else None
+            except api.TypedNumberRefused as e:
+                return _action_error(t("import.record_refused", entity_id=row["sku"], refusal=str(e)))
             except ValueError:
                 return _action_error(t("documents.invalid_returned_quantity", id=row["sku"]))
             if qty:

@@ -134,4 +134,7 @@ async def test_a_figure_too_large_to_store_typed_in_the_receive_box_is_refused_i
     assert r.status_code == 200, r.text
     toast = json.loads(r.headers["HX-Trigger"])["celerpToast"]
     assert toast["type"] == "error" and "RING-1" in toast["message"]
+    # money's refusal names the figure, whichever field held it (never "the returned quantity"
+    # for a unit value)
+    assert "can't be stored" in toast["message"] and "quantity" not in toast["message"].lower()
     call.assert_not_awaited()
