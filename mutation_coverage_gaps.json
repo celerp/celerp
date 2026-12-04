@@ -490,11 +490,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
  },
  {
-  "route": "ui POST /docs/{entity_id}/receive-return",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /docs/{entity_id}/refund",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
