@@ -284,8 +284,9 @@ def test_a_refused_unit_change_keeps_the_qty_cell_and_says_what_to_change(page, 
 def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page, ui_server, api):
     """The note under the Sell By half of the Qty cell says what the cell accepts: one of the
     company's units, or a new one added through Add new unit. It never offers an Enter the item
-    write refuses; nothing is saved meanwhile, and a real unit picked after it still saves."""
-    parcel = _item(api)
+    write refuses; nothing is saved meanwhile, and a real unit picked after it still saves (a
+    unit that measures the same way: a move onto or off a weight unit takes its quantity too)."""
+    parcel = _item(api, sell_by="liter")
     _open(page, ui_server, parcel)
     settled(page, SCOPE)
     page.dblclick('td[data-col="quantity"] span.paired-secondary')
@@ -297,13 +298,13 @@ def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page
     box.press("Tab")
     note = page.locator(f"{EDITING} .combobox-note")
     expect(note).to_have_text("Pick one of your units, or add a new one with Add new unit.")
-    assert patches == [] and api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
-    box.fill("gram")
+    assert patches == [] and api.get(f"/items/{parcel}").json()["sell_by"] == "liter"
+    box.fill("meter")
     box.press("Enter")
     deadline = time.monotonic() + 6
-    while api.get(f"/items/{parcel}").json()["sell_by"] != "gram" and time.monotonic() < deadline:
+    while api.get(f"/items/{parcel}").json()["sell_by"] != "meter" and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert api.get(f"/items/{parcel}").json()["sell_by"] == "gram"
+    assert api.get(f"/items/{parcel}").json()["sell_by"] == "meter"
 
 
 @pytest.mark.parametrize("field, stored, opener", [
