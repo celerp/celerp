@@ -1006,3 +1006,13 @@ async def test_governed_series_gap_free(client, session, zz_modules, data_dir, _
     cn3 = await _draft(client, auth, loc, doc_type="credit_note", original_doc_id=inv)
     await _issue(client, auth, cn3)
     assert _seq((await get(client, auth, cn3))["legal_facts"]["number"]) == _seq(n1) + 1
+
+
+def test_number_pack_field_reads_finite_decimals_clean():
+    from celerp.localization.pack_fields import _rule_message
+
+    row = {"key": "weight", "label": "Weight", "type": "number"}
+    for value in ("12.5", 3, "-0.25"):
+        assert _rule_message(row, value) is None, value
+    for value in ("abc", "NaN", "Infinity", ""):
+        assert _rule_message(row, value), value
