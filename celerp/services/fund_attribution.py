@@ -153,7 +153,7 @@ NON_JOURNAL_EMITTERS: dict[str, str] = {
 # How each producer that voids or reverses an entry finds the entry it undoes. Change fund voids an
 # entry and posts it again under a new id, naming the copy in ``replaced_by``, so an undo reading a
 # fixed id would leave the copy standing. "current_entry": it resolves the id through
-# auto_je.current_entry; "family": it enumerates the record's live family, copies included; any
+# auto_je.current_entry (or live_entries, its form for many ids); "family": it enumerates the record's live family, copies included; any
 # other value says why Change fund never replaces what it undoes. Checked by
 # tests/test_fund_attribution.py against the source.
 UNDO_LIVE_ENTRY: dict[str, str] = {
@@ -161,7 +161,7 @@ UNDO_LIVE_ENTRY: dict[str, str] = {
     "celerp.services.auto_je:correct_earlier_import.void": "family",
     "celerp.services.auto_je:create_for_doc_unvoided": "family",
     "celerp.services.auto_je:create_for_receipt_undone": "family",
-    "celerp.services.auto_je:create_for_return_undone": "family",
+    "celerp.services.auto_je:create_for_return_undone": "current_entry",
     "celerp.services.auto_je:create_for_supplier_return": "family",
     "celerp.services.auto_je:release_credit_note_open": "never: a payment or note entry; Change fund refuses a settled document",
     "celerp.services.auto_je:restore_return_charges": "family",

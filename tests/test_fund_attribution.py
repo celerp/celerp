@@ -54,13 +54,16 @@ _FAMILY_READERS = frozenset({"_doc_recognition_jes", "restore_ids", "void_record
                              "imported_document", "_doc_void_events", "_doc_receipt_booked", "_doc_receipt_jes",
                              "_sum_lines", "run_ledger", "_posted_landed_caps", "startswith"})
 
+# What resolving an id to the entry standing for it looks like: current_entry, or live_entries for many ids.
+_LIVE_RESOLVERS = frozenset({"current_entry", "live_entries"})
+
 
 def _undo_problems(found: dict[str, set[str]], table: dict[str, str]) -> dict[str, list[str]]:
     return {
         "unlisted undo": sorted(set(found) - set(table)),
         "orphan row": sorted(set(table) - set(found)),
         "current_entry not called": sorted(n for n, how in table.items()
-                                           if how == "current_entry" and "current_entry" not in found.get(n, ())),
+                                           if how == "current_entry" and not found.get(n, set()) & _LIVE_RESOLVERS),
         "family not enumerated": sorted(n for n, how in table.items()
                                         if how == "family" and not found.get(n, set()) & _FAMILY_READERS),
         "no reason": sorted(n for n, how in table.items()
