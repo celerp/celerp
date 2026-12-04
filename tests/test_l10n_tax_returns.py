@@ -225,7 +225,9 @@ async def test_return_file_moves_lock_date_records_figures(client, session, zz_m
     await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
     draft = await doc(client, auth, "invoice", [line(10.0, c["vat"])], issue_date=day(days=40))
     ret = await _prepare(client, auth, "2550Q", per)
-    filed = ok(await _file(client, auth, "2550Q", per, ret["digest"]))
+    page = await ui(auth, "POST", f"/reports{_path('2550Q', per, 'file')}", data={"digest": ret["digest"]})
+    assert page.status_code == 200, page.text
+    filed = ok(await client.get(_path("2550Q", per), headers=auth["headers"]))
     assert filed["status"] == "filed" and filed["fileable"] is False
     [event] = await _events(session, auth, "tax_return.filed")
     assert event["module"] == "celerp_l10n_zzph" and event["module_version"]
