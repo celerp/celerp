@@ -4734,8 +4734,8 @@ def setup_routes(app):
                 continue
             try:
                 quantities[m.group(1)] = api.typed_amount(value)
-            except ValueError:
-                raise ValueError(t("documents.invalid_returned_quantity", id=m.group(1)))
+            except ValueError as refused:
+                raise ValueError(api.typed_refusal(refused, t("documents.invalid_returned_quantity", id=m.group(1)))) from None
         return {"_send": api.set_lines_available, "entity_id": entity_id, "_done": "documents.lines_available",
                 "_confirm": "documents.confirm_set_available", **_line_action_form(form, "set-available"),
                 "quantities": quantities, "is_list": is_list}
@@ -5837,8 +5837,8 @@ def setup_routes(app):
         raw = str(form.get("counted_qty", "")).strip()
         try:
             cq = api.typed_amount(raw) if raw else None
-        except ValueError:
-            return _action_error(t("documents.enter_a_number"))
+        except ValueError as refused:
+            return _action_error(api.typed_refusal(refused, t("documents.enter_a_number")))
         try:
             await api.set_audit_count(token, entity_id, item_id, cq)
         except APIError as e:
@@ -5961,9 +5961,9 @@ def setup_routes(app):
             if raw != "":
                 try:
                     qty = api.typed_amount(raw)
-                except ValueError:
+                except ValueError as refused:
                     return _writeoff_editable_cell(entity_id, line_id, field, raw, opts, labels)(
-                        _cell_save_refusal(t("documents.enter_a_number")))
+                        _cell_save_refusal(api.typed_refusal(refused, t("documents.enter_a_number"))))
                 kwargs["qty_out"] = qty
         elif field == "account":
             if raw != "":
@@ -7171,8 +7171,8 @@ def _return_measures(form, key: str) -> dict | str:
             continue
         try:
             measures[measure] = api.typed_amount(raw)
-        except ValueError:
-            return t(f"lines.{measure}_invalid")
+        except ValueError as refused:
+            return api.typed_refusal(refused, t(f"lines.{measure}_invalid"))
     return measures
 
 

@@ -509,6 +509,13 @@ def typed_amount(text) -> float:
         raise TypedNumberRefused(error.status, error.detail, error.data) from None
 
 
+def typed_refusal(error: Exception, not_a_number: str) -> str:
+    """The words a form answers a typed figure it refused with: money's own bounded refusal for a
+    figure no float keeps (TypedNumberRefused, from typed_amount), else the form's own
+    ``not_a_number`` words for text that is no number."""
+    return str(error) if isinstance(error, TypedNumberRefused) else not_a_number
+
+
 def typed_count(text) -> int:
     """A count of whole things typed in a form (a unit's decimal places, a schedule's days, a port),
     read as the API reads one (schemas.numbers.WholeCount: money's one reader, then whole and not

@@ -652,3 +652,21 @@ async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_rea
          patch("ui.api_client.get_item", new=AsyncMock(return_value={"recipe": None})):
         r = await _ui("post", "/api/items/item:1/recipe-autosave", data={"output_qty": typed})
     assert send.await_count == 0 and len(r.text.encode()) < 6000 and "can't be stored" in r.text, r.text[:300]
+
+
+@pytest.mark.parametrize("typed", _UNSTORABLE)
+async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_form_door(typed):
+    """An item's reserve quantity, a split's child quantity and a stock count's counted quantity
+    answer a figure no float keeps in money's own bounded words, not as text that is no number."""
+    from ui.routes import documents
+    send = AsyncMock(return_value={})
+    with patch("ui.api_client.reserve_item", new=send), patch("ui.api_client.split_item", new=send), \
+         patch("ui.api_client.set_audit_count", new=send):
+        for path, data in (("/api/items/item:1/reserve", {"quantity": typed}),
+                           ("/api/items/item:1/split-inline", {"child_qty": typed}),
+                           ("/lists/doc:1/line/item:1", {"counted_qty": typed})):
+            r = await _ui("post", path, data=data, headers={"HX-Request": "true"})
+            said = r.text + json.dumps(json.loads(r.headers.get("HX-Trigger", "{}")), ensure_ascii=False)
+            assert send.await_count == 0, path
+            assert len(said.encode()) < 6000 and "can't be stored" in said, (path, said[:300])
+    _money_words(documents._return_measures({"weight_k": typed}, "k"))
