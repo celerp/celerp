@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "Uma mudança de quem fatura este acordo ainda está sendo confirmada com a Stripe. O Celerp a resolve na próxima sincronização com a Stripe; depois você pode tentar novamente.",
   "subscriptions.billing_owner_moving": "O Celerp está confirmando com a Stripe uma mudança de quem fatura este acordo. A próxima sincronização com a Stripe a resolve.",
   "subscriptions.err_billing_owner_stripe_answers": "O Celerp ainda pode consultar o Stripe sobre esta alteração. Use Verificar novamente com o Stripe.",
-  "subscriptions.err_billing_owner_settled": "Esta alteração de quem fatura o acordo já foi resolvida. Recarregue a página para ver quem o fatura agora.",
+  "subscriptions.err_billing_owner_settled": "Esta alteração de quem fatura o acordo já foi resolvida. Selecione Tentar novamente para ver quem o fatura agora.",
   "subscriptions.billing_owner_refused": "O Celerp não consegue confirmar com o Stripe a alteração de quem fatura este acordo: {reason} Até ser resolvida, nenhum dos lados o fatura. Corrija isso e depois use Verificar novamente com o Stripe. Se o Stripe continuar inacessível, verifique a assinatura no Stripe e indique quem a fatura.",
   "subscriptions.btn_check_with_stripe": "Verificar novamente com o Stripe",
   "subscriptions.btn_stripe_bills_it": "O Stripe fatura",

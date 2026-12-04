@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "Un cambio di chi fattura questo accordo è ancora in fase di conferma con Stripe. Celerp lo risolve alla prossima sincronizzazione con Stripe, poi potrai riprovare.",
   "subscriptions.billing_owner_moving": "Celerp sta confermando con Stripe un cambio di chi fattura questo accordo. La prossima sincronizzazione con Stripe lo risolve.",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp può ancora chiedere a Stripe di questa modifica. Usa invece Ricontrolla con Stripe.",
-  "subscriptions.err_billing_owner_settled": "Questa modifica di chi fattura l'accordo è già definita. Ricarica la pagina per vedere chi lo fattura ora.",
+  "subscriptions.err_billing_owner_settled": "Questa modifica di chi fattura l'accordo è già definita. Seleziona Riprova per vedere chi lo fattura ora.",
   "subscriptions.billing_owner_refused": "Celerp non riesce a confermare con Stripe la modifica di chi fattura questo accordo: {reason} Finché non è definita, nessuna delle due parti lo fattura. Risolvi il problema, poi usa Ricontrolla con Stripe. Se Stripe resta irraggiungibile, controlla l'abbonamento in Stripe e indica chi lo fattura.",
   "subscriptions.btn_check_with_stripe": "Ricontrolla con Stripe",
   "subscriptions.btn_stripe_bills_it": "Fattura Stripe",

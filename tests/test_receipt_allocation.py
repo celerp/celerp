@@ -10,11 +10,10 @@ import uuid
 
 import pytest
 
+from shipped_sources import shipped_sources
 from migration_support import real_client, real_engine  # noqa: F401
 from stripe_connector_support import doc_of, invoice, stripe_company, stripe_relay, sync, turned_on  # noqa: F401
 from test_split_payment_import import _split, _unmatched
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 async def _open(co, *rows):
@@ -121,8 +120,7 @@ def test_every_write_of_an_unmatched_payment_goes_through_the_allocation():
     """The class guard: an unmatched payment is created, resized or removed only by
     payments._allocate, which keeps posted plus kept equal to the amount received. A
     person recording one, or putting it back, only changes where it is recorded."""
-    files = [p for d in ("celerp", "default_modules") for p in (ROOT / d).rglob("*.py")
-             if "/tests/" not in str(p) and "/migrations/" not in str(p)]
+    files = [p for rel, p in shipped_sources() if "/migrations/" not in rel]
     assert [w for p in files for w in _writes_outside_allocate(p)] == []
 
 

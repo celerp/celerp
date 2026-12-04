@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "Un changement de qui facture ce contrat est encore en cours de confirmation avec Stripe. Celerp le règle à la prochaine synchronisation Stripe ; vous pourrez ensuite réessayer.",
   "subscriptions.billing_owner_moving": "Celerp confirme avec Stripe un changement de qui facture ce contrat. La prochaine synchronisation Stripe le règle.",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp peut encore interroger Stripe sur ce changement. Utilisez plutôt Revérifier auprès de Stripe.",
-  "subscriptions.err_billing_owner_settled": "Ce changement de qui facture le contrat est déjà réglé. Rechargez la page pour voir qui le facture maintenant.",
+  "subscriptions.err_billing_owner_settled": "Ce changement de qui facture le contrat est déjà réglé. Sélectionnez « Réessayer » pour voir qui le facture maintenant.",
   "subscriptions.billing_owner_refused": "Celerp ne peut pas confirmer auprès de Stripe le changement de qui facture ce contrat : {reason} Tant qu'il n'est pas réglé, aucune des deux parties ne le facture. Corrigez cela, puis utilisez Revérifier auprès de Stripe. Si Stripe reste injoignable, vérifiez l'abonnement dans Stripe et indiquez qui le facture.",
   "subscriptions.btn_check_with_stripe": "Revérifier auprès de Stripe",
   "subscriptions.btn_stripe_bills_it": "Stripe le facture",

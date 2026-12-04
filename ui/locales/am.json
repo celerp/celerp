@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "ይህን ስምምነት የሚያስከፍለው አካል ለውጥ ገና ከStripe ጋር እየተረጋገጠ ነው። Celerp በሚቀጥለው የStripe ማመሳሰል ያጠናቅቀዋል፣ ከዚያ እንደገና መሞከር ይችላሉ።",
   "subscriptions.billing_owner_moving": "Celerp ይህን ስምምነት የሚያስከፍለውን አካል ለውጥ ከStripe ጋር እያረጋገጠ ነው። የሚቀጥለው የStripe ማመሳሰል ያጠናቅቀዋል።",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp ስለዚህ ለውጥ አሁንም Stripeን መጠየቅ ይችላል። በምትኩ ከStripe ጋር እንደገና አረጋግጥ ይጠቀሙ።",
-  "subscriptions.err_billing_owner_settled": "ይህን ስምምነት ማን እንደሚያስከፍል የተደረገው ለውጥ አስቀድሞ ተጠናቋል። አሁን ማን እንደሚያስከፍል ለማየት ገጹን እንደገና ይጫኑ።",
+  "subscriptions.err_billing_owner_settled": "ይህን ስምምነት ማን እንደሚያስከፍል የተደረገው ለውጥ አስቀድሞ ተጠናቋል። አሁን ማን እንደሚያስከፍል ለማየት እንደገና ሞክር ይምረጡ።",
   "subscriptions.billing_owner_refused": "Celerp ይህን ስምምነት ማን እንደሚያስከፍል የተደረገውን ለውጥ ከStripe ጋር ማረጋገጥ አይችልም፦ {reason} እስኪጠናቀቅ ድረስ የትኛውም ወገን አያስከፍልም። ያንን ያስተካክሉ፣ ከዚያ ከStripe ጋር እንደገና አረጋግጥ ይጠቀሙ። Stripe ሊደረስበት ካልቻለ፣ በStripe ውስጥ የደንበኝነት ምዝገባውን ይፈትሹና ማን እንደሚያስከፍል ይግለጹ።",
   "subscriptions.btn_check_with_stripe": "ከStripe ጋር እንደገና አረጋግጥ",
   "subscriptions.btn_stripe_bills_it": "Stripe ያስከፍላል",

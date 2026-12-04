@@ -1604,6 +1604,9 @@
   "POST /subscriptions/{entity_id}/billing-owner": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
+  "POST /subscriptions/{entity_id}/billing-owner/settle": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
   "POST /subscriptions/{entity_id}/bill-early": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },

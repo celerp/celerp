@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "A change of who bills this agreement is still being confirmed with Stripe. Celerp settles it on the next Stripe sync, then you can try again.",
   "subscriptions.billing_owner_moving": "Celerp is confirming a change of who bills this agreement with Stripe. The next Stripe sync settles it.",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp can still ask Stripe about this change. Use Check with Stripe again instead.",
-  "subscriptions.err_billing_owner_settled": "This change of who bills the agreement is already settled. Reload the page to see who bills it now.",
+  "subscriptions.err_billing_owner_settled": "This change of who bills the agreement is already settled. Select Try again to see who bills it now.",
   "subscriptions.billing_owner_refused": "Celerp cannot confirm the change of who bills this agreement with Stripe: {reason} Until it is settled, neither side bills it. Fix that, then use Check with Stripe again. If Stripe stays out of reach, check the subscription in Stripe and say who bills it.",
   "subscriptions.btn_check_with_stripe": "Check with Stripe again",
   "subscriptions.btn_stripe_bills_it": "Stripe bills it",

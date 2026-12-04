@@ -265,6 +265,26 @@ async def test_a_person_applies_a_kept_refund_undoes_it_and_applies_it_elsewhere
     assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
 
 
+async def test_a_person_applies_a_kept_refund_from_settings_payments_and_undoes_it_there(stripe_company):
+    """The applied-to cell applies the kept refund to the invoice chosen and the row's undo
+    takes it back, each answering with the row as it now stands."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co)) is True
+    assert await receive_refund(_refund(co, "re_open", None)) is True
+
+    r = await co.ui.patch("/settings/payments/unmatched-refunds/re_open/1/invoice",
+                          data={"value": "doc:stripe:invoice:in_a"})
+    assert r.status_code == 200 and "EX-A" in r.text, r.text
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 100.0
+
+    r = await co.ui.post("/settings/payments/unmatched-refunds/re_open/1/undo")
+    assert r.status_code == 200 and "cell-error" not in r.text, r.text
+    assert float((await doc_of(co, "in_a"))["amount_outstanding"]) == 0
+    assert [k["applied_document_id"] for k in (await _unmatched(co))["refunds"]] == [None]
+
+
 async def test_a_kept_refund_is_refused_on_an_invoice_not_holding_its_payment(stripe_company):
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company

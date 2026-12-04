@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "Việc thay đổi bên lập hóa đơn cho thỏa thuận này vẫn đang được xác nhận với Stripe. Celerp sẽ hoàn tất ở lần đồng bộ Stripe tiếp theo, sau đó bạn có thể thử lại.",
   "subscriptions.billing_owner_moving": "Celerp đang xác nhận với Stripe việc thay đổi bên lập hóa đơn cho thỏa thuận này. Lần đồng bộ Stripe tiếp theo sẽ hoàn tất việc này.",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp vẫn có thể hỏi Stripe về thay đổi này. Hãy dùng Kiểm tra lại với Stripe.",
-  "subscriptions.err_billing_owner_settled": "Thay đổi bên lập hóa đơn cho thỏa thuận này đã được xử lý xong. Tải lại trang để xem bên nào đang lập hóa đơn.",
+  "subscriptions.err_billing_owner_settled": "Thay đổi bên lập hóa đơn cho thỏa thuận này đã được xử lý xong. Hãy chọn Thử lại để xem bên nào đang lập hóa đơn.",
   "subscriptions.billing_owner_refused": "Celerp không thể xác nhận với Stripe thay đổi bên lập hóa đơn cho thỏa thuận này: {reason} Cho đến khi xử lý xong, không bên nào lập hóa đơn. Hãy khắc phục vấn đề đó, rồi dùng Kiểm tra lại với Stripe. Nếu vẫn không liên lạc được với Stripe, hãy kiểm tra gói đăng ký trong Stripe và cho biết bên nào lập hóa đơn.",
   "subscriptions.btn_check_with_stripe": "Kiểm tra lại với Stripe",
   "subscriptions.btn_stripe_bills_it": "Stripe lập hóa đơn",

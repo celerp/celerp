@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "لا يزال تغيير الجهة التي تُصدر فواتير هذه الاتفاقية قيد التأكيد مع Stripe. يُنهيه Celerp عند المزامنة التالية مع Stripe، ثم يمكنك المحاولة مرة أخرى.",
   "subscriptions.billing_owner_moving": "يؤكد Celerp مع Stripe تغيير الجهة التي تُصدر فواتير هذه الاتفاقية. تُنهيه المزامنة التالية مع Stripe.",
   "subscriptions.err_billing_owner_stripe_answers": "لا يزال بإمكان Celerp سؤال Stripe عن هذا التغيير. استخدم إعادة التحقق مع Stripe بدلًا من ذلك.",
-  "subscriptions.err_billing_owner_settled": "تمت تسوية تغيير الجهة التي تُصدر فواتير هذه الاتفاقية بالفعل. أعد تحميل الصفحة لترى من يُصدر الفواتير الآن.",
+  "subscriptions.err_billing_owner_settled": "تمت تسوية تغيير الجهة التي تُصدر فواتير هذه الاتفاقية بالفعل. اختر إعادة المحاولة لترى من يُصدر الفواتير الآن.",
   "subscriptions.billing_owner_refused": "لا يستطيع Celerp تأكيد تغيير الجهة التي تُصدر فواتير هذه الاتفاقية مع Stripe: {reason} وحتى تتم التسوية، لا يُصدر أي طرف فواتيرها. أصلح ذلك، ثم استخدم إعادة التحقق مع Stripe. إذا بقي Stripe غير متاح، فتحقق من الاشتراك في Stripe وحدد من يُصدر الفواتير.",
   "subscriptions.btn_check_with_stripe": "إعادة التحقق مع Stripe",
   "subscriptions.btn_stripe_bills_it": "Stripe يُصدر الفواتير",

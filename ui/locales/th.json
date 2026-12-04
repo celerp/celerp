@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "การเปลี่ยนผู้เรียกเก็บเงินของข้อตกลงนี้ยังรอการยืนยันกับ Stripe อยู่ Celerp จะดำเนินการให้เสร็จในการซิงค์ Stripe ครั้งถัดไป จากนั้นคุณจึงลองอีกครั้งได้",
   "subscriptions.billing_owner_moving": "Celerp กำลังยืนยันการเปลี่ยนผู้เรียกเก็บเงินของข้อตกลงนี้กับ Stripe การซิงค์ Stripe ครั้งถัดไปจะดำเนินการให้เสร็จ",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp ยังสอบถาม Stripe เรื่องการเปลี่ยนแปลงนี้ได้ ให้ใช้ ตรวจสอบกับ Stripe อีกครั้ง แทน",
-  "subscriptions.err_billing_owner_settled": "การเปลี่ยนผู้เรียกเก็บเงินของข้อตกลงนี้ดำเนินการเสร็จแล้ว โหลดหน้านี้ใหม่เพื่อดูว่าใครเป็นผู้เรียกเก็บเงินตอนนี้",
+  "subscriptions.err_billing_owner_settled": "การเปลี่ยนผู้เรียกเก็บเงินของข้อตกลงนี้ดำเนินการเสร็จแล้ว เลือก ลองอีกครั้ง เพื่อดูว่าใครเป็นผู้เรียกเก็บเงินตอนนี้",
   "subscriptions.billing_owner_refused": "Celerp ยืนยันการเปลี่ยนผู้เรียกเก็บเงินของข้อตกลงนี้กับ Stripe ไม่ได้: {reason} จนกว่าจะดำเนินการเสร็จ จะไม่มีฝ่ายใดเรียกเก็บเงิน แก้ไขปัญหานั้น แล้วใช้ ตรวจสอบกับ Stripe อีกครั้ง หากยังติดต่อ Stripe ไม่ได้ ให้ตรวจสอบการสมัครสมาชิกใน Stripe แล้วระบุว่าใครเป็นผู้เรียกเก็บเงิน",
   "subscriptions.btn_check_with_stripe": "ตรวจสอบกับ Stripe อีกครั้ง",
   "subscriptions.btn_stripe_bills_it": "Stripe เรียกเก็บเงิน",

@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "Perubahan pihak yang menagih perjanjian ini masih dikonfirmasi dengan Stripe. Celerp menyelesaikannya pada sinkronisasi Stripe berikutnya, lalu Anda dapat mencoba lagi.",
   "subscriptions.billing_owner_moving": "Celerp sedang mengonfirmasi perubahan pihak yang menagih perjanjian ini dengan Stripe. Sinkronisasi Stripe berikutnya menyelesaikannya.",
   "subscriptions.err_billing_owner_stripe_answers": "Celerp masih bisa menanyakan perubahan ini ke Stripe. Gunakan Periksa lagi dengan Stripe.",
-  "subscriptions.err_billing_owner_settled": "Perubahan penagih perjanjian ini sudah selesai. Muat ulang halaman untuk melihat siapa yang menagihnya sekarang.",
+  "subscriptions.err_billing_owner_settled": "Perubahan penagih perjanjian ini sudah selesai. Pilih Coba lagi untuk melihat siapa yang menagihnya sekarang.",
   "subscriptions.billing_owner_refused": "Celerp tidak dapat mengonfirmasi perubahan penagih perjanjian ini dengan Stripe: {reason} Sampai selesai, tidak ada pihak yang menagihnya. Perbaiki hal itu, lalu gunakan Periksa lagi dengan Stripe. Jika Stripe tetap tidak dapat dijangkau, periksa langganan di Stripe dan tentukan siapa yang menagihnya.",
   "subscriptions.btn_check_with_stripe": "Periksa lagi dengan Stripe",
   "subscriptions.btn_stripe_bills_it": "Stripe yang menagih",

@@ -7192,7 +7192,7 @@
   "subscriptions.err_billing_owner_moving": "この契約の請求元の変更は、まだ Stripe で確認中です。Celerp は次回の Stripe 同期で確定します。その後、もう一度お試しください。",
   "subscriptions.billing_owner_moving": "Celerp はこの契約の請求元の変更を Stripe で確認しています。次回の Stripe 同期で確定します。",
   "subscriptions.err_billing_owner_stripe_answers": "Celerpはこの変更についてまだStripeに確認できます。代わりに「Stripeに再確認」を使ってください。",
-  "subscriptions.err_billing_owner_settled": "この契約の請求元の変更はすでに確定しています。ページを再読み込みして、現在の請求元を確認してください。",
+  "subscriptions.err_billing_owner_settled": "この契約の請求元の変更はすでに確定しています。「再試行」を選ぶと、現在の請求元を確認できます。",
   "subscriptions.billing_owner_refused": "Celerpはこの契約の請求元の変更をStripeで確認できません: {reason} 確定するまで、どちらも請求しません。原因を解決してから「Stripeに再確認」を使ってください。Stripeに引き続き接続できない場合は、Stripeでサブスクリプションを確認し、請求元を指定してください。",
   "subscriptions.btn_check_with_stripe": "Stripeに再確認",
   "subscriptions.btn_stripe_bills_it": "Stripeが請求",
