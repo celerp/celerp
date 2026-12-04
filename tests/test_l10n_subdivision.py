@@ -206,3 +206,13 @@ async def test_address_added_and_changed_on_the_contact_page(client, session):
     r = await ui(auth, "DELETE", f"/contacts/{cid}/addresses/{second['address_id']}")
     assert r.status_code == 200 and 'id="addresses-section"' in r.text and "Madrid" in r.text, r.text
     assert "9 Muelle" not in r.text
+    r = await ui(auth, "GET", f"/contacts/{cid}/addresses/section")
+    assert r.status_code == 200 and 'id="addresses-section"' in r.text and "Madrid" in r.text, r.text
+
+    # Another address made primary from the page becomes the stored default, and the redrawn book shows it.
+    await ui(auth, "POST", f"/contacts/{cid}/addresses", data={**form, "line1": "3 Rambla", "is_default": ""})
+    [third] = [a for a in (await contact_state(client, auth, cid))["addresses"] if a["line1"] == "3 Rambla"]
+    r = await ui(auth, "POST", f"/contacts/{cid}/addresses/{third['address_id']}/make-primary")
+    assert r.status_code == 200 and 'id="addresses-section"' in r.text and "3 Rambla" in r.text, r.text
+    assert {a["line1"]: a["is_default"] for a in (await contact_state(client, auth, cid))["addresses"]} == {
+        "1 Calle Mayor": False, "3 Rambla": True}
