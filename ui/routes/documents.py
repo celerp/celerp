@@ -25,6 +25,7 @@ from ui.components.activity import fmt_qty
 from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
+from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
 from celerp.services.units import (
     DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
     unit_decimals,
@@ -2241,7 +2242,6 @@ def setup_routes(app):
         line_items = doc.get("line_items") or []
         doc_ref = (doc.get("ref_id") or doc.get("doc_number") or entity_id).replace(" ", "_")
 
-        from celerp.services.csv_export import csv_line
         rows = [{
             "sku": li.get("sku") or "",
             "description": li.get("description") or li.get("name") or "",
@@ -2291,6 +2291,9 @@ def setup_routes(app):
             return _J({"error": str(exc)}, status_code=400)
         if not fieldnames:
             return _J({"error": t("doc.csv_no_headers")}, status_code=400)
+        # Read exactly as written, unless the user marks the file as a Celerp export.
+        if form.get(CELERP_EXPORT_FIELD):
+            csv_unquote_rows(rows)
 
         # Map CSV headers to canonical names
         col_map: dict[str, str] = {}
@@ -8413,6 +8416,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                        cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv"),
                        onclick="document.getElementById('csv-import-input').click()"),
             )
+            action_btns_print.append(
+                Label(Input(type="checkbox", id="csv-import-celerp-export", name=CELERP_EXPORT_FIELD, value="1"),
+                      " " + t("import.celerp_export_label"), title=t("import.celerp_export_hint"),
+                      cls="form-hint"),
+            )
     action_btns_print.append(Span("", id="share-result"))
 
     # --- Slot: doc_detail_actions (module-contributed action buttons - go left) ---
@@ -10998,6 +11006,8 @@ async function celerpCsvImport(input, entityId) {
     formData.append('file', file);
     const plSelect = document.getElementById('doc-price-list');
     if (plSelect) formData.append('price_list', plSelect.value);
+    const celerpExport = document.getElementById('csv-import-celerp-export');
+    if (celerpExport && celerpExport.checked) formData.append(celerpExport.name, celerpExport.value);
     try {
         const resp = await celerpFetch(_CELERP_BASE + entityId + '/items/csv', {
             method: 'POST', body: formData

@@ -135,3 +135,44 @@ async def test_line_items_from_an_external_file_keep_their_values_exactly(path, 
             r = await c.post(path, files={"file": ("lines.csv", b"description,quantity\n'=ABC,1\n")})
     assert r.status_code == 200, r.text
     assert [li["description"] for li in written.await_args.args[2]["line_items"]] == ["'=ABC"]
+
+
+@pytest.mark.parametrize("path, read, write", [
+    ("/lists/list:Q-1/items/csv", "get_list", "patch_list"), ("/docs/doc:Q-1/items/csv", "get_doc", "patch_doc")])
+@pytest.mark.parametrize("celerp_export", [True, False])
+async def test_exported_line_items_import_back_equal_only_as_a_celerp_export(path, read, write, celerp_export):
+    """The line-items export quotes "-5% promo", "+66 hotline" and "=x" against formulas; the
+    same page's import takes that quote off only when the user marks the file as a Celerp export."""
+    from httpx import ASGITransport, AsyncClient
+    from ui.app import app as ui_app
+    from ui.api_client import APIError
+    values = ["-5% promo", "+66 hotline", "=x"]
+    doc = {"entity_id": "list:Q-1", "ref_id": "Q-1", "list_type": "quotation", "version": 3,
+           "line_items": [{"description": v, "quantity": 1, "unit_price": 10} for v in values]}
+    other = ({"get_doc": AsyncMock(side_effect=APIError(404, "Document not found"))} if read == "get_list"
+             else {"get_list": AsyncMock(side_effect=AssertionError("lists API"))})
+    written = AsyncMock(return_value={"event_id": "e1"})
+    async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+        c.cookies.update({"celerp_token": make_test_token(role="owner")})
+        with patch(f"ui.api_client.{read}", new=AsyncMock(return_value=doc)), \
+             patch(f"ui.api_client.{write}", new=written), \
+             patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": []})), \
+             patch.multiple("ui.api_client", **other):
+            exported = await c.get(path)
+            assert exported.status_code == 200, exported.text
+            r = await c.post(path, files={"file": ("items.csv", exported.content)},
+                             data={CELERP_EXPORT_FIELD: "1"} if celerp_export else {})
+    assert r.status_code == 200, r.text
+    imported = [li["description"] for li in written.await_args.args[2]["line_items"]][len(values):]
+    assert imported == (values if celerp_export else ["'" + v for v in values])
+
+
+def test_the_line_items_import_offers_the_celerp_export_choice():
+    """A draft document page offers the choice next to the line-items import, and its
+    script sends the field the import reads."""
+    from fasthtml.common import to_xml
+    from ui.routes import documents
+    page = to_xml(documents._doc_detail({"entity_id": "doc:Q-1", "doc_type": "quotation", "status": "draft",
+                                          "line_items": []}))
+    assert f'type="checkbox" name="{CELERP_EXPORT_FIELD}" value="1" id="csv-import-celerp-export"' in page
+    assert "getElementById('csv-import-celerp-export')" in page
