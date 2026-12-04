@@ -66,7 +66,9 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import held_value, in_stock, is_stock_type, placed_automatically, recorded_value
+from celerp.services.lot_origin import (
+    held_value, in_stock, is_stock_type, placed_automatically, recorded_not_placed, recorded_value,
+)
 from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
@@ -5022,6 +5024,11 @@ async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[st
             .order_by(LedgerEntry.id))).scalars():
         if e.id < through[e.entity_id]:
             states[e.entity_id] = ProjectionEngine.replay(states.get(e.entity_id, {}), e)
+    # A release that stored no account on its lots relieved the one the lot was recorded on
+    # later (an upgrade's normalization); a placement's account is read apart (placed_automatically).
+    for lot_id, code in (await recorded_not_placed(session, company_id, list(states))).items():
+        if not states[lot_id].get(LOT_ACCOUNT_FIELD):
+            states[lot_id] = {**states[lot_id], LOT_ACCOUNT_FIELD: code}
     return states
 
 

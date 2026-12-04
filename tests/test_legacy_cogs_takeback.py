@@ -485,3 +485,57 @@ async def test_every_cogs_reconstruction_reads_the_lots_as_booked():
                         calls.append((fn.name, any(k.arg == "booked" for k in call.keywords)))
     assert ("_legacy_cogs_truth", True) in calls, calls
     assert [c for c in calls if c[0] not in booking and not c[1]] == [], calls
+
+
+def on_purchased(*names: str):
+    """The lots valued on purchased inventory, where an older release relieved every sale."""
+    async def step(client, session, auth, ctx):
+        for n in names:
+            row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": ctx[n]},
+                                    populate_existing=True)
+            row.state = {**row.state, "inventory_account_code": "1130-P"}
+        await session.commit()
+    return step
+
+
+def normalized_by_upgrade(*names: str):
+    """The company as a release that stored no lot account left it, then upgraded: its
+    start normalizes the older stock, recording each lot's account (recorded_by
+    "normalized", no placement) after the sale was booked."""
+    async def step(client, session, auth, ctx):
+        from celerp.models.ledger import LedgerEntry
+        from celerp.services.lot_origin import RECORDED
+        from test_posting_roles_lots import _forget_origin
+        from test_posting_roles_older_stock import _older_release
+        from test_posting_roles_rollout import _startup
+
+        for n in names:
+            await _forget_origin(session, auth, ctx[n])
+        await _older_release(session, auth)
+        await _startup(session)
+        recorded = (await session.execute(select(LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.event_type == RECORDED,
+            LedgerEntry.entity_id.in_([ctx[n] for n in names])))).scalars().all()
+        assert [m.get("recorded_by") for m in recorded] == ["normalized"] * len(names), recorded
+    return step
+
+
+@pytest.mark.parametrize("sale", [[fulfil("a", "b"), cogs_backfill()], [legacy_fulfil("a", "b")]],
+                         ids=["backfilled", "fulfilment_booked"])
+@pytest.mark.parametrize("taken_back, cogs", [(("a",), 100.0), (("a", "b"), 0.0)])
+async def test_goods_on_an_upgraded_older_invoice_settle_on_the_account_the_upgrade_recorded(
+        client, session, sale, taken_back, cogs):
+    """Lots a (300.00) and b (100.00) shipped on an invoice whose cost of sales was booked (at
+    fulfilment, or by the one-time backfill) on a release that stored no lot account; the
+    upgrade then recorded both on purchased inventory. Taking goods back returns their cost
+    there, and running it again changes nothing."""
+    auth, ctx, gl = await _play(client, session, [
+        *A_B, on_purchased("a", "b"), *sale, normalized_by_upgrade("a", "b"),
+        set_available(*taken_back)])
+    assert round(gl.get(COGS, 0.0), 2) == cogs, gl
+    assert gl.get("1130-P", 0.0) == 400.0 - cogs, gl
+    from celerp.services import auto_je
+    await auto_je.reconcile_doc_cogs(session, company_id=auth["company_id"], user_id=auth["user_id"],
+                                     doc_id=ctx["doc"], cycle_tag="again", ts=None, trigger="test")
+    await session.commit()
+    assert await gl_totals(session, auth["company_id"]) == gl
