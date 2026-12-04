@@ -1803,6 +1803,20 @@ class TestContactTaxNumbers:
         assert all(t("error.invalid_value") in r and "cell-error" in r for r in refused), refused
 
     @pytest.mark.asyncio
+    async def test_save_and_remove_refuse_a_row_or_field_the_list_does_not_have(self, ui_client):
+        ui_client.cookies.update(_authed())
+        saved = AsyncMock(return_value={})
+        m = self._mocks(patched=saved)
+        with m[0], m[1], m[2], m[3], m[4]:
+            refused = [(await ui_client.request(method, url, data={"value": "X1", "fingerprint": "fp"})).text
+                       for method, url in (("PATCH", "/contacts/ct:7/tax-ids/9/number"),
+                                           ("PATCH", "/contacts/ct:7/tax-ids/1/colour"),
+                                           ("PATCH", "/contacts/ct:7/tax-ids/2/label"),
+                                           ("POST", "/contacts/ct:7/tax-ids/2/remove"))]
+        assert all(t("error.invalid_value") in r and "cell-error" in r for r in refused), refused
+        saved.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_edit_cell_for_a_member_who_cannot_edit_shows_the_number(self, ui_client):
         ui_client.cookies.update(_authed())
         m = self._mocks()
