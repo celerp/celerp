@@ -934,24 +934,31 @@ async def test_a_release_after_reset_reaches_the_share_recorded_in_another_compa
     assert marks.get("pi_split:in_c"), marks
 
 
-async def test_two_applies_and_stripe_reversing_the_refund_at_once_leave_no_refund(stripe_company):
-    """Two people apply a refund that names no invoice while Stripe reverses it: the reversal
-    finds the refund applied meanwhile and takes it back there, so both invoices end with
-    nothing refunded and no refund waits."""
-    import asyncio
-
+async def test_a_refund_applied_while_stripe_reverses_it_is_taken_back_where_it_was_applied(stripe_company, monkeypatch):
+    """A person applies a refund that names no invoice after Stripe's reversal of it has
+    looked for where it was applied and before it takes it back: the reversal finds the
+    refund applied meanwhile and takes it back there, so the invoice ends with nothing
+    refunded and no refund waits."""
+    from celerp.services import payments
     from celerp.services.payments import receive_payment, receive_refund
     co = stripe_company
     await _two_open_invoices(co)
     assert await receive_payment(_split(co)) is True
     assert await receive_refund(_refund(co, "re_open", None)) is True
+    looked_up = payments._lock_refund_destination
+    applied = []
+
+    async def apply_meanwhile(session, refund, company_id):
+        destination = await looked_up(session, refund, company_id)
+        if not applied:
+            applied.append((await _apply(co, "re_open", "doc:stripe:invoice:in_a")).status_code)
+        return destination
+
+    monkeypatch.setattr(payments, "_lock_refund_destination", apply_meanwhile)
     reversal = {**_refund(co, "re_open", None), "transition": "reversed", "occurred_at": "2026-03-07T10:00:00+00:00"}
-    out = await asyncio.gather(_apply(co, "re_open", "doc:stripe:invoice:in_a"),
-                               _apply(co, "re_open", "doc:stripe:invoice:in_b"),
-                               receive_refund(reversal), return_exceptions=True)
-    assert not any(isinstance(o, BaseException) for o in out), out
-    if (await _unmatched(co))["refunds"]:
-        assert await receive_refund(reversal) is True  # a reversal kept beside its refund follows when delivered again
+
+    assert await receive_refund(reversal) is True
+    assert applied == [200]
     assert [float((await doc_of(co, i))["amount_outstanding"]) for i in ("in_a", "in_b")] == [0.0, 0.0]
     assert (await _unmatched(co))["refunds"] == []
 
