@@ -13,9 +13,10 @@ from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from celerp.cli import _migrate_to_head
+from celerp.models.base import Base
 from .conftest import throwaway_db, upgrade_to
 from .test_r1s2t3u4v5w6_projections_canonical_number_lookup import ENCODINGS
 from .test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD, _sql
@@ -142,6 +143,9 @@ def test_upgrade_from_released_heads_sql_ascii_utf8(monkeypatch, encoding, start
             with engine.connect() as conn:
                 for table in TABLES:
                     assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+                    # The migration's DDL creates every column the model declares.
+                    assert {c["name"] for c in inspect(conn).get_columns(table)} == set(
+                        Base.metadata.tables[table].columns.keys()), table
         finally:
             engine.dispose()
 
