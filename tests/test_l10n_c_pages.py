@@ -140,9 +140,10 @@ async def test_clearing_unused_obligation_stores_nothing(client, session, zz_mod
     assert (await obligation(client, auth))["tax_compliance"] == {}
 
 
-async def test_obligation_added_and_ended_on_the_page(client, session, zz_modules, data_dir):
-    """The page's Add form stores the obligation for the company's country, and editing its end
-    date in place stores that date, each read back from the server."""
+async def test_obligation_and_branch_added_and_edited_on_the_page(client, session, zz_modules, data_dir):
+    """The page's Add forms store the obligation for the company's country and a branch with its
+    permit, and editing the obligation's end date and the branch's point of sale in place stores
+    the typed value, each read back from the server."""
     auth = await zz_company(client, session, "zzPH")
     module = COUNTRY_MODULE["zzPH"]
     added = await ui(auth, "POST", "/settings/tax-compliance/obligation", data={"module": module, "from": FROM})
@@ -154,6 +155,18 @@ async def test_obligation_added_and_ended_on_the_page(client, session, zz_module
     assert ended.status_code == 200 and "2030-12-31" in ended.text, ended.text
     stored = (await obligation(client, auth))["tax_compliance"]
     assert stored["obligation"] == {"country": "zzPH", "module": module, "from": FROM, "to": "2030-12-31"}
+
+    location = await first_location(client, auth)
+    branched = await ui(auth, "POST", "/settings/tax-compliance/branches", data={
+        "location_id": location, "pos": "POS-1", "reference": "PTU-0001", "scope": "invoices", "from": FROM})
+    assert branched.status_code == 200 and "PTU-0001" in branched.text, branched.text
+    [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    assert (branch["location_id"], branch["pos"], branch["permit"]["reference"]) == (location, "POS-1", "PTU-0001")
+
+    moved = await ui(auth, "PATCH", f"/settings/tax-compliance/branches/{branch['branch_id']}/pos", data={"value": "POS-2"})
+    assert moved.status_code == 200 and "POS-2" in moved.text, moved.text
+    [branch] = (await obligation(client, auth))["tax_compliance"]["branches"]
+    assert branch["pos"] == "POS-2"
 
 
 async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, monkeypatch):
