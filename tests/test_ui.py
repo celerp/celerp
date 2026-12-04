@@ -1838,7 +1838,8 @@ class TestContactTaxNumbers:
             for method, path in (("GET", "/contacts/ct:1/addresses/new"), ("GET", "/contacts/ct:1/tax-ids/_section"),
                                  ("GET", "/contacts/ct:1/tax-ids/0/number/edit"),
                                  ("GET", "/contacts/ct:1/tax-ids/0/number/display"),
-                                 ("PATCH", "/contacts/ct:1/tax-ids/0/number")):
+                                 ("PATCH", "/contacts/ct:1/tax-ids/0/number"),
+                                 ("POST", "/contacts/ct:1/tax-ids/0/remove")):
                 r = c.request(method, path, data={"value": "123"})
                 assert r.status_code == 200 and t("error.session_expired") in r.text and "cell-error" in r.text, (
                     method, path, r.text)
