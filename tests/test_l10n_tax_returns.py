@@ -260,12 +260,13 @@ async def test_return_file_keeps_later_lock(client, session, zz_modules):
 async def test_return_period_attribution_credit_note_cash_basis(client, session, zz_modules):
     auth, c = await _es(client, session)
     inv = await _issued(client, auth, "invoice", [line(1000.0, c["caja"])], day(-1, 5))
-    ok(await pay(client, auth, inv["id"], 605.0, date=day(-1, 20)))
-    ok(await pay(client, auth, inv["id"], 605.0, date=day(0, 0)))
+    ok(await pay(client, auth, inv["id"], 363.0, date=day(-1, 20)))
+    ok(await pay(client, auth, inv["id"], 847.0, date=day(0, 0)))
     await _issued(client, auth, "credit_note", [line(100.0, c["iva"])], day(0, 0))
 
-    assert _box(await _prepare(client, auth, "303", period("zzES", -1)), "03") == (500.0, 105.0)
-    assert _box(await _prepare(client, auth, "303", period("zzES", 0)), "03") == (400.0, 84.0)
+    # Unequal payments, so each period's share is told apart from the other period's.
+    assert _box(await _prepare(client, auth, "303", period("zzES", -1)), "03") == (300.0, 63.0)
+    assert _box(await _prepare(client, auth, "303", period("zzES", 0)), "03") == (600.0, 126.0)
 
 
 async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
