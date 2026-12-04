@@ -20,7 +20,7 @@ from celerp.services.business_time import business_today
 
 from l10n_b_support import ui, zz_company
 from l10n_c_support import (  # noqa: F401 (fixture)
-    FROM, data_dir, first_location, governed, obligation, obliged, put_obligation, record, store_credential,
+    COUNTRY_MODULE, FROM, data_dir, first_location, governed, obligation, obliged, put_obligation, record, store_credential,
 )
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_money_support import ok, post
@@ -138,6 +138,22 @@ async def test_clearing_unused_obligation_stores_nothing(client, session, zz_mod
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["tax_compliance"] == {}
     assert (await obligation(client, auth))["tax_compliance"] == {}
+
+
+async def test_obligation_added_and_ended_on_the_page(client, session, zz_modules, data_dir):
+    """The page's Add form stores the obligation for the company's country, and editing its end
+    date in place stores that date, each read back from the server."""
+    auth = await zz_company(client, session, "zzPH")
+    module = COUNTRY_MODULE["zzPH"]
+    added = await ui(auth, "POST", "/settings/tax-compliance/obligation", data={"module": module, "from": FROM})
+    assert added.status_code == 200 and module in added.text, added.text
+    stored = (await obligation(client, auth))["tax_compliance"]
+    assert stored["obligation"] == {"country": "zzPH", "module": module, "from": FROM, "to": None}
+
+    ended = await ui(auth, "PATCH", "/settings/tax-compliance/obligation/to", data={"value": "2030-12-31"})
+    assert ended.status_code == 200 and "2030-12-31" in ended.text, ended.text
+    stored = (await obligation(client, auth))["tax_compliance"]
+    assert stored["obligation"] == {"country": "zzPH", "module": module, "from": FROM, "to": "2030-12-31"}
 
 
 async def test_tax_compliance_checklist(client, session, zz_modules, data_dir, monkeypatch):
