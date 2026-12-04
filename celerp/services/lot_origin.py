@@ -1032,10 +1032,8 @@ async def in_production(session: AsyncSession, company_id) -> Decimal:
     run completed, so the books still carry it (each module's inventory_in_production slot)."""
     from celerp.modules.slots import get, resolve_handler
 
-    total = Decimal("0")
-    for handler in sorted({c["handler"] for c in get("inventory_in_production")}):  # each module counted once
-        total += await resolve_handler(handler)(session=session, company_id=company_id)
-    return total
+    return money_total([await resolve_handler(handler)(session=session, company_id=company_id)
+                        for handler in sorted({c["handler"] for c in get("inventory_in_production")})])  # each module once
 
 
 async def consumed_facts(session: AsyncSession, company_id, marker: str,
@@ -1151,7 +1149,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
         await _mark(session, company_id)
         return True
     production = await in_production(session, company_id)
-    value = round_money(sum((v for _, v in held), Decimal("0")) + production, currency)
+    value = money_total([*(v for _, v in held), production], currency)
     balance = await stock_balances(session, company_id, settings, (p, ob))
     if round_money(balance[p] + balance[ob], currency) < value:
         # an older release brought its opening inventory entry current only when the
@@ -1174,7 +1172,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
             await _mark(session, company_id)
             return True
         kept = [r for r, _ in retired]
-    on_opening = sum((v for r, v in held if (r.state or {}).get(LOT_ACCOUNT_FIELD) == ob), Decimal("0"))
+    on_opening = money_total(v for r, v in held if (r.state or {}).get(LOT_ACCOUNT_FIELD) == ob)
     moved = round_money(balance[ob] - on_opening, currency)
     je_id = f"je:auto:inventory-origin:{company_id}"
     if moved and await session.get(Projection, {"company_id": company_id, "entity_id": je_id}) is not None:
@@ -1582,15 +1580,16 @@ async def remove_opening_lots(session: AsyncSession, company_id, item_ids, actor
         Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
         .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars()
     currency = books_currency(company.settings or {})
-    values: dict[str, Decimal] = {}
+    values: dict[str, list[Decimal]] = {}
     for row in rows:
         code = (row.state or {}).get(LOT_ACCOUNT_FIELD)
         if held_value(row) is not None and code:
-            values[code] = values.get(code, Decimal("0")) + booked_value(row, currency)
+            values.setdefault(code, []).append(booked_value(row, currency))
     digest = _hash("\n".join(ids))
     key = f"opening-stock-removed:{operation_id}:{digest}"
     await post_opening_stock_delta(
-        session, company_id, values, onto_books=False, je_id=f"je:auto:{key}", idem=key,
+        session, company_id, {code: money_total(v) for code, v in values.items()}, onto_books=False,
+        je_id=f"je:auto:{key}", idem=key,
         memo="Opening stock removed", metadata={"trigger": "item.opening-stock-removed", "operation": operation_id},
         actor_id=actor_id, day=await entry_day(session, company_id))
 

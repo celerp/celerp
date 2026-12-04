@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.projections import Projection
-from celerp.services.money import received_share, round_money, to_decimal
+from celerp.services.money import money_net, money_total, received_share, round_money, to_decimal
 from celerp.services.units import is_non_stock_line, sum_quantities
 
 
@@ -148,7 +148,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
 
     def count(key: tuple[str, str], units: Decimal, value: Decimal) -> None:
         u, v = over.get(key, (Decimal(0), Decimal(0)))
-        over[key] = (u + units, v + value)
+        over[key] = (u + units, money_total((v, value)))
 
     def take(e: LedgerEntry, lot: str, units: Decimal) -> None:
         """``units`` of ``lot`` taken back by return ``e``, with the share of what its sale relieved they carry."""
@@ -178,17 +178,16 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
                 take(e, other, units)
                 units_left -= units
         count(note_sku(e), units_left, Decimal(0))
-    booked: dict[str, Decimal] = {}
+    booked: dict[str, list[Decimal]] = {}  # lot -> what each receipt booked against it
     for e in live:  # each receipt's booked value over the lots it took back, each up to its share
         left = auto_je.lot_cost_of_sale(e.data or {})
-        count(note_sku(e), Decimal(0), left - sum(share for _lot, share in parts[e.id]))
+        count(note_sku(e), Decimal(0), money_net(left, money_total(share for _lot, share in parts[e.id])))
         for lot, share in parts[e.id]:
             given = min(left, share)
-            booked[lot] = booked.get(lot, Decimal(0)) + given
-            left -= given
-        lot = e.metadata_[VALUED_FROM_KEY]
-        booked[lot] = booked.get(lot, Decimal(0)) + left
-    return ({lot: (units_back.get(lot, Decimal(0)), booked[lot]) for lot in booked if lot in lot_ids},
+            booked.setdefault(lot, []).append(given)
+            left = money_net(left, given)
+        booked.setdefault(e.metadata_[VALUED_FROM_KEY], []).append(left)
+    return ({lot: (units_back.get(lot, Decimal(0)), money_total(booked[lot])) for lot in booked if lot in lot_ids},
             {k: ReturnExcess(k[1], u, v) for k, (u, v) in over.items()})
 
 

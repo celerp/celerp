@@ -430,7 +430,7 @@ def _span_line_lots(
     units = [lot_unit_cost(lot["state"]) for lot, _take, _is_full in draws]
     out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit, refuse=False),
             "state": lot["state"]} for (lot, take, _is_full), unit in zip(draws, units)]
-    amount = sum((to_decimal(take) * unit for (_lot, take, _is_full), unit in zip(draws, units)), _Dec(0))
+    amount = money_total(to_decimal(take) * unit for (_lot, take, _is_full), unit in zip(draws, units))
     return out, short_qty, amount
 
 
@@ -652,18 +652,18 @@ async def _asset_split(session, company_id, doc: dict, base_currency: str, reven
     if not doc_asset_lines.asset_lines(doc):
         return allocations, [], revenue
     code = await resolve(session, company_id, R.ASSET_DISPOSAL_CLEARING)
-    clearing, cleared = [], _Dec(0)
+    clearing, cleared = [], []
     for index, share in allocations.items():
         asset_id = doc["line_items"][int(index)].get("asset_id")
         if asset_id:
             share["account"] = code
         if asset_id and share["base"]:
             amount = to_decimal(share["base"])
-            cleared += amount
+            cleared.append(amount)
             on_debit = debit == (amount > 0)
             clearing.append({**_line(code, R.ASSET_DISPOSAL_CLEARING, debit=abs(share["base"]) if on_debit else 0.0,
                                      credit=0.0 if on_debit else abs(share["base"])), "asset_id": asset_id})
-    return allocations, clearing, to_stored_float(to_decimal(revenue) - cleared)
+    return allocations, clearing, to_stored_float(money_net(revenue, money_total(cleared)))
 
 
 def _finalize_cycle(doc: dict, kind: str) -> tuple[str, str]:
@@ -2304,7 +2304,7 @@ async def create_for_landed_capitalisation(
     if spent and not any(v > 0 for v in landed_by_account.values()):
         # Nothing left on hand: the unit of rounding goes with what was expensed.
         largest = max(spent, key=lambda r: (spent[r], r.value))
-        spent[largest] += held
+        spent[largest] = money_total((spent[largest], held))
         held = _Dec(0)
     acc = await resolve_many(session, company_id, list(spent)) if spent else {}
     entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
@@ -3030,18 +3030,18 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
 
     if snapshot.get("doc_type") == "bill":
         held: list[tuple[dict, int | None, object]] = []
-        in_stock = _Dec(0)
+        in_stock: list = []  # each stock line's received amount
         for e, s, d, basis in zip(entries, sources, debits, bases):
             stock = s is not None and bill_line_kind(lines[s]) == "stock"
             amount = round_money(d * received_fraction(s), base_currency) if stock else _Dec(0)
             if amount:
-                in_stock += amount
+                in_stock.append(amount)
                 e = {**e, "debit": d - amount}
             if to_decimal(e["debit"]):
                 held.append((e, s, basis))
-        if in_stock:
+        if moved := money_total(in_stock):
             held.append((_line(await resolve(session, company_id, R.RETAINED_EARNINGS), R.RETAINED_EARNINGS,
-                               debit=in_stock), None, None))
+                               debit=moved), None, None))
         return [*held, (entries[-1], None, CONTROL)]
     carried = []
     for e, s, d, basis in zip(entries, sources, debits, bases):
