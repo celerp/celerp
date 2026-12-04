@@ -90,6 +90,7 @@ SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items
                       "Reports/TrialBalance")
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
+PAGE_SIZE = 100  # Xero's page size for its paged lists: a read short of it is the list's last
 # Each record's Xero id. A paged read can return a record on two pages (edited between the reads,
 # it moves): read twice unchanged it is one record; changed between the reads the snapshot is refused.
 RECORD_IDS = {"Organisation": "OrganisationID", "Accounts": "AccountID", "TaxRates": "TaxType",
@@ -99,6 +100,15 @@ RECORD_IDS = {"Organisation": "OrganisationID", "Accounts": "AccountID", "TaxRat
 # Xero may refuse these under the granted access; the trial balance adjustment then covers them.
 REFUSABLE = ("Overpayments", "Prepayments")
 TRIAL_BALANCE = "Reports/TrialBalance"
+# A trial balance that lists no account on a day the records have activity up to: no evidence of
+# the balances that day, so nothing is adjusted then and the person reviews it.
+UNEVIDENCED = "Trial balance listing no account"
+UNEVIDENCED_NOTE = "migration.coverage_xero_unevidenced_note"
+# Record statuses that move no balance: a record in one is no activity.
+NO_ACTIVITY = frozenset({"DRAFT", "SUBMITTED", "DELETED", "VOIDED"})
+# Xero writes a report's date as "31 December 2024", in English.
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December")
 REFUSED_NOTE = "migration.coverage_xero_refused_note"
 # The name a part's records go by in the coverage and the counts.
 RECORD_NAMES = {"Overpayments": "Overpayment", "Prepayments": "Prepayment"}
@@ -319,17 +329,37 @@ def unreadable(snapshot: dict) -> list[str]:
 
 
 def _check_pages(snapshot: dict) -> None:
-    """Every part of a snapshot was read, one stored page per read its progress counted, unless
-    Xero refused one it may refuse and nothing of it is stored. A part never read, or refused when
-    Xero must share it, is not evidence of no records: the snapshot is refused naming it."""
+    """Every part of a snapshot was read, one stored page per read its progress counted, in the
+    order the fetch reads them, unless Xero refused one it may refuse and nothing of it is stored.
+    A paged list holds pages 1 to n, each full but the last, none the same as another; the trial
+    balance one read per date, the dates rising; any other part one read. A part never read,
+    read out of order or twice, or refused when Xero must share it, is not evidence of its
+    records: the snapshot is refused naming it."""
     refused = unreadable(snapshot)
     for resource in SNAPSHOT_RESOURCES:
         stored, reads = snapshot["pages"].get(resource), snapshot["progress"].get(resource)
         if resource in refused and resource in REFUSABLE and not stored and not reads:
             continue
         if resource in refused or not isinstance(stored, list) or not stored or isinstance(reads, bool) \
-                or len(stored) != reads:
+                or len(stored) != reads or not _in_sequence(resource, stored):
             raise ScanError(t(PAGES, resource=resource))
+
+
+def _in_sequence(resource: str, stored: list) -> bool:
+    """*stored* are the reads the fetch makes of *resource*, in its order (_check_pages)."""
+    params = [page.get("params") if isinstance(page, dict) else None for page in stored]
+    if resource in PAGED:
+        bodies = [page.get("body") for page in stored]
+        # A page without its list is refused by the read naming it (_Records), so it counts here as any size.
+        sizes = [len(rows) if (rows := collection(resource, body)) is not None else None for body in bodies]
+        return params == [{"page": str(n)} for n in range(1, len(stored) + 1)] \
+            and all(size is None or size >= PAGE_SIZE for size in sizes[:-1]) \
+            and (sizes[-1] is None or sizes[-1] < PAGE_SIZE) \
+            and not any(body in bodies[:n] for n, body in enumerate(bodies))
+    if resource == TRIAL_BALANCE:
+        dates = [p.get("date") if isinstance(p, dict) and len(p) == 1 else None for p in params]
+        return all(isinstance(d, str) for d in dates) and all(a < b for a, b in zip(dates, dates[1:]))
+    return params == [{}]
 
 
 def _accounts(book: Book, snapshot: dict) -> dict[str, str]:
@@ -709,13 +739,87 @@ def year_end(organisation: dict, fiscal_year_start) -> tuple[tuple[int, int], in
     return ((start - 2) % 12 + 1, 31), start
 
 
-def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> set[date]:
+def _report_date(text: str) -> date | None:
+    """A report's date as Xero writes it ("31 December 2024"), or None."""
+    day, month, year = (text.split(" ") + ["", "", ""])[:3]
+    try:
+        return date(int(year), MONTHS.index(month) + 1, int(day))
+    except ValueError:
+        return None
+
+
+def _activity(snapshot: dict) -> date | None:
+    """The first day the records have activity: a record dated then in a status that moves a
+    balance. Records Xero would not share may have activity any day (date.min)."""
+    if unreadable(snapshot):
+        return date.min
+    from celerp.connectors.xero import xero_when
+    days = [when.date() for resource in PAGED for page in snapshot["pages"].get(resource, [])
+            for row in collection(resource, page.get("body")) or [] if isinstance(row, dict)
+            and row.get("Status") not in NO_ACTIVITY and isinstance(row.get("Date"), str)
+            and (when := xero_when(row["Date"]))]
+    return min(days, default=None)
+
+
+def _report_balances(read: _Row, on: date, accounts: dict[str, str], book: Book,
+                     missing: dict[str, str]) -> dict[str, Decimal]:
+    """The year to date balance of each account one trial balance read lists. The read holds one
+    Trial Balance report, dated the day it was asked for, its header first; where it gives a
+    total row, the rows add up to it, so no row was left out. Any other shape is refused naming
+    the field."""
+    if collection(TRIAL_BALANCE, read.get("body")) is None:
+        raise read.fail(_body_key(TRIAL_BALANCE))
+    reports = read.child("body").children("Reports")
+    if len(reports) != 1:
+        raise read.fail("Reports")
+    report = reports[0]
+    if report.text("ReportID") != "TrialBalance":
+        raise report.fail("ReportID")
+    if _report_date(report.text("ReportDate")) != on:
+        raise report.fail("ReportDate")
+    sections = report.children("Rows")
+    if not sections or sections[0].text("RowType") != "Header" or len(sections[0].children("Cells")) < 5:
+        raise report.fail("Rows")
+    balances: dict[str, Decimal] = {}
+    listed, totals = [ZERO, ZERO], None
+    for section in sections[1:]:
+        for cells_row in section.children("Rows"):
+            kind = cells_row.text("RowType")
+            if kind not in ("Row", "SummaryRow"):
+                continue
+            cells = cells_row.children("Cells")
+            if len(cells) < 5:
+                raise cells_row.fail("Cells")
+            label = cells[0].text("Value")
+            debit, credit = (money(c.text("Value"), label) for c in cells[3:5])
+            if kind == "SummaryRow":
+                if totals is not None:
+                    raise cells_row.fail("RowType")
+                totals = [debit, credit]
+                continue
+            listed = [listed[0] + debit, listed[1] + credit]
+            account_id = next((a.text("Value") for a in cells[0].children("Attributes")
+                               if a.text("Id") == "account"), "")
+            found = _CODE.search(label)
+            code = accounts.get(account_id) or (found.group(1) if found else label)
+            if code not in book.accounts:
+                missing[code] = label
+                continue
+            balances[code] = balances.get(code, ZERO) + debit - credit
+    if totals is not None and totals != listed:
+        raise report.fail("Rows")
+    return balances
+
+
+def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organisation: _Row) -> None:
     """One trial balance at each financial year end, at the read's date and at the latest
     record's date: profit and loss for the financial year so far (the organisation's year
     end sets which year a date falls in, else the company's fiscal year start the read used),
     earlier years' profit carried in retained earnings. Each balance is evidence the records are
     checked against: a snapshot without one at or after the latest record, or at a financial year
-    end the records span, is refused naming the day. Returns the days whose report has no rows."""
+    end the records span, is refused naming the day. A report listing no account is a zero only
+    where the records have no activity up to its day; otherwise it is no evidence of that day's
+    balances, kept in book.unevidenced for the person to review."""
     pages = snapshot["pages"][TRIAL_BALANCE]
     ends, assumed = year_end(organisation.row, snapshot.get("fiscal_year_start"))
     book.year_start_assumed = assumed
@@ -724,28 +828,7 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     for index, page in enumerate(pages, 1):
         read = _Row(TRIAL_BALANCE, index, page if isinstance(page, dict) else {})
         on = _Row(read.resource, index, read.child("params").row).date("date")
-        balances: dict[str, Decimal] = {}
-        if collection(TRIAL_BALANCE, read.get("body")) is None:
-            raise read.fail(_body_key(TRIAL_BALANCE))
-        for report in read.child("body").children("Reports"):
-            for section in report.children("Rows"):
-                for cells_row in section.children("Rows"):
-                    if cells_row.text("RowType") != "Row":
-                        continue
-                    cells = cells_row.children("Cells")
-                    if len(cells) < 5:
-                        raise cells_row.fail("Cells")
-                    account_id = next((a.text("Value") for a in cells[0].children("Attributes")
-                                       if a.text("Id") == "account"), "")
-                    label = cells[0].text("Value")
-                    found = _CODE.search(label)
-                    code = accounts.get(account_id) or (found.group(1) if found else label)
-                    if code not in book.accounts:
-                        missing[code] = label
-                        continue
-                    debit, credit = (money(c.text("Value"), label) for c in cells[3:5])
-                    balances[code] = balances.get(code, ZERO) + debit - credit
-        years[on.year + ((on.month, on.day) > ends)][on] = balances
+        years[on.year + ((on.month, on.day) > ends)][on] = _report_balances(read, on, accounts, book, missing)
     held = sorted(on for year in years.values() for on in year)
     dated = [j.date for j in book.journals]
     if dated:
@@ -758,21 +841,21 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
         listed = ", ".join(f"{code} {name}".strip() for code, name in sorted(missing.items()))
         raise ScanError(t(ACCOUNT_MISSING, accounts=listed))
     steps.roll_up_trial_balances(book, list(years.values()))
-    return {on for year in years.values() for on, balances in year.items() if not balances}
+    first = min([*dated, *filter(None, [_activity(snapshot)])], default=None)
+    book.unevidenced = sorted(on for year in years.values() for on, balances in year.items()
+                              if not balances and first is not None and first <= on)
 
 
-def _adjust(book: Book, empty: set[date]) -> None:
+def _adjust(book: Book) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
     the journal does. Xero's report lists only the accounts with a balance, so one that leaves
     out an account the ledger carries a balance in (steps.stated_balances, book.unstated) gets
     no journal that day: any adjustment then would move that account or plug another, so every
-    difference of the day stays in the verification for the person to review. A report with no
-    rows at all (*empty*) is no evidence and is refused."""
+    difference of the day stays in the verification for the person to review. So does a day
+    whose report is no evidence (book.unevidenced)."""
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
-        if on in book.unstated:
-            if on in empty:
-                raise ScanError(t(BALANCES, date=on.isoformat()))
+        if on in book.unstated or on in book.unevidenced:
             continue
         lines = [GLLine(code, stated[code] - running[code], None, ADJUSTMENT)
                  for code in sorted(stated) if stated[code] != running[code]]
@@ -839,7 +922,8 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     _manual_journals(book, snapshot, accounts)
     _check_contacts(book, docs, credits)
     _check_accounts(book)
-    _adjust(book, _trial_balances(book, snapshot, accounts, organisation))
+    _trial_balances(book, snapshot, accounts, organisation)
+    _adjust(book)
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
         journal.number = str(number)

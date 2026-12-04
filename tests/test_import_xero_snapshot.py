@@ -1421,15 +1421,101 @@ def _tb_pages(payload: dict) -> list[dict]:
     return [page["body"]["Reports"][0] for page in payload["pages"]["Reports/TrialBalance"]]
 
 
-def test_an_empty_trial_balance_is_refused_never_read_as_zero_balances(tmp_path, books):
-    """A trial balance Xero gave with no rows, under books that hold cash and expenses, is no
-    evidence at all: the read is refused as Xero giving no trial balance that day, never
-    adjusted to zero and never left as differences to accept."""
-    from celerp.importers.adapters.exports.xero import BALANCES
-    payload = build.snapshot(books)
+def _header_only(payload: dict) -> None:
+    """Every trial balance as Xero gives one listing no account: its header and nothing else."""
     for report in _tb_pages(payload):
-        report["Rows"] = []
-    assert _refused(tmp_path, payload) == t(BALANCES, date=min(build.YEAR_ENDS).isoformat())
+        report["Rows"] = report["Rows"][:1]
+
+
+def _only(payload: dict, keep=lambda resource, row: False) -> dict:
+    """*payload* with each paged list holding only the rows *keep* passes, read as one page."""
+    from celerp.importers.adapters.exports.xero import PAGED, collection
+    for resource in PAGED:
+        rows = [r for page in payload["pages"][resource] for r in collection(resource, page["body"]) if keep(resource, r)]
+        payload["pages"][resource] = [{"params": {"page": "1"}, "body": {resource: rows}}]
+        payload["progress"][resource] = 1
+    return payload
+
+
+def test_an_empty_trial_balance_under_books_with_activity_is_left_for_review_never_read_as_zero(tmp_path, books):
+    """A trial balance listing no account on days the records have activity up to is no evidence of
+    the balances: nothing is adjusted to it, each such day is named for review, and every balance
+    the ledger carries then is a difference the person reviews, never a zero accepted."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = build.snapshot(books)
+    _header_only(payload)
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.unevidenced == sorted(book.trial_balances) and _adjustments(book) == {}
+    assert set(book.unstated) == set(book.unevidenced)
+
+
+def test_an_empty_organisation_reads_with_zero_balances_and_nothing_to_review(tmp_path, books):
+    """An organisation with no records: its empty trial balances are its genuine zero, read as such."""
+    from celerp.importers.adapters.exports.xero import read_xero
+    payload = _only(build.snapshot(books))
+    _header_only(payload)
+    book = read_xero(_artifacts(tmp_path, payload))
+    assert book.journals == [] and book.unevidenced == [] and book.unstated == {}
+    assert all(not any(balances.values()) for balances in book.trial_balances.values())
+
+
+def test_records_carried_only_by_the_adjustment_are_activity_an_empty_report_cannot_zero(tmp_path, books):
+    """Bank transfers post no journal of their own, the trial balance adjustment carries them: with a
+    report listing them the adjustment posts them, with an empty report the day is left for review."""
+    from celerp.importers.adapters.exports.xero import TRANSFERS, read_xero
+    transfer = lambda resource, row: resource == "BankTransactions" and row.get("Type") in TRANSFERS  # noqa: E731
+    listed = read_xero(_artifacts(tmp_path, _only(build.snapshot(books), transfer), "listed.json"))
+    assert _adjustments(listed) and listed.unevidenced == []
+    payload = _only(build.snapshot(books), transfer)
+    _header_only(payload)
+    first = min(datetime.fromtimestamp(int(r["Date"][6:16]), timezone.utc).date()
+                for r in payload["pages"]["BankTransactions"][0]["body"]["BankTransactions"])
+    empty = read_xero(_artifacts(tmp_path, payload, "empty.json"))
+    assert _adjustments(empty) == {} and empty.unevidenced == [on for on in sorted(empty.trial_balances) if on >= first]
+
+
+@pytest.mark.parametrize("change, field", [
+    (lambda report: report.update(ReportDate="1 January 1999"), "ReportDate"),
+    (lambda report: report.update(ReportID="ProfitAndLoss"), "ReportID"),
+    (lambda report: report["Rows"].pop(0), "Rows"),
+    (lambda report: report["Rows"][1]["Rows"].pop(0), "Rows"),  # a row left out under Xero's own total
+], ids=["other-date", "other-report", "no-header", "row-left-out-of-total"])
+def test_a_trial_balance_report_of_the_wrong_shape_is_refused(tmp_path, books, change, field):
+    """Each read holds Xero's Trial Balance at the day asked for, its header first, its rows adding up
+    to its total row: any other report is no evidence and is refused naming the field."""
+    from celerp.importers.adapters.exports import xero
+    payload = build.snapshot(books)
+    change(_tb_pages(payload)[0])
+    assert _refused(tmp_path, payload) == t(xero.FIELD, resource=xero.TRIAL_BALANCE, index=1, field=field)
+
+
+def test_a_snapshot_with_two_trial_balance_reports_in_one_read_is_refused(tmp_path, books):
+    from celerp.importers.adapters.exports import xero
+    payload = build.snapshot(books)
+    reports = payload["pages"][xero.TRIAL_BALANCE][0]["body"]["Reports"]
+    reports.append(reports[0])
+    assert _refused(tmp_path, payload) == t(xero.FIELD, resource=xero.TRIAL_BALANCE, index=1, field="Reports")
+
+
+@pytest.mark.parametrize("resource, change", [
+    ("Reports/TrialBalance", lambda pages: pages.insert(1, pages[0])),
+    ("Reports/TrialBalance", lambda pages: pages.reverse()),
+    ("Invoices", lambda pages: pages.append({"params": {"page": str(len(pages) + 1)}, "body": pages[-1]["body"]})),
+    ("Invoices", lambda pages: pages[0]["params"].update(page="2")),
+    ("Invoices", lambda pages: pages.pop(0)),
+    ("Organisation", lambda pages: pages.append(pages[0])),
+], ids=["tb-date-twice", "tb-dates-out-of-order", "page-repeated", "page-out-of-sequence", "first-page-missing",
+        "single-read-twice"])
+def test_pages_read_twice_out_of_order_or_missing_are_refused_even_when_counted(tmp_path, books, resource, change):
+    """The pages count matching the progress is not enough: a paged list holds pages 1 to n, each full
+    but the last and none the same as another, the trial balance one read per rising date, any
+    other part one read. Otherwise the snapshot is refused naming the part."""
+    from celerp.importers.adapters.exports.xero import PAGES
+    payload = build.snapshot(books)
+    pages = payload["pages"][resource]
+    change(pages)
+    payload["progress"][resource] = len(pages)
+    assert _refused(tmp_path, payload) == t(PAGES, resource=resource)
 
 
 def _left_out(tmp_path, books):
@@ -1438,6 +1524,7 @@ def _left_out(tmp_path, books):
     payload = build.snapshot(books)
     rows = _tb_pages(payload)[-1]["Rows"][1]["Rows"]
     label = rows.pop(0)["Cells"][0]["Value"]
+    build.retotal(_tb_pages(payload)[-1])
     return _artifacts(tmp_path, payload), label[label.rindex("(") + 1:-1]
 
 
@@ -1761,15 +1848,17 @@ def test_xero_snapshot_record_read_twice_is_one_record(tmp_path, books, resource
     first = next(r for r in rows if r.get(RECORD_IDS[resource]))
     _read_twice(payload, resource, copy.deepcopy(first))
     assert _book_facts(read_xero(_artifacts(tmp_path, payload, "twice.json"))) == _book_facts(once)
-    # Records are numbered once each: a part missing after the repeat names the next record of the books.
-    payload["pages"][resource].append({"body": {}})
-    payload["progress"][resource] += 1
+    # Records are numbered once each: a last page missing its list after the repeat names the next
+    # record of the books after the earlier pages'.
+    last = payload["pages"][resource][-1]
+    body, last["body"] = last["body"], {}
+    earlier = {r.get(RECORD_IDS[resource]) or id(r) for page in payload["pages"][resource][:-1]
+               for r in collection(resource, page["body"])}
     with pytest.raises(ScanError) as refused:
         read_xero(_artifacts(tmp_path, payload, "unlisted.json"))
-    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource=resource, index=len(rows) + 1,
+    assert str(refused.value) == t("migration.err_xero_snapshot_field", resource=resource, index=len(earlier) + 1,
                                    field=_body_key(resource))
-    payload["pages"][resource].pop()
-    payload["progress"][resource] -= 1
+    last["body"] = body
     collection(resource, payload["pages"][resource][-1]["body"])[-1]["UpdatedDateUTC"] = "/Date(1767225600000+0000)/"
     with pytest.raises(ScanError) as refused:
         read_xero(_artifacts(tmp_path, payload, "changed.json"))
@@ -2559,6 +2648,7 @@ def _restate_trial_balances(payload: dict, since: date, moved: dict[str, Decimal
                 cells[i]["Value"] = f"{max(balance, Decimal(0)):.2f}" if balance > 0 else ""
             for i in (2, 4):
                 cells[i]["Value"] = f"{-balance:.2f}" if balance < 0 else ""
+        build.retotal(page["body"]["Reports"][0])
 
 
 def test_xero_credit_note_refunded_in_two_parts_counts_both_and_needs_its_allocations(tmp_path, books):

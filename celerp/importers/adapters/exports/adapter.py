@@ -199,7 +199,8 @@ class XeroAdapter(BookSourceAdapter):
         amount. When Xero gave no financial year end, a row says which fiscal year start the trial
         balances were read under and how to change it. Records Xero would not share are named
         without a count. Accounts Xero's trial balance left out while the ledger carries a balance
-        in them are named with that balance and day, left for the person to review."""
+        in them are named with that balance and day, left for the person to review, as are the days
+        whose trial balance lists no account while the records have activity up to them."""
         accounts = ledger.book.accounts
         lines = "; ".join(f"{j.date.isoformat()}: {ln.account} {accounts[ln.account].name} {ln.amount}"
                           for j in ledger.journals.values() if j.source == xero.ADJUSTMENT for ln in j.lines)
@@ -217,6 +218,10 @@ class XeroAdapter(BookSourceAdapter):
             rows.append(CIFCoverageEntry(source_type=xero.UNSTATED, count=sum(map(len, unstated.values())),
                                          coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                          note=t(xero.UNSTATED_NOTE, lines=lines)))
+        if unevidenced := ledger.book.unevidenced:
+            rows.append(CIFCoverageEntry(source_type=xero.UNEVIDENCED, count=len(unevidenced),
+                                         coverage_class=CoverageClass.MAPPED_WITH_LOSS,
+                                         note=t(xero.UNEVIDENCED_NOTE, dates=", ".join(on.isoformat() for on in unevidenced))))
         rows += [CIFCoverageEntry(source_type=name, count=None, coverage_class=CoverageClass.MAPPED_WITH_LOSS,
                                   note=t(xero.REFUSED_NOTE)) for name in ledger.book.unreadable]
         return sorted(rows, key=lambda r: r.source_type)

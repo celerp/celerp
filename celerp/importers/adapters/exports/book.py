@@ -216,6 +216,9 @@ class Book:
     # Trial balance date -> account the report left out -> the ledger's balance in it that day,
     # each a difference the person reviews (only where unstated_balance is None), never adjusted.
     unstated: dict[date, dict[str, Decimal]] = field(default_factory=dict)
+    # Trial balance dates whose report lists no account although the records have activity up to
+    # that day: no evidence of the balances then, so nothing is adjusted and the person reviews it.
+    unevidenced: list[date] = field(default_factory=list)
     tracking: set[str] = field(default_factory=set)          # tracking category names
     year_start_assumed: int | None = None  # fiscal year start month used because the source gave no year end
     # Item code or holding key -> (quantity on hand, inventory value or None when the source values no

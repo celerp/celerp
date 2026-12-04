@@ -42,8 +42,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.events.engine import find_event_by_idempotency
 from celerp.json_text import dump_json
 from celerp.importers.adapters.exports import xero
-from celerp.importers.adapters.exports.xero import (PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE, collection,
-                                                     document_key, year_end, year_ends)
+from celerp.importers.adapters.exports.xero import (PAGE_SIZE, PAGED, REFUSABLE, SNAPSHOT_RESOURCES, TRIAL_BALANCE,
+                                                     collection, document_key, year_end, year_ends)
 from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.models.migration import (
@@ -69,7 +69,6 @@ from ui.i18n import refusal_text, t
 logger = logging.getLogger(__name__)
 
 KINDS = ("Invoices", "CreditNotes")
-PAGE_SIZE = 100  # Xero's page size for its paged lists
 ATTACHMENTS, SNAPSHOT = "attachments", "snapshot"
 SNAPSHOT_FILE = "xero-snapshot.json"
 LIVE = ("signing_in", "fetching", "waiting")

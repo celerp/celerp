@@ -657,11 +657,21 @@ def _report(books: Books, on: date, year_end: tuple[int, int] = (12, 31)) -> dic
         rows.append({"RowType": "Row", "Cells": [
             {"Value": f"{names[code]} ({code})", "Attributes": [{"Value": xero_id("account", code), "Id": "account"}]},
             cell(debit), cell(credit), cell(debit), cell(credit)]})
-    return {"Reports": [{"ReportID": "TrialBalance", "ReportName": "Trial Balance",
+    return {"Reports": [retotal({"ReportID": "TrialBalance", "ReportName": "Trial Balance",
                          "ReportDate": f"{on.day} {on.strftime('%B %Y')}",
                          "Rows": [{"RowType": "Header", "Cells": [{"Value": v} for v in (
                              "Account", "Debit", "Credit", "YTD Debit", "YTD Credit")]},
-                                  {"RowType": "Section", "Title": "", "Rows": rows}]}]}
+                                  {"RowType": "Section", "Title": "", "Rows": rows}]})]}
+
+
+def retotal(report: dict) -> dict:
+    """Write *report*'s total row from the rows it lists, as Xero ends its trial balance."""
+    rows = [r for section in report["Rows"][1:] for r in section.get("Rows", []) if r["RowType"] == "Row"]
+    totals = [sum((Decimal(r["Cells"][i]["Value"] or "0") for r in rows), ZERO) for i in range(1, 5)]
+    report["Rows"] = [s for s in report["Rows"] if not any(r["RowType"] == "SummaryRow" for r in s.get("Rows", []))]
+    report["Rows"].append({"RowType": "Section", "Rows": [{"RowType": "SummaryRow", "Cells": [
+        {"Value": "Total"}, *({"Value": f"{v:.2f}" if v else ""} for v in totals)]}]})
+    return report
 
 
 def records(books: Books | None = None) -> dict[str, list[dict]]:
