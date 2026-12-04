@@ -330,9 +330,9 @@ async def _earlier_run(session: AsyncSession, company_id, key: str, *, event_typ
     return result or {"event_id": replay.id}
 
 
-_PROTECTED_FIELDS = frozenset({"status", "entity_type", "company_id", "source_memo_id", "invoiced_on",
-                              "received_items", "received_item_ids", "credited", SCAN_RUNS_FIELD}
-                             ) | SCHEDULE_OWNED_FIELDS | SCHEDULE_REMOVED_FIELDS | SCHEDULE_TERM_FIELDS
+# An edit writes what the user owns: never what a lifecycle action writes (LIFECYCLE_OWNED_FIELDS,
+# the same set creation and import refuse) nor a schedule's terms.
+_PROTECTED_FIELDS = LIFECYCLE_OWNED_FIELDS | SCHEDULE_REMOVED_FIELDS | SCHEDULE_TERM_FIELDS
 
 
 def _refuse_protected_fields(fields_changed: dict) -> None:
@@ -13538,8 +13538,9 @@ async def undo_receive_return(
     """Undo a receive-return on a credit note.
 
     Archives every lot the standing receipts created and posts back every line those
-    receipts and later postings on their lots booked (auto_je.return_postings_standing).
-    Clears return_received_items on the CN projection.
+    receipts and later postings on their lots booked (auto_je.return_receipt_standing), as
+    the ledger records them: a lot the note's stored goods received name that no standing
+    receipt of it created is never touched. Clears return_received_items on the CN projection.
     """
     from celerp.services import auto_je
 
@@ -13547,24 +13548,22 @@ async def undo_receive_return(
     state = row.state
     if state.get("doc_type") != "credit_note":
         raise HTTPException(status_code=409, detail=t("documents.err_undo_return_cn_only"))
-    received_items = state.get("return_received_items") or []
-    if not received_items:
+    # Read before the undo event below closes them.
+    lots, entry_ids = await auto_je.return_receipt_standing(session, company_id, entity_id)
+    if not lots:
         raise HTTPException(status_code=409, detail=t("documents.err_undo_return_none"))
 
     now = datetime.now(timezone.utc).isoformat()
-    item_ids = [r["item_id"] for r in received_items if r.get("item_id")]
+    item_ids = list(lots)
     # Pre-flight: every returned item is still as the return left it before archiving.
     # If an item was re-sold, split or already archived, we cannot silently remove it.
     item_rows = {eid: r.state for eid, r in (await lock_projections(session, company_id, item_ids)).items()}
-    if item_ids:
-        came_in = {r["item_id"]: float(r.get("quantity") or 0) for r in received_items if r.get("item_id")}
-        blocked = [why for iid in item_ids
-                   if (why := _parcel_moved_on(item_rows.get(iid), iid, came_in[iid], receipt=False)) is not None]
-        if blocked:
-            raise _undo_blocked("docs.undo_return_blocked", "The return cannot be undone", blocked)
+    came_in = {iid: to_float(data.get("quantity") or 0) for iid, data in lots.items()}
+    blocked = [why for iid in item_ids
+               if (why := _parcel_moved_on(item_rows.get(iid), iid, came_in[iid], receipt=False)) is not None]
+    if blocked:
+        raise _undo_blocked("docs.undo_return_blocked", "The return cannot be undone", blocked)
 
-    # Read before the undo event below closes them.
-    entry_ids = await auto_je.return_postings_standing(session, company_id, entity_id, item_ids)
     # Unique suffix ensures each undo gets its own JE - prevents idempotency collision on repeated attempts
     undo_suffix = str(uuid.uuid4())
 

@@ -96,6 +96,22 @@ async def record_entry_ids(session, company_id, record_id: str, trigger: str | N
                    and names_record(entity_id, meta or {}, record_id)})
 
 
+async def lots_created_by(session, company_id, record_id: str, key: str, after: int = 0) -> dict[str, dict]:
+    """The lots ``record_id``'s own events created after ledger row ``after``: lot id -> the
+    data it was created with, in ledger order. A lot is the record's when its creation entry
+    names the record under ``key`` in its metadata, as the receipt wrote it; what the record's
+    stored fields list is state, so a reversal acts on these and never on a lot it names."""
+    from celerp.models.ledger import LedgerEntry
+
+    rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id,
+        LedgerEntry.event_type == "item.created",
+        *after_row(after),
+        LedgerEntry.metadata_[key].as_string() == record_id,
+    ).order_by(LedgerEntry.id))).all()
+    return {entity_id: data or {} for entity_id, data in rows}
+
+
 def lot_names(entity_id: str, meta: dict) -> str | None:
     """The lot a ledger entry posts on, as its metadata names it: lot_id, a consigned return's
     item_id, or for a value posting a release recorded without lot_id, its whole entry id shape."""
