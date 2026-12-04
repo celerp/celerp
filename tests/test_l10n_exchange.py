@@ -220,7 +220,8 @@ def test_cii_with_a_blank_required_term_is_refused_naming_it():
     for term, filled, blank in (
             ("BT-1", f"<ram:ID>{model.number}</ram:ID>", "<ram:ID></ram:ID>"),
             ("BT-5", f"<ram:InvoiceCurrencyCode>{model.currency}</ram:InvoiceCurrencyCode>",
-             "<ram:InvoiceCurrencyCode> </ram:InvoiceCurrencyCode>")):
+             "<ram:InvoiceCurrencyCode> </ram:InvoiceCurrencyCode>"),
+            ("BT-27", f"<ram:Name>{model.seller.name}</ram:Name>", "<ram:Name></ram:Name>")):
         assert filled.encode() in data
         with pytest.raises(Unreadable, match=f"{term} is missing"):
             cii.read(data.replace(filled.encode(), blank.encode()))
