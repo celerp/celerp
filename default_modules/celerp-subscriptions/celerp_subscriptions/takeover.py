@@ -46,8 +46,8 @@ class SubscriptionEnded(StripeRefused):
     """The Stripe subscription has ended: Stripe bills it no more. ``ended_at`` is when its billing
     stopped, as Stripe says (None when it names no moment)."""
 
-    def __init__(self, ended_at, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self, ended_at, *, status_code: int, detail):
+        super().__init__(status_code=status_code, detail=detail)
         self.ended_at = ended_at if isinstance(ended_at, int) and not isinstance(ended_at, bool) else None
 
 

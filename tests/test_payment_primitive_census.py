@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from shipped_sources import shipped_sources
 
 # Writes to an unmatched payment row that change what it holds; released_at, paid_at and
 # who set it change no amount and no place.
@@ -70,11 +69,8 @@ class Row:
 
 
 def _sources():
-    for root in ("celerp", "default_modules"):
-        for path in sorted((REPO_ROOT / root).rglob("*.py")):
-            rel = path.relative_to(REPO_ROOT).as_posix()
-            if "/tests/" in rel or "/migrations/" in rel:
-                continue
+    for rel, path in shipped_sources():
+        if "/migrations/" not in rel:
             yield rel, ast.parse(path.read_text(encoding="utf-8"))
 
 
