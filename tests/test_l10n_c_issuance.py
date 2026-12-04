@@ -852,6 +852,25 @@ async def test_operation_settled_before_its_attempt_is_left_alone(client, sessio
     assert await _op_state(session, op) == "accepted" and len(_authority.CALLS) == calls
 
 
+async def test_document_operation_sends_the_frozen_legal_facts(client, session, zz_modules, data_dir, monkeypatch, _authority):
+    """An issued document reaches the authority as its frozen legal facts with its type."""
+    auth, g, loc = await _setup(client, session)
+    doc_id = await _draft(client, auth, loc)
+    await _issue(client, auth, doc_id)
+    sent, answer = [], _authority._answer
+
+    def _record(method, operation, handle):
+        sent.append(operation["document"])
+        return answer(method, operation, handle)
+
+    monkeypatch.setattr(_authority, "_answer", _record)
+    await _run()
+    issued = await get(client, auth, doc_id)
+    assert len(sent) == 1 and sent[0]["doc_type"] == "invoice"
+    frozen = {k: v for k, v in issued["legal_facts"].items() if k != "authority"}
+    assert frozen and {k: sent[0].get(k) for k in frozen} == frozen
+
+
 async def test_statutory_loop_survives_a_failed_run(monkeypatch, caplog):
     """The background loop logs a failed run and waits 30 seconds before the next one."""
     from celerp.compliance import scheduler
