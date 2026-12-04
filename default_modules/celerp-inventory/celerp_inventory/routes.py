@@ -2749,6 +2749,29 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         else:
             check_sell_qty_fits_unit(current.get("default_sell_qty"), sell_by, unit_map)
 
+    # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
+    # quantity always means "how many sell_by units" — so switching piece→carat sets
+    # quantity = the weight the item holds in carats (units.quantity_in_unit), and switching
+    # to pieces sets it to the pieces it holds; never a weight held in another unit or the
+    # old count. With none, the change needs its quantity (units.net_weight_refusal below).
+    # weight and pieces are independent fields and must never be overwritten here. A quantity
+    # given with the new unit stands as given. Runs before the amount checks below, so a
+    # derived quantity is checked exactly as a typed one (finite, not negative, no finer
+    # than the new unit allows) and a malformed stored weight or count is refused, not written.
+    if "sell_by" in changed_keys and "quantity" not in changed_keys:
+        new_sell_by = (payload.fields_changed["sell_by"] or {}).get("new")
+        if new_sell_by and new_sell_by != _proj.state.get("sell_by"):
+            _sync_unit_map = build_unit_map(await _get_company_units(session, company_id))
+            if is_weight_unit(new_sell_by, _sync_unit_map):
+                new_qty = quantity_in_unit(_proj.state, new_sell_by, _sync_unit_map)
+            elif is_pieces_unit(new_sell_by, _sync_unit_map):
+                new_qty = (_proj.state.get("attributes") or {}).get("pieces")
+            else:
+                new_qty = None
+            if new_qty is not None:
+                payload.fields_changed["quantity"] = {"old": _proj.state.get("quantity"), "new": new_qty}
+                changed_keys.add("quantity")
+
     # Amount fields are numbers of zero or more; a quantity is never cleared.
     for _amt in sorted(AMOUNT_ITEM_KEYS & changed_keys):
         _check_amount(_amt, (payload.fields_changed[_amt] or {}).get("new"), required=_amt == "quantity")
@@ -2766,7 +2789,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 units = await _get_company_units(session, company_id)
                 unit_map = {u["name"]: u for u in units}
                 if current_sell_by and current_sell_by in unit_map:
-                    validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"])
+                    validate_quantity(float(new_qty_raw), unit_map[current_sell_by]["decimals"], label=_field_name("quantity"))
                     new_qty = float(new_qty_raw)
                     if is_pieces_unit(current_sell_by, unit_map):
                         old_pieces = (row.state.get("attributes") or {}).get("pieces")
@@ -2810,27 +2833,6 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         new_kind = (payload.fields_changed["landed_cost_kind"] or {}).get("new")
         if new_kind is not None and new_kind not in LANDED_COST_KINDS:
             raise HTTPException(status_code=422, detail=_landed_cost_kind_refused())
-
-    # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
-    # quantity always means "how many sell_by units" — so switching piece→carat sets
-    # quantity = the weight the item holds in carats (units.quantity_in_unit), and switching
-    # to pieces sets it to the pieces it holds; never a weight held in another unit or the
-    # old count. With none, the change needs its quantity (units.net_weight_refusal below).
-    # weight and pieces are independent fields and must never be overwritten here. A quantity
-    # given with the new unit stands as given (the quantity sync above already applied it).
-    if "sell_by" in changed_keys and "quantity" not in changed_keys:
-        new_sell_by = (payload.fields_changed["sell_by"] or {}).get("new")
-        if new_sell_by and new_sell_by != _proj.state.get("sell_by"):
-            _sync_unit_map = build_unit_map(await _get_company_units(session, company_id))
-            if is_weight_unit(new_sell_by, _sync_unit_map):
-                new_qty = quantity_in_unit(_proj.state, new_sell_by, _sync_unit_map)
-            elif is_pieces_unit(new_sell_by, _sync_unit_map):
-                raw_pieces = (_proj.state.get("attributes") or {}).get("pieces")
-                new_qty = int(raw_pieces) if raw_pieces is not None else None
-            else:
-                new_qty = None
-            if new_qty is not None:
-                payload.fields_changed["quantity"] = {"old": _proj.state.get("quantity"), "new": new_qty}
 
     # A weight or weight unit typed against a weight-sold item is refused, naming it: the
     # item stores its sell unit and quantity there; so is a sell unit change that would
