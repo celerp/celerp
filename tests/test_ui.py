@@ -1736,6 +1736,8 @@ class TestContactTaxNumbers:
             dropped = await ui_client.get("/contacts/ct:7/tax-ids/2/number/display")
             await ui_client.patch("/contacts/ct:7/tax-ids/2/number", data={"value": "B1234567X", "fingerprint": "fp"})
         assert 'hx-patch="/contacts/ct:7/tax-ids/2/number"' in opened.text
+        # The new row's kind shows the default as plain text until the number is saved.
+        assert ">NIF<" in opened.text and "/contacts/ct:7/tax-ids/2/scheme/edit" not in opened.text
         assert "Add tax number" not in opened.text
         # Escape on the new row gives the section back without it.
         assert dropped.headers["HX-Retarget"] == "#tax-ids-section"
