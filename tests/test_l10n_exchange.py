@@ -233,6 +233,47 @@ def test_self_assessed_tax_exports_with_no_rate_or_amount():
     assert _vat([{"category": "standard", "rate": 21, "amount": "21.00"}]) == ("S", 21, Decimal("21.00"))
 
 
+def test_discount_and_shipping_export_as_allowance_and_charge():
+    from celerp.exchange.en16931 import AllowanceCharge, from_document
+
+    vat = [{"category": "standard", "rate": 21, "amount": "21.00"}]
+    base = {"doc_type": "invoice", "currency": "EUR", "ref_id": "INV-1", "issue_date": "2026-01-05",
+            "line_items": [{"quantity": 2, "unit_price": 50, "line_total": 100, "taxes": vat}], "tax": 21}
+
+    def taxable(inv):
+        return {(t.category, t.rate): t.taxable for t in inv.tax_subtotals}
+
+    plain = from_document(base)
+    assert plain.allowances == () and taxable(plain) == {("S", 21): 100}
+
+    # Without its own tax the shipping takes the first line's category and rate.
+    both = from_document({**base, "discount_amount": 10, "shipping": 5})
+    assert both.allowances == (AllowanceCharge(False, Decimal(10), "S", Decimal(21)),
+                               AllowanceCharge(True, Decimal(5), "S", Decimal(21)))
+    assert taxable(both) == {("S", 21): 95}
+
+    zero = [{"category": "zero", "rate": 0, "amount": "0"}]
+    taxed = from_document({**base, "shipping": 5, "shipping_taxes": zero})
+    assert taxed.allowances == (AllowanceCharge(True, Decimal(5), "Z", Decimal(0)),)
+    assert taxable(taxed) == {("S", 21): 100, ("Z", 0): 5}
+
+
+def test_received_file_input_checks():
+    from dataclasses import replace
+
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import MAX_BYTES, Unreadable, amount, check, parse
+
+    with pytest.raises(Unreadable, match="larger than 5 MB"):
+        parse(b" " * (MAX_BYTES + 1))
+    for text in ("NaN", "Infinity"):
+        with pytest.raises(Unreadable, match="BT-131 is not a number"):
+            amount(text, "BT-131")
+    # An ISO date in its basic form (no hyphens) parses but is not the YYYY-MM-DD the term takes.
+    with pytest.raises(Unreadable, match="BT-2 is not a date"):
+        check(replace(ubl_io.read(ubl()), issue_date="20260105"))
+
+
 def test_cii_reader_refuses_a_ubl_file():
     from celerp.exchange import cii
     from celerp.exchange.en16931 import Unreadable
