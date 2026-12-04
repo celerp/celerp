@@ -56,6 +56,35 @@ async def _return(client, auth, cn: str, sku: str, qty: float, lot: str | None =
         "idempotency_key": f"ret-{uuid.uuid4()}"})
 
 
+async def _no_sale(session, auth, r, cost: float | set[float], sku: str) -> dict:
+    """``r`` received one lot of ``sku`` that no sale sent out, at ``cost`` (or one of a set,
+    where lots made in one test transaction tie on age): it takes no cost
+    of sales back, carries no sold lot it was valued from, and its value is a stock gain on the
+    return's own journal entry."""
+    from celerp.models.projections import Projection
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total_cogs_reversed"] == "0.00", body
+    [back] = body["received_items"]
+    assert back.get("no_sale") is True and back["sku"] == sku, back
+    assert back["cost_total"] in (cost if isinstance(cost, set) else {cost}), back
+    cost = back["cost_total"]
+    made = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == back["item_id"],
+        LedgerEntry.event_type == "item.created"))).scalars().one()
+    assert VALUED_FROM_KEY not in (made.metadata_ or {}), made.metadata_
+    cn = made.metadata_["source_return_cn"]
+    session.expire_all()
+    entries = [e for je in (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+        Projection.entity_id.like(f"je:auto:{cn}:return:%")))).scalars()
+        if je.state.get("status") == "posted" for e in je.state.get("entries") or []]
+    gained = sum(Decimal(str(e.get("credit") or 0)) - Decimal(str(e.get("debit") or 0))
+                 for e in entries if "stock_gain" in (e.get("account_roles") or []))
+    assert gained == Decimal(str(cost)), entries
+    return back
+
+
 # A lot with no recorded inventory account
 
 
@@ -184,16 +213,15 @@ async def test_a_line_credited_in_full_cannot_ship(client, session, auth):
 # Customer returns
 
 
-async def test_goods_the_invoice_never_shipped_cannot_come_back(client, session, auth):
+async def test_goods_the_invoice_never_shipped_come_back_as_a_stock_gain(client, session, auth):
+    """The invoice never shipped the lot, so no sale's cost comes back: the unit is received
+    as the lot's product at the lot's unit cost (30 over 3), a stock gain, and the lot itself
+    is untouched."""
     sku = f"REN-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 3, 30.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
     cn = await _cn(client, auth, inv, [{"sku": sku, "lot": lot, "qty": 1}])
-    r = await _return(client, auth, cn, sku, 1, lot)
-    assert r.status_code == 422, r.text
-    await session.rollback()
-    detail = str(r.json()["detail"])
-    assert "Shipped on the invoice: 0" in detail and "Already back: 0" in detail and "Revert to Draft" in detail, detail
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, lot), 10.0, sku)
     assert float((await _state(session, auth, lot))["quantity"]) == 3.0
     await assert_settled(client, session, auth)
 
@@ -222,11 +250,9 @@ async def test_a_return_comes_back_at_what_shipped_and_no_more_than_shipped(clie
     r = await _return(client, auth, cn, sku, 1)
     assert r.status_code == 200, r.text
     assert r.json()["received_items"][0]["cost_total"] == 10.0, r.text
-    r = await _return(client, auth, cn, sku, 1)
-    assert r.status_code == 422, r.text
-    await session.rollback()
-    detail = str(r.json()["detail"])
-    assert "Shipped on the invoice: 2" in detail and "Already back: 2" in detail, detail
+    # A third unit: the invoice shipped two, so it comes in with no sale to take back, at
+    # the unit cost of the lot the invoice shipped (20 over 2).
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 10.0, sku)
     await assert_settled(client, session, auth)
 
 
@@ -252,11 +278,9 @@ async def test_a_return_on_no_invoice_comes_back_lot_by_lot_and_no_more_than_sol
         LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id.in_([b["item_id"] for b in back]),
         LedgerEntry.event_type == "item.created"))).scalars().all()
     assert sorted((m.metadata_ or {}).get(VALUED_FROM_KEY) for m in made) == sorted(sold), [m.metadata_ for m in made]
-    r = await _return(client, auth, cn, sku, 1)
-    assert r.status_code == 422, r.text
-    await session.rollback()
-    detail = str(r.json()["detail"])
-    assert "Sold: 2" in detail and "Already back: 2" in detail and "Revert to Draft" in detail, detail
+    # A third unit: both sold lots are back, so it comes in with no sale to take back, at the
+    # unit cost of the SKU's most recent sold lot.
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), {10.0, 30.0}, sku)
     await assert_settled(client, session, auth)
 
 
@@ -284,18 +308,16 @@ def _names_the_button(key: str, params: dict) -> None:
 
 async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, session, auth):
     """What of a lot is back is one fact, whichever credit note took it: a unit returned on
-    a note raised on no invoice cannot come back again on a note raised on the invoice that
-    shipped it, nor the other way round, and each refusal gives the numbers."""
+    a note raised on no invoice is not taken back again on a note raised on the invoice that
+    shipped it, nor the other way round: the second unit comes in with no sale to take back."""
     sku = f"RTW-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 30.0)
     inv = await _invoice(client, auth, [(lot, sku, 1)])
     await _ship(client, auth, inv, lot)
     r = await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1)
     assert r.status_code == 200, r.text
-    params = await _refused(session, await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1),
-                            "documents.err_sku_quantity_cannot_come_back_credit")
-    assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
-    _names_the_button("documents.err_sku_quantity_cannot_come_back_credit", params)
+    await _no_sale(session, auth, await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1),
+                   30.0, sku)
 
     sku = f"RTW-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 1, 30.0)
@@ -303,10 +325,8 @@ async def test_a_unit_back_on_either_note_cannot_come_back_on_the_other(client, 
     await _ship(client, auth, inv, lot)
     r = await _return(client, auth, await _cn(client, auth, inv, [{"sku": sku, "qty": 1}]), sku, 1)
     assert r.status_code == 200, r.text
-    params = await _refused(session, await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1),
-                            "documents.err_return_over_sold")
-    assert (params["went"], params["value"], params["max"]) == ("1", "1", "0"), params
-    _names_the_button("documents.err_return_over_sold", params)
+    await _no_sale(session, auth, await _return(client, auth, await _cn(client, auth, None, [{"sku": sku, "qty": 1}]), sku, 1),
+                   30.0, sku)
     await assert_settled(client, session, auth)
 
 
@@ -325,8 +345,7 @@ async def test_the_invoices_note_takes_the_lot_a_note_on_no_invoice_left(client,
     r = await _return(client, auth, cn, sku, 1)
     assert r.status_code == 200, r.text
     assert sorted([first, r.json()["received_items"][0]["cost_total"]]) == [10.0, 30.0], r.text
-    params = await _refused(session, await _return(client, auth, cn, sku, 1), "documents.err_sku_quantity_cannot_come_back_credit")
-    assert (params["went"], params["value"], params["max"]) == ("2", "2", "0"), params
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), {10.0, 30.0}, sku)
     await assert_settled(client, session, auth)
 
 
@@ -363,7 +382,7 @@ async def _as_the_release_wrote(session, auth, lots: list[str], valued_from: str
 async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(client, session, auth):
     """10 units shipped at 150.3; v2.10.0 took 3 back at 45.09 (a unit cost_price, no
     cost_total). The head takes the other 7 back at the 105.21 the sale has left to relieve,
-    so 150.3 comes back in all, and an 11th unit is refused."""
+    so 150.3 comes back in all, and an 11th unit takes no cost of sales back."""
     sku = f"RMV-{uuid.uuid4().hex[:4]}"
     lot = await _lot(client, auth, sku, 10, 150.3)
     inv = await _invoice(client, auth, [(lot, sku, 10)])
@@ -375,16 +394,16 @@ async def test_a_return_a_release_began_puts_back_only_what_the_sale_relieved(cl
     r = await _return(client, auth, cn, sku, 7)
     assert r.status_code == 200, r.text
     assert r.json()["total_cogs_reversed"] == "105.21", r.text
-    params = await _refused(session, await _return(client, auth, cn, sku, 1), "documents.err_sku_quantity_cannot_come_back_credit")
-    assert params["max"] == "0", params
+    await _no_sale(session, auth, await _return(client, auth, cn, sku, 1), 15.03, sku)
 
 
 async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back(client, session, auth):
     """A release valued a whole return of 2 from one of 3 sold lots, at that lot's unit cost of
     10 (cost_price, no cost_total). That lot reads both units back at the 20 they came back at,
     and the unit past what it sold counts against the most recent other sold lot alone, at its
-    share of what its sale relieved: neither takes another unit back, named or on its invoice,
-    and the oldest lot still has its unit to take back."""
+    share of what its sale relieved: neither takes another unit's cost of sales back, named or on
+    its invoice (the unit comes in as that lot's product with no sale to take back), and the
+    oldest lot still has its unit to take back."""
     from celerp.services.fulfill import returned_from
     sku = f"RLG-{uuid.uuid4().hex[:4]}"
     lots, invoices = [], []
@@ -399,10 +418,11 @@ async def test_a_return_a_release_valued_from_one_lot_lets_no_lot_take_more_back
     back = await returned_from(session, uuid.UUID(str(auth["company_id"])), lots)
     assert back == {lots[2]: (Decimal(1), Decimal(20)), lots[1]: (Decimal(1), Decimal(30))}, back
     for lot, invoice in zip(lots[1:], invoices[1:]):
-        for note, key in ((None, "documents.err_return_over_sold"), (invoice, "documents.err_sku_quantity_cannot_come_back_credit")):
+        for note in (None, invoice):
             r = await _return(client, auth, await _cn(client, auth, note, [{"sku": sku, "qty": 1}]), sku, 1, lot)
-            params = await _refused(session, r, key)
-            assert params["max"] == "0", params
+            await _no_sale(session, auth, r, (await _state(session, auth, lot))["cost_total"], sku)
+    session.expire_all()
+    assert await returned_from(session, uuid.UUID(str(auth["company_id"])), lots) == back
 
 
 

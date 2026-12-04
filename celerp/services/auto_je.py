@@ -3517,6 +3517,22 @@ async def lots_by_account(session, company_id, amounts: Mapping) -> dict[str, _D
     return out
 
 
+async def stock_gain_lines(session, company_id, by_account: Mapping, *, gain: bool = True) -> list[dict]:
+    """Goods that come into stock with no cost of sales to take back (units a count finds,
+    goods a customer returns that no sale sent out): each inventory account's amount onto
+    it and off stock gains, or with ``gain`` False back again."""
+    currency = await company_currency(session, company_id)
+    gained = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
+    total = money_total(gained.values())
+    if total <= 0:
+        return []
+    settings = await current_settings(session, company_id)
+    side = (lambda a: {"debit": a}) if gain else (lambda a: {"credit": a})
+    other = (lambda a: {"credit": a}) if gain else (lambda a: {"debit": a})
+    return [*(_lot_line(settings, code, **side(a)) for code, a in gained.items() if a),
+            _line(await resolve(session, company_id, R.STOCK_GAIN), R.STOCK_GAIN, **other(total))]
+
+
 async def stock_relief_lines(session, company_id, by_account: dict[str, float]) -> list[dict]:
     """The inventory credits that take goods off the books, each on the account the
     goods are valued in."""
@@ -5306,16 +5322,21 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
     )
 
 
-async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec], je_suffix: str,
-                                     received_at: str) -> None:
+async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec],
+                                     found_costs: dict[str, _Dec], je_suffix: str, received_at: str) -> None:
     """Reversing COGS JE when goods are returned via credit note: Debit Inventory / Credit COGS.
 
     lot_costs is each returned lot's cost, put back on the inventory account that lot is valued in.
+    found_costs is each returned lot no sale sent out at the value it came in at: Debit
+    Inventory / Credit stock gains (stock_gain_lines), as units a count finds.
 
     je_suffix names the receive-return call, so each return received on the credit note has its own entry.
     received_at is when the return recorded the goods received; the entry is dated its business day.
     """
-    if money_total(lot_costs.values()) <= 0:
+    entries = [*await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
+                                    expense=False),
+               *await stock_gain_lines(session, company_id, await lots_by_account(session, company_id, found_costs))]
+    if not entries:
         return
     await _emit_auto_posted_je(
         session,
@@ -5326,8 +5347,7 @@ async def create_for_return_received(session, *, company_id, user_id, cn_id: str
         idem_posted=je_idempotency_key(cn_id, f"return:{je_suffix}", "p"),
         memo=f"Auto JE for {cn_id} return received (COGS reversal)",
         ts=await entry_day(session, company_id, received_at),
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
-                                    expense=False),
+        entries=entries,
         metadata_={"trigger": "doc.return_received", "cn_id": cn_id},
     )
 
@@ -5363,16 +5383,20 @@ async def create_for_consigned_return_bought(
     )
 
 
-async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec], unique_suffix: str,
-                                   undone_at: str) -> None:
+async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec],
+                                   found_costs: dict[str, _Dec], unique_suffix: str, undone_at: str) -> None:
     """Reverse the COGS reversal JE when a receive-return is undone: Debit COGS / Credit Inventory.
 
-    lot_costs is each returned lot's cost, taken off the inventory account that lot is valued in.
+    lot_costs is each returned lot's cost, taken off the inventory account that lot is valued in;
+    found_costs, the lots no sale sent out, go back off inventory onto stock gains.
 
     unique_suffix must be unique per call (e.g. a UUID) so repeated undo attempts each get their own JE.
     undone_at is when the undo was recorded; the entry is dated its business day.
     """
-    if money_total(lot_costs.values()) <= 0:
+    entries = [*await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
+               *await stock_gain_lines(session, company_id, await lots_by_account(session, company_id, found_costs),
+                                       gain=False)]
+    if not entries:
         return
     await _emit_auto_posted_je(
         session,
@@ -5383,7 +5407,7 @@ async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, 
         idem_posted=je_idempotency_key(cn_id, f"return.undo.{unique_suffix}", "p"),
         memo=f"Auto JE for {cn_id} return undone (COGS re-reversal)",
         ts=await entry_day(session, company_id, undone_at),
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
+        entries=entries,
         metadata_={"trigger": "doc.return_undone", "cn_id": cn_id},
     )
 
@@ -5573,18 +5597,13 @@ async def create_for_audit_adjustment(
     shrink_d, over_d = money_total(lost.values()), money_total(gained.values())
     if not (shrink_d > 0 or over_d > 0):
         return
-    acc = await resolve_many(session, company_id, [
-        *([R.STOCK_SHRINKAGE] if shrink_d > 0 else []), *([R.STOCK_GAIN] if over_d > 0 else [])])
-    settings = await current_settings(session, company_id)
     entries: list[dict] = []
     if shrink_d > 0:
-        entries.append(_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=shrink_d))
+        settings = await current_settings(session, company_id)
+        entries.append(_line(await resolve(session, company_id, R.STOCK_SHRINKAGE), R.STOCK_SHRINKAGE, debit=shrink_d))
         entries += [_lot_line(settings, code, credit=a)
                     for code, a in lost.items() if a]
-    if over_d > 0:
-        entries += [_lot_line(settings, code, debit=a)
-                    for code, a in gained.items() if a]
-        entries.append(_line(acc[R.STOCK_GAIN], R.STOCK_GAIN, credit=over_d))
+    entries += await stock_gain_lines(session, company_id, gained)
     await create_for_line_adjustment(
         session, company_id=company_id, user_id=user_id, list_id=list_id,
         kind="audit", entries=entries, cycle=cycle, recorded=recorded,

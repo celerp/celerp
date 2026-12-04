@@ -1158,8 +1158,8 @@ async def test_doc_return_received_projection(client, session):
 
 @pytest.mark.asyncio
 async def test_receive_return_no_sold_inventory(client, session):
-    """receive-return refuses goods its invoice never shipped: a credit note against an
-    invoice whose goods never left stock has nothing to take back, and says so in numbers."""
+    """Goods an invoice never shipped, of a product with no stock record, have no sale to take
+    back and no cost to come in at: receive-return asks what each unit is worth, by name."""
     token = await _register(client)
     h = _h(token)
 
@@ -1185,7 +1185,8 @@ async def test_receive_return_no_sold_inventory(client, session):
 
     r = await client.post(f"/docs/{cn_id}/receive-return", headers=h, json={"items": [{"sku": "W-NOSOLD", "quantity": 1}]})
     assert r.status_code == 422, r.text
-    assert "Shipped on the invoice: 0" in refusal_text(r.json()["detail"]), r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_return_value_needed", r.text
+    assert r.json()["detail"]["params"] == {"sku": "W-NOSOLD", "quantity": "1"}, r.text
 
 
 @pytest.mark.asyncio

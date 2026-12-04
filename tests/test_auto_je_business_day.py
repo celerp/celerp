@@ -52,7 +52,7 @@ async def _bill_without_a_date(session, client, auth, instant) -> str:
 async def _return_received(session, client, auth, instant) -> str:
     await auto_je.create_for_return_received(
         session, company_id=auth["company_id"], user_id=auth["user_id"], cn_id="doc:cn1",
-        lot_costs={auth["lot"]: 10.0}, je_suffix="r1", received_at=instant.isoformat(),
+        lot_costs={auth["lot"]: 10.0}, found_costs={}, je_suffix="r1", received_at=instant.isoformat(),
     )
     return "je:auto:doc:cn1:return:r1"
 
@@ -60,7 +60,7 @@ async def _return_received(session, client, auth, instant) -> str:
 async def _return_undone(session, client, auth, instant) -> str:
     await auto_je.create_for_return_undone(
         session, company_id=auth["company_id"], user_id=auth["user_id"], cn_id="doc:cn1",
-        lot_costs={auth["lot"]: 10.0}, unique_suffix="u1", undone_at=instant.isoformat(),
+        lot_costs={auth["lot"]: 10.0}, found_costs={}, unique_suffix="u1", undone_at=instant.isoformat(),
     )
     return "je:auto:doc:cn1:return:undo:u1"
 

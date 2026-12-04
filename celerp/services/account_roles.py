@@ -301,6 +301,11 @@ def sold_lot_account(state: dict) -> str:
 _LOT_PARENT_KEYS = ("split_from", "transformed_from", "returned_from")
 
 
+def lot_parent(state: dict) -> str | None:
+    """The lot ``state`` came from (split from, transformed from, or returned from), or None."""
+    return next((str(state[k]) for k in _LOT_PARENT_KEYS if state.get(k)), None)
+
+
 async def lineage(session: AsyncSession, company_id, roots) -> list[tuple[Projection, str | None, str | None]]:
     """Every lot that came from ``roots``, roots first and each lot after the one it came
     from: (lot, parent, link), where link names how it came from its parent (its parts
@@ -340,7 +345,7 @@ async def consignor_of(session: AsyncSession, company_id, lot_id: str, state: di
     None when that consignment cannot be found."""
     seen: set[str] = set()
     while not state.get(CONSIGNOR_FIELD):
-        parent = next((str(state[k]) for k in _LOT_PARENT_KEYS if state.get(k)), None)
+        parent = lot_parent(state)
         if parent is None or parent in seen:
             return await _received_on(session, company_id, lot_id)
         seen.add(parent)

@@ -13068,6 +13068,9 @@ class ReturnReceivedItem(BaseModel):
     # credit-note line may carry item_id; when present it is authoritative (else the
     # documented LIFO-by-sku tiebreak applies).
     item_id: str | None = None
+    # What each unit is worth, for units no sale sent out: used in place of the cost of
+    # the product's stock, and asked for when there is none.
+    unit_cost: FiniteFloat | None = None
 
 
 class ReceiveReturnPayload(BaseModel):
@@ -13076,12 +13079,13 @@ class ReceiveReturnPayload(BaseModel):
     idempotency_key: str | None = None
 
 
-def _returned_lot_origin(ref: dict, cost: Decimal) -> dict:
+def _returned_lot_origin(ref: dict, cost: Decimal, *, sold: bool = True) -> dict:
     """What a lot a customer returned keeps of the sold lot it came back from: the sold lot
     itself (``returned_from``, so the goods trace back to the receipt that brought them in),
     and the inventory account its value goes back to, or for consigned goods the consignment
-    (still the consignor's, on the payable the sale was costed against)."""
-    came_from = {"returned_from": ref["id"]} if ref.get("id") else {}
+    (still the consignor's, on the payable the sale was costed against). Goods no sale sent
+    out (``sold`` False) keep the lot's account and owner but do not come from it."""
+    came_from = {"returned_from": ref["id"]} if ref.get("id") and sold else {}
     if not is_consigned(ref):
         return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
                                 if cost > 0 else {})}
@@ -13104,43 +13108,67 @@ def _returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, 
     return to_decimal(lot.get("cost_price")) * to_decimal(quantity)
 
 
-def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back,
-                    ) -> tuple[list[tuple[ReturnReceivedItem, dict, Decimal]], dict | None]:
+def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back, stock: dict[str, dict],
+                    ) -> list[tuple[ReturnReceivedItem, dict, Decimal, bool]]:
     """Split a customer return over the sold ``lots`` it may come back from ({lot id: flat
-    lot}): the lot the item names when it is one of them, else the lots of its SKU, most
-    recent first. Each takes at most what it went out with less what is back already
-    (``back``: fulfill.returned_from over ``lots``, on any credit note). Returns the parts,
-    and for the first item beyond that its numbers (no parts then), which the caller
-    refuses under its own key. Quantities are exact (Decimal), so
-    the parts' share of the lot's cost (_returned_cost) telescopes to the whole."""
+    lot}): the lot the item names when it is one of them, or the ones made from it (a lot
+    split before it shipped), else the lots of its SKU, most recent first. Each takes at most
+    what it went out with less what is back already (``back``: fulfill.returned_from over
+    ``lots``, on any credit note). Quantities are exact (Decimal), so the parts' share of the
+    lot's cost (_returned_cost) telescopes to the whole.
+
+    Units past that came back with no sale to take back: they make one more part, not sold
+    (the last element False), as the product of the lot the item names, else of the SKU's
+    most recent lot it may come back from, else its most recent lot in ``stock`` (every
+    lot), else of no lot ({}). A lot id that is no lot,
+    or a lot of another SKU, is refused by name: the goods are never taken as another product."""
+    from celerp.services.account_roles import lot_parent
+
     sent = {lot: to_decimal(flat.get("quantity") or 0) for lot, flat in lots.items()}
     left = {lot: units - back.get(lot, (Decimal(0), Decimal(0)))[0] for lot, units in sent.items()}
 
-    def of_sku(sku: str) -> list[str]:
-        sku = (sku or "").strip()
-        return sorted((lot for lot, flat in lots.items() if str(flat.get("sku") or "").strip() == sku),
-                      key=lambda lot: (lots[lot].get("created_at") or "", lot), reverse=True)
+    def sku_of(flat: dict) -> str:
+        return str(flat.get("sku") or "").strip()
 
-    def take_units(candidates: list[str], qty) -> list[tuple[str, Decimal]]:
-        out, qty = [], to_decimal(qty)
+    def of_sku(pool: dict[str, dict], sku: str) -> list[str]:
+        return sorted((lot for lot, flat in pool.items() if sku_of(flat) == sku),
+                      key=lambda lot: (pool[lot].get("created_at") or "", lot), reverse=True)
+
+    def made_from(lot: str | None, named: str) -> bool:
+        seen: set[str] = set()
+        while lot and lot not in seen:
+            if lot == named:
+                return True
+            seen.add(lot)
+            lot = lot_parent(stock.get(lot) or {})
+        return False
+
+    parts: list[tuple[ReturnReceivedItem, dict, Decimal, bool]] = []
+    for it in items:
+        sku = (it.sku or "").strip()
+        if it.item_id:
+            named = stock.get(it.item_id)
+            if named is None:
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "documents.err_return_lot_unknown", sku=it.sku, lot=it.item_id))
+            if sku_of(named) != sku:
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "documents.err_return_lot_other_product", sku=it.sku, lot=it.item_id, lot_sku=sku_of(named)))
+            candidates = [lot for lot in of_sku(lots, sku) if made_from(lot, it.item_id)]
+            product = named
+        else:
+            candidates = of_sku(lots, sku)
+            product = next((pool[lot] for pool in (lots, stock) for lot in of_sku(pool, sku)), {})
+        qty = to_decimal(it.quantity)
         for lot in candidates:
             got = min(qty, left[lot])
             if got > 0:
-                out.append((lot, got))
+                parts.append((it, lots[lot], got, True))
                 left[lot] -= got
                 qty -= got
-        return out
-
-    parts: list[tuple[ReturnReceivedItem, dict, Decimal]] = []
-    for it in items:
-        candidates = [it.item_id] if it.item_id in left else of_sku(it.sku)
-        room_qty = sum((left[lot] for lot in candidates), Decimal(0))
-        if to_decimal(it.quantity) > room_qty:
-            went_qty = sum((sent[lot] for lot in candidates), Decimal(0))
-            return [], {"sku": it.sku, "quantity": plain_number(it.quantity), "went": plain_number(went_qty),
-                        "value": plain_number(went_qty - room_qty), "max": plain_number(max(room_qty, Decimal(0)))}
-        parts += [(it, lots[lot], got) for lot, got in take_units(candidates, it.quantity)]
-    return parts, None
+        if qty > 0:
+            parts.append((it, product, qty, False))
+    return parts
 
 
 @router.post("/{entity_id}/receive-return", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Receive goods a customer returned on a credit memo back into stock.")
@@ -13230,28 +13258,17 @@ async def receive_return(
 
     from celerp.services.fulfill import returned_from
 
-    # Each part of the return: the item, the sold lot it comes back from, and how many. What
-    # of each lot is back already (units, cost) is read from the books over every credit
-    # note, whichever invoice it names or none, so the two kinds of note cannot disagree.
+    # Each part of the return: the item, the lot it comes back as, how many, and whether a
+    # sale sent them out. What of each lot is back already (units, cost) is read from the
+    # books over every credit note, whichever invoice it names or none, so the two kinds of
+    # note cannot disagree. Goods an invoice did not ship, or no sale sent out, still come
+    # back: as stock with no sale to take back (_returned_parts).
     if invoice_found:
-        shipped = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, original_doc_id)}
-        back = await returned_from(session, company_id, sorted(shipped))
-        parts, over = _returned_parts(payload.items, shipped, back)
-        if over:
-            raise HTTPException(status_code=422, detail=t("documents.err_sku_quantity_cannot_come_back_credit", **over,
-                                                             button=t("doc.revert_to_draft")))
+        pool = {r.entity_id: item_by_id[r.entity_id] for r in item_rows if sent_out_by(r.state or {}, original_doc_id)}
     else:
-        # No invoice to read what shipped from: the goods come back from the sold lots, and
-        # an item with no sold lot to come back from has no known origin.
-        sold_skus = {str(flat.get("sku") or "").strip() for flat in sold.values()}
-        for it in payload.items:
-            if it.item_id not in sold and (it.sku or "").strip() not in sold_skus:
-                raise HTTPException(status_code=422, detail=t("documents.err_return_origin_unknown", sku=it.sku))
-        back = await returned_from(session, company_id, sorted(sold))
-        parts, over = _returned_parts(payload.items, sold, back)
-        if over:
-            raise HTTPException(status_code=422, detail=t("documents.err_return_over_sold", **over,
-                                                             button=t("doc.revert_to_draft")))
+        pool = sold
+    back = await returned_from(session, company_id, sorted(pool))
+    parts = _returned_parts(payload.items, pool, back, item_by_id)
 
     # --- Allocate a fresh barcode per returned parcel ---
     # A returned item is a NEW physical lot and must never inherit the sold lot's or
@@ -13273,8 +13290,12 @@ async def receive_return(
         "location_id", "location_name", "source_doc_id",
     })
 
-    for _ridx, (it, ref, quantity) in enumerate(parts):
-        li_fallback = original_line_map.get(it.sku, {})
+    # Goods no sale sent out come in at the cost of the product's stock, as units a count
+    # finds do, or at the value the user gave; their value is a stock gain, not cost of sales.
+    found_costs: dict[str, Decimal] = {}
+    cn_line_map = {li["sku"]: li for li in reversed(state.get("line_items") or []) if li.get("sku")}
+    for _ridx, (it, ref, quantity, was_sold) in enumerate(parts):
+        li_fallback = original_line_map.get(it.sku) or cn_line_map.get(it.sku) or {}
 
         # Collect any extra dynamic price keys from ref (e.g. wholesale_price, retail_price, vip_price, ...)
         extra_prices = {k: v for k, v in ref.items() if k not in _CORE_KEYS and k.endswith("_price") and k not in (
@@ -13296,9 +13317,24 @@ async def receive_return(
                 detail=t("documents.err_return_origin_unknown", sku=it.sku),
             )
 
-        before = back.get(ref.get("id"), (Decimal(0), Decimal(0)))
-        cost = _returned_cost(ref, before, quantity, currency)
-        back[ref.get("id")] = (before[0] + quantity, before[1] + to_decimal(round_basis(cost)))
+        if was_sold:
+            before = back.get(ref.get("id"), (Decimal(0), Decimal(0)))
+            cost = _returned_cost(ref, before, quantity, currency)
+            back[ref.get("id")] = (before[0] + quantity, before[1] + to_decimal(round_basis(cost)))
+        elif it.unit_cost is not None:
+            if (bad := negative_cost_error(it.sku, it.unit_cost)) is not None:
+                raise HTTPException(status_code=422, detail=bad)
+            cost = to_decimal(it.unit_cost) * quantity
+        elif ref and goods_cost_known(ref):
+            cost = auto_je.lot_unit_cost(ref) * quantity
+        else:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_return_value_needed", sku=it.sku, quantity=plain_number(quantity)))
+        if ref:
+            origin = _returned_lot_origin(ref, cost, sold=was_sold)
+        else:
+            origin = {LOT_ACCOUNT_FIELD: account} if cost > 0 and (account := await new_lot_account(
+                session, company_id, AccountRole.INVENTORY_PURCHASED)) else {}
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
@@ -13306,7 +13342,7 @@ async def receive_return(
             "sell_by": resolved_sell_by,
             "cost_total": round_basis(cost),
             # Goods come back as costed as they shipped: unknown when the sold lot's was.
-            **({GOODS_COST_UNKNOWN: True} if not goods_cost_known(ref) else {}),
+            **({GOODS_COST_UNKNOWN: True} if was_sold and not goods_cost_known(ref) else {}),
             "unit_price": to_float(ref.get("unit_price") or ref.get("sell_price") or li_fallback.get("unit_price") or 0),
             "wholesale_price": to_float(ref.get("wholesale_price") or li_fallback.get("wholesale_price") or 0) or None,
             "retail_price": to_float(ref.get("retail_price") or li_fallback.get("retail_price") or 0) or None,
@@ -13318,7 +13354,7 @@ async def receive_return(
             "description": ref.get("description") or li_fallback.get("description") or "",
             # Returned goods go back onto the account the sold lot was valued in, and
             # consigned goods go back on consignment, owed to no one again.
-            **(_returned_lot_origin(ref, cost) if ref else {}),
+            **origin,
             "category": ref.get("category") or li_fallback.get("category") or "",
             "attributes": ref.get("attributes") or li_fallback.get("attributes") or {},
             **extra_prices,
@@ -13350,9 +13386,12 @@ async def receive_return(
             source="return",
             idempotency_key=_step_key(key, "line", _ridx),
             metadata_={"source_return_cn": entity_id,
-                       **({VALUED_FROM_KEY: ref["id"]} if ref.get("id") else {})},
+                       **({VALUED_FROM_KEY: ref["id"]} if was_sold and ref.get("id") else {})},
         )
-        lot_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
+        if was_sold:
+            lot_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
+        elif not is_consigned(item_data):
+            found_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
         received_items.append({
             "item_id": item_id,
             "sku": it.sku,
@@ -13360,6 +13399,7 @@ async def receive_return(
             "quantity": to_float(quantity),
             "cost_total": item_data["cost_total"],
             "received_at": now,
+            **({} if was_sold else {"no_sale": True}),
         })
 
     result = {"received_items": received_items, "total_cogs_reversed": money_text(
@@ -13389,6 +13429,7 @@ async def receive_return(
         user_id=user.id,
         cn_id=entity_id,
         lot_costs=lot_costs,
+        found_costs=found_costs,
         je_suffix=key,
         received_at=now,
     )
@@ -13478,8 +13519,11 @@ async def undo_receive_return(
     item_rows = {eid: r.state for eid, r in (await lock_projections(session, company_id, item_ids)).items()}
     # Each lot leaves the books at what it carries now, which is what it was returned at
     # unless its cost changed since (consigned goods bought on a vendor bill).
-    lot_costs = {iid: auto_je.lot_cost_of_sale(item_rows[iid]) for iid in item_ids if iid in item_rows}
-    total_cogs = money_total(lot_costs.values())
+    # Goods no sale sent out came in as a stock gain and go back off it.
+    no_sale = {r["item_id"] for r in received_items if r.get("no_sale")}
+    costs = {iid: auto_je.lot_cost_of_sale(item_rows[iid]) for iid in item_ids if iid in item_rows}
+    lot_costs = {iid: c for iid, c in costs.items() if iid not in no_sale}
+    found_costs = {iid: c for iid, c in costs.items() if iid in no_sale and not is_consigned(item_rows[iid])}
     if item_ids:
         came_in = {r["item_id"]: float(r.get("quantity") or 0) for r in received_items if r.get("item_id")}
         blocked = [why for iid in item_ids
@@ -13522,16 +13566,16 @@ async def undo_receive_return(
     )
 
     # Reverse the COGS JE (unique key per undo prevents idempotency collision if attempted twice)
-    if total_cogs > 0:
-        await auto_je.create_for_return_undone(
-            session,
-            company_id=company_id,
-            user_id=user.id,
-            cn_id=entity_id,
-            lot_costs=lot_costs,
-            unique_suffix=undo_suffix,
-            undone_at=now,
-        )
+    await auto_je.create_for_return_undone(
+        session,
+        company_id=company_id,
+        user_id=user.id,
+        cn_id=entity_id,
+        lot_costs=lot_costs,
+        found_costs=found_costs,
+        unique_suffix=undo_suffix,
+        undone_at=now,
+    )
 
     await session.commit()
     return {"undone": True, "item_ids": item_ids}
