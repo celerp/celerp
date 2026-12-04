@@ -820,6 +820,25 @@ async def test_issue_fault_injection(client, session, zz_modules, data_dir, monk
     assert {o.operation_id for o in await _ops(session, tail)} == {op}
 
 
+async def test_one_failing_operation_never_stops_the_run(client, session, zz_modules, data_dir, monkeypatch, _authority):
+    """An operation whose attempt fails is left as it was and the run still sends the others."""
+    from celerp.compliance import scheduler
+    auth, g, loc = await _setup(client, session)
+    broken = await _issue(client, auth, await _draft(client, auth, loc))
+    fine = await _issue(client, auth, await _draft(client, auth, loc))
+    before = await _op_state(session, broken)
+    attempt = scheduler._attempt
+
+    async def _broken_first(operation_id, now):
+        if operation_id == broken:
+            raise RuntimeError("transport fault")
+        return await attempt(operation_id, now)
+
+    monkeypatch.setattr(scheduler, "_attempt", _broken_first)
+    assert await _run() == 1
+    assert await _op_state(session, broken) == before and await _op_state(session, fine) == "accepted"
+
+
 async def _stock_item(client, auth, loc: str) -> str:
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"GV-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece",
