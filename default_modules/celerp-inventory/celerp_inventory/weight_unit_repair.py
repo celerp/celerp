@@ -77,16 +77,22 @@ def _stale_fields(state: dict, unit_map: dict) -> dict:
 
 
 async def repair_weight_units(session: AsyncSession) -> dict:
-    """Store the shown weight and unit on every weight-sold item that holds others. Caller commits."""
+    """Store the shown weight and unit on every weight-sold item that holds others. Caller commits.
+    Every company's lock is taken first, in rank order (company_lock.lock_company), so no
+    company lock is ever waited on while another company's item rows are held."""
     from celerp.migrations._data_reconcile import get_meta, set_meta
     from celerp.models.company import Company
+    from celerp.services.company_lock import lock_company
 
     conn = await session.connection()
     if await conn.run_sync(lambda c: get_meta(c, WEIGHT_UNIT_REPAIR_KEY)):
         return {"repaired": 0, "left": 0, "staged": 0}
 
     repaired = left = staged = 0
-    for company in (await session.execute(select(Company).order_by(Company.id))).scalars().all():
+    companies = (await session.execute(select(Company).order_by(Company.id))).scalars().all()
+    if companies:
+        await lock_company(session, *(company.id for company in companies))
+    for company in companies:
         result = await _repair_company(session, company)
         if result is None:
             staged += 1

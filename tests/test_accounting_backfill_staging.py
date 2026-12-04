@@ -590,3 +590,35 @@ async def test_backfilling_several_companies_takes_their_locks_in_one_order(real
     assert set(ids) <= await _backfill(real_engine)
     found = [v for v in recorder.take_violations() if {v["cls"], v["held"]} & {"row:companies", "row:accounts"}]
     assert found == [], [sys.modules["lock_rank"].violation_key(v) + " at " + v["site"] for v in found]
+
+
+async def test_the_weight_repair_takes_every_company_lock_before_any_item(real_engine):
+    """The startup weight repair corrects every company in one transaction. Correcting one
+    company's items (its item rows locked) and then taking the next company's lock holds a
+    company's rows while it waits on another company; every company's lock is taken first,
+    in rank order, so the lock checker sees no such order."""
+    import sys
+
+    from celerp.models.company import Company
+    from celerp_inventory.weight_unit_repair import weight_unit_repair_hook
+
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    async with maker(real_engine)() as s:
+        await _owner(s)
+        for n, company_id in enumerate(ids):
+            s.add(Company(id=company_id, name=f"Gems {n}", slug=f"gems-{n}-{uuid.uuid4().hex[:6]}",
+                          settings={}, is_active=True))
+        await s.commit()
+        for company_id in ids:
+            await _carat_item_with_a_stale_weight(s, company_id)
+        await s.commit()
+    recorder = sys.modules["lock_rank"].RECORDER
+    recorder.take_violations()
+    async with maker(real_engine)() as s:
+        await weight_unit_repair_hook(session=s)
+        await s.commit()
+    found = [v for v in recorder.take_violations() if {v["cls"], v["held"]} & {"row:companies", "row:projections"}]
+    assert found == [], [sys.modules["lock_rank"].violation_key(v) + " at " + v["site"] for v in found]
+    async with maker(real_engine)() as s:
+        for company_id in ids:
+            assert await _carat_items_store_carats(s, company_id)
