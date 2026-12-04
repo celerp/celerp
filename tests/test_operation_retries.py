@@ -375,7 +375,8 @@ async def test_a_returned_sale_taken_back_twice_at_once_is_taken_back_once(_db_e
             s, company_id=company_id, entity_id=item, entity_type="item", event_type="item.created",
             data={"sku": "RET-RACE", "name": "Widget", "quantity": 1, "cost_total": 40.0,
                   "sell_by": "piece", "status": "available", "inventory_account_code": "1130-P"},
-            actor_id=None, location_id=None, source="test", idempotency_key=str(uuid.uuid4()), metadata_={},
+            actor_id=None, location_id=None, source="test", idempotency_key=str(uuid.uuid4()),
+            metadata_={"source_return_cn": cn},  # the memo's receipt made the lot, as a receipt records it
         )
         await emit_event(
             s, company_id=company_id, entity_id=cn, entity_type="doc", event_type="doc.created",

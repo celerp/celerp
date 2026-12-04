@@ -6046,6 +6046,7 @@
   "docs.revert_folded_production": "SKU '{sku}' ጭነቱን ይዞ እያለ ለምርት ሂደት {run} ክፍሎችን ሰጥቷል።",
   "docs.revert_folded_counted": "SKU '{sku}' ጭነቱን ይዞ እያለ ወደ ዜሮ ወርዶ እንደገና ጨምሯል።",
   "docs.undo_receipt_split": "SKU {sku} ይህ ሰነድ ከተቀበለው በኋላ ተከፋፍሏል፣ ስለዚህ መቀበሉ ሊቀለበስ አይችልም። ለአቅራቢ መመለስ ይጠቀሙ።",
+  "docs.undo_receipt_not_its_own": "እነዚህ ዕቃዎች በሌላ ሰነድ ላይ ተቀብለዋል፣ ስለዚህ መቀበሉ እዚህ ሊቀለበስ አይችልም። በተቀበላቸው ሰነድ ላይ ይቀልብሱት።",
   "docs.undo_receipt_cost_changed": "የSKU {sku} ወጪ ይህ ሰነድ ከተቀበለው በኋላ ተቀይሯል፣ ስለዚህ መቀበሉ ሊቀለበስ አይችልም። መጀመሪያ ወጪውን መልሰው ያስተካክሉ ወይም ለአቅራቢ መመለስ ይጠቀሙ።",
   "docs.undo_lot_missing": "ይህ ሰነድ ያስገባው አንድ ሎት ከእንግዲህ በክምችት ውስጥ የለም።",
   "docs.undo_lot_sold": "SKU {sku} ተሽጧል። መጀመሪያ ሽያጩን መልሱ።",

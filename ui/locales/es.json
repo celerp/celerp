@@ -6048,6 +6048,7 @@
   "docs.revert_folded_production": "El SKU '{sku}' entregó unidades a la orden de producción {run} mientras tenía el flete.",
   "docs.revert_folded_counted": "El SKU '{sku}' bajó a cero mientras tenía el flete y luego volvió a subir.",
   "docs.undo_receipt_split": "El SKU {sku} se dividió después de que este documento lo recibiera, así que la recepción no se puede deshacer. Use Devolver al proveedor.",
+  "docs.undo_receipt_not_its_own": "Estos productos se recibieron en otro documento, así que la recepción no se puede deshacer aquí. Deshágala en el documento que los recibió.",
   "docs.undo_receipt_cost_changed": "El costo del SKU {sku} cambió después de que este documento lo recibiera, así que la recepción no se puede deshacer. Restablezca primero el costo o use Devolver al proveedor.",
   "docs.undo_lot_missing": "Un lote que este documento ingresó ya no está en existencias.",
   "docs.undo_lot_sold": "El SKU {sku} se vendió. Primero deshaga la venta.",

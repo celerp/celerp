@@ -134,3 +134,66 @@ async def test_a_receipt_as_earlier_releases_recorded_it_still_undoes(client, se
     u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
     assert u.status_code == 200 and u.json()["item_ids"] == [second], u.text
     await assert_settled(client, session, auth)
+
+
+async def _forge(session, auth, doc_id: str, **fields) -> None:
+    """Write ``fields`` onto the document's stored state by an update event, as a path that
+    bypasses the edit check would."""
+    state = await _state(session, auth, doc_id)
+    await emit_event(session, company_id=auth["company_id"], entity_id=doc_id, entity_type="doc",
+                     event_type="doc.updated",
+                     data={"fields_changed": {k: {"old": state.get(k), "new": v} for k, v in fields.items()}},
+                     actor_id=auth["user_id"], location_id=None, source="api",
+                     idempotency_key=f"forge-{uuid.uuid4().hex}")
+    await session.commit()
+
+
+async def test_a_receipt_undo_never_touches_a_lot_its_receipts_did_not_bring_in(client, session, auth):
+    """A bill's stored receipts name an unrelated parcel and a top-up of an unrelated lot beside
+    the parcel its receipt made: undoing the receipt archives only its own parcel and leaves the
+    unrelated parcel and lot as they were."""
+    from test_receipt_accounting import _doc, _finalize, _receive
+
+    sku = f"URU-{uuid.uuid4().hex[:4]}"
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "Fresh", "quantity": 3, "unit_price": 4.0}])
+    await _finalize(client, auth, bill)
+    r = await _receive(client, auth, bill, {"po_line_index": 0, "sku": sku, "name": "Fresh", "quantity_received": 3})
+    assert r.status_code == 200, r.text
+    doc = await _state(session, auth, bill)
+    [own] = doc["received_item_ids"]
+    parcel = await _lot(client, auth, f"{sku}-P", 2, 20.0)
+    topped = await _lot(client, auth, f"{sku}-T", 5, 50.0)
+    unrelated = [*await _lot_entries(session, auth, parcel), *await _lot_entries(session, auth, topped)]
+    entry = doc["received_items"][0]
+    await _forge(session, auth, bill,
+                 received_item_ids=[own, parcel],
+                 received_items=[entry, {**entry, "sku": f"{sku}-P", "quantity_received": 2},
+                                 {**entry, "item_id": topped, "sku": f"{sku}-T", "quantity_received": 1,
+                                  "lot_quantity_added": 1.0, "lot_cost_added": 10.0}])
+
+    u = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    assert u.json()["item_ids"] == [own], u.text
+    assert (await _state(session, auth, own))["status"] == "archived"
+    assert (await _state(session, auth, parcel))["status"] == "available"
+    lot = await _state(session, auth, topped)
+    assert float(lot["quantity"]) == 5.0, lot
+    assert await _journals_naming(session, auth, unrelated) == []
+
+
+async def test_a_receipt_undo_on_goods_no_receipt_of_its_own_brought_in_is_refused(client, session, auth):
+    """A bill holding goods received on another document, with no receipt of its own (as a bill
+    bought from a consignment holds them): undoing its receipt is refused and the goods stay."""
+    from test_receipt_accounting import _doc, _finalize
+
+    sku = f"URN-{uuid.uuid4().hex[:4]}"
+    bill = await _doc(client, auth, "bill", [{"sku": sku, "name": "Bought", "quantity": 2, "unit_price": 4.0}])
+    await _finalize(client, auth, bill)
+    parcel = await _lot(client, auth, sku, 2, 8.0)
+    await _forge(session, auth, bill, received_item_ids=[parcel], received_items=[
+        {"po_line_index": 0, "sku": sku, "name": "Bought", "quantity_received": 2, "receive_as": "stock"}])
+
+    u = await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])
+    assert u.status_code == 409, u.text
+    assert "docs.undo_receipt_not_its_own" in u.text, u.text
+    assert (await _state(session, auth, parcel))["status"] == "available"

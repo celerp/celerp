@@ -6046,6 +6046,7 @@
   "docs.revert_folded_production": "SKU '{sku}' は送料を保持している間に製造指図 {run} へ数量を払い出しました。",
   "docs.revert_folded_counted": "SKU '{sku}' は送料を保持したままゼロになり、その後また増えました。",
   "docs.undo_receipt_split": "SKU {sku} はこの伝票で入荷した後に分割されたため、入荷を取り消せません。仕入先への返品を使ってください。",
+  "docs.undo_receipt_not_its_own": "この商品は別の伝票で入荷されたため、ここでは入荷を取り消せません。入荷した伝票で取り消してください。",
   "docs.undo_receipt_cost_changed": "SKU {sku} の原価はこの伝票で入荷した後に変更されたため、入荷を取り消せません。先に原価を元に戻すか、仕入先への返品を使ってください。",
   "docs.undo_lot_missing": "この伝票で入荷したロットは、すでに在庫にありません。",
   "docs.undo_lot_sold": "SKU {sku} は販売済みです。先に販売を取り消してください。",

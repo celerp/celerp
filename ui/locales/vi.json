@@ -6048,6 +6048,7 @@
   "docs.revert_folded_production": "SKU '{sku}' đã xuất đơn vị cho lệnh sản xuất {run} khi đang giữ cước vận chuyển.",
   "docs.revert_folded_counted": "SKU '{sku}' đã giảm về không khi đang giữ cước vận chuyển rồi tăng trở lại.",
   "docs.undo_receipt_split": "SKU {sku} đã được tách sau khi chứng từ này nhận hàng, nên không thể hoàn tác việc nhận hàng. Hãy dùng Trả hàng cho nhà cung cấp.",
+  "docs.undo_receipt_not_its_own": "Hàng này được nhận trên một chứng từ khác, nên không thể hoàn tác việc nhận hàng ở đây. Hãy hoàn tác trên chứng từ đã nhận hàng.",
   "docs.undo_receipt_cost_changed": "Giá vốn của SKU {sku} đã bị thay đổi sau khi chứng từ này nhận hàng, nên không thể hoàn tác việc nhận hàng. Hãy khôi phục lại giá vốn trước, hoặc dùng Trả hàng cho nhà cung cấp.",
   "docs.undo_lot_missing": "Một lô mà chứng từ này đã nhập không còn trong kho.",
   "docs.undo_lot_sold": "SKU {sku} đã được bán. Hãy hủy việc bán trước.",

@@ -13629,21 +13629,46 @@ async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: 
 _RECEIPT_MEASURES = {"weight": ("weight", "weight_unit"), "pieces": ("pieces",)}
 
 
+async def _last_receipt_undo(session: AsyncSession, company_id, entity_id: str) -> int:
+    """The ledger id of the document's last receipt undo, 0 when it has none."""
+    from celerp.models.ledger import LedgerEntry
+
+    return (await session.execute(
+        select(_func.max(LedgerEntry.id)).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.receive_undone")
+    )).scalar_one_or_none() or 0
+
+
 async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: str) -> int | None:
     """The ledger id of the first receipt on the document since its receipt was last undone,
     or None when it has none."""
     from celerp.models.ledger import LedgerEntry
 
-    last_undo = (await session.execute(
-        select(_func.max(LedgerEntry.id)).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
-            LedgerEntry.event_type == "doc.receive_undone")
-    )).scalar_one_or_none() or 0
+    last_undo = await _last_receipt_undo(session, company_id, entity_id)
     return (await session.execute(
         select(_func.min(LedgerEntry.id)).where(
             LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
             LedgerEntry.event_type == "doc.received", LedgerEntry.id > last_undo)
     )).scalar_one_or_none()
+
+
+async def _receipt_owned(session: AsyncSession, company_id, entity_id: str) -> tuple[set[str], set[str]] | None:
+    """What the document's standing receipts brought in, as their own events record it and
+    never as its stored fields list it: the parcels they created (ledger_sources.lots_created_by)
+    and the lots already on hand they added to. None when no receipt of its own stands."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services.ledger_sources import lots_created_by
+
+    last_undo = await _last_receipt_undo(session, company_id, entity_id)
+    receipts = (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+        LedgerEntry.event_type == "doc.received", LedgerEntry.id > last_undo))).scalars().all()
+    if not receipts:
+        return None
+    made = await lots_created_by(session, company_id, entity_id, "source_doc", after=last_undo)
+    return set(made), {x["item_id"] for data in receipts for x in (data or {}).get("received_items") or []
+                       if "lot_quantity_added" in x and x.get("item_id")}
 
 
 # What a removal of units and its own reversal share, read off the entry: a write-off and its
@@ -13842,11 +13867,20 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             "docs.undo_imported_receipt",
             "Goods on this bill were already in stock when it was imported, so its receipt "
             "cannot be reverted here. Correct those quantities with a stock adjustment."))
-    received_item_ids = state.get("received_item_ids") or []
-    added = _lot_additions(state)
+    # Only what the document's own receipts brought in goes back: a lot its stored receipts
+    # name that none of them made or added to is never touched.
+    owned = await _receipt_owned(session, company_id, entity_id)
+    if owned is None:
+        raise HTTPException(status_code=409, detail=refusal(
+            "docs.undo_receipt_not_its_own",
+            "These goods were received on another document, so the receipt cannot be undone here. "
+            "Undo it on the document that received them."))
+    made, topped_up_by_receipts = owned
+    received_item_ids = [i for i in state.get("received_item_ids") or [] if i in made]
+    added = {lot: v for lot, v in _lot_additions(state).items() if lot in topped_up_by_receipts}
     stock_lines = sum(1 for x in state.get("received_items") or []
                       if (x.get("receive_as") or "stock") == "stock" and "lot_quantity_added" not in x)
-    if stock_lines != len(received_item_ids):
+    if stock_lines != len(state.get("received_item_ids") or []):
         raise HTTPException(
             status_code=409,
             detail=t("documents.err_undo_receive_legacy"),
@@ -13989,7 +14023,8 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
         session, company_id=company_id, user_id=user.id, doc_id=entity_id, undo_key=undo_suffix,
         lots=[(lot_account(item_rows[x["item_id"]]), lines[x["po_line_index"]], to_float(x["lot_cost_added"] or 0))
               for x in state.get("received_items") or []
-              if "lot_quantity_added" in x and 0 <= x.get("po_line_index", -1) < len(lines)],
+              if "lot_quantity_added" in x and x.get("item_id") in added
+              and 0 <= x.get("po_line_index", -1) < len(lines)],
     )
 
     if commit:

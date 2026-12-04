@@ -6048,6 +6048,7 @@
   "docs.revert_folded_production": "O SKU '{sku}' entregou unidades à ordem de produção {run} enquanto tinha o frete.",
   "docs.revert_folded_counted": "O SKU '{sku}' desceu a zero enquanto tinha o frete e depois voltou a subir.",
   "docs.undo_receipt_split": "O SKU {sku} foi dividido depois de este documento o receber, por isso a receção não pode ser anulada. Use Devolver ao fornecedor.",
+  "docs.undo_receipt_not_its_own": "Estes artigos foram recebidos noutro documento, por isso a receção não pode ser anulada aqui. Anule-a no documento que os recebeu.",
   "docs.undo_receipt_cost_changed": "O custo do SKU {sku} foi alterado depois de este documento o receber, por isso a receção não pode ser anulada. Reponha primeiro o custo ou use Devolver ao fornecedor.",
   "docs.undo_lot_missing": "Um lote que este documento deu entrada já não está em stock.",
   "docs.undo_lot_sold": "O SKU {sku} foi vendido. Anule primeiro a venda.",
