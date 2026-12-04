@@ -1,0 +1,289 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Lifecycle oracle for one provider receipt: after EVERY step of a sequence (a receipt, a
+change of the provider's allocation, a person's allocation, a release, a refund piece, its
+reversal or undo, a company reset with its orphaned shares recorded in other companies, a
+fee, a dispute step, and the redelivery of any of them) four invariants hold:
+
+I1  the active postings of the receipt, in every company, plus what is still unmatched,
+    equal the amount received;
+I2  the refund the Stripe balance reconciler finds for a provider refund equals the active
+    net refund postings of that refund, every piece counted, reversed pieces not;
+I3  every follow-on (late posting, refund, release) lands on the receipt's current
+    allocation, however the payment arrived;
+I4  a provider fee or dispute has one posting owner across redeliveries.
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from migration_support import maker, real_client, real_engine  # noqa: F401
+from stripe_connector_support import (  # noqa: F401  (fixtures)
+    doc_of, invoice, stripe_company, stripe_relay, sync, turned_on,
+)
+from test_split_payment_import import (
+    PAID, _apply, _dispute, _refund, _reset, _second_company, _split, _two_open_invoices,
+)
+
+pytestmark = pytest.mark.asyncio
+
+FEE = {"version": 1, "currency": "usd", "transaction_id": "txn_split", "total_minor": 320,
+       "processor_minor": 320, "platform_minor": 0, "other_minor": 0}
+
+
+async def _postings(co) -> list[tuple[str, dict]]:
+    """Every active payment entry of pi_split on any document of any company: (company, entry)."""
+    from celerp.services.payments import allocation_of, receipt_of
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(text(
+            "SELECT company_id, state FROM projections WHERE entity_type = 'doc'"))).all()
+    return [(str(c), p) for c, state in rows for p in (state or {}).get("payments") or []
+            if p.get("status") != "deleted" and receipt_of(allocation_of(p) or "") == "pi_split"]
+
+
+async def _unmatched_minor(co) -> int:
+    async with maker(co.engine)() as s:
+        return int(await s.scalar(text(
+            "SELECT COALESCE(SUM(amount_minor), 0) FROM unmatched_payments "
+            "WHERE (reference = 'pi_split' OR reference LIKE 'pi_split:%') AND recorded_company IS NULL")))
+
+
+async def _reconciled_refund(co, refund_id: str) -> float:
+    """What the Stripe balance reconciler finds posted for the refund *refund_id*, in every
+    company: the total of the journal entries it resolves (stripe_payouts._source_entries)."""
+    from celerp.models.projections import Projection
+    from celerp_accounting.stripe_payouts import _source_entries
+    import uuid
+    total = 0.0
+    async with maker(co.engine)() as s:
+        companies = (await s.execute(text("SELECT id FROM companies"))).scalars().all()
+        for cid in companies:
+            for je_id in await _source_entries(s, uuid.UUID(str(cid)), {"type": "refund", "source": refund_id}) or []:
+                je = await s.get(Projection, {"company_id": cid, "entity_id": je_id})
+                total += sum(float(line.get("debit") or 0) for line in ((je.state or {}) if je else {}).get("entries") or [])
+    return round(total, 2)
+
+
+async def _owners(co, pattern: str) -> set[str]:
+    async with maker(co.engine)() as s:
+        return {str(c) for c in (await s.execute(text(
+            "SELECT company_id FROM projections WHERE entity_id LIKE :e AND (state->>'status') = 'posted'"),
+            {"e": pattern})).scalars()}
+
+
+async def _count(co, pattern: str) -> int:
+    async with maker(co.engine)() as s:
+        return int(await s.scalar(text(
+            "SELECT COUNT(*) FROM projections WHERE entity_id LIKE :e AND (state->>'status') = 'posted'"),
+            {"e": pattern}))
+
+
+async def invariants(co, received: float, *, refunds: dict[str, float] | None = None) -> None:
+    """I1, I2 and I4 at this point of a sequence (I3 is each scenario's own assertion)."""
+    posted = sum(float(p["amount"]) for _, p in await _postings(co))
+    kept = await _unmatched_minor(co) / 100
+    assert round(posted + kept, 2) == received, ("I1", posted, kept, received)
+    for refund_id, net in (refunds or {}).items():
+        assert await _reconciled_refund(co, refund_id) == net, ("I2", refund_id, net)
+    assert await _count(co, "je:auto:%:online-fees:%") <= 1, "I4 fee"
+    assert len(await _owners(co, "je:auto:%:dispute:dp_split:%")) <= 1, "I4 dispute"
+
+
+async def _record(co, headers, reference: str, entity_id: str):
+    r = await co.api.post("/payments/unmatched/record", headers=headers,
+                          json={"reference": reference, "entity_id": entity_id})
+    assert r.status_code == 200, r.text
+
+
+# -- P1.1 receipt conservation --------------------------------------------------------------
+
+async def test_a_changed_allocation_conserves_the_receipt(stripe_company):
+    """$1,000: $600 on in_a and $400 unmatched; Stripe changes the allocation to $500 on in_a.
+    After every step the postings plus what is unmatched are the $1,000 received, never $1,100."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    for shares in ((("in_a", 60000),), (("in_a", 50000),), (("in_a", 50000),), (("in_a", 60000),)):
+        assert await receive_payment(_split(co, 100000, shares)) is True
+        await invariants(co, 1000.0)
+
+
+async def test_a_provider_allocation_after_a_manual_one_conserves_the_receipt(stripe_company):
+    """$900: $600 on in_a, $300 left on the balance, which a person records on in_b. Stripe then
+    allocates $300 to in_b as well: the receipt still holds $900, the person's record stays."""
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    assert await receive_payment(_split(co, 90000, (("in_a", 60000),))) is True
+    await invariants(co, 900.0)
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_b")
+    await invariants(co, 900.0)
+    for _ in range(2):
+        assert await receive_payment(_split(co, 90000, (("in_a", 60000), ("in_b", 30000)))) is True
+        await invariants(co, 900.0)
+    held = {p.get("allocation") for _, p in await _postings(co)}
+    assert "pi_split:balance" in held, held
+
+
+# -- P1.2 refund pieces -----------------------------------------------------------------------
+
+async def test_a_refund_given_back_from_two_parts_is_reconciled_whole(stripe_company):
+    """A kept $250 refund applied to in_b is given back from its $200 share and the $100 balance
+    part a person recorded there: the balance reconciler finds $250, not one piece; undone it
+    finds nothing, applied again it finds $250 once."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co)
+    delivery = _split(co, 90000, (("in_a", 60000), ("in_b", 20000)))
+    assert await receive_payment(delivery) is True
+    await _record(co, co.headers, "pi_split:balance", "doc:stripe:invoice:in_b")
+    refund = {**_refund(co, "re_open", None), "amount_minor": 25000, "shares": delivery["shares"]}
+    assert await receive_refund(refund) is True
+    await invariants(co, 900.0, refunds={"re_open": 0.0})
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_b")).status_code == 200
+    await invariants(co, 900.0, refunds={"re_open": 250.0})
+    assert (await _apply(co, "re_open", None)).status_code == 200
+    await invariants(co, 900.0, refunds={"re_open": 0.0})
+    assert (await _apply(co, "re_open", "doc:stripe:invoice:in_b")).status_code == 200
+    await invariants(co, 900.0, refunds={"re_open": 250.0})
+
+
+# -- P1.3 follow-ons on the current allocation -------------------------------------------------
+
+async def _import_in_b(co) -> None:
+    co.relay.change("invoice.finalized", invoice("in_b", number="EX-B", status="open", amount=30000))
+    assert (await sync(co)).ok
+
+
+async def test_a_refund_kept_before_its_invoice_was_imported_lands_on_that_share(stripe_company):
+    """Stripe's credit note names in_b, not imported yet, so the refund waits. Once in_b is
+    imported and the payment delivered again, the refund comes off in_b's share, never in_a's."""
+    from celerp.services.payments import receive_payment, receive_refund
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000)
+    assert await receive_payment(delivery) is True
+    assert await receive_refund(_refund(co, "re_b", "in_b")) is True
+    await invariants(co, 900.0)
+    await _import_in_b(co)
+    for _ in range(2):
+        assert await receive_payment({**delivery, "entity_id": "doc:stripe:invoice:in_b"}) is True
+        await invariants(co, 900.0)
+    refunded = {p.get("allocation"): float(p.get("refunded") or 0) for _, p in await _postings(co)}
+    assert refunded == {"pi_split:in_a": 0.0, "pi_split:in_b": 100.0}, refunded
+
+
+async def test_a_share_released_while_unmatched_stays_released_once_posted(stripe_company):
+    """Stripe is disconnected while in_b's share waits for its invoice; once in_b is imported and
+    the payment delivered again, the share it posts is no longer linked to Stripe either."""
+    from celerp.services.payments import receive_payment, receive_release
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000)
+    assert await receive_payment(delivery) is True
+    assert await receive_release({**delivery, "released_at": "2026-03-07T10:00:00+00:00"}) is True
+    await invariants(co, 900.0)
+    await _import_in_b(co)
+    assert await receive_payment({**delivery, "entity_id": "doc:stripe:invoice:in_b"}) is True
+    await invariants(co, 900.0)
+    marks = {p.get("allocation"): p.get("stripe_released_at") for _, p in await _postings(co)}
+    assert all(marks.values()), marks
+
+
+async def test_a_split_payment_kept_whole_after_reset_is_released_whole(stripe_company, monkeypatch):
+    """The company is reset and the payment delivered again: what it received is kept as one
+    whole unmatched payment. Stripe's release then marks that whole payment, not only the
+    share keys of the first allocation."""
+    from celerp.services.payments import receive_payment, receive_release
+    co = stripe_company
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000, (("in_a", 60000), ("in_c", 30000)))
+    assert await receive_payment(delivery) is True
+    await _reset(co, monkeypatch)
+    assert await receive_payment(delivery) is True
+    await invariants(co, 900.0)
+    assert await receive_release({**delivery, "released_at": "2026-03-07T10:00:00+00:00"}) is True
+    async with maker(co.engine)() as s:
+        rows = (await s.execute(text(
+            "SELECT reference, released_at IS NOT NULL FROM unmatched_payments "
+            "WHERE reference = 'pi_split' OR reference LIKE 'pi_split:%' ORDER BY reference"))).all()
+    assert rows and all(released for _, released in rows), rows
+
+
+# -- P1.4 one posting owner ---------------------------------------------------------------------
+
+async def _third_company(co):
+    """A third company holding a finalized invoice, made as the second is."""
+    from company_backup_support import company, token
+    from celerp_accounting.routes import seed_chart_of_accounts_hook
+    cid = await company(co.engine, co.user, "Third Studio", "third-marker", settings={"currency": "USD"})
+    async with maker(co.engine)() as s:
+        await seed_chart_of_accounts_hook(session=s, company_id=cid)
+        await s.commit()
+    headers = {"Authorization": f"Bearer {await token(co.engine, co.user, cid)}"}
+    r = await co.api.post("/docs", headers=headers, json={
+        "doc_type": "invoice", "contact_name": "Buyer",
+        "line_items": [{"description": "Widget", "quantity": 2, "unit_price": 500.0}],
+        "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "currency": "USD"})
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    assert (await co.api.post(f"/docs/{eid}/finalize", headers=headers)).status_code == 200
+    return SimpleNamespace(cid=str(cid), headers=headers, invoice=eid)
+
+
+async def _orphan_shares_in_two_companies(co, monkeypatch):
+    """The 900.00 split (in_a imported, in_c kept); the company is reset; a person of a second
+    company records the in_c share and the payment is delivered again, the rest kept whole."""
+    from celerp.services.payments import receive_payment
+    await _two_open_invoices(co, second=False)
+    delivery = _split(co, 90000, (("in_a", 60000), ("in_c", 30000)))
+    assert await receive_payment(delivery) is True
+    second = await _second_company(co)
+    await _reset(co, monkeypatch)
+    await _record(co, second.headers, "pi_split:in_c", second.invoice)
+    # A company closure is settled by the relay delivering the payment again (the rest is kept whole).
+    assert await receive_payment(delivery) is True
+    await invariants(co, 900.0)
+    return delivery, second
+
+
+async def test_a_fee_keeps_its_one_posting_owner_after_another_company_records_a_share(stripe_company, monkeypatch):
+    from celerp.services.payments import receive_fees
+    co = stripe_company
+    delivery, second = await _orphan_shares_in_two_companies(co, monkeypatch)
+    fee = {"company_id": co.cid, "entity_id": "doc:stripe:invoice:in_a", "reference": "pi_split",
+           "occurred_at": PAID, "fees": FEE}
+    assert await receive_fees(fee) is True
+    await invariants(co, 900.0)
+    assert await _owners(co, "je:auto:%:online-fees:%") == {second.cid}
+    third = await _third_company(co)
+    await _record(co, third.headers, "pi_split", third.invoice)
+    await invariants(co, 900.0)
+    for _ in range(2):
+        assert await receive_fees(fee) is True
+        await invariants(co, 900.0)
+    assert await _owners(co, "je:auto:%:online-fees:%") == {second.cid}
+
+
+async def test_a_dispute_reinstatement_posts_where_its_withdrawal_did(stripe_company, monkeypatch):
+    from celerp.services.payments import receive_dispute
+    co = stripe_company
+    delivery, second = await _orphan_shares_in_two_companies(co, monkeypatch)
+    shares = (("in_a", 60000), ("in_c", 30000))
+
+    def step(state, outcome=None):
+        return _dispute(co, state, outcome=outcome, amount_minor=90000, received=90000, shares=shares)
+    for state in ("created", "funds_withdrawn"):
+        assert await receive_dispute(step(state)) is True
+        await invariants(co, 900.0)
+    assert await _owners(co, "je:auto:%:dispute:dp_split:%") == {second.cid}
+    third = await _third_company(co)
+    await _record(co, third.headers, "pi_split", third.invoice)
+    for state, outcome in (("funds_reinstated", None), ("closed", "won"), ("funds_withdrawn", None)):
+        assert await receive_dispute(step(state, outcome)) is True
+        await invariants(co, 900.0)
+    assert await _owners(co, "je:auto:%:dispute:dp_split:%") == {second.cid}
+    assert await _count(co, "je:auto:%:dispute:dp_split:%") == 2
