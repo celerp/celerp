@@ -7125,6 +7125,8 @@ def _picked_quantity(text, label: str) -> float | None:
         return None
     try:
         qty = api.typed_amount(raw)
+    except api.TypedNumberRefused:
+        raise  # a figure no float keeps: money's refusal names it, bounded
     except ValueError:
         raise ValueError(t("documents.err_qty_not_number", label=label, qty=raw)) from None
     return qty if qty > 0 else None

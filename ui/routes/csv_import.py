@@ -181,13 +181,16 @@ async def load_import_csv(token: str, ref: str) -> str | None:
 
 def cell_number(row: dict, key: str) -> float | None:
     """A figure in an imported file read as typed (api.typed_amount): a blank cell is None; text
-    that is no number ("12_50", "nan") or a figure no float keeps exactly raises a refusal naming
-    it (APIError), so the record is refused, never read as blank."""
+    that is no number ("12_50", "nan") raises a refusal naming it and a figure no float keeps
+    exactly raises money's own (TypedNumberRefused); both are an APIError, so the record is
+    refused, never read as blank."""
     text = str(row.get(key) or "").strip()
     if not text:
         return None
     try:
         return api.typed_amount(text)
+    except api.TypedNumberRefused:
+        raise  # a figure no float keeps: money's refusal names it, bounded
     except ValueError:
         raise api.APIError(422, t("migration.err_export_number", where=key, value=text)) from None
 

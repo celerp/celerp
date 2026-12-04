@@ -2312,6 +2312,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         output_text = str(form.get("output_qty", ""))
         try:
             output_qty = api.typed_amount(output_text)
+        except api.TypedNumberRefused as refused:  # a figure no float keeps: money's refusal names it
+            return _recipe_saved_status(str(refused), "error")
         except ValueError:
             return _recipe_saved_status(t("migration.err_export_number", where=t("inventory.output_qty_label"),
                                           value=output_text), "error")
