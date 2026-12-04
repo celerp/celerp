@@ -164,6 +164,15 @@ def test_pdf_prints_customer_fields_but_not_internal_notes():
     assert "SECRET PDF INTERNAL NOTE" not in text
 
 
+def test_pdf_footer_import_link_reads_in_the_document_language():
+    from ui.i18n import t
+
+    doc = {"doc_type": "invoice", "ref_id": "INV-3", "line_items": [], "document_language": "es"}
+    text = _pdf_text(generate_document_pdf(doc, import_url="https://www.celerp.com/accept?link=x"))
+    assert t("print.import_into_celerp", lang="es") in text
+    assert t("print.import_into_celerp", lang="es") not in _pdf_text(generate_document_pdf(doc))
+
+
 def test_explicit_blank_output_fields_override_live_fallback():
     """Stored blanks are deliberate overrides, not invitations to resurrect live/legacy data."""
     from celerp.output.document_context import prepare_document_output
