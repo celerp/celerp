@@ -494,13 +494,13 @@ def _emit_db_error(kind: str, db_url: str) -> None:
 
 
 def _boot_cluster(config_dir: Path, *, own: bool = False) -> str:
-    """Boot the embedded cluster; a database folder that cannot be read stops the command with
-    the plain reason and what to check, never a traceback."""
+    """Boot the embedded cluster; a database folder that cannot be read or set up stops the
+    command with the plain reason and what to do, never a traceback."""
     from celerp import embedded_pg
 
     try:
         return embedded_pg.ensure_cluster(config_dir, own=own)
-    except embedded_pg.DataDirUnreadable as e:
+    except embedded_pg.ClusterSetupRefused as e:
         click.echo(f"  ✗ {e}", err=True)
         sys.exit(1)
 

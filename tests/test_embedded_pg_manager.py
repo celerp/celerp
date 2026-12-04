@@ -264,16 +264,23 @@ def _finished_initdb(built):
     return initdb
 
 
+def _staging(pgdata):
+    return pgdata.with_name(pgdata.name + "-initdb")
+
+
 def test_a_first_setup_cut_off_in_place_is_built_again_beside_it_and_moved_in(tmp_path, monkeypatch):
-    """An earlier release ran initdb in the data folder itself and was cut off: the folder holds no
-    database, so it is removed and the cluster is built in a separate folder, then moved into place."""
+    """An earlier release ran initdb in the data folder itself and was cut off (its start then wrote
+    the server log there): the folder holds only initdb's files and no database, so it is replaced by
+    a cluster built in a separate folder and moved into place."""
     pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), "1", "4")
-    (pgdata / "half").write_text("left by a cut-off initdb")
+    (pgdata / "server.log").write_text("left by a start on a cut-off initdb")
     built = []
     _boot_fakes(monkeypatch, _finished_initdb(built))
     embedded_pg.ensure_cluster(tmp_path)
-    assert built == [pgdata.with_name(pgdata.name + "-initdb")]
-    assert not built[0].exists() and (pgdata / "base" / "5").is_dir() and not (pgdata / "half").exists()
+    assert built == [_staging(pgdata) / pgdata.name]
+    assert not _staging(pgdata).exists() and (pgdata / "base" / "5").is_dir()
+    assert not (pgdata / "server.log").exists()
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
 
 
 def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(tmp_path, monkeypatch):
@@ -281,9 +288,9 @@ def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(t
     folder is never created, so the next start removes what was left and builds again."""
     pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
 
-    def cut_off(staging):
-        (staging / "base").mkdir(parents=True)
-        (staging / "partial").write_text("cut off")
+    def cut_off(target):
+        (target / "base").mkdir(parents=True)
+        (target / "partial").write_text("cut off")
         raise RuntimeError("embedded PostgreSQL initdb failed")
 
     _boot_fakes(monkeypatch, cut_off)
@@ -294,7 +301,149 @@ def test_a_first_setup_cut_off_while_building_is_built_again_on_the_next_start(t
     _boot_fakes(monkeypatch, _finished_initdb(built))
     embedded_pg.ensure_cluster(tmp_path)
     assert built and (pgdata / "base" / "5").is_dir() and not (pgdata / "partial").exists()
-    assert not pgdata.with_name(pgdata.name + "-initdb").exists()
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+
+
+def test_a_setup_folder_left_by_a_start_killed_mid_initdb_is_cleared_as_its_own(tmp_path, monkeypatch):
+    """A start killed during initdb (no cleanup ran) leaves the setup folder with its owner file: the
+    next start knows the folder as its own by identity, clears it and builds the cluster."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+
+    def killed(target):
+        (target / "base").mkdir(parents=True)
+        raise KeyboardInterrupt  # stands in for the process ending: cleanup is undone below
+
+    _boot_fakes(monkeypatch, killed)
+    owner = _staging(pgdata).with_name(_staging(pgdata).name + ".owner")
+    with patch("shutil.rmtree"), pytest.raises(KeyboardInterrupt):
+        embedded_pg.ensure_cluster(tmp_path)
+    assert (_staging(pgdata) / pgdata.name / "base").is_dir() and owner.is_file()
+    built = []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert built and (pgdata / "base" / "5").is_dir()
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+
+
+@pytest.mark.parametrize("owner_text", [None, "1:2:not-this-folder"], ids=["no-owner-file", "other-identity"])
+def test_a_setup_folder_this_code_did_not_make_is_kept_and_stops_the_start(tmp_path, monkeypatch, owner_text):
+    """A folder at the setup path that is not positively this code's (no owner file, or one naming a
+    different folder) and is not empty may be someone's data: the start stops, saying so, and
+    deletes nothing."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    staging = _staging(pgdata)
+    staging.mkdir(parents=True)
+    (staging / "theirs").write_text("keep me")
+    if owner_text:
+        staging.with_name(staging.name + ".owner").write_text(owner_text)
+    _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
+    with pytest.raises(embedded_pg.ClusterSetupRefused) as refused:
+        embedded_pg.ensure_cluster(tmp_path)
+    assert str(refused.value) == t("error.database_setup_folder_foreign", folder=str(staging))
+    assert (staging / "theirs").read_text() == "keep me"
+    assert not staging.with_name(staging.name + ".lock").exists()
+
+
+def test_an_empty_setup_folder_is_removed_and_the_cluster_built(tmp_path, monkeypatch):
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    _staging(pgdata).mkdir(parents=True)
+    built = []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert built and (pgdata / "base" / "5").is_dir() and not _staging(pgdata).exists()
+
+
+def test_a_data_folder_holding_other_files_but_no_database_is_kept_and_stops_the_start(tmp_path, monkeypatch):
+    """Only initdb's own files mark a cut-off setup; a data folder holding anything else (a backup
+    copied in, a folder restored by hand) is never cleared: the start stops with every file kept."""
+    pgdata = _cluster(embedded_pg.pgdata_dir(tmp_path.resolve()), "1", "4")
+    (pgdata / "something-of-theirs").write_text("keep me")
+    files = _files(pgdata)
+    _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
+    with pytest.raises(embedded_pg.ClusterSetupRefused) as refused:
+        embedded_pg.ensure_cluster(tmp_path)
+    assert str(refused.value) == t("error.database_folder_not_a_cluster", folder=str(pgdata))
+    assert _files(pgdata) == files and not _staging(pgdata).exists()
+
+
+def _lock(pgdata):
+    return _staging(pgdata).with_name(_staging(pgdata).name + ".lock")
+
+
+@pytest.mark.parametrize("held_by", ["live-start", "half-written"])
+def test_a_second_start_while_another_sets_up_the_database_stops_and_says_so(tmp_path, monkeypatch, held_by):
+    """Two starts at once (the server and a command, two windows) never set up the same folder: the
+    one finding a live setup lock stops, saying to wait, and touches nothing; the lock stays the
+    other start's."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    _lock(pgdata).write_text(f"{os.getppid()}\n" if held_by == "live-start" else "")
+    _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
+    with pytest.raises(embedded_pg.ClusterSetupRefused) as refused:
+        embedded_pg.ensure_cluster(tmp_path)
+    assert str(refused.value) == t("error.database_setup_busy", folder=str(pgdata))
+    assert _lock(pgdata).exists() and not pgdata.exists() and not _staging(pgdata).exists()
+
+
+@pytest.mark.parametrize("left_by", ["ended-start", "aged-out"])
+def test_a_setup_lock_left_by_a_start_that_ended_is_taken_over(tmp_path, monkeypatch, left_by):
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    lock = _lock(pgdata)
+    if left_by == "ended-start":
+        child = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                               capture_output=True, text=True, check=True)
+        lock.write_text(child.stdout)
+    else:
+        lock.write_text(f"{os.getppid()}\n")
+        old = time.time() - embedded_pg._LOCK_STALE_S - 1
+        os.utime(lock, (old, old))
+    built = []
+    _boot_fakes(monkeypatch, _finished_initdb(built))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert built and (pgdata / "base" / "5").is_dir() and not lock.exists()
+
+
+def test_a_start_that_waited_on_the_lock_finds_the_cluster_built_and_builds_nothing(tmp_path, monkeypatch):
+    """The cluster is checked again once the lock is held: a start that found no cluster, then took
+    the lock after another start finished, runs no initdb and leaves the cluster as it is."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    real_take = embedded_pg._take_setup_lock
+
+    def take_after_other_start_finished(lock, folder):
+        _cluster(pgdata, "1", "4", "5", "16384")
+        (pgdata / "base" / "16384" / "keep").write_text("rows")
+        real_take(lock, folder)
+
+    monkeypatch.setattr(embedded_pg, "_take_setup_lock", take_after_other_start_finished)
+    _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
+    embedded_pg.ensure_cluster(tmp_path)
+    assert (pgdata / "base" / "16384" / "keep").read_text() == "rows"
+    assert sorted(p.name for p in pgdata.parent.iterdir()) == ["pgdata"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX links and permissions")
+@pytest.mark.parametrize("storage", ["missing-mount", "no-access"])
+def test_a_data_folder_on_storage_that_is_missing_or_closed_is_never_set_up_again(tmp_path, monkeypatch, storage):
+    """A data folder linked to a disk that is not mounted, or one the account cannot open, may hold
+    data: the start stops with the reason, builds nothing and leaves the link and folder as they
+    are (a setup would otherwise replace the link with a new, empty cluster)."""
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    if storage == "missing-mount":
+        pgdata.symlink_to(tmp_path / "unmounted" / "pgdata")
+    else:
+        _cluster(pgdata, "1", "4", "5", "16384")
+        pgdata.chmod(0)
+    _boot_fakes(monkeypatch, Mock(side_effect=AssertionError("initdb ran")))
+    try:
+        with pytest.raises(embedded_pg.DataDirUnreadable):
+            embedded_pg.ensure_cluster(tmp_path)
+    finally:
+        if storage == "no-access":
+            pgdata.chmod(0o700)
+    if storage == "missing-mount":
+        assert pgdata.is_symlink() and os.readlink(pgdata) == str(tmp_path / "unmounted" / "pgdata")
+    else:
+        assert (pgdata / "base" / "16384").is_dir()
+    assert not _staging(pgdata).exists() and not _lock(pgdata).exists()
 
 
 HOLDS_CLUSTER_CASES = json.loads((Path(__file__).parent / "fixtures" / "holds_cluster_cases.json").read_text())["cases"]

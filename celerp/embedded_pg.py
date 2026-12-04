@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -189,14 +190,22 @@ _POSTGRES_DB = "5"
 _FIRST_USER_OID = 16384
 
 
-class DataDirUnreadable(RuntimeError):
-    """The database folder cannot be read, so whether it holds data is unknown: the start stops
-    with every file kept, saying so in the reader's language."""
+class ClusterSetupRefused(RuntimeError):
+    """The start stops before setting up the database, every file kept, saying why and what to do
+    in the reader's language (`error.<key>` with the folder)."""
 
-    def __init__(self, pgdata: Path) -> None:
+    def __init__(self, key: str, folder: Path) -> None:
         from ui.i18n import t
 
-        super().__init__(t("error.database_folder_unreadable", folder=str(pgdata)))
+        super().__init__(t(f"error.{key}", folder=str(folder)))
+        self.folder = folder
+
+
+class DataDirUnreadable(ClusterSetupRefused):
+    """The database folder cannot be read, so whether it holds data is unknown."""
+
+    def __init__(self, pgdata: Path) -> None:
+        super().__init__("database_folder_unreadable", pgdata)
         self.pgdata = pgdata
 
 
@@ -204,12 +213,13 @@ def _holds_cluster(pgdata: Path) -> bool:
     """`pgdata` holds a cluster initdb finished, or one with an app database in it. Only a base/
     that does not exist means no cluster: any other error reading it, or a base/ link to a folder
     that is missing (a disk not mounted), raises DataDirUnreadable, so a folder that may hold data is never
-    cleared. The same rule as electron/cluster-setup.js holdsCluster."""
+    cleared. The same rule as electron/cluster-setup.js holdsCluster; in addition a data folder
+    that is itself a link to a missing folder raises, so a setup never replaces that link."""
     base = pgdata / "base"
     try:
         names = [p.name for p in base.iterdir()]
     except FileNotFoundError as exc:
-        if base.is_symlink():
+        if base.is_symlink() or (pgdata.is_symlink() and not pgdata.exists()):
             raise DataDirUnreadable(pgdata) from exc
         return False
     except OSError as exc:
@@ -217,22 +227,144 @@ def _holds_cluster(pgdata: Path) -> bool:
     return _POSTGRES_DB in names or any(n.isdigit() and int(n) >= _FIRST_USER_OID for n in names)
 
 
+# Every name initdb writes at the top of a data folder (electron/cluster-setup.js INITDB_ENTRY),
+# plus the log and the Windows port file an earlier release's start wrote into a cluster its
+# initdb left unfinished.
+_INITDB_ENTRY = re.compile(
+    r"(PG_VERSION|base|global|pg_[a-z_]+(\.conf)?|postgresql(\.auto)?\.conf|postmaster\.(opts|pid)"
+    r"|server\.log|celerp\.port)"
+)
+
+
+def _only_cut_off_setup(pgdata: Path) -> bool:
+    """`pgdata` holds only what an initdb cut off inside it left: no database, no other file."""
+    if _holds_cluster(pgdata):
+        return False
+    try:
+        names = os.listdir(pgdata)
+    except OSError as exc:
+        raise DataDirUnreadable(pgdata) from exc
+    return all(_INITDB_ENTRY.fullmatch(n) for n in names)
+
+
+# A setup lock older than this is not trusted even when its process ID is in use: the ID may
+# belong to an unrelated process started since. Longer than Electron's ten minutes because
+# initdb here may run up to its own time bound.
+_LOCK_STALE_S = _INITDB_TIMEOUT + 600
+
+
+def _take_setup_lock(lock: Path, pgdata: Path) -> None:
+    """Take the setup lock, or raise when another live start holds it (as Electron's takeLock)."""
+    import time
+
+    import psutil
+
+    for _ in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            try:
+                os.write(fd, f"{os.getpid()}\n".encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            return
+        try:
+            text = lock.read_text()
+            age = time.time() - lock.stat().st_mtime
+        except FileNotFoundError:
+            continue  # released a moment ago
+        pid = int(text) if text.strip().isdigit() else None
+        # A half-written lock (no number yet) is held until it ages out.
+        held = age < _LOCK_STALE_S and (pid is None or (pid != os.getpid() and psutil.pid_exists(pid)))
+        if held:
+            raise ClusterSetupRefused("database_setup_busy", pgdata)
+        lock.unlink(missing_ok=True)
+    raise ClusterSetupRefused("database_setup_busy", pgdata)
+
+
+def _identity(folder: Path) -> str:
+    st = folder.stat()
+    return f"{st.st_dev}:{st.st_ino}"
+
+
+def _clear_own_staging(staging: Path, owner: Path) -> None:
+    """Remove a setup folder an earlier start left, only when it is the folder this code made (its
+    identity and token match the owner file) or it is empty. Anything else stops the start."""
+    import shutil
+
+    if not staging.exists() and not staging.is_symlink():
+        return
+    try:
+        recorded = owner.read_text().strip()
+    except FileNotFoundError:
+        recorded = ""
+    if staging.is_dir() and not staging.is_symlink():
+        marker = staging / _SETUP_MARKER
+        token = marker.read_text().strip() if marker.is_file() else ""
+        if recorded and token and recorded == f"{_identity(staging)}:{token}":
+            shutil.rmtree(staging)
+            return
+        if not any(staging.iterdir()):
+            staging.rmdir()
+            return
+    raise ClusterSetupRefused("database_setup_folder_foreign", staging)
+
+
+_SETUP_MARKER = ".celerp-setup"
+
+
 def _build_cluster(config_dir: Path, pgdata: Path) -> None:
-    """Build the cluster in a sibling directory and move it into place only once initdb finished,
-    so a cut-off initdb (window closed, a slow disk past its time bound) never leaves a cluster
-    a later start boots. Whatever an unfinished build left is removed first: it holds no data,
-    since the app database is created only after initdb."""
+    """Build the cluster in a setup folder beside `pgdata` and move it into place only once initdb
+    finished, so a cut-off initdb never leaves a cluster a later start boots. The same steps as
+    electron/cluster-setup.js initialiseClusterOnce: a lock keeps two starts from setting up at
+    once; the setup folder is created here and its identity recorded before initdb writes, so a
+    folder found later is deleted only if it is this one; a data folder is replaced only when it
+    holds nothing but what a cut-off initdb left. Anything else stops the start, files kept."""
+    import secrets
     import shutil
 
     staging = pgdata.with_name(pgdata.name + "-initdb")
-    shutil.rmtree(staging, ignore_errors=True)
-    # Checked again at the removal: a cluster that gained a database since is kept (the move
-    # into place below then fails instead), so only a directory holding no data is removed.
-    if pgdata.exists() and not _holds_cluster(pgdata):  # a release that ran initdb in place was cut off
-        wipe(config_dir)
-    # The same single-component name as pgdata, created by initdb itself (see _initdb).
-    _initdb(staging)
-    os.replace(staging, pgdata)
+    owner = staging.with_name(staging.name + ".owner")
+    lock = staging.with_name(staging.name + ".lock")
+    _take_setup_lock(lock, pgdata)
+    try:
+        # Another start may have finished the setup while this one waited for the lock.
+        if _holds_cluster(pgdata):
+            return
+        if pgdata.exists() and not _only_cut_off_setup(pgdata):
+            raise ClusterSetupRefused("database_folder_not_a_cluster", pgdata)
+        _clear_own_staging(staging, owner)
+        staging.mkdir()
+        try:
+            token = secrets.token_hex(16)
+            (staging / _SETUP_MARKER).write_text(token)
+            fd = os.open(owner, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, f"{_identity(staging)}:{token}\n".encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            # initdb creates the leaf itself under a single-component name (see _initdb).
+            built = staging / pgdata.name
+            _initdb(built)
+            # No OS renames onto a folder holding files, so what a cut-off setup left is removed
+            # first, checked again here: a folder that gained a database is kept.
+            if pgdata.exists():
+                if not _only_cut_off_setup(pgdata):
+                    return
+                wipe(config_dir)
+            os.replace(built, pgdata)
+        finally:
+            # The owner file goes only with its folder, so a folder not fully removed is still
+            # known as this code's on the next start.
+            shutil.rmtree(staging, ignore_errors=True)
+            if not staging.exists():
+                owner.unlink(missing_ok=True)
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def _start(pgdata: Path) -> tuple[str, int | None]:
