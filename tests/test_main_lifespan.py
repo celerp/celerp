@@ -313,6 +313,18 @@ async def test_projections_are_rebuilt_before_the_modules_settle_data(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_boot_stores_the_compliance_fixture_check_for_governed_issue(monkeypatch):
+    """Every start runs the compliance modules' fixture check and keeps its failures where
+    governed issue reads them."""
+    from celerp.compliance import gate
+
+    monkeypatch.setattr(gate, "STARTUP", [])
+    monkeypatch.setattr(gate, "startup_check", lambda: ["celerp_l10n_zz: differs"])
+    await _boot_in_order(monkeypatch, AsyncMock(return_value={"changed": False, "rebuilt": False, "current": True}))
+    assert gate.STARTUP == ["celerp_l10n_zz: differs"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("guard", [
     AsyncMock(return_value={"changed": True, "rebuilt": False, "current": False}),
     AsyncMock(side_effect=RuntimeError("rebuild failed")),
