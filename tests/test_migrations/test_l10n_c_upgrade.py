@@ -168,10 +168,11 @@ def test_counters_go_back_to_the_old_shape_and_new_numbering_refuses_a_downgrade
 def test_a_stored_compliance_record_refuses_the_downgrade():
     """A credential (kept by law) has nowhere to go in the older release, nor a financial-year
     numbering pattern: going back is refused while either exists, and with neither it drops the
-    compliance tables."""
+    compliance tables and puts the counters back in the old shape."""
     from importlib import import_module
 
     from alembic_support import alembic_run
+    from celerp_docs.sequences import convert_counters
 
     downgrade_refusal = import_module("celerp.migrations.versions.v3q7c9s1o2p4_statutory_compliance").downgrade_refusal
     with throwaway_db("l10ncdown") as (_async_url, sync_url):
@@ -197,8 +198,11 @@ def test_a_stored_compliance_record_refuses_the_downgrade():
             assert set(TABLES) <= _tables(sync_url)
             with engine.begin() as conn:
                 conn.execute(text("UPDATE companies SET settings = CAST(:s AS json) WHERE id = CAST(:c AS uuid)"),
-                             {"s": json.dumps({"sequences": OLD}), "c": cid})
+                             {"s": json.dumps({"sequences": convert_counters(OLD, date(2026, 11, 20))}), "c": cid})
             alembic_run(sync_url, "downgrade", B_HEAD)
             assert not set(TABLES) & _tables(sync_url)
+            restored = _sequences(sync_url, cid)
+            assert {k: restored["invoice"][k] for k in ("next", "year", "month")} == {"next": 42, "year": 2026, "month": 11}
+            assert restored["bill"]["next"] == 9 and "period_counters" not in restored["bill"]
         finally:
             engine.dispose()
