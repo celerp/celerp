@@ -18,6 +18,7 @@ sign: 0xD or 0xB negative, 0xC or 0xF positive; decimals from Xe$Dec); 2 IEEE fl
 from __future__ import annotations
 
 import struct
+import sys
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -72,24 +73,38 @@ def _name(raw: bytes) -> str:
     return raw.decode("cp1252", errors="replace").rstrip(" \0")
 
 
+def _keep(holding: Holding, into: list | dict, item: Field | Table, key: int | None = None) -> None:
+    """Puts `item` into `into` (appended to a list, or under `key` in a dict) and charges the item,
+    its attributes and what `into` grew by to take it."""
+    before = sys.getsizeof(into)
+    if key is None:
+        into.append(item)
+    else:
+        into[key] = item
+    holding.charge(vars(item))
+    holding.hold(sys.getsizeof(item) + sys.getsizeof(into) - before)
+
+
 def dictionary(file_ddf: bytes, field_ddf: bytes, holding: Holding) -> dict[str, Table]:
     """Table name -> its file and fields, from the two dictionary files, their records charged to
-    `holding`."""
+    `holding`, and each table and field charged as it is kept."""
     files: dict[int, Table] = {}
     for raw in btrieve.records(file_ddf, FILE_DDF, holding):
         if len(raw) < FILE_RECORD.size:
             raise ScanError(t("migration.err_ptb_page", table=FILE_DDF, page=0))
         ident, name, location, _ = FILE_RECORD.unpack_from(raw)
-        files[ident] = Table(_name(name), _name(location).replace("\\", "/").split("/")[-1])
+        _keep(holding, files, Table(_name(name), _name(location).replace("\\", "/").split("/")[-1]), ident)
     for raw in btrieve.records(field_ddf, FIELD_DDF, holding):
         if len(raw) < FIELD_RECORD.size:
             raise ScanError(t("migration.err_ptb_page", table=FIELD_DDF, page=0))
         _, owner, name, kind, offset, size, dec, _ = FIELD_RECORD.unpack_from(raw)
         if owner in files:
-            files[owner].fields.append(Field(_name(name), kind, offset, size, dec))
+            _keep(holding, files[owner].fields, Field(_name(name), kind, offset, size, dec))
     for table in files.values():
         table.fields.sort(key=lambda f: f.offset)
-    return {table.name: table for table in files.values()}
+    tables = {table.name: table for table in files.values()}
+    holding.hold(sys.getsizeof(tables))
+    return tables
 
 
 def _bcd(raw: bytes, dec: int) -> Decimal | None:

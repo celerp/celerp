@@ -78,6 +78,74 @@ def test_ptb_records_holding_past_the_held_limit_refused(tmp_path, monkeypatch):
     assert str(refused.value) == t("migration.err_file_too_large")
 
 
+BOOKKEEPING = 16 << 10  # the reader's own objects, whatever the file's size
+
+
+def _held_beside(build_once) -> tuple[int, int]:
+    """What `build_once()` (returning its Holding) leaves held, measured after a warm-up, and what
+    the Holding was charged."""
+    import tracemalloc
+
+    build_once()
+    tracemalloc.start()
+    try:
+        kept = build_once()
+        held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    return held, kept[-1].held
+
+
+def _holding():
+    from celerp.importers import tabular
+
+    return tabular.Holding(0, ScanError(t("migration.err_file_too_large")))
+
+
+def test_ptb_page_table_of_a_long_allocation_chain_is_held_within_what_is_charged():
+    """A table file whose page allocation tables chain on through many pages, each listing every
+    entry in use, keeps its page map (a few hundred bytes per entry, hundreds of entries per page)
+    within what the read's Holding was charged: the map is charged as it is built, so a file that
+    maps to many times its own bytes is refused at the budget, never held unseen."""
+    from celerp.importers.adapters.sage50 import btrieve
+
+    chain = 40
+    data = bytearray(build.dat(build.company()["Company"]))
+    first = len(data) // build.PAGE
+    struct.pack_into("<I", data, build.PAT_PAGES[1] * build.PAGE + 8, first)  # the current PAT goes on
+    for n in range(chain):
+        entries = [(build.FIRST_DATA, ord("I"))] * build.PAT_ENTRIES
+        page = bytearray(build._pat(2, entries))
+        struct.pack_into("<I", page, 8, first + n + 1 if n + 1 < chain else 0)
+        data += page
+    data = bytes(data)
+
+    def build_once():
+        holding = _holding()
+        return btrieve._File(data, "Company", holding), holding
+
+    held, charged = _held_beside(build_once)
+    assert len(build_once()[0].pages) > chain * (build.PAT_ENTRIES - 1)
+    assert held <= charged + BOOKKEEPING
+
+
+def test_ptb_dictionary_of_many_fields_is_held_within_what_is_charged():
+    """The dictionary's tables and fields, built from FILE.DDF and FIELD.DDF records, are charged
+    as they are kept: a dictionary of many short fields holds more than its records' bytes and is
+    never held past what the read was charged."""
+    from celerp.importers.adapters.sage50 import ddf
+
+    wide = build.Table("Wide", [build.Field(f"F{n}", build.STRING, 1) for n in range(20_000)])
+    files = build.ddf({"Wide": wide})
+
+    def build_once():
+        holding = _holding()
+        return ddf.dictionary(files["FILE.DDF"], files["FIELD.DDF"], holding), holding
+
+    held, charged = _held_beside(build_once)
+    assert held <= charged + BOOKKEEPING
+
+
 @pytest.mark.parametrize("used", [0, -1])  # the dictionary's first file, and the last table file
 def test_ptb_files_of_one_name_in_two_folders_refused_by_that_name(tmp_path, used):
     """The reader finds each file it uses by its name, letter case aside, without its folder: a

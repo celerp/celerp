@@ -46,10 +46,11 @@ KINDS = frozenset((0, DATA, VARIABLE, ord("I"), ord("E")))
 
 
 class _File:
-    """One table's file, its current FCR and PAT read and checked."""
+    """One table's file, its current FCR and PAT read and checked; the page map it keeps is
+    charged to `holding` as it is built."""
 
-    def __init__(self, data: bytes, table: str) -> None:
-        self.data, self.table = data, table
+    def __init__(self, data: bytes, table: str, holding: Holding) -> None:
+        self.data, self.table, self.holding = data, table, holding
         if len(data) < len(FCR_PAGES) * 512:
             raise self.fault(0)
         size = struct.unpack_from("<H", data, FCR_PAGE_SIZE)[0]
@@ -80,8 +81,11 @@ class _File:
         return max(copies, key=lambda c: struct.unpack_from("<I", c, FCR_USAGE)[0])
 
     def _allocation(self) -> dict[int, tuple[int, int]]:
-        """Logical page -> (physical page, type) for every page in use, across the PAT chain."""
+        """Logical page -> (physical page, type) for every page in use, across the PAT chain. Each
+        entry, and what the map grows by to take it, is charged before the next is read: a chain of
+        tables listing every entry maps to many times the file's bytes."""
         pages: dict[int, tuple[int, int]] = {}
+        reserved = sys.getsizeof(pages)
         total = len(self.data) // self.size
         per = (self.size - PAT_HEAD) // PAT_ENTRY
         pat, seen, base = self._current(PAT_PAGES, b"PP", 0), set(), 0
@@ -95,7 +99,11 @@ class _File:
                     continue
                 if physical < max(PAT_PAGES) + 1:
                     raise self.fault(logical)
-                pages[logical] = (physical, kind)
+                pages[logical] = entry = (physical, kind)
+                grown = sys.getsizeof(pages) - reserved
+                self.holding.charge(entry)
+                self.holding.hold(grown + sys.getsizeof(logical))
+                reserved += grown
             following = struct.unpack_from("<I", pat, 8)[0]
             if not following:
                 return pages
@@ -175,7 +183,7 @@ class _File:
             raise self.fault(logical)
         return bytes(out)
 
-    def records(self, holding: Holding) -> list[bytes]:
+    def records(self) -> list[bytes]:
         out: list[bytes] = []
         per_page = (self.size - PAGE_HEAD) // self.physical
         for logical in sorted(n for n, (_, kind) in self.pages.items() if kind == DATA):
@@ -192,7 +200,7 @@ class _File:
                     out.append(self._compressed(v_page, index))
                 else:
                     out.append(slot[PLAIN_SLOT:])
-                holding.hold(sys.getsizeof(out[-1]) + 8)  # the record and its place in the list
+                self.holding.hold(sys.getsizeof(out[-1]) + 8)  # the record and its place in the list
                 if len(out) > self.count:
                     raise self.fault(logical)
         if len(out) != self.count:
@@ -203,4 +211,4 @@ class _File:
 def records(data: bytes, table: str, holding: Holding) -> list[bytes]:
     """Every record of the Btrieve file `data`, each its logical record length, in page and slot
     order, each charged to `holding` as it is read. `table` names the table in a refusal."""
-    return _File(data, table).records(holding)
+    return _File(data, table, holding).records()
