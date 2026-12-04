@@ -182,6 +182,21 @@ async def test_key_file_first_use_race(client, session, zz_modules, data_dir):
     assert not key_path().exists()
 
 
+async def test_credential_change_for_a_company_that_is_gone_is_refused(session):
+    """A credential change whose company no longer exists answers 404 naming the company as
+    unavailable, before anything is stored."""
+    import uuid
+
+    from fastapi import HTTPException
+
+    from celerp.routers.tax_compliance import _locked
+    from ui.i18n import t
+
+    with pytest.raises(HTTPException) as exc:
+        await _locked(session, uuid.uuid4())
+    assert (exc.value.status_code, exc.value.detail) == (404, t("error.company_unavailable"))
+
+
 async def test_ciphertext_bound_to_its_row(client, session, zz_modules, data_dir):
     """A credential's ciphertext copied onto another row of the same company does not decrypt
     there: that row reads "Re-enter this credential", and an operation asking for it inside its
