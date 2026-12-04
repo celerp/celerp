@@ -43,7 +43,12 @@ class StripeRefused(HTTPException):
 
 
 class SubscriptionEnded(StripeRefused):
-    """The Stripe subscription has ended: Stripe bills it no more."""
+    """The Stripe subscription has ended: Stripe bills it no more. ``ended_at`` is when its billing
+    stopped, as Stripe says (None when it names no moment)."""
+
+    def __init__(self, ended_at, **kwargs):
+        super().__init__(**kwargs)
+        self.ended_at = ended_at if isinstance(ended_at, int) and not isinstance(ended_at, bool) else None
 
 
 class Bound(BaseModel):
@@ -105,7 +110,8 @@ async def _stripe(company_id, sub_id: str, generation: _Generation, *, cancel: b
     if resp.status_code == 409 and detail.get("code") in _PAUSED_CODES:
         raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_paused"))
     if resp.status_code == 409 and detail.get("code") == "subscription_ended":
-        raise SubscriptionEnded(status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
+        raise SubscriptionEnded(detail.get("ended_at"), status_code=409,
+                                detail=t("subscriptions.err_stripe_subscription_ended"))
     if resp.status_code == 409 and detail.get("code") == "period_ends_differ":
         raise StripeRefused(status_code=409, detail=t("subscriptions.err_stripe_period_ends_differ"))
     if resp.status_code == 409 and detail.get("code") in RELAY_REFUSED:
@@ -411,8 +417,8 @@ async def _record_refusal(session, company_id, entity_id: str, move: dict, refus
 async def _write_decided(session, company_id, entity_id: str, move: dict, owner: str, actor) -> dict:
     """Settle the move as a person said who bills it, after Stripe refused to be asked (the
     refusal recorded on the move): made when they chose its direction, else who billed before.
-    Written as the approver's change, as every settlement is, carrying who decided and the
-    refusal they decided after; a takeover or hand-back changes it as any other. Celerp bills it
+    Written as the deciding person's change, under their permissions now, carrying who decided
+    and the refusal they decided after; a takeover or hand-back changes it as any other. Celerp bills it
     makes the agreement bill, so the person deciding is asked what any door that chooses how an
     agreement bills asks: the mode's permissions and consent, and the refusals of its next bill."""
     if not move.get("refused"):
@@ -425,13 +431,19 @@ async def _write_decided(session, company_id, entity_id: str, move: dict, owner:
         if (refused := await billing.bill_refusal(session, company, entity_id, state, changes, actor)) is not None:
             raise refused
     said = {"decided": {"owner": owner, "by": str(actor.id), "refused": move["refused"]}}
-    actor_id = uuid.UUID(move["by"])
     if owner == move["to"]:
-        return await _write_made(session, company_id, entity_id, move, actor_id, said)
-    return await _write_unchanged(session, company_id, entity_id, move, actor_id, said)
+        return await _write_made(session, company_id, entity_id, move, actor.id, said)
+    return await _write_unchanged(session, company_id, entity_id, move, actor.id, said)
 
 
-_ENDED = object()  # Stripe's answer when the subscription has ended (SubscriptionEnded)
+async def _ended_by(session, company_id, ended: SubscriptionEnded, move: dict) -> bool:
+    """Whether Stripe's billing stopped on or before the day the move approved Celerp billing
+    from. Past it Stripe billed on, into a period the approved one did not cover, so a takeover
+    is not made from that day; with no moment named, the day is not known and it is not made."""
+    if ended.ended_at is None:
+        return False
+    tz = await company_timezone(session, company_id)
+    return _stripe_day(ended.ended_at, tz) <= date.fromisoformat(move["until"])
 
 
 async def _settle_move(session, company_id, entity_id: str, move: dict, actor, generation: _Generation, held=None,
@@ -439,17 +451,19 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
     """The one transition out of moving, inside the change's turn (_owner_turn): the answer when
     made; otherwise Stripe is undone and the agreement goes back to who billed before, and
     ``failure`` (the confirm's own error) or why Stripe does not hold what was approved is raised.
-    ``held`` is Stripe's answer to the confirm's write (_ENDED for an ended subscription); a relay
-    refusal (StripeRefused) means Stripe does not hold the change; otherwise (a retry, the sync, a
-    lost answer) Stripe is read. Stripe holding what was approved (_differs) makes the change,
-    unless the agreement refuses its write; an ended subscription bills no more, so a takeover is
-    made from the boundary day and a hand-back stays with Celerp. The undo is sent whenever the
+    ``held`` is Stripe's answer to the confirm's write (SubscriptionEnded for an ended
+    subscription); a relay refusal (StripeRefused) means Stripe does not hold the change;
+    otherwise (a retry, the sync, a lost answer) Stripe is read. Stripe holding what was approved
+    (_differs) makes the change, unless the agreement refuses its write; an ended subscription
+    bills no more, so a takeover is made from the boundary day when Stripe's billing stopped by
+    then (_ended_by; otherwise it goes back to Stripe, whose end the sync shows with its own day)
+    and a hand-back stays with Celerp. The undo is sent whenever the
     confirm's write would change Stripe, whatever was read: the relay settles that write under
     its key first, so one still in flight never lands after it. An undo or read that fails leaves
     the agreement moving and raises: the next retry or sync settles it, and a lasting refusal
     (StripeRefused) is recorded on the move. While one is, a person may say who bills it
     instead (``decided``: _write_decided), Stripe not asked. The settlement is the change its
-    approver confirmed, written as theirs whoever settles it. Commits."""
+    approver confirmed, written as theirs whoever settles it (a decision as the decider's). Commits."""
     actor_id = uuid.UUID(move["by"])
     proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
     sub_id, cancel = proj.state["stripe_subscription_id"], move["to"] == CELERP
@@ -465,8 +479,8 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             try:
                 held = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=move["request_key"],
                                      preview=True)
-            except SubscriptionEnded:
-                held = _ENDED
+            except SubscriptionEnded as exc:
+                held = exc
             except StripeRefused as exc:
                 await _record_refusal(session, company_id, entity_id, move, exc)
                 raise
@@ -475,8 +489,8 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             if billing.ownership(proj.state).move != move:
                 await session.commit()
                 raise failure or HTTPException(status_code=409, detail=t("subscriptions.err_stripe_change_not_applied"))
-        if held is _ENDED:
-            reason = None if cancel else HTTPException(
+        if isinstance(held, SubscriptionEnded):
+            reason = None if cancel and await _ended_by(session, company_id, held, move) else HTTPException(
                 status_code=409, detail=t("subscriptions.err_stripe_subscription_ended"))
         else:
             reason = await _differs(session, company_id, proj, move, held)
@@ -495,7 +509,7 @@ async def _settle_move(session, company_id, entity_id: str, move: dict, actor, g
             result = landed.metadata_["result"]
             await session.rollback()
             return result
-    if held is not _ENDED and move["held_cancel"] != cancel:
+    if not isinstance(held, SubscriptionEnded) and move["held_cancel"] != cancel:
         await _unlocked(session, actor)
         try:
             await _stripe(company_id, sub_id, generation, cancel=not cancel, request_key=move["request_key"],
@@ -556,17 +570,20 @@ async def _settle_moving(company_id, entity_id: str, generation: _Generation) ->
             await session.rollback()
 
 
-async def settle_now(session, company_id, entity_id: str, *, decided: str | None, actor) -> dict:
+async def settle_now(session, company_id, entity_id: str, *, decided: str | None, shown: str | None,
+                     actor) -> dict:
     """Settle the agreement's change of who bills now, inside its turn: Check with Stripe again
     (``decided`` None) asks Stripe as the sync does; while a lasting refusal is recorded on it, a
-    person says who bills it instead (STRIPE or CELERP). 409 when no change is moving; otherwise
-    as _settle_move answers or refuses."""
+    person says who bills it instead (STRIPE or CELERP), for the change and refusal they were
+    ``shown`` (billing.decision_shown). 409 when no change is moving or it is not the one shown;
+    otherwise as _settle_move answers or refuses."""
     async with _owner_turn(session, company_id, entity_id):
         await locked_company(session, company_id)
         proj = await billing.locked_agreement(session, company_id, entity_id, scheduled=False)
         if billing.ownership(proj.state).owner is None:
             raise HTTPException(status_code=404, detail=t("subscriptions.err_not_found"))
-        if (move := billing.ownership(proj.state).move) is None:
+        move = billing.ownership(proj.state).move
+        if move is None or (decided is not None and shown != billing.decision_shown(move)):
             raise HTTPException(status_code=409, detail=t("subscriptions.err_billing_owner_settled"))
         return await _settle_move(session, company_id, entity_id, move, actor, _Generation(), decided=decided)
 
@@ -613,8 +630,8 @@ async def change_billing_owner(session, company_id, entity_id: str, *, owner: st
         try:
             answer = await _stripe(company_id, sub_id, generation, cancel=cancel, request_key=request_key,
                                    preview=False)
-        except SubscriptionEnded:
-            answer = _ENDED
+        except SubscriptionEnded as exc:
+            answer = exc
         except Exception as exc:
             # Refused by the relay, or the answer was lost: Stripe is read again (_settle_move).
             await session.rollback()

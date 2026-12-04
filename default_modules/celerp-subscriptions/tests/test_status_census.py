@@ -311,7 +311,9 @@ async def _billing_owner_settle(stripe_company, monkeypatch, arm):
     co = stripe_company
     eid = await _refused_takeover(co, monkeypatch, "manual_due")
     arm()
-    r = await co.ui.post(f"/subscriptions/{eid}/billing-owner/settle", data={"decided": "celerp"})
+    from celerp_subscriptions.billing import decision_shown
+    shown = decision_shown((await agreement_of(co, "sub_1"))["billing_owner"])
+    r = await co.ui.post(f"/subscriptions/{eid}/billing-owner/settle", data={"decided": "celerp", "shown": shown})
     _not_refused(r)
     assert _until(await agreement_of(co, "sub_1")) == "2026-04-01"
     assert _toast(r)["message"] == sentence("subscriptions.takeover_done", date="2026-04-01"), _toast(r)

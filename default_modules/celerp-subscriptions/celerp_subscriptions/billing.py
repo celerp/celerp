@@ -133,6 +133,14 @@ def ownership(state: dict) -> Ownership:
     return Ownership(record["owner"], until, record if record["owner"] == MOVING else None)
 
 
+def decision_shown(move: dict) -> str:
+    """What a person saying who bills a moving change was shown: the change (its key) and the
+    refusal they decide after. Their confirm carries it, so it settles only that change, never
+    one started or refused differently since."""
+    refused = move.get("refused") or {}
+    return f"{move['key']}|{refused.get('key', '')}"
+
+
 def origin(move: dict) -> dict:
     """The ``billing_owner`` record a change of who bills moves from: who billed before it."""
     return {"owner": STRIPE} if move["to"] == CELERP else {"owner": CELERP, "until": move["until"]}
