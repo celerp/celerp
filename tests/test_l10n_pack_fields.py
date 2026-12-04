@@ -109,6 +109,8 @@ async def test_field_schema_contacts_documents(client, session, zz_modules):
     seen = await ui(auth, "GET", f"/docs/{inv}", headers={"Authorization": f"Bearer {viewer}"})
     assert seen.status_code == 200 and "OR-0001" in seen.text, seen.text
     assert f"/docs/{inv}/pack-fields/ph_or_number/edit" not in seen.text
+    editor = await ui(auth, "GET", f"/docs/{inv}/pack-fields/ph_or_number/edit", headers={"Authorization": f"Bearer {viewer}"})
+    assert "Not editable" in editor.text and "OR-0001" not in editor.text, editor.text
 
     # V8: a pack pattern and a pack type each give a message; the value saves.
     es = await zz_company(client, session, "zzES", "EUR")
@@ -168,3 +170,29 @@ async def test_pack_field_cells_edit_and_save(client, session, zz_modules):
     saved = await ui(auth, "PATCH", f"/docs/{inv}/pack-fields/ph_or_number", data={"value": "OR-0002"})
     assert saved.status_code == 200 and "OR-0002" in saved.text, saved.text
     assert (await get(client, auth, inv))["attributes"]["ph_or_number"] == "OR-0002"
+
+
+@pytest.mark.parametrize("token, refusal", [(None, None), ("tok", "Contact not found")])
+def test_pack_field_cells_without_a_session_or_with_a_refused_read(token, refusal):
+    """Each pack field cell route answers in the cell: signed out with no session, and the API's
+    refusal when the page's read is refused; nothing is saved."""
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from ui.api_client import APIError
+    from ui.components.pack_fields import add_pack_field_routes
+    from ui.i18n import t
+
+    async def read(request, tok, entity_id):
+        raise APIError(404, refusal)
+
+    async def save(tok, entity_id, attributes):
+        raise AssertionError("saved without a session or a read")
+
+    app = FastHTML()
+    add_pack_field_routes(app, "/things/{entity_id}", "contact", read, save, lambda request: token)
+    expected = refusal or t("error.session_expired")
+    with TestClient(app) as c:
+        for method, suffix in (("GET", "/display"), ("GET", "/edit"), ("PATCH", "")):
+            r = c.request(method, f"/things/c1/pack-fields/ph_rdo{suffix}", data={"value": "123"})
+            assert r.status_code == 200 and expected in r.text and "cell-error" in r.text, (method, suffix, r.text)
