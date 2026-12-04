@@ -39,6 +39,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings, is_consigned, lot_account, sold_lot_account, sold_lot_key
 from celerp.services.business_time import business_date_at
+from celerp.services.fulfill import returned_from
 from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
@@ -622,9 +623,9 @@ class _Sale:
 
 
 async def _return_after(session: AsyncSession, company_id, sku: str, after_id: int) -> str | None:
-    """The number of a credit note still holding returned stock of this SKU received after
-    ledger entry after_id, or None. A return is valued from a sold lot of its SKU without
-    recording which, so any of them may be the one it drew on."""
+    """The number of the first credit note still holding returned stock of this SKU received
+    after ledger entry after_id, or None: the note a refusal names once returned_from shows
+    units of the lot back."""
     if not sku:
         return None
     rows = (await session.execute(
@@ -679,7 +680,10 @@ async def _sale_of_lot(session: AsyncSession, company_id, entity_id: str, state:
     )).scalars().first()
     data = (sale.data or {}) if sale is not None else {}
     doc_id = data.get("source_doc_id")
-    returned = await _return_after(session, company_id, str(state.get("sku") or ""), sale.id if sale is not None else 0)
+    back = (await returned_from(session, company_id, [entity_id])).get(entity_id)
+    returned = back and back[0] > 0 and (
+        await _return_after(session, company_id, str(state.get("sku") or ""), sale.id if sale is not None else 0)
+        or str(state.get("sku") or ""))
     if returned:
         raise CostRestatementConflict(
             "inventory.err_restate_returned",
