@@ -22,32 +22,58 @@ def _to_uuid(val) -> _uuid.UUID:
     return val if isinstance(val, _uuid.UUID) else _uuid.UUID(str(val))
 
 
-def sale_share(lot: dict, had: Decimal, units: Decimal, currency: str) -> Decimal:
-    """The share of what a sold lot's sale relieved (auto_je.lot_cost_of_sale) that its units
+def sale_share(lot: dict, relieved: Decimal, had: Decimal, units: Decimal, currency: str) -> Decimal:
+    """The share of what a sold lot's sale relieved (``relieved``, sale_relieved) that its units
     ``had`` to ``had + units`` carry (received_share), so the shares of a whole that comes back
     in parts add up to it exactly. Only a lot that went out with units is taken back: a lot
     recording none is refused by name there (money.err_share_outside_whole, 422)."""
-    from celerp.services import auto_je
-
-    return received_share(auto_je.lot_cost_of_sale(lot), had, had + units, to_decimal(lot.get("quantity")), currency)
+    return received_share(relieved, had, had + units, to_decimal(lot.get("quantity")), currency)
 
 
-def returned_cost(lot: dict, back: tuple[Decimal, Decimal], quantity: Decimal, currency: str) -> Decimal:
+def returned_cost(lot: dict, relieved: Decimal, back: tuple[Decimal, Decimal], quantity: Decimal,
+                  currency: str) -> Decimal:
     """What ``quantity`` more units of a sold lot bring back when ``back`` (units, booked) of it
     are back in stock already (returned_from): their own share of what the sale relieved
-    (sale_share), never more than the sale has left to relieve (its cost less what returns
-    booked against it), and the units that reach what it sold take exactly what is left. So a
-    sale's cost comes back once in all, a history booked above or below its share never moves a
-    later receipt's own share, and never what its stock left behind costs now. The one rule a
-    return is costed by. A lot recording no units is never asked for a share here: every
-    quantity reaches what it sold, so it takes what the sale has left (callers pass only parts
-    that went out with units, so that case does not arise)."""
-    from celerp.services import auto_je
-
+    (``relieved``, sale_relieved; sale_share), never more than the sale has left to relieve
+    (that less what returns booked against it), and the units that reach what it sold take
+    exactly what is left. So a sale's cost comes back once in all, a history booked above or
+    below its share never moves a later receipt's own share, and never what its stock left
+    behind costs now. The one rule a return is costed by. A lot recording no units is never
+    asked for a share here: every quantity reaches what it sold, so it takes what the sale has
+    left (callers pass only parts that went out with units, so that case does not arise)."""
     units, booked = back
     sold = to_decimal(lot.get("quantity"))
-    left = max(round_money(auto_je.lot_cost_of_sale(lot), currency) - booked, Decimal(0))
-    return left if units + quantity >= sold else min(sale_share(lot, units, quantity, currency), left)
+    left = max(relieved - booked, Decimal(0))
+    return left if units + quantity >= sold else min(sale_share(lot, relieved, units, quantity, currency), left)
+
+
+async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], currency: str) -> dict[str, Decimal]:
+    """Per sold lot of ``lots`` ({lot id: state}), what its sale booked for it: its share of the
+    cost its sale's line posted, as the finalize entry's allocation snapshot holds it
+    (auto_je.recognized_cogs_of on the lot's ``status_doc_id``), split over the line's lots by
+    what each weighed there (auto_je._shares, as the entry posted it). An older release costed
+    a line's lots summed before rounding, so a lot's own cost rounded is not what was booked
+    for it. A lot the snapshot does not hold whole at the cost it carries (no snapshot, a part
+    split off since, a cost corrected since and booked on its own) relieved its own cost of
+    sale rounded (auto_je.lot_cost_of_sale), as the sale or the correction booked it."""
+    from celerp.services import auto_je
+
+    out = {lot: round_money(auto_je.lot_cost_of_sale(state), currency) for lot, state in lots.items()}
+    docs = sorted({str(s.get("status_doc_id")) for s in lots.values() if s.get("status_doc_id")})
+    for doc_id, recognized in (await auto_je.recognized_cogs_of(session, cid, docs)).items():
+        for alloc in recognized.allocations.values():
+            named = alloc.get("lots") or []
+            parts = {x["lot_entity_id"]: to_decimal(x.get("qty")) * to_decimal(x.get("unit_cost")) for x in named}
+            if not parts or len(parts) != len(named) or not alloc.get("amount"):
+                continue
+            for lot_id, share in auto_je._shares(parts, alloc["amount"], currency).items():
+                state = lots.get(lot_id)
+                qty = next(to_decimal(x.get("qty")) for x in named if x["lot_entity_id"] == lot_id)
+                if (state is not None and str(state.get("status_doc_id")) == doc_id
+                        and qty == to_decimal(state.get("quantity"))
+                        and round_money(parts[lot_id], currency) == out[lot_id]):
+                    out[lot_id] = to_decimal(share)
+    return out
 
 
 @dataclass(frozen=True)
@@ -148,10 +174,12 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         u, v = over.get(key, (Decimal(0), Decimal(0)))
         over[key] = (u + units, money_total((v, value)))
 
+    relieved = await sale_relieved(session, cid, pool, currency)
+
     def take(e: LedgerEntry, lot: str, units: Decimal) -> None:
         """``units`` of ``lot`` taken back by return ``e``, with the share of what its sale relieved they carry."""
         had = units_back.get(lot, Decimal(0))
-        share = sale_share(pool[lot], had, units, currency) if units else Decimal(0)
+        share = sale_share(pool[lot], relieved[lot], had, units, currency) if units else Decimal(0)
         units_back[lot] = had + units
         parts.setdefault(e.id, []).append((lot, share))
 

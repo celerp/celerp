@@ -13299,7 +13299,7 @@ async def receive_return(
         if str(flat.get("status") or "").lower() == "sold" and flat.get("sku") in all_skus:
             sold[r.entity_id] = flat
 
-    from celerp.services.fulfill import returned_cost, returned_from
+    from celerp.services.fulfill import returned_cost, returned_from, sale_relieved
 
     # Each part of the return: the item, the lot it comes back as, how many, and whether a
     # sale sent them out. What of each lot is back already (units, booked) is read from the
@@ -13327,6 +13327,7 @@ async def receive_return(
     # --- Create returned inventory items ---
     now = datetime.now(timezone.utc).isoformat()
     currency = await auto_je.company_currency(session, company_id)
+    relieved = await sale_relieved(session, company_id, pool, currency)
     lot_costs: dict[str, Decimal] = {}
     received_items = []
 
@@ -13364,7 +13365,7 @@ async def receive_return(
 
         if was_sold:
             before = back.get(ref.get("id"), (Decimal(0), Decimal(0)))
-            cost = returned_cost(ref, before, quantity, currency)
+            cost = returned_cost(ref, relieved[ref.get("id")], before, quantity, currency)
             back[ref.get("id")] = (before[0] + quantity, money_total((before[1], round_basis(cost))))
         elif it.unit_cost is not None:
             if (bad := negative_cost_error(it.sku, it.unit_cost)) is not None:
