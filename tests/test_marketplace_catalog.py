@@ -112,6 +112,11 @@ class TestLocalState:
         (_data_dir / "marketplace-catalog-v2.json").write_text("{broken")
         assert mc.read_cached() is None
 
+    @pytest.mark.parametrize("modules", [{"my-module": GOOD}, "my-module", None])
+    def test_read_cached_without_a_module_list_is_none(self, _data_dir, modules):
+        (_data_dir / "marketplace-catalog-v2.json").write_text(json.dumps({"fetched_at": 1, "modules": modules}))
+        assert mc.read_cached() is None
+
     def test_cache_entries_revalidated_on_read(self, _data_dir):
         (_data_dir / "marketplace-catalog-v2.json").write_text(json.dumps(
             {"fetched_at": 1, "modules": [GOOD, {**GOOD, "id": "x", "tier": "nope"}]}
