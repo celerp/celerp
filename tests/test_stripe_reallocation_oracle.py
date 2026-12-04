@@ -1,0 +1,174 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Oracle for a Stripe payment Stripe moves between invoices and back. Stripe detaches a
+successful payment from an invoice and attaches it again (its invoice payments API), so
+the $1,000 pi_split goes $600 to in_a and $300 to in_b (A), then $300 to in_b alone (B),
+then A again. The deliveries replayed are the relay's own, written by its serializer
+(tests/fixtures/stripe_reallocated_payment.json, checked byte for byte against the relay by
+its tests/test_stripe_app_contract.py). After every step:
+
+O1  the allocation follows Stripe's: a payment once applied is not fixed to its invoices;
+O2  an invoice Stripe takes the payment off returns to open, and to paid when it comes back;
+O3  the payment is received once: its postings plus what is unmatched are the $1,000;
+O4  both invoices reconcile: each one's outstanding is its total less what it holds, its
+    status follows, and the books' receivables and deposit account agree;
+O5  any order the relay can hand the deliveries over in, with duplicates, a stale delivery
+    sent again and a delivery delayed until after the next change, ends in the same state.
+The relay sends a payment's deliveries one at a time, the next only once the last is
+acknowledged (its tests/test_instance_events.py), so a delivery written under an earlier
+allocation never lands after a later one; a delivery still waiting carries the newest.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from migration_support import real_client, real_engine  # noqa: F401
+from stripe_connector_support import doc_of, stripe_company, stripe_relay  # noqa: F401  (fixtures)
+from test_receipt_lifecycle_oracle import _books, _kept_and_posted, _trial, invariants
+from test_split_payment_import import _two_open_invoices
+
+pytestmark = pytest.mark.asyncio
+
+_STAGES = json.loads((Path(__file__).parent / "fixtures" / "stripe_reallocated_payment.json").read_text())
+TOTALS = {"in_a": 600.0, "in_b": 300.0}
+
+
+def _delivery(co, stage: str) -> dict:
+    """The relay's delivery at *stage* ("A", "B", "A again"), for this company."""
+    payload = next(s["delivery"] for s in _STAGES if s["stage"] == stage)
+    return {**payload, "company_id": co.cid}
+
+
+def _shares(stage: str) -> dict[str, float]:
+    payload = next(s["delivery"] for s in _STAGES if s["stage"] == stage)
+    return {s["invoice"]: s["amount_minor"] / 100 for s in payload["shares"]}
+
+
+async def _deliver(co, stage: str) -> None:
+    from celerp.services.payments import receive_payment
+    assert await receive_payment(_delivery(co, stage)) is True
+
+
+async def _held(co) -> dict[str, float]:
+    """What each invoice holds of pi_split, by Stripe invoice id."""
+    posted, _ = await _kept_and_posted(co, co.cid)
+    held = dict.fromkeys(TOTALS, 0.0)
+    for entity_id, _, amount in posted:
+        held[entity_id.rsplit(":", 1)[-1]] = round(held[entity_id.rsplit(":", 1)[-1]] + amount, 2)
+    return held
+
+
+def _balance(trial: dict, code: str) -> float:
+    row = next((r for r in trial["lines"] if r["code"] == code), None)
+    return round(float(row["total_debit"]) - float(row["total_credit"]), 2) if row else 0.0
+
+
+async def _reconciled(co, stage: str) -> None:
+    """O1, O2, O3 and O4 at *stage*."""
+    shares = _shares(stage)
+    held = await _held(co)
+    assert held == {i: shares.get(i, 0.0) for i in TOTALS}, ("O1", stage, held)
+    for invoice, total in TOTALS.items():
+        doc = await doc_of(co, invoice)
+        outstanding = float(doc["amount_outstanding"])
+        assert outstanding == round(total - held[invoice], 2), ("O4", stage, invoice, outstanding)
+        assert (doc["status"] == "paid") == (outstanding == 0), ("O2", stage, invoice, doc["status"])
+    await invariants(co, 1000.0)                                                  # O3
+    trial = await _trial(co, co.headers)
+    assert _balance(trial, "1120") == round(sum(TOTALS.values()) - sum(held.values()), 2), ("O4 AR", trial)
+    assert _balance(trial, "1111") == round(sum(held.values()), 2), ("O4 deposit", trial)
+
+
+async def test_a_payment_applied_to_an_invoice_moves_with_stripes_allocation(stripe_company):
+    """O1: in_a held $600 of the payment; once Stripe takes it off in_a, in_a holds nothing
+    of it and in_b keeps its $300."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+    assert await _held(co) == {"in_a": 600.0, "in_b": 300.0}
+    await _deliver(co, "B")
+    assert await _held(co) == {"in_a": 0.0, "in_b": 300.0}
+
+
+async def test_a_paid_invoice_returns_to_open_and_to_paid_with_its_payment(stripe_company):
+    """O2: in_a is paid, open for its whole $600 once Stripe detaches the payment, and paid
+    again once Stripe attaches it."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    seen = []
+    for stage in ("A", "B", "A again"):
+        await _deliver(co, stage)
+        doc = await doc_of(co, "in_a")
+        seen.append((doc["status"], float(doc["amount_outstanding"])))
+    assert seen[0] == ("paid", 0.0) and seen[2] == ("paid", 0.0), seen
+    assert seen[1][0] != "paid" and seen[1][1] == 600.0, seen
+
+
+async def test_moving_the_payment_never_receives_it_twice(stripe_company):
+    """O3: after every step the payment's postings plus what is unmatched are the $1,000
+    received, never more."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ("A", "B", "A again"):
+        await _deliver(co, stage)
+        await invariants(co, 1000.0)
+
+
+async def test_both_invoices_and_the_books_reconcile_after_every_step(stripe_company):
+    """O4: each invoice's outstanding and status, and the receivables and deposit balances,
+    agree with what each invoice holds after every step."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ("A", "B", "A again"):
+        await _deliver(co, stage)
+        await _reconciled(co, stage)
+
+
+# What the installation can receive, in the order it can receive it: a stage's delivery
+# again (a lost acknowledgement), B never sent before the next change (delayed: the
+# waiting delivery then carries A), the stale B sent twice before A is queued, and the
+# deliveries waiting at the end (all A) in any order.
+ORDERS = {
+    "in_order": ("A", "B", "A again"),
+    "every_delivery_twice": ("A", "A", "B", "B", "A again", "A again"),
+    "b_delayed_past_the_next_change": ("A", "A again", "A again"),
+    "stale_b_again_then_the_waiting_ones": ("A", "B", "B", "A again", "A again", "A again"),
+    "the_first_delivery_again_last": ("A", "B", "A again", "A"),
+}
+
+
+@pytest.mark.parametrize("order", list(ORDERS), ids=list(ORDERS))
+async def test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state(stripe_company, order):
+    """O5: every order converges on the state the in-order replay ends in: A, reconciled,
+    and the same records and books."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ORDERS[order]:
+        await _deliver(co, stage)
+        await invariants(co, 1000.0)
+    await _reconciled(co, "A again")
+    held = await _held(co)
+    assert held == {"in_a": 600.0, "in_b": 300.0}, held
+    posted, kept = await _kept_and_posted(co, co.cid)
+    assert [(e, a) for e, _, a in posted] == [("doc:stripe:invoice:in_a", 600.0),
+                                             ("doc:stripe:invoice:in_b", 300.0)], posted
+    assert kept == [("pi_split:balance", 10000)], kept
+    trial = await _trial(co, co.headers)
+    assert (_balance(trial, "1120"), _balance(trial, "1111")) == (0.0, 900.0), trial
+
+
+async def test_after_the_reallocations_the_ledger_rebuilds_as_stored(stripe_company):
+    """After A, B and A again, rebuilding the ledger gives back exactly the stored records
+    and trial balance."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    for stage in ("A", "B", "A again"):
+        await _deliver(co, stage)
+    stored, trial = await _books(co, co.cid), await _trial(co, co.headers)
+    r = await co.api.post("/ledger/rebuild", headers=co.headers)
+    assert r.status_code == 200, r.text
+    assert await _books(co, co.cid) == stored
+    assert await _trial(co, co.headers) == trial
