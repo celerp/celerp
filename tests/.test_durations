@@ -33118,5 +33118,21 @@
     "tests/test_unmatched_record.py::test_a_delivered_payment_paid_inside_the_opening_balances_is_kept_off_the_books": 0.8312911670655012,
     "tests/test_unmatched_record.py::test_a_recorded_payment_something_followed_on_stays_on_the_invoice[dispute]": 0.6641366828698665,
     "tests/test_unmatched_record.py::test_a_recorded_payment_something_followed_on_stays_on_the_invoice[fee]": 0.5387697250116616,
-    "tests/test_unmatched_record.py::test_voiding_an_invoice_whose_recorded_payment_can_go_back_names_its_payments": 0.38929265388287604
+    "tests/test_unmatched_record.py::test_voiding_an_invoice_whose_recorded_payment_can_go_back_names_its_payments": 0.38929265388287604,
+    "tests/test_receipt_lifecycle_oracle.py::test_what_stripe_takes_off_an_invoice_after_a_person_recorded_the_balance_stays_held[more_onto_the_balance]": 5.565779615193605,
+    "tests/test_receipt_lifecycle_oracle.py::test_what_stripe_takes_off_an_invoice_after_a_person_recorded_the_balance_stays_held[onto_the_invoice_it_was_recorded_on]": 3.478896024171263,
+    "tests/test_split_payment_import.py::test_a_share_a_person_recorded_on_another_invoice_is_not_asked_about_again": 2.179241418838501,
+    "tests/test_stripe_reallocation_oracle.py::test_a_paid_invoice_returns_to_open_and_to_paid_with_its_payment": 2.279914343962446,
+    "tests/test_stripe_reallocation_oracle.py::test_a_payment_applied_to_an_invoice_moves_with_stripes_allocation": 2.0204332650173455,
+    "tests/test_stripe_reallocation_oracle.py::test_after_the_reallocations_the_ledger_rebuilds_as_stored": 2.7814419402275234,
+    "tests/test_stripe_reallocation_oracle.py::test_both_invoices_and_the_books_reconcile_after_every_step": 2.728757845237851,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[b_delayed_past_the_next_change]": 2.354001438943669,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[every_delivery_twice]": 2.790967687033117,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[in_order]": 2.855790083995089,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[none_delayed_past_the_next_change]": 2.2578652859665453,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[none_twice]": 2.358367916662246,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[stale_b_again_then_the_waiting_ones]": 2.4725871081463993,
+    "tests/test_stripe_reallocation_oracle.py::test_every_order_the_deliveries_can_arrive_in_ends_in_the_same_state[the_first_delivery_again_last]": 2.4825239398051053,
+    "tests/test_stripe_reallocation_oracle.py::test_moving_the_payment_never_receives_it_twice": 2.6258020768873394,
+    "tests/test_stripe_reallocation_oracle.py::test_the_invoice_stripe_takes_the_payment_off_is_asked_about_until_the_change_arrives": 2.0764237479306757
 }
