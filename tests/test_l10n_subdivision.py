@@ -91,6 +91,10 @@ async def test_location_subdivision_picker(client, session):
     page = await ui(auth, "GET", "/settings/inventory?tab=locations")
     assert page.status_code == 200, page.text
     assert "Region" in page.text and cell + "/edit" in page.text
+    unknown_tab = await ui(auth, "GET", "/settings/inventory?tab=no-such-tab")
+    assert unknown_tab.status_code == 200 and "Region" in unknown_tab.text, unknown_tab.text
+    assert cell + "/edit" in unknown_tab.text, unknown_tab.text
+    assert 'href="/settings/inventory?tab=locations" class="tab tab--active"' in unknown_tab.text, unknown_tab.text
 
     editor = await ui(auth, "GET", cell + "/edit")
     assert editor.status_code == 200, editor.text
