@@ -437,3 +437,22 @@ async def test_credentials_and_approval_pages(client, session, zz_modules, data_
     superseded = await record(client, auth, "classification", module_version="0.1.0", reference="AUTH-3",
                               body={"classification": "reapproved"})
     assert superseded.status_code == 409, superseded.text
+
+
+def test_tax_compliance_pages_without_a_session_go_to_sign_in():
+    """Mounted where no sign-in guard runs first, each tax compliance page sends a signed-out
+    request to sign in without reading the API."""
+    from unittest.mock import patch
+
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, OPERATIONS_PATH, SETTINGS_PATH
+    from ui.routes.tax_compliance import setup_routes
+
+    app = FastHTML()
+    setup_routes(app)
+    with patch("ui.api_client._local_client", side_effect=AssertionError("API called")), TestClient(app) as c:
+        for path in (SETTINGS_PATH, CREDENTIALS_PATH, APPROVAL_PATH, OPERATIONS_PATH):
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 302 and r.headers["location"] == "/login", (path, r.status_code, r.text)
