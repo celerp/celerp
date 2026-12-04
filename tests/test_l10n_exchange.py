@@ -453,3 +453,13 @@ async def test_document_page_downloads_einvoice(client, session):
         assert r.headers["content-disposition"].startswith("attachment")
     order = await doc(client, auth, "purchase_order", [line(10.0)])
     assert "ubl.xml" not in (await ui(auth, "GET", f"/docs/{order}")).text
+
+
+def test_document_allowance_counts_in_its_own_rate_not_the_last_lines():
+    from celerp.exchange import ubl as ubl_io
+    from celerp.exchange.en16931 import check
+
+    # The allowance carries the first line's 21% rate; the last line is at 10%.
+    model = ubl_io.read(ubl(lines=((1, "100.00", "A", 21), (1, "50.00", "B", 10)), allowance="5.00"))
+    assert {(a.rate, a.amount) for a in model.allowances} == {(Decimal(21), Decimal("5.00"))}
+    check(model)
