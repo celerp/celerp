@@ -176,3 +176,60 @@ def test_the_line_items_import_offers_the_celerp_export_choice():
                                           "line_items": []}))
     assert f'type="checkbox" name="{CELERP_EXPORT_FIELD}" value="1" id="csv-import-celerp-export"' in page
     assert "getElementById('csv-import-celerp-export')" in page
+
+
+_DOORS = [("/lists/list:Q-1/items/csv", "get_list", "patch_list"), ("/docs/doc:Q-1/items/csv", "get_doc", "patch_doc")]
+
+
+async def _post_lines(path: str, read: str, write: str, body: bytes):
+    """POST a line-items CSV to one door; returns the response and the resource's patch mock."""
+    from httpx import ASGITransport, AsyncClient
+    from ui.app import app as ui_app
+    from ui.api_client import APIError
+    doc = {"entity_id": "list:Q-1", "ref_id": "Q-1", "list_type": "quotation", "version": 3, "line_items": []}
+    other = ({"get_doc": AsyncMock(side_effect=APIError(404, "Document not found"))} if read == "get_list"
+             else {"get_list": AsyncMock(side_effect=AssertionError("lists API"))})
+    written = AsyncMock(return_value={"event_id": "e1"})
+    async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+        c.cookies.update({"celerp_token": make_test_token(role="owner")})
+        with patch(f"ui.api_client.{read}", new=AsyncMock(return_value=doc)), \
+             patch(f"ui.api_client.{write}", new=written), \
+             patch("ui.api_client.list_items", new=AsyncMock(return_value={"items": []})), \
+             patch.multiple("ui.api_client", **other):
+            r = await c.post(path, files={"file": ("lines.csv", body)})
+    return r, written
+
+
+@pytest.mark.parametrize("path, read, write", _DOORS)
+@pytest.mark.parametrize("column", ["qty", "price", "discount", "tax_rate"])
+@pytest.mark.parametrize("bad", ["12,50", "abc", "nan", "1e400"])
+async def test_a_bad_number_in_any_column_refuses_the_file_naming_the_cell(path, read, write, column, bad):
+    """Every numeric column of the line-items CSV reads through one parser: a cell that is
+    not a finite number refuses the whole file, naming its row and column, and nothing is
+    saved, even when an earlier row was good."""
+    from ui.i18n import t
+    good = {"qty": "2", "price": "12.5", "discount": "0", "tax_rate": "7"}
+    rows = [{"description": "Widget", **good}, {"description": "Gadget", **good, column: bad}]
+    r, written = await _post_lines(path, read, write, _csv(rows))
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == t("doc.csv_number_invalid", row=2, column=column, value=bad)
+    written.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path, read, write", _DOORS)
+@pytest.mark.parametrize("qty", ["0", "-2"])
+async def test_a_quantity_not_above_zero_refuses_the_file(path, read, write, qty):
+    from ui.i18n import t
+    r, written = await _post_lines(path, read, write, f"description,qty\nWidget,{qty}\n".encode())
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == t("doc.csv_quantity_invalid", row=1, column="qty", value=qty)
+    written.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path, read, write", _DOORS)
+async def test_blank_number_cells_take_the_column_default(path, read, write):
+    r, written = await _post_lines(path, read, write,
+                                   b"description,qty,price,discount,tax_rate\nWidget,,12.5,,\n")
+    assert r.status_code == 200, r.text
+    (line,) = written.await_args.args[2]["line_items"]
+    assert (line["quantity"], line["unit_price"], line["discount_pct"]) == (1, 12.5, 0)

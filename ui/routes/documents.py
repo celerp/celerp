@@ -26,6 +26,7 @@ from ui.api_client import APIError, error_code, error_message
 from celerp.accounting_roles import account_label
 from celerp.downloads import content_disposition
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
+from celerp.importers.tabular import finite_float
 from celerp.services.units import (
     DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number, quantity_step,
     unit_decimals,
@@ -2221,6 +2222,9 @@ def setup_routes(app):
         "account": "account_code", "gl_code": "account_code",
     }
 
+    # The numeric columns and the value a blank cell takes (no price: the catalog's).
+    _CSV_NUMBER_DEFAULTS: dict[str, float | None] = {"quantity": 1, "unit_price": None, "discount_pct": 0, "tax_rate": 0}
+
     def _map_csv_header(header: str) -> str | None:
         """Map a CSV header to a canonical column name, or None if unmapped."""
         h = header.strip().lower().replace("-", "_").replace(" ", "_")
@@ -2317,7 +2321,7 @@ def setup_routes(app):
         # Parse rows
         new_lines: list[dict] = []
         price_list = form.get("price_list") or DEFAULT_PRICE_LIST_NAME
-        qty_column = next((h for h, canon in col_map.items() if canon == "quantity"), "")
+        header_of = {canon: h for h, canon in col_map.items()}
         for row_number, row in enumerate(rows, start=1):
             mapped_row: dict[str, str] = {}
             for csv_col, canon in col_map.items():
@@ -2328,35 +2332,28 @@ def setup_routes(app):
 
             sku = mapped_row.get("sku", "")
             desc = mapped_row.get("description", "")
-            qty_str = mapped_row.get("quantity", "1")
-            price_str = mapped_row.get("unit_price", "")
-            disc_str = mapped_row.get("discount_pct", "0")
             unit = mapped_row.get("unit", "")
             tax_code = mapped_row.get("tax_code", "")
-            tax_rate_str = mapped_row.get("tax_rate", "0")
             hs_code = mapped_row.get("hs_code", "")
             account_code = mapped_row.get("account_code", "")
 
-            try:
-                qty = float(qty_str) if qty_str else 1
-            except ValueError:
-                qty = math.nan
-            # A line holds a positive quantity; any other cell refuses the file, naming it.
-            if not (math.isfinite(qty) and qty > 0):
-                return _J({"error": t("doc.csv_quantity_invalid", row=row_number, column=qty_column,
-                                      value=qty_str)}, status_code=400)
-            try:
-                unit_price = float(price_str) if price_str else None
-            except ValueError:
-                unit_price = None
-            try:
-                discount_pct = float(disc_str) if disc_str else 0
-            except ValueError:
-                discount_pct = 0
-            try:
-                tax_rate = float(tax_rate_str) if tax_rate_str else 0
-            except ValueError:
-                tax_rate = 0
+            # One parser for every numeric column; a bad cell refuses the file, naming it,
+            # before anything is saved. A blank cell takes the column's default.
+            numbers: dict[str, float | None] = {}
+            for canon, default in _CSV_NUMBER_DEFAULTS.items():
+                text = mapped_row.get(canon, "")
+                try:
+                    numbers[canon] = finite_float(text) if text else default
+                except ValueError:
+                    return _J({"error": t("doc.csv_number_invalid", row=row_number,
+                                          column=header_of[canon], value=text)}, status_code=400)
+            qty, unit_price = numbers["quantity"], numbers["unit_price"]
+            discount_pct, tax_rate = numbers["discount_pct"], numbers["tax_rate"]
+            # A line holds a positive quantity.
+            if qty <= 0:
+                return _J({"error": t("doc.csv_quantity_invalid", row=row_number,
+                                      column=header_of["quantity"], value=mapped_row["quantity"])},
+                          status_code=400)
 
             # Resolve against the catalog: barcode (unique) binds directly; an exact
             # SKU matching multiple physical lots is flagged for attention rather than
