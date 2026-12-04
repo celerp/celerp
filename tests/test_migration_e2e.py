@@ -592,6 +592,43 @@ async def test_sample_migration_finalizes_and_reconciles(real_engine, monkeypatc
     assert "Move your first company" in page
 
 
+async def test_a_connection_lost_inside_one_settlement_fails_the_step_with_that_error(
+        real_engine, monkeypatch, tmp_path):
+    """The database connection dies while one settlement is written: the step stops with the
+    disconnect, not one record marked failed and a later unrelated rollback error, and none of
+    the step's payments land."""
+    from sqlalchemy import func, text
+
+    import celerp_docs.migration_sink as docs_sink
+    from celerp.importers.sample import SAMPLE_ARTIFACT
+    from celerp.models.ledger import LedgerEntry
+
+    real_settle = docs_sink._settle
+    killed: list[int] = []
+
+    async def settle_on_a_lost_connection(context, *args):
+        if not killed:
+            pid = (await context.session.execute(text("select pg_backend_pid()"))).scalar_one()
+            async with real_engine.connect() as other:
+                await other.execute(text("select pg_terminate_backend(:pid)"), {"pid": pid})
+            killed.append(pid)
+        return await real_settle(context, *args)
+
+    monkeypatch.setattr(docs_sink, "_settle", settle_on_a_lost_connection)
+    run, _rejected = await migrate(real_engine, SAMPLE_ARTIFACT.read_bytes(), SAMPLE_ARTIFACT.name,
+                                   {"mode": "full_history"}, monkeypatch, tmp_path)
+    assert killed, "the sample has no settlement, so no connection was lost"
+    assert run.status == "failed"
+    assert run.error_summary["phase"] == "settlements"
+    assert run.error_summary["error_class"] not in ("PendingRollbackError", "Mismatch"), run.error_summary
+    async with maker(real_engine)() as s:
+        settled = (await s.execute(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == run.company_id, LedgerEntry.event_type == "doc.payment.received",
+            LedgerEntry.data["method"].as_string() == "migration",
+        ))).scalar_one()
+    assert settled == 0
+
+
 @pytest.mark.parametrize("source, decisions", [
     ("basic", {"mode": "full_history"}),
     ("basic", {"mode": "cutover", "cutover_date": "2026-02-28"}),
