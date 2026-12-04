@@ -196,3 +196,34 @@ def test_pack_field_cells_without_a_session_or_with_a_refused_read(token, refusa
         for method, suffix in (("GET", "/display"), ("GET", "/edit"), ("PATCH", "")):
             r = c.request(method, f"/things/c1/pack-fields/ph_rdo{suffix}", data={"value": "123"})
             assert r.status_code == 200 and expected in r.text and "cell-error" in r.text, (method, suffix, r.text)
+
+
+@pytest.mark.parametrize("status", [422, 401])
+def test_pack_field_save_refused(monkeypatch, status):
+    """A refused save redraws the cell with the API's refusal as an error toast; an expired session
+    (401) is passed on to the app's sign-in handler instead of being drawn in the cell."""
+    import ui.components.pack_fields as pack_fields
+    from fasthtml.common import FastHTML
+    from starlette.testclient import TestClient
+
+    from ui.api_client import APIError
+
+    monkeypatch.setattr(pack_fields, "effective_field_schema",
+                        lambda settings, entity: [{"key": "ph_rdo", "label": "RDO code"}])
+
+    async def read(request, tok, entity_id):
+        return {"ph_rdo": "123"}, {}, {}, False
+
+    async def save(tok, entity_id, attributes):
+        raise APIError(status, "Value refused")
+
+    app = FastHTML()
+    pack_fields.add_pack_field_routes(app, "/things/{entity_id}", "contact", read, save, lambda request: "tok")
+    with TestClient(app) as c:
+        if status == 401:
+            with pytest.raises(APIError):
+                c.patch("/things/c1/pack-fields/ph_rdo", data={"value": "456"})
+            return
+        r = c.patch("/things/c1/pack-fields/ph_rdo", data={"value": "456"})
+    assert r.status_code == 200 and "123" in r.text, r.text
+    assert "Value refused" in r.headers.get("HX-Trigger", ""), r.headers
