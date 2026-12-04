@@ -996,11 +996,10 @@ async def receive_dispute(payload: dict) -> bool:
         if parts is not None:
             held = await _split_dispute_holder(session, cid, target_doc, reference, parts)
             if held is None:
-                # No invoice holds a share: told when a share its invoice refused is kept
-                # unmatched, otherwise its shares are not here yet.
-                if await session.scalar(select(UnmatchedPayment.reference).where(
-                        UnmatchedPayment.reference.in_([_share_key(reference, i) for i, _ in parts]),
-                        UnmatchedPayment.recorded_company.is_(None)).limit(1)) is None:
+                # No invoice holds a share: told when a part of it is kept unmatched (a share
+                # its invoice refused, or what Stripe left on the customer's balance),
+                # otherwise its shares are not here yet.
+                if not await _kept_unmatched(session, reference):
                     return False
                 row, payment, parked = None, None, True
             else:
@@ -1014,12 +1013,11 @@ async def receive_dispute(payload: dict) -> bool:
             entries = [p for p in ((row.state or {}) if row is not None else {}).get("payments", [])
                        if p.get("reference") == reference and p.get("method") == "stripe"]
             payment = next((p for p in entries if p.get("status") == "active"), None)
-            # A payment no invoice holds is parked while it is kept unmatched (whether or not the
-            # invoice it was delivered for is here); otherwise, with its invoice here or none
-            # named (adopted without one), it is not here yet.
-            parked = not entries and await session.scalar(
-                select(UnmatchedPayment.reference).where(UnmatchedPayment.reference == reference,
-                                                         UnmatchedPayment.recorded_company.is_(None))) is not None
+            # A payment no invoice holds (none ever did, or Stripe took it off) is parked while
+            # a part of it is kept unmatched (whether or not the invoice it was delivered for is
+            # here); otherwise, with its invoice here or none named (adopted without one), it is
+            # not here yet.
+            parked = payment is None and await _kept_unmatched(session, reference)
             if not entries and not parked and (row is not None or not target_doc):
                 return False  # its payment is not here yet
             limit = to_decimal(payment.get("amount") or 0) if payment is not None else None
@@ -1065,6 +1063,17 @@ async def receive_dispute(payload: dict) -> bool:
     # A payment still unmatched is one a person can record: the step stays with Cloud and
     # is recorded on the invoice holding the payment once they do.
     return problem != "unmatched"
+
+
+async def _kept_unmatched(session, receipt: str) -> bool:
+    """Whether a part of the provider payment *receipt* (the whole payment, a share of it,
+    or what Stripe left on the customer's balance) is kept among the unmatched payments
+    for a person to record. Read without a lock: a dispute reads it after locking its
+    document."""
+    return await session.scalar(select(UnmatchedPayment.reference).where(
+        (UnmatchedPayment.reference == receipt)
+        | UnmatchedPayment.reference.startswith(receipt + ":", autoescape=True),
+        UnmatchedPayment.recorded_company.is_(None)).limit(1)) is not None
 
 
 async def _split_dispute_holder(session, cid: uuid.UUID, doc_id: str, reference: str,
@@ -1322,6 +1331,8 @@ async def receive_refund(payload: dict) -> bool:
         # A refund of a split payment goes to the share of the invoice its Stripe credit note
         # names, wherever that share is held; with none it is kept until a person applies it.
         from celerp_docs.doc_service import stripe_invoice_doc
+        if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
+            return False
         invoice = payload.get("stripe_invoice")
         named_share = isinstance(invoice, str) and invoice.startswith("in_")
         entity_id = stripe_invoice_doc(invoice) if named_share else ""
@@ -1532,7 +1543,7 @@ async def receive_release(payload: dict) -> bool:
     company_id, entity_id, reference = named
     cid = _company(company_id)
     if "shares" in payload:
-        if _split_parts(payload.get("shares"), 10**18) is None:
+        if _split_parts(payload.get("shares"), BIGINTEGER_MAX) is None:
             return False
         await _release_split(cid, reference, released_at)
         return True
