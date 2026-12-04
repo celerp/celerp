@@ -684,6 +684,77 @@ def test_every_insert_into_a_fresh_parented_table_names_a_row_its_function_built
     assert built and not wrong, wrong
 
 
+# What a writer of a HELD_KEYED table does before it owes a key: holds the parent row (a
+# locking read, an UPDATE through the fetch's own guard, a DELETE returning the keys), or has
+# just been issued the key by the relay.
+_HOLDS = ("with_for_update(", "lock=True", "_locked_row(", "self._update(", "delete_company_fetches(",
+          "delete_login_fetches(", '_cloud("POST"')
+
+
+@pytest.mark.parametrize("table", sorted(lock_rank.HELD_KEYED))
+def test_every_insert_into_a_held_keyed_table_follows_a_hold_of_its_parent_row(table):
+    """HELD_KEYED holds: the table's only unique key is the named column, one function inserts
+    it and nothing else, and every call of that function follows, in its own function, a hold
+    of the parent row or a key just issued by the relay; a function that does neither passes
+    the question to each of its callers, which must."""
+    import ast
+
+    from celerp.models.base import Base
+
+    column, parent = lock_rank.HELD_KEYED[table]
+    mappers = {m.local_table.name: m for m in Base.registry.mappers}
+    assert parent in mappers
+    t = mappers[table].local_table
+    assert [c.name for c in t.primary_key.columns] == [column]
+    assert not [c for c in t.constraints if c.__class__.__name__ == "UniqueConstraint"]
+    assert not [i for i in t.indexes if i.unique] and not [c for c in t.columns if c.unique]
+
+    model = mappers[table].class_.__name__
+    functions, inserters = [], set()
+    for path, text in _production_sources():
+        # A schema migration runs alone, before the app serves anything.
+        if "migrations" in path.parts:
+            continue
+        assert "INSERT INTO " + table not in text, f"{path}: SQL insert into {table}"
+        lines = text.splitlines()
+        for fn in ast.walk(ast.parse(text)):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.append((path, fn, lines))
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("insert", "pg_insert") \
+                            and any(getattr(a, "id", None) == model for a in node.args):
+                        inserters.add(fn.name)
+    assert len(inserters) == 1, inserters
+
+    def callers(name: str):
+        """(path, innermost function, line) of every call of *name*."""
+        for path, fn, lines in functions:
+            inner = {id(n) for sub in ast.walk(fn) if sub is not fn
+                     and isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in ast.walk(sub)}
+            for node in ast.walk(fn):
+                if id(node) not in inner and isinstance(node, ast.Call) and \
+                        (getattr(node.func, "id", None) or getattr(node.func, "attr", None)) == name:
+                    yield path, fn, lines, node.lineno
+
+    wrong, seen, todo = [], set(), [next(iter(inserters))]
+    while todo:
+        name = todo.pop()
+        sites = list(callers(name))
+        if not sites:
+            wrong.append(f"{name}: no caller holds the row")
+        for path, fn, lines, line in sites:
+            before = "\n".join(lines[fn.lineno - 1:line])
+            if any(mark in before for mark in _HOLDS):
+                continue
+            if fn.name.startswith("_") or fn.name == "lost":
+                if fn.name not in seen:
+                    seen.add(fn.name)
+                    todo.append(fn.name)
+            else:
+                wrong.append(f"{path}:{line}: {fn.name} calls {name} holding no {parent} row")
+    assert not wrong, wrong
+
+
 # ── R1: rows of a company the transaction inserted; R2: inserts under the company lock ──
 
 _COMPANY = "INSERT INTO companies (id, name, slug) VALUES ($1::UUID, $2, $3)"

@@ -202,7 +202,8 @@ async def delete_company_fetches(session: AsyncSession, company_id: uuid.UUID) -
 async def open_company_reads(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, int]]:
     """The open Xero reads a reset of *company_id* would end: each starter's name and how many."""
     rows = await session.execute(
-        select(User.name, func.count()).join(User, User.id == MigrationAttachmentFetch.started_by_user_id)
+        select(User.name, func.count()).select_from(MigrationAttachmentFetch)
+        .join(User, User.id == MigrationAttachmentFetch.started_by_user_id)
         .where(_of_company(company_id), MigrationAttachmentFetch.status.in_(OPEN))
         .group_by(User.name).order_by(User.name))
     return [(name, n) for name, n in rows.all()]

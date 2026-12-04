@@ -112,8 +112,8 @@ RANKS: dict[str, int] = {
     "row:connector_media_tokens": 82,
     "row:marketplace_configs": 87, "row:work_centers": 88, "row:supporter_badges": 89, "row:ai_usage": 90,
     "row:ai_job_steps": 91, "row:subscription_email_attempts": 92,
-    # A relay close is owed in the transaction that ends or deletes its Xero reads, after
-    # their rows (migration_xero_attachments owe_closes), before the notices and a login delete.
+    # A relay close owed is forgotten in a transaction of its own once the relay confirms it
+    # (migration_xero_attachments close_owed); its insert waits on no row (HELD_KEYED).
     "row:migration_relay_closes": 94,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
@@ -1404,6 +1404,14 @@ FRESH_KEYED = frozenset({"migration_cleanup_tasks", "notifications", "password_r
 # tests/test_lock_rank_checker.py proves each table's writers do.
 FRESH_PARENTED = {"password_reset_notices": ("reset_id", "password_resets")}
 
+# Tables whose only unique key is one column naming a row of another table that every writer
+# holds (FOR UPDATE, UPDATE or DELETE) before it inserts, or a value the relay has just issued:
+# two inserts of one key are serialised by that row, so an insert waits on no row of its own
+# table. migration_relay_closes: a Xero read's relay fetch is owed a close only by the
+# transaction holding the read's row (or the start that was just issued it and kept nothing).
+# tests/test_lock_rank_checker.py proves each table's writers do.
+HELD_KEYED = {"migration_relay_closes": ("cloud_id", "migration_attachment_fetches")}
+
 
 # Company tables whose rows have a gate of their own in place of the company's lock: a login's
 # sessions are taken only under the login's session generation (its user_auth_state row FOR
@@ -1415,7 +1423,7 @@ ROW_GATES = {"session_registry": "row:user_auth_state"}
 
 def _insert_waits_on_no_key(table: str) -> bool:
     """Whether an insert into *table* can wait on no other transaction's row of it."""
-    return table in FRESH_KEYED or table in FRESH_PARENTED
+    return table in FRESH_KEYED or table in FRESH_PARENTED or table in HELD_KEYED
 
 # Tables whose unique keys, those holding the company aside, are one column the writer draws
 # from ``secrets`` (stored as is or as its hash): no two inserts carry one value, so that key
@@ -1957,7 +1965,7 @@ def _scan_writers(files) -> dict[str, set[tuple[str, str, str]]]:
 def static_writers() -> dict[str, list[str]]:
     """class -> sorted "path function" of every production function that takes a row lock of a
     company's table the recorder counts: updates, deletes and locking reads, and inserts into a
-    table whose insert waits on a key of its own (not FRESH_KEYED or FRESH_PARENTED, not serial-keyed)."""
+    table whose insert waits on a key of its own (not FRESH_KEYED, FRESH_PARENTED or HELD_KEYED, not serial-keyed)."""
     out: dict[str, set[str]] = defaultdict(set)
     for table, found in _scan_writers(_production_files()).items():
         if table not in _app_tables() or not _company_owned(table):
