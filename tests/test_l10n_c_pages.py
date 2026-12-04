@@ -439,9 +439,43 @@ async def test_credentials_and_approval_pages(client, session, zz_modules, data_
     assert superseded.status_code == 409, superseded.text
 
 
+async def test_tax_compliance_refusals_answer_in_place(client, session, zz_modules, data_dir):
+    """Each tax compliance form answers a refusal with its reason and status for the page's error
+    banner and stores nothing; a cell whose read or save is refused says why in the cell, keeping
+    the typed value; a branch the list does not have opens an empty editor."""
+    from unittest.mock import AsyncMock, patch
+
+    from ui.api_client import APIError
+
+    auth = await zz_company(client, session, "zzPH")
+    base = "/settings/tax-compliance"
+    replies = {
+        "obligation": await ui(auth, "POST", base + "/obligation", data={"module": "no-such-module", "from": FROM}),
+        "branch": await ui(auth, "POST", base + "/branches", data={"location_id": "", "reference": ""}),
+        "credential": await ui(auth, "POST", base + "/credentials", data={"label": ""}),
+        "record": await ui(auth, "POST", base + "/approval", data={"kind": "classification", "module_version": ""}),
+        "outcome": await ui(auth, "POST", base + "/operations/op-none/outcome", data={"state": "accepted"}),
+    }
+    for name, r in replies.items():
+        assert r.status_code in (400, 404, 409, 422), (name, r.status_code, r.text)
+        assert r.headers["content-type"].startswith("text/plain") and r.text.strip(), (name, r.text)
+    assert (await obligation(client, auth))["tax_compliance"].get("obligation") is None
+
+    module = COUNTRY_MODULE["zzPH"]
+    assert (await ui(auth, "POST", base + "/obligation", data={"module": module, "from": FROM})).status_code == 200
+    with patch("ui.api_client.compliance_obligation", new=AsyncMock(side_effect=APIError(503, "Compliance store down"))):
+        unread = await ui(auth, "GET", base + "/obligation/to/edit")
+    assert 'class="cell-error"' in unread.text and "Compliance store down" in unread.text, unread.text
+    refused = await ui(auth, "PATCH", base + "/obligation/from", data={"value": "not-a-date"})
+    assert 'class="cell-error"' in refused.text and 'value="not-a-date"' in refused.text, refused.text
+    assert (await obligation(client, auth))["tax_compliance"]["obligation"]["from"] == FROM
+    stray = await ui(auth, "GET", base + "/branches/no-such-branch/pos/edit")
+    assert stray.status_code == 200 and 'value=""' in stray.text and "cell-error" not in stray.text, stray.text
+
+
 def test_tax_compliance_pages_without_a_session_go_to_sign_in():
     """Mounted where no sign-in guard runs first, each tax compliance page sends a signed-out
-    request to sign in without reading the API."""
+    request to sign in without reading the API, and a cell opened or saved says so in the cell."""
     from unittest.mock import patch
 
     from fasthtml.common import FastHTML
@@ -456,3 +490,6 @@ def test_tax_compliance_pages_without_a_session_go_to_sign_in():
         for path in (SETTINGS_PATH, CREDENTIALS_PATH, APPROVAL_PATH, OPERATIONS_PATH):
             r = c.get(path, follow_redirects=False)
             assert r.status_code == 302 and r.headers["location"] == "/login", (path, r.status_code, r.text)
+        for method, path in (("GET", "/obligation/to/edit"), ("PATCH", "/obligation/to")):
+            r = c.request(method, SETTINGS_PATH + path, data={"value": "2030-01-01"})
+            assert "You were signed out" in r.text and "cell-error" in r.text, (path, r.text)
