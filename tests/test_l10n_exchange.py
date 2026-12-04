@@ -197,6 +197,17 @@ async def test_ubl_cii_roundtrip_en16931(client, session, zz_modules):
     assert r.status_code == 404, r.text
 
 
+def test_allowances_and_charges_survive_both_writers():
+    from celerp.exchange import cii
+    from celerp.exchange import ubl as ubl_io
+
+    model = ubl_io.read(ubl(line_allowance="10.00", allowance="5.00", charge="7.00"))
+    assert model.lines[0].allowance == Decimal("10.00")
+    assert sorted((a.charge, a.amount) for a in model.allowances) == [
+        (False, Decimal("5.00")), (True, Decimal("7.00"))]
+    assert cii.read(cii.write(model)) == model and ubl_io.read(ubl_io.write(model)) == model
+
+
 async def test_received_ubl_imports_bill_with_original(client, session):
     auth = await zz_company(client, session, "zzES", "EUR")
     data = ubl()
