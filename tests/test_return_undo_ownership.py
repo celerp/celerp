@@ -197,3 +197,41 @@ async def test_a_receipt_undo_on_goods_no_receipt_of_its_own_brought_in_is_refus
     assert u.status_code == 409, u.text
     assert "docs.undo_receipt_not_its_own" in u.text, u.text
     assert (await _state(session, auth, parcel))["status"] == "available"
+
+
+async def test_voiding_a_vendor_credit_memo_undoes_only_the_return_that_raised_it(client, session, auth):
+    """No new vendor credit memo can name the return it was raised for, and one whose stored state
+    names a return another memo was raised for cannot undo that return when it is voided: the
+    return stays, and voiding the memo the return raised still undoes it."""
+    from test_receipt_accounting import _finalize, _return
+    from test_supplier_return_settles_bill import _restated_bill
+
+    doc, _, parcel = await _restated_bill(client, session, auth, from_order=False, cost=300.0)
+    r = await client.post(f"/docs/{doc}/payment", headers=auth["headers"],
+                          json={"amount": 50.0, "bank_account": "1111",
+                                "payment_date": (await _state(session, auth, doc))["issue_date"]})
+    assert r.status_code == 200, r.text
+    r = await _return(client, auth, doc, parcel, 10)
+    assert r.status_code == 200, r.text
+    note = r.json()["supplier_credit_doc_id"]
+    raised = await _state(session, auth, note)
+    sent_back = await _state(session, auth, parcel)
+    memo = {"doc_type": "debit_note", "contact_id": raised.get("contact_id") or "supplier:1",
+            "original_doc_id": doc, "line_items": [{"name": "Credit", "quantity": 1, "unit_price": 1.0}]}
+    r = await client.post("/docs", headers=auth["headers"], json={**memo, "source_return": raised["source_return"]})
+    assert r.status_code == 422 and "source_return" in r.text, r.text
+    r = await client.post("/docs", headers=auth["headers"], json=memo)
+    assert r.status_code == 200, r.text
+    other = r.json()["id"]
+    await _finalize(client, auth, other)
+    await _forge(session, auth, other, source_return=raised["source_return"])
+
+    r = await client.post(f"/docs/{other}/void", headers=auth["headers"], json={})
+    assert r.status_code == 409, r.text
+    assert await _state(session, auth, parcel) == sent_back
+    assert (await _state(session, auth, doc))["amount_outstanding"] == 0.0
+
+    r = await client.post(f"/docs/{note}/void", headers=auth["headers"], json={})
+    assert r.status_code == 200, r.text
+    assert (await _state(session, auth, doc))["amount_outstanding"] == 70.0
+    assert (await _state(session, auth, parcel))["status"] != sent_back["status"]

@@ -8319,7 +8319,9 @@ async def _undo_supplier_return(session, company_id, user_id, note_id: str, note
     doc_id = str(note.get("original_doc_id") or "")
     doc = await _get_doc(session, company_id, doc_id, for_update=True)
     returned = await find_event_by_idempotency(session, company_id, key)
-    if returned is None or returned.entity_id != doc_id or returned.event_type != "doc.items_returned":
+    # The return is undone only by voiding the memo it raised, as its own event names it.
+    if (returned is None or returned.entity_id != doc_id or returned.event_type != "doc.items_returned"
+            or (returned.data or {}).get("supplier_credit_doc_id") != note_id):
         raise HTTPException(status_code=409, detail=refusal(
             "debit_note.return_missing",
             "The return this vendor credit memo was raised for cannot be found, so voiding it cannot "
