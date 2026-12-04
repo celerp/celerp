@@ -185,6 +185,9 @@ _B_REFUSED = {
     "rule naming an unknown territory": (_set(("subdivision_rules", 1, "territory"), "igic"), "subdivision_rules"),
     "rule naming an unknown code": (_set(("subdivision_rules", 1, "when", "subdivision_in"), ["TH-99"]), "subdivision_rules"),
     "rule with an unknown condition": (_set(("subdivision_rules", 0, "when"), {"seller_is_vat": True}), "subdivision_rules"),
+    "rule with two conditions": (_set(("subdivision_rules", 0, "when"),
+                                      {"buyer_subdivision_differs": True, "subdivision_in": ["TH-50"]}), "subdivision_rules"),
+    "rule with no condition": (_set(("subdivision_rules", 0, "when"), {}), "subdivision_rules"),
     "field key repeated": (_repeat_field, "fields"),
     "legal key outside the list": (_set(("legal", "footer"), "x"), "legal"),
 }
