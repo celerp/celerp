@@ -284,3 +284,15 @@ def test_config_to_env_pythonpath_includes_module_dirs():
     assert "celerp-accounting" in pythonpath
     assert "celerp-inventory" in pythonpath
     assert "celerp-contacts" in pythonpath
+
+
+def test_tax_id_valid_from_takes_only_a_hyphenated_calendar_day():
+    import datetime as dt
+
+    from celerp.localization.identity import iso_day
+
+    assert iso_day("2026-01-05") == dt.date(2026, 1, 5)
+    # date.fromisoformat also reads these; the row date is YYYY-MM-DD only.
+    for value in ("20260105", "2026-W02-1", "2026-005", 20260105):
+        with pytest.raises(ValueError):
+            iso_day(value)
