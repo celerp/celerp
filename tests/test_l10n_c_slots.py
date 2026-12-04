@@ -85,6 +85,18 @@ def test_module_pack_tag_mismatch_installs_refused(module_dir):
         assert key in str(refused.value), (key, str(refused.value))
 
 
+def test_module_pack_needs_met_by_a_loaded_pack(monkeypatch):
+    """A module whose tags and minimum version one loaded pack meets is admitted; the same
+    needs above that pack's version are named."""
+    from celerp import localization
+    from celerp.modules.pack_admission import refusal, unmet_needs
+
+    monkeypatch.setattr(localization, "packs", lambda: {"ZZ": {"version": "2.1", "tags": ["zz-e", "zz-x"]}})
+    needs = {"pack_tags": ["zz-e"], "min_pack_version": "2.0"}
+    assert unmet_needs(needs) is None and refusal(needs) is None
+    assert unmet_needs({**needs, "min_pack_version": "2.2"}) == "zz-e, 2.2"
+
+
 async def test_module_pack_tag_mismatch_disables_slots(client, session, module_dir, monkeypatch):
     """[X8] At start a mismatched module's entries are unread: the slot answers none of its keys,
     the modules page shows the notice and a governed issue is refused naming the module."""
