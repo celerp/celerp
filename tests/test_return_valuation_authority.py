@@ -188,3 +188,21 @@ async def test_removing_sub_cent_lots_takes_off_what_their_account_carries(clien
     await remove_opening_lots(session, auth["company_id"], lots, None, f"rm-{uuid.uuid4()}")
     await session.commit()
     assert round(before - await _account_net(session, auth["company_id"], code), 2) == 0.02
+
+
+@pytest.mark.parametrize("raw", ['"abc"', "NaN", "1e300", "-1", '""'])
+async def test_a_malformed_value_per_unit_is_refused_for_every_role(client, session, raw):
+    """The price gate comes first, so a role without price setting is refused whatever it
+    typed; one with price setting still meets the value's own checks (a number, finite,
+    storable, not below zero). Nothing comes in either way."""
+    ctx = await perm_setup(client, session, currency="USD")
+    sku = f"RVM-{uuid.uuid4().hex[:4]}"
+    cn = await _cn(client, {"headers": ctx["admin_h"]}, None, [{"sku": sku, "qty": 2}])
+    before = await _created(session)
+    body = '{"items": [{"sku": "%s", "quantity": 2, "unit_cost": %s}], "idempotency_key": "%s"}'
+    for who in ("operator_h", "manager_h"):
+        r = await client.post(f"/docs/{cn}/receive-return", content=body % (sku, raw, uuid.uuid4()),
+                              headers={**ctx[who], "Content-Type": "application/json"})
+        assert r.status_code in (403, 422), (who, raw, r.text)
+        await session.rollback()
+        assert await _created(session) == before, (who, raw)
