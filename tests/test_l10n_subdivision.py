@@ -95,6 +95,12 @@ async def test_location_subdivision_picker(client, session):
     editor = await ui(auth, "GET", cell + "/edit")
     assert editor.status_code == 200, editor.text
     assert "Canarias (ES-CN)" in editor.text and f'hx-patch="{cell}"' in editor.text
+    from unittest.mock import AsyncMock, patch
+
+    from ui.api_client import APIError
+    with patch("ui.api_client.get_company", new=AsyncMock(side_effect=APIError(404, "Company not found"))):
+        refused = await ui(auth, "GET", cell + "/edit")
+    assert "Company not found" in refused.text and "cell-error" in refused.text, refused.text
 
     saved = await ui(auth, "PATCH", cell, data={"value": "ES-CN"})
     assert saved.status_code == 200 and "Canarias (ES-CN)" in saved.text, saved.text
