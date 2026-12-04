@@ -415,3 +415,25 @@ async def test_every_rewrite_of_lines_read_from_the_server_names_the_version_it_
     calls = [m.group(0) for p in root.rglob("*.py")
              for m in re.finditer(r'api\.patch_doc\(token, \w+, \{"line_items":(?:[^\n]|\n\s+(?=expected_version=))*', p.read_text())]
     assert len(calls) == 7 and all("expected_version=" in call for call in calls), calls
+
+
+async def test_line_tax_component_read_sends_only_the_known_contact_and_type(monkeypatch):
+    """The editor asks the server which component a new line takes, naming the contact and the
+    document type it knows and leaving out what it does not, and reads back the component."""
+    import httpx
+
+    import ui.api_client as api
+
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"component": "inter"})
+
+    monkeypatch.setattr(api, "_get_transport", lambda: httpx.MockTransport(answer))
+    assert await api.get_line_tax_component("token", "contact:c1", "invoice") == "inter"
+    assert await api.get_line_tax_component("token", None, "bill") == "inter"
+    assert [(r.url.path, dict(r.url.params)) for r in seen] == [
+        ("/companies/me/line-tax-component", {"contact_id": "contact:c1", "doc_type": "invoice"}),
+        ("/companies/me/line-tax-component", {"doc_type": "bill"}),
+    ]
