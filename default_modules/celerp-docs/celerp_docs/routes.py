@@ -13081,18 +13081,26 @@ class ReceiveReturnPayload(BaseModel):
         "otherwise such a receipt is refused as a likely duplicate."))
 
 
-def _returned_lot_origin(ref: dict, cost: Decimal, *, sold: bool = True) -> dict:
-    """What a lot a customer returned keeps of the sold lot it came back from: the sold lot
-    itself (``returned_from``, so the goods trace back to the receipt that brought them in),
-    and the inventory account its value goes back to, or for consigned goods the consignment
-    (still the consignor's, on the payable the sale was costed against). Goods no sale sent
-    out (``sold`` False) keep the lot's account and owner but do not come from it."""
-    came_from = {"returned_from": ref["id"]} if ref.get("id") and sold else {}
-    if not is_consigned(ref):
-        return {**came_from, **({LOT_ACCOUNT_FIELD: lot_account(ref)}
-                                if cost > 0 else {})}
-    return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
-            **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
+async def _returned_lot_origin(session: AsyncSession, company_id: str, ref: dict, cost: Decimal, *,
+                               sold: bool) -> dict:
+    """Who owns a lot a customer return writes, which account holds its value and where it
+    came from, from the return's own facts only (``ref`` lends the product, never its owner).
+
+    Goods a sale sent out (``sold``) come back from that sold lot (``returned_from``, so they
+    trace back to the receipt that brought them in): onto the inventory account it was
+    valued in, or for consigned goods back on the consignment, still the consignor's, on the
+    payable the sale was costed against. Goods no sale sent out are the company's own stock,
+    on the account a new lot of bought stock takes (new_lot_account), whatever their value."""
+    if sold:
+        came_from = {"returned_from": ref["id"]}
+        if is_consigned(ref):
+            return {**came_from, "consignment_flag": "in", CONSIGNOR_PAYABLE_FIELD: ref.get(CONSIGNOR_PAYABLE_FIELD),
+                    **({CONSIGNOR_FIELD: ref[CONSIGNOR_FIELD]} if ref.get(CONSIGNOR_FIELD) else {})}
+        if ref.get(LOT_ACCOUNT_FIELD) or cost > 0:
+            return {**came_from, LOT_ACCOUNT_FIELD: lot_account(ref)}
+        return {**came_from, **await _returned_lot_origin(session, company_id, ref, cost, sold=False)}
+    account = await new_lot_account(session, company_id, AccountRole.INVENTORY_PURCHASED)
+    return {LOT_ACCOUNT_FIELD: account} if account else {}
 
 
 def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back, stock: dict[str, dict],
@@ -13332,11 +13340,7 @@ async def receive_return(
         else:
             raise HTTPException(status_code=422, detail=catalog_refusal(
                 "documents.err_return_value_needed", sku=it.sku, quantity=plain_number(quantity)))
-        if ref:
-            origin = _returned_lot_origin(ref, cost, sold=was_sold)
-        else:
-            origin = {LOT_ACCOUNT_FIELD: account} if cost > 0 and (account := await new_lot_account(
-                session, company_id, AccountRole.INVENTORY_PURCHASED)) else {}
+        origin = await _returned_lot_origin(session, company_id, ref, cost, sold=was_sold)
         item_data = {
             "sku": it.sku,
             "name": resolved_name,
@@ -13354,8 +13358,7 @@ async def receive_return(
             # the barcode is freshly minted above.
             "gtin": ref.get("gtin") or li_fallback.get("gtin") or None,
             "description": ref.get("description") or li_fallback.get("description") or "",
-            # Returned goods go back onto the account the sold lot was valued in, and
-            # consigned goods go back on consignment, owed to no one again.
+            # Owner, account and provenance from the return's own facts (_returned_lot_origin).
             **origin,
             "category": ref.get("category") or li_fallback.get("category") or "",
             "attributes": ref.get("attributes") or li_fallback.get("attributes") or {},
@@ -13392,7 +13395,7 @@ async def receive_return(
         )
         if was_sold:
             lot_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
-        elif not is_consigned(item_data):
+        else:
             found_costs[item_id] = auto_je.lot_cost_of_sale(item_data)
         received_items.append({
             "item_id": item_id,

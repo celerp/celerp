@@ -13,7 +13,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.services.fulfill import returned_from
 from migration_support import real_client, real_engine  # noqa: F401  (fixtures)
 from stock_books import assert_settled
-from test_consignment_in_sale import COGS, PAYABLE, _books, _consign, _sell, _settled
+from test_consignment_in_sale import COGS, PAYABLE, PURCHASED, _books, _consign, _sell, _settled
 from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _set_cost, _state
 from test_credit_and_return_bounds import _cn, _no_sale, _refused, _return
@@ -186,22 +186,59 @@ async def test_row15_a_returned_lot_sold_again_costs_what_it_came_back_at(client
     await assert_settled(client, session, auth)
 
 
-async def test_row16_consigned_goods_and_a_unit_past_the_sale_come_back_on_consignment(client, session, auth):
+async def _company_stock(session, auth, item_id: str, cost: float) -> None:
+    """A lot a return wrote with no sale behind it: the company's own stock at ``cost``, on
+    the account bought stock takes, owing no consignor and coming from no other lot."""
+    state = await _state(session, auth, item_id)
+    assert state.get("consignment_flag") != "in" and not state.get("consignor_contact_id"), state
+    assert not state.get("consignor_payable_code") and not state.get("returned_from"), state
+    assert state["inventory_account_code"] == PURCHASED and state["cost_total"] == cost, state
+
+
+async def test_row16_consigned_goods_go_back_on_consignment_and_a_unit_past_the_sale_is_company_stock(
+        client, session, auth):
     """Two consigned units sold, three come back: the two go back on consignment with the
-    payable restored, and the third, which no sale sent out, is received on the consignment
-    too with nothing posted: no payable, no cost of sales, no stock gain."""
+    payable restored, and the third, which no sale sent out, is the company's own stock at
+    the product's cost, booked as a stock gain, and sells again off inventory."""
     _consignment, lot = await _consign(client, session, auth)
     doc = await _sell(client, session, auth, lot)
     sku = (await _state(session, auth, lot))["sku"]
     cn = await _memo(client, auth, doc, [(sku, 2, 40.0)])
+    gain = await _net(session, auth, GAIN)
     r = await _return(client, auth, cn, sku, 3, lot)
     assert r.status_code == 200, r.text
-    items = r.json()["received_items"]
-    assert sorted((b["quantity"], bool(b.get("no_sale"))) for b in items) == [(1.0, True), (2.0, False)], items
-    for b in items:
-        assert (await _state(session, auth, b["item_id"]))["consignment_flag"] == "in"
+    items = {bool(b.get("no_sale")): b for b in r.json()["received_items"]}
+    assert (items[False]["quantity"], items[True]["quantity"]) == (2.0, 1.0), items
+    assert (await _state(session, auth, items[False]["item_id"]))["consignment_flag"] == "in"
+    await _company_stock(session, auth, items[True]["item_id"], 5.0)
     assert await _books(session, auth, PAYABLE, COGS) == {PAYABLE: 0.0, COGS: 0.0}
-    assert await _net(session, auth, GAIN) == 0
+    assert await _net(session, auth, GAIN) == gain - 5
+    await _settled(client, session, auth)
+    again = await _invoice(client, auth, [(items[True]["item_id"], sku, 1)])
+    await _ship(client, auth, again, items[True]["item_id"])
+    assert await _books(session, auth, PAYABLE, COGS) == {PAYABLE: 0.0, COGS: 5.0}
+    await _settled(client, session, auth)
+
+
+async def test_a_unit_with_no_sale_named_by_a_consigned_lot_is_company_stock(client, session, auth):
+    """The only lot of a SKU is held on consignment and never sold; a memo on no invoice takes
+    one unit back naming that lot. The unit is the company's own stock at the product's cost
+    with its stock gain, never the consignor's, and it sells again off inventory."""
+    _consignment, lot = await _consign(client, session, auth)
+    sku = (await _state(session, auth, lot))["sku"]
+    for named in (None, lot):
+        cn = await _memo(client, auth, None, [(sku, 1, 40.0)])
+        gain = await _net(session, auth, GAIN)
+        back = await _no_sale(session, auth, await _return(client, auth, cn, sku, 1, named), 5.0, sku)
+        await _company_stock(session, auth, back["item_id"], 5.0)
+        assert await _net(session, auth, GAIN) == gain - 5
+    assert await _books(session, auth, PAYABLE) == {PAYABLE: 0.0}
+    await _settled(client, session, auth)
+    cogs = await _net(session, auth, "cogs")
+    again = await _invoice(client, auth, [(back["item_id"], sku, 1)])
+    await _ship(client, auth, again, back["item_id"])
+    assert await _net(session, auth, "cogs") == cogs + 5
+    assert await _books(session, auth, PAYABLE) == {PAYABLE: 0.0}
     await _settled(client, session, auth)
 
 
