@@ -16,7 +16,7 @@ from fasthtml.common import to_xml
 
 from test_cost_restatement import _item, _state
 from test_receipt_accounting import _OPENING, _books, _doc, _finalize, _receive
-from test_undo_receipt_moved_on import _sell_one
+from test_undo_receipt_moved_on import _sell_one, _split_one
 
 
 
@@ -130,11 +130,40 @@ def test_po_page_has_no_undo_receipt_when_nothing_was_received():
     assert 'hx-delete="/docs/doc:PO-1/receive"' not in html
 
 
-def test_po_page_has_no_undo_receipt_once_the_goods_left_stock():
-    # A receipt the API would refuse (goods returned to the supplier) offers no undo control.
+def test_po_page_has_no_undo_receipt_when_the_api_would_refuse():
     html = _po_page(status="partial_returned", received_items=[{"quantity_received": 1, "sku": "B"}],
-                    returned_items=[{"quantity_returned": 1, "sku": "B"}])
+                    undo_receipt_refused=True)
     assert 'hx-delete="/docs/doc:PO-1/receive"' not in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("doc_type", ["purchase_order", "bill"])
+@pytest.mark.parametrize("take", [_sell_one, _split_one])
+async def test_no_undo_receipt_control_once_received_goods_moved_on(client, session, auth, doc_type, take):
+    from ui.routes.documents import _doc_detail
+
+    lines = [{"sku": "UNDO-G", "name": "Goods", "quantity": 4, "unit_price": 10.0}]
+    if doc_type == "purchase_order":
+        doc_id = await _sent_po(client, auth, lines)
+    else:
+        doc_id = await _doc(client, auth, "bill", lines)
+        await _finalize(client, auth, doc_id)
+    r = await _receive(client, auth, doc_id,
+                       {"po_line_index": 0, "sku": "UNDO-G", "name": "Goods", "quantity_received": 2})
+    assert r.status_code == 200, r.text
+    [parcel] = (await _state(session, auth, doc_id))["received_item_ids"]
+
+    async def page() -> str:
+        doc = (await client.get(f"/docs/{doc_id}", headers=auth["headers"])).json()
+        return to_xml(_doc_detail(doc, role="owner"))
+
+    assert f'hx-delete="/docs/{doc_id}/receive"' in await page()
+
+    await take(client, auth, parcel)
+    assert f'hx-delete="/docs/{doc_id}/receive"' not in await page()
+    # The page offers no control exactly because the API refuses.
+    r = await client.delete(f"/docs/{doc_id}/receive", headers=auth["headers"])
+    assert r.status_code in (409, 422), r.text
 
 
 def test_po_page_has_no_undo_receipt_without_permission():

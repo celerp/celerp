@@ -1979,6 +1979,12 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     doc["line_holds"] = await _line_holds(session, company_id, entity_id)
     doc["revert_refused"] = (await revert_check(session, company_id, entity_id, row.state,
                                                 await read_company_units(session, company_id))).reasons
+    if doc.get("doc_type") in ("bill", "purchase_order") and doc.get("received_items"):
+        try:
+            await _check_receipt_undo(session, company_id, entity_id, row.state, lock=False)
+            doc["undo_receipt_refused"] = False
+        except HTTPException:
+            doc["undo_receipt_refused"] = True
     returnable = doc.get("status") in SUPPLIER_RETURN_STATUSES.get(doc.get("doc_type"), ())
     if doc.get("doc_type") in ("bill", "consignment_in", "purchase_order") and (
             returnable or doc.get("returned_items")):
@@ -13611,42 +13617,12 @@ async def _receipt_measures_on_lots(session: AsyncSession, company_id, entity_id
     return added
 
 
-@router.delete("/{entity_id}/receive", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Undo receiving the goods of a purchase order.")
-async def undo_receive(
-    entity_id: str,
-    company_id: str = Depends(get_current_company_id),
-    _: None = require_permission("fulfill_documents"),
-    user=Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    return await undo_receive_record(entity_id, company_id, user, session, commit=True)
-
-
-async def undo_receive_record(entity_id: str, company_id: str, user, session: AsyncSession, *,
-                              commit: bool = True) -> dict:
-    """Undo everything received on a bill or a purchase order.
-
-    A receipt exists when the document has received anything, expense and asset lines
-    included. Archives the parcels the receipts created, takes back off each lot already
-    on hand what the receipts added to it, and returns the landed cost they capitalised.
-    The bill still stands, so what it booked stays booked; goods its purchase order's receipts
-    booked onto a lot move off the lot's account with them. Undoing means the receipt never
-    happened, so once any unit it brought in has left stock (sold, written off, used, returned,
-    moved on) it is refused: those goods go back by a return to the supplier, at cost. Goods
-    already returned to the supplier keep the receipt in place: undoing it would orphan the
-    posted return. Undoing a receipt already undone reports that instead of failing.
-    ``commit=False`` leaves the transaction open, so a caller that undoes inside a larger
-    change keeps it atomic."""
-    from celerp.services import auto_je
-
-    row = await _get_doc(session, company_id, entity_id, for_update=True)
-    state = row.state
-    if state.get("doc_type") not in ("bill", "purchase_order"):
-        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
-    if not state.get("received_items"):
-        if await _receipt_already_undone(session, company_id, entity_id):
-            return {"undone": True, "item_ids": [], "already_undone": True}
-        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_none"))
+async def _check_receipt_undo(session: AsyncSession, company_id, entity_id: str, state: dict, *,
+                              lock: bool) -> dict[str, dict]:
+    """Raise the refusal when the receipt on a bill or purchase order cannot be undone; else
+    the states of the lots it brought goods into. The one rule for Undo receipt:
+    undo_receive_record answers with it under the lots' locks (``lock``), and GET /docs/{id}
+    reads it (``undo_receipt_refused``) so the page offers the control only when it holds."""
     if state.get("returned_items"):
         raise HTTPException(status_code=409, detail=refusal(
             "docs.undo_receipt_after_return",
@@ -13667,18 +13643,17 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
             status_code=409,
             detail=t("documents.err_undo_receive_legacy"),
         )
-    from celerp_inventory.routes import restock_measures
     from celerp_inventory.services import goods_basis
-
-    unit_map = await _get_unit_map(session, company_id)
-    now = datetime.now(timezone.utc).isoformat()
 
     # Pre-flight: no unit has left what the receipt brought in, every parcel is still as the
     # receipt left it and every lot still holds what came in.
-    item_rows = {eid: r.state for eid, r in
-                 (await lock_projections(session, company_id, [*received_item_ids, *added])).items()}
-    # Read under the lots' locks, so no change to their measures can slip in before the undo.
-    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, state)
+    lot_ids = [*received_item_ids, *added]
+    if lock:
+        rows = (await lock_projections(session, company_id, lot_ids)).values()
+    else:
+        rows = (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_id.in_(lot_ids)))).scalars().all()
+    item_rows = {r.entity_id: r.state for r in rows}
     came_in = await _returnable_quantities(session, company_id, entity_id, state)
     topped_up = [lot for lot, (qty, _) in added.items() if qty > 0]
     gone, split_since = await _units_gone_since_receipt(session, company_id, entity_id,
@@ -13729,6 +13704,56 @@ async def undo_receive_record(entity_id: str, company_id: str, user, session: As
     if blocked:
         raise _undo_blocked("docs.undo_receipt_blocked", "The receipt cannot be undone", blocked)
 
+    return item_rows
+
+
+@router.delete("/{entity_id}/receive", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs"}, summary="Undo receiving the goods of a purchase order.")
+async def undo_receive(
+    entity_id: str,
+    company_id: str = Depends(get_current_company_id),
+    _: None = require_permission("fulfill_documents"),
+    user=Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await undo_receive_record(entity_id, company_id, user, session, commit=True)
+
+
+async def undo_receive_record(entity_id: str, company_id: str, user, session: AsyncSession, *,
+                              commit: bool = True) -> dict:
+    """Undo everything received on a bill or a purchase order.
+
+    A receipt exists when the document has received anything, expense and asset lines
+    included. Archives the parcels the receipts created, takes back off each lot already
+    on hand what the receipts added to it, and returns the landed cost they capitalised.
+    The bill still stands, so what it booked stays booked; goods its purchase order's receipts
+    booked onto a lot move off the lot's account with them. Undoing means the receipt never
+    happened, so once any unit it brought in has left stock (sold, written off, used, returned,
+    moved on) it is refused: those goods go back by a return to the supplier, at cost. Goods
+    already returned to the supplier keep the receipt in place: undoing it would orphan the
+    posted return. Undoing a receipt already undone reports that instead of failing.
+    ``commit=False`` leaves the transaction open, so a caller that undoes inside a larger
+    change keeps it atomic."""
+    from celerp.services import auto_je
+
+    row = await _get_doc(session, company_id, entity_id, for_update=True)
+    state = row.state
+    if state.get("doc_type") not in ("bill", "purchase_order"):
+        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_bill_only"))
+    if not state.get("received_items"):
+        if await _receipt_already_undone(session, company_id, entity_id):
+            return {"undone": True, "item_ids": [], "already_undone": True}
+        raise HTTPException(status_code=409, detail=t("documents.err_undo_receive_none"))
+    item_rows = await _check_receipt_undo(session, company_id, entity_id, state, lock=True)
+    # Read under the lots' locks, so no change to their measures can slip in before the undo.
+    measures_added = await _receipt_measures_on_lots(session, company_id, entity_id, state)
+    received_item_ids = state.get("received_item_ids") or []
+    added = _lot_additions(state)
+    topped_up = [lot for lot, (qty, _) in added.items() if qty > 0]
+    from celerp_inventory.routes import restock_measures
+    from celerp_inventory.services import goods_basis
+
+    unit_map = await _get_unit_map(session, company_id)
+    now = datetime.now(timezone.utc).isoformat()
     undo_suffix = str(uuid.uuid4())
 
     for iid in received_item_ids:
