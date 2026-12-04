@@ -8,8 +8,12 @@ An item sold by a weight unit shows its quantity as its net weight, in its sell 
 the sell unit changed or a transform made the item, so the item showed carats while it
 stored grams. Every write now stores what the item shows (engine._seal_net_weight); this
 pass gives each item an earlier release left behind the same fields, as an item.updated in
-its history. Each company is told once (notify_once) how many items were corrected and
-which could not be.
+its history. Only a stale number, a missing weight or a unit that is not a weight unit is
+corrected: an item that stores its weight in another weight unit (2 gram on an item sold by
+the carat, as an earlier sell-unit change could leave it) cannot be read in the sell unit
+(units.net_weight_in_other_unit), so it is never written, only named with its stored weight
+for a person to check. Each company is told once (notify_once) how many items were
+corrected, which could not be, and which to check.
 
 Runs at startup, gated by a marker set only once no company holds such an item: a company
 staged for a migration, an item the repair is refused for (a lot held on a memo refuses a
@@ -17,7 +21,8 @@ change to its measures) and an item whose write failed for another reason (the d
 dropped it) all leave the marker unset, so every start retries them until they are
 repaired. Each item is repaired in its own savepoint, so one that fails is rolled back
 alone. A refused item is named in the notice (notify_once: a repeated start with the same
-item refused tells nothing new); a failed write is logged, never named, and retried. A
+item refused tells nothing new); a failed write is logged, never named, and retried. An
+item to check holds no marker: no start can correct it, only a person, and it is told once. A
 restored company (on_company_restored) is repaired as it is restored, whatever the marker
 says, since a backup from an earlier release brings its items back as that release stored
 them; one it cannot repair unsets the marker. The idempotency key carries the item's
@@ -45,7 +50,21 @@ _PARTS = {
     ("corrected", "many"): "notice.weight_unit_repair.corrected_many",
     ("skipped", "one"): "notice.weight_unit_repair.skipped_one",
     ("skipped", "many"): "notice.weight_unit_repair.skipped_many",
+    ("check", "one"): "notice.weight_unit_repair.check_one",
+    ("check", "many"): "notice.weight_unit_repair.check_many",
 }
+
+
+def _check_label(state: dict, entity_id: str) -> str:
+    """The item named for a person to check, with the weight it stores ("SKU (2 gram)")."""
+    from celerp.services.units import plain_number
+
+    weight = state.get("weight")
+    try:
+        weight = plain_number(float(weight))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return f"{lot_label(state, entity_id)} ({weight} {state.get('weight_unit')})"
 
 
 def _stale_fields(state: dict, unit_map: dict) -> dict:
@@ -90,7 +109,7 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
 
     from celerp.models.projections import Projection
     from celerp.services.migrations import is_company_migration_staged
-    from celerp.services.units import build_unit_map, settings_units
+    from celerp.services.units import build_unit_map, net_weight_in_other_unit, settings_units
 
     unit_map = build_unit_map(settings_units(company.settings))
     weight_units = [name for name, unit in unit_map.items() if unit.get("unit_type") == "weight"]
@@ -100,8 +119,11 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
                Projection.state["sell_by"].as_string().in_(weight_units))
         .order_by(Projection.entity_id)
     )).all()
-    stale = {entity_id: state for entity_id, state in rows if _stale_fields(state or {}, unit_map)}
-    if not stale:
+    check = [_check_label(state, entity_id) for entity_id, state in rows
+             if net_weight_in_other_unit(state or {}, unit_map)]
+    stale = {entity_id: state for entity_id, state in rows
+             if not net_weight_in_other_unit(state or {}, unit_map) and _stale_fields(state or {}, unit_map)}
+    if not stale and not check:
         return 0, 0
     if await is_company_migration_staged(session, company.id):
         return None
@@ -111,7 +133,7 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
             async with session.begin_nested():
                 row = await session.get(Projection, {"company_id": company.id, "entity_id": entity_id})
                 changed = _stale_fields(row.state or {}, unit_map)
-                if not changed:
+                if not changed or net_weight_in_other_unit(row.state or {}, unit_map):
                     continue
                 await emit_event(
                     session, company_id=company.id, entity_id=entity_id, entity_type="item",
@@ -128,16 +150,17 @@ async def _repair_company(session: AsyncSession, company) -> tuple[int, int] | N
             log.exception("Correcting the stored weight unit of item %s failed; the next start retries", entity_id)
             continue
         corrected += 1
-    await _notify(session, company.id, corrected, refused)
+    await _notify(session, company.id, corrected, refused, check)
     return corrected, len(refused) + failed
 
 
-async def _notify(session: AsyncSession, company_id, corrected: int, skipped: list[str]) -> None:
+async def _notify(session: AsyncSession, company_id, corrected: int, skipped: list[str],
+                  check: list[str]) -> None:
     """Tell the company once what the repair did: how many items it corrected, where to see
-    them, and each item it could not correct. Each sentence is a keyed message, so the bell
-    shows it in the reader's language. Nothing corrected and nothing skipped (every stale row
-    re-read clean) is nothing to tell: no notice."""
-    if not corrected and not skipped:
+    them, each item it could not correct and each item a person has to check. Each sentence
+    is a keyed message, so the bell shows it in the reader's language. Nothing corrected,
+    skipped or to check (every stale row re-read clean) is nothing to tell: no notice."""
+    if not corrected and not skipped and not check:
         return
     from celerp.accounting_roles import catalog_refusal
     from celerp.notifications.service import notify_once
@@ -147,7 +170,8 @@ async def _notify(session: AsyncSession, company_id, corrected: int, skipped: li
         return catalog_refusal(_PARTS[key, "one" if count == 1 else "many"], count=count, **params)
 
     parts = ([part("corrected", corrected)] if corrected else []) + \
-            ([part("skipped", len(skipped), items=", ".join(skipped))] if skipped else [])
+            ([part("skipped", len(skipped), items=", ".join(skipped))] if skipped else []) + \
+            ([part("check", len(check), items=", ".join(check))] if check else [])
     await notify_once(session, company_id, "system", t(f"{_NOTICE}.title", "en"),
                       " ".join(p["message"] for p in parts), action_url="/inventory",
                       i18n={"title": f"{_NOTICE}.title", "body": f"{_NOTICE}.body", "params": {"parts": parts}})

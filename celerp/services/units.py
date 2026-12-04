@@ -145,6 +145,15 @@ def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
     return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
 
 
+def net_weight_in_other_unit(item: dict, unit_map: dict[str, dict]) -> bool:
+    """True when an item sold by a weight unit stores a weight in another weight unit (2 gram
+    on an item sold by the carat): units carry no conversion, so neither the weight nor the
+    quantity can be read as the other, and neither replaces the other unread."""
+    sell_by, weight_unit = item.get("sell_by"), item.get("weight_unit")
+    return (is_weight_unit(sell_by, unit_map) and is_weight_unit(weight_unit, unit_map)
+            and weight_unit != sell_by and item.get("weight") not in (None, ""))
+
+
 def quantity_in_unit(item: dict, unit: str, unit_map: dict[str, dict]):
     """The item's net weight (item_net_weight) when it is held in ``unit``, else None: a
     weight is never read in another unit, since units carry no conversion between them."""

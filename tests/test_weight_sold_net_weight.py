@@ -113,10 +113,11 @@ async def test_transform_to_a_carat_child_stores_carats(client, auth, session):
 
 
 async def _as_an_earlier_release_left_it(session, auth, item_id: str) -> None:
-    """A carat item an earlier release stored with the gram unit it was made from."""
+    """A carat item an earlier release stored with a weight its quantity moved away from (a
+    stale number in the sell unit): the repair stores the quantity."""
     session.expire_all()
     row = await session.get(Projection, (auth["company_id"], item_id))
-    row.state = {**row.state, "weight": 200, "weight_unit": "gram"}
+    row.state = {**row.state, "weight": 200, "weight_unit": "carat"}
     await session.commit()
 
 
@@ -200,6 +201,48 @@ async def test_startup_repair_tells_the_company_once(client, auth, session):
     assert len([n for n in await _notices(session, auth) if n.i18n["title"] == "notice.weight_unit_repair.title"]) == 1
 
 
+async def test_a_weight_stored_in_another_weight_unit_is_named_never_relabelled(client, auth, session):
+    """An item sold by one weight unit that stores its weight in another cannot be read in its
+    sell unit (units carry no conversion): v2.10.0's sell-unit change left a 2 gram stone as
+    {quantity 2, sell_by carat, weight 2, weight_unit gram} (2 gram is 10 carat, not 2), and a
+    transform left 1000 carat storing 200 gram. Neither is written; each is named with the
+    weight it stores for a person to check, once, and neither holds the marker, since no start
+    can correct it. A stale number in the sell unit beside them is still corrected."""
+    v2_10 = await _create(client, auth, "SYNCED", 2, "carat")
+    transformed = await _create(client, auth, "CUT-OLD", 1000, "carat")
+    stale = await _create(client, auth, "SOLD-DOWN", 1000, "carat")
+    for item, weight in ((v2_10, 2), (transformed, 200)):
+        session.expire_all()
+        row = await session.get(Projection, (auth["company_id"], item))
+        row.state = {**row.state, "weight": weight, "weight_unit": "gram"}
+        await session.commit()
+    await _as_an_earlier_release_left_it(session, auth, stale)
+    kept = {item: await _state(session, auth, item) for item in (v2_10, transformed)}
+
+    await _reset_marker(session)
+    await _start(session)
+    for item, state in kept.items():
+        assert await _state(session, auth, item) == state
+    assert await _weight(session, auth, stale) == (1000, "carat")
+    assert await _repairs(session, auth) == 1
+    assert await _marker(session) == "done"
+    told = await _repair_notices(session, auth)
+    assert len(told) == 1
+    parts = {p["message_key"]: p["params"] for p in told[0].i18n["params"]["parts"]}
+    assert parts["notice.weight_unit_repair.corrected_one"]["count"] == 1
+    check = parts["notice.weight_unit_repair.check_many"]
+    assert check["count"] == 2
+    assert sorted(check["items"].split(", ")) == ["CUT-OLD (200 gram)", "SYNCED (2 gram)"]
+    assert "Celerp cannot tell which figure is right" in told[0].body
+
+    await _reset_marker(session)
+    await _start(session)
+    assert await _repairs(session, auth) == 1
+    assert len(await _repair_notices(session, auth)) == 2  # the re-run names the items to check alone, once
+    await _start(session)
+    assert len(await _repair_notices(session, auth)) == 2
+
+
 async def _marker(session):
     from celerp.migrations._data_reconcile import get_meta
     from celerp_inventory.weight_unit_repair import WEIGHT_UNIT_REPAIR_KEY
@@ -229,8 +272,9 @@ async def _out_on_memo(client, auth, item_id: str, qty: float) -> str:
 
 async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_back(client, auth, session):
     """A lot out on a memo refuses a change to its measures: the repair names it, the marker
-    stays unset, a repeated start retries it without telling the company again, a later
-    status change (the memo takes it back) leaves it as it was, and the next start repairs it."""
+    stays unset, a repeated start retries it without telling the company again, the memo taking
+    it back brings its weight with its quantity (projections._follow_net_weight: its weight
+    unit is its sell unit), and the next start, with nothing left, sets the marker."""
     held = await _create(client, auth, "HELD", 1000, "carat")
     fine = await _create(client, auth, "FINE", 40, "carat")
     memo = await _out_on_memo(client, auth, held, 1000)
@@ -240,7 +284,7 @@ async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_bac
     await _reset_marker(session)
     await _start(session)
     assert await _weight(session, auth, fine) == (40, "carat")
-    assert await _weight(session, auth, held) == (200, "gram")
+    assert await _weight(session, auth, held) == (200, "carat")
     assert await _marker(session) is None
     told = await _repair_notices(session, auth)
     assert len(told) == 1
@@ -257,9 +301,8 @@ async def test_a_lot_held_on_a_memo_is_named_retried_and_repaired_once_it_is_bac
     r = await client.post(f"/docs/{memo}/revert-lines", headers=auth["headers"], json={"line_entity_ids": [held]})
     assert r.status_code == 200, r.text
     assert (await _state(session, auth, held))["status"] == "available"
-    assert await _weight(session, auth, held) == (200, "gram")
-    await _start(session)
     assert await _weight(session, auth, held) == (1000, "carat")
+    await _start(session)
     assert await _marker(session) == "done"
 
 
@@ -311,7 +354,7 @@ async def test_a_restored_company_is_repaired_even_after_the_database_ran_the_re
     assert not await fire_lifecycle("on_company_restored", session=session, company_id=auth["company_id"])
     await session.commit()
     assert await _weight(session, auth, stale) == (1000, "carat")
-    assert await _weight(session, auth, held) == (200, "gram")
+    assert await _weight(session, auth, held) == (200, "carat")
     assert await _marker(session) is None
 
 
