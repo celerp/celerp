@@ -198,3 +198,11 @@ async def test_address_added_and_changed_on_the_contact_page(client, session):
     assert new.status_code == 200 and 'name="subdivision"' in new.text and "ES-CN" in new.text, new.text
     edit = await ui(auth, "GET", f"/contacts/{cid}/addresses/{stored['address_id']}/edit")
     assert edit.status_code == 200 and 'name="subdivision"' in edit.text and 'value="ES-MD"' in edit.text, edit.text
+
+    # A second address removed from the page leaves the redrawn book with the first one only.
+    r = await ui(auth, "POST", f"/contacts/{cid}/addresses",
+                 data={**form, "line1": "9 Muelle", "is_default": ""})
+    [second] = [a for a in (await contact_state(client, auth, cid))["addresses"] if a["line1"] == "9 Muelle"]
+    r = await ui(auth, "DELETE", f"/contacts/{cid}/addresses/{second['address_id']}")
+    assert r.status_code == 200 and 'id="addresses-section"' in r.text and "Madrid" in r.text, r.text
+    assert "9 Muelle" not in r.text
