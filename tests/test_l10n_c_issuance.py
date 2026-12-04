@@ -839,6 +839,25 @@ async def test_one_failing_operation_never_stops_the_run(client, session, zz_mod
     assert await _op_state(session, broken) == before and await _op_state(session, fine) == "accepted"
 
 
+async def test_statutory_loop_survives_a_failed_run(monkeypatch, caplog):
+    """The background loop logs a failed run and waits 30 seconds before the next one."""
+    from celerp.compliance import scheduler
+    waits = []
+
+    async def _fails(now):
+        raise RuntimeError("database away")
+
+    async def _sleep(seconds):
+        waits.append(seconds)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(scheduler, "send_due", _fails)
+    monkeypatch.setattr(scheduler.asyncio, "sleep", _sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler.statutory_loop()
+    assert waits == [30] and "database away" in caplog.text
+
+
 async def _stock_item(client, auth, loc: str) -> str:
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"GV-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 1, "sell_by": "piece",
