@@ -289,6 +289,25 @@ async def test_row17_a_return_with_units_past_the_sale_survives_undo_rebuild_and
         await _replays(s, copy)
 
 
+async def test_a_product_first_taken_back_at_no_value_is_placed_and_comes_back_again(client, session, auth):
+    """A product no sale sent out is taken back at a typed value of 0 (damaged goods), then
+    again at 5: both lots are company stock on the purchased inventory account, the first at
+    0 with no posting, the second booked as a stock gain of 5, and no refusal comes between."""
+    sku = f"RZ-{uuid.uuid4().hex[:4]}"
+    lots = []
+    for value in (0, 5):
+        cn = await _memo(client, auth, None, [(sku, 1, 40.0)])
+        gain = await _net(session, auth, GAIN)
+        r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+            "items": [{"sku": sku, "quantity": 1, "unit_cost": value}], "idempotency_key": f"rz-{uuid.uuid4()}"})
+        assert r.status_code == 200, r.text
+        back = r.json()["received_items"][0]
+        await _company_stock(session, auth, back["item_id"], float(value))
+        assert await _net(session, auth, GAIN) == gain - value
+        lots.append(back["item_id"])
+    await _settled(client, session, auth)
+
+
 async def _ledger(session, auth, codes: set[str]) -> dict[str, float]:
     """Every account a return and an undo touch: the lots' own, consignor payable, cost of
     sales, stock gains and shrinkage."""
