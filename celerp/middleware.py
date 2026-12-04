@@ -103,8 +103,12 @@ _ATTACHMENT_ROUTES = (
 _ATTACHMENT_FILE = re.compile("|".join(re.escape(r).replace(re.escape("{id}"), "[^/]+") for r in _ATTACHMENT_ROUTES))
 
 
-def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
-    """The most bytes a request body to *path* may carry, ``None`` for no cap."""
+def body_limit(path: str, default: int = MAX_BODY_BYTES, method: str = "POST") -> int | None:
+    """The most bytes a request body to *path* may carry, ``None`` for no cap. Every upload is
+    a POST: any other method on the same path (a page that reads what the upload changes)
+    takes the one limit."""
+    if method != "POST":
+        return default
     if path.endswith(_UNCAPPED):
         return None
     if path.endswith(_BULK_ARCHIVE):
@@ -119,9 +123,9 @@ def body_limit(path: str, default: int = MAX_BODY_BYTES) -> int | None:
     return default
 
 
-def over_the_one_limit(path: str, default: int = MAX_BODY_BYTES) -> bool:
-    """Whether *path* takes a body larger than *default*: no cap, or a raised one."""
-    limit = body_limit(path, default)
+def over_the_one_limit(path: str, default: int = MAX_BODY_BYTES, method: str = "POST") -> bool:
+    """Whether *method* on *path* takes a body larger than *default*: no cap, or a raised one."""
+    limit = body_limit(path, default, method)
     return limit is None or limit > default
 
 
@@ -134,7 +138,7 @@ class MaxBodySizeMiddleware:
     buffered here, so streaming responses (CSV exports, SSE) are unaffected.
     ``refuse(request, status, text)`` builds the refusal: the API answers JSON, the
     UI a page or a toast. ``sender(request)``, when given, runs before the app on
-    every path whose limit is lifted or raised and answers a refusal (or None to go
+    every upload whose limit is lifted or raised and answers a refusal (or None to go
     on): the app may parse the whole body before any route code runs, so a route
     that takes more than the one limit learns who sends it here, first.
     """
@@ -151,7 +155,8 @@ class MaxBodySizeMiddleware:
             await self.app(scope, receive, send)
             return
 
-        limit = body_limit(scope.get("path", ""), self.max_body_size_bytes)
+        path, method = scope.get("path", ""), scope.get("method", "")
+        limit = body_limit(path, self.max_body_size_bytes, method)
         cl = dict(scope.get("headers", [])).get(b"content-length")
         if limit is not None and cl is not None:
             try:
@@ -161,7 +166,7 @@ class MaxBodySizeMiddleware:
             except ValueError:
                 await self.refuse(Request(scope), 400, t("error.invalid_content_length"))(scope, receive, send)
                 return
-        if self.sender is not None and over_the_one_limit(scope.get("path", ""), self.max_body_size_bytes):
+        if self.sender is not None and over_the_one_limit(path, self.max_body_size_bytes, method):
             if (refused := await self.sender(Request(scope, receive))) is not None:
                 await refused(scope, receive, send)
                 return
@@ -406,7 +411,7 @@ class OlderStockMiddleware:
         # An upload over the one body limit is streamed to its route, never held here: its
         # route reads the body only after its caller checks, and none of them runs again.
         if (scope["type"] != "http" or scope.get("method", "") not in _WRITE_METHODS
-                or over_the_one_limit(scope.get("path", ""))):
+                or over_the_one_limit(scope.get("path", ""), method=scope["method"])):
             await self.app(scope, receive, send)
             return
         body, more = [], True

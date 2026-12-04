@@ -400,7 +400,6 @@ async def _module_refusal(request: Request, module: str) -> Response | None:
 
 app.add_middleware(ModuleGateMiddleware)
 app.add_middleware(NoticeMiddleware)
-app.add_middleware(TokenRefreshMiddleware)
 
 
 def _body_refusal(request: Request, status_code: int, detail: str) -> Response:
@@ -435,8 +434,10 @@ async def _upload_sender(request: Request) -> Response | None:
 
 from celerp.middleware import MaxBodySizeMiddleware  # noqa: E402
 
-# Inside I18nMiddleware, so the refusal is in the reader's language.
+# Inside I18nMiddleware, so the refusal is in the reader's language, and inside the session
+# refresh, so an upload's sender is checked on the renewed session, still before its body.
 app.add_middleware(MaxBodySizeMiddleware, refuse=_body_refusal, sender=_upload_sender)
+app.add_middleware(TokenRefreshMiddleware)
 
 
 # ── i18n middleware: set context language per request ───────────────────────────

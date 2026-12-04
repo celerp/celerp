@@ -430,3 +430,49 @@ async def test_a_document_file_from_someone_who_may_not_edit_documents_is_refuse
                                            headers={"cookie": cookie, "hx-request": "true"})
     assert pulled == 0, (r.status_code, r.text[:200])
     forward.assert_not_called()
+
+
+# ── The upload check belongs to the upload, not to its path ──────────────────
+
+@pytest.mark.asyncio
+async def test_a_viewer_reads_a_section_whose_path_also_takes_an_upload():
+    """The workflow section is read (GET) and edited with a file (POST) on one path: the
+    upload's check that the sender may edit inventory applies to the upload only, so a
+    viewer still sees the section."""
+    from unittest.mock import AsyncMock, patch
+    import httpx
+    from test_helpers import authed_cookies
+    from ui.app import app
+    read = AsyncMock(return_value={"id": "co:1", "current_role": "viewer", "settings": {}})
+    item = AsyncMock(return_value={"id": "item:x", "entity_id": "item:x", "recipe": {}})
+    cookie = "; ".join(f"{k}={v}" for k, v in authed_cookies("viewer").items())
+    with patch("ui.api_client.get_company", new=read), patch("ui.api_client.get_item", new=item):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            r = await c.get("/api/items/item:x/workflow-section", headers={"cookie": cookie, "hx-request": "true"})
+    assert r.status_code == 200 and 'id="workflow-section"' in r.text, (r.status_code, r.text[:300])
+    item.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("access", ["current", "expired"])
+async def test_a_permitted_upload_is_read_even_when_its_access_token_has_expired(access):
+    """A sender who may edit documents gets the file read, also when the access cookie has
+    expired and the refresh session is still good: the session is renewed first, as on every
+    other page, and the sender is checked on the renewed one before a byte of the body."""
+    from unittest.mock import AsyncMock, patch
+    import httpx
+    from test_helpers import authed_cookies
+    from ui.app import COOKIE_NAME, REFRESH_COOKIE_NAME, app
+    owner = authed_cookies("owner")
+    cookies = owner if access == "current" else {REFRESH_COOKIE_NAME: "live-refresh"}
+    renew = AsyncMock(return_value=(owner[COOKIE_NAME], "next-refresh"))
+    read = AsyncMock(return_value={"id": "co:1", "current_role": "owner", "settings": {}})
+    cookie = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    forward = AsyncMock(return_value={})
+    with patch("ui.api_client.refresh_access_token", new=renew), patch("ui.api_client.get_company", new=read), \
+            patch("ui.api_client.upload_doc_file", new=forward):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            r = await c.post("/docs/doc:x/files", files={"file": ("a.txt", b"hello")},
+                             headers={"cookie": cookie, "hx-request": "true"})
+    assert forward.await_count == 1, (r.status_code, r.headers.get("hx-trigger"), r.text[:200])
+    assert renew.await_count == (access == "expired")
