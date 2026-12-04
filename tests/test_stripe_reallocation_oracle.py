@@ -218,6 +218,50 @@ async def test_a_dispute_while_the_payment_holds_no_invoice_waits_with_the_kept_
     await _rebuilds_as_stored(co)
 
 
+async def test_a_share_stripe_attaches_again_for_another_amount_is_posted_at_the_new_amount(stripe_company):
+    """Stripe moves $100 of pi_split's share on in_a onto the customer's balance: the $600 share
+    is taken off in_a and posted again at $500 on the invoice as the detaching left it, the $100
+    kept unmatched, and the ledger rebuilds as stored."""
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+    from celerp.services.payments import receive_payment
+    less = {**_delivery(co, "A"), "shares": [{"invoice": "in_a", "amount_minor": 50000},
+                                             {"invoice": "in_b", "amount_minor": 30000}]}
+    assert await receive_payment(less) is True
+    assert await _held(co) == {"in_a": 500.0, "in_b": 300.0}
+    doc = await doc_of(co, "in_a")
+    assert (float(doc["amount_outstanding"]), doc["status"]) == (100.0, "partial")
+    await invariants(co, 1000.0)
+    await _rebuilds_as_stored(co)
+
+
+@pytest.mark.parametrize("status", [409, 503])
+async def test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted(stripe_company, monkeypatch, status):
+    """An invoice that refuses (4xx) taking off the share Stripe detached keeps it posted and the
+    rest of the payment is allocated around it; a failure that is not a refusal (5xx) is raised
+    so the delivery is sent again, with nothing written."""
+    import celerp_docs.routes_payments as routes_payments
+    from fastapi import HTTPException
+
+    from celerp.services.payments import receive_payment
+    co = stripe_company
+    await _two_open_invoices(co)
+    await _deliver(co, "A")
+
+    async def refuse(*args, **kwargs):
+        raise HTTPException(status, "refused")
+    monkeypatch.setattr(routes_payments, "record_stripe_detach", refuse)
+    if status >= 500:
+        with pytest.raises(HTTPException):
+            await receive_payment(_delivery(co, "B"))
+    else:
+        assert await receive_payment(_delivery(co, "B")) is True
+    assert await _held(co) == {"in_a": 600.0, "in_b": 300.0}
+    await invariants(co, 1000.0)
+    await _rebuilds_as_stored(co)
+
+
 def _stripe_invoice(invoice: str, applied: int) -> dict:
     """Stripe's invoice *invoice* as an event carries it, with *applied* of pi_split on it."""
     total = {"in_a": 60000, "in_b": 30000}[invoice]
