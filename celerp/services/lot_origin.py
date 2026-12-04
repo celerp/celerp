@@ -1581,11 +1581,12 @@ async def remove_opening_lots(session: AsyncSession, company_id, item_ids, actor
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
         .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars()
+    currency = books_currency(company.settings or {})
     values: dict[str, Decimal] = {}
     for row in rows:
-        value, code = held_value(row), (row.state or {}).get(LOT_ACCOUNT_FIELD)
-        if value is not None and code:
-            values[code] = values.get(code, Decimal("0")) + value
+        code = (row.state or {}).get(LOT_ACCOUNT_FIELD)
+        if held_value(row) is not None and code:
+            values[code] = values.get(code, Decimal("0")) + booked_value(row, currency)
     digest = _hash("\n".join(ids))
     key = f"opening-stock-removed:{operation_id}:{digest}"
     await post_opening_stock_delta(
