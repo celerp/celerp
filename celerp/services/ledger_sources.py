@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 SOURCE_KEYS = ("doc_id", "cn_id", "dn_id", "from_doc_id", "list_id")
 
@@ -96,16 +96,27 @@ async def record_entry_ids(session, company_id, record_id: str, trigger: str | N
                    and names_record(entity_id, meta or {}, record_id)})
 
 
-async def lots_created_by(session, company_id, record_id: str, key: str, after: int = 0) -> dict[str, dict]:
-    """The lots ``record_id``'s own events created after ledger row ``after``: lot id -> the
-    data it was created with, in ledger order. A lot is the record's when its creation entry
-    names the record under ``key`` in its metadata, as the receipt wrote it; what the record's
-    stored fields list is state, so a reversal acts on these and never on a lot it names."""
+async def last_event_id(session, company_id, entity_id: str, event_type: str) -> int:
+    """The ledger id of ``entity_id``'s last ``event_type`` event (an undo), 0 when it has none."""
+    from celerp.models.ledger import LedgerEntry
+
+    return (await session.execute(select(func.max(LedgerEntry.id)).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+        LedgerEntry.event_type == event_type))).scalar_one_or_none() or 0
+
+
+async def lots_created_by(session, company_id, record_id: str, key: str, after: int = 0,
+                          event_type: str = "item.created") -> dict[str, dict]:
+    """The lots ``record_id``'s own events created (or, given ``event_type``, otherwise moved,
+    such as a write-off disposing them) after ledger row ``after``: lot id -> that entry's data,
+    in ledger order. A lot is the record's when that entry names the record under ``key`` in its
+    metadata, as the record's own step wrote it; what the record's stored fields list is state,
+    so a reversal acts on these and never on a lot it names."""
     from celerp.models.ledger import LedgerEntry
 
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.event_type == "item.created",
+        LedgerEntry.event_type == event_type,
         *after_row(after),
         LedgerEntry.metadata_[key].as_string() == record_id,
     ).order_by(LedgerEntry.id))).all()

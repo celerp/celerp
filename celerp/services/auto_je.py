@@ -5404,12 +5404,9 @@ async def return_receipt_standing(session, company_id, cn_id: str) -> tuple[dict
     each entry records (ledger_sources), never by its id: those receipts' postings and every
     later posting on those lots (a value change or cost restatement, the bill that bought
     consigned goods back). The note's stored goods received never widen either."""
-    from celerp.models.ledger import LedgerEntry
-    from celerp.services.ledger_sources import lot_entry_ids, lots_created_by, record_entry_ids
+    from celerp.services.ledger_sources import last_event_id, lot_entry_ids, lots_created_by, record_entry_ids
 
-    last_undo = (await session.execute(_select(func.max(LedgerEntry.id)).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == cn_id,
-        LedgerEntry.event_type == "doc.return_undone"))).scalar_one_or_none() or 0
+    last_undo = await last_event_id(session, company_id, cn_id, "doc.return_undone")
     lots = await lots_created_by(session, company_id, cn_id, "source_return_cn", after=last_undo)
     return lots, sorted({*await record_entry_ids(session, company_id, cn_id, trigger="doc.return_received", after=last_undo),
                          *await lot_entry_ids(session, company_id, lots, after=last_undo)})

@@ -235,3 +235,53 @@ async def test_voiding_a_vendor_credit_memo_undoes_only_the_return_that_raised_i
     assert r.status_code == 200, r.text
     assert (await _state(session, auth, doc))["amount_outstanding"] == 70.0
     assert (await _state(session, auth, parcel))["status"] != sent_back["status"]
+
+
+async def test_a_write_off_undo_puts_back_only_what_its_own_run_disposed(client, session, auth):
+    """A write-off undo puts back the lots its own write-off events disposed: a line edited to
+    carry a disposal mark for another lot cannot make the undo put that lot back."""
+    from test_posting_roles_kept_stock import _available, _ok, _single_status
+    lot = await _available(client, auth, 10.0)
+    other = await _available(client, auth, 10.0)
+    assert (await _single_status(client, auth, other, "archived")).status_code == 200
+    wo = (await _ok(client, auth, "POST", "/lists/writeoff", {"entity_ids": [lot]}))["id"]
+    listed = await _ok(client, auth, "GET", f"/lists/{wo}")
+    forged = [*listed["line_items"], {"item_id": other, "quantity": 1, "adjusted": True, "disposed_entity_id": other}]
+    await _ok(client, auth, "PATCH", f"/lists/{wo}", {
+        "fields_changed": {"line_items": {"new": forged}}, "expected_version": listed["version"]})
+    await _ok(client, auth, "POST", f"/lists/{wo}/writeoff-line", {"item_id": lot, "qty_out": 1, "account": "6950"})
+    await _ok(client, auth, "POST", f"/lists/{wo}/write-off")
+    assert (await _state(session, auth, lot))["status"] == "disposed"
+
+    await _ok(client, auth, "POST", f"/lists/{wo}/undo-write-off")
+    assert (await _state(session, auth, lot))["status"] == "available"
+    assert (await _state(session, auth, other))["status"] == "archived"
+    assert not any(k in l for l in (await _state(session, auth, wo))["line_items"]
+                   for k in ("adjusted", "disposed_entity_id", "disposed_qty"))
+
+
+async def test_a_count_undo_resets_only_what_its_own_count_moved(client, session, auth):
+    """A stock count's undo sets back the lots its own adjustment events moved, to the quantity
+    each event records: a line edited to carry an adjustment mark for a lot the count never moved
+    cannot make the undo reset that lot."""
+    from test_posting_roles_kept_stock import _ok
+    loc = (await _ok(client, auth, "POST", "/companies/me/locations", {"name": f"W-{uuid.uuid4().hex[:4]}", "type": "warehouse"}))["id"]
+    made = {}
+    for name, qty in (("lot", 5), ("other", 3)):
+        made[name] = (await _ok(client, auth, "POST", "/items", {
+            "status": "available", "sku": f"CU-{uuid.uuid4().hex[:6]}", "name": name, "quantity": qty,
+            "sell_by": "piece", "location_id": loc, "cost_total": qty * 10.0}))["id"]
+    audit = (await _ok(client, auth, "POST", "/lists/audit", {"location_id": loc}))["id"]
+    listed = await _ok(client, auth, "GET", f"/lists/{audit}")
+    forged = [{**l, "adjusted": True, "prior_qty": 50, "counted_qty": 3, "adjustment_unit_cost": 10.0}
+              if l.get("item_id") == made["other"] else l for l in listed["line_items"]]
+    await _ok(client, auth, "PATCH", f"/lists/{audit}", {
+        "fields_changed": {"line_items": {"new": forged}}, "expected_version": listed["version"]})
+    await _ok(client, auth, "POST", f"/lists/{audit}/finalize")
+    await _ok(client, auth, "PATCH", f"/lists/{audit}/line/{made['lot']}", {"counted_qty": 4})
+    await _ok(client, auth, "POST", f"/lists/{audit}/adjust")
+    assert (await _state(session, auth, made["lot"]))["quantity"] == 4
+
+    await _ok(client, auth, "POST", f"/lists/{audit}/undo-adjust")
+    assert (await _state(session, auth, made["lot"]))["quantity"] == 5
+    assert (await _state(session, auth, made["other"]))["quantity"] == 3

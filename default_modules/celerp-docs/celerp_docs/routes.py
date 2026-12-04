@@ -13631,23 +13631,13 @@ async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: 
 _RECEIPT_MEASURES = {"weight": ("weight", "weight_unit"), "pieces": ("pieces",)}
 
 
-async def _last_receipt_undo(session: AsyncSession, company_id, entity_id: str) -> int:
-    """The ledger id of the document's last receipt undo, 0 when it has none."""
-    from celerp.models.ledger import LedgerEntry
-
-    return (await session.execute(
-        select(_func.max(LedgerEntry.id)).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
-            LedgerEntry.event_type == "doc.receive_undone")
-    )).scalar_one_or_none() or 0
-
-
 async def _standing_receipt_since(session: AsyncSession, company_id, entity_id: str) -> int | None:
     """The ledger id of the first receipt on the document since its receipt was last undone,
     or None when it has none."""
     from celerp.models.ledger import LedgerEntry
+    from celerp.services.ledger_sources import last_event_id
 
-    last_undo = await _last_receipt_undo(session, company_id, entity_id)
+    last_undo = await last_event_id(session, company_id, entity_id, "doc.receive_undone")
     return (await session.execute(
         select(_func.min(LedgerEntry.id)).where(
             LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
@@ -13660,9 +13650,9 @@ async def _receipt_owned(session: AsyncSession, company_id, entity_id: str) -> t
     never as its stored fields list it: the parcels they created (ledger_sources.lots_created_by)
     and the lots already on hand they added to. None when no receipt of its own stands."""
     from celerp.models.ledger import LedgerEntry
-    from celerp.services.ledger_sources import lots_created_by
+    from celerp.services.ledger_sources import last_event_id, lots_created_by
 
-    last_undo = await _last_receipt_undo(session, company_id, entity_id)
+    last_undo = await last_event_id(session, company_id, entity_id, "doc.receive_undone")
     receipts = (await session.execute(select(LedgerEntry.data).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
         LedgerEntry.event_type == "doc.received", LedgerEntry.id > last_undo))).scalars().all()
@@ -15095,6 +15085,7 @@ async def undo_audit_adjust(
 ) -> dict:
     """Undo only while stock still equals the quantity this audit applied."""
     from celerp.services import auto_je
+    from celerp.services.ledger_sources import last_event_id, lots_created_by
 
     await lock_company(session, company_id)  # before the audit and item row locks (lock order)
     row = await _get_audit(session, company_id, entity_id, for_update=True)
@@ -15103,7 +15094,14 @@ async def undo_audit_adjust(
     cycle = int(row.state.get("adjust_count") or 1) - 1
     lines = [dict(l) for l in (row.state.get("line_items") or [])]
     audit_location = str(row.state.get("location_id") or "")
-    targets = [l for l in lines if l.get("adjusted") and l.get("prior_qty") is not None]
+    # The lots this count moved, and what each held and was set to, are what its own adjustment
+    # events record (ledger_sources), never what its lines say: a line is state.
+    counted = await lots_created_by(session, company_id, entity_id, "audit_id", event_type="item.quantity.adjusted",
+                                    after=await last_event_id(session, company_id, entity_id, "list.reopened"))
+    targets = [{**l, "prior_qty": counted[str(l["item_id"])]["prior_qty"],
+                "counted_qty": counted[str(l["item_id"])]["new_qty"]}
+               for l in {str(l.get("item_id")): l for l in lines if l.get("adjusted")}.values()
+               if str(l.get("item_id")) in counted]
     item_ids = sorted({str(l.get("item_id")) for l in targets if l.get("item_id")})
     locked: dict[str, Projection] = {}
     if item_ids:
@@ -15160,10 +15158,8 @@ async def undo_audit_adjust(
             actor_id=user.id, location_id=None, source="audit", idempotency_key=str(uuid.uuid4()),
             metadata_={"audit_id": entity_id},
         )
-        l.pop("adjusted", None)
-        l.pop("prior_qty", None)
-        l.pop("adjustment_unit_cost", None)
-        l.pop("prior_cost", None)
+    lines = [{k: v for k, v in l.items() if k not in ("adjusted", "prior_qty", "adjustment_unit_cost", "prior_cost")}
+             for l in lines]
     await auto_je.void_for_audit_adjustment(session, company_id=company_id, user_id=user.id,
                                             list_id=entity_id, cycle=cycle)
     await _emit_list(session, company_id, entity_id, "list.reopened", {"line_items": lines}, user)
@@ -15509,6 +15505,7 @@ async def undo_write_off(
     conserved (parent remainder + restored child = the original). Reopens the list (closed -> finalized)
     so it can be re-run."""
     from celerp.services import auto_je
+    from celerp.services.ledger_sources import last_event_id, lots_created_by
 
     # Lock the projection: undo reads each disposed line, restores its lot, and writes the line_items
     # array back (read-modify-write), so it must serialize against a concurrent re-run/undo.
@@ -15518,19 +15515,20 @@ async def undo_write_off(
         raise HTTPException(status_code=409, detail=t("documents.err_writeoff_no_undo"))
     await require_moving_fits_units(session, company_id, entity_id, "list", {**row.state, "status": FINALIZED})
     cycle = int(row.state.get("adjust_count") or 1) - 1
-    lines = [dict(l) for l in (row.state.get("line_items") or [])]
-    for l in lines:
-        if l.get("adjusted") and l.get("disposed_entity_id"):
-            await emit_event(
-                session, company_id=company_id, entity_id=l["disposed_entity_id"], entity_type="item",
-                event_type="item.status.set",
-                data={"new_status": "available", "reason": "writeoff_undo"},
-                actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
-                metadata_={"writeoff_id": entity_id},
-            )
-            l.pop("adjusted", None)
-            l.pop("disposed_entity_id", None)
-            l.pop("disposed_qty", None)
+    # The lots this run disposed are the ones its own write-off events name (ledger_sources), never
+    # the ones its lines name: a line is state, so it can point an undo at nobody else's lot.
+    disposed = await lots_created_by(session, company_id, entity_id, "writeoff_id", event_type="item.written_off",
+                                     after=await last_event_id(session, company_id, entity_id, "list.reopened"))
+    for lot_id in disposed:
+        await emit_event(
+            session, company_id=company_id, entity_id=lot_id, entity_type="item",
+            event_type="item.status.set",
+            data={"new_status": "available", "reason": "writeoff_undo"},
+            actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
+            metadata_={"writeoff_id": entity_id},
+        )
+    lines = [{k: v for k, v in l.items() if k not in ("adjusted", "disposed_entity_id", "disposed_qty")}
+             for l in (row.state.get("line_items") or [])]
     # Corrections recorded after the disposal belong to this write-off cycle.
     # Undo them with the original entry in this same transaction, leaving the
     # restored lots on the books at their current corrected costs. They are the
