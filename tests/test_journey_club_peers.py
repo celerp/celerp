@@ -21,7 +21,7 @@ from test_peer_fund_holds import (BANK, EXPENSE, _fund_bank, _funds_client, _hel
 from test_peer_sync_end_to_end import _route_to_app
 from test_peer_two_way_sync import _from_firm, _journals, _pair_journals, _two_way
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 CORRECTION = [(BANK, 20.0, 0.0), (EXPENSE, 0.0, 20.0)]
 

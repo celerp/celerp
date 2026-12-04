@@ -20,7 +20,7 @@ from test_company_backup_lifecycle import _data_dir  # noqa: F401
 from test_company_copy_round_trip import _books
 from test_company_handoff_identity_restore import _link, _link_verified  # noqa: F401
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 _SEED_PATH = Path(__file__).resolve().parent.parent / "scripts" / "seed_demo.py"
 _spec = importlib.util.spec_from_file_location("seed_demo_peer_sync", _SEED_PATH)
