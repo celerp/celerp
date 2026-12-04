@@ -191,6 +191,12 @@ def _read_float(state: dict, key: str) -> float | None:
     return float(raw) if raw not in (None, "") else None
 
 
+def _split_parent_weight(state: dict, unit_map: dict[str, dict]) -> float | None:
+    """The net weight a split of ``state`` starts from, for its preview and the split
+    alike: item_net_weight's, so a lot sold by a weight unit starts from its quantity."""
+    return _read_float({"weight": item_net_weight(state, unit_map)[0]}, "weight")
+
+
 def _parse_uuid(value: str | None) -> uuid.UUID | None:
     """Safely parse a UUID string; returns None on empty or malformed input."""
     if not value:
@@ -3238,7 +3244,6 @@ async def split_preview(
 
     parent_sku = parent.state.get("sku", "")
     parent_sell_by = parent.state.get("sell_by") or "piece"
-    parent_weight = _read_float(parent.state, "weight")
     parent_pieces = _read_pieces(parent.state)
 
     units = await read_company_units(session, company_id)
@@ -3246,10 +3251,7 @@ async def split_preview(
     unit_cfg = unit_map.get(parent_sell_by) or {}
     decimals = unit_cfg.get("decimals", 0)
     sell_by_label = unit_cfg.get("label", parent_sell_by)
-
-    # For weight-unit items, qty IS the weight — mirror like pieces for piece-unit items.
-    if is_weight_unit(parent_sell_by, unit_map):
-        parent_weight = parent_qty
+    parent_weight = _split_parent_weight(parent.state, unit_map)
 
     # Sold by a weight unit, the weight unit IS the sell_by (a stored one can be stale).
     parent_weight_unit = item_net_weight(parent.state, unit_map)[1] or "gram"
@@ -3355,16 +3357,19 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     parent_is_pieces_unit = is_pieces_unit(parent_sell_by, unit_map)
     parent_attrs_wo_pieces = {k: v for k, v in parent_attrs.items() if k != "pieces"}
 
-    parent_weight: float | None = _read_float(parent.state, "weight")
+    parent_weight = _split_parent_weight(parent.state, unit_map)
     parent_is_weight_unit = is_weight_unit(parent_sell_by, unit_map)
-    # No weight was ever recorded (e.g. a CSV import that never synced it from
-    # quantity): fall back to qty, same as split_preview, so the mother-weight
-    # column the preview showed doesn't demand edit_inventory_amounts to confirm
-    # the exact value it already displayed. A genuinely stored weight (which may
-    # legitimately differ from qty) is never overridden.
-    parent_weight_is_derived = parent_weight is None and parent_is_weight_unit
-    if parent_weight_is_derived:
-        parent_weight = parent_qty
+    # Sold by a weight unit, the mother's weight IS her quantity: a measured mother weight
+    # is the mother quantity (a count when it differs from what the split leaves), and a
+    # different mother quantity sent with it is refused naming the weight.
+    mother_qty = payload.mother_qty
+    if parent_is_weight_unit and payload.mother_weight is not None:
+        if mother_qty is not None:
+            weight_refusal = net_weight_refusal({"weight": payload.mother_weight},
+                                                {**parent.state, "quantity": mother_qty}, unit_map, _field_name)
+            if weight_refusal:
+                raise HTTPException(status_code=422, detail=weight_refusal)
+        mother_qty = payload.mother_weight
     parent_weight_unit = item_net_weight(parent.state, unit_map)[1] or "gram"
     weight_unit_cfg = unit_map.get(parent_weight_unit) or {}
     weight_decimals = weight_unit_cfg.get("decimals", 2)
@@ -3597,12 +3602,12 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     # remainder is a gated amount edit (edit_inventory_amounts). The derived pass-through
     # (the bulk preview posts the derived value) and the split itself stay on
     # edit_inventory, so an operator can always split without the amount permission.
-    if payload.mother_qty is not None:
-        if payload.mother_qty < 0:
+    if mother_qty is not None:
+        if mother_qty < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_qty_negative"))
-        if round(payload.mother_qty, 10) != derived_parent_qty and not role_has_permission(settings, role, "edit_inventory_amounts"):
+        if round(mother_qty, 10) != derived_parent_qty and not role_has_permission(settings, role, "edit_inventory_amounts"):
             raise missing_permission("edit_inventory_amounts")
-    if payload.mother_weight is not None:
+    if payload.mother_weight is not None and not parent_is_weight_unit:
         if payload.mother_weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_weight_negative"))
         if (derived_mother_weight is None or round(payload.mother_weight, weight_decimals) != derived_mother_weight) and not role_has_permission(settings, role, "edit_inventory_amounts"):
@@ -3610,7 +3615,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     # Clamp sub-epsilon residuals from float subtraction to an exact zero (a submitted
     # negative override was rejected above, never silently zeroed).
     derived_parent_qty = max(derived_parent_qty, 0.0)
-    new_parent_qty = payload.mother_qty if payload.mother_qty is not None else derived_parent_qty
+    new_parent_qty = mother_qty if mother_qty is not None else derived_parent_qty
     # The mother keeps what the last carve left her at the derived remainder.
     mother: dict = {"new_qty": derived_parent_qty, "landed_costs": remaining["landed_costs"]}
     if remaining["cost_base"] is not None:
@@ -3651,7 +3656,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             clear_mother_pieces = True
 
     computed_mother_weight: float | None = None
-    if payload.mother_weight is not None:
+    if parent_is_weight_unit:
+        pass   # her weight follows her quantity, set by the quantity events above
+    elif payload.mother_weight is not None:
         # User explicitly re-weighed the mother parcel — use that value directly.
         computed_mother_weight = round(payload.mother_weight, weight_decimals)
     elif parent_weight is not None:
