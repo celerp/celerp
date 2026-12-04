@@ -9331,6 +9331,7 @@
   "enum.scopes.products": "Products",
   "error.fix_ask_roles": "Your role cannot take this step on the {place} page. Ask someone with one of these roles: {roles}.",
   "inventory.err_weight_is_quantity": "This item is sold by {unit}, so its weight is its quantity in {unit}. Set {field} to {expected}, or leave it empty.",
+  "inventory.err_sell_unit_needs_quantity": "To sell {item} by {unit}, give its quantity in {unit} with the change. A quantity is never converted from one unit to another.",
   "quantity.too_large": "{qty} is too large for a quantity. Enter a smaller number.",
   "notice.weight_unit_repair.title": "Stored weight units corrected",
   "notice.weight_unit_repair.body": "{parts}",

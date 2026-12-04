@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "الاسم غير متاح",
   "error.fix_ask_roles": "لا يمكن لدورك تنفيذ هذه الخطوة في صفحة {place}. اطلب ذلك من شخص لديه أحد هذه الأدوار: {roles}.",
   "inventory.err_weight_is_quantity": "يُباع هذا الصنف بوحدة {unit}، لذا فإن وزنه هو كميته بوحدة {unit}. اضبط {field} على {expected} أو اتركه فارغًا.",
+  "inventory.err_sell_unit_needs_quantity": "لبيع {item} بوحدة {unit}، أدخل كميته بوحدة {unit} مع التغيير. لا تُحوَّل الكمية أبدًا من وحدة إلى أخرى.",
   "quantity.too_large": "{qty} كبير جدًا بالنسبة إلى كمية. أدخل رقمًا أصغر.",
   "notice.weight_unit_repair.title": "تم تصحيح وحدات الوزن المحفوظة",
   "notice.weight_unit_repair.body": "{parts}",

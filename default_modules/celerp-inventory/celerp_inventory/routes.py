@@ -107,7 +107,7 @@ from celerp.services.pricing import (
 )
 from ui.components.table import display_unit
 from ui.i18n import category_label, field_label, item_status_label, price_list_label, t
-from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, settings_units, LANDED_COST_KINDS
+from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, quantity_in_unit, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
 from celerp.services.money import round_basis, round_money, round_rate, to_decimal, to_stored_float
@@ -2812,32 +2812,34 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
             raise HTTPException(status_code=422, detail=_landed_cost_kind_refused())
 
     # sell_by sync: when sell_by changes unit type, pull the companion field into quantity.
-    # quantity always means "how many sell_by units" — so switching piece→carat should set
-    # quantity = stored weight (the existing carat value), not carry over the piece count.
+    # quantity always means "how many sell_by units" — so switching piece→carat sets
+    # quantity = the weight the item holds in carats (units.quantity_in_unit), and switching
+    # to pieces sets it to the pieces it holds; never a weight held in another unit or the
+    # old count. With none, the change needs its quantity (units.net_weight_refusal below).
     # weight and pieces are independent fields and must never be overwritten here. A quantity
     # given with the new unit stands as given (the quantity sync above already applied it).
     if "sell_by" in changed_keys and "quantity" not in changed_keys:
         new_sell_by = (payload.fields_changed["sell_by"] or {}).get("new")
-        if new_sell_by:
-            _sync_row = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
-            if _sync_row:
-                _sync_units = await _get_company_units(session, company_id)
-                _sync_unit_map = {u["name"]: u for u in _sync_units}
-                old_qty = _sync_row.state.get("quantity")
-                if is_weight_unit(new_sell_by, _sync_unit_map):
-                    new_qty = _sync_row.state.get("weight")   # may be None — quantity is unknown until user sets it
-                    payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
-                elif is_pieces_unit(new_sell_by, _sync_unit_map):
-                    raw_pieces = (_sync_row.state.get("attributes") or {}).get("pieces")
-                    new_qty = int(raw_pieces) if raw_pieces is not None else None
-                    payload.fields_changed["quantity"] = {"old": old_qty, "new": new_qty}
+        if new_sell_by and new_sell_by != _proj.state.get("sell_by"):
+            _sync_unit_map = build_unit_map(await _get_company_units(session, company_id))
+            if is_weight_unit(new_sell_by, _sync_unit_map):
+                new_qty = quantity_in_unit(_proj.state, new_sell_by, _sync_unit_map)
+            elif is_pieces_unit(new_sell_by, _sync_unit_map):
+                raw_pieces = (_proj.state.get("attributes") or {}).get("pieces")
+                new_qty = int(raw_pieces) if raw_pieces is not None else None
+            else:
+                new_qty = None
+            if new_qty is not None:
+                payload.fields_changed["quantity"] = {"old": _proj.state.get("quantity"), "new": new_qty}
 
     # A weight or weight unit typed against a weight-sold item is refused, naming it: the
-    # item stores its sell unit and quantity there (units.net_weight_refusal).
+    # item stores its sell unit and quantity there; so is a sell unit change that would
+    # carry the quantity across units unconverted (units.net_weight_refusal).
     if changed_keys & {"weight", "weight_unit", "quantity", "sell_by"}:
-        _given = {k: (payload.fields_changed[k] or {}).get("new") for k in ("weight", "weight_unit") if k in changed_keys}
-        _after = {**_proj.state, **{k: (c or {}).get("new") for k, c in payload.fields_changed.items()}}
-        weight_refusal = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)), _field_name)
+        _given = {k: (c or {}).get("new") for k, c in payload.fields_changed.items()}
+        _after = {**_proj.state, **_given}
+        weight_refusal = net_weight_refusal(_given, _after, build_unit_map(await _get_company_units(session, company_id)),
+                                            _field_name, before=_proj.state)
         if weight_refusal:
             raise HTTPException(status_code=422, detail=weight_refusal)
 

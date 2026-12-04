@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from fastapi import HTTPException
 
 from celerp.accounting_roles import catalog_refusal, refusal
+from celerp.services.goods_cost import lot_label
 from celerp.services.record_quantities import (
     TEMPLATE_DOC_TYPES, doc_still_moving, run_name, run_still_moving, sent_out_by, template_label,
 )
@@ -144,12 +145,34 @@ def net_weight_fields(item: dict, unit_map: dict[str, dict]) -> dict:
     return {"weight_unit": sell_by, **({"weight": quantity} if quantity is not None else {})}
 
 
-def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict]) -> str | None:
-    """The first weight field a user gives (``given``) that contradicts what an item sold by
-    a weight unit stores (net_weight_fields of ``item``, the state after the write); None
-    when every given weight field agrees. The event writer stores the sell unit whatever a
-    writer passes; net_weight_refusal tells a user who typed a different value instead of
-    dropping it."""
+def quantity_in_unit(item: dict, unit: str, unit_map: dict[str, dict]):
+    """The item's net weight (item_net_weight) when it is held in ``unit``, else None: a
+    weight is never read in another unit, since units carry no conversion between them."""
+    weight, weight_unit = item_net_weight(item, unit_map)
+    return weight if weight_unit == unit else None
+
+
+def sell_unit_needs_quantity(given: dict, before: dict | None, item: dict, unit_map: dict[str, dict]) -> bool:
+    """True when a write moves an item (``before``, ``item`` the state after) onto another sell
+    unit, one of them a weight unit, and gives (``given``) no quantity: kept under the new unit
+    the quantity would carry a weight across units unconverted (2 gram read as 2 carat, 1 piece
+    as 1 carat, 10 carat as 10 pieces). The quantity in the new unit has to come with the change."""
+    old, new = (before or {}).get("sell_by"), item.get("sell_by")
+    return bool(before) and new != old and given.get("quantity") in (None, "") and (
+        is_weight_unit(old, unit_map) or is_weight_unit(new, unit_map))
+
+
+def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict],
+                        before: dict | None = None) -> str | None:
+    """The first field a user gives (``given``) that would leave an item sold by a weight
+    unit with a weight that is not its measurement, None when there is none: "quantity" when
+    the write moves the item (``before``) onto another sell unit with no quantity
+    (sell_unit_needs_quantity), else the first weight field that contradicts what the item
+    stores (net_weight_fields of ``item``, the state after the write). The event writer
+    stores the sell unit whatever a writer passes; net_weight_refusal tells a user who typed
+    a different value instead of dropping it."""
+    if sell_unit_needs_quantity(given, before, item, unit_map):
+        return "quantity"
     fields = net_weight_fields(item, unit_map)
     for key in ("weight_unit", "weight"):
         value = given.get(key)
@@ -168,12 +191,17 @@ def net_weight_conflict(given: dict, item: dict, unit_map: dict[str, dict]) -> s
     return None
 
 
-def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str):
+def net_weight_refusal(given: dict, item: dict, unit_map: dict[str, dict], label=str,
+                       before: dict | None = None):
     """The refusal naming net_weight_conflict's field (``label`` names it for the message)
-    and the value the item stores there; nothing when there is no conflict."""
-    key = net_weight_conflict(given, item, unit_map)
+    and the value the item stores there, or asking for the quantity in the new sell unit;
+    nothing when there is no conflict."""
+    key = net_weight_conflict(given, item, unit_map, before)
     if key is None:
         return
+    if key == "quantity":
+        return catalog_refusal("inventory.err_sell_unit_needs_quantity",
+                               item=lot_label(item, str(item.get("id") or "")), unit=item.get("sell_by"))
     expected = net_weight_fields(item, unit_map)[key]
     shown = expected if key == "weight_unit" else plain_number(float(expected))
     return catalog_refusal("inventory.err_weight_is_quantity", field=label(key),

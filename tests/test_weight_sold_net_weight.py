@@ -53,12 +53,19 @@ async def _merge(client, auth, ids: list[str]):
 
 
 async def test_changing_the_sell_unit_then_the_quantity_stores_the_new_unit(client, auth, session):
-    """Case 1 of the issue: a gram item changed to carat, then given its carat quantity."""
+    """Case 1 of the issue: a gram item changed to carat. The 200 gram are never relabelled
+    200 carat: the change alone is refused, naming the item and asking for the carat quantity,
+    and the change made with it stores the carat weight."""
     item = await _create(client, auth, "STONE-A", 200, "gram", status="draft")
     assert await _weight(session, auth, item) == (200, "gram")
-    await _patch(client, auth, item, sell_by="carat")
-    assert (await _weight(session, auth, item))[1] == "carat"
-    await _patch(client, auth, item, quantity=1000)
+    r = await client.patch(f"/items/{item}", headers=auth["headers"],
+                           json={"fields_changed": {"sell_by": {"new": "carat"}}})
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "inventory.err_sell_unit_needs_quantity"
+    assert "STONE-A" in detail["message"] and "carat" in detail["message"]
+    assert await _weight(session, auth, item) == (200, "gram")
+    await _patch(client, auth, item, sell_by="carat", quantity=1000)
     assert await _weight(session, auth, item) == (1000, "carat")
     await _make_available(client, auth, item)
 

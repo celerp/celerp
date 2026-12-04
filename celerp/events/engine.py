@@ -484,15 +484,22 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     every later change (projections._follow_net_weight). Recorded in the event, so a replay
     stores what the write stored. The item (``previous_state``) and the units are read under
     the company lock emit_event already holds, as its last holder committed them
-    (company_lock.held_company), so the engine takes no lock of its own."""
+    (company_lock.held_company), so the engine takes no lock of its own. A change of sell unit
+    without the quantity in the new unit is refused (units.net_weight_refusal), never stored
+    as the old number under the new unit."""
     if kwargs["event_type"] not in _NET_WEIGHT_WRITES:
         return
     from celerp.services.company_lock import held_company
-    from celerp.services.units import build_unit_map, net_weight_fields, units_of
+    from celerp.services.units import build_unit_map, net_weight_fields, net_weight_refusal, units_of
 
     before = previous_state or {}
     after = ProjectionEngine._apply(before, kwargs["event_type"], kwargs["data"])
     unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
+    given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
+             if kwargs["event_type"] == "item.updated" else kwargs["data"])
+    # Only the quantity is judged here: the weight fields a writer passes are replaced below.
+    if refused := net_weight_refusal({"quantity": given.get("quantity")}, after, unit_map, before=previous_state):
+        raise HTTPException(status_code=422, detail=refused)
     fill = {k: v for k, v in net_weight_fields(after, unit_map).items() if after.get(k) != v}
     if not fill:
         return

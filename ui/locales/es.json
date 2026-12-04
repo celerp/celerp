@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "Nombre no disponible",
   "error.fix_ask_roles": "Su rol no puede realizar este paso en la página {place}. Pídaselo a alguien con uno de estos roles: {roles}.",
   "inventory.err_weight_is_quantity": "Este artículo se vende por {unit}, así que su peso es su cantidad en {unit}. Ponga {field} en {expected} o déjelo vacío.",
+  "inventory.err_sell_unit_needs_quantity": "Para vender {item} por {unit}, indique su cantidad en {unit} junto con el cambio. Una cantidad nunca se convierte de una unidad a otra.",
   "quantity.too_large": "{qty} es demasiado grande para una cantidad. Introduzca un número menor.",
   "notice.weight_unit_repair.title": "Unidades de peso guardadas corregidas",
   "notice.weight_unit_repair.body": "{parts}",

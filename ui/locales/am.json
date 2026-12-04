@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "ስሙ አይገኝም",
   "error.fix_ask_roles": "የእርስዎ ሚና ይህን እርምጃ በ{place} ገጽ ላይ መውሰድ አይችልም። ከእነዚህ ሚናዎች አንዱ ያለውን ሰው ይጠይቁ፦ {roles}።",
   "inventory.err_weight_is_quantity": "ይህ ዕቃ የሚሸጠው በ{unit} ነው፣ ስለዚህ ክብደቱ በ{unit} ያለው ብዛቱ ነው። {field}ን {expected} ያድርጉት ወይም ባዶ ይተዉት።",
+  "inventory.err_sell_unit_needs_quantity": "{item}ን በ{unit} ለመሸጥ፣ ከለውጡ ጋር ብዛቱን በ{unit} ያስገቡ። ብዛት ከአንድ መለኪያ ወደ ሌላ በፍጹም አይቀየርም።",
   "quantity.too_large": "{qty} ለብዛት በጣም ትልቅ ነው። ያነሰ ቁጥር ያስገቡ።",
   "notice.weight_unit_repair.title": "የተቀመጡ የክብደት መለኪያዎች ተስተካክለዋል",
   "notice.weight_unit_repair.body": "{parts}",

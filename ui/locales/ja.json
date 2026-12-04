@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "名前を表示できません",
   "error.fix_ask_roles": "あなたのロールでは{place}ページでこの操作を行えません。次のいずれかのロールを持つ人に依頼してください: {roles}。",
   "inventory.err_weight_is_quantity": "この品目は{unit}単位で販売されるため、重量は{unit}での数量です。{field}を{expected}にするか、空欄のままにしてください。",
+  "inventory.err_sell_unit_needs_quantity": "{item}を{unit}単位で販売するには、変更と同時に{unit}での数量を入力してください。数量が単位間で換算されることはありません。",
   "quantity.too_large": "{qty}は数量として大きすぎます。小さい数値を入力してください。",
   "notice.weight_unit_repair.title": "保存された重量単位を修正しました",
   "notice.weight_unit_repair.body": "{parts}",

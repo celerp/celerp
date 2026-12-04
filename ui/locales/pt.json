@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "Nome não disponível",
   "error.fix_ask_roles": "Sua função não pode realizar esta etapa na página {place}. Peça a alguém com uma destas funções: {roles}.",
   "inventory.err_weight_is_quantity": "Este item é vendido por {unit}, então o peso dele é a quantidade em {unit}. Defina {field} como {expected} ou deixe em branco.",
+  "inventory.err_sell_unit_needs_quantity": "Para vender {item} por {unit}, informe a quantidade em {unit} junto com a alteração. Uma quantidade nunca é convertida de uma unidade para outra.",
   "quantity.too_large": "{qty} é grande demais para uma quantidade. Digite um número menor.",
   "notice.weight_unit_repair.title": "Unidades de peso guardadas corrigidas",
   "notice.weight_unit_repair.body": "{parts}",

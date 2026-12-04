@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "ไม่มีชื่อให้แสดง",
   "error.fix_ask_roles": "บทบาทของคุณไม่สามารถทำขั้นตอนนี้ในหน้า {place} ได้ โปรดขอให้ผู้ที่มีบทบาทใดบทบาทหนึ่งต่อไปนี้ดำเนินการ: {roles}",
   "inventory.err_weight_is_quantity": "สินค้านี้ขายเป็น {unit} น้ำหนักจึงเท่ากับจำนวนเป็น {unit} ตั้ง {field} เป็น {expected} หรือเว้นว่างไว้",
+  "inventory.err_sell_unit_needs_quantity": "หากต้องการขาย {item} เป็น {unit} ให้ระบุจำนวนเป็น {unit} พร้อมกับการเปลี่ยนแปลงนี้ ระบบไม่แปลงจำนวนจากหน่วยหนึ่งไปอีกหน่วยหนึ่ง",
   "quantity.too_large": "{qty} มากเกินไปสำหรับจำนวน ป้อนตัวเลขที่น้อยกว่านี้",
   "notice.weight_unit_repair.title": "แก้ไขหน่วยน้ำหนักที่บันทึกไว้แล้ว",
   "notice.weight_unit_repair.body": "{parts}",

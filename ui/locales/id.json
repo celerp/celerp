@@ -9331,6 +9331,7 @@
   "ai.card_name_unavailable": "Nama tidak tersedia",
   "error.fix_ask_roles": "Peran Anda tidak dapat melakukan langkah ini di halaman {place}. Minta bantuan seseorang dengan salah satu peran berikut: {roles}.",
   "inventory.err_weight_is_quantity": "Barang ini dijual per {unit}, jadi beratnya adalah jumlahnya dalam {unit}. Isi {field} dengan {expected}, atau biarkan kosong.",
+  "inventory.err_sell_unit_needs_quantity": "Untuk menjual {item} per {unit}, isi jumlahnya dalam {unit} bersama perubahan ini. Jumlah tidak pernah dikonversi dari satu satuan ke satuan lain.",
   "quantity.too_large": "{qty} terlalu besar untuk jumlah. Masukkan angka yang lebih kecil.",
   "notice.weight_unit_repair.title": "Satuan berat tersimpan diperbaiki",
   "notice.weight_unit_repair.body": "{parts}",
