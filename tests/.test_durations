@@ -33140,5 +33140,7 @@
     "tests/test_stripe_reallocation_oracle.py::test_an_invoice_that_refuses_taking_a_share_off_keeps_it_posted[503]": 1.1946178812067956,
     "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[never adopted]": 1.5337405919563025,
     "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[split]": 2.173614965984598,
-    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[whole]": 1.8522181352600455
+    "tests/test_stripe_reallocation_oracle.py::test_every_stage_reconciles_and_the_ledger_rebuilds_as_stored[whole]": 1.8522181352600455,
+    "tests/test_receipt_parts_clause.py::test_the_parts_of_a_receipt_are_matched_in_one_place": 0.41118608694523573,
+    "tests/test_receipt_parts_clause.py::test_the_parts_of_a_receipt_are_the_whole_payment_and_its_shares_only": 0.05436859978362918
 }
