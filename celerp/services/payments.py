@@ -326,15 +326,18 @@ async def receive_payment(payload: dict) -> bool:
             kept = rows.get(reference)
             if kept is not None and kept.recorded_company is not None:
                 raise _Moved(reference)
-            await _allocate(session, rows, reference, company_id, amount_minor, currency, paid_at,
-                            posted=amount_minor, kept=[], rest=(reference, None))
+            allowed, _ = await _allocate(session, rows, reference, company_id, amount_minor, currency, paid_at,
+                                         home=cid, posting=[(reference, amount_minor)], kept=[],
+                                         rest=(reference, None))
             await _lock_kept_refunds(session, reference)
             released_at = kept.released_at if kept is not None else None
             try:
-                await record_stripe_payment(session, cid, entity_id, dict(row.state), reference=reference,
-                                            amount_minor=amount_minor, currency=currency, paid_at=paid_at,
-                                            context=payload.get("context"), managed=managed,
-                                            request_key=payload.get("request_key"))
+                if allowed:
+                    await record_stripe_payment(session, cid, entity_id, dict(row.state), reference=reference,
+                                                amount_minor=amount_minor, currency=currency, paid_at=paid_at,
+                                                context=payload.get("context"), managed=managed,
+                                                request_key=payload.get("request_key"))
+                await conserve_receipt(session, cid, reference, amount_minor)
                 if released_at is None:
                     await _apply_parked_refunds(session, cid, entity_id, reference)
                 else:
@@ -348,7 +351,9 @@ async def receive_payment(payload: dict) -> bool:
                 log.error("Invoice %s refused online payment %s: %s", entity_id, reference, exc.detail)
                 live = await _lock_company_of(session, cid)  # the rollback let the company lock go
         await _allocate(session, await _lock_receipt(session, reference), reference, company_id, amount_minor,
-                        currency, paid_at, posted=0, kept=[], rest=(reference, entity_id or None))
+                        currency, paid_at, home=cid if live else None, posting=[], kept=[],
+                        rest=(reference, entity_id or None))
+        await conserve_receipt(session, cid if live else None, reference, amount_minor)
         if live:
             if row is not None:
                 from celerp.services import collection
@@ -406,33 +411,89 @@ async def _lock_receipt(session, receipt: str) -> dict:
         .order_by(UnmatchedPayment.reference).with_for_update())).all()}
 
 
-async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
-                    paid_at: datetime | None, *, posted: int, kept: list[tuple[str, int, str | None]],
-                    rest: tuple[str, str | None]) -> list[tuple[str, int, str | None]]:
-    """Make the unmatched payments of the provider payment *receipt*, which received
-    *amount_minor* (its *rows*, locked by _lock_receipt), hold exactly what its current
-    allocation does not record on an invoice: each *kept* (key, amount, invoice) part,
-    and under the *rest* (key, invoice) whatever is left once the *posted* amount this
-    delivery records on invoices, the kept parts and every part a person recorded on
-    an invoice are counted. Returns the parts written.
+class ReceiptUnconserved(Exception):
+    """The postings and unmatched payments of a provider payment would not add up to the
+    amount it received: nothing is committed, so Cloud delivers it again."""
 
-    Every delivery of a payment writes its unmatched payments here, so what is
-    recorded on invoices plus what is kept equals the amount received at every step:
-    a part whose invoice does not exist (not imported, deleted, its company gone) is
-    kept, never only acknowledged; a part the allocation no longer names is taken off
-    and one it names for another amount is kept at that amount, so a changed
-    allocation replays its current state, never an earlier one. A part a person
-    recorded on an invoice is theirs and is never changed here."""
+
+async def _posted_parts(session, home: uuid.UUID | None, receipt: str, recorded: set[str]) -> dict[str, int]:
+    """What the provider payment *receipt* holds on the documents of the company *home*
+    that received it, by part (allocation_of), in Stripe's minor units: every payment
+    entry of it not deleted (holds_allocation), less the parts a person recorded from the
+    unmatched payments (*recorded*), which their unmatched payment counts."""
+    if home is None:
+        return {}
+    from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
+    from celerp.models.projections import Projection
+    parts: dict[str, int] = {}
+    for doc_id in (await session.execute(select(LedgerEntry.entity_id).distinct().where(
+            LedgerEntry.company_id == home, LedgerEntry.event_type == "doc.payment.received",
+            ledger_field(PAYMENT_REFERENCE) == receipt).order_by(LedgerEntry.entity_id))).scalars():
+        row = await session.get(Projection, (home, doc_id))
+        for p in ((row.state or {}) if row is not None else {}).get("payments") or []:
+            key = allocation_of(p)
+            if p.get("reference") == receipt and p.get("status") != "deleted" and key not in recorded:
+                parts[key] = parts.get(key, 0) + to_stripe_amount(p["amount"], p.get("currency") or "USD")
+    return parts
+
+
+async def _held_by_receipt(session, home: uuid.UUID | None, receipt: str, rows: dict) -> int:
+    """What the provider payment *receipt* holds now: its postings on the documents of
+    *home* and every unmatched payment of it, kept or recorded by a person (*rows*)."""
+    recorded = {k for k, r in rows.items() if r.recorded_company is not None}
+    return (sum((await _posted_parts(session, home, receipt, recorded)).values())
+            + sum(r.amount_minor for r in rows.values()))
+
+
+async def conserve_receipt(session, home: uuid.UUID | None, receipt: str, amount_minor: int) -> None:
+    """Raise ReceiptUnconserved unless what the provider payment *receipt* holds, posted
+    and unmatched (_held_by_receipt), is the *amount_minor* it received. Every writer of
+    its postings or unmatched payments calls it, under its lock (_lock_receipt), before it
+    commits."""
+    held = await _held_by_receipt(session, home, receipt, await _lock_receipt(session, receipt))
+    if held != amount_minor:
+        raise ReceiptUnconserved(f"Online payment {receipt} would hold {held} of the {amount_minor} received")
+
+
+async def _allocate(session, rows: dict, receipt: str, former_company: str, amount_minor: int, currency: str,
+                    paid_at: datetime | None, *, home: uuid.UUID | None, posting: list[tuple[str, int]],
+                    kept: list[tuple[str, int, str | None]], rest: tuple[str, str | None],
+                    ) -> tuple[set[str], list[tuple[str, int, str | None]]]:
+    """Allocate what the provider payment *receipt* received (*amount_minor*; its unmatched
+    payments *rows*, locked by _lock_receipt) over its current allocation, against what it
+    already holds: each part a person recorded on an invoice stays theirs, and each part
+    already posted on a document of the company *home* stays at what it posted. Of what is
+    left, in order: each (key, amount) of *posting* this delivery may record on its
+    invoice, each *kept* (key, amount, invoice) part, then the rest under *rest* (key,
+    invoice). A part the allocation names for more than is left gets what is left; one
+    with nothing left gets nothing. Returns the keys of *posting* the caller records and
+    the unmatched parts written.
+
+    Every delivery of a payment allocates here, so what is posted plus what is unmatched
+    equals the amount received at every step: a share already posted is never posted
+    again, and when the allocation changes its amount the difference stays unmatched for
+    a person to record (an invoice's recorded payment changes only by a person); a part
+    whose invoice does not exist is kept, never only acknowledged; a part the allocation
+    no longer names is taken off. More already held than received raises
+    ReceiptUnconserved."""
     from sqlalchemy.dialects.postgresql import insert
     recorded = {k for k, r in rows.items() if r.recorded_company is not None}
-    left = (amount_minor - posted - sum(a for _, a, _ in kept)
-            - sum(rows[k].amount_minor for k in recorded))
-    parts = [p for p in kept if p[0] not in recorded]
-    if left > 0 and rest[0] not in recorded:
-        parts.append((rest[0], left, rest[1]))
-    elif left:
-        log.error("Online payment %s: its allocation does not add up to the %s received (%s left)",
-                  receipt, amount_minor, left)
+    posted = await _posted_parts(session, home, receipt, recorded)
+    left = amount_minor - sum(posted.values()) - sum(rows[k].amount_minor for k in recorded)
+    if left < 0:
+        raise ReceiptUnconserved(f"Online payment {receipt} holds {-left} more than the {amount_minor} received")
+    allowed: set[str] = set()
+    for key, amount in posting:
+        if key in posted or key in recorded or amount > left:
+            continue
+        allowed.add(key)
+        left -= amount
+    parts = []
+    for key, amount, document in kept + [(rest[0], amount_minor, rest[1])]:
+        if key in recorded or key in posted or key in allowed or left <= 0:
+            continue
+        parts.append((key, min(amount, left), document))
+        left -= parts[-1][1]
     written = {k for k, _, _ in parts}
     if drop := [k for k in rows if k not in recorded and k not in written]:
         await session.execute(delete(UnmatchedPayment).where(UnmatchedPayment.reference.in_(drop)))
@@ -449,7 +510,7 @@ async def _allocate(session, rows: dict, receipt: str, former_company: str, amou
             document=document, paid_at=paid_at).on_conflict_do_update(
                 index_elements=[UnmatchedPayment.reference],
                 set_={"amount_minor": amount, "currency": currency, "document": document, **dated}))
-    return sorted(parts)
+    return allowed, sorted(parts)
 
 
 async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, parts: list[tuple[str, int]],
@@ -481,7 +542,8 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             rows = await _lock_receipt(session, reference)
             if not live:
                 await _allocate(session, rows, reference, former, amount_minor, currency, paid_at,
-                                posted=0, kept=[], rest=(reference, None))
+                                home=None, posting=[], kept=[], rest=(reference, None))
+                await conserve_receipt(session, None, reference, amount_minor)
                 await session.commit()
                 return
             moved = {k for k, r in rows.items() if r.recorded_company is not None}
@@ -491,9 +553,12 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
             open_parts = [(i, a) for i, a in parts if _share_key(reference, i) not in moved]
             todo = [(i, a) for i, a in open_parts if i in imported and i not in refused]
             kept = [(_share_key(reference, i), a, docs[i]) for i, a in open_parts if (i, a) not in todo]
-            for key, amount, document in await _allocate(
-                    session, rows, reference, former, amount_minor, currency, paid_at,
-                    posted=sum(a for _, a in todo), kept=kept, rest=(_share_key(reference, "balance"), None)):
+            allowed, written = await _allocate(
+                session, rows, reference, former, amount_minor, currency, paid_at, home=cid,
+                posting=[(_share_key(reference, i), a) for i, a in todo], kept=kept,
+                rest=(_share_key(reference, "balance"), None))
+            todo = [(i, a) for i, a in todo if _share_key(reference, i) in allowed]
+            for key, amount, document in written:
                 await _notify_unmatched(session, cid, document or key, key, dispute_amount(amount, currency))
             await _lock_kept_refunds(session, reference)
             docrows = await lock_projections(session, cid, sorted(docs[i] for i, _ in todo))
@@ -514,6 +579,7 @@ async def _receive_split(payload: dict, cid: uuid.UUID | None, reference: str, p
                     break
                 await _apply_parked_refunds(session, cid, doc_id, reference)
             else:
+                await conserve_receipt(session, cid, reference, amount_minor)
                 await session.commit()
                 return
             await session.rollback()
