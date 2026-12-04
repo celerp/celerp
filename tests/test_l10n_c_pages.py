@@ -191,8 +191,14 @@ async def test_obligation_and_branch_added_and_edited_on_the_page(client, sessio
     assert f'hx-patch="{base}/obligation/to"' in to_editor and 'aria-label="Valid to"' in to_editor
     assert 'type="text"' in pos_editor and 'value="POS-2"' in pos_editor, pos_editor
     assert f'hx-patch="{row}/pos"' in pos_editor and 'aria-label="Point of sale"' in pos_editor
-    for path in (base + "/obligation/pos/edit", row + "/module/edit"):
+    for path, shown in ((base + "/obligation/to/display", "2030-12-31"), (row + "/pos/display", "POS-2")):
+        display = await ui(auth, "GET", path)
+        assert display.status_code == 200 and shown in display.text and "cell--editing" not in display.text, display.text
+    for path in (base + "/obligation/pos/edit", row + "/module/edit", base + "/obligation/pos/display",
+                 row + "/module/display"):
         assert (await ui(auth, "GET", path)).status_code == 404, path
+    for path in (base + "/obligation/pos", row + "/module"):
+        assert (await ui(auth, "PATCH", path, data={"value": "X"})).status_code == 404, path
     _assert_date_inputs((await ui(auth, "GET", base)).text, "branch-add")
 
 
