@@ -33080,5 +33080,10 @@
     "tests/test_split_payment_import.py::test_the_largest_kept_refund_cycle_is_looked_up_not_refused_as_input": 0.31641343608498573,
     "tests/test_split_payment_import.py::test_undoing_a_kept_refund_naming_an_invoice_is_refused_naming_it": 0.2947258681524545,
     "tests/test_unmatched_record.py::test_a_day_inside_the_opening_balances_is_refused_as_already_held_by_them": 0.466015615966171,
-    "tests/test_unmatched_record.py::test_a_day_the_opening_balances_came_to_hold_later_is_refused_when_recording": 0.7529433502350003
+    "tests/test_unmatched_record.py::test_a_day_the_opening_balances_came_to_hold_later_is_refused_when_recording": 0.7529433502350003,
+    "tests/test_mutation_census_coverage.py::test_a_route_whose_only_write_is_infrastructure_is_covered": 0.08566340082325041,
+    "tests/test_mutation_observer.py::test_a_request_that_writes_nothing_counts_no_write_for_its_route": 0.0662991632707417,
+    "tests/test_mutation_observer.py::test_a_request_write_that_changes_an_infrastructure_row_counts_for_its_route": 0.022565290797501802,
+    "tests/test_mutation_observer.py::test_an_infrastructure_write_does_not_stand_for_an_unlocked_company_write": 0.08260273700580001,
+    "tests/test_split_payment_import.py::test_a_person_sets_the_day_an_unmatched_payment_was_paid_from_settings_payments_and_clears_it": 1.478115675970912
 }
