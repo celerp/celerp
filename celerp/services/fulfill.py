@@ -51,28 +51,32 @@ async def sale_relieved(session: AsyncSession, cid, lots: dict[str, dict], curre
     """Per sold lot of ``lots`` ({lot id: state}), what its sale booked for it: its share of the
     cost its sale's line posted, as the finalize entry's allocation snapshot holds it
     (auto_je.recognized_cogs_of on the lot's ``status_doc_id``), split over the line's lots by
-    what each weighed there (auto_je._shares, as the entry posted it). An older release costed
-    a line's lots summed before rounding, so a lot's own cost rounded is not what was booked
-    for it. A lot the snapshot does not hold whole at the cost it carries (no snapshot, a part
-    split off since, a cost corrected since and booked on its own) relieved its own cost of
-    sale rounded (auto_je.lot_cost_of_sale), as the sale or the correction booked it."""
+    what each weighed there (auto_je._shares, as the entry posted it), and a lot's share over
+    the parts of it the sale shipped (the lot, or parts split off it), by quantity
+    (money.allocate_pro_rata). An older release costed a line's lots summed before rounding,
+    so a lot's own cost rounded is not what was booked for it. A lot the snapshot does not
+    hold at the cost it carries (no snapshot, a quantity shipped apart from what it costed, a
+    cost corrected since and booked on its own) relieved its own cost of sale rounded
+    (auto_je.lot_cost_of_sale), as the sale or the correction booked it."""
     from celerp.services import auto_je
+    from celerp.services.money import allocate_pro_rata
 
     out = {lot: round_money(auto_je.lot_cost_of_sale(state), currency) for lot, state in lots.items()}
     docs = sorted({str(s.get("status_doc_id")) for s in lots.values() if s.get("status_doc_id")})
     for doc_id, recognized in (await auto_je.recognized_cogs_of(session, cid, docs)).items():
+        sold = {lot: s for lot, s in lots.items() if str(s.get("status_doc_id")) == doc_id}
         for alloc in recognized.allocations.values():
             named = alloc.get("lots") or []
             parts = {x["lot_entity_id"]: to_decimal(x.get("qty")) * to_decimal(x.get("unit_cost")) for x in named}
             if not parts or len(parts) != len(named) or not alloc.get("amount"):
                 continue
             for lot_id, share in auto_je._shares(parts, alloc["amount"], currency).items():
-                state = lots.get(lot_id)
-                qty = next(to_decimal(x.get("qty")) for x in named if x["lot_entity_id"] == lot_id)
-                if (state is not None and str(state.get("status_doc_id")) == doc_id
-                        and qty == to_decimal(state.get("quantity"))
-                        and round_money(parts[lot_id], currency) == out[lot_id]):
-                    out[lot_id] = to_decimal(share)
+                members = sorted(m for m, s in sold.items() if m == lot_id or s.get("split_from") == lot_id)
+                qty = [to_decimal(sold[m].get("quantity")) for m in members]
+                if (members and sum(qty) == next(to_decimal(x.get("qty")) for x in named if x["lot_entity_id"] == lot_id)
+                        and round_money(parts[lot_id], currency)
+                        == round_money(sum(auto_je.lot_cost_of_sale(sold[m]) for m in members), currency)):
+                    out.update(zip(members, allocate_pro_rata(share, qty, currency)))
     return out
 
 

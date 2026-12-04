@@ -345,11 +345,12 @@ async def test_a_receipt_of_lots_summed_before_rounding_hands_out_what_it_posted
     assert await _cogs_back(session, auth, cn) == Decimal("0.02")
 
 
-async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], unit_cost: float) -> Decimal:
+async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], unit_cost: float) -> tuple[Decimal, list[str]]:
     """Rewrite invoice ``inv``'s sale of ``lots`` as v2.10.0 booked it: each lot a unit
     ``cost_price`` and no cost_total, and the finalize entry's cost of sales one line's cost
     rounded once (git show v2.10.0:celerp/services/auto_je.py, _span_line_lots and _shares),
-    on its journal lines and its allocation snapshot. Gives what the sale booked."""
+    on its journal lines and its allocation snapshot. Gives what the sale booked and the lots it
+    shipped (``lots``, or parts split off them)."""
     from sqlalchemy import select, update
 
     from celerp.models.ledger import LedgerEntry
@@ -360,7 +361,10 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
     cid = auth["company_id"]
     je_id = (await recognized_cogs(session, cid, inv)).je_id
     amount = to_stored_float(round_money(Decimal(str(unit_cost)) * len(lots), "USD"))
-    rows = [await session.get(Projection, {"company_id": cid, "entity_id": lot}) for lot in lots]
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "item",
+        Projection.state["status_doc_id"].as_string() == inv))).scalars().all()
+    assert {r.state.get("split_from") or r.entity_id for r in rows} == set(lots), rows
     [code] = {await sold_lot_key(session, cid, row.entity_id, row.state) for row in rows}
     cogs = [{**e, "debit": to_stored_float(e["debit"]), "credit": to_stored_float(e["credit"])}
             for e in await _cogs_entries(session, cid, {code: amount})]
@@ -389,20 +393,22 @@ async def _sale_as_the_release_wrote(session, auth, inv: str, lots: list[str], u
             data={**e.data, "entries": booked(e.data["entries"])},
             metadata_={**e.metadata_, "cogs_allocations": allocations}))
     await session.commit()
-    return Decimal(str(amount))
+    return Decimal(str(amount)), sorted(r.entity_id for r in rows)
 
 
-async def test_a_release_sale_line_spanning_sub_cent_lots_comes_back_as_booked(client, session, auth):
-    """One invoice line spans two lots of one unit; v2.10.0 costed them at 0.005 a unit and
+@pytest.mark.parametrize("second", [1, 3])  # the second lot shipped whole, or a part split off it
+async def test_a_release_sale_line_spanning_sub_cent_lots_comes_back_as_booked(client, session, auth, second):
+    """One invoice line of 2 units spans two lots; v2.10.0 costed them at 0.005 a unit and
     booked the line's 0.01 once. Both units come back: 0.01 of cost of sales comes back in
     all, the share of what the sale booked, never each lot's cost rounded on its own (0.02).
     Undoing the receipt and receiving again books the same; a rebuild reads the same."""
     from test_list_carried_totals import _rebuild
     sku = f"RSS-{uuid.uuid4().hex[:4]}"
-    a, b = await _lot(client, auth, sku, 1, 0.01), await _lot(client, auth, sku, 1, 0.01)
+    a, b = await _lot(client, auth, sku, 1, 0.01), await _lot(client, auth, sku, second, 0.01 * second)
     inv = await _invoice(client, auth, [(a, sku, 2)])
     await _ship(client, auth, inv, a)
-    assert await _sale_as_the_release_wrote(session, auth, inv, [a, b], 0.005) == Decimal("0.01")
+    booked, [a, b] = await _sale_as_the_release_wrote(session, auth, inv, [a, b], 0.005)
+    assert booked == Decimal("0.01")
     cn = await _cn(client, auth, inv, [{"sku": sku, "qty": 2}])
     r = await _take_back(client, auth, cn, sku, [a, b])
     assert r.status_code == 200, r.text

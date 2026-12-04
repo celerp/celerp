@@ -158,6 +158,7 @@ _SPREADERS = {
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     ("celerp/services/fulfill.py", "sale_share"): "a sale's cost over the returns that bring it back, as received and as read back",
     ("celerp/services/fulfill.py", "_receipts_booked"): "what a receipt of returned goods posted over the lots it took back",
+    ("celerp/services/fulfill.py", "sale_relieved"): "what a sale line posted over the parts of each lot it shipped",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
