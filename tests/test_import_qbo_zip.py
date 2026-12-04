@@ -167,3 +167,14 @@ async def test_qbo_loose_csv_refused_at_scan(client, migration_env, monkeypatch)
     r = await scan_upload(client, b"Date,Transaction Type,Num\n", name="Journal.csv", source="quickbooks_online")
     assert r.status_code == 422, r.text
     assert LOOSE in refusal_text(r.json()["detail"])
+
+
+@pytest.mark.asyncio
+async def test_qbo_charging_tax_rate_with_no_tax_account_is_refused_by_name(client, migration_env, monkeypatch):
+    """An account list with no tax account, for books whose tax rates charge tax, is refused at
+    scan naming the rate, so nothing is imported with its tax posted nowhere."""
+    _with_qbo(monkeypatch)
+    monkeypatch.setitem(qbo.TYPES, "VAT", qbo.TYPES["Current Liability"])
+    r = await scan_upload(client, qbo.export_zip(), name=ZIP_NAME)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == t("migration.err_qbo_tax_account", tax="20.0% S")
