@@ -2884,6 +2884,8 @@
   "settings.reset_this_company": "Dieses Unternehmen zurücksetzen",
   "settings.reset_this_company_q": "Dieses Unternehmen zurücksetzen?",
   "settings.company_reset_warning": "Dadurch werden die Datensätze, Einstellungen, der Kontenplan, die Anhänge und der Teamzugang des Unternehmens endgültig gelöscht.",
+  "settings.company_reset_ends_xero_reads": "Das Zurücksetzen beendet auch {count} offene Xero-Abrufe, gestartet von {users}.",
+  "settings.company_reset_ends_xero_reads_one": "Das Zurücksetzen beendet auch 1 offenen Xero-Abruf, gestartet von {users}.",
   "settings.company_reset_kept": "Logins und andere Unternehmen bleiben erhalten. Dieser Vorgang kann nicht rückgängig gemacht werden.",
   "settings.download_backup_first": "Zuerst Unternehmenskopie herunterladen",
   "settings.skip_continue": "Überspringen - fortfahren",

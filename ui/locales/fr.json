@@ -2884,6 +2884,8 @@
   "settings.reset_this_company": "Réinitialiser cette entreprise",
   "settings.reset_this_company_q": "Réinitialiser cette entreprise ?",
   "settings.company_reset_warning": "Cette opération supprime définitivement les enregistrements, les paramètres, le plan comptable, les pièces jointes et les accès de l'équipe de l'entreprise.",
+  "settings.company_reset_ends_xero_reads": "La réinitialisation met aussi fin à {count} lectures Xero en cours, lancées par {users}.",
+  "settings.company_reset_ends_xero_reads_one": "La réinitialisation met aussi fin à 1 lecture Xero en cours, lancée par {users}.",
   "settings.company_reset_kept": "Les identifiants et les autres entreprises sont conservés. Cette opération est irréversible.",
   "settings.download_backup_first": "Télécharger d'abord la copie d'entreprise",
   "settings.skip_continue": "Ignorer - continuer",

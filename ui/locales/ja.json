@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "この会社をリセット",
   "settings.reset_this_company_q": "この会社をリセットしますか？",
   "settings.company_reset_warning": "会社の記録、設定、勘定科目表、添付ファイル、チームのアクセス権が完全に削除されます。",
+  "settings.company_reset_ends_xero_reads": "リセットすると、{users} が開始した進行中の Xero 読み取り {count} 件も終了します。",
+  "settings.company_reset_ends_xero_reads_one": "リセットすると、{users} が開始した進行中の Xero 読み取り 1 件も終了します。",
   "settings.company_reset_kept": "ログインと他の会社は残ります。この操作は元に戻せません。",
   "settings.download_backup_first": "先に会社コピーをダウンロード",
   "settings.skip_continue": "スキップ - 続行",

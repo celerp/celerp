@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "Restablecer esta empresa",
   "settings.reset_this_company_q": "¿Restablecer esta empresa?",
   "settings.company_reset_warning": "Esto elimina definitivamente los registros, la configuración, el plan de cuentas, los adjuntos y el acceso del equipo de la empresa.",
+  "settings.company_reset_ends_xero_reads": "Restablecer también finaliza {count} lecturas abiertas de Xero, iniciadas por {users}.",
+  "settings.company_reset_ends_xero_reads_one": "Restablecer también finaliza 1 lectura abierta de Xero, iniciada por {users}.",
   "settings.company_reset_kept": "Se conservan los inicios de sesión y las demás empresas. Esta acción no se puede deshacer.",
   "settings.download_backup_first": "Descargar primero la copia de empresa",
   "settings.skip_continue": "Omitir: continuar",

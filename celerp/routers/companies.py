@@ -2774,6 +2774,17 @@ class CompanyReset(BaseModel):
     company_name: str
 
 
+@router.get("/me/reset", dependencies=[require_permission("manage_company_lifecycle")], openapi_extra=agent_excluded("company"))
+async def reset_preview(
+    company_id=Depends(get_current_company_id),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """What a reset ends besides the company's records: its open Xero reads, by who started them."""
+    from celerp.services.migration_xero_attachments import open_company_reads
+    return {"open_xero_reads": [{"started_by": name, "count": n}
+                                for name, n in await open_company_reads(session, company_id)]}
+
+
 @router.post("/me/reset", dependencies=[require_permission("manage_company_lifecycle")], openapi_extra=agent_excluded("company"))
 async def reset_company(
     payload: CompanyReset,

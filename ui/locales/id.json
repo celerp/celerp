@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "Atur ulang perusahaan ini",
   "settings.reset_this_company_q": "Atur ulang perusahaan ini?",
   "settings.company_reset_warning": "Tindakan ini menghapus secara permanen catatan, pengaturan, bagan akun, lampiran, dan akses tim perusahaan.",
+  "settings.company_reset_ends_xero_reads": "Mengatur ulang juga mengakhiri {count} pembacaan Xero yang terbuka, dimulai oleh {users}.",
+  "settings.company_reset_ends_xero_reads_one": "Mengatur ulang juga mengakhiri 1 pembacaan Xero yang terbuka, dimulai oleh {users}.",
   "settings.company_reset_kept": "Login dan perusahaan lain tetap ada. Tindakan ini tidak dapat dibatalkan.",
   "settings.download_backup_first": "Unduh salinan perusahaan terlebih dahulu",
   "settings.skip_continue": "Lewati - lanjutkan",

@@ -3200,6 +3200,8 @@
   "settings.reset_this_company": "Reset this company",
   "settings.reset_this_company_q": "Reset this company?",
   "settings.company_reset_warning": "This permanently deletes the company's records, settings, chart of accounts, attachments and team access.",
+  "settings.company_reset_ends_xero_reads": "Resetting also ends {count} open Xero reads, started by {users}.",
+  "settings.company_reset_ends_xero_reads_one": "Resetting also ends 1 open Xero read, started by {users}.",
   "settings.company_reset_kept": "Logins and other companies are kept. This cannot be undone.",
   "settings.download_backup_first": "Download company copy first",
   "settings.skip_continue": "Skip - continue",

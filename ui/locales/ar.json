@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "إعادة تعيين هذه الشركة",
   "settings.reset_this_company_q": "إعادة تعيين هذه الشركة؟",
   "settings.company_reset_warning": "سيؤدي هذا إلى الحذف النهائي لسجلات الشركة وإعداداتها ودليل الحسابات والمرفقات وصلاحيات وصول الفريق.",
+  "settings.company_reset_ends_xero_reads": "تؤدي إعادة التعيين أيضًا إلى إنهاء {count} من قراءات Xero المفتوحة بدأها {users}.",
+  "settings.company_reset_ends_xero_reads_one": "تؤدي إعادة التعيين أيضًا إلى إنهاء قراءة Xero مفتوحة واحدة بدأها {users}.",
   "settings.company_reset_kept": "يتم الاحتفاظ بحسابات تسجيل الدخول والشركات الأخرى. لا يمكن التراجع عن هذا الإجراء.",
   "settings.download_backup_first": "تنزيل نسخة الشركة أولاً",
   "settings.skip_continue": "تخطي - متابعة",

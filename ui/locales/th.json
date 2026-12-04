@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "รีเซ็ตบริษัทนี้",
   "settings.reset_this_company_q": "รีเซ็ตบริษัทนี้หรือไม่?",
   "settings.company_reset_warning": "การดำเนินการนี้จะลบบันทึก การตั้งค่า ผังบัญชี ไฟล์แนบ และสิทธิ์การเข้าถึงของทีมในบริษัทอย่างถาวร",
+  "settings.company_reset_ends_xero_reads": "การรีเซ็ตจะยุติการอ่าน Xero ที่เปิดอยู่ {count} รายการซึ่งเริ่มโดย {users} ด้วย",
+  "settings.company_reset_ends_xero_reads_one": "การรีเซ็ตจะยุติการอ่าน Xero ที่เปิดอยู่ 1 รายการซึ่งเริ่มโดย {users} ด้วย",
   "settings.company_reset_kept": "บัญชีเข้าสู่ระบบและบริษัทอื่นจะยังคงอยู่ การดำเนินการนี้ไม่สามารถย้อนกลับได้",
   "settings.download_backup_first": "ดาวน์โหลดสำเนาบริษัทก่อน",
   "settings.skip_continue": "ข้าม - ดำเนินการต่อ",

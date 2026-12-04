@@ -3112,6 +3112,8 @@
   "settings.reset_this_company": "ይህን ኩባንያ ዳግም አስጀምር",
   "settings.reset_this_company_q": "ይህን ኩባንያ ዳግም ላስጀምር?",
   "settings.company_reset_warning": "ይህ የኩባንያውን መዝገቦች፣ ቅንብሮች፣ የሂሳብ ሰንጠረዥ፣ አባሪዎች እና የቡድን መዳረሻ እስከመጨረሻው ይሰርዛል።",
+  "settings.company_reset_ends_xero_reads": "ዳግም ማስጀመሩ በ{users} የተጀመሩ {count} ክፍት የXero ንባቦችንም ያቆማል።",
+  "settings.company_reset_ends_xero_reads_one": "ዳግም ማስጀመሩ በ{users} የተጀመረ 1 ክፍት የXero ንባብንም ያቆማል።",
   "settings.company_reset_kept": "የመግቢያ መለያዎች እና ሌሎች ኩባንያዎች ይጠበቃሉ። ይህ ሊቀለበስ አይችልም።",
   "settings.download_backup_first": "መጀመሪያ የኩባንያ ቅጂ አውርድ",
   "settings.skip_continue": "ይዝለሉ - ይቀጥሉ",

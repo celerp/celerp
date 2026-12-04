@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "Đặt lại công ty này",
   "settings.reset_this_company_q": "Đặt lại công ty này?",
   "settings.company_reset_warning": "Thao tác này xóa vĩnh viễn hồ sơ, cài đặt, hệ thống tài khoản, tệp đính kèm và quyền truy cập của nhóm trong công ty.",
+  "settings.company_reset_ends_xero_reads": "Việc đặt lại cũng kết thúc {count} lượt đọc Xero đang mở do {users} bắt đầu.",
+  "settings.company_reset_ends_xero_reads_one": "Việc đặt lại cũng kết thúc 1 lượt đọc Xero đang mở do {users} bắt đầu.",
   "settings.company_reset_kept": "Tài khoản đăng nhập và các công ty khác được giữ lại. Thao tác này không thể hoàn tác.",
   "settings.download_backup_first": "Tải bản sao công ty trước",
   "settings.skip_continue": "Bỏ qua - Tiếp tục",

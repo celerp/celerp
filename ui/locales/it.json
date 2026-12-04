@@ -2884,6 +2884,8 @@
   "settings.reset_this_company": "Reimposta questa azienda",
   "settings.reset_this_company_q": "Reimpostare questa azienda?",
   "settings.company_reset_warning": "Questa operazione elimina definitivamente i record, le impostazioni, il piano dei conti, gli allegati e l'accesso del team dell'azienda.",
+  "settings.company_reset_ends_xero_reads": "Il ripristino termina anche {count} letture Xero aperte, avviate da {users}.",
+  "settings.company_reset_ends_xero_reads_one": "Il ripristino termina anche 1 lettura Xero aperta, avviata da {users}.",
   "settings.company_reset_kept": "Gli accessi e le altre aziende vengono mantenuti. Questa operazione non può essere annullata.",
   "settings.download_backup_first": "Scarica prima la copia aziendale",
   "settings.skip_continue": "Salta - continua",

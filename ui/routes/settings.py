@@ -697,6 +697,7 @@ def _company_reset_card(company_name: str) -> FT:
                 Div(
                     P(Strong(company_name)),
                     P(t("settings.company_reset_warning")),
+                    Div(hx_get="/settings/company/reset-preview", hx_trigger="load"),
                     P(Strong(t("settings.company_reset_kept"))),
                     Div(
                         A(t("settings.download_backup_first"),
@@ -863,6 +864,21 @@ def setup_routes(app):
         resp = Response("", status_code=204, headers={"HX-Redirect": "/login?reason=password-changed"})
         clear_session_cookies(resp, request)
         return resp
+
+    @app.get("/settings/company/reset-preview")
+    async def company_reset_preview(request: Request):
+        """HTMX fragment in the reset dialog: the open Xero reads the reset ends, by who started them."""
+        token = _token(request)
+        try:
+            reads = (await api.reset_preview(token)).get("open_xero_reads", []) if token else []
+        except APIError:
+            reads = []
+        if not reads:
+            return Response(content="", media_type="text/html")
+        lang = get_lang(request)
+        count = sum(r["count"] for r in reads)
+        key = "settings.company_reset_ends_xero_reads_one" if count == 1 else "settings.company_reset_ends_xero_reads"
+        return P(t(key, lang, count=count, users=", ".join(r["started_by"] for r in reads)), cls="flash flash--warning")
 
     @app.get("/settings/company/companies-list")
     async def company_settings_companies_list(request: Request):

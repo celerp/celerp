@@ -903,6 +903,11 @@ async def refresh_access_token(refresh_token: str) -> tuple[str, str]:
     return await _refresh_coordinator.run(key, lambda: _refresh_upstream(refresh_token))
 
 
+async def reset_preview(token: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.get("/companies/me/reset")).json()
+
+
 async def my_companies(token: str) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.get("/auth/my-companies")).json()

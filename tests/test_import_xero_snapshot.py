@@ -890,6 +890,10 @@ async def test_a_reset_ends_every_open_xero_read_of_the_company_and_closes_its_a
     fetch_id = await _at(real_client, relay, starter_headers, status)
     cloud_id = (await _row(real_engine, fetch_id)).cloud_id
     reads = len(relay.reads)
+    # The confirm step names what the reset ends before anything is deleted.
+    preview = await real_client.get("/companies/me/reset", headers=headers)
+    assert preview.json() == {"open_xero_reads": [
+        {"started_by": "Other" if starter == "self" else "Second", "count": 1}]}, preview.text
     reset = await _reset(real_client, headers)
     assert reset.status_code == 200, reset.text
     assert await _company_reads(real_engine, co) == [] and await _row(real_engine, fetch_id) is None

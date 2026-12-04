@@ -35,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -183,15 +183,29 @@ async def delete_login_fetches(session: AsyncSession, user_id: uuid.UUID) -> lis
         MigrationAttachmentFetch.started_by_user_id == user_id).returning(MigrationAttachmentFetch.cloud_id))).all())
 
 
-async def delete_company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[str | None]:
-    """Delete every Xero read *company_id* started, open or ended, whoever started it: its
-    snapshot reads and its imports' attachment fetches; return their relay fetches. The caller
-    holds the company FOR UPDATE, which a start's hold_company waits for, so none is written
-    meanwhile."""
+def _of_company(company_id: uuid.UUID):
+    """Every Xero read *company_id* started, whoever started it: its snapshot reads and its
+    imports' attachment fetches."""
     runs = select(MigrationRun.id).where(MigrationRun.company_id == company_id)
-    return list((await session.scalars(delete(MigrationAttachmentFetch).where(or_(
-        MigrationAttachmentFetch.started_in_company_id == company_id,
-        MigrationAttachmentFetch.migration_run_id.in_(runs))).returning(MigrationAttachmentFetch.cloud_id))).all())
+    return or_(MigrationAttachmentFetch.started_in_company_id == company_id,
+               MigrationAttachmentFetch.migration_run_id.in_(runs))
+
+
+async def delete_company_fetches(session: AsyncSession, company_id: uuid.UUID) -> list[str | None]:
+    """Delete every Xero read *company_id* started, open or ended; return their relay fetches.
+    The caller holds the company FOR UPDATE, which a start's hold_company waits for, so none
+    is written meanwhile."""
+    return list((await session.scalars(delete(MigrationAttachmentFetch).where(_of_company(company_id))
+                                       .returning(MigrationAttachmentFetch.cloud_id))).all())
+
+
+async def open_company_reads(session: AsyncSession, company_id: uuid.UUID) -> list[tuple[str, int]]:
+    """The open Xero reads a reset of *company_id* would end: each starter's name and how many."""
+    rows = await session.execute(
+        select(User.name, func.count()).join(User, User.id == MigrationAttachmentFetch.started_by_user_id)
+        .where(_of_company(company_id), MigrationAttachmentFetch.status.in_(OPEN))
+        .group_by(User.name).order_by(User.name))
+    return [(name, n) for name, n in rows.all()]
 
 
 def _require_xero(run: MigrationRun) -> None:

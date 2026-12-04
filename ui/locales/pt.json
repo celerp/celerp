@@ -2883,6 +2883,8 @@
   "settings.reset_this_company": "Redefinir esta empresa",
   "settings.reset_this_company_q": "Redefinir esta empresa?",
   "settings.company_reset_warning": "Isso exclui permanentemente os registros, as configurações, o plano de contas, os anexos e o acesso da equipe da empresa.",
+  "settings.company_reset_ends_xero_reads": "A redefinição também encerra {count} leituras abertas do Xero, iniciadas por {users}.",
+  "settings.company_reset_ends_xero_reads_one": "A redefinição também encerra 1 leitura aberta do Xero, iniciada por {users}.",
   "settings.company_reset_kept": "Os logins e as outras empresas são mantidos. Essa ação não pode ser desfeita.",
   "settings.download_backup_first": "Baixar primeiro a cópia da empresa",
   "settings.skip_continue": "Ignorar - continuar",
