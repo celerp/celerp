@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "Manter valores do Celerp",
   "connectors.conflict_kept_store": "Agora usa os valores de {service}. Edite o item para restaurar os valores anteriores.",
   "connectors.conflict_kept_celerp": "Os valores do Celerp foram mantidos. Eles serão enviados a {service} na próxima sincronização de saída de produtos.",
+  "connectors.conflict_sell_by_on_item": "Altere a unidade de venda no item, com a quantidade na nova unidade",
   "connectors.err_conflict_choice": "Escolha entre manter os valores da loja e os do Celerp.",
   "connectors.err_conflict_gone": "Este produto não precisa mais de uma decisão; nada foi alterado. O conflito talvez já tenha sido resolvido.",
   "connectors.err_first_sync_done": "A primeira sincronização já foi concluída.",

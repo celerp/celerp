@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "Celerp の値を維持",
   "connectors.conflict_kept_store": "現在は {service} の値を使用しています。元に戻すには商品を編集してください。",
   "connectors.conflict_kept_celerp": "Celerp の値を維持します。商品が送信方向に同期される場合、次回の同期で {service} に送られます。",
+  "connectors.conflict_sell_by_on_item": "商品の販売単位を、新しい単位での数量とあわせて変更します",
   "connectors.err_conflict_choice": "ストアの値と Celerp の値のどちらを維持するか選択してください。",
   "connectors.err_conflict_gone": "この商品はすでに選択待ちではないため、変更は行われませんでした。競合が解決済みの可能性があります。",
   "connectors.err_first_sync_done": "初回同期はすでに完了しています。",

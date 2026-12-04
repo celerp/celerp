@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "Giữ giá trị của Celerp",
   "connectors.conflict_kept_store": "Hiện đang sử dụng giá trị của {service}. Chỉnh sửa mặt hàng để khôi phục giá trị trước đó.",
   "connectors.conflict_kept_celerp": "Giá trị Celerp được giữ nguyên và sẽ gửi đến {service} trong lần đồng bộ sản phẩm theo chiều đi tiếp theo.",
+  "connectors.conflict_sell_by_on_item": "Đổi đơn vị bán trên mặt hàng, kèm số lượng theo đơn vị mới",
   "connectors.err_conflict_choice": "Chọn giữ giá trị của cửa hàng hoặc của Celerp.",
   "connectors.err_conflict_gone": "Sản phẩm này không còn chờ lựa chọn, nên không có gì thay đổi. Xung đột có thể đã được giải quyết.",
   "connectors.err_first_sync_done": "Lần đồng bộ đầu tiên đã hoàn tất.",

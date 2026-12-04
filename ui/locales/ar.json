@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "الاحتفاظ بقيم Celerp",
   "connectors.conflict_kept_store": "تُستخدم الآن قيم {service}. عدّل الصنف لإعادتها إلى القيم السابقة.",
   "connectors.conflict_kept_celerp": "سيحتفظ النظام بقيم Celerp، وسيرسلها إلى {service} عند مزامنة المنتجات الصادرة التالية.",
+  "connectors.conflict_sell_by_on_item": "غيّر وحدة البيع في الصنف، مع كميته بالوحدة الجديدة",
   "connectors.err_conflict_choice": "اختر الاحتفاظ بقيم المتجر أو قيم Celerp.",
   "connectors.err_conflict_gone": "لم يعد هذا المنتج بانتظار قرار، ولذلك لم يتغير شيء. ربما حُلّ التعارض بالفعل.",
   "connectors.err_first_sync_done": "اكتملت المزامنة الأولى بالفعل.",

@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "Pertahankan nilai Celerp",
   "connectors.conflict_kept_store": "Sekarang menggunakan nilai {service}. Edit barang untuk mengembalikan nilai sebelumnya.",
   "connectors.conflict_kept_celerp": "Nilai Celerp tetap digunakan. Nilai tersebut akan dikirim ke {service} pada sinkronisasi keluar produk berikutnya.",
+  "connectors.conflict_sell_by_on_item": "Ubah satuan jual pada barang, beserta jumlahnya dalam satuan baru",
   "connectors.err_conflict_choice": "Pilih apakah akan mempertahankan nilai toko atau Celerp.",
   "connectors.err_conflict_gone": "Produk ini tidak lagi menunggu pilihan, sehingga tidak ada yang diubah. Konfliknya mungkin sudah diselesaikan.",
   "connectors.err_first_sync_done": "Sinkronisasi pertama sudah selesai.",

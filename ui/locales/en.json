@@ -6730,6 +6730,7 @@
   "connectors.conflict_keep_celerp": "Keep Celerp values",
   "connectors.conflict_kept_store": "Now uses the {service} values. Edit the item to change them back.",
   "connectors.conflict_kept_celerp": "Keeps the Celerp values. They are sent to {service} at the next sync when products go out.",
+  "connectors.conflict_sell_by_on_item": "Change the Sell Unit on the item, with its quantity in the new unit",
   "connectors.err_conflict_choice": "Choose to keep the store's values or Celerp's.",
   "connectors.err_conflict_gone": "This product is no longer waiting on a choice, so nothing was changed. It may have been settled already.",
   "connectors.err_first_sync_done": "First sync already done.",

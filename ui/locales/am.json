@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "የCelerp እሴቶችን አቆይ",
   "connectors.conflict_kept_store": "አሁን የ{service} እሴቶች በስራ ላይ ናቸው። ወደ ቀድሞው ለመመለስ ንጥሉን ያርትዑ።",
   "connectors.conflict_kept_celerp": "የCelerp እሴቶች ይቆያሉ። ምርቶች ወደ ውጭ ሲመሳሰሉ በሚቀጥለው ጊዜ ወደ {service} ይላካሉ።",
+  "connectors.conflict_sell_by_on_item": "የሽያጭ መለኪያውን በዕቃው ላይ ይቀይሩ፣ ከብዛቱ ጋር በአዲሱ መለኪያ",
   "connectors.err_conflict_choice": "የሱቁን ወይም የCelerpን እሴቶች መቆየት እንደሚፈልጉ ይምረጡ።",
   "connectors.err_conflict_gone": "ይህ ምርት ከእንግዲህ ውሳኔ አይጠብቅም፤ ስለዚህ ምንም አልተለወጠም። ግጭቱ ቀድሞውኑ ተፈትቶ ሊሆን ይችላል።",
   "connectors.err_first_sync_done": "የመጀመሪያው ማመሳሰል ቀድሞውኑ ተጠናቋል።",

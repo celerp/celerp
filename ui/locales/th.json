@@ -6640,6 +6640,7 @@
   "connectors.conflict_keep_celerp": "คงค่าของ Celerp",
   "connectors.conflict_kept_store": "ขณะนี้ใช้ค่าจาก {service} หากต้องการเปลี่ยนกลับ ให้แก้ไขรายการสินค้า",
   "connectors.conflict_kept_celerp": "คงค่าของ Celerp ไว้ โดยจะส่งค่าเหล่านี้ไปยัง {service} ในการซิงค์ขาออกครั้งถัดไป",
+  "connectors.conflict_sell_by_on_item": "เปลี่ยนหน่วยขายที่สินค้า พร้อมระบุจำนวนในหน่วยใหม่",
   "connectors.err_conflict_choice": "โปรดเลือกว่าจะคงค่าจากร้านค้าหรือจาก Celerp",
   "connectors.err_conflict_gone": "สินค้านี้ไม่รอการตัดสินใจอีกแล้ว จึงไม่มีการเปลี่ยนแปลงใด ๆ อาจมีการแก้ไขข้อขัดแย้งไปแล้ว",
   "connectors.err_first_sync_done": "การซิงค์ครั้งแรกเสร็จสิ้นแล้ว",
