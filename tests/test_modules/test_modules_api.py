@@ -445,6 +445,19 @@ class TestModuleProvenanceAndDelete:
         assert read_meta(module_dir / "acme-up")["source"] == "community"
 
     @pytest.mark.asyncio
+    async def test_import_from_a_folder_installs_the_package_and_names_it(self, client, tmp_path):
+        token = await _register(client)
+        module_dir = tmp_path / "modules"
+        module_dir.mkdir()
+        _write_pkg(tmp_path, "acme-folder")
+        with patch.dict(os.environ, {"MODULE_DIR": str(module_dir)}):
+            r = await client.post("/companies/me/modules/import-path", headers=_h(token),
+                                  json={"path": str(tmp_path / "acme-folder")})
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True and r.json()["name"] == "acme-folder"
+        assert (module_dir / "acme-folder" / "__init__.py").is_file()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("source", ["sideloaded", "community", None])
     async def test_upload_of_a_celerp_name_is_refused(self, client, tmp_path, source):
         token = await _register(client)
