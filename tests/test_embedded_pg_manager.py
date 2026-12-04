@@ -402,6 +402,33 @@ def test_a_setup_lock_left_by_a_start_that_ended_is_taken_over(tmp_path, monkeyp
     assert built and (pgdata / "base" / "5").is_dir() and not lock.exists()
 
 
+def test_two_starts_taking_over_the_same_ended_setup_lock_never_both_hold_it(tmp_path, monkeypatch):
+    """Two first starts judge the same lock, left by a start that ended, as stale. The other one
+    takes it over before this one acts on its judgement: this one never removes the other's
+    fresh lock, so only one of them sets up the database and this one says to wait."""
+    import psutil
+    pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
+    lock = _lock(pgdata)
+    child = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                           capture_output=True, text=True, check=True)
+    lock.write_text(child.stdout)
+    old = time.time() - 60
+    os.utime(lock, (old, old))
+    real_exists, other = psutil.pid_exists, []
+
+    def pid_exists(pid):
+        alive = real_exists(pid)
+        if not other:  # this start has judged the lock; the other start now runs whole
+            other.append(pid)
+            with patch.object(os, "getpid", os.getppid):
+                embedded_pg._take_setup_lock(lock, pgdata)
+        return alive
+    monkeypatch.setattr(psutil, "pid_exists", pid_exists)
+    with pytest.raises(embedded_pg.ClusterSetupRefused):
+        embedded_pg._take_setup_lock(lock, pgdata)
+    assert other and lock.read_text() == f"{os.getppid()}\n", "this start removed the other start's lock"
+
+
 def test_a_start_that_waited_on_the_lock_finds_the_cluster_built_and_builds_nothing(tmp_path, monkeypatch):
     """The cluster is checked again once the lock is held: a start that found no cluster, then took
     the lock after another start finished, runs no initdb and leaves the cluster as it is."""

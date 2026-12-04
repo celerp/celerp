@@ -273,15 +273,31 @@ def _take_setup_lock(lock: Path, pgdata: Path) -> None:
             return
         try:
             text = lock.read_text()
-            age = time.time() - lock.stat().st_mtime
+            seen = lock.stat()
         except FileNotFoundError:
             continue  # released a moment ago
         pid = int(text) if text.strip().isdigit() else None
         # A half-written lock (no number yet) is held until it ages out.
-        held = age < _LOCK_STALE_S and (pid is None or (pid != os.getpid() and psutil.pid_exists(pid)))
+        held = time.time() - seen.st_mtime < _LOCK_STALE_S and (
+            pid is None or (pid != os.getpid() and psutil.pid_exists(pid)))
         if held:
             raise ClusterSetupRefused("database_setup_busy", pgdata)
-        lock.unlink(missing_ok=True)
+        # Only the start that creates the takeover mark of this very lock removes it, and only
+        # while the lock is still that one: another start that judged it stale too waits, and a
+        # lock taken over meanwhile is never removed.
+        mark = lock.with_name(f"{lock.name}.{seen.st_ino}-{seen.st_mtime_ns}")
+        try:
+            os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            raise ClusterSetupRefused("database_setup_busy", pgdata) from None
+        try:
+            now = lock.stat()
+            if (now.st_ino, now.st_mtime_ns) == (seen.st_ino, seen.st_mtime_ns):
+                lock.unlink()
+        except FileNotFoundError:
+            pass
+        finally:
+            mark.unlink(missing_ok=True)
     raise ClusterSetupRefused("database_setup_busy", pgdata)
 
 
