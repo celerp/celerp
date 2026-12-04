@@ -69,16 +69,17 @@ def test_module_pack_tag_mismatch_installs_refused(module_dir):
             install_from_zip(module_zip(extra))
         assert notice in str(refused.value)
         assert not (module_dir / "zzph_compliance").exists()
-    cases = {
-        "pack_tags": '"pack_tags": "zz",',
-        "min_pack_version": '"min_pack_version": "soon",',
-        "rule_changes": '"rule_changes": [{"version": "2", "schema_version": "1", "summary": "x"}],',
-        "summary": '"rule_changes": [{"version": "2", "schema_version": "1", "effective": "2026-01-01", '
-                   '"summary": "' + "x" * 501 + '"}],',
-        "effective": '"rule_changes": [{"version": "3", "schema_version": "1", "effective": "2026-01-01"}, '
-                     '{"version": "2", "schema_version": "1", "effective": "2026-06-01"}],',
-    }
-    for key, extra in cases.items():
+    cases = [
+        ("pack_tags", '"pack_tags": "zz",'),
+        ("min_pack_version", '"min_pack_version": "soon",'),
+        ("rule_changes", '"rule_changes": {},'),
+        ("rule_changes", '"rule_changes": [{"version": "2", "schema_version": "1", "summary": "x"}],'),
+        ("summary", '"rule_changes": [{"version": "2", "schema_version": "1", "effective": "2026-01-01", '
+                    '"summary": "' + "x" * 501 + '"}],'),
+        ("effective", '"rule_changes": [{"version": "3", "schema_version": "1", "effective": "2026-01-01"}, '
+                      '{"version": "2", "schema_version": "1", "effective": "2026-06-01"}],'),
+    ]
+    for key, extra in cases:
         with pytest.raises(ModuleImportError) as refused:
             install_from_zip(module_zip(extra))
         assert key in str(refused.value), (key, str(refused.value))
