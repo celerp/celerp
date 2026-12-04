@@ -482,9 +482,9 @@ async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -
     leaves it otherwise (a copied mother or template, a category default, a changed sell unit)
     is written with the sell unit, and the projection keeps the weight with the quantity on
     every later change (projections._follow_net_weight). Recorded in the event, so a replay
-    stores what the write stored. The units are read under the company lock emit_event
-    already holds, as its last holder committed them (company_lock.held_company), so the
-    engine takes no lock of its own."""
+    stores what the write stored. The item (``previous_state``) and the units are read under
+    the company lock emit_event already holds, as its last holder committed them
+    (company_lock.held_company), so the engine takes no lock of its own."""
     if kwargs["event_type"] not in _NET_WEIGHT_WRITES:
         return
     from celerp.services.company_lock import held_company
@@ -1072,6 +1072,11 @@ async def emit_event(
         from celerp.services.journal_accounts import held_fund_ledger
 
         await held_fund_ledger(session, kwargs["company_id"])
+        # The item as the last holder of the company lock committed it: a writer that changed
+        # it while this one waited for the lock is what the seals below are judged against.
+        previous = await session.get(Projection, key, populate_existing=True)
+        previous_item_state = (deepcopy(previous.state or {})
+                               if previous is not None and previous.entity_type == "item" else None)
         _guard_on_books(kwargs)
         await _seal_net_weight(session, kwargs, previous_item_state)
         await _record_lot_account(session, kwargs, previous_item_state)
