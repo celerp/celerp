@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from celerp.events.engine import emit_event
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.lot_origin import recognize_opening_lots
+from celerp.services import auto_je
 from test_cost_restatement import _state
 from test_helpers import remove_company, sell_item
 from test_money_stock_and_contact_invariants import (
@@ -374,7 +374,7 @@ async def test_a_returned_sale_taken_back_twice_at_once_is_taken_back_once(_db_e
         await emit_event(
             s, company_id=company_id, entity_id=item, entity_type="item", event_type="item.created",
             data={"sku": "RET-RACE", "name": "Widget", "quantity": 1, "cost_total": 40.0,
-                  "sell_by": "piece", "status": "available"},
+                  "sell_by": "piece", "status": "available", "inventory_account_code": "1130-P"},
             actor_id=None, location_id=None, source="test", idempotency_key=str(uuid.uuid4()), metadata_={},
         )
         await emit_event(
@@ -384,8 +384,11 @@ async def test_a_returned_sale_taken_back_twice_at_once_is_taken_back_once(_db_e
                   "return_received_items": [{"item_id": item, "sku": "RET-RACE", "quantity": 1, "cost_total": 40.0}]},
             actor_id=user_id, location_id=None, source="test", idempotency_key=str(uuid.uuid4()), metadata_={},
         )
-        await recognize_opening_lots(s, company_id, [item], None, f"seed:{item}")
+        await auto_je.create_for_return_received(
+            s, company_id=company_id, user_id=user_id, cn_id=cn, lot_costs={item: 40.0}, found_costs={},
+            je_suffix="r1", received_at="2026-01-05T00:00:00+00:00")
         await s.commit()
+        assert await _account_net(s, company_id, "5100") == -40.0
 
     first, second = factory(), factory()
     release = asyncio.Event()
@@ -407,7 +410,7 @@ async def test_a_returned_sale_taken_back_twice_at_once_is_taken_back_once(_db_e
         assert ra == {"undone": True, "item_ids": [item]}
         assert getattr(rb, "status_code", None) == 409, rb
         async with factory() as s:
-            assert await _account_net(s, company_id, "5100") == 40.0
+            assert [await _account_net(s, company_id, code) for code in ("5100", "1130-P")] == [0.0, 0.0]
     finally:
         await first.close()
         await second.close()

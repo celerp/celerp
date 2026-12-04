@@ -13514,7 +13514,7 @@ async def undo_receive_return(
     """Undo a receive-return on a credit note.
 
     Archives every lot the standing receipts created and posts back every line those
-    receipts and later postings on their lots booked (auto_je.create_for_return_undone).
+    receipts and later postings on their lots booked (auto_je.return_postings_standing).
     Clears return_received_items on the CN projection.
     """
     from celerp.services import auto_je
@@ -13540,7 +13540,7 @@ async def undo_receive_return(
             raise _undo_blocked("docs.undo_return_blocked", "The return cannot be undone", blocked)
 
     # Read before the undo event below closes them.
-    receipt_keys = await _return_receipts_standing(session, company_id, entity_id)
+    entry_ids = await auto_je.return_postings_standing(session, company_id, entity_id, item_ids)
     # Unique suffix ensures each undo gets its own JE - prevents idempotency collision on repeated attempts
     undo_suffix = str(uuid.uuid4())
 
@@ -13581,32 +13581,13 @@ async def undo_receive_return(
         company_id=company_id,
         user_id=user.id,
         cn_id=entity_id,
-        receipt_keys=receipt_keys,
-        lot_ids=item_ids,
+        entry_ids=entry_ids,
         unique_suffix=undo_suffix,
         undone_at=now,
     )
 
     await session.commit()
     return {"undone": True, "item_ids": item_ids}
-
-
-async def _return_receipts_standing(session: AsyncSession, company_id, entity_id: str) -> list[str]:
-    """The keys of the credit note's receipts of returned goods since its last undo: the
-    receipts an undo takes back, each keying its own entry."""
-    from celerp.models.ledger import LedgerEntry
-
-    last_undo = (await session.execute(
-        select(_func.max(LedgerEntry.id)).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
-            LedgerEntry.event_type == "doc.return_undone")
-    )).scalar_one_or_none() or 0
-    return list((await session.execute(
-        select(LedgerEntry.idempotency_key).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
-            LedgerEntry.event_type == "doc.return_received", LedgerEntry.id > last_undo)
-        .order_by(LedgerEntry.id)
-    )).scalars().all())
 
 
 async def _receipt_already_undone(session: AsyncSession, company_id, entity_id: str) -> bool:

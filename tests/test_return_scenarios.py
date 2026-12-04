@@ -408,3 +408,51 @@ async def test_company_isolation_another_companys_memo_and_lot_are_never_reached
     assert params["lot"] == lot
     assert await _receipts(session, auth, cn) == 0
     assert (await _state(session, auth, lot))["status"] == "sold"
+
+
+async def _as_released(session, auth, cn: str, key: str, lot: str) -> None:
+    """Give a receipt and the later value postings on its lot the shape releases up to v2.5.2
+    recorded: the receipt's entry keyed on the returned lot's last id segment, and the lot's
+    value postings naming the lot only in their entry id (no lot_id in their metadata)."""
+    from sqlalchemy import update
+
+    from celerp.models.projections import Projection
+
+    cid = auth["company_id"]
+    old, released = f"je:auto:{cn}:return:{key}", f"je:auto:{cn}:return:{lot.split(':')[-1]}"
+    for model in (Projection, LedgerEntry):
+        await session.execute(update(model).where(model.company_id == cid, model.entity_id == old)
+                              .values(entity_id=released))
+    rows = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.entity_id.startswith(f"je:auto:{lot}:")))).scalars().all()
+    assert rows
+    for r in rows:
+        r.metadata_ = {k: v for k, v in (r.metadata_ or {}).items() if k != "lot_id"}
+    await session.commit()
+
+
+async def test_an_undo_after_upgrade_takes_back_a_receipt_a_release_recorded(client, session, auth):
+    """A receipt and a cost correction on its lot recorded as a release up to v2.5.2 wrote them
+    are taken back by an undo after the upgrade: the undo finds them by what their entries
+    record, so every account is what it was before the receipt."""
+    sku = f"RV-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 1, 30.0)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    codes = {PURCHASED, *filter(None, [(await _state(session, auth, lot)).get("inventory_account_code")])}
+    before = await _ledger(session, auth, codes)
+    key = f"r-{uuid.uuid4().hex}"
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "quantity": 1}], "idempotency_key": key})
+    assert r.status_code == 200, r.text
+    back = r.json()["received_items"][0]["item_id"]
+    state = await _state(session, auth, back)
+    codes.add(state.get("inventory_account_code") or PURCHASED)
+    fix = await _set_cost(client, auth, back, state["cost_total"] + 15)
+    assert fix.status_code == 200, fix.text
+    await _as_released(session, auth, cn, key, back)
+    assert await _ledger(session, auth, codes) != before
+    u = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert u.status_code == 200, u.text
+    assert await _ledger(session, auth, codes) == before
+    await _settled(client, session, auth)

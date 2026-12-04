@@ -31,7 +31,6 @@ _LEGACY_COST_SCOPE = re.compile(r"(?P<list_id>.+):cost:[0-9a-f]{24}:.+")
 # je:auto:{lot}:value-changed:{ledger id} or je:auto:{lot}:cost-restated:{restatement}; they are
 # read back by that whole shape (lot_names) rather than rewritten, as the ledger is append-only.
 LOT_VALUE_TRIGGERS = ("item.value-changed", "item.cost_restated")
-CONSIGNED_RETURN_BOUGHT = "doc.converted_to_bill"
 _LEGACY_LOT_VALUE = re.compile(r"je:auto:(?P<lot>.+):(?:value-changed:\d+|cost-restated:[^:]+)")
 
 
@@ -55,6 +54,7 @@ def linked_events(record_id: str, dialect_name: str):
     """The ledger rows that may name ``record_id``: every source key matched with the native
     indexed PG containment op, plus the 2.8.0 cost corrections by their entry id. A superset;
     names_record settles which of them name it."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
 
     if dialect_name == "postgresql":
@@ -73,11 +73,12 @@ async def record_entry_ids(session, company_id, record_id: str, trigger: str | N
                            after: int = 0) -> list[str]:
     """The ids of the journal entries ``record_id`` posted (only those created under ``trigger``
     when given, and after ledger row ``after``), sorted."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
 
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
         LedgerEntry.id > after,
         linked_events(record_id, session.get_bind().dialect.name),
     ))).all()
@@ -91,7 +92,7 @@ def lot_names(entity_id: str, meta: dict) -> str | None:
     item_id, or for a value posting a release recorded without lot_id, its whole entry id shape."""
     if meta.get("lot_id"):
         return meta["lot_id"]
-    if meta.get("trigger") == CONSIGNED_RETURN_BOUGHT:
+    if meta.get("trigger") == "doc.converted_to_bill":
         return meta.get("item_id")
     if meta.get("trigger") in LOT_VALUE_TRIGGERS and (legacy := _LEGACY_LOT_VALUE.fullmatch(entity_id)):
         return legacy["lot"]
@@ -101,6 +102,7 @@ def lot_names(entity_id: str, meta: dict) -> str | None:
 async def lot_entry_ids(session, company_id, lot_ids, after: int = 0) -> list[str]:
     """The ids of the journal entries created after ledger row ``after`` that post on any of
     ``lot_ids`` (lot_names), sorted."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
 
     lots = set(lot_ids)
@@ -109,8 +111,8 @@ async def lot_entry_ids(session, company_id, lot_ids, after: int = 0) -> list[st
     trigger = LedgerEntry.metadata_["trigger"].as_string()
     rows = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.event_type == "acc.journal_entry.created",
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
         LedgerEntry.id > after,
-        trigger.in_((*LOT_VALUE_TRIGGERS, CONSIGNED_RETURN_BOUGHT)),
+        trigger.in_((*LOT_VALUE_TRIGGERS, "doc.converted_to_bill")),
     ))).all()
     return sorted({entity_id for entity_id, meta in rows if lot_names(entity_id, meta or {}) in lots})
