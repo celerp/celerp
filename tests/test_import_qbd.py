@@ -479,6 +479,32 @@ def test_qbb_memory_bounded_by_file_size(damage):
     assert peak <= len(data) + BOOKKEEPING
 
 
+def test_qbb_directory_of_many_streams_is_held_within_what_is_charged():
+    """A backup whose directory lists a great many streams keeps beside the file no more than the
+    read's Holding was charged: the names and places decoded from the directory are charged as they
+    are built or not kept, so a directory that decodes to more than its own bytes is never held
+    past the budget unseen. The two streams the reader needs are still found."""
+    import tracemalloc
+
+    from celerp.importers.adapters.qbd import qbb
+
+    data = backup(SYNTHETIC_QBW, streams=40_000)
+
+    def read_once():
+        holding = _holding()
+        return qbb._Compound(data, holding).read(qbb.COMPANY), holding
+
+    read_once()  # warm-up outside the measured window
+    tracemalloc.start()
+    try:
+        read, holding = read_once()
+        held = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert zlib.decompress(read) == SYNTHETIC_QBW
+    assert held <= holding.held + BOOKKEEPING
+
+
 def test_qbb_unpack_holds_the_backup_and_one_piece(tmp_path):
     """Unpacking a backup holds the backup, its allocation tables (a 128th of it in 512-byte
     sectors) and one inflated piece: the packed company file is never copied whole beside it,

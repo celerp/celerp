@@ -12,7 +12,8 @@ than the header's cutoff live in the mini stream, cut into 64-byte sectors chain
 table. Every sector number, chain and size is checked against the file, and every sector is read
 at most once, so a damaged or made-up file is refused, never read past its end or walked in a
 loop. What the read keeps beside the file (its tables, which part holds each sector, the
-directory, the mini stream) is charged to the read's one Holding before it is kept, so a file
+directory's bytes, the mini stream) is charged to the read's one Holding before it is kept, and of
+the directory only the entries the reader takes are decoded and kept, so a file
 whose tables claim a mini stream as large as itself is refused at the budget, not held twice."""
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ from ui.i18n import t
 
 SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 COMPANY, HEADER = "file_COMPANY_FILE", "Compression_Header"
+# The only streams the reader takes, by their name as the directory stores it (UTF-16-LE).
+_NEEDED = {name.encode("utf-16-le"): name for name in (COMPANY, HEADER)}
 ZLIB = b"Compression_Format=Deflate_ZLIB;"
 HEAD = 512
 MARKER = 0xFFFFFFFA  # sector numbers from here up mark a chain's end or a sector not in a stream
@@ -96,11 +99,17 @@ class _Compound:
         return _u32s(raw)
 
     def _whole(self, pieces: Iterator[bytes]) -> bytearray:
-        """`pieces` joined, each charged before it is kept."""
+        """`pieces` joined, each charged before it is kept, and what the join reserves beyond them
+        (a bytearray grows ahead of its length) charged as it is reserved."""
         out = bytearray()
+        reserved = sys.getsizeof(out)
         for piece in pieces:
             self._holding.hold(len(piece))
             out += piece
+            grown = sys.getsizeof(out) - reserved - len(piece)
+            if grown > 0:
+                self._holding.hold(grown)
+            reserved += len(piece) + max(grown, 0)
         return out
 
     def _claim(self, n: int, part: str, owner: array | None = None, read=None) -> bytes:
@@ -141,7 +150,9 @@ class _Compound:
         return self._whole(self._pieces(part, start, size, mini))
 
     def _directory(self, raw: bytes) -> dict[str | None, tuple[int, int]]:
-        """Each stream's first sector and size by name; the root entry (the mini stream) under None."""
+        """The first sector and size of each stream the reader takes (_NEEDED) by name, and of the
+        root entry (the mini stream) under None. No other entry is kept, so what the directory
+        decodes to stays a few entries however many it lists; its bytes were charged as read."""
         out: dict[str | None, tuple[int, int]] = {}
         for at in range(0, len(raw) - ENTRY + 1, ENTRY):
             length, kind = struct.unpack_from("<HB", raw, at + 64)
@@ -150,8 +161,8 @@ class _Compound:
                 size &= 0xFFFFFFFF  # version 3 files leave the high half undefined
             if kind == ROOT and None not in out:
                 out[None] = (start, size)
-            elif kind == STREAM and 2 <= length <= 64 and not length % 2:
-                out.setdefault(raw[at:at + length - 2].decode("utf-16-le", "replace"), (start, size))
+            elif kind == STREAM and (name := _NEEDED.get(bytes(raw[at:at + length - 2]))):
+                out.setdefault(name, (start, size))
         return out
 
     def stream(self, name: str) -> tuple[int, Iterator[bytes]]:

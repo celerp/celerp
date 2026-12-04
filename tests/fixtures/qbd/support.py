@@ -59,31 +59,34 @@ def _sectors(raw: bytes, size: int = SECTOR) -> int:
     return -(-len(raw) // size)
 
 
-def backup(company: bytes, header: bytes = ZLIB + b"Compression_Level=6;", mini_size: int = 0) -> bytes:
+def backup(company: bytes, header: bytes = ZLIB + b"Compression_Level=6;", mini_size: int = 0,
+           streams: int = 0) -> bytes:
     """`company` packed into a QuickBooks backup. Sectors, in order: the allocation table, the
-    directory, the mini stream (padded to `mini_size` bytes when given), the mini table, then the
-    packed company file."""
+    directory (listing `streams` more empty streams when given), the mini stream (padded to
+    `mini_size` bytes when given), the mini table, then the packed company file."""
     packed = zlib.compress(company, 6)
     assert len(header) < CUTOFF <= len(packed)
     mini = header.ljust(max(_sectors(header, MINI) * MINI, mini_size), b"\0")
     minifat = struct.pack(f"<{_sectors(header, MINI)}I", *range(1, _sectors(header, MINI)), END)
-    parts = [4 * 128, mini, minifat, packed]  # directory: root, header, company, one unused entry
+    entries = -(-(4 + streams) // 4) * 4  # directory: root, header, company, `streams`, unused to a sector
+    parts = [entries * 128, mini, minifat, packed]
     body = sum(_sectors(p) if isinstance(p, bytes) else p // SECTOR for p in parts)
     nfat = 1
     while nfat * (SECTOR // 4) < nfat + body:
         nfat += 1
     dir0 = nfat
-    mini0 = dir0 + 1
+    mini0 = dir0 + entries // 4
     minifat0 = mini0 + _sectors(mini)
     company0 = minifat0 + 1
     fat = [FREE] * (nfat * SECTOR // 4)
     fat[:nfat] = [FAT_SECTOR] * nfat
-    for first, count in ((dir0, 1), (mini0, _sectors(mini)), (minifat0, 1), (company0, _sectors(packed))):
+    for first, count in ((dir0, entries // 4), (mini0, _sectors(mini)), (minifat0, 1), (company0, _sectors(packed))):
         _chain(fat, first, count)
     directory = (_entry("Root Entry", 5, mini0, len(mini), child=1)
                  + _entry("Compression_Header", 2, 0, len(header), right=2)
                  + _entry("file_COMPANY_FILE", 2, company0, len(packed))
-                 + _entry("", 0, 0, 0))
+                 + b"".join(_entry(f"s{n}", 2, 0, 0) for n in range(streams))
+                 + _entry("", 0, 0, 0) * (entries - 3 - streams))
     head = bytearray(SECTOR)
     head[:8] = SIGNATURE
     struct.pack_into("<HHHHH", head, 0x18, 0x3E, 3, 0xFFFE, 9, 6)
