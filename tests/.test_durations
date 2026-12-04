@@ -36443,5 +36443,6 @@
     "tests/test_return_valuation_authority.py::test_removing_sub_cent_lots_takes_off_what_their_account_carries": 0.37829919322393835,
     "tests/test_return_valuation_authority.py::test_the_assistant_tool_refuses_the_operator_the_same_way": 11.163892826065421,
     "tests/test_return_valuation_authority.py::test_the_receive_box_keeps_the_entry_and_says_why_a_typed_value_is_refused": 0.012460374971851707,
-    "tests/test_return_valuation_authority.py::test_the_receive_box_names_excess_units_without_a_value_it_was_not_given": 0.00645257905125618
+    "tests/test_return_valuation_authority.py::test_the_receive_box_names_excess_units_without_a_value_it_was_not_given": 0.00645257905125618,
+    "tests/test_return_attribution.py::test_a_history_booked_up_to_its_sale_leaves_later_units_nothing_to_take_back": 1.5882340071257204
 }
